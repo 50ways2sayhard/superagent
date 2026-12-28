@@ -3689,6 +3689,131 @@ test('Eta Phase 3 (E9): instruct with startMode/dependsOn, /api/v1/tickets/deps 
   assert.deepEqual(tickets.find((x) => x.id === tA.id)?.blocks, [tB.id])
 })
 
+test('E9 ownership: non-admin cannot reference another user ticket in dependsOn via tickets/deps, instruct, or ask', async (t) => {
+  const h = await clientHub(t, { overrides: { allowlist: ['alice', 'bob'] } })
+
+  // Admin alice creates a private ticket in backlog; non-admin bob creates his own backlog ticket.
+  const adminRes = await h.call('/api/v1/instruct', {
+    text: 'Admin private ticket',
+    requestId: 'idor-admin-1',
+    startMode: 'backlog',
+  })
+  assert.equal(adminRes.status, 200)
+  const bobRes = await h.call(
+    '/api/v1/instruct',
+    {
+      text: 'Bob own ticket',
+      requestId: 'idor-bob-1',
+      startMode: 'backlog',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobRes.status, 200)
+  await h.hub.drain()
+
+  const adminTicket = h.hub.tickets().find((x) => x.title === 'Admin private ticket')!
+  const bobTicket = h.hub.tickets().find((x) => x.title === 'Bob own ticket')!
+  assert.ok(adminTicket && bobTicket)
+
+  // Non-admin bob attempting to depend on admin's ticket via /api/v1/tickets/deps gets 400
+  // with the exact same error shape as a nonexistent ticket ID (no existence oracle).
+  const depsCross = await h.call(
+    '/api/v1/tickets/deps',
+    { ticketId: bobTicket.id, dependsOn: [adminTicket.id] },
+    h.tokens.bob,
+  )
+  const depsMissing = await h.call(
+    '/api/v1/tickets/deps',
+    { ticketId: bobTicket.id, dependsOn: ['T-nonexistent-999999'] },
+    h.tokens.bob,
+  )
+  assert.equal(depsCross.status, 400)
+  assert.equal(depsCross.body.error, `unknown dependency ticket ${adminTicket.id}`)
+  assert.equal(depsMissing.status, 400)
+  assert.equal(depsMissing.body.error, 'unknown dependency ticket T-nonexistent-999999')
+  assert.deepEqual(Object.keys(depsCross.body).sort(), Object.keys(depsMissing.body).sort())
+
+  // Non-admin bob attempting to depend on admin's ticket via /api/v1/instruct or /api/v1/ask gets 400.
+  const instructCross = await h.call(
+    '/api/v1/instruct',
+    {
+      text: 'Bob dependent task',
+      requestId: 'idor-bob-instruct',
+      dependsOn: [adminTicket.id],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(instructCross.status, 400)
+  assert.equal(instructCross.body.error, `unknown dependency ticket ${adminTicket.id}`)
+
+  const askCross = await h.call(
+    '/api/v1/ask',
+    {
+      text: 'Bob dependent ask',
+      requestId: 'idor-bob-ask',
+      dependsOn: [adminTicket.id],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(askCross.status, 400)
+  assert.equal(askCross.body.error, `unknown dependency ticket ${adminTicket.id}`)
+
+  // Non-admin bob can still depend on his own ticket via instruct, ask, and tickets/deps.
+  const bobOwnInstruct = await h.call(
+    '/api/v1/instruct',
+    {
+      text: 'Bob valid dependent task',
+      requestId: 'idor-bob-own-instruct',
+      dependsOn: [bobTicket.id],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobOwnInstruct.status, 200)
+
+  const bobOwnAsk = await h.call(
+    '/api/v1/ask',
+    {
+      text: 'Bob valid dependent ask',
+      requestId: 'idor-bob-own-ask',
+      dependsOn: [bobTicket.id],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobOwnAsk.status, 200)
+  await h.hub.drain()
+
+  const bobDepTicket = h.hub.tickets().find((x) => x.title === 'Bob valid dependent task')!
+  assert.deepEqual(bobDepTicket.dependsOn, [bobTicket.id])
+
+  const bobOwnDeps = await h.call(
+    '/api/v1/tickets/deps',
+    { ticketId: bobDepTicket.id, dependsOn: [bobTicket.id] },
+    h.tokens.bob,
+  )
+  assert.equal(bobOwnDeps.status, 200)
+
+  // Admin alice can still reference bob's ticket in dependsOn across all three endpoints.
+  const adminDeps = await h.call('/api/v1/tickets/deps', {
+    ticketId: adminTicket.id,
+    dependsOn: [bobTicket.id],
+  })
+  assert.equal(adminDeps.status, 200)
+
+  const adminInstruct = await h.call('/api/v1/instruct', {
+    text: 'Admin dependent task',
+    requestId: 'idor-admin-dep',
+    dependsOn: [bobTicket.id],
+  })
+  assert.equal(adminInstruct.status, 200)
+
+  const adminAsk = await h.call('/api/v1/ask', {
+    text: 'Admin dependent ask',
+    requestId: 'idor-admin-ask',
+    dependsOn: [bobTicket.id],
+  })
+  assert.equal(adminAsk.status, 200)
+})
+
 test('GET /api/v1/health returns unauthenticated liveness and identity with CORS headers', async (t) => {
   const h = await clientHub(t)
   const res = await fetch(`${h.url}/api/v1/health`)

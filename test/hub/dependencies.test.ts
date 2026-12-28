@@ -184,3 +184,111 @@ test('E9 DAG: multi-predecessor join waits until ALL predecessors finish and sur
     [tB.id, tC.id],
   )
 })
+
+test('E9 DAG ownership: non-admin cannot attach another user ticket as dependency via setTicketDeps or trigger eval', async (t) => {
+  const dbPath = tempDbPath()
+  const agent = new ScriptedAgent(() => [
+    { type: 'report', status: 'ready', summary: 'done' },
+    { type: 'turn_end' },
+  ])
+  const hub = openHub({
+    clientSources: defaultClientSources(),
+    dbPath,
+    allowlist: ['alice', 'bob'],
+    sources: [],
+    mainSession: new AcceptMainSession(),
+    executor: new Runner({ agent, workRoot: dbPath + '.work' }),
+  })
+  t.after(() => hub.close())
+  hub.users.add('alice', { admin: true })
+  hub.users.add('bob')
+
+  // Admin alice creates a private backlog ticket; non-admin bob creates two backlog tickets.
+  hub.receive(
+    guiInstruct({
+      requestId: 'own-alice-1',
+      login: 'alice',
+      text: 'Alice private task',
+      startMode: 'backlog',
+    }),
+  )
+  hub.receive(
+    guiInstruct({
+      requestId: 'own-bob-1',
+      login: 'bob',
+      text: 'Bob task 1',
+      startMode: 'backlog',
+    }),
+  )
+  hub.receive(
+    guiInstruct({
+      requestId: 'own-bob-2',
+      login: 'bob',
+      text: 'Bob task 2',
+      startMode: 'backlog',
+    }),
+  )
+  await hub.drain()
+
+  const aliceTicket = hub.tickets().find((x) => x.title === 'Alice private task')!
+  const bobTicket1 = hub.tickets().find((x) => x.title === 'Bob task 1')!
+  const bobTicket2 = hub.tickets().find((x) => x.title === 'Bob task 2')!
+  assert.ok(aliceTicket && bobTicket1 && bobTicket2)
+
+  // 1) Non-admin bob referencing alice's ticket via setTicketDeps fails with identical 400 error as nonexistent ticket.
+  const crossUser = hub.setTicketDeps(bobTicket1.id, [aliceTicket.id], {
+    login: 'bob',
+    admin: false,
+  })
+  const nonexistent = hub.setTicketDeps(bobTicket1.id, ['T-nonexistent-999999'], {
+    login: 'bob',
+    admin: false,
+  })
+  assert.deepEqual(crossUser, {
+    ok: false,
+    status: 400,
+    error: `unknown dependency ticket ${aliceTicket.id}`,
+  })
+  assert.deepEqual(nonexistent, {
+    ok: false,
+    status: 400,
+    error: 'unknown dependency ticket T-nonexistent-999999',
+  })
+
+  // 2) Non-admin bob can still depend on his own ticket, and admin alice can depend on bob's ticket.
+  const bobOwn = hub.setTicketDeps(bobTicket2.id, [bobTicket1.id], { login: 'bob', admin: false })
+  assert.equal(bobOwn.ok, true)
+  assert.deepEqual(hub.ticket(bobTicket2.id)?.dependsOn, [bobTicket1.id])
+
+  const adminCross = hub.setTicketDeps(aliceTicket.id, [bobTicket1.id], {
+    login: 'alice',
+    admin: true,
+  })
+  assert.equal(adminCross.ok, true)
+  assert.deepEqual(hub.ticket(aliceTicket.id)?.dependsOn, [bobTicket1.id])
+
+  // 3) Defense-in-depth in eval.ts: non-admin trigger with cross-user dependsOn drops alice's ticket
+  //    while retaining bob's own ticket; admin trigger retains cross-user dependsOn.
+  hub.receive(
+    guiInstruct({
+      requestId: 'own-bob-eval',
+      login: 'bob',
+      text: 'Bob eval task',
+      dependsOn: [aliceTicket.id, bobTicket1.id],
+    }),
+  )
+  hub.receive(
+    guiInstruct({
+      requestId: 'own-alice-eval',
+      login: 'alice',
+      text: 'Alice eval task',
+      dependsOn: [bobTicket1.id],
+    }),
+  )
+  await hub.drain()
+
+  const bobEval = hub.tickets().find((x) => x.title === 'Bob eval task')!
+  const aliceEval = hub.tickets().find((x) => x.title === 'Alice eval task')!
+  assert.deepEqual(bobEval.dependsOn, [bobTicket1.id])
+  assert.deepEqual(aliceEval.dependsOn, [bobTicket1.id])
+})

@@ -699,6 +699,7 @@ export function resolveRequestId(
 
 export function parseTaskScheduleArgs(
   d: Pick<ClientApiDeps, 'queries' | 'roles'>,
+  user: ReadAuthzCaller,
   b: any,
 ):
   | { ok: true; role?: string; dependsOn?: string[]; startMode?: 'immediate' | 'backlog' }
@@ -715,7 +716,7 @@ export function parseTaskScheduleArgs(
       ...new Set<string>(b.dependsOn.map((x: unknown) => String(x).trim()).filter(Boolean)),
     ]
     for (const depId of dependsOn) {
-      if (!d.queries.ticketExists(depId))
+      if (!d.queries.ticketExists(depId) || !canReadTicket(d, user, depId))
         return { ok: false, error: `unknown dependency ticket ${depId}` }
     }
   }

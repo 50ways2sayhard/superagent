@@ -40,6 +40,7 @@ import {
   insertDecisionRow,
   updateTriggerDisposition,
 } from '../repos/triggers.ts'
+import { isUserAdmin } from '../repos/users.ts'
 import { enqueueRoleCard } from '../orchestration/roles.ts'
 import { isPortable, type ProjectConfig } from '../../config/defaults.ts'
 import { clearSnoozeInTx } from '../services/snooze.ts'
@@ -608,7 +609,12 @@ export function applyDecision(
           ),
         ]
       : []
-    const validDeps = addTicketDependenciesIfExist(c.db, ticketId, rawDeps, c.now())
+    const isPrivilegedInitiator =
+      !initiator || initiator === 'system' || isUserAdmin(c.db, initiator)
+    const allowedDeps = isPrivilegedInitiator
+      ? rawDeps
+      : rawDeps.filter((depId) => ticketPlacement(c, depId)?.initiator === initiator)
+    const validDeps = addTicketDependenciesIfExist(c.db, ticketId, allowedDeps, c.now())
     const isBacklog = trigger.meta.startMode === 'backlog'
     if (isBacklog) {
       setTicketBacklog(c.db, ticketId, true)

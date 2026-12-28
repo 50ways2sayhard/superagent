@@ -170,6 +170,12 @@ export function setTicketDependencies(
       if (!ticketExists(c.db, depId)) {
         return { ok: false, status: 400, error: `unknown dependency ticket ${depId}` }
       }
+      if (!by.admin) {
+        const depPlacement = getTicketPlacementRaw<{ initiator?: string }>(c.db, depId)
+        if (depPlacement?.initiator !== by.login) {
+          return { ok: false, status: 400, error: `unknown dependency ticket ${depId}` }
+        }
+      }
     }
     if (detectCycle(c.db, ticketId, dependsOn)) {
       return { ok: false, status: 400, error: 'circular dependency detected' }

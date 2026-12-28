@@ -143,7 +143,7 @@ async function pollUpdates(
 export const conversationRoutes: Record<string, RouteDef> = {
   ask: {
     run: async (d, user, b) => {
-      const sched = parseTaskScheduleArgs(d, b)
+      const sched = parseTaskScheduleArgs(d, user, b)
       if (!sched.ok) return fail(400, sched.error)
       return submitClientAsk(
         d,
@@ -203,7 +203,7 @@ export const conversationRoutes: Record<string, RouteDef> = {
           routedTo: 'plan_session',
         }
       }
-      const sched = parseTaskScheduleArgs(d, b)
+      const sched = parseTaskScheduleArgs(d, user, b)
       if (!sched.ok) return fail(400, sched.error)
       const replyMeta = guiReplyMeta(d, b.replyToId)
       const explicitMode =
