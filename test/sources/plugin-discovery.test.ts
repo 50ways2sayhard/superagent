@@ -280,6 +280,54 @@ test('IntegrationRegistry.installedPlugins deduplicates concurrent scans and doe
   )
 })
 
+test('IntegrationRegistry.installedPlugins deduplicates concurrent scans with a real pluginsDir', async (t) => {
+  const pluginsDir = tempDir('sa-registry-singleflight-')
+  writeMinimalPlugin(pluginsDir, 'alpha', '1.0.0')
+  writeMinimalPlugin(pluginsDir, 'beta', '2.0.0')
+
+  let calls = 0
+  let markScanStarted!: () => void
+  const scanStarted = new Promise<void>((resolvePromise) => {
+    markScanStarted = resolvePromise
+  })
+  let releaseScan!: () => void
+  const gate = new Promise<void>((resolvePromise) => {
+    releaseScan = resolvePromise
+  })
+
+  const registry = new IntegrationRegistry({
+    publicUrl: 'http://127.0.0.1:0',
+    pluginsDir,
+    pluginDiscoveryCacheTtlMs: 15_000,
+    discoverPlugins: async (dir, log) => {
+      calls += 1
+      markScanStarted()
+      await gate
+      return discoverInstalledPluginsAsync(dir, log)
+    },
+  })
+  t.after(() => registry.close())
+
+  const p1 = registry.installedPlugins()
+  const p2 = registry.installedPlugins()
+  const p3 = registry.installedPlugins()
+
+  await scanStarted
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(calls, 1)
+
+  releaseScan()
+  const [r1, r2, r3] = await Promise.all([p1, p2, p3])
+  assert.equal(calls, 1)
+  assert.notEqual(r1, r2)
+  assert.deepEqual(
+    r1.map((p) => p.id),
+    ['alpha', 'beta'],
+  )
+  assert.deepEqual(r1, r2)
+  assert.deepEqual(r2, r3)
+})
+
 test('IntegrationRegistry.installedPlugins guards in-flight scans with generation counter and invalidates on mutations', async (t) => {
   const pluginsDir = tempDir('sa-registry-invalidate-')
   writeMinimalPlugin(pluginsDir, 'alpha', '1.0.0')
