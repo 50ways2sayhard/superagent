@@ -594,6 +594,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                           : null,
                       searchFocusNode: _searchFocusNode,
                       mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
+                      onOpenQuickSearch: () => _openQuickSearch(context),
                       onBottomComposerHeightChanged:
                           _handleCenterComposerHeightChanged,
                     ),
@@ -820,6 +821,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                   searchFocusNode: _searchFocusNode,
                   mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
                   onOpenMobileDrawer: () => _openMobileDrawer(context),
+                  onOpenQuickSearch: () => _openQuickSearch(context),
                   onBottomComposerHeightChanged:
                       _handleCenterComposerHeightChanged,
                 ),
