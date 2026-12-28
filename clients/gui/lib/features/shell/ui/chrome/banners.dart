@@ -13,18 +13,22 @@ import '../../../../core/widgets/live_status_region.dart';
 enum ShellBannerSeverity { danger, warning, info }
 
 /// Priority-ordered global shell alert categories (highest to lowest).
+///
+/// Persistent connectivity and service states always rank ahead of transient
+/// one-off errors so critical Hub/WS/pause states are never hidden behind a
+/// dismissible error notification.
 enum ShellGlobalAlertKind {
   hubUnreachable,
-  errorNotification,
-  mainSessionDegraded,
   realtimeDegraded,
   pause,
+  mainSessionDegraded,
+  errorNotification,
 }
 
 /// Resolves all currently active global shell alerts ordered from highest to
-/// lowest severity:
-/// `HubUnreachable` > `ErrorNotification` > `MainSessionDegraded` >
-/// `RealtimeDegraded` > `Pause`.
+/// lowest priority:
+/// `HubUnreachable` > `RealtimeDegraded` > `Pause` >
+/// `MainSessionDegraded` > `ErrorNotification`.
 List<ShellGlobalAlertKind> resolveActiveShellAlerts(
   HubConnectionState conn, {
   required bool isMainSessionSection,
@@ -33,19 +37,44 @@ List<ShellGlobalAlertKind> resolveActiveShellAlerts(
   if (!conn.hubReachable) {
     alerts.add(ShellGlobalAlertKind.hubUnreachable);
   }
-  if (conn.errorMessage != null) {
-    alerts.add(ShellGlobalAlertKind.errorNotification);
-  }
-  if (conn.isConnected && conn.isMainSessionDegraded && !isMainSessionSection) {
-    alerts.add(ShellGlobalAlertKind.mainSessionDegraded);
-  }
   if (conn.isRealtimeDegraded) {
     alerts.add(ShellGlobalAlertKind.realtimeDegraded);
   }
   if (conn.isPaused) {
     alerts.add(ShellGlobalAlertKind.pause);
   }
+  if (conn.isConnected && conn.isMainSessionDegraded && !isMainSessionSection) {
+    alerts.add(ShellGlobalAlertKind.mainSessionDegraded);
+  }
+  if (conn.errorMessage != null) {
+    alerts.add(ShellGlobalAlertKind.errorNotification);
+  }
   return alerts;
+}
+
+/// Returns a concise label for the overflow trigger pill, surfacing the
+/// highest-priority collapsed persistent status when present so ongoing
+/// service or connectivity states are never hidden behind an opaque counter.
+String formatShellBannerOverflowLabel(List<ShellGlobalAlertKind> secondary) {
+  if (secondary.isEmpty) return '';
+  String? persistentSummary;
+  for (final kind in secondary) {
+    persistentSummary = switch (kind) {
+      ShellGlobalAlertKind.hubUnreachable => 'Hub 离线',
+      ShellGlobalAlertKind.realtimeDegraded => '实时断联',
+      ShellGlobalAlertKind.pause => 'Hub 已暂停',
+      ShellGlobalAlertKind.mainSessionDegraded => '主会话未启用',
+      ShellGlobalAlertKind.errorNotification => null,
+    };
+    if (persistentSummary != null) break;
+  }
+  if (persistentSummary == null) {
+    return '+${secondary.length} 条通知';
+  }
+  if (secondary.length == 1) {
+    return '+1 · $persistentSummary';
+  }
+  return '+${secondary.length} · 含$persistentSummary';
 }
 
 /// Returns true when at least one global shell banner is visible for [conn].
@@ -99,10 +128,12 @@ class ShellStatusBanner extends StatelessWidget {
     ),
     ShellBannerSeverity.info => (
       surface: tokens.statusInfoSurface,
-      border: tokens.statusInfo.withValues(alpha: 0.25),
+      border: tokens.statusInfoBorder,
       foreground: tokens.statusInfo,
     ),
   };
+
+  static const double _narrowWrapBreakpoint = 560.0;
 
   @override
   Widget build(BuildContext context) {
@@ -115,6 +146,14 @@ class ShellStatusBanner extends StatelessWidget {
         color: palette.foreground,
       ),
     );
+    final messageWidget = liveStatusKind != null
+        ? LiveStatusRegion(
+            label: liveStatusLabel ?? message,
+            kind: liveStatusKind!,
+            child: textWidget,
+          )
+        : textWidget;
+    final hasTrailingControls = actions.isNotEmpty || overflowTrigger != null;
 
     return Container(
       key: containerKey,
@@ -125,25 +164,54 @@ class ShellStatusBanner extends StatelessWidget {
             ? Border(bottom: BorderSide(color: palette.border))
             : null,
       ),
-      child: Row(
-        children: [
-          Icon(icon, size: 14, color: palette.foreground),
-          const SizedBox(width: 8),
-          Expanded(
-            child: liveStatusKind != null
-                ? LiveStatusRegion(
-                    label: liveStatusLabel ?? message,
-                    kind: liveStatusKind!,
-                    child: textWidget,
-                  )
-                : textWidget,
-          ),
-          for (final action in actions) ...[const SizedBox(width: 8), action],
-          if (overflowTrigger != null) ...[
-            const SizedBox(width: 8),
-            overflowTrigger!,
-          ],
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow =
+              constraints.maxWidth.isFinite &&
+              constraints.maxWidth < _narrowWrapBreakpoint;
+          if (!isNarrow || !hasTrailingControls) {
+            return Row(
+              children: [
+                Icon(icon, size: 14, color: palette.foreground),
+                const SizedBox(width: 8),
+                Expanded(child: messageWidget),
+                for (final action in actions) ...[
+                  const SizedBox(width: 8),
+                  action,
+                ],
+                if (overflowTrigger != null) ...[
+                  const SizedBox(width: 8),
+                  overflowTrigger!,
+                ],
+              ],
+            );
+          }
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(icon, size: 14, color: palette.foreground),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: messageWidget),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [...actions, ?overflowTrigger],
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -230,16 +298,21 @@ class ShellBannerHost extends StatelessWidget {
 
     Widget? overflowTrigger;
     if (secondary.isNotEmpty) {
+      final viewportWidth = MediaQuery.sizeOf(context).width;
+      final popoverMaxWidth = (viewportWidth - 24).clamp(0.0, 460.0);
+      final overflowLabel = formatShellBannerOverflowLabel(secondary);
       overflowTrigger = FPopover(
         popoverAnchor: Alignment.topRight,
         childAnchor: Alignment.bottomRight,
         hideRegion: FPopoverHideRegion.excludeChild,
-        constraints: const FPortalConstraints(maxWidth: 480),
+        constraints: FPortalConstraints(maxWidth: popoverMaxWidth),
         popoverBuilder: (popoverContext, controller) {
           final tokens = popoverContext.visualTokens;
+          final clampedWidth = (MediaQuery.sizeOf(popoverContext).width - 24)
+              .clamp(0.0, 460.0);
           return ConstrainedBox(
             key: const Key('shell.bannerOverflowPopover'),
-            constraints: const BoxConstraints(maxWidth: 460),
+            constraints: BoxConstraints(maxWidth: clampedWidth),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
               child: Column(
@@ -277,7 +350,7 @@ class ShellBannerHost extends StatelessWidget {
           size: FButtonSizeVariant.xs,
           mainAxisSize: MainAxisSize.min,
           onPress: controller.toggle,
-          child: Text('+${secondary.length} 条通知'),
+          child: Text(overflowLabel),
         ),
       );
     }
@@ -483,7 +556,7 @@ class PauseBanner extends StatelessWidget {
 
     return ShellStatusBanner(
       containerKey: const Key('shell.pauseBanner'),
-      severity: ShellBannerSeverity.info,
+      severity: ShellBannerSeverity.warning,
       icon: FLucideIcons.circlePause,
       message: message,
       liveStatusKind: announceLiveRegion ? LiveStatusKind.status : null,
