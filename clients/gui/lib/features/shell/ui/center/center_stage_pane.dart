@@ -804,11 +804,15 @@ class _ScopedWorkspaceReadinessBannerState
       (TicketDetailBloc b) => b.state.openTicketId != null,
     );
     final hasInlineTicketOpen = section == NavSection.work && hasOpenTicket;
+    final isMainSessionSection = section == NavSection.mainSession;
     final connInfo = context.select(
       (ConnectionBloc b) => (
         connected: b.state.isConnected,
         isAdmin: b.state.user?.admin == true,
-        isMainSessionDegraded: b.state.isMainSessionDegraded,
+        hasGlobalBanner: hasVisibleGlobalShellBanner(
+          b.state,
+          isMainSessionSection: isMainSessionSection,
+        ),
       ),
     );
     final govInfo = context.select(
@@ -827,7 +831,7 @@ class _ScopedWorkspaceReadinessBannerState
     final visible =
         hasMissing &&
         connInfo.connected &&
-        !connInfo.isMainSessionDegraded &&
+        !connInfo.hasGlobalBanner &&
         section != NavSection.workbench &&
         section != NavSection.mainSession &&
         section != targetSection &&
