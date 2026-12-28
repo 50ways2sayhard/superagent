@@ -33,8 +33,9 @@ void openTicketInRightPanel(
   }
 }
 
-/// Closes [ticket], prompting confirmation first if the ticket is currently running,
-/// and shows a completion toast once closed when idle/paused.
+/// Closes [ticket], prompting confirmation first if the ticket is currently running.
+/// Confirmation or error toasts are emitted once [TicketDetailBloc] confirms the
+/// Hub outcome via [TicketActionOutcomeListener].
 Future<void> closeTicketWithGuard(
   BuildContext context, {
   required TicketSummary? ticket,
@@ -42,7 +43,6 @@ Future<void> closeTicketWithGuard(
   String? reason,
 }) async {
   final bloc = context.read<TicketDetailBloc>();
-  final toast = ActionToastScope.maybeOf(context);
   if (ticket?.phase.isWorking == true) {
     final confirmed = await showConfirmActionDialog(
       context,
@@ -55,20 +55,58 @@ Future<void> closeTicketWithGuard(
     if (!confirmed) return;
   }
   bloc.add(TicketCloseRequested(ticketId: ticketId, reason: reason));
-  toast?.showInfo('已结束工单 $ticketId（发送新消息可随时重开）');
 }
 
-/// Archives [ticketId] immediately and surfaces a 5-second Undo toast.
+/// Dispatches [TicketArchiveRequested] for [ticketId].
+/// The 5-second Undo toast or error toast is emitted once [TicketDetailBloc]
+/// confirms the Hub outcome via [TicketActionOutcomeListener].
 void archiveTicketWithUndo(
   BuildContext context, {
   required String ticketId,
   String? reason,
 }) {
   final bloc = context.read<TicketDetailBloc>();
-  final toast = ActionToastScope.maybeOf(context);
   bloc.add(TicketArchiveRequested(ticketId: ticketId, reason: reason));
-  toast?.showUndo(
-    message: '已归档工单 $ticketId',
-    onUndo: () => bloc.add(TicketUnarchiveRequested(ticketId: ticketId)),
-  );
+}
+
+/// Mounts a [BlocListener] inside [ActionToastHost] that surfaces confirmed
+/// ticket close, archive, and unarchive outcomes regardless of which stage is open.
+class TicketActionOutcomeListener extends StatelessWidget {
+  final Widget child;
+
+  const TicketActionOutcomeListener({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocListener<TicketDetailBloc, TicketDetailState>(
+      listenWhen: (prev, next) =>
+          prev.actionOutcomeNonce != next.actionOutcomeNonce &&
+          next.lastActionOutcome != null,
+      listener: (context, detail) {
+        final outcome = detail.lastActionOutcome;
+        if (outcome == null) return;
+        final toast = ActionToastScope.maybeOf(context);
+        if (toast == null) return;
+        if (!outcome.succeeded) {
+          toast.showError(outcome.errorMessage ?? '操作失败');
+          return;
+        }
+        switch (outcome.kind) {
+          case TicketActionKind.close:
+            toast.showInfo('已结束工单 ${outcome.ticketId}（发送新消息可随时重开）');
+          case TicketActionKind.archive:
+            final bloc = context.read<TicketDetailBloc>();
+            toast.showUndo(
+              message: '已归档工单 ${outcome.ticketId}',
+              onUndo: () => bloc.add(
+                TicketUnarchiveRequested(ticketId: outcome.ticketId),
+              ),
+            );
+          case TicketActionKind.unarchive:
+            toast.showInfo('已取消归档工单 ${outcome.ticketId}');
+        }
+      },
+      child: child,
+    );
+  }
 }

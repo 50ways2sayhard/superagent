@@ -162,7 +162,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       await boardCubit.startBacklogTicket(widget.ticket.id);
       toast?.showInfo('已启动任务「${widget.ticket.displayTitle}」');
     } catch (e) {
-      toast?.showInfo(formatHubError(e, fallbackPrefix: '启动任务失败'));
+      toast?.showError(formatHubError(e, fallbackPrefix: '启动任务失败'));
     }
   }
 
