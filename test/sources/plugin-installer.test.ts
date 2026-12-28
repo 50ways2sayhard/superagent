@@ -4,8 +4,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { delimiter, join, resolve } from 'node:path'
 import { resolvePluginEntryDir } from '../../src/adapters/sources/plugin/discovery.ts'
 import {
   PluginConfirmationRequiredError,
@@ -604,4 +604,315 @@ test('PluginInstaller.update with confirm hook fetches remote source once and ga
   assert.equal(updated.plugin.version, '2.0.0')
   assert.equal(cloneCount, 3)
   assert.equal(existsSync(join(pluginsDir, 'remote-plug', 'setup-done.txt')), true)
+})
+
+test('PluginInstaller.runSetup installs prerequisites, re-probes, runs setup steps, and handles optional/required/setup failures', async () => {
+  const root = tempDir('sa-run-setup-')
+  const pluginsDir = join(root, 'plugins')
+  const fakeBinDir = join(root, 'bin')
+  mkdirSync(fakeBinDir, { recursive: true })
+
+  // 1) Prerequisite installation + re-probe + setup execution + onReload
+  const prereqSrc = join(root, 'prereq-src')
+  writeVersionedPlugin(prereqSrc, {
+    id: 'setup-prereq',
+    version: '1.0.0',
+    sourceName: 'setupprereq',
+    setupScript:
+      "import { writeFileSync } from 'node:fs'; writeFileSync('setup-ran.txt', 'ok'); console.log('setup-step-ok')\n",
+  })
+  writeFileSync(
+    join(prereqSrc, 'plugin.yaml'),
+    `id: setup-prereq
+name: Setup Prereq
+version: 1.0.0
+sourceName: setupprereq
+prerequisites:
+  - id: fake-cli
+    label: Fake CLI
+    kind: binary
+    command: fake-cli-tool-sa-test
+    install:
+      darwin: echo install-fake-cli
+      linux: echo install-fake-cli
+      default: echo install-fake-cli
+setup:
+  steps:
+    - label: Run setup script
+      command: ${process.execPath}
+      args: [./setup.mjs]
+      timeoutSec: 30
+entry:
+  command: node
+  args: [./index.mjs]
+`,
+    'utf8',
+  )
+
+  const envWithFakeBin: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${fakeBinDir}${delimiter}${process.env.PATH ?? ''}`,
+  }
+  const prereqInstaller = new PluginInstaller({
+    pluginsDir,
+    platform: 'linux',
+    env: envWithFakeBin,
+    probeExec: async () => ({ stdout: '1.2.3\n', stderr: '' }),
+    execCmd: async (cmd, args, opts) => {
+      if (args.some((a) => a.includes('echo install-fake-cli'))) {
+        const fakeBinPath = join(fakeBinDir, 'fake-cli-tool-sa-test')
+        writeFileSync(fakeBinPath, '#!/bin/sh\necho 1.2.3\n', 'utf8')
+        chmodSync(fakeBinPath, 0o755)
+        return { exitCode: 0, stdout: 'installed fake-cli', stderr: '' }
+      }
+      if (cmd === process.execPath && opts?.cwd) {
+        const out = execFileSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8' })
+        return { exitCode: 0, stdout: out, stderr: '' }
+      }
+      return { exitCode: 1, stdout: '', stderr: `unexpected command: ${cmd}` }
+    },
+  })
+
+  const installed = await prereqInstaller.install({
+    source: prereqSrc,
+    runPrerequisites: false,
+    runSetup: false,
+    skipSelfCheck: true,
+  })
+  assert.equal(installed.ok, true, installed.error ?? '')
+  assert.equal(installed.prerequisites[0]?.status, 'missing')
+  assert.equal(existsSync(join(pluginsDir, 'setup-prereq', 'setup-ran.txt')), false)
+
+  const setupRes = await prereqInstaller.runSetup({
+    id: 'setup-prereq',
+    runPrerequisites: true,
+    skipSelfCheck: true,
+    onReload: async () => 2,
+  })
+  assert.equal(setupRes.ok, true, setupRes.error ?? '')
+  assert.equal(setupRes.reloadedCount, 2)
+  assert.equal(setupRes.prerequisites[0]?.status, 'ok')
+  assert.equal(setupRes.plugin.prerequisiteStatus?.[0]?.status, 'ok')
+  assert.equal(existsSync(join(pluginsDir, 'setup-prereq', 'setup-ran.txt')), true)
+  assert.equal(setupRes.installLogPath, join(pluginsDir, 'setup-prereq', 'install.log'))
+  const prereqLog = prereqInstaller.readInstallLog('setup-prereq').content
+  assert.match(prereqLog, /installed fake-cli/)
+  assert.match(prereqLog, /setup-step-ok/)
+
+  // 2) Optional prerequisite failure does not block setup steps
+  const optSrc = join(root, 'opt-src')
+  writeVersionedPlugin(optSrc, {
+    id: 'opt-prereq',
+    version: '1.0.0',
+    sourceName: 'optprereq',
+    setupScript:
+      "import { writeFileSync } from 'node:fs'; writeFileSync('opt-setup-ran.txt', 'ok'); console.log('opt-setup-ok')\n",
+  })
+  writeFileSync(
+    join(optSrc, 'plugin.yaml'),
+    `id: opt-prereq
+name: Optional Prereq
+version: 1.0.0
+sourceName: optprereq
+prerequisites:
+  - id: opt-tool
+    label: Optional Tool
+    kind: binary
+    command: definitely-missing-optional-tool-xyz
+    optional: true
+    install:
+      linux: echo install-optional-tool
+      default: echo install-optional-tool
+setup:
+  steps:
+    - label: Run optional setup
+      command: ${process.execPath}
+      args: [./setup.mjs]
+      timeoutSec: 30
+entry:
+  command: node
+  args: [./index.mjs]
+`,
+    'utf8',
+  )
+
+  const optInstaller = new PluginInstaller({
+    pluginsDir,
+    platform: 'linux',
+    execCmd: async (cmd, args, opts) => {
+      if (args.some((a) => a.includes('echo install-optional-tool'))) {
+        return { exitCode: 1, stdout: '', stderr: 'optional tool failed' }
+      }
+      if (cmd === process.execPath && opts?.cwd) {
+        const out = execFileSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8' })
+        return { exitCode: 0, stdout: out, stderr: '' }
+      }
+      return { exitCode: 1, stdout: '', stderr: `unexpected command: ${cmd}` }
+    },
+  })
+  const optInstalled = await optInstaller.install({
+    source: optSrc,
+    runPrerequisites: false,
+    runSetup: false,
+    skipSelfCheck: true,
+  })
+  assert.equal(optInstalled.ok, true, optInstalled.error ?? '')
+
+  const optSetupRes = await optInstaller.runSetup({
+    id: 'opt-prereq',
+    runPrerequisites: true,
+    skipSelfCheck: true,
+  })
+  assert.equal(optSetupRes.ok, true, optSetupRes.error ?? '')
+  assert.equal(optSetupRes.logs.length, 2)
+  assert.equal(optSetupRes.logs[0]?.ok, false)
+  assert.equal(optSetupRes.logs[1]?.ok, true)
+  assert.equal(existsSync(join(pluginsDir, 'opt-prereq', 'opt-setup-ran.txt')), true)
+
+  // 3) Required prerequisite failure aborts before setup steps and appends to entryDir/install.log
+  const reqFailSrc = join(root, 'req-fail-src')
+  writeVersionedPlugin(reqFailSrc, {
+    id: 'req-fail-plug',
+    version: '1.0.0',
+    sourceName: 'reqfailplug',
+    setupScript:
+      "import { writeFileSync } from 'node:fs'; writeFileSync('should-not-exist.txt', 'nope')\n",
+  })
+  writeFileSync(
+    join(reqFailSrc, 'plugin.yaml'),
+    `id: req-fail-plug
+name: Required Fail Plug
+version: 1.0.0
+sourceName: reqfailplug
+prerequisites:
+  - id: req-tool
+    label: Required Tool
+    kind: binary
+    command: definitely-missing-required-tool-xyz
+    install:
+      linux: echo install-required-tool
+      default: echo install-required-tool
+setup:
+  steps:
+    - label: Should not run
+      command: ${process.execPath}
+      args: [./setup.mjs]
+      timeoutSec: 30
+entry:
+  command: node
+  args: [./index.mjs]
+`,
+    'utf8',
+  )
+
+  const reqFailInstaller = new PluginInstaller({
+    pluginsDir,
+    platform: 'linux',
+    execCmd: async (_cmd, args) => {
+      if (args.some((a) => a.includes('echo install-required-tool'))) {
+        return { exitCode: 1, stdout: '', stderr: 'required prereq boom' }
+      }
+      return { exitCode: 1, stdout: '', stderr: 'setup should not have been called' }
+    },
+  })
+  const reqInstalled = await reqFailInstaller.install({
+    source: reqFailSrc,
+    runPrerequisites: false,
+    runSetup: false,
+    skipSelfCheck: true,
+  })
+  assert.equal(reqInstalled.ok, true, reqInstalled.error ?? '')
+
+  const reqFailRes = await reqFailInstaller.runSetup({
+    id: 'req-fail-plug',
+    runPrerequisites: true,
+    skipSelfCheck: true,
+  })
+  assert.equal(reqFailRes.ok, false)
+  assert.match(reqFailRes.error ?? '', /required prereq boom/)
+  assert.equal(reqFailRes.installedDir, join(pluginsDir, 'req-fail-plug'))
+  assert.equal(reqFailRes.installLogPath, join(pluginsDir, 'req-fail-plug', 'install.log'))
+  assert.equal(existsSync(join(pluginsDir, 'req-fail-plug', 'should-not-exist.txt')), false)
+  assert.match(reqFailInstaller.readInstallLog('req-fail-plug').content, /required prereq boom/)
+
+  // 4) Setup step failure writes failure log to entryDir/install.log and returns error
+  const setupFailSrc = join(root, 'setup-fail-src')
+  writeVersionedPlugin(setupFailSrc, {
+    id: 'setup-fail-plug',
+    version: '1.0.0',
+    sourceName: 'setupfailplug',
+    setupScript: "console.error('setup step boom'); process.exit(1)\n",
+  })
+  const setupFailInstaller = new PluginInstaller({ pluginsDir, platform: 'linux' })
+  const setupFailInstalled = await setupFailInstaller.install({
+    source: setupFailSrc,
+    runSetup: false,
+    skipSelfCheck: true,
+  })
+  assert.equal(setupFailInstalled.ok, true, setupFailInstalled.error ?? '')
+
+  const setupFailRes = await setupFailInstaller.runSetup({
+    id: 'setup-fail-plug',
+    skipSelfCheck: true,
+  })
+  assert.equal(setupFailRes.ok, false)
+  assert.match(setupFailRes.error ?? '', /setup step boom/)
+  assert.equal(setupFailRes.installedDir, join(pluginsDir, 'setup-fail-plug'))
+  assert.equal(setupFailRes.installLogPath, join(pluginsDir, 'setup-fail-plug', 'install.log'))
+  assert.match(setupFailInstaller.readInstallLog('setup-fail-plug').content, /setup step boom/)
+})
+
+test('PluginInstaller.runSetup runs setup in linked source dir while writing logs to entryDir', async () => {
+  const root = tempDir('sa-run-setup-link-')
+  const pluginsDir = join(root, 'plugins')
+  const linkSrcDir = join(root, 'linked-plugin-src')
+
+  writeVersionedPlugin(linkSrcDir, {
+    id: 'linked-setup-plug',
+    version: '1.0.0',
+    sourceName: 'linkedsetupplug',
+    setupScript:
+      "import { writeFileSync } from 'node:fs'; writeFileSync('linked-setup-marker.txt', process.cwd()); console.log('linked-setup-ok')\n",
+  })
+
+  const installer = new PluginInstaller({ pluginsDir, platform: 'linux' })
+  const linkInstall = await installer.install({
+    source: linkSrcDir,
+    mode: 'link',
+    runSetup: false,
+    skipSelfCheck: true,
+  })
+  assert.equal(linkInstall.ok, true, linkInstall.error ?? '')
+
+  const entryDir = join(pluginsDir, 'linked-setup-plug')
+  const okRes = await installer.runSetup({
+    id: 'linked-setup-plug',
+    skipSelfCheck: true,
+  })
+  assert.equal(okRes.ok, true, okRes.error ?? '')
+  assert.equal(okRes.mode, 'link')
+  assert.equal(okRes.installedDir, entryDir)
+  assert.equal(okRes.installLogPath, join(entryDir, 'install.log'))
+  assert.equal(existsSync(join(linkSrcDir, 'linked-setup-marker.txt')), true)
+  assert.equal(existsSync(join(entryDir, 'linked-setup-marker.txt')), false)
+  assert.equal(existsSync(join(linkSrcDir, 'install.log')), false)
+  assert.match(readFileSync(join(entryDir, 'install.log'), 'utf8'), /linked-setup-ok/)
+
+  // Failing setup in link mode still writes failure log to entryDir/install.log, not linkSrcDir
+  writeFileSync(
+    join(linkSrcDir, 'setup.mjs'),
+    "console.error('linked setup failed'); process.exit(1)\n",
+    'utf8',
+  )
+  const failRes = await installer.runSetup({
+    id: 'linked-setup-plug',
+    skipSelfCheck: true,
+  })
+  assert.equal(failRes.ok, false)
+  assert.equal(failRes.mode, 'link')
+  assert.equal(failRes.installedDir, entryDir)
+  assert.equal(failRes.installLogPath, join(entryDir, 'install.log'))
+  assert.match(failRes.error ?? '', /linked setup failed/)
+  assert.equal(existsSync(join(linkSrcDir, 'install.log')), false)
+  assert.match(readFileSync(join(entryDir, 'install.log'), 'utf8'), /linked setup failed/)
 })

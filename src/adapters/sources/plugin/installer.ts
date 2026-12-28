@@ -684,58 +684,20 @@ export class PluginInstaller {
         )
       }
 
-      // Optional user-approved prerequisite installation.
-      if (input.runPrerequisites === true) {
-        for (const p of prerequisites) {
-          if (p.status === 'ok' || !p.installCommand) continue
-          const stepLog = await this.runShellCommandLogged(
-            `install prerequisite: ${p.label}`,
-            p.installCommand,
-            tmpdir(),
-            DEFAULT_STEP_TIMEOUT_SEC * 1_000,
-          )
-          logs.push(stepLog)
-          if (!stepLog.ok && !p.optional) {
-            return this.writeFailedInstallResult(
-              destDir,
-              manifest,
-              mode,
-              prerequisites,
-              logs,
-              stepLog.stderr || `prerequisite "${p.id}" installation failed`,
-            )
-          }
-        }
-        prerequisites = await probePrerequisites(manifest.prerequisites, {
-          env: this.env,
-          platform: this.platform,
-          exec: this.probeExec,
-        })
+      const setupOutcome = await this.runPrerequisitesAndSetup({
+        manifest,
+        mode,
+        destDir,
+        setupWorkDir: workDir,
+        runPrerequisites: input.runPrerequisites,
+        runSetup: input.runSetup,
+        logs,
+        initialPrerequisites: prerequisites,
+      })
+      if (!setupOutcome.ok) {
+        return setupOutcome.failure
       }
-
-      // Plugin-private setup steps (inside plugin directory only).
-      if (input.runSetup !== false && manifest.setup?.steps.length) {
-        for (const step of manifest.setup.steps) {
-          const stepLog = await this.runExecStepLogged(
-            step.label,
-            step.command,
-            step.args ?? [],
-            workDir,
-            step.timeoutSec,
-          )
-          logs.push(stepLog)
-          if (!stepLog.ok) {
-            return this.writeFailedInstallResult(
-              destDir,
-              manifest,
-              mode,
-              prerequisites,
-              logs,
-              stepLog.stderr || `setup step "${step.label}" failed`,
-            )
-          }
-        }
-      }
+      prerequisites = setupOutcome.prerequisites
 
       const selfCheck = input.skipSelfCheck ? undefined : await this.selfCheckPlugin(manifest)
       const now = this.now()
@@ -847,6 +809,90 @@ export class PluginInstaller {
     }
   }
 
+  private async runPrerequisitesAndSetup(input: {
+    manifest: InstalledPluginManifest
+    mode: PluginInstallMode
+    destDir: string
+    setupWorkDir: string
+    runPrerequisites?: boolean
+    runSetup?: boolean
+    logs: PluginStepExecutionLog[]
+    initialPrerequisites?: PluginPrerequisiteStatus[]
+  }): Promise<
+    | { ok: true; prerequisites: PluginPrerequisiteStatus[] }
+    | { ok: false; failure: PluginInstallResult }
+  > {
+    const { manifest, mode, destDir, setupWorkDir, logs } = input
+    let prerequisites =
+      input.initialPrerequisites ??
+      (await probePrerequisites(manifest.prerequisites, {
+        env: this.env,
+        platform: this.platform,
+        exec: this.probeExec,
+      }))
+
+    // Optional user-approved prerequisite installation.
+    if (input.runPrerequisites === true) {
+      for (const p of prerequisites) {
+        if (p.status === 'ok' || !p.installCommand) continue
+        const stepLog = await this.runShellCommandLogged(
+          `install prerequisite: ${p.label}`,
+          p.installCommand,
+          tmpdir(),
+          DEFAULT_STEP_TIMEOUT_SEC * 1_000,
+        )
+        logs.push(stepLog)
+        if (!stepLog.ok && !p.optional) {
+          return {
+            ok: false,
+            failure: this.writeFailedInstallResult(
+              destDir,
+              manifest,
+              mode,
+              prerequisites,
+              logs,
+              stepLog.stderr || `prerequisite "${p.id}" installation failed`,
+            ),
+          }
+        }
+      }
+      prerequisites = await probePrerequisites(manifest.prerequisites, {
+        env: this.env,
+        platform: this.platform,
+        exec: this.probeExec,
+      })
+    }
+
+    // Plugin-private setup steps (inside plugin directory only).
+    if (input.runSetup !== false && manifest.setup?.steps.length) {
+      for (const step of manifest.setup.steps) {
+        const stepLog = await this.runExecStepLogged(
+          step.label,
+          step.command,
+          step.args ?? [],
+          setupWorkDir,
+          step.timeoutSec,
+        )
+        logs.push(stepLog)
+        if (!stepLog.ok) {
+          return {
+            ok: false,
+            failure: this.writeFailedInstallResult(
+              destDir,
+              manifest,
+              mode,
+              prerequisites,
+              logs,
+              stepLog.stderr || `setup step "${step.label}" failed`,
+            ),
+          }
+        }
+      }
+    }
+
+    return { ok: true, prerequisites }
+  }
+
   private writeFailedInstallResult(
     destDir: string,
     manifest: InstalledPluginManifest,
@@ -898,67 +944,19 @@ export class PluginInstaller {
     const logPath = join(entryDir, 'install.log')
     const logs: PluginStepExecutionLog[] = []
 
-    let prerequisites = await probePrerequisites(manifest.prerequisites, {
-      env: this.env,
-      platform: this.platform,
-      exec: this.probeExec,
+    const setupOutcome = await this.runPrerequisitesAndSetup({
+      manifest,
+      mode,
+      destDir: entryDir,
+      setupWorkDir: manifest.dir,
+      runPrerequisites: input.runPrerequisites,
+      runSetup: input.runSetup,
+      logs,
     })
-    if (input.runPrerequisites === true) {
-      for (const p of prerequisites) {
-        if (p.status === 'ok' || !p.installCommand) continue
-        const stepLog = await this.runShellCommandLogged(
-          `install prerequisite: ${p.label}`,
-          p.installCommand,
-          tmpdir(),
-          DEFAULT_STEP_TIMEOUT_SEC * 1_000,
-        )
-        logs.push(stepLog)
-        if (!stepLog.ok && !p.optional) {
-          this.appendInstallLogs(logPath, logs)
-          return {
-            ok: false,
-            plugin: { ...manifest, prerequisiteStatus: prerequisites },
-            installedDir: entryDir,
-            mode,
-            prerequisites,
-            logs,
-            installLogPath: logPath,
-            error: stepLog.stderr || `prerequisite "${p.id}" installation failed`,
-          }
-        }
-      }
-      prerequisites = await probePrerequisites(manifest.prerequisites, {
-        env: this.env,
-        platform: this.platform,
-        exec: this.probeExec,
-      })
+    if (!setupOutcome.ok) {
+      return setupOutcome.failure
     }
-
-    if (input.runSetup !== false && manifest.setup?.steps.length) {
-      for (const step of manifest.setup.steps) {
-        const stepLog = await this.runExecStepLogged(
-          step.label,
-          step.command,
-          step.args ?? [],
-          manifest.dir,
-          step.timeoutSec,
-        )
-        logs.push(stepLog)
-        if (!stepLog.ok) {
-          this.appendInstallLogs(logPath, logs)
-          return {
-            ok: false,
-            plugin: { ...manifest, prerequisiteStatus: prerequisites },
-            installedDir: entryDir,
-            mode,
-            prerequisites,
-            logs,
-            installLogPath: logPath,
-            error: stepLog.stderr || `setup step "${step.label}" failed`,
-          }
-        }
-      }
-    }
+    const { prerequisites } = setupOutcome
 
     this.appendInstallLogs(logPath, logs)
     const selfCheck = input.skipSelfCheck ? undefined : await this.selfCheckPlugin(manifest)
