@@ -73,7 +73,13 @@ async function readConversationWithLongPoll(
   }
 }
 
-function snapshot(d: ClientApiDeps, ref: string, after: number, activityAfter?: number) {
+function snapshot(
+  d: ClientApiDeps,
+  ref: string,
+  after: number,
+  activityAfter?: number,
+  includeInputs = false,
+) {
   const ticket = d.inspect.ticketPollState(ref)
   const why = ticket ? null : d.inspect.why(ref)
   const ticketId = ticket?.id ?? why?.ticketId
@@ -83,6 +89,7 @@ function snapshot(d: ClientApiDeps, ref: string, after: number, activityAfter?: 
     ticketId && activityAfter !== undefined
       ? d.queries.listTicketActivity(ticketId, activityAfter)
       : []
+  const inputs = includeInputs ? (ticketId ? d.queries.listTicketInputs(ticketId) : []) : undefined
   let settled: boolean
   if (!t) settled = !!why && !['queued', 'accepted', 'unknown'].includes(why.outcome)
   else {
@@ -119,6 +126,7 @@ function snapshot(d: ClientApiDeps, ref: string, after: number, activityAfter?: 
     ...(activityAfter !== undefined
       ? { activityCursor: activity.at(-1)?.id ?? activityAfter }
       : {}),
+    ...(inputs !== undefined ? { inputs } : {}),
     settled,
   }
 }
@@ -129,10 +137,11 @@ async function pollUpdates(
   after: number,
   waitMs: number,
   activityAfter?: number,
+  includeInputs = false,
 ) {
   const deadline = Date.now() + waitMs
   for (;;) {
-    const state = snapshot(d, ref, after, activityAfter)
+    const state = snapshot(d, ref, after, activityAfter, includeInputs)
     const remaining = deadline - Date.now()
     if (state.messages.length > 0 || state.activity.length > 0 || state.settled || remaining <= 0)
       return state
@@ -286,6 +295,7 @@ export const conversationRoutes: Record<string, RouteDef> = {
         Number(b.after) || 0,
         Math.min(Number(b.waitMs) || 0, MAX_WAIT_MS),
         b.activityAfter == null ? undefined : Number(b.activityAfter) || 0,
+        b.includeInputs === true,
       )
     },
   },

@@ -75,6 +75,7 @@ class _RejectedAskTransport extends FakeTransport {
     int after = 0,
     int? activityAfter,
     int waitMs = 0,
+    bool includeInputs = false,
   }) async {
     calls.add('updates:$ref');
     if (ref.startsWith('gui:instruct:')) {
@@ -89,6 +90,7 @@ class _RejectedAskTransport extends FakeTransport {
       after: after,
       activityAfter: activityAfter,
       waitMs: waitMs,
+      includeInputs: includeInputs,
     );
   }
 }
@@ -2687,6 +2689,7 @@ class _DelayedEvalFailTransport extends FakeTransport {
     int after = 0,
     int? activityAfter,
     int waitMs = 0,
+    bool includeInputs = false,
   }) async {
     onUpdates();
     if (ref.startsWith('gui:instruct:')) {
@@ -2709,6 +2712,7 @@ class _DelayedEvalFailTransport extends FakeTransport {
       after: after,
       activityAfter: activityAfter,
       waitMs: waitMs,
+      includeInputs: includeInputs,
     );
   }
 }
@@ -2752,6 +2756,7 @@ class _HubPersistedEvalFailTransport extends FakeTransport {
     int after = 0,
     int? activityAfter,
     int waitMs = 0,
+    bool includeInputs = false,
   }) async {
     if (ref.startsWith('gui:instruct:')) {
       if (shouldFail()) {
@@ -2787,6 +2792,7 @@ class _HubPersistedEvalFailTransport extends FakeTransport {
       after: after,
       activityAfter: activityAfter,
       waitMs: waitMs,
+      includeInputs: includeInputs,
     );
   }
 }
@@ -2830,6 +2836,7 @@ class _HubRouterClarifyTransport extends FakeTransport {
     int after = 0,
     int? activityAfter,
     int waitMs = 0,
+    bool includeInputs = false,
   }) async {
     if (ref.startsWith('gui:instruct:')) {
       if (shouldClarify()) {
@@ -2863,6 +2870,7 @@ class _HubRouterClarifyTransport extends FakeTransport {
       after: after,
       activityAfter: activityAfter,
       waitMs: waitMs,
+      includeInputs: includeInputs,
     );
   }
 }

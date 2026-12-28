@@ -86,6 +86,7 @@ class _BarrierTransport extends FakeTransport {
     int after = 0,
     int? activityAfter,
     int waitMs = 0,
+    bool includeInputs = false,
   }) async {
     if (postSendActive && postSendBarrier != null) {
       await postSendBarrier!.arrive('updates');
@@ -95,6 +96,7 @@ class _BarrierTransport extends FakeTransport {
       after: after,
       activityAfter: activityAfter,
       waitMs: waitMs,
+      includeInputs: includeInputs,
     );
   }
 }
@@ -129,6 +131,7 @@ class _TrackedUpdatesTransport extends FakeTransport {
     int after = 0,
     int? activityAfter,
     int waitMs = 0,
+    bool includeInputs = false,
   }) async {
     inFlightUpdates++;
     if (inFlightUpdates > maxInFlightUpdates) {
@@ -143,6 +146,7 @@ class _TrackedUpdatesTransport extends FakeTransport {
         after: after,
         activityAfter: activityAfter,
         waitMs: waitMs,
+        includeInputs: includeInputs,
       );
     } finally {
       inFlightUpdates--;
@@ -232,6 +236,7 @@ class _GatedTransport extends FakeTransport {
     int after = 0,
     int? activityAfter,
     int waitMs = 0,
+    bool includeInputs = false,
   }) async {
     if (onUpdates != null) {
       return onUpdates!(ref, after, activityAfter, waitMs);
@@ -241,6 +246,7 @@ class _GatedTransport extends FakeTransport {
       after: after,
       activityAfter: activityAfter,
       waitMs: waitMs,
+      includeInputs: includeInputs,
     );
   }
 }

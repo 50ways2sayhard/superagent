@@ -476,6 +476,7 @@ class FakeTransport implements SuperAgentTransport {
     int after = 0,
     int? activityAfter,
     int waitMs = 0,
+    bool includeInputs = false,
   }) async {
     calls.add('updates:$ref');
     String? targetId;
@@ -498,7 +499,11 @@ class FakeTransport implements SuperAgentTransport {
       targetId = ref;
     }
     if (targetId == null) {
-      return const TicketUpdatesSnapshot(outcome: 'unknown', settled: true);
+      return TicketUpdatesSnapshot(
+        outcome: 'unknown',
+        inputs: includeInputs ? const [] : null,
+        settled: true,
+      );
     }
     final all = ticketMessages[targetId] ?? const [];
     final newer = all.where((m) => m.id > after).toList();
@@ -516,6 +521,9 @@ class FakeTransport implements SuperAgentTransport {
       retryAt: ticket?.retryAt,
       assignee: const {'agent': 'claude_code', 'profile': 'claude'},
       messages: newer,
+      inputs: includeInputs
+          ? List.unmodifiable(ticketInputs[targetId] ?? const [])
+          : null,
       cursor: all.isEmpty ? after : all.last.id,
       activity: newerActivity,
       activityCursor: activityAfter == null

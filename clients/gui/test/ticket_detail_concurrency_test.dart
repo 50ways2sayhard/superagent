@@ -1,0 +1,640 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+
+import 'support/fake_transport.dart';
+
+/// Deterministic rendezvous barrier: every caller blocks until [expected]
+/// distinct operations have entered concurrently.
+class _ConcurrencyBarrier {
+  final int expected;
+  final Set<String> arrived = <String>{};
+  final Completer<void> _release = Completer<void>();
+
+  _ConcurrencyBarrier(this.expected);
+
+  Future<void> get done => _release.future.timeout(
+    const Duration(seconds: 3),
+    onTimeout: () => throw TimeoutException(
+      'Expected $expected concurrent operations, only saw: $arrived',
+    ),
+  );
+
+  Future<void> arrive(String label) {
+    arrived.add(label);
+    if (arrived.length >= expected && !_release.isCompleted) {
+      _release.complete();
+    }
+    return done;
+  }
+}
+
+class _TicketDetailTestTransport extends FakeTransport {
+  _ConcurrencyBarrier? syncBarrier;
+  _ConcurrencyBarrier? mutationRefreshBarrier;
+  bool omitInputsOnUpdates = false;
+  bool lastUpdatesIncludeInputs = false;
+
+  Completer<TraceEntryView>? runArchiveGate;
+  Future<TraceEntryView> Function(String assignmentId)? onRunArchive;
+  final List<String> runArchiveCalls = [];
+  int messagesCallCount = 0;
+
+  @override
+  Future<List<TicketSummary>> tickets() async {
+    if (mutationRefreshBarrier != null) {
+      await mutationRefreshBarrier!.arrive('tickets');
+    }
+    return super.tickets();
+  }
+
+  @override
+  Future<List<DeliverableView>> deliverables({String? ticketId}) async {
+    if (ticketId == null && syncBarrier != null) {
+      await syncBarrier!.arrive('global_deliverables');
+    }
+    return super.deliverables(ticketId: ticketId);
+  }
+
+  @override
+  Future<TicketConversation> messages(String ticketId) async {
+    messagesCallCount++;
+    if (syncBarrier != null) {
+      await syncBarrier!.arrive('reload_messages');
+    }
+    if (mutationRefreshBarrier != null) {
+      await mutationRefreshBarrier!.arrive('reload_messages');
+    }
+    return super.messages(ticketId);
+  }
+
+  @override
+  Future<TicketUpdatesSnapshot> updates({
+    required String ref,
+    int after = 0,
+    int? activityAfter,
+    int waitMs = 0,
+    bool includeInputs = false,
+  }) async {
+    lastUpdatesIncludeInputs = includeInputs;
+    final snap = await super.updates(
+      ref: ref,
+      after: after,
+      activityAfter: activityAfter,
+      waitMs: waitMs,
+      includeInputs: omitInputsOnUpdates ? false : includeInputs,
+    );
+    return snap;
+  }
+
+  @override
+  Future<TraceEntryView> runArchive(String assignmentId) async {
+    runArchiveCalls.add(assignmentId);
+    final handler = onRunArchive;
+    if (handler != null) {
+      return handler(assignmentId);
+    }
+    final gate = runArchiveGate;
+    if (gate != null) {
+      return gate.future;
+    }
+    return super.runArchive(assignmentId);
+  }
+}
+
+Future<({ConnectionBloc conn, TicketBoardCubit board, TicketDetailBloc detail})>
+_setupConnected(_TicketDetailTestTransport transport) async {
+  final conn = ConnectionBloc(
+    clientFactory: ({required baseUrl, required token}) => transport,
+  );
+  final board = TicketBoardCubit(connection: conn);
+  final detail = TicketDetailBloc(connection: conn, board: board);
+  addTearDown(() {
+    detail.close();
+    board.close();
+    conn.close();
+  });
+
+  conn.add(
+    const ConnectionRequested(
+      hubUrl: 'http://127.0.0.1:7788',
+      token: 'tok-alice',
+    ),
+  );
+  await conn.stream.firstWhere((s) => s.phase == HubConnectionPhase.connected);
+  return (conn: conn, board: board, detail: detail);
+}
+
+void main() {
+  group('TicketDetailBloc polling includeInputs', () {
+    test('_onPolled requests includeInputs and calls messages() zero times when updates() returns inputs', () async {
+      final transport = _TicketDetailTestTransport();
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+
+      final baselineMessagesCalls = transport.messagesCallCount;
+      expect(baselineMessagesCalls, greaterThanOrEqualTo(1));
+
+      // Append a new agent message and a new user input, then poll.
+      transport.ticketMessages['T-101'] = [
+        ...(transport.ticketMessages['T-101'] ?? const []),
+        const TicketMessage(id: 99, body: 'incremental reply', at: 5000),
+      ];
+      transport.ticketInputs['T-101'] = [
+        ...(transport.ticketInputs['T-101'] ?? const []),
+        const TicketInput(
+          id: 'trigger:cli:reply:new-1',
+          source: 'cli',
+          author: 'alice',
+          text: 'follow-up from cli',
+          at: 4999,
+        ),
+      ];
+
+      final done = Completer<void>();
+      detail.add(TicketDetailPolled(done));
+      await done.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isTrue);
+      expect(transport.messagesCallCount, baselineMessagesCalls);
+      expect(
+        detail.state.messages.any((m) => m.body == 'incremental reply'),
+        isTrue,
+      );
+      expect(
+        detail.state.inputs.any((i) => i.text == 'follow-up from cli'),
+        isTrue,
+      );
+    });
+
+    test('_onPolled falls back to messages() when older Hub omits inputs from updates()', () async {
+      final transport = _TicketDetailTestTransport()
+        ..omitInputsOnUpdates = true;
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+
+      final baselineMessagesCalls = transport.messagesCallCount;
+
+      transport.ticketMessages['T-101'] = [
+        ...(transport.ticketMessages['T-101'] ?? const []),
+        const TicketMessage(id: 100, body: 'fallback reply', at: 5100),
+      ];
+      transport.ticketInputs['T-101'] = [
+        ...(transport.ticketInputs['T-101'] ?? const []),
+        const TicketInput(
+          id: 'trigger:cli:reply:fallback-1',
+          source: 'cli',
+          author: 'alice',
+          text: 'fallback input',
+          at: 5099,
+        ),
+      ];
+
+      final done = Completer<void>();
+      detail.add(TicketDetailPolled(done));
+      await done.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isTrue);
+      expect(transport.messagesCallCount, baselineMessagesCalls + 1);
+      expect(
+        detail.state.inputs.any((i) => i.text == 'fallback input'),
+        isTrue,
+      );
+    });
+  });
+
+  group('TicketDetailBloc concurrency & parallelization', () {
+    test(
+      '_onSynced runs global deliverables() concurrently with _reload()',
+      () async {
+        final transport = _TicketDetailTestTransport();
+        final (:conn, :board, :detail) = await _setupConnected(transport);
+
+        detail.add(const TicketPanelOpened('T-101'));
+        await detail.stream.firstWhere(
+          (s) => s.openTicketId == 'T-101' && !s.isLoading,
+        );
+
+        // Install a 2-party barrier so _onSynced only finishes if global
+        // deliverables() and _reload() (messages) overlap concurrently.
+        final barrier = _ConcurrencyBarrier(2);
+        transport.syncBarrier = barrier;
+
+        conn.add(const ConnectionRefreshed());
+        await barrier.done;
+        expect(
+          barrier.arrived,
+          containsAll(<String>['global_deliverables', 'reload_messages']),
+        );
+        transport.syncBarrier = null;
+      },
+    );
+
+    final mutationCases = <({String name, TicketDetailEvent event})>[
+      (
+        name: 'stop',
+        event: const TicketStopRequested(ticketId: 'T-101', reason: 'test'),
+      ),
+      (name: 'retry', event: const TicketRetryRequested(ticketId: 'T-101')),
+      (
+        name: 'close',
+        event: const TicketCloseRequested(ticketId: 'T-101', reason: 'done'),
+      ),
+      (
+        name: 'archive',
+        event: const TicketArchiveRequested(ticketId: 'T-101', reason: 'done'),
+      ),
+      (
+        name: 'unarchive',
+        event: const TicketUnarchiveRequested(ticketId: 'T-101'),
+      ),
+    ];
+
+    for (final c in mutationCases) {
+      test(
+        '${c.name} runs _board.refresh() and _reload() concurrently',
+        () async {
+          final transport = _TicketDetailTestTransport();
+          final (:conn, :board, :detail) = await _setupConnected(transport);
+
+          detail.add(const TicketPanelOpened('T-101'));
+          await detail.stream.firstWhere(
+            (s) => s.openTicketId == 'T-101' && !s.isLoading,
+          );
+
+          if (c.name == 'unarchive') {
+            await transport.archiveTicket(ticketId: 'T-101');
+          }
+
+          final barrier = _ConcurrencyBarrier(2);
+          transport.mutationRefreshBarrier = barrier;
+
+          detail.add(c.event);
+
+          await barrier.done;
+          expect(
+            barrier.arrived,
+            containsAll(<String>['tickets', 'reload_messages']),
+          );
+          transport.mutationRefreshBarrier = null;
+        },
+      );
+    }
+  });
+
+  group('TicketDetailBloc non-blocking runArchive', () {
+    test('_reload emits primary ticket state before runArchive resolves, then updates runDetails', () async {
+      final gate = Completer<TraceEntryView>();
+      final transport = _TicketDetailTestTransport()..runArchiveGate = gate;
+      transport.ticketTraces['T-101'] = const [
+        TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.ended',
+          assignmentId: 'A-reload-1',
+          data: {'status': 'ready'},
+        ),
+      ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      final loadedState = await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+
+      // Primary state emitted while runArchive is still pending.
+      expect(gate.isCompleted, isFalse);
+      expect(loadedState.messages, isNotEmpty);
+      expect(loadedState.runDetails.containsKey('A-reload-1'), isFalse);
+
+      // Resolve runArchive and verify runDetails updates asynchronously.
+      const detailEntry = TraceEntryView(
+        seq: 1,
+        at: 1000,
+        kind: 'assignment.ended',
+        assignmentId: 'A-reload-1',
+        data: {'status': 'ready', 'summary': 'done'},
+      );
+      gate.complete(detailEntry);
+
+      final updatedState = await detail.stream.firstWhere(
+        (s) => s.runDetails.containsKey('A-reload-1'),
+      );
+      expect(updatedState.runDetails['A-reload-1'], detailEntry);
+    });
+
+    test('_onPolled emits updated ticket state before runArchive resolves, then updates runDetails', () async {
+      final transport = _TicketDetailTestTransport();
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+
+      final gate = Completer<TraceEntryView>();
+      transport.runArchiveGate = gate;
+      transport.ticketMessages['T-101'] = [
+        ...(transport.ticketMessages['T-101'] ?? const []),
+        const TicketMessage(id: 201, body: 'polled msg', at: 6000),
+      ];
+      transport.ticketTraces['T-101'] = const [
+        TraceEntryView(
+          seq: 2,
+          at: 6000,
+          kind: 'assignment.started',
+          assignmentId: 'A-poll-1',
+          data: {},
+        ),
+      ];
+
+      final pollDone = Completer<void>();
+      detail.add(TicketDetailPolled(pollDone));
+      await pollDone.future;
+
+      // Poll completed and emitted new messages before runArchive resolved.
+      expect(gate.isCompleted, isFalse);
+      expect(detail.state.messages.any((m) => m.body == 'polled msg'), isTrue);
+      expect(detail.state.runDetails.containsKey('A-poll-1'), isFalse);
+
+      const detailEntry = TraceEntryView(
+        seq: 2,
+        at: 6000,
+        kind: 'assignment.started',
+        assignmentId: 'A-poll-1',
+        running: true,
+        data: {},
+      );
+      gate.complete(detailEntry);
+
+      final updatedState = await detail.stream.firstWhere(
+        (s) => s.runDetails.containsKey('A-poll-1'),
+      );
+      expect(updatedState.runDetails['A-poll-1'], detailEntry);
+    });
+
+    test('stale runArchive completion after switching tickets does not overwrite new ticket runDetails', () async {
+      final gate = Completer<TraceEntryView>();
+      final transport = _TicketDetailTestTransport()..runArchiveGate = gate;
+      transport.ticketTraces['T-101'] = const [
+        TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.ended',
+          assignmentId: 'A-stale-1',
+          data: {},
+        ),
+      ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+
+      // Switch to T-102 before T-101's runArchive resolves.
+      transport.runArchiveGate = null;
+      detail.add(const TicketPanelOpened('T-102'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-102' && !s.isLoading,
+      );
+
+      // Complete T-101's stale runArchive and let microtasks drain.
+      gate.complete(
+        const TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.ended',
+          assignmentId: 'A-stale-1',
+          data: {},
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(detail.state.openTicketId, 'T-102');
+      expect(detail.state.runDetails.containsKey('A-stale-1'), isFalse);
+    });
+
+    test('out-of-order background runArchive preserves newer ended response over slower started response', () async {
+      final startedGate = Completer<TraceEntryView>();
+      final endedGate = Completer<TraceEntryView>();
+      final gates = [startedGate, endedGate];
+      var callIdx = 0;
+
+      final transport = _TicketDetailTestTransport()
+        ..onRunArchive = (_) => gates[callIdx++].future;
+      transport.ticketTraces['T-101'] = const [
+        TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.started',
+          assignmentId: 'A-race-1',
+          data: {},
+        ),
+      ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+      expect(transport.runArchiveCalls, ['A-race-1']);
+
+      // Poll observes assignment.ended and kicks off a second runArchive fetch.
+      transport.ticketTraces['T-101'] = const [
+        TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.started',
+          assignmentId: 'A-race-1',
+          data: {},
+        ),
+        TraceEntryView(
+          seq: 2,
+          at: 2000,
+          kind: 'assignment.ended',
+          assignmentId: 'A-race-1',
+          data: {'status': 'ready'},
+        ),
+      ];
+      transport.ticketMessages['T-101'] = [
+        ...(transport.ticketMessages['T-101'] ?? const []),
+        const TicketMessage(id: 301, body: 'done', at: 2000),
+      ];
+      final pollDone = Completer<void>();
+      detail.add(TicketDetailPolled(pollDone));
+      await pollDone.future;
+      expect(transport.runArchiveCalls, ['A-race-1', 'A-race-1']);
+
+      // Faster ended response lands first.
+      const endedEntry = TraceEntryView(
+        seq: 2,
+        at: 2000,
+        kind: 'assignment.ended',
+        assignmentId: 'A-race-1',
+        running: false,
+        data: {'status': 'ready', 'summary': 'final'},
+      );
+      endedGate.complete(endedEntry);
+      await detail.stream.firstWhere(
+        (s) => s.runDetails['A-race-1'] == endedEntry,
+      );
+
+      // Slower started response arrives afterwards and must be ignored.
+      startedGate.complete(
+        const TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.started',
+          assignmentId: 'A-race-1',
+          running: true,
+          data: {'status': 'running'},
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(detail.state.runDetails['A-race-1'], endedEntry);
+    });
+
+    test('ticket re-entry (T-101 -> T-102 -> T-101) ignores pre-switch runArchive response', () async {
+      final firstGate = Completer<TraceEntryView>();
+      final secondGate = Completer<TraceEntryView>();
+      final secondStarted = Completer<void>();
+      final gates = [firstGate, secondGate];
+      var callIdx = 0;
+
+      final transport = _TicketDetailTestTransport()
+        ..onRunArchive = (id) {
+          final idx = callIdx++;
+          if (idx == 1 && !secondStarted.isCompleted) {
+            secondStarted.complete();
+          }
+          return gates[idx].future;
+        };
+      transport.ticketTraces['T-101'] = const [
+        TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.ended',
+          assignmentId: 'A-reenter-1',
+          data: {},
+        ),
+      ];
+      transport.ticketTraces['T-102'] = const [];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+
+      detail.add(const TicketPanelOpened('T-102'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-102' && !s.isLoading,
+      );
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await secondStarted.future.timeout(const Duration(seconds: 3));
+      expect(transport.runArchiveCalls, ['A-reenter-1', 'A-reenter-1']);
+
+      const freshEntry = TraceEntryView(
+        seq: 1,
+        at: 2000,
+        kind: 'assignment.ended',
+        assignmentId: 'A-reenter-1',
+        data: {'gen': 'fresh'},
+      );
+      secondGate.complete(freshEntry);
+      await detail.stream.firstWhere(
+        (s) => s.runDetails['A-reenter-1'] == freshEntry,
+      );
+
+      // Stale pre-switch fetch resolves last and must not overwrite freshEntry.
+      firstGate.complete(
+        const TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.ended',
+          assignmentId: 'A-reenter-1',
+          data: {'gen': 'stale'},
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(detail.state.openTicketId, 'T-101');
+      expect(detail.state.runDetails['A-reenter-1'], freshEntry);
+    });
+
+    test('manual TicketRunDetailRequested supersedes earlier in-flight background runArchive', () async {
+      final bgGate = Completer<TraceEntryView>();
+      final manualGate = Completer<TraceEntryView>();
+      final gates = [bgGate, manualGate];
+      var callIdx = 0;
+
+      final transport = _TicketDetailTestTransport()
+        ..onRunArchive = (_) => gates[callIdx++].future;
+      transport.ticketTraces['T-101'] = const [
+        TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.ended',
+          assignmentId: 'A-manual-1',
+          data: {},
+        ),
+      ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+      expect(transport.runArchiveCalls, ['A-manual-1']);
+
+      detail.add(const TicketRunDetailRequested('A-manual-1'));
+      await detail.stream.firstWhere(
+        (s) => s.loadingRunIds.contains('A-manual-1'),
+      );
+      expect(transport.runArchiveCalls, ['A-manual-1', 'A-manual-1']);
+
+      const manualEntry = TraceEntryView(
+        seq: 1,
+        at: 3000,
+        kind: 'assignment.ended',
+        assignmentId: 'A-manual-1',
+        data: {'source': 'manual'},
+      );
+      manualGate.complete(manualEntry);
+      await detail.stream.firstWhere(
+        (s) =>
+            !s.loadingRunIds.contains('A-manual-1') &&
+            s.runDetails['A-manual-1'] == manualEntry,
+      );
+
+      // Earlier slow background fetch completes and must not clobber manual result.
+      bgGate.complete(
+        const TraceEntryView(
+          seq: 1,
+          at: 1000,
+          kind: 'assignment.ended',
+          assignmentId: 'A-manual-1',
+          data: {'source': 'background'},
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(detail.state.runDetails['A-manual-1'], manualEntry);
+    });
+  });
+}

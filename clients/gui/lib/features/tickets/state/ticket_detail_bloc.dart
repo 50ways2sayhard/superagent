@@ -422,6 +422,25 @@ final class _TicketActivitySynced extends TicketDetailEvent {
   List<Object?> get props => [ticketId, incoming];
 }
 
+final class _TicketRunArchiveLoaded extends TicketDetailEvent {
+  final String ticketId;
+  final String assignmentId;
+  final TraceEntryView detail;
+  final int epoch;
+  final int seq;
+
+  const _TicketRunArchiveLoaded({
+    required this.ticketId,
+    required this.assignmentId,
+    required this.detail,
+    required this.epoch,
+    required this.seq,
+  });
+
+  @override
+  List<Object?> get props => [ticketId, assignmentId, detail, epoch, seq];
+}
+
 /// Opens, polls and acts on one ticket (close, feedback).
 ///
 /// Follows [ConnectionBloc] (reloads the open ticket on every sync, clears on
@@ -441,8 +460,16 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   static const int _maxCachedTickets = 30;
   final LinkedHashMap<String, _TicketDetailSnapshot> _snapshotCache =
       LinkedHashMap<String, _TicketDetailSnapshot>();
+  int _runArchiveEpoch = 0;
+  int _nextRunArchiveSeq = 0;
+  final Map<String, int> _runArchiveSeq = <String, int>{};
   late final HubSyncCoordinator _sync;
   late final StreamSubscription<TicketBoardState> _boardSub;
+
+  void _invalidateRunArchiveFetches() {
+    _runArchiveEpoch++;
+    _runArchiveSeq.clear();
+  }
 
   TicketDetailBloc({
     required ConnectionSessionPort connection,
@@ -493,6 +520,19 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ),
       );
       emit(nextState);
+    });
+    on<_TicketRunArchiveLoaded>((event, emit) {
+      if (event.epoch != _runArchiveEpoch ||
+          _runArchiveSeq[event.assignmentId] != event.seq ||
+          state.openTicketId != event.ticketId) {
+        return;
+      }
+      if (state.runDetails[event.assignmentId] == event.detail) return;
+      emit(
+        state.copyWith(
+          runDetails: {...state.runDetails, event.assignmentId: event.detail},
+        ),
+      );
     });
     _boardSub = board.stream.listen((b) {
       final id = state.openTicketId;
@@ -586,6 +626,64 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     return hit;
   }
 
+  String? _findRunArchiveToFetch(
+    List<TraceEntryView> trace,
+    Map<String, TraceEntryView> currentRunDetails,
+  ) {
+    String? latestAssignmentId;
+    bool latestIsRunning = false;
+    for (final e in trace.reversed) {
+      if (e.kind == 'assignment.ended' && e.assignmentId != null) {
+        latestAssignmentId = e.assignmentId;
+        latestIsRunning = false;
+        break;
+      }
+      if (e.kind == 'assignment.started' && e.assignmentId != null) {
+        latestAssignmentId = e.assignmentId;
+        latestIsRunning = true;
+        break;
+      }
+    }
+    if (latestAssignmentId != null &&
+        (latestIsRunning ||
+            !currentRunDetails.containsKey(latestAssignmentId))) {
+      return latestAssignmentId;
+    }
+    return null;
+  }
+
+  void _fetchRunArchiveInBackground(
+    TicketRepository client,
+    String ticketId,
+    String assignmentId,
+  ) {
+    final epoch = _runArchiveEpoch;
+    final seq = ++_nextRunArchiveSeq;
+    _runArchiveSeq[assignmentId] = seq;
+    unawaited(() async {
+      try {
+        final runDetail = await client.runArchive(assignmentId);
+        if (isClosed ||
+            epoch != _runArchiveEpoch ||
+            _runArchiveSeq[assignmentId] != seq ||
+            state.openTicketId != ticketId) {
+          return;
+        }
+        add(
+          _TicketRunArchiveLoaded(
+            ticketId: ticketId,
+            assignmentId: assignmentId,
+            detail: runDetail,
+            epoch: epoch,
+            seq: seq,
+          ),
+        );
+      } catch (_) {
+        // Run archive analysis is optional; ignore if unavailable.
+      }
+    }());
+  }
+
   /// Loads [ticketId] fully: its activity replaces the board's cache entry,
   /// and the rest lands in the view if the ticket is (still) open.
   Future<void> _reload(
@@ -610,33 +708,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       ),
     );
     if (state.openTicketId != ticketId) return;
-    final nextRunDetails = Map<String, TraceEntryView>.from(state.runDetails);
-    String? latestAssignmentId;
-    bool latestIsRunning = false;
-    for (final e in loaded.trace.reversed) {
-      if (e.kind == 'assignment.ended' && e.assignmentId != null) {
-        latestAssignmentId = e.assignmentId;
-        latestIsRunning = false;
-        break;
-      }
-      if (e.kind == 'assignment.started' && e.assignmentId != null) {
-        latestAssignmentId = e.assignmentId;
-        latestIsRunning = true;
-        break;
-      }
-    }
-    if (latestAssignmentId != null &&
-        (latestIsRunning || !nextRunDetails.containsKey(latestAssignmentId))) {
-      try {
-        final runDetail = await client.runArchive(latestAssignmentId);
-        if (state.openTicketId == ticketId) {
-          nextRunDetails[latestAssignmentId] = runDetail;
-        }
-      } catch (_) {
-        // Run archive analysis is optional; ignore if unavailable.
-      }
-    }
-    if (state.openTicketId != ticketId) return;
+    final runArchiveAssignmentId = _findRunArchiveToFetch(
+      loaded.trace,
+      state.runDetails,
+    );
     emit(
       state.copyWith(
         messages: loaded.msgs,
@@ -645,13 +720,15 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         assignee: assignee,
         clearAssignee: assignee == null,
         trace: loaded.trace,
-        runDetails: nextRunDetails,
         deliverables: loaded.deliverables,
         why: loaded.why,
         clearWhy: loaded.why == null,
         isLoading: false,
       ),
     );
+    if (runArchiveAssignmentId != null) {
+      _fetchRunArchiveInBackground(client, ticketId, runArchiveAssignmentId);
+    }
   }
 
   Future<void> _openTicket(
@@ -659,6 +736,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Emitter<TicketDetailState> emit,
   ) async {
     final switching = ticketId != state.openTicketId;
+    if (switching) _invalidateRunArchiveFetches();
     final cached = switching ? _readCachedSnapshot(ticketId) : null;
     emit(
       TicketDetailState(
@@ -712,6 +790,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     TicketPanelClosed event,
     Emitter<TicketDetailState> emit,
   ) {
+    _invalidateRunArchiveFetches();
     emit(
       TicketDetailState(
         globalDeliverables: state.globalDeliverables,
@@ -750,10 +829,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     emit(state.copyWith(stopping: true));
     try {
       await active.stopTicket(ticketId: event.ticketId, reason: event.reason);
-      await _board.refresh(active);
-      if (state.openTicketId == event.ticketId) {
-        await _reload(active, event.ticketId, emit);
-      }
+      await Future.wait([
+        _board.refresh(active),
+        if (state.openTicketId == event.ticketId)
+          _reload(active, event.ticketId, emit),
+      ]);
       emit(state.copyWith(stopping: false));
       _connection.clearError();
     } catch (e) {
@@ -771,10 +851,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     emit(state.copyWith(retrying: true));
     try {
       await active.retryTicket(ticketId: event.ticketId);
-      await _board.refresh(active);
-      if (state.openTicketId == event.ticketId) {
-        await _reload(active, event.ticketId, emit);
-      }
+      await Future.wait([
+        _board.refresh(active),
+        if (state.openTicketId == event.ticketId)
+          _reload(active, event.ticketId, emit),
+      ]);
       emit(state.copyWith(retrying: false));
       _connection.clearError();
     } catch (e) {
@@ -791,17 +872,27 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     final id = event.assignmentId;
     if (state.loadingRunIds.contains(id)) return;
+    final ticketId = state.openTicketId;
+    final epoch = _runArchiveEpoch;
+    final seq = ++_nextRunArchiveSeq;
+    _runArchiveSeq[id] = seq;
     emit(state.copyWith(loadingRunIds: {...state.loadingRunIds, id}));
     try {
       final entry = await active.runArchive(id);
+      if (epoch != _runArchiveEpoch || state.openTicketId != ticketId) return;
       final nextLoading = Set<String>.from(state.loadingRunIds)..remove(id);
-      emit(
-        state.copyWith(
-          runDetails: {...state.runDetails, id: entry},
-          loadingRunIds: nextLoading,
-        ),
-      );
+      if (_runArchiveSeq[id] == seq) {
+        emit(
+          state.copyWith(
+            runDetails: {...state.runDetails, id: entry},
+            loadingRunIds: nextLoading,
+          ),
+        );
+      } else {
+        emit(state.copyWith(loadingRunIds: nextLoading));
+      }
     } catch (e) {
+      if (epoch != _runArchiveEpoch || state.openTicketId != ticketId) return;
       final nextLoading = Set<String>.from(state.loadingRunIds)..remove(id);
       emit(state.copyWith(loadingRunIds: nextLoading));
       _reportError(e, '加载执行记录详情失败');
@@ -891,8 +982,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     try {
       await active.closeTicket(ticketId: event.ticketId, reason: event.reason);
-      await _board.refresh(active);
-      await _reload(active, event.ticketId, emit);
+      await Future.wait([
+        _board.refresh(active),
+        _reload(active, event.ticketId, emit),
+      ]);
       _connection.clearError();
     } catch (e) {
       _reportError(e, '关闭工单失败');
@@ -910,10 +1003,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ticketId: event.ticketId,
         reason: event.reason,
       );
-      await _board.refresh(active);
-      if (state.openTicketId == event.ticketId) {
-        await _reload(active, event.ticketId, emit);
-      }
+      await Future.wait([
+        _board.refresh(active),
+        if (state.openTicketId == event.ticketId)
+          _reload(active, event.ticketId, emit),
+      ]);
       _connection.clearError();
     } catch (e) {
       _reportError(e, '归档工单失败');
@@ -928,10 +1022,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     try {
       await active.unarchiveTicket(ticketId: event.ticketId);
-      await _board.refresh(active);
-      if (state.openTicketId == event.ticketId) {
-        await _reload(active, event.ticketId, emit);
-      }
+      await Future.wait([
+        _board.refresh(active),
+        if (state.openTicketId == event.ticketId)
+          _reload(active, event.ticketId, emit),
+      ]);
       _connection.clearError();
     } catch (e) {
       _reportError(e, '取消归档失败');
@@ -992,23 +1087,35 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     final active = _client;
     if (active == null) return;
     final ticketId = state.openTicketId;
-    try {
-      final globalItems = await active
-          .deliverables()
-          .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null);
-      if (globalItems != null) {
-        emit(state.copyWith(globalDeliverables: globalItems));
-      }
-    } catch (_) {}
-    if (ticketId == null) return;
-    try {
-      await _reload(active, ticketId, emit);
-    } catch (e) {
-      _reportError(e, '刷新工单失败');
+    Future<void> loadGlobalDeliverables() async {
+      try {
+        final globalItems = await active
+            .deliverables()
+            .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null);
+        if (globalItems != null && !emit.isDone) {
+          emit(state.copyWith(globalDeliverables: globalItems));
+        }
+      } catch (_) {}
     }
+
+    if (ticketId == null) {
+      await loadGlobalDeliverables();
+      return;
+    }
+
+    Future<void> reloadOpenTicket() async {
+      try {
+        await _reload(active, ticketId, emit);
+      } catch (e) {
+        _reportError(e, '刷新工单失败');
+      }
+    }
+
+    await Future.wait([loadGlobalDeliverables(), reloadOpenTicket()]);
   }
 
   void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {
+    _invalidateRunArchiveFetches();
     _snapshotCache.clear();
     emit(const TicketDetailState());
   }
@@ -1040,6 +1147,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           after: state.messages.isEmpty ? 0 : state.messages.last.id,
           activityAfter: pollActivityAfter,
           waitMs: 0,
+          includeInputs: true,
         );
         if (state.openTicketId != ticketId) return;
         final seenMsgIds = state.messages.map((m) => m.id).toSet();
@@ -1072,55 +1180,44 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final statusReasonChanged =
             snap.statusReason != null &&
             snap.statusReason != state.ticket?.statusReason;
-        var inputs = state.inputs;
+        var inputs = snap.inputs ?? state.inputs;
         var trace = state.trace;
-        var nextRunDetails = state.runDetails;
+        String? runArchiveAssignmentId;
         if (snap.messages.isNotEmpty ||
             activityChanged ||
             phaseChanged ||
             statusReasonChanged) {
           try {
-            final refreshResults = await Future.wait<Object?>([
-              active.messages(ticketId),
-              active
+            List<TraceEntryView>? nextTrace;
+            if (snap.inputs == null) {
+              final refreshResults = await Future.wait<Object?>([
+                active.messages(ticketId),
+                active
+                    .trace(ticketId)
+                    .then<List<TraceEntryView>?>(
+                      (v) => v,
+                      onError: (_, _) => null,
+                    ),
+              ]);
+              if (state.openTicketId != ticketId) return;
+              final conv = refreshResults[0] as TicketConversation;
+              inputs = conv.inputs;
+              nextTrace = refreshResults[1] as List<TraceEntryView>?;
+            } else {
+              nextTrace = await active
                   .trace(ticketId)
                   .then<List<TraceEntryView>?>(
                     (v) => v,
                     onError: (_, _) => null,
-                  ),
-            ]);
-            if (state.openTicketId != ticketId) return;
-            final conv = refreshResults[0] as TicketConversation;
-            inputs = conv.inputs;
-            final nextTrace = refreshResults[1] as List<TraceEntryView>?;
+                  );
+              if (state.openTicketId != ticketId) return;
+            }
             if (nextTrace != null) {
               trace = nextTrace;
-              String? activeOrLatestId;
-              bool isRunning = false;
-              for (final e in trace.reversed) {
-                if (e.kind == 'assignment.ended' && e.assignmentId != null) {
-                  activeOrLatestId = e.assignmentId;
-                  break;
-                }
-                if (e.kind == 'assignment.started' && e.assignmentId != null) {
-                  activeOrLatestId = e.assignmentId;
-                  isRunning = true;
-                  break;
-                }
-              }
-              if (activeOrLatestId != null &&
-                  (isRunning ||
-                      !nextRunDetails.containsKey(activeOrLatestId))) {
-                try {
-                  final runDetail = await active.runArchive(activeOrLatestId);
-                  if (state.openTicketId == ticketId) {
-                    nextRunDetails = {
-                      ...nextRunDetails,
-                      activeOrLatestId: runDetail,
-                    };
-                  }
-                } catch (_) {}
-              }
+              runArchiveAssignmentId = _findRunArchiveToFetch(
+                trace,
+                state.runDetails,
+              );
             }
           } catch (_) {}
         }
@@ -1130,7 +1227,6 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           activity: activity,
           assignee: snap.assignee,
           trace: trace,
-          runDetails: nextRunDetails,
         );
         _cacheSnapshot(
           ticketId,
@@ -1145,6 +1241,13 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           ),
         );
         emit(nextState);
+        if (runArchiveAssignmentId != null) {
+          _fetchRunArchiveInBackground(
+            active,
+            ticketId,
+            runArchiveAssignmentId,
+          );
+        }
       } catch (_) {}
     } finally {
       final done = event._done;

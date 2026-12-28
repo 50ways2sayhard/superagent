@@ -656,6 +656,58 @@ void main() {
       expect(snap.cursor, 0);
     });
 
+    test(
+      'updates sends includeInputs only when true and parses optional inputs',
+      () async {
+        final sentBodies = <Map<String, dynamic>>[];
+        final mockHttp = MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          sentBodies.add(body);
+          final includeInputs = body['includeInputs'] == true;
+          return http.Response(
+            jsonEncode({
+              'ticketId': 'T-1',
+              'messages': const <dynamic>[],
+              'cursor': 0,
+              'activity': const <dynamic>[],
+              if (includeInputs)
+                'inputs': const [
+                  {
+                    'id': 'trigger:gui:instruct:r-1',
+                    'source': 'gui',
+                    'author': 'alice',
+                    'text': 'ship it',
+                    'at': 1234,
+                  },
+                ],
+              'settled': true,
+            }),
+            200,
+          );
+        });
+        final client = SuperAgentClient(
+          baseUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+          httpClient: mockHttp,
+        );
+        addTearDown(client.close);
+
+        final withoutInputs = await client.updates(ref: 'T-1', waitMs: 0);
+        expect(sentBodies[0].containsKey('includeInputs'), isFalse);
+        expect(withoutInputs.inputs, isNull);
+
+        final withInputs = await client.updates(
+          ref: 'T-1',
+          waitMs: 0,
+          includeInputs: true,
+        );
+        expect(sentBodies[1]['includeInputs'], isTrue);
+        expect(withInputs.inputs, hasLength(1));
+        expect(withInputs.inputs!.first.id, 'trigger:gui:instruct:r-1');
+        expect(withInputs.inputs!.first.text, 'ship it');
+      },
+    );
+
     test('isWebSocketConnected gates on channel.ready and flips false immediately on reset', () async {
       final readyCompleter = Completer<void>();
       final channel = _FakeWsChannel(ready: readyCompleter.future);

@@ -780,6 +780,7 @@ class TicketUpdatesSnapshot extends Equatable {
   final String? reason;
   final String? detail;
   final List<TicketMessage> messages;
+  final List<TicketInput>? inputs;
   final int cursor;
   final List<TicketActivity> activity;
   final int? activityCursor;
@@ -797,6 +798,7 @@ class TicketUpdatesSnapshot extends Equatable {
     this.reason,
     this.detail,
     this.messages = const [],
+    this.inputs,
     this.cursor = 0,
     this.activity = const [],
     this.activityCursor,
@@ -805,6 +807,7 @@ class TicketUpdatesSnapshot extends Equatable {
 
   factory TicketUpdatesSnapshot.fromJson(Map<String, dynamic> json) {
     final rawMsgs = json['messages'] as List<dynamic>? ?? const [];
+    final rawInputs = json['inputs'];
     final rawActivity = json['activity'] as List<dynamic>? ?? const [];
     final rawPhase = json['phase'] as String?;
     final rawEnded = json['ended'] as Map<String, dynamic>?;
@@ -826,6 +829,12 @@ class TicketUpdatesSnapshot extends Equatable {
           .whereType<Map<String, dynamic>>()
           .map(TicketMessage.fromJson)
           .toList(),
+      inputs: rawInputs is List<dynamic>
+          ? rawInputs
+                .whereType<Map<String, dynamic>>()
+                .map(TicketInput.fromJson)
+                .toList()
+          : null,
       cursor: (json['cursor'] as num?)?.toInt() ?? 0,
       activity: rawActivity
           .whereType<Map<String, dynamic>>()
@@ -849,6 +858,7 @@ class TicketUpdatesSnapshot extends Equatable {
     reason,
     detail,
     messages,
+    inputs,
     cursor,
     activity,
     activityCursor,

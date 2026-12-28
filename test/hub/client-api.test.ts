@@ -514,6 +514,45 @@ test('updates without activityAfter are not woken by run activity', async (t) =>
   assert.equal(u.body.activityCursor, undefined)
 })
 
+test('updates returns inputs only when includeInputs is true', async (t) => {
+  const h = await clientHub(t)
+
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-inc-1' })
+  const done = await follow(h, asked.body.triggerId)
+
+  const convo = await h.call('/api/v1/messages', { ticketId: done.ticketId })
+  assert.equal(convo.status, 200)
+  assert.ok(Array.isArray(convo.body.inputs) && convo.body.inputs.length >= 1)
+
+  const withoutInputs = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: 0,
+    waitMs: 0,
+  })
+  assert.equal(withoutInputs.status, 200)
+  assert.equal('inputs' in withoutInputs.body, false)
+
+  const withFalse = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: 0,
+    waitMs: 0,
+    includeInputs: false,
+  })
+  assert.equal(withFalse.status, 200)
+  assert.equal('inputs' in withFalse.body, false)
+
+  const withInputs = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: 0,
+    waitMs: 0,
+    includeInputs: true,
+  })
+  assert.equal(withInputs.status, 200)
+  assert.deepEqual(withInputs.body.inputs, convo.body.inputs)
+  assert.equal(withInputs.body.ticketId, done.ticketId)
+  assert.ok(Array.isArray(withInputs.body.messages))
+})
+
 test('activity arriving after a run ended is dropped, not shown', async (t) => {
   // An Executor whose stream is still flushing when the run closes can report late.
   const ex: Executor = new (class implements Executor {
