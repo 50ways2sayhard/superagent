@@ -874,6 +874,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     );
     try {
       final items = await active.deliverables();
+      if (!identical(_client, active)) return;
       emit(
         state.copyWith(
           globalDeliverables: items,
@@ -882,6 +883,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ),
       );
     } catch (e) {
+      if (!identical(_client, active)) return;
       emit(
         state.copyWith(
           loadingGlobalDeliverables: false,
@@ -1223,7 +1225,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final globalItems = await active
             .deliverables()
             .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null);
-        if (globalItems != null && !emit.isDone) {
+        if (globalItems != null && !emit.isDone && identical(_client, active)) {
           emit(
             state.copyWith(
               globalDeliverables: globalItems,

@@ -215,142 +215,155 @@ class ComposerMentionPopup extends StatelessWidget {
         ? '输入 @ 可指定角色、项目或附加文件'
         : '匹配上下文：@$query';
 
-    return CompletionPopupSurface(
-      containerKey: const Key('shell.composer.mentionPopup'),
-      margin: const EdgeInsets.only(bottom: 8),
-      maxHeight: 240,
-      borderRadius: AppVisualTokens.radiusLg,
-      header: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-        child: LayoutBuilder(
-          builder: (ctx, constraints) => Row(
-            children: [
-              Icon(
-                fileMode ? FLucideIcons.fileText : FLucideIcons.atSign,
-                size: 13,
-                color: theme.colors.primary,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
+    Widget buildErrorBanner() => Padding(
+      key: const Key('shell.composer.mentionError'),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: tokens.dangerSurface,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+          border: Border.all(color: tokens.alertBorder),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Icon(FLucideIcons.circleAlert, size: 15, color: tokens.dangerText),
+            const SizedBox(width: 8),
+            Expanded(
+              child: LiveStatusRegion(
+                label: trimmedFileError!,
+                kind: LiveStatusKind.alert,
                 child: Text(
-                  headerText,
-                  maxLines: 1,
+                  trimmedFileError,
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: theme.typography.body.xs.copyWith(
-                    fontWeight: FontWeight.w600,
+                    color: tokens.dangerText,
+                    height: 1.35,
                   ),
                 ),
               ),
-              if (constraints.maxWidth >= 420) ...[
-                const SizedBox(width: 8),
-                Text(
-                  '↑↓ 选择 · Tab / Enter 补全 · Esc 关闭',
+            ),
+            if (onRetryFileSearch != null) ...[
+              const SizedBox(width: 8),
+              FButton(
+                key: const Key('shell.composer.mentionErrorRetry'),
+                variant: FButtonVariant.outline,
+                size: FButtonSizeVariant.xs,
+                mainAxisSize: MainAxisSize.min,
+                onPress: onRetryFileSearch,
+                child: const Text('重试'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    Widget buildCandidateList() => Flexible(
+      child: SingleChildScrollView(
+        key: const Key('shell.composer.mentionScroll'),
+        controller: scrollController,
+        padding: const EdgeInsets.all(4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var idx = 0; idx < candidates.length; idx++)
+              KeyedSubtree(
+                key: itemKeyFor('${candidates[idx].keySuffix}:$idx'),
+                child: _MentionRow(
+                  gov: gov,
+                  item: candidates[idx],
+                  selected: idx == selectedIdx,
+                  onSelect: onSelect,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    return TextFieldTapRegion(
+      child: CompletionPopupSurface(
+        containerKey: const Key('shell.composer.mentionPopup'),
+        margin: const EdgeInsets.only(bottom: 8),
+        maxHeight: 240,
+        borderRadius: AppVisualTokens.radiusLg,
+        header: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+          child: LayoutBuilder(
+            builder: (ctx, constraints) => Row(
+              children: [
+                Icon(
+                  fileMode ? FLucideIcons.fileText : FLucideIcons.atSign,
+                  size: 13,
+                  color: theme.colors.primary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    headerText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (constraints.maxWidth >= 420) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    '↑↓ 选择 · Tab / Enter 补全 · Esc 关闭',
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        body: (searchingFiles && candidates.isEmpty)
+            ? Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                child: Text(
+                  '正在搜索文件…',
                   style: theme.typography.body.xs.copyWith(
                     color: theme.colors.mutedForeground,
                   ),
                 ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      body: (searchingFiles && candidates.isEmpty)
-          ? Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Text(
-                '正在搜索文件…',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-            )
-          : (hasFileError && candidates.isEmpty)
-          ? Padding(
-              key: const Key('shell.composer.mentionError'),
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-              child: Container(
+              )
+            : (hasFileError && candidates.isEmpty)
+            ? buildErrorBanner()
+            : candidates.isEmpty
+            ? Padding(
+                key: const Key('shell.composer.mentionEmpty'),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
+                  horizontal: 12,
+                  vertical: 10,
                 ),
-                decoration: BoxDecoration(
-                  color: tokens.dangerSurface,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                  border: Border.all(color: tokens.alertBorder),
+                child: Text(
+                  fileMode ? '未找到匹配文件，可继续输入路径或按 Esc 关闭' : '未找到匹配上下文，按 Esc 关闭',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Icon(
-                      FLucideIcons.circleAlert,
-                      size: 15,
-                      color: tokens.dangerText,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: LiveStatusRegion(
-                        label: trimmedFileError,
-                        kind: LiveStatusKind.alert,
-                        child: Text(
-                          trimmedFileError,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            color: tokens.dangerText,
-                            height: 1.35,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (onRetryFileSearch != null) ...[
-                      const SizedBox(width: 8),
-                      FButton(
-                        key: const Key('shell.composer.mentionErrorRetry'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: onRetryFileSearch,
-                        child: const Text('重试'),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            )
-          : candidates.isEmpty
-          ? Padding(
-              key: const Key('shell.composer.mentionEmpty'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Text(
-                fileMode ? '未找到匹配文件，可继续输入路径或按 Esc 关闭' : '未找到匹配上下文，按 Esc 关闭',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-            )
-          : Flexible(
-              child: SingleChildScrollView(
-                key: const Key('shell.composer.mentionScroll'),
-                controller: scrollController,
-                padding: const EdgeInsets.all(4),
+              )
+            : hasFileError
+            ? Flexible(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var idx = 0; idx < candidates.length; idx++)
-                      KeyedSubtree(
-                        key: itemKeyFor('${candidates[idx].keySuffix}:$idx'),
-                        child: _MentionRow(
-                          gov: gov,
-                          item: candidates[idx],
-                          selected: idx == selectedIdx,
-                          onSelect: onSelect,
-                        ),
-                      ),
-                  ],
+                  children: [buildErrorBanner(), buildCandidateList()],
                 ),
-              ),
-            ),
+              )
+            : buildCandidateList(),
+      ),
     );
   }
 }

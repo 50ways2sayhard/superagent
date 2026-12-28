@@ -768,7 +768,15 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       return;
     }
     final conn = context.read<ConnectionBloc>().state;
-    if (!conn.isConnected) return;
+    if (!conn.isConnected) {
+      _fileSearchEpoch++;
+      _lastFileSearchKey = null;
+      _mentionFileResults = const [];
+      _mentionFsEntries = const [];
+      _searchingMentionFiles = false;
+      _mentionFileError = '未连接到 Hub，请重新连接后再试';
+      return;
+    }
     final mainSessionBloc = context.read<MainSessionBloc>();
     final term = extractFileMentionSearchTerm(mention.query);
     final projName = mentions.projects.isNotEmpty
@@ -793,7 +801,17 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       try {
         if (browse != null) {
           final listing = await mainSessionBloc.listFsEntries(path: browse.dir);
-          if (!mounted || epoch != _fileSearchEpoch || listing == null) return;
+          if (!mounted || epoch != _fileSearchEpoch) return;
+          if (listing == null) {
+            setState(() {
+              _mentionFsEntries = const [];
+              _mentionFileResults = const [];
+              _searchingMentionFiles = false;
+              _lastFileSearchKey = null;
+              _mentionFileError = '未连接到 Hub，请重新连接后再试';
+            });
+            return;
+          }
           setState(() {
             _mentionFsEntries = filterFsEntriesForMention(
               listing.entries,
