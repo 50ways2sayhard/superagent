@@ -302,21 +302,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
           ),
           if (!isAdmin) ...[
             const SizedBox(height: 8),
-            Container(
-              key: const Key('shell.readOnlyHint'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: tokens.card,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Text(
-                '当前为只读视图（仅管理员可修改主会话模型）',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-            ),
+            const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可修改主会话模型）'),
           ],
           const SizedBox(height: 10),
           if (showDegradedWarning) ...[

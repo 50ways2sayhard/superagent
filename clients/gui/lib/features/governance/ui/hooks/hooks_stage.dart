@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import 'hook_editor_dialog.dart';
@@ -140,10 +141,9 @@ class _HooksStageState extends State<HooksStage> {
     }).toList();
     final runs = widget.gov.hookRuns;
 
-    return ListView(
-      key: const Key('shell.hooksStage'),
+    return StageScrollBody(
+      scrollKey: const Key('shell.hooksStage'),
       controller: widget.scrollController,
-      padding: const EdgeInsets.all(20),
       children: [
         Row(
           children: [
@@ -180,6 +180,10 @@ class _HooksStageState extends State<HooksStage> {
           ],
         ),
         const SizedBox(height: 12),
+        if (!isAdmin) ...[
+          const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除 Hook）'),
+          const SizedBox(height: 12),
+        ],
         Row(
           children: [
             for (final tab in const [
@@ -230,32 +234,13 @@ class _HooksStageState extends State<HooksStage> {
           isLoading: widget.gov.isLoading && widget.gov.hooks.isEmpty,
           isEmpty: filtered.isEmpty,
           skeletonKey: const Key('shell.hooks.loading'),
-          emptyBuilder: (_) => Container(
-            key: const Key('shell.hooks.empty'),
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: tokens.panel,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Column(
-              children: [
-                Icon(
-                  FLucideIcons.webhook,
-                  size: 28,
-                  color: theme.colors.mutedForeground,
-                ),
-                const SizedBox(height: 8),
-                Text('暂未配置 Hook', style: theme.typography.body.sm),
-                const SizedBox(height: 4),
-                Text(
-                  '为项目添加清理脚本后，每次点击「验收通过」将自动执行并在计划对话中回报结果。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
-              ],
-            ),
+          emptyBuilder: (_) => StageEmptyCard.roleAware(
+            cardKey: const Key('shell.hooks.empty'),
+            icon: FLucideIcons.webhook,
+            title: '暂未配置 Hook',
+            isAdmin: isAdmin,
+            adminDescription: '点击右上角「新建 Hook」为项目或全局添加清理脚本，验收通过或取消后将自动执行并回报结果。',
+            readOnlyDescription: '暂未配置生命周期 Hook，请联系管理员添加。',
           ),
           contentBuilder: (_) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
