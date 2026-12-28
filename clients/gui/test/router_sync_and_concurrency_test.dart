@@ -87,6 +87,8 @@ class _BarrierTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     if (postSendActive && postSendBarrier != null) {
       await postSendBarrier!.arrive('updates');
@@ -97,6 +99,8 @@ class _BarrierTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }
@@ -132,6 +136,8 @@ class _TrackedUpdatesTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     inFlightUpdates++;
     if (inFlightUpdates > maxInFlightUpdates) {
@@ -147,6 +153,8 @@ class _TrackedUpdatesTransport extends FakeTransport {
         activityAfter: activityAfter,
         waitMs: waitMs,
         includeInputs: includeInputs,
+        includeMessages: includeMessages,
+        inputsAfter: inputsAfter,
       );
     } finally {
       inFlightUpdates--;
@@ -237,6 +245,8 @@ class _GatedTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     if (onUpdates != null) {
       return onUpdates!(ref, after, activityAfter, waitMs);
@@ -247,6 +257,8 @@ class _GatedTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }
@@ -969,5 +981,184 @@ void main() {
       expect(() => RouterSync(maxConcurrency: 0), throwsArgumentError);
       expect(() => RouterSync(maxConcurrency: -3), throwsArgumentError);
     });
+
+    test(
+      'pollConversationWorkingTickets sends includeMessages: false',
+      () async {
+        final recordedIncludeMessages = <bool>[];
+        final transport = _RecordingUpdatesTransport(
+          onCall:
+              ({
+                required ref,
+                required after,
+                required activityAfter,
+                required includeMessages,
+                required inputsAfter,
+              }) {
+                recordedIncludeMessages.add(includeMessages);
+              },
+        );
+        transport.currentTickets = [_workingTicket('T-1')];
+        final sync = RouterSync();
+        final repo = TransportTicketRepository(transport);
+
+        await sync.pollConversationWorkingTickets(
+          repo,
+          transport.currentTickets,
+          [_convItem(1, 'T-1')],
+          const {},
+        );
+
+        expect(recordedIncludeMessages, [false]);
+      },
+    );
+
+    test('pollHistory advances per-entry after cursor, preserves service-notice filtering, and reset() clears cursors', () async {
+      final recordedAfter = <int>[];
+      final transport = _RecordingUpdatesTransport(
+        onCall:
+            ({
+              required ref,
+              required after,
+              required activityAfter,
+              required includeMessages,
+              required inputsAfter,
+            }) {
+              recordedAfter.add(after);
+            },
+      );
+      transport.currentTickets = [_workingTicket('T-1')];
+      transport.ticketInputs['T-1'] = const [
+        TicketInput(
+          id: 'trigger:gui:instruct:req-1',
+          source: 'gui',
+          author: 'alice',
+          text: 'build feature',
+          at: 1000,
+        ),
+      ];
+      transport.ticketMessages['T-1'] = const [
+        TicketMessage(id: 1, body: 'On it — opened T-1', at: 1001),
+        TicketMessage(id: 2, body: 'Implemented step 1', at: 1002),
+      ];
+
+      final sync = RouterSync();
+      final repo = TransportTicketRepository(transport);
+      var history = [_routerEntry(1, ticketId: 'T-1')];
+
+      // Poll 1: starts at after: 0, picks non-notice reply, advances cursor to 2.
+      var res = await sync.pollHistory(
+        repo,
+        history: history,
+        tickets: transport.currentTickets,
+        activities: const {},
+        previousTicketsById: const {},
+        openTicketId: null,
+      );
+      history = res.history;
+      expect(recordedAfter, [0]);
+      expect(history.single.replyPreview, 'Implemented step 1');
+
+      // Poll 2 (idle): must pass after: 2 and keep existing replyPreview.
+      res = await sync.pollHistory(
+        repo,
+        history: history,
+        tickets: transport.currentTickets,
+        activities: const {},
+        previousTicketsById: const {},
+        openTicketId: null,
+      );
+      history = res.history;
+      expect(recordedAfter, [0, 2]);
+      expect(history.single.replyPreview, 'Implemented step 1');
+
+      // Poll 3: a trailing service notice arrives (id: 3); preview must stay
+      // "Implemented step 1" while cursor advances to 3.
+      transport.ticketMessages['T-1'] = [
+        ...transport.ticketMessages['T-1']!,
+        const TicketMessage(id: 3, body: 'T-1 was closed by alice.', at: 1003),
+      ];
+      res = await sync.pollHistory(
+        repo,
+        history: history,
+        tickets: transport.currentTickets,
+        activities: const {},
+        previousTicketsById: const {},
+        openTicketId: null,
+      );
+      history = res.history;
+      expect(recordedAfter, [0, 2, 2]);
+      expect(history.single.replyPreview, 'Implemented step 1');
+
+      // Poll 4: a newer real reply arrives (id: 4); must pass after: 3 and update preview.
+      transport.ticketMessages['T-1'] = [
+        ...transport.ticketMessages['T-1']!,
+        const TicketMessage(id: 4, body: 'Final summary ready', at: 1004),
+      ];
+      res = await sync.pollHistory(
+        repo,
+        history: history,
+        tickets: transport.currentTickets,
+        activities: const {},
+        previousTicketsById: const {},
+        openTicketId: null,
+      );
+      history = res.history;
+      expect(recordedAfter, [0, 2, 2, 3]);
+      expect(history.single.replyPreview, 'Final summary ready');
+
+      // Reset must clear stored cursors so the next poll starts from 0 again.
+      sync.reset();
+      await sync.pollHistory(
+        repo,
+        history: history,
+        tickets: transport.currentTickets,
+        activities: const {},
+        previousTicketsById: const {},
+        openTicketId: null,
+      );
+      expect(recordedAfter, [0, 2, 2, 3, 0]);
+    });
   });
+}
+
+class _RecordingUpdatesTransport extends FakeTransport {
+  final void Function({
+    required String ref,
+    required int after,
+    required int? activityAfter,
+    required bool includeMessages,
+    required int? inputsAfter,
+  })
+  onCall;
+
+  _RecordingUpdatesTransport({required this.onCall});
+
+  @override
+  Future<TicketUpdatesSnapshot> updates({
+    required String ref,
+    int after = 0,
+    int? activityAfter,
+    int waitMs = 0,
+    bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
+  }) {
+    onCall(
+      ref: ref,
+      after: after,
+      activityAfter: activityAfter,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
+    );
+    return super.updates(
+      ref: ref,
+      after: after,
+      activityAfter: activityAfter,
+      waitMs: waitMs,
+      includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
+    );
+  }
 }

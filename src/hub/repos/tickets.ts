@@ -1144,12 +1144,19 @@ export function listFirstTicketInputSummaries(
 export function listTicketInputsWithTriggers(
   db: Db,
   ticketId: string,
+  afterId?: number,
 ): { id: number; item: ContextItem; receivedAt: number | null; triggerData: string | null }[] {
-  const rows = db
-    .prepare(
-      'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
-    )
-    .all(ticketId) as unknown as {
+  const rows = (afterId !== undefined
+    ? db
+        .prepare(
+          'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
+        )
+        .all(ticketId, afterId)
+    : db
+        .prepare(
+          'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
+        )
+        .all(ticketId)) as unknown as {
     id: number
     item: string
     received_at: number | null

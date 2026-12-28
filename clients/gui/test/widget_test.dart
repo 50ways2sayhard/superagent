@@ -13533,6 +13533,8 @@ class _InFlightInstructRaceTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     updatedRefs.add(ref);
     if (ref.startsWith('pending:')) {
@@ -13553,6 +13555,8 @@ class _InFlightInstructRaceTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }
@@ -13586,6 +13590,8 @@ class _HandledDirectFakeTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     if (ref.startsWith('gui:instruct:')) {
       if (!_replied) {
@@ -13611,6 +13617,8 @@ class _HandledDirectFakeTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }
@@ -13642,6 +13650,8 @@ class _EvalFailedFakeTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     if (ref == 'gui:instruct:req-eval-fail-1') {
       return const TicketUpdatesSnapshot(
@@ -13657,6 +13667,8 @@ class _EvalFailedFakeTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }
