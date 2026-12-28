@@ -15,7 +15,6 @@ import '../../tickets/ui/shared/ticket_actions.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
-import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/structured_search_bar.dart';
