@@ -348,13 +348,6 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   Future<({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})>
   watches({int? planId, String? integrationId});
   Future<bool> cancelWatch({required String id, String kind = 'watch'});
-  Future<({String noticeId, bool deduped})> notifySession({
-    required Map<String, dynamic> target,
-    required String topic,
-    required String title,
-    required String body,
-    String? dedupeKey,
-  });
   Future<({List<LocalSkillSummaryView> skills, bool reloadable})> skills();
   Future<SkillFileView> readSkillFile({
     required String name,
@@ -2681,28 +2674,6 @@ class SuperAgentClient implements SuperAgentTransport {
   Future<bool> cancelWatch({required String id, String kind = 'watch'}) async {
     final data = await call('watches/cancel', {'id': id, 'kind': kind});
     return data['cancelled'] as bool? ?? false;
-  }
-
-  @override
-  Future<({String noticeId, bool deduped})> notifySession({
-    required Map<String, dynamic> target,
-    required String topic,
-    required String title,
-    required String body,
-    String? dedupeKey,
-  }) async {
-    final data = await call('sessions/notify', {
-      'target': target,
-      'topic': topic,
-      'title': title,
-      'body': body,
-      if (dedupeKey != null && dedupeKey.trim().isNotEmpty)
-        'dedupeKey': dedupeKey.trim(),
-    });
-    return (
-      noticeId: data['noticeId'] as String? ?? '',
-      deduped: data['deduped'] as bool? ?? false,
-    );
   }
 
   @override

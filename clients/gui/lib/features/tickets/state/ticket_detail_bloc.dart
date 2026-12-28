@@ -108,7 +108,6 @@ class TicketDetailState extends Equatable {
   final bool loadingContext;
   final bool compactingContext;
   final List<DeliverableView> deliverables;
-  final bool loadingDeliverables;
   final List<DeliverableView> globalDeliverables;
   final bool loadingGlobalDeliverables;
   final WhyExplanation? why;
@@ -134,7 +133,6 @@ class TicketDetailState extends Equatable {
     this.loadingContext = false,
     this.compactingContext = false,
     this.deliverables = const [],
-    this.loadingDeliverables = false,
     this.globalDeliverables = const [],
     this.loadingGlobalDeliverables = false,
     this.why,
@@ -173,7 +171,6 @@ class TicketDetailState extends Equatable {
     bool? loadingContext,
     bool? compactingContext,
     List<DeliverableView>? deliverables,
-    bool? loadingDeliverables,
     List<DeliverableView>? globalDeliverables,
     bool? loadingGlobalDeliverables,
     WhyExplanation? why,
@@ -203,7 +200,6 @@ class TicketDetailState extends Equatable {
       loadingContext: loadingContext ?? this.loadingContext,
       compactingContext: compactingContext ?? this.compactingContext,
       deliverables: deliverables ?? this.deliverables,
-      loadingDeliverables: loadingDeliverables ?? this.loadingDeliverables,
       globalDeliverables: globalDeliverables ?? this.globalDeliverables,
       loadingGlobalDeliverables:
           loadingGlobalDeliverables ?? this.loadingGlobalDeliverables,
@@ -236,7 +232,6 @@ class TicketDetailState extends Equatable {
     loadingContext,
     compactingContext,
     deliverables,
-    loadingDeliverables,
     globalDeliverables,
     loadingGlobalDeliverables,
     why,
@@ -331,15 +326,6 @@ final class TicketMainContextCompactRequested extends TicketDetailEvent {
 
   @override
   List<Object?> get props => [instructions];
-}
-
-final class TicketDeliverablesRequested extends TicketDetailEvent {
-  final String ticketId;
-
-  const TicketDeliverablesRequested(this.ticketId);
-
-  @override
-  List<Object?> get props => [ticketId];
 }
 
 final class TicketCloseRequested extends TicketDetailEvent {
@@ -475,7 +461,6 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<TicketRunStreamRequested>(_onRunStreamRequested);
     on<TicketContextRequested>(_onContextRequested);
     on<TicketMainContextCompactRequested>(_onMainContextCompactRequested);
-    on<TicketDeliverablesRequested>(_onDeliverablesRequested);
     on<TicketCloseRequested>(_onCloseRequested);
     on<TicketArchiveRequested>(_onArchiveRequested);
     on<TicketUnarchiveRequested>(_onUnarchiveRequested);
@@ -1217,23 +1202,6 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     } catch (e) {
       emit(state.copyWith(compactingContext: false));
       _reportError(e, '压缩主会话上下文失败');
-    }
-  }
-
-  Future<void> _onDeliverablesRequested(
-    TicketDeliverablesRequested event,
-    Emitter<TicketDetailState> emit,
-  ) async {
-    final active = _client;
-    if (active == null) return;
-    emit(state.copyWith(loadingDeliverables: true));
-    try {
-      final items = await active.deliverables(ticketId: event.ticketId);
-      if (state.openTicketId != event.ticketId) return;
-      emit(state.copyWith(deliverables: items, loadingDeliverables: false));
-    } catch (e) {
-      emit(state.copyWith(loadingDeliverables: false));
-      _reportError(e, '加载产物失败');
     }
   }
 

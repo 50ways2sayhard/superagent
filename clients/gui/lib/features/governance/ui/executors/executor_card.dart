@@ -22,13 +22,6 @@ const Map<String, String> kExecutorProviderKindLabels = <String, String>{
   'any': '任意服务（any）',
 };
 
-/// Returns the localized agent adapter label, falling back to [agent].
-String executorAgentLabel(String agent) => kExecutorAgentLabels[agent] ?? agent;
-
-/// Returns the localized provider kind label, falling back to [kind].
-String executorProviderKindLabel(String kind) =>
-    kExecutorProviderKindLabels[kind] ?? kind;
-
 /// Read-only card displaying a configured local executor (`workers.yaml` profile).
 class ExecutorCard extends StatelessWidget {
   final FleetProfileView profile;

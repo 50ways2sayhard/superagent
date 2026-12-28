@@ -632,13 +632,6 @@ class PlanMessageSubmitted extends PlansEvent {
   ];
 }
 
-class PlanUnreadCleared extends PlansEvent {
-  final int planId;
-  const PlanUnreadCleared(this.planId);
-  @override
-  List<Object?> get props => [planId];
-}
-
 /// Optimistically updates a question card in-place inside the open plan channel.
 class PlanQuestionResolved extends PlansEvent {
   final QuestionCardMeta question;
@@ -725,7 +718,6 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
     on<PlanConversationRequested>(_onConversationRequested);
     on<PlanActivityRequested>(_onActivityRequested);
     on<PlanMessageSubmitted>(_onMessageSubmitted);
-    on<PlanUnreadCleared>(_onUnreadCleared);
     on<PlanQuestionResolved>(_onQuestionResolved);
     on<_PendingQuestionsRequested>(_onPendingQuestionsRequested);
     on<_PlanDetailRefreshed>(_onDetailRefreshed);
@@ -1626,13 +1618,6 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
       );
       _reportError(e, '发送计划消息失败');
     }
-  }
-
-  void _onUnreadCleared(PlanUnreadCleared event, Emitter<PlansState> emit) {
-    if (!state.unreadConversationCounts.containsKey(event.planId)) return;
-    final next = Map<int, int>.from(state.unreadConversationCounts)
-      ..remove(event.planId);
-    emit(state.copyWith(unreadConversationCounts: next));
   }
 
   void _onQuestionResolved(

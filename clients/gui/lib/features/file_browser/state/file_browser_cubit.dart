@@ -397,16 +397,6 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
     }
   }
 
-  Future<List<FileSearchMatchView>> searchFilesNow({
-    required String path,
-    required String query,
-    int limit = 20,
-  }) async {
-    final repo = _repo;
-    if (repo == null) return const [];
-    return repo.searchFiles(path: path, query: query, limit: limit);
-  }
-
   Future<void> _executeSearch({required String query, required int seq}) async {
     final repo = _repo;
     final dir = state.currentDir;

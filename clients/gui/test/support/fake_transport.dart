@@ -3770,18 +3770,6 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   @override
-  Future<({String noticeId, bool deduped})> notifySession({
-    required Map<String, dynamic> target,
-    required String topic,
-    required String title,
-    required String body,
-    String? dedupeKey,
-  }) async {
-    calls.add('sessions/notify:$topic');
-    return (noticeId: 'ntc_fake_1', deduped: false);
-  }
-
-  @override
   Future<void> close() async {
     calls.add('close');
   }

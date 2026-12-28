@@ -301,10 +301,6 @@ final class InsightsMemoryPromotionDismissed extends InsightsEvent {
   List<Object?> get props => [id];
 }
 
-final class InsightsMemoriesRefreshed extends InsightsEvent {
-  const InsightsMemoriesRefreshed();
-}
-
 final class InsightsMemorySaveErrorCleared extends InsightsEvent {
   const InsightsMemorySaveErrorCleared();
 }
@@ -373,7 +369,6 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     on<InsightsMemoryDeleted>(_onMemoryDeleted);
     on<InsightsMemoryPromoted>(_onMemoryPromoted);
     on<InsightsMemoryPromotionDismissed>(_onMemoryPromotionDismissed);
-    on<InsightsMemoriesRefreshed>(_onMemoriesRefreshed);
     on<InsightsMemorySaveErrorCleared>(
       (event, emit) => emit(state.copyWith(clearMemorySaveError: true)),
     );
@@ -603,27 +598,6 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
 
   void _onReset(_InsightsReset event, Emitter<InsightsState> emit) {
     emit(const InsightsState());
-  }
-
-  Future<void> _onMemoriesRefreshed(
-    InsightsMemoriesRefreshed event,
-    Emitter<InsightsState> emit,
-  ) async {
-    final active = _client;
-    if (active == null) return;
-    try {
-      final decisions = await active.decisionLog();
-      final memRes = await _fetchMemoriesSafe(active);
-      emit(
-        state.copyWith(
-          decisionLog: decisions,
-          memories: memRes.memories,
-          standardKeys: memRes.standardKeys,
-        ),
-      );
-    } catch (e) {
-      _connection.reportError(formatHubError(e, fallbackPrefix: '刷新记忆列表失败'));
-    }
   }
 
   Future<void> _onMemorySaved(

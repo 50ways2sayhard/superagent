@@ -334,7 +334,6 @@ class ShellLayoutState extends Equatable {
   final bool rightInspectorOpen;
   final bool overlayInspectorOpen;
   final InspectorTab inspectorTab;
-  final bool mobileDetailOpen;
   final bool mobileDrawerOpen;
   final bool leftSidebarManualOverrideOpen;
   final String? activeUserId;
@@ -370,7 +369,6 @@ class ShellLayoutState extends Equatable {
     this.rightInspectorOpen = false,
     this.overlayInspectorOpen = false,
     this.inspectorTab = InspectorTab.tasks,
-    this.mobileDetailOpen = false,
     this.mobileDrawerOpen = false,
     this.leftSidebarManualOverrideOpen = false,
     this.activeUserId,
@@ -406,7 +404,6 @@ class ShellLayoutState extends Equatable {
     bool? rightInspectorOpen,
     bool? overlayInspectorOpen,
     InspectorTab? inspectorTab,
-    bool? mobileDetailOpen,
     bool? mobileDrawerOpen,
     bool? leftSidebarManualOverrideOpen,
     String? activeUserId,
@@ -435,7 +432,6 @@ class ShellLayoutState extends Equatable {
       rightInspectorOpen: rightInspectorOpen ?? this.rightInspectorOpen,
       overlayInspectorOpen: overlayInspectorOpen ?? this.overlayInspectorOpen,
       inspectorTab: inspectorTab ?? this.inspectorTab,
-      mobileDetailOpen: mobileDetailOpen ?? this.mobileDetailOpen,
       mobileDrawerOpen: mobileDrawerOpen ?? this.mobileDrawerOpen,
       leftSidebarManualOverrideOpen:
           leftSidebarManualOverrideOpen ?? this.leftSidebarManualOverrideOpen,
@@ -478,7 +474,6 @@ class ShellLayoutState extends Equatable {
     rightInspectorOpen,
     overlayInspectorOpen,
     inspectorTab,
-    mobileDetailOpen,
     mobileDrawerOpen,
     leftSidebarManualOverrideOpen,
     activeUserId,
@@ -567,7 +562,6 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
         lastSettingsSection: section.isSettings
             ? section
             : state.lastSettingsSection,
-        mobileDetailOpen: false,
         mobileDrawerOpen: false,
         leftSidebarManualOverrideOpen: false,
         overlayInspectorOpen: false,
@@ -585,7 +579,6 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
     emit(
       state.copyWith(
         section: NavSection.workbench,
-        mobileDetailOpen: false,
         mobileDrawerOpen: false,
         leftSidebarManualOverrideOpen: false,
         overlayInspectorOpen: false,
@@ -617,7 +610,6 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
       state.copyWith(
         section: NavSection.work,
         boardViewMode: normalizedMode ?? state.boardViewMode,
-        mobileDetailOpen: false,
         mobileDrawerOpen: false,
         leftSidebarManualOverrideOpen: false,
         overlayInspectorOpen: false,
@@ -813,14 +805,6 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
 
   void selectInspectorTab(InspectorTab tab) {
     emit(state.copyWith(inspectorTab: tab));
-  }
-
-  void openMobileDetail() {
-    emit(state.copyWith(mobileDetailOpen: true, overlayInspectorOpen: false));
-  }
-
-  void closeMobileDetail() {
-    emit(state.copyWith(mobileDetailOpen: false, overlayInspectorOpen: false));
   }
 
   void toggleSnoozedTickets() {

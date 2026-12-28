@@ -683,14 +683,6 @@ class RightDockCubit extends Cubit<RightDockState> {
     );
   }
 
-  void resetToContext() {
-    final closed = state.tabs.where((t) => !t.pinned).toList();
-    emit(RightDockState.initial());
-    for (final tab in closed) {
-      onTabClosed?.call(tab);
-    }
-  }
-
   @override
   Future<void> close() async {
     await _sync.dispose();
