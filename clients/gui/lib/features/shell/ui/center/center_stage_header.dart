@@ -444,6 +444,7 @@ class CenterStageHeader extends StatelessWidget {
                               final showHiddenQuietInOverflow =
                                   layout.section == NavSection.workbench &&
                                   sizeClass != WindowSizeClass.compact &&
+                                  !layout.mainSessionNeedsAttentionOnly &&
                                   !showQuietToggle;
                               final showContextualOverflow =
                                   (showHiddenFilterInOverflow ||
@@ -655,6 +656,7 @@ class CenterStageHeader extends StatelessWidget {
                   if (onOpenQuickSearch != null) ...[
                     AppTooltip(
                       message: searchTooltip,
+                      excludeFromSemantics: true,
                       child: _HeaderIconButton(
                         key: const Key('shell.header.quickSearchButton'),
                         icon: FLucideIcons.search,
@@ -932,6 +934,7 @@ class _OverflowTriggerButton extends StatelessWidget {
       children: [
         AppTooltip(
           message: tooltip,
+          excludeFromSemantics: tooltip == semanticLabel,
           child: _HeaderIconButton(
             key: buttonKey,
             icon: FLucideIcons.ellipsis,
@@ -946,16 +949,11 @@ class _OverflowTriggerButton extends StatelessWidget {
             end: dotInset,
             top: dotInset,
             child: IgnorePointer(
-              child: Container(
-                key: const Key('shell.header.overflowActiveDot'),
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: attentionActive
-                      ? tokens.statusAttention
-                      : tokens.textSecondary,
-                  shape: BoxShape.circle,
-                ),
+              child: StatusDot(
+                dotKey: const Key('shell.header.overflowActiveDot'),
+                tone: attentionActive ? StatusTone.attention : StatusTone.muted,
+                size: 7,
+                colorOverride: attentionActive ? null : tokens.textSecondary,
               ),
             ),
           ),
