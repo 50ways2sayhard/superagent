@@ -30,20 +30,13 @@ class InlineTaskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final boardCubit = context.read<TicketBoardCubit?>();
     if (boardCubit != null) {
-      return BlocBuilder<TicketBoardCubit, TicketBoardState>(
+      return BlocSelector<TicketBoardCubit, TicketBoardState, TicketSummary?>(
         bloc: boardCubit,
-        builder: (ctx, boardState) => _buildCard(ctx, boardState),
+        selector: (state) => state.summaryById(card.ticketId),
+        builder: (ctx, live) => _buildCard(ctx, live),
       );
     }
     return _buildCard(context, null);
-  }
-
-  TicketSummary? _findLiveTicket(TicketBoardState? state) {
-    if (state == null || card.ticketId.isEmpty) return null;
-    for (final t in state.tickets) {
-      if (t.id == card.ticketId) return t;
-    }
-    return null;
   }
 
   void _openTicket(BuildContext context) {
@@ -69,12 +62,7 @@ class InlineTaskCard extends StatelessWidget {
       if (card.planId != null && card.planSlug == slug) {
         targetId = card.planId;
       } else {
-        for (final p in plansBloc.state.plans) {
-          if (p.slug == slug) {
-            targetId = p.id;
-            break;
-          }
-        }
+        targetId = plansBloc.state.planBySlug(slug)?.id;
       }
       if (targetId == null) return null;
       final resolvedId = targetId;
@@ -97,10 +85,9 @@ class InlineTaskCard extends StatelessWidget {
     return FLucideIcons.link;
   }
 
-  Widget _buildCard(BuildContext context, TicketBoardState? boardState) {
+  Widget _buildCard(BuildContext context, TicketSummary? live) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final live = _findLiveTicket(boardState);
     final effectivePhase = live?.phase ?? card.phase;
     final effectiveNeedsPerson = live?.phase.needsPerson ?? card.needsPerson;
     final effectiveTitle = (live?.displayTitle.trim().isNotEmpty ?? false)

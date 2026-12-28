@@ -737,7 +737,24 @@ class _CenterHeaderSlot extends StatelessWidget {
       selectedProjectScope: boardSlice.selectedProjectScope,
       searchQuery: boardSlice.searchQuery,
     );
-    final plans = context.watch<PlansBloc>().state;
+    final plansSlice = context.select(
+      (PlansBloc b) => (
+        plans: b.state.plans,
+        deletedPlanIds: b.state.deletedPlanIds,
+        pendingHumanQuestionCounts: b.state.pendingHumanQuestionCounts,
+        selectedPlanId: b.state.selectedPlanId,
+        detail: b.state.detail,
+        mutating: b.state.mutating,
+      ),
+    );
+    final plans = PlansState(
+      plans: plansSlice.plans,
+      deletedPlanIds: plansSlice.deletedPlanIds,
+      pendingHumanQuestionCounts: plansSlice.pendingHumanQuestionCounts,
+      selectedPlanId: plansSlice.selectedPlanId,
+      detail: plansSlice.detail,
+      mutating: plansSlice.mutating,
+    );
     final conversationItems = context.select(
       (MainSessionBloc b) => b.state.conversationItems,
     );

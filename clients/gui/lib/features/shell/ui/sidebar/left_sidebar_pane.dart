@@ -129,7 +129,22 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
     final selectedScope = context.select(
       (TicketBoardCubit c) => c.state.selectedProjectScope,
     );
-    final plans = context.watch<PlansBloc>().state;
+    final plansSlice = context.select(
+      (PlansBloc b) => (
+        plans: b.state.plans,
+        deletedPlanIds: b.state.deletedPlanIds,
+        pendingHumanQuestionCounts: b.state.pendingHumanQuestionCounts,
+        unreadConversationCounts: b.state.unreadConversationCounts,
+        selectedPlanId: b.state.selectedPlanId,
+      ),
+    );
+    final plans = PlansState(
+      plans: plansSlice.plans,
+      deletedPlanIds: plansSlice.deletedPlanIds,
+      pendingHumanQuestionCounts: plansSlice.pendingHumanQuestionCounts,
+      unreadConversationCounts: plansSlice.unreadConversationCounts,
+      selectedPlanId: plansSlice.selectedPlanId,
+    );
     final conversationItems = context.select(
       (MainSessionBloc b) => b.state.conversationItems,
     );
