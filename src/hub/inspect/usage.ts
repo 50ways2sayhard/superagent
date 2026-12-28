@@ -62,12 +62,12 @@ export interface MetricsView {
 }
 
 interface AggregatedTicketUsage {
-  ticketId: string
-  runs: number
-  durationMs: number
-  inputTokens: number
-  outputTokens: number
-  costUsd: number
+  readonly ticketId: string
+  readonly runs: number
+  readonly durationMs: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly costUsd: number
 }
 
 interface UsageBucket {
@@ -84,12 +84,12 @@ interface TicketUsageAccumulator {
 }
 
 interface TicketUsageSnapshot {
-  runs: number
-  durationMs: number
-  inputTokens: number
-  outputTokens: number
-  costUsd: number
-  tickets: AggregatedTicketUsage[]
+  readonly runs: number
+  readonly durationMs: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly costUsd: number
+  readonly tickets: readonly AggregatedTicketUsage[]
 }
 
 function buildTicketUsageSnapshot(
@@ -143,11 +143,6 @@ function foldTicketUsageRow(
   data: string,
   session: string | null,
 ): void {
-  let t = byTicket.get(ticketId)
-  if (!t) {
-    t = { runs: 0, durationMs: 0, direct: { input: 0, output: 0, cost: 0 }, bySession: new Map() }
-    byTicket.set(ticketId, t)
-  }
   const d = JSON.parse(data) as {
     durationMs?: number
     usage?: {
@@ -157,15 +152,29 @@ function foldTicketUsageRow(
       cumulative?: boolean
     }
   }
-  t.runs++
-  t.durationMs += d.durationMs ?? 0
-  if (!d.usage) return
-  const u: UsageBucket = {
-    input: d.usage.inputTokens ?? 0,
-    output: d.usage.outputTokens ?? 0,
-    cost: d.usage.costUsd ?? 0,
+  const durationMs = d.durationMs ?? 0
+  const usage = d.usage
+    ? {
+        input: d.usage.inputTokens ?? 0,
+        output: d.usage.outputTokens ?? 0,
+        cost: d.usage.costUsd ?? 0,
+        cumulative: Boolean(d.usage.cumulative),
+      }
+    : null
+  let t = byTicket.get(ticketId)
+  if (!t) {
+    t = { runs: 0, durationMs: 0, direct: { input: 0, output: 0, cost: 0 }, bySession: new Map() }
+    byTicket.set(ticketId, t)
   }
-  if (d.usage.cumulative && session) t.bySession.set(session, u)
+  t.runs++
+  t.durationMs += durationMs
+  if (!usage) return
+  const u: UsageBucket = {
+    input: usage.input,
+    output: usage.output,
+    cost: usage.cost,
+  }
+  if (usage.cumulative && session) t.bySession.set(session, u)
   else {
     t.direct.input += u.input
     t.direct.output += u.output
@@ -186,11 +195,12 @@ function getUnscopedTicketUsage(db: Db): TicketUsageSnapshot {
   const rows = listAssignmentEndedRowsSince(db, state.lastSeq)
   let dirty = state.snapshot === null
   for (const r of rows) {
+    if (r.ticketId) {
+      const session = r.assignmentId ? r.sessionRef : null
+      foldTicketUsageRow(state.byTicket, r.ticketId, r.data, session)
+      dirty = true
+    }
     if (r.seq > state.lastSeq) state.lastSeq = r.seq
-    if (!r.ticketId) continue
-    const session = r.assignmentId ? r.sessionRef : null
-    foldTicketUsageRow(state.byTicket, r.ticketId, r.data, session)
-    dirty = true
   }
   if (dirty || !state.snapshot) {
     state.snapshot = buildTicketUsageSnapshot(state.byTicket)

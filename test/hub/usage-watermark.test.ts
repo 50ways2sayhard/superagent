@@ -396,3 +396,66 @@ test('warm unscoped usage() and usageSummaryByTicket() run one incremental query
     db500.close()
   }
 })
+
+test('usage() does not advance lastSeq past a malformed row or double-count preceding rows on retry', () => {
+  const db = openStore(':memory:')
+  try {
+    const ctx = { db, now: () => 10_000 }
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, mandate, channel, created_at)
+       VALUES ('T-1', 't1', 'm1', '{}', 1000),
+              ('T-2', 't2', 'm2', '{}', 2000)`,
+    ).run()
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, status, role, prompt, session_ref, created_at)
+       VALUES ('A-1', 'T-1', 'ended', 'work', 'p', NULL, 1000),
+              ('A-2', 'T-2', 'ended', 'work', 'p', NULL, 2000)`,
+    ).run()
+
+    insertJournalEntry(db, {
+      at: 1000,
+      kind: 'assignment.ended',
+      ticketId: 'T-1',
+      assignmentId: 'A-1',
+      data: {
+        outcome: 'ok',
+        durationMs: 100,
+        usage: { inputTokens: 100, outputTokens: 20, costUsd: 0.01 },
+      },
+    })
+    db.prepare(
+      `INSERT INTO journal (at, kind, ticket_id, assignment_id, data)
+       VALUES (2000, 'assignment.ended', 'T-2', 'A-2', 'null')`,
+    ).run()
+
+    // First call throws on the malformed row, leaving lastSeq at A-1 (not skipping A-2)
+    assert.throws(() => usage(ctx), TypeError)
+    // Retrying still hits the malformed row rather than silently skipping it
+    assert.throws(() => usage(ctx), TypeError)
+
+    // Repair the malformed row and verify A-1 is not double-counted and A-2 is folded once
+    db.prepare(`UPDATE journal SET data = ? WHERE assignment_id = 'A-2'`).run(
+      JSON.stringify({
+        outcome: 'ok',
+        durationMs: 200,
+        usage: { inputTokens: 50, outputTokens: 10, costUsd: 0.02 },
+      }),
+    )
+
+    const result = usage(ctx)
+    assert.equal(result.runs, 2)
+    assert.equal(result.durationMs, 300)
+    assert.equal(result.inputTokens, 150)
+    assert.equal(result.outputTokens, 30)
+    assert.equal(result.costUsd, 0.03)
+    assert.deepEqual(
+      result.tickets.map((t) => ({ ticketId: t.ticketId, runs: t.runs })),
+      [
+        { ticketId: 'T-1', runs: 1 },
+        { ticketId: 'T-2', runs: 1 },
+      ],
+    )
+  } finally {
+    db.close()
+  }
+})
