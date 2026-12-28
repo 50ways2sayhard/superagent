@@ -387,6 +387,8 @@ export function applyDecision(
       if (handbackFrom) {
         notePhase(c, handbackFrom)
         c.notifyChange?.({ kind: 'ticket', ticketId: handbackFrom })
+      } else {
+        c.notifyChange?.({ kind: 'trigger' })
       }
       return
     }

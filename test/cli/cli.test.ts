@@ -989,12 +989,14 @@ test('superagent ask --wait and messages --follow stream live activity without a
   assert.match(askRes.out, /\[text\] Scanning repository files\./)
   assert.match(askRes.out, /Finished scan\./)
 
-  // --json ask --wait stays pure JSON without interleaved text lines.
+  // --json ask --wait stays pure JSON without interleaved text lines or activityAfter side effects.
   const jsonRes = await sa(['ask', 'check refs', '--wait', '--json'], env)
   assert.equal(jsonRes.code, 0, jsonRes.err)
   const parsed = JSON.parse(jsonRes.out)
   assert.equal(parsed.settled, true)
   assert.equal(parsed.phase, 'ended')
+  assert.equal('activityCursor' in parsed, false)
+  assert.deepEqual(parsed.activity, [])
 
   // messages --follow streams new activity during a running ticket without altering --json output.
   const delayedAgent = new ScriptedAgent(() => [])
@@ -1065,4 +1067,65 @@ test('superagent ask --wait and messages --follow stream live activity without a
   assert.ok(jsonLines.length >= 1)
   assert.ok(jsonLines.every((m) => typeof m.id === 'number' && typeof m.body === 'string'))
   assert.ok(jsonLines.some((m) => /Verification passed\./.test(m.body)))
+})
+
+test('superagent reply --wait and reopen --wait do not replay historical activity', async (t) => {
+  let runCount = 0
+  const agent = new ScriptedAgent(() => {
+    runCount++
+    if (runCount === 1) {
+      return [
+        { type: 'tool', name: 'Read' },
+        { type: 'report', status: 'progress', summary: 'Initial scan progress.' },
+        {
+          type: 'report',
+          status: 'waiting',
+          summary: 'Need clarification.',
+          question: 'Which file should I edit?',
+        },
+      ]
+    }
+    if (runCount === 2) {
+      return [
+        { type: 'tool', name: 'Edit' },
+        { type: 'report', status: 'progress', summary: 'Applying reply edits.' },
+        { type: 'report', status: 'ready', summary: 'Reply work done.' },
+      ]
+    }
+    return [
+      { type: 'tool', name: 'Bash' },
+      { type: 'report', status: 'progress', summary: 'Running reopen check.' },
+      { type: 'report', status: 'ready', summary: 'Reopen work done.' },
+    ]
+  })
+  const h = await clientHub(t, { agent })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  const askRes = await sa(['ask', 'start multi-turn task', '--wait'], env)
+  assert.equal(askRes.code, 0, askRes.err)
+  const ticketMatch = askRes.out.match(/ticket (T-[a-z0-9]+)/i)
+  assert.ok(ticketMatch, `expected ticket id in ask output: ${askRes.out}`)
+  const ticketId = ticketMatch[1]
+  assert.match(askRes.out, /\[tool\] Read/)
+  assert.match(askRes.out, /\[text\] Initial scan progress\./)
+
+  // reply --wait must only stream new activity from the reply turn, not replay Run 1.
+  const replyRes = await sa(['reply', ticketId, 'edit app.ts', '--wait'], env)
+  assert.equal(replyRes.code, 0, replyRes.err)
+  assert.match(replyRes.out, /\[tool\] Edit/)
+  assert.match(replyRes.out, /\[text\] Applying reply edits\./)
+  assert.match(replyRes.out, /Reply work done\./)
+  assert.doesNotMatch(replyRes.out, /\[tool\] Read/)
+  assert.doesNotMatch(replyRes.out, /Initial scan progress\./)
+
+  // reopen --wait must only stream new activity from the reopen turn, not replay Run 1 or Run 2.
+  const reopenRes = await sa(['reopen', ticketId, 'verify build', '--wait'], env)
+  assert.equal(reopenRes.code, 0, reopenRes.err)
+  assert.match(reopenRes.out, /\[tool\] Bash/)
+  assert.match(reopenRes.out, /\[text\] Running reopen check\./)
+  assert.match(reopenRes.out, /Reopen work done\./)
+  assert.doesNotMatch(reopenRes.out, /\[tool\] Read/)
+  assert.doesNotMatch(reopenRes.out, /Initial scan progress\./)
+  assert.doesNotMatch(reopenRes.out, /\[tool\] Edit/)
+  assert.doesNotMatch(reopenRes.out, /Applying reply edits\./)
 })

@@ -150,7 +150,7 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
         {
           ref: ticketId,
           after: cursor,
-          activityAfter: activityCursor,
+          ...(!o.json ? { activityAfter: activityCursor } : {}),
           waitMs: Math.min(20_000, ctx.remainingMs()),
         },
         { signal: ctx.signal },
@@ -261,6 +261,7 @@ async function submit(
     triggerId: string
     ticketId?: string
     cursor?: number
+    activityCursor?: number
     fileWarnings?: string[]
   },
 ): Promise<number> {
@@ -293,7 +294,7 @@ async function submit(
 
   const ref = r.ticketId ?? r.triggerId
   let cursor = r.cursor ?? 0
-  let activityCursor = 0
+  let activityCursor = r.activityCursor ?? 0
   let announced = false
   let assignee = ''
   let lastTicketId = r.ticketId
@@ -312,7 +313,7 @@ async function submit(
         {
           ref,
           after: cursor,
-          activityAfter: activityCursor,
+          ...(!o.json ? { activityAfter: activityCursor } : {}),
           waitMs: Math.min(20_000, ctx.remainingMs()),
         },
         { signal: ctx.signal },
