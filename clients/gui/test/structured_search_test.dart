@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -10,7 +11,9 @@ import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_search_query.dart';
 import 'package:superagent_gui/features/insights/state/memory_search_query.dart';
 import 'package:superagent_gui/features/plans/state/plan_search_query.dart';
+import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_search_query.dart';
 
 import 'support/fake_transport.dart';
@@ -617,6 +620,158 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('shell.memories.item.11')), findsOneWidget);
       expect(find.byKey(const Key('shell.memories.item.12')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Board search query does not leak into Plans tab and plans.clearFilters restores scoped plans',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = FakeTransport(
+        initialProjects: const [
+          ProjectView(
+            name: 'acme/app',
+            kind: 'git',
+            gitUrl: 'https://github.com/acme/app.git',
+          ),
+        ],
+        initialTickets: const [
+          TicketSummary(
+            id: 'T-101',
+            shortName: 'auth-fix',
+            title: 'Auth Fix',
+            project: 'acme/app',
+            role: 'coder',
+            phase: TicketPhase.personReview,
+          ),
+          TicketSummary(
+            id: 'T-102',
+            shortName: 'api-doc',
+            title: 'API Docs',
+            project: 'acme/app',
+            role: 'writer',
+            phase: TicketPhase.working,
+          ),
+        ],
+      );
+      fake.currentPlans = const [
+        PlanDetailView(
+          id: 1,
+          slug: 'active-plan',
+          title: 'Active Plan',
+          summary: 'Executing now',
+          status: PlanStatus.executing,
+          project: 'acme/app',
+          orchestratorRole: 'coder',
+        ),
+        PlanDetailView(
+          id: 2,
+          slug: 'second-plan',
+          title: 'Second Plan',
+          summary: 'Drafting next',
+          status: PlanStatus.pendingReview,
+          project: 'acme/app',
+          orchestratorRole: 'writer',
+        ),
+      ];
+
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Enter a ticket-only / non-matching query on Kanban.
+      await tester.tap(find.byKey(const Key('shell.nav.work')));
+      await tester.pumpAndSettle();
+      final boardSearch = find.byKey(const Key('shell.board.searchField'));
+      await tester.enterText(boardSearch, 'has:pr nomatch-ticket');
+      await tester.pumpAndSettle();
+
+      final shellCtx = tester.element(
+        find.byKey(const Key('shell.expandedLayout')),
+      );
+      final boardCubit = shellCtx.read<TicketBoardCubit>();
+      final plansBloc = shellCtx.read<PlansBloc>();
+      expect(boardCubit.state.searchQuery, 'has:pr nomatch-ticket');
+      expect(plansBloc.state.searchQuery, isEmpty);
+      expect(find.byKey(const Key('shell.board.card.T-101')), findsNothing);
+      expect(find.byKey(const Key('shell.board.card.T-102')), findsNothing);
+
+      // Switch to Plans -> board query must not leak or hide plans.
+      await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+      await tester.pumpAndSettle();
+      final plansStage = find.byKey(const Key('shell.plansStage'));
+      final planSearch = find.byKey(const Key('plans.searchField'));
+      final planEditable = tester.widget<EditableText>(
+        find.descendant(of: planSearch, matching: find.byType(EditableText)),
+      );
+      expect(planEditable.controller.text, isEmpty);
+      expect(find.byKey(const Key('plans.clearFilters')), findsNothing);
+      expect(
+        find.descendant(of: plansStage, matching: find.text('Active Plan')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: plansStage, matching: find.text('Second Plan')),
+        findsOneWidget,
+      );
+
+      // Filter Plans to empty while TicketBoardCubit.searchQuery is non-empty,
+      // then clear via plans.clearFilters.
+      await tester.enterText(planSearch, 'no-such-plan');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('plans.clearFilters')), findsOneWidget);
+      expect(
+        find.descendant(of: plansStage, matching: find.text('Active Plan')),
+        findsNothing,
+      );
+
+      await tester.tap(find.byKey(const Key('plans.clearFilters')));
+      await tester.pumpAndSettle();
+      expect(plansBloc.state.searchQuery, isEmpty);
+      expect(find.byKey(const Key('plans.clearFilters')), findsNothing);
+      expect(
+        find.descendant(of: plansStage, matching: find.text('Active Plan')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: plansStage, matching: find.text('Second Plan')),
+        findsOneWidget,
+      );
+      expect(boardCubit.state.searchQuery, 'has:pr nomatch-ticket');
+
+      // Returning to Kanban preserves the board search query and filtering.
+      await tester.tap(find.byKey(const Key('shell.board.view.kanban')));
+      await tester.pumpAndSettle();
+      expect(boardCubit.state.searchQuery, 'has:pr nomatch-ticket');
+      final boardEditable = tester.widget<EditableText>(
+        find.descendant(of: boardSearch, matching: find.byType(EditableText)),
+      );
+      expect(boardEditable.controller.text, 'has:pr nomatch-ticket');
+      expect(find.byKey(const Key('shell.board.card.T-101')), findsNothing);
+      expect(find.byKey(const Key('shell.board.card.T-102')), findsNothing);
     },
   );
 }

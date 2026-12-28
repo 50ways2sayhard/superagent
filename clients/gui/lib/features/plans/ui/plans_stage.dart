@@ -123,27 +123,12 @@ class _PlansStageState extends State<PlansStage> {
     final scopedPlans = (scope == null || scope.isEmpty)
         ? plansState.plans
         : plansState.plans.where((p) => p.project == scope).toList();
-    var filtered = plansState.filteredPlans(
+    final filtered = plansState.filteredPlans(
       projectScope: widget.board.selectedProjectScope,
     );
-    if (widget.embeddedInWorkStage &&
-        plansState.searchQuery.trim().isEmpty &&
-        widget.board.searchQuery.trim().isNotEmpty) {
-      final q = widget.board.searchQuery.trim().toLowerCase();
-      filtered = filtered
-          .where(
-            (p) =>
-                p.title.toLowerCase().contains(q) ||
-                p.slug.toLowerCase().contains(q) ||
-                p.summary.toLowerCase().contains(q),
-          )
-          .toList();
-    }
     final hasActiveFilter =
         plansState.searchQuery.trim().isNotEmpty ||
-        plansState.statusFilter != 'all' ||
-        (widget.embeddedInWorkStage &&
-            widget.board.searchQuery.trim().isNotEmpty);
+        plansState.statusFilter != 'all';
 
     Widget buildCreateMenu() => FPopoverMenu(
       menuAnchor: Alignment.bottomRight,

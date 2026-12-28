@@ -86,7 +86,6 @@ class _BoardStageState extends State<BoardStage> {
 
   void _onSearchChanged(BuildContext context, String value) {
     context.read<TicketBoardCubit>().searchChanged(value);
-    context.read<PlansBloc?>()?.add(PlanFilterChanged(searchQuery: value));
   }
 
   void _openTicket(BuildContext context, TicketSummary t) {
@@ -314,7 +313,7 @@ class _BoardStageState extends State<BoardStage> {
       );
     }
 
-    final filtered = (!isPlansOrArtifacts || board.searchQuery.isNotEmpty)
+    final filtered = !isPlansOrArtifacts
         ? board.filteredTickets
         : const <TicketSummary>[];
 
@@ -1036,7 +1035,7 @@ class _BoardStageState extends State<BoardStage> {
                       .toList();
                   overflowSearchCount = hiddenAttentionBySearch(
                     board.tickets,
-                    filtered,
+                    board.filteredTickets,
                     allPlans: plansList,
                     filteredPlans: filteredAttentionPlans,
                     deletedPlanIds: deletedPlanIds,

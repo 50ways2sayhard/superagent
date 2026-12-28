@@ -1050,5 +1050,159 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Plans tab search is decoupled from TicketBoardCubit while preserving selectedProjectScope across tabs',
+      (tester) async {
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              name: 'app',
+              kind: 'local',
+              path: '/tmp/app',
+              ownerRole: 'coder',
+            ),
+            ProjectView(
+              name: 'web',
+              kind: 'local',
+              path: '/tmp/web',
+              ownerRole: 'coder',
+            ),
+          ],
+          initialTickets: const [
+            TicketSummary(
+              id: 'T-app-1',
+              shortName: 'auth-flow',
+              title: 'Implement OAuth login',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.working,
+            ),
+            TicketSummary(
+              id: 'T-web-1',
+              shortName: 'landing-copy',
+              title: 'Update landing page copy',
+              project: 'web',
+              role: 'coder',
+              phase: TicketPhase.personAnswer,
+            ),
+          ],
+        );
+        fake.currentPlans = const [
+          PlanDetailView(
+            id: 1,
+            slug: 'app-oauth-plan',
+            title: 'App OAuth Rollout',
+            project: 'app',
+            status: PlanStatus.executing,
+            completedTaskCount: 1,
+            totalTaskCount: 2,
+            createdAt: 1000,
+            updatedAt: 2000,
+          ),
+          PlanDetailView(
+            id: 2,
+            slug: 'app-billing-plan',
+            title: 'App Billing Cleanup',
+            project: 'app',
+            status: PlanStatus.pendingReview,
+            completedTaskCount: 0,
+            totalTaskCount: 1,
+            createdAt: 1000,
+            updatedAt: 2000,
+          ),
+          PlanDetailView(
+            id: 3,
+            slug: 'web-copy-plan',
+            title: 'Web Copy Refresh',
+            project: 'web',
+            status: PlanStatus.pendingReview,
+            completedTaskCount: 0,
+            totalTaskCount: 1,
+            createdAt: 1000,
+            updatedAt: 2000,
+          ),
+        ];
+
+        final env = await _pumpWorkShell(tester, fake: fake);
+
+        await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.pumpAndSettle();
+
+        final boardCubit = env.shellContext.read<TicketBoardCubit>();
+        final plansBloc = env.shellContext.read<PlansBloc>();
+        boardCubit.projectScopeChanged('app');
+        await tester.pumpAndSettle();
+
+        // Enter a non-matching search query on Kanban.
+        await tester.enterText(
+          find.byKey(const Key('shell.board.searchField')),
+          'zzz-no-match',
+        );
+        await tester.pumpAndSettle();
+        expect(boardCubit.state.searchQuery, 'zzz-no-match');
+        expect(plansBloc.state.searchQuery, isEmpty);
+        expect(find.byKey(const Key('shell.board.card.T-app-1')), findsNothing);
+
+        // Switch to Plans -> all plans in 'app' appear, 'web' plan stays scoped out,
+        // and plans.searchField is empty.
+        await tester.tap(find.byKey(const Key('shell.board.view.plans')));
+        await tester.pumpAndSettle();
+        expect(env.layoutCubit.state.boardViewMode, 'plans');
+        final plansEditable = tester.widget<EditableText>(
+          find.descendant(
+            of: find.byKey(const Key('plans.searchField')),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(plansEditable.controller.text, isEmpty);
+        expect(find.byKey(const Key('plans.clearFilters')), findsNothing);
+        expect(
+          find.byKey(const Key('plans.item.app-oauth-plan')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('plans.item.app-billing-plan')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('plans.item.web-copy-plan')), findsNothing);
+
+        // Filter Plans to an empty state and tap plans.clearFilters.
+        await tester.enterText(
+          find.byKey(const Key('plans.searchField')),
+          'no-such-plan',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('plans.item.app-oauth-plan')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('plans.clearFilters')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('plans.clearFilters')));
+        await tester.pumpAndSettle();
+        expect(plansBloc.state.searchQuery, isEmpty);
+        expect(find.byKey(const Key('plans.clearFilters')), findsNothing);
+        expect(
+          find.byKey(const Key('plans.item.app-oauth-plan')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('plans.item.app-billing-plan')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('plans.item.web-copy-plan')), findsNothing);
+
+        // Returning to List, Deps, and Kanban preserves board searchQuery and project scope.
+        for (final mode in const ['list', 'deps', 'kanban']) {
+          await tester.tap(find.byKey(Key('shell.board.view.$mode')));
+          await tester.pumpAndSettle();
+          expect(env.layoutCubit.state.boardViewMode, mode);
+          expect(boardCubit.state.selectedProjectScope, 'app');
+          expect(boardCubit.state.searchQuery, 'zzz-no-match');
+        }
+        expect(find.byKey(const Key('shell.board.card.T-app-1')), findsNothing);
+      },
+    );
   });
 }
