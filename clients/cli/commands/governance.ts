@@ -1,8 +1,16 @@
 // Governance workflows: plan, question, and proposal resource commands.
 import { createInterface } from 'node:readline/promises'
 import { type Client, UsageError } from '../client.ts'
-import { formatTimestamp, line, print } from '../format.ts'
+import { formatTimestamp, line, normalizePlanRef, print } from '../format.ts'
 import type { Opts } from '../options.ts'
+
+export class PromptInterruptedError extends Error {
+  readonly exitCode = 130
+  constructor(message = 'interrupted') {
+    super(message)
+    this.name = 'PromptInterruptedError'
+  }
+}
 
 interface PlanSummary {
   id: number
@@ -124,12 +132,13 @@ function parseCsv(raw: string | undefined): string[] | undefined {
   return items.length > 0 ? items : undefined
 }
 
-function normalizePlanRef(raw: string): number | string {
-  const trimmed = raw.trim()
-  const pMatch = /^P-(\d+)$/i.exec(trimmed)
-  if (pMatch) return Number(pMatch[1])
-  if (/^\d+$/.test(trimmed)) return Number(trimmed)
-  return trimmed
+function parsePlanIdFlag(raw: string | undefined, flag: string): number | undefined {
+  if (raw === undefined) return undefined
+  const ref = normalizePlanRef(raw)
+  if (typeof ref !== 'number' || !Number.isInteger(ref) || ref <= 0) {
+    throw new UsageError(`invalid ${flag} "${raw}" (expected positive integer or P-<id>)`)
+  }
+  return ref
 }
 
 export async function plan(api: Client, o: Opts, rest: string[]): Promise<number> {
@@ -149,7 +158,7 @@ export async function plan(api: Client, o: Opts, rest: string[]): Promise<number
     const plans = limit !== undefined ? res.plans.slice(0, limit) : res.plans
     if (o.json) return print(plans)
     if (plans.length === 0) {
-      console.log('No plans.')
+      if (process.stdout.isTTY) console.log('No plans.')
       return 0
     }
     for (const p of plans) {
@@ -369,6 +378,22 @@ export async function promptQuestionAnswers(
   output: NodeJS.WritableStream = process.stderr,
 ): Promise<QuestionAnswer[]> {
   const rl = createInterface({ input, output })
+  const ac = new AbortController()
+  let interrupted = false
+  let closed = false
+  const onInterrupt = () => {
+    if (interrupted) return
+    interrupted = true
+    ac.abort()
+  }
+  const onClose = () => {
+    closed = true
+    if (!ac.signal.aborted) ac.abort()
+  }
+  rl.on('SIGINT', onInterrupt)
+  rl.on('close', onClose)
+  process.on('SIGINT', onInterrupt)
+  process.on('SIGTERM', onInterrupt)
   try {
     if (card.title) output.write(`${card.title}\n`)
     if (card.context) output.write(`${card.context}\n`)
@@ -387,13 +412,56 @@ export async function promptQuestionAnswers(
           ? 'Select option key(s)/number(s) comma-separated, or enter text: '
           : 'Select option key/number, or enter text: '
         : 'Answer: '
-      const raw = await rl.question(promptHint)
-      answers.push(resolveInteractiveAnswer(item, raw))
+      while (true) {
+        let raw: string
+        try {
+          raw = await rl.question(promptHint, { signal: ac.signal })
+        } catch (err) {
+          if (interrupted || closed || (err instanceof Error && err.name === 'AbortError')) {
+            output.write('\n')
+            throw new PromptInterruptedError(closed && !interrupted ? 'cancelled' : 'interrupted')
+          }
+          if ((err as NodeJS.ErrnoException)?.code === 'ERR_USE_AFTER_CLOSE') {
+            output.write('\n')
+            throw new PromptInterruptedError('cancelled')
+          }
+          throw err
+        }
+        if (!raw.trim()) {
+          output.write('Please enter an answer (or press Ctrl+C to cancel).\n')
+          continue
+        }
+        answers.push(resolveInteractiveAnswer(item, raw))
+        break
+      }
     }
     return answers
   } finally {
+    rl.off('SIGINT', onInterrupt)
+    rl.off('close', onClose)
+    process.off('SIGINT', onInterrupt)
+    process.off('SIGTERM', onInterrupt)
     rl.close()
   }
+}
+
+async function findPendingQuestionForAnswer(
+  api: Client,
+  questionId: string,
+): Promise<QuestionCard> {
+  const pending = await api.call<{ questions: QuestionCard[] }>('questions', {
+    status: 'pending',
+    limit: 200,
+  })
+  const card = pending.questions.find((q) => q.questionId === questionId)
+  if (card) return card
+
+  const recent = await api.call<{ questions: QuestionCard[] }>('questions', { limit: 200 })
+  const existing = recent.questions.find((q) => q.questionId === questionId)
+  if (existing) {
+    throw new Error(`question ${questionId} is already ${existing.status}`)
+  }
+  throw new Error(`no such question ${questionId}`)
 }
 
 export async function question(api: Client, o: Opts, rest: string[]): Promise<number> {
@@ -404,7 +472,7 @@ export async function question(api: Client, o: Opts, rest: string[]): Promise<nu
         'superagent question list [--status <pending|answered|dismissed|declined>] [--ticket <id>] [--plan <id>] [--limit <n>] [--json]',
       )
     }
-    const planId = parsePositiveInt(o.plan, '--plan')
+    const planId = parsePlanIdFlag(o.plan, '--plan')
     const limit = parsePositiveInt(o.limit, '--limit')
     const res = await api.call<{ questions: QuestionCard[] }>('questions', {
       ...(o.status ? { status: o.status } : {}),
@@ -414,7 +482,7 @@ export async function question(api: Client, o: Opts, rest: string[]): Promise<nu
     })
     if (o.json) return print(res.questions)
     if (res.questions.length === 0) {
-      console.log('No questions.')
+      if (process.stdout.isTTY) console.log('No questions.')
       return 0
     }
     for (const q of res.questions) {
@@ -463,11 +531,7 @@ export async function question(api: Client, o: Opts, rest: string[]): Promise<nu
       }
       let itemId = o.item?.trim()
       if (!itemId) {
-        const list = await api.call<{ questions: QuestionCard[] }>('questions', {})
-        const card = list.questions.find((q) => q.questionId === questionId)
-        if (!card) {
-          throw new Error(`no such question ${questionId}`)
-        }
+        const card = await findPendingQuestionForAnswer(api, questionId)
         if (card.questions.length === 1) {
           itemId = card.questions[0].id
         } else {
@@ -490,15 +554,13 @@ export async function question(api: Client, o: Opts, rest: string[]): Promise<nu
           'stdin is not a TTY; pass --option <key>, --text <text>, or --answers <json> to answer non-interactively',
         )
       }
-      const list = await api.call<{ questions: QuestionCard[] }>('questions', {})
-      const card = list.questions.find((q) => q.questionId === questionId)
-      if (!card) {
-        throw new Error(`no such question ${questionId}`)
+      const card = await findPendingQuestionForAnswer(api, questionId)
+      try {
+        answers = await promptQuestionAnswers(card)
+      } catch (err) {
+        if (err instanceof PromptInterruptedError) return err.exitCode
+        throw err
       }
-      if (card.status !== 'pending') {
-        throw new Error(`question ${questionId} is already ${card.status}`)
-      }
-      answers = await promptQuestionAnswers(card)
     }
 
     const res = await api.call<{ question: QuestionCard; rememberedMemory?: unknown }>(
@@ -549,7 +611,7 @@ export async function proposal(api: Client, o: Opts, rest: string[]): Promise<nu
     })
     if (o.json) return print(res.proposals)
     if (res.proposals.length === 0) {
-      console.log('No proposals.')
+      if (process.stdout.isTTY) console.log('No proposals.')
       return 0
     }
     for (const p of res.proposals) {

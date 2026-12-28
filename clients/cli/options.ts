@@ -27,6 +27,7 @@ export interface CommandDef {
   usageSummary?: string
   options: Record<string, OptionDef>
   subcommands?: Record<string, SubcommandDef>
+  defaultSubcommand?: string
   examples?: string[]
   hiddenInUsage?: boolean
 }
@@ -186,7 +187,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   whoami: {
     summary: 'Show the authenticated user and Hub URL',
-    group: 'getting_started',
+    group: 'advanced',
     options: {},
     examples: ['superagent whoami', 'superagent whoami --json'],
   },
@@ -245,6 +246,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     summary: 'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages)',
     group: 'agents',
     args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages>',
+    defaultSubcommand: 'list',
     options: {
       active: {
         type: 'boolean',
@@ -380,6 +382,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     summary: 'Inspect and act on plans (list, show, execute, start-backlog, accept, cancel)',
     group: 'agents',
     args: '<list|show|execute|start-backlog|accept|cancel>',
+    defaultSubcommand: 'list',
     options: {
       project: {
         type: 'string',
@@ -490,6 +493,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     summary: 'List, answer, or dismiss blocking agent questions',
     group: 'agents',
     args: '<list|answer|dismiss>',
+    defaultSubcommand: 'list',
     options: {
       status: {
         type: 'string',
@@ -576,6 +580,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     summary: 'List, confirm, or cancel pending control proposals',
     group: 'agents',
     args: '<list|confirm|cancel>',
+    defaultSubcommand: 'list',
     options: {
       status: {
         type: 'string',
@@ -860,6 +865,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         description: 'Short description of the project',
       },
     },
+    defaultSubcommand: 'list',
     subcommands: {
       list: {
         summary: 'List configured projects (default when no subcommand is given)',
@@ -893,6 +899,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     summary: 'List, add, or remove configured roles',
     group: 'inspect',
     args: '[list|add|remove]',
+    defaultSubcommand: 'list',
     options: {
       prompt: {
         type: 'string',
@@ -1837,6 +1844,8 @@ export interface Opts {
   collaboration?: string
   'thinking-level'?: string
   skills?: string
+  // internal metadata: option names explicitly passed on the command line (not defaults)
+  explicitOptions?: ReadonlySet<string>
 }
 
 export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
@@ -1845,7 +1854,8 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
   let cmdOpts: Record<string, ParseOptionSpec> = {}
   if (cmd && cmd in COMMAND_REGISTRY) {
     const def = COMMAND_REGISTRY[cmd]
-    const sub = subcmd && def.subcommands ? def.subcommands[subcmd] : undefined
+    const effectiveSubcmd = subcmd ?? def.defaultSubcommand
+    const sub = effectiveSubcmd && def.subcommands ? def.subcommands[effectiveSubcmd] : undefined
     if (sub?.optionNames) {
       const allowedDefs: Record<string, OptionDef> = {}
       for (const name of sub.optionNames) {
@@ -1862,7 +1872,12 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
       args,
       options,
       allowPositionals: true,
+      tokens: true,
     })
+    const explicitOptions = new Set<string>()
+    for (const tok of parsed.tokens) {
+      if (tok.kind === 'option') explicitOptions.add(tok.name)
+    }
     const v = parsed.values as Record<string, unknown>
     return {
       cmd,
@@ -1941,6 +1956,7 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         collaboration: typeof v.collaboration === 'string' ? v.collaboration : undefined,
         'thinking-level': typeof v['thinking-level'] === 'string' ? v['thinking-level'] : undefined,
         skills: typeof v.skills === 'string' ? v.skills : undefined,
+        explicitOptions,
       },
     }
   } catch (e) {

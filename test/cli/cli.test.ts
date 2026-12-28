@@ -10,10 +10,12 @@ import { join, resolve } from 'node:path'
 import { ApiError, formatApiError, resolveConfig } from '../../clients/cli/client.ts'
 import { readHiddenInput } from '../../clients/cli/commands/admin.ts'
 import {
+  PromptInterruptedError,
   promptQuestionAnswers,
   resolveInteractiveAnswer,
 } from '../../clients/cli/commands/governance.ts'
 import { COMMAND_REGISTRY, commandUsage } from '../../clients/cli/options.ts'
+import { ScriptedPlanSessions } from '../../src/hub/orchestration/plans/plan-sessions.ts'
 import type { Candidate, MainSession, Route } from '../../src/hub/session/main-session.ts'
 import type { SessionEngine } from '../../src/hub/session/types.ts'
 import { ScriptedAgent } from '../support/fakes.ts'
@@ -1172,14 +1174,28 @@ test('default --help lists 15 or fewer top-level commands with resource taxonomy
   assert.doesNotMatch(all.out, /\n  instruct\b/)
   assert.doesNotMatch(all.out, /\n  tickets\b/)
 
-  // Cross-subcommand flag validation on new resource commands.
+  // Cross-subcommand flag validation on new resource commands (explicit and omitted default subcommand).
   const badTicketFlag = await sa(['ticket', 'list', '--reason', 'nope'])
   assert.equal(badTicketFlag.code, 64)
   assert.match(badTicketFlag.err, /usage: superagent ticket list/)
 
+  const badDefaultTicketFlag = await sa(['ticket', '--reason', 'nope'])
+  assert.equal(badDefaultTicketFlag.code, 64)
+
   const badPlanFlag = await sa(['plan', 'show', '1', '--mode', 'backlog'])
   assert.equal(badPlanFlag.code, 64)
   assert.match(badPlanFlag.err, /usage: superagent plan show/)
+
+  const badDefaultPlanFlag = await sa(['plan', '--mode', 'backlog'])
+  assert.equal(badDefaultPlanFlag.code, 64)
+
+  const badDefaultQuestionFlag = await sa(['question', '--option', 'a'])
+  assert.equal(badDefaultQuestionFlag.code, 64)
+
+  // Global --help still works on commands with a default subcommand.
+  const ticketHelp = await sa(['ticket', '--help'])
+  assert.equal(ticketHelp.code, 0, ticketHelp.err)
+  assert.match(ticketHelp.out, /Subcommands:/)
 })
 
 test('superagent ticket subcommands and filters (--active, --project, --phase, --limit) work end to end', async (t) => {
@@ -1270,8 +1286,21 @@ test('superagent ticket subcommands and filters (--active, --project, --phase, -
 })
 
 test('superagent plan list, show, execute, start-backlog, accept, cancel and ask --plan work end to end', async (t) => {
-  const h = await clientHub(t)
+  const h = await clientHub(t, {
+    overrides: { planSessions: new ScriptedPlanSessions(() => {}) },
+  })
   const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  // Non-TTY empty lists match `tickets` behavior (empty stdout, exit 0).
+  const emptyPlans = await sa(['plan', 'list'], env)
+  assert.equal(emptyPlans.code, 0, emptyPlans.err)
+  assert.equal(emptyPlans.out, '')
+  const emptyQuestions = await sa(['question', 'list'], env)
+  assert.equal(emptyQuestions.code, 0, emptyQuestions.err)
+  assert.equal(emptyQuestions.out, '')
+  const emptyProposals = await sa(['proposal', 'list'], env)
+  assert.equal(emptyProposals.code, 0, emptyProposals.err)
+  assert.equal(emptyProposals.out, '')
 
   // Create plan 1 via Hub API.
   const created1 = await h.call('/api/v1/plans/create', {
@@ -1351,6 +1380,50 @@ test('superagent plan list, show, execute, start-backlog, accept, cancel and ask
   assert.equal(accepted.code, 0, accepted.err)
   assert.equal(JSON.parse(accepted.out).plan.status, 'completed')
 
+  // ask --plan <id> / P-<id> and ask --to plan:<id> route to the plan session.
+  const planMsgJson = await sa(
+    ['ask', 'split step S2 into two tasks', '--plan', String(plan2Id), '--json'],
+    env,
+  )
+  assert.equal(planMsgJson.code, 0, planMsgJson.err)
+  const planMsgData = JSON.parse(planMsgJson.out) as {
+    ok: boolean
+    planId: number
+    routedTo: string
+    messageId: number
+  }
+  assert.equal(planMsgData.ok, true)
+  assert.equal(planMsgData.planId, plan2Id)
+  assert.equal(planMsgData.routedTo, 'plan_session')
+  assert.ok(planMsgData.messageId > 0)
+
+  const planMsgHuman = await sa(['ask', 'clarify step S1', '--plan', `P-${plan2Id}`], env)
+  assert.equal(planMsgHuman.code, 0, planMsgHuman.err)
+  assert.match(planMsgHuman.out, new RegExp(`plan:${plan2Id}\\s+sent`))
+
+  const toPlanJson = await sa(
+    ['ask', 'review plan details', '--to', `plan:${plan2Id}`, '--json'],
+    env,
+  )
+  assert.equal(toPlanJson.code, 0, toPlanJson.err)
+  assert.equal(JSON.parse(toPlanJson.out).routedTo, 'plan_session')
+  assert.equal(JSON.parse(toPlanJson.out).planId, plan2Id)
+
+  // Incompatible flags on ask --plan / --to plan:<id> exit 64 instead of being silently ignored.
+  for (const badArgs of [
+    ['ask', 'hi', '--plan', String(plan2Id), '--wait'],
+    ['ask', 'hi', '--plan', String(plan2Id), '--timeout', '30s'],
+    ['ask', 'hi', '--plan', String(plan2Id), '--scope', 'demo'],
+    ['ask', 'hi', '--plan', String(plan2Id), '--main-session'],
+    ['ask', 'hi', '--to', `plan:${plan2Id}`, '--wait'],
+    ['ask', 'hi', '--to', `plan:${plan2Id}`, '--timeout', '30s'],
+    ['ask', 'hi', '--to', `plan:${plan2Id}`, '--scope', 'demo'],
+    ['ask', 'hi', '--to', `plan:${plan2Id}`, '--main-session'],
+  ]) {
+    const res = await sa(badArgs, env)
+    assert.equal(res.code, 64, `expected exit 64 for ${badArgs.join(' ')}, got ${res.code}`)
+  }
+
   // ask --main-session routes through instruct cleanly.
   const mainAsk = await sa(['ask', 'hello main session', '--main-session', '--json'], env)
   assert.equal(mainAsk.code, 0, mainAsk.err)
@@ -1404,6 +1477,27 @@ test('superagent question list, answer (flags, JSON, non-TTY fail-fast, interact
   assert.equal(q2.ok, true)
   const q2Id = q2.ok ? q2.questionId : ''
 
+  // Seed > 50 historical dismissed questions so q1 falls outside the default limit=50 window.
+  for (let i = 0; i < 55; i++) {
+    const hist = boundEngine.askUserQuestion!({
+      triggerId,
+      title: `Historical question ${i}`,
+      questions: [{ id: 'ack', prompt: 'Ack?' }],
+    })
+    assert.equal(hist.ok, true)
+    if (hist.ok) {
+      const d = await h.call('/api/v1/questions/dismiss', { questionId: hist.questionId })
+      assert.equal(d.status, 200)
+    }
+  }
+
+  // question list --plan accepts P-<id> format (and rejects invalid plan refs with exit 64).
+  const byPlan = await sa(['question', 'list', '--plan', 'P-1', '--json'], env)
+  assert.equal(byPlan.code, 0, byPlan.err)
+  assert.ok(Array.isArray(JSON.parse(byPlan.out)))
+  const badPlanFilter = await sa(['question', 'list', '--plan', 'not-a-plan'], env)
+  assert.equal(badPlanFilter.code, 64)
+
   // question list --status pending
   const list = await sa(['question', 'list', '--status', 'pending'], env)
   assert.equal(list.code, 0, list.err)
@@ -1416,17 +1510,64 @@ test('superagent question list, answer (flags, JSON, non-TTY fail-fast, interact
   assert.equal(nonTtyFail.code, 64)
   assert.match(nonTtyFail.err, /not a TTY/i)
 
-  // Answer q1 non-interactively via --option.
+  // Answer q1 non-interactively via --option (must find q1 despite >50 newer dismissed questions).
   const answered = await sa(['question', 'answer', q1Id, '--option', 'staging', '--json'], env)
   assert.equal(answered.code, 0, answered.err)
   assert.equal(JSON.parse(answered.out).question.status, 'answered')
+
+  // Interactive PTY Ctrl+C (SIGINT) during `question answer` exits 130 cleanly.
+  const ctrlCResult = await new Promise<{ code: number; out: string }>((done) => {
+    const pyScript = `
+import os, pty, select, subprocess, sys, time
+master, slave = pty.openpty()
+env = dict(os.environ)
+env["SA_HUB"] = sys.argv[3]
+env["SA_TOKEN"] = sys.argv[4]
+proc = subprocess.Popen(
+  [sys.argv[1], "--no-warnings", sys.argv[2], "question", "answer", sys.argv[5]],
+  stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True,
+)
+os.close(slave)
+buf = bytearray()
+sent = False
+deadline = time.time() + 10.0
+while time.time() < deadline:
+  r, _, _ = select.select([master], [], [], 0.1)
+  if r:
+    try:
+      chunk = os.read(master, 4096)
+    except OSError:
+      break
+    if not chunk:
+      break
+    buf.extend(chunk)
+    if not sent and b"Answer:" in buf:
+      sent = True
+      os.write(master, b"\\x03")
+  if proc.poll() is not None and not r:
+    break
+os.close(master)
+rc = proc.wait(timeout=5)
+import json
+sys.stdout.write(json.dumps({"code": rc, "out": buf.decode("utf-8", "replace")}))
+`
+    execFile(
+      'python3',
+      ['-c', pyScript, process.execPath, CLI, h.url, h.tokens.alice, q2Id],
+      (err, out) => {
+        if (err && !out) done({ code: 1, out: String(err) })
+        else done(JSON.parse(out) as { code: number; out: string })
+      },
+    )
+  })
+  assert.equal(ctrlCResult.code, 130, `expected exit 130 on Ctrl+C, got: ${ctrlCResult.out}`)
 
   // Dismiss q2.
   const dismissed = await sa(['question', 'dismiss', q2Id, '--json'], env)
   assert.equal(dismissed.code, 0, dismissed.err)
   assert.equal(JSON.parse(dismissed.out).question.status, 'dismissed')
 
-  // Unit test interactive question answer parsing & prompting helper.
+  // Unit test interactive question answer parsing & prompting helper (including empty-Enter re-prompt and EOF).
   assert.deepEqual(
     resolveInteractiveAnswer(
       {
@@ -1447,7 +1588,14 @@ test('superagent question list, answer (flags, JSON, non-TTY fail-fast, interact
   const fakeIn = new PassThrough()
   const fakeOut = new PassThrough()
   let promptOut = ''
-  fakeOut.on('data', (c) => (promptOut += c.toString()))
+  let sentSecond = false
+  fakeOut.on('data', (c) => {
+    promptOut += c.toString()
+    if (!sentSecond && promptOut.includes('Please enter an answer')) {
+      sentSecond = true
+      setImmediate(() => fakeIn.write('2\n'))
+    }
+  })
   const promptPromise = promptQuestionAnswers(
     {
       questionId: 'Q-test',
@@ -1467,11 +1615,31 @@ test('superagent question list, answer (flags, JSON, non-TTY fail-fast, interact
     fakeIn,
     fakeOut,
   )
-  fakeIn.end('2\n')
+  // Empty Enter re-prompts gracefully instead of throwing UsageError.
+  fakeIn.write('\n')
   const interactiveAnswers = await promptPromise
   assert.deepEqual(interactiveAnswers, [{ questionId: 'env', selectedKeys: ['b'] }])
   assert.match(promptOut, /Deploy check/)
   assert.match(promptOut, /Beta/)
+  assert.match(promptOut, /Please enter an answer/i)
+
+  // EOF throws PromptInterruptedError (exit 130).
+  const eofIn = new PassThrough()
+  const eofOut = new PassThrough()
+  const eofPromise = promptQuestionAnswers(
+    {
+      questionId: 'Q-eof',
+      status: 'pending',
+      questions: [{ id: 'q1', prompt: 'Say something' }],
+    },
+    eofIn,
+    eofOut,
+  )
+  eofIn.end('')
+  await assert.rejects(
+    eofPromise,
+    (err) => err instanceof PromptInterruptedError && err.exitCode === 130,
+  )
 })
 
 test('superagent proposal list, confirm, and cancel work end to end', async (t) => {
