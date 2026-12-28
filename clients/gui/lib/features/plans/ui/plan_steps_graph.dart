@@ -1,5 +1,8 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' show PointMode;
 
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -8,6 +11,18 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
+
+/// Debug-only counter incremented when [PlanStepsGraphView] recomputes layout.
+@visibleForTesting
+int debugPlanStepsGraphLayoutCount = 0;
+
+/// Debug-only counter incremented when the dot-grid background painter paints.
+@visibleForTesting
+int debugPlanStepsGraphDotGridPaintCount = 0;
+
+/// Debug-only counter incremented when the edges painter paints.
+@visibleForTesting
+int debugPlanStepsGraphEdgePaintCount = 0;
 
 /// Groups [steps] into topological layers based on their `dependsOn` edges
 /// within the provided list. Layer 0 contains steps with no in-list
@@ -19,7 +34,13 @@ List<List<PlanStepView>> computePlanStepLayers(List<PlanStepView> steps) {
 
   final sorted = List<PlanStepView>.from(steps)
     ..sort((a, b) => a.order.compareTo(b.order));
-  final byKey = <String, PlanStepView>{for (final s in sorted) s.stepKey: s};
+  final byKey = <String, PlanStepView>{};
+  final orderIndex = <String, int>{};
+  for (var i = 0; i < sorted.length; i++) {
+    final s = sorted[i];
+    byKey[s.stepKey] = s;
+    orderIndex[s.stepKey] = i;
+  }
   final inDegree = <String, int>{};
   final children = <String, List<String>>{};
 
@@ -55,10 +76,17 @@ List<List<PlanStepView>> computePlanStepLayers(List<PlanStepView> steps) {
         }
       }
     }
-    frontier = [
-      for (final s in sorted)
-        if (nextKeys.contains(s.stepKey)) s,
-    ];
+    if (nextKeys.isEmpty) {
+      frontier = const [];
+    } else {
+      final nextFrontier = [for (final key in nextKeys) byKey[key]!];
+      if (nextFrontier.length > 1) {
+        nextFrontier.sort(
+          (a, b) => orderIndex[a.stepKey]!.compareTo(orderIndex[b.stepKey]!),
+        );
+      }
+      frontier = nextFrontier;
+    }
   }
 
   final remaining = [
@@ -97,6 +125,45 @@ class PlanStepsGraphView extends StatefulWidget {
   State<PlanStepsGraphView> createState() => _PlanStepsGraphViewState();
 }
 
+class _PlanGraphLayout {
+  static const empty = _PlanGraphLayout(
+    layers: [],
+    nodeRects: {},
+    stepByKey: {},
+    layerHeaders: [],
+    edges: [],
+    adjacency: {},
+    padX: 0,
+    padY: 0,
+    canvasWidth: 0,
+    canvasHeight: 0,
+  );
+
+  final List<List<PlanStepView>> layers;
+  final Map<String, Rect> nodeRects;
+  final Map<String, PlanStepView> stepByKey;
+  final List<({double x, int layerIndex})> layerHeaders;
+  final List<({String from, String to})> edges;
+  final Map<String, Set<String>> adjacency;
+  final double padX;
+  final double padY;
+  final double canvasWidth;
+  final double canvasHeight;
+
+  const _PlanGraphLayout({
+    required this.layers,
+    required this.nodeRects,
+    required this.stepByKey,
+    required this.layerHeaders,
+    required this.edges,
+    required this.adjacency,
+    required this.padX,
+    required this.padY,
+    required this.canvasWidth,
+    required this.canvasHeight,
+  });
+}
+
 class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
   static const double _nodeWidth = 180.0;
   static const double _nodeHeight = 68.0;
@@ -106,7 +173,8 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
   static const double _maxZoom = 1.5;
 
   final TransformationController _txController = TransformationController();
-  double _zoom = 1.0;
+  final ValueNotifier<double> _zoomNotifier = ValueNotifier<double>(1.0);
+  late _PlanGraphLayout _layout;
   Size? _viewportSize;
   String? _hoveredStepKey;
   Offset? _backgroundPointerDownPos;
@@ -114,14 +182,105 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
   @override
   void initState() {
     super.initState();
+    _layout = _computeLayout(
+      widget.steps,
+      fillAvailableSpace: widget.fillAvailableSpace,
+    );
     _txController.addListener(_handleTransformChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant PlanStepsGraphView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.fillAvailableSpace != widget.fillAvailableSpace ||
+        !listEquals(oldWidget.steps, widget.steps)) {
+      _layout = _computeLayout(
+        widget.steps,
+        fillAvailableSpace: widget.fillAvailableSpace,
+      );
+      if (_hoveredStepKey != null &&
+          !_layout.stepByKey.containsKey(_hoveredStepKey)) {
+        _hoveredStepKey = null;
+      }
+    }
   }
 
   @override
   void dispose() {
     _txController.removeListener(_handleTransformChanged);
     _txController.dispose();
+    _zoomNotifier.dispose();
     super.dispose();
+  }
+
+  static _PlanGraphLayout _computeLayout(
+    List<PlanStepView> steps, {
+    required bool fillAvailableSpace,
+  }) {
+    assert(() {
+      debugPlanStepsGraphLayoutCount++;
+      return true;
+    }());
+    if (steps.isEmpty) return _PlanGraphLayout.empty;
+
+    final padX = fillAvailableSpace ? 16.0 : 8.0;
+    final padY = fillAvailableSpace ? 14.0 : 8.0;
+    final layers = computePlanStepLayers(steps);
+    final headerBandHeight = layers.length > 1 ? 24.0 : 0.0;
+    final maxRows = layers.map((l) => l.length).reduce(math.max);
+    final canvasWidth =
+        padX * 2 +
+        layers.length * _nodeWidth +
+        math.max(0, layers.length - 1) * _colGap;
+    final canvasHeight =
+        padY * 2 +
+        headerBandHeight +
+        maxRows * _nodeHeight +
+        math.max(0, maxRows - 1) * _rowGap;
+
+    final nodeRects = <String, Rect>{};
+    final stepByKey = <String, PlanStepView>{};
+    final layerHeaders = <({double x, int layerIndex})>[];
+    final startY = padY + headerBandHeight;
+    for (var col = 0; col < layers.length; col++) {
+      final column = layers[col];
+      final x = padX + col * (_nodeWidth + _colGap);
+      if (headerBandHeight > 0) {
+        layerHeaders.add((x: x, layerIndex: col + 1));
+      }
+      for (var row = 0; row < column.length; row++) {
+        final step = column[row];
+        final y = startY + row * (_nodeHeight + _rowGap);
+        nodeRects[step.stepKey] = Rect.fromLTWH(x, y, _nodeWidth, _nodeHeight);
+        stepByKey[step.stepKey] = step;
+      }
+    }
+
+    final edges = <({String from, String to})>[];
+    final adjacency = <String, Set<String>>{};
+    for (final step in steps) {
+      if (!nodeRects.containsKey(step.stepKey)) continue;
+      for (final dep in step.dependsOn) {
+        if (dep != step.stepKey && nodeRects.containsKey(dep)) {
+          edges.add((from: dep, to: step.stepKey));
+          (adjacency[dep] ??= <String>{}).add(step.stepKey);
+          (adjacency[step.stepKey] ??= <String>{}).add(dep);
+        }
+      }
+    }
+
+    return _PlanGraphLayout(
+      layers: layers,
+      nodeRects: nodeRects,
+      stepByKey: stepByKey,
+      layerHeaders: layerHeaders,
+      edges: edges,
+      adjacency: adjacency,
+      padX: padX,
+      padY: padY,
+      canvasWidth: canvasWidth,
+      canvasHeight: canvasHeight,
+    );
   }
 
   void _handleTransformChanged() {
@@ -129,8 +288,8 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
     final nextZoom = math
         .sqrt(m[0] * m[0] + m[1] * m[1])
         .clamp(_minZoom, _maxZoom);
-    if ((nextZoom - _zoom).abs() >= 0.005 && mounted) {
-      setState(() => _zoom = nextZoom);
+    if ((nextZoom - _zoomNotifier.value).abs() >= 0.005 && mounted) {
+      _zoomNotifier.value = nextZoom;
     }
   }
 
@@ -168,58 +327,24 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
 
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final padX = widget.fillAvailableSpace ? 16.0 : 8.0;
-    final padY = widget.fillAvailableSpace ? 14.0 : 8.0;
-    final layers = computePlanStepLayers(widget.steps);
-    final headerBandHeight = layers.length > 1 ? 24.0 : 0.0;
-    final maxRows = layers.map((l) => l.length).reduce(math.max);
-    final canvasWidth =
-        padX * 2 +
-        layers.length * _nodeWidth +
-        math.max(0, layers.length - 1) * _colGap;
-    final canvasHeight =
-        padY * 2 +
-        headerBandHeight +
-        maxRows * _nodeHeight +
-        math.max(0, maxRows - 1) * _rowGap;
-
-    final nodeRects = <String, Rect>{};
-    final stepByKey = <String, PlanStepView>{};
-    final layerHeaders = <({double x, int layerIndex})>[];
-    final startY = padY + headerBandHeight;
-    for (var col = 0; col < layers.length; col++) {
-      final column = layers[col];
-      final x = padX + col * (_nodeWidth + _colGap);
-      if (headerBandHeight > 0) {
-        layerHeaders.add((x: x, layerIndex: col + 1));
-      }
-      for (var row = 0; row < column.length; row++) {
-        final step = column[row];
-        final y = startY + row * (_nodeHeight + _rowGap);
-        nodeRects[step.stepKey] = Rect.fromLTWH(x, y, _nodeWidth, _nodeHeight);
-        stepByKey[step.stepKey] = step;
-      }
-    }
-
-    final edges = <({String from, String to})>[];
-    for (final step in widget.steps) {
-      if (!nodeRects.containsKey(step.stepKey)) continue;
-      for (final dep in step.dependsOn) {
-        if (dep != step.stepKey && nodeRects.containsKey(dep)) {
-          edges.add((from: dep, to: step.stepKey));
-        }
-      }
-    }
+    final layout = _layout;
+    final layers = layout.layers;
+    final padY = layout.padY;
+    final canvasWidth = layout.canvasWidth;
+    final canvasHeight = layout.canvasHeight;
+    final nodeRects = layout.nodeRects;
+    final stepByKey = layout.stepByKey;
+    final layerHeaders = layout.layerHeaders;
+    final edges = layout.edges;
 
     final hoveredKey = _hoveredStepKey;
     final activeKey = hoveredKey ?? widget.selectedStepKey;
-    final activeStep = activeKey != null ? stepByKey[activeKey] : null;
-    // Hoist to non-nullable locals before `buildGraphStack`'s loop: Dart 3.13.7
-    // AOT LICM otherwise hoists `activeStep.dependsOn` into the loop preheader
-    // ahead of `activeStep != null`, storing garbage from `[null + 0x37]` in a
-    // GC stack slot.
-    final hasActiveStep = activeStep != null;
-    final activeDependsOn = activeStep?.dependsOn ?? const <String>[];
+    // Hoist to a non-nullable local before `buildGraphStack`'s loop: Dart
+    // 3.13.7 AOT LICM otherwise hoists chained dereferences into the loop
+    // preheader ahead of a `!= null` guard, storing garbage in a GC stack slot.
+    final activeNeighbors = activeKey != null
+        ? (layout.adjacency[activeKey] ?? const <String>{})
+        : const <String>{};
     final selectable = widget.onSelectStep != null;
 
     Widget buildGraphStack({
@@ -235,19 +360,27 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
           children: [
             if (showGrid)
               Positioned.fill(
-                child: CustomPaint(
-                  painter: _DotGridPainter(dotColor: tokens.hairline),
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _DotGridPainter(dotColor: tokens.hairline),
+                  ),
                 ),
               ),
             Positioned.fill(
-              child: CustomPaint(
-                painter: _StepGraphEdgesPainter(
-                  edges: edges,
-                  nodeRects: nodeRects,
-                  activeStepKey: activeKey,
-                  defaultColor: tokens.hairline,
-                  dimmedColor: Color.lerp(tokens.hairline, tokens.canvas, 0.7)!,
-                  highlightColor: theme.colors.primary,
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _StepGraphEdgesPainter(
+                    edges: edges,
+                    nodeRects: nodeRects,
+                    activeStepKey: activeKey,
+                    defaultColor: tokens.hairline,
+                    dimmedColor: Color.lerp(
+                      tokens.hairline,
+                      tokens.canvas,
+                      0.7,
+                    )!,
+                    highlightColor: theme.colors.primary,
+                  ),
                 ),
               ),
             ),
@@ -295,10 +428,8 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
                   isSelected: widget.selectedStepKey == entry.key,
                   isHovered: hoveredKey == entry.key,
                   isAdjacent:
-                      hasActiveStep &&
-                      activeKey != entry.key &&
-                      (activeDependsOn.contains(entry.key) ||
-                          stepByKey[entry.key]!.dependsOn.contains(activeKey)),
+                      activeNeighbors.isNotEmpty &&
+                      activeNeighbors.contains(entry.key),
                   selectable: selectable,
                 ),
               ),
@@ -404,14 +535,17 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
               ),
               const SizedBox(width: 8),
               if (widget.fillAvailableSpace) ...[
-                _GraphZoomBar(
-                  zoomPercent: (_zoom * 100).round(),
-                  canZoomOut: _zoom > _minZoom + 0.01,
-                  canZoomIn: _zoom < _maxZoom - 0.01,
-                  onZoomOut: () => _setZoom(_zoom - 0.15),
-                  onReset: _resetZoom,
-                  onZoomIn: () => _setZoom(_zoom + 0.15),
-                  onFit: () => _fitToViewport(canvasWidth, canvasHeight),
+                ValueListenableBuilder<double>(
+                  valueListenable: _zoomNotifier,
+                  builder: (context, zoom, _) => _GraphZoomBar(
+                    zoomPercent: (zoom * 100).round(),
+                    canZoomOut: zoom > _minZoom + 0.01,
+                    canZoomIn: zoom < _maxZoom - 0.01,
+                    onZoomOut: () => _setZoom(_zoomNotifier.value - 0.15),
+                    onReset: _resetZoom,
+                    onZoomIn: () => _setZoom(_zoomNotifier.value + 0.15),
+                    onFit: () => _fitToViewport(canvasWidth, canvasHeight),
+                  ),
                 ),
                 const SizedBox(width: 10),
               ],
@@ -659,58 +793,127 @@ class _StepGraphEdgesPainter extends CustomPainter {
     required this.highlightColor,
   });
 
+  static const double _arrowLen = 7.0;
+  static const double _arrowHalfWidth = 3.8;
+
+  static void _appendEdge(
+    Path strokePath,
+    Path arrowPath,
+    Rect fromRect,
+    Rect toRect,
+  ) {
+    final start = Offset(fromRect.right, fromRect.center.dy);
+    final end = Offset(toRect.left, toRect.center.dy);
+    final curveEnd = Offset(end.dx - _arrowLen + 1, end.dy);
+
+    final dx = (curveEnd.dx - start.dx).abs().clamp(20.0, 240.0);
+    strokePath
+      ..moveTo(start.dx, start.dy)
+      ..cubicTo(
+        start.dx + dx * 0.5,
+        start.dy,
+        curveEnd.dx - dx * 0.5,
+        curveEnd.dy,
+        curveEnd.dx,
+        curveEnd.dy,
+      );
+
+    arrowPath
+      ..moveTo(end.dx, end.dy)
+      ..lineTo(end.dx - _arrowLen, end.dy - _arrowHalfWidth)
+      ..lineTo(end.dx - _arrowLen, end.dy + _arrowHalfWidth)
+      ..close();
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
+    assert(() {
+      debugPlanStepsGraphEdgePaintCount++;
+      return true;
+    }());
+    if (edges.isEmpty) return;
+
+    final activeKey = activeStepKey;
+    if (activeKey == null) {
+      final strokePath = Path();
+      final arrowPath = Path();
+      var hasEdges = false;
+      for (final edge in edges) {
+        final fromRect = nodeRects[edge.from];
+        final toRect = nodeRects[edge.to];
+        if (fromRect == null || toRect == null) continue;
+        _appendEdge(strokePath, arrowPath, fromRect, toRect);
+        hasEdges = true;
+      }
+      if (!hasEdges) return;
+      canvas.drawPath(
+        strokePath,
+        Paint()
+          ..color = defaultColor
+          ..strokeWidth = 1.4
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawPath(
+        arrowPath,
+        Paint()
+          ..color = defaultColor
+          ..style = PaintingStyle.fill,
+      );
+      return;
+    }
+
+    final dimmedStrokePath = Path();
+    final dimmedArrowPath = Path();
+    final highlightStrokePath = Path();
+    final highlightArrowPath = Path();
+    var hasDimmed = false;
+    var hasHighlighted = false;
+
     for (final edge in edges) {
       final fromRect = nodeRects[edge.from];
       final toRect = nodeRects[edge.to];
       if (fromRect == null || toRect == null) continue;
+      if (edge.from == activeKey || edge.to == activeKey) {
+        _appendEdge(highlightStrokePath, highlightArrowPath, fromRect, toRect);
+        hasHighlighted = true;
+      } else {
+        _appendEdge(dimmedStrokePath, dimmedArrowPath, fromRect, toRect);
+        hasDimmed = true;
+      }
+    }
 
-      final isConnected =
-          activeStepKey != null &&
-          (edge.from == activeStepKey || edge.to == activeStepKey);
-      final isDimmed = activeStepKey != null && !isConnected;
-
-      final strokeColor = isConnected
-          ? highlightColor
-          : isDimmed
-          ? dimmedColor
-          : defaultColor;
-
-      final strokePaint = Paint()
-        ..color = strokeColor
-        ..strokeWidth = isConnected ? 2.0 : 1.4
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
-
-      final start = Offset(fromRect.right, fromRect.center.dy);
-      final end = Offset(toRect.left, toRect.center.dy);
-      const arrowLen = 7.0;
-      const arrowHalfWidth = 3.8;
-      final curveEnd = Offset(end.dx - arrowLen + 1, end.dy);
-
-      final dx = (curveEnd.dx - start.dx).abs().clamp(20.0, 240.0);
-      final path = Path()
-        ..moveTo(start.dx, start.dy)
-        ..cubicTo(
-          start.dx + dx * 0.5,
-          start.dy,
-          curveEnd.dx - dx * 0.5,
-          curveEnd.dy,
-          curveEnd.dx,
-          curveEnd.dy,
-        );
-      canvas.drawPath(path, strokePaint);
-
-      final arrowPaint = Paint()
-        ..color = strokeColor
-        ..style = PaintingStyle.fill;
-      final arrowPath = Path()
-        ..moveTo(end.dx, end.dy)
-        ..lineTo(end.dx - arrowLen, end.dy - arrowHalfWidth)
-        ..lineTo(end.dx - arrowLen, end.dy + arrowHalfWidth)
-        ..close();
-      canvas.drawPath(arrowPath, arrowPaint);
+    if (hasDimmed) {
+      canvas.drawPath(
+        dimmedStrokePath,
+        Paint()
+          ..color = dimmedColor
+          ..strokeWidth = 1.4
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawPath(
+        dimmedArrowPath,
+        Paint()
+          ..color = dimmedColor
+          ..style = PaintingStyle.fill,
+      );
+    }
+    if (hasHighlighted) {
+      canvas.drawPath(
+        highlightStrokePath,
+        Paint()
+          ..color = highlightColor
+          ..strokeWidth = 2.0
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawPath(
+        highlightArrowPath,
+        Paint()
+          ..color = highlightColor
+          ..style = PaintingStyle.fill,
+      );
     }
   }
 
@@ -720,6 +923,7 @@ class _StepGraphEdgesPainter extends CustomPainter {
         oldDelegate.edges != edges ||
         oldDelegate.nodeRects != nodeRects ||
         oldDelegate.defaultColor != defaultColor ||
+        oldDelegate.dimmedColor != dimmedColor ||
         oldDelegate.highlightColor != highlightColor;
   }
 }
@@ -733,14 +937,32 @@ class _DotGridPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = dotColor
-      ..style = PaintingStyle.fill;
-    for (double x = _spacing * 0.5; x < size.width; x += _spacing) {
-      for (double y = _spacing * 0.5; y < size.height; y += _spacing) {
-        canvas.drawCircle(Offset(x, y), 1.0, paint);
+    assert(() {
+      debugPlanStepsGraphDotGridPaintCount++;
+      return true;
+    }());
+    const offset = _spacing * 0.5;
+    if (size.width <= offset || size.height <= offset) return;
+
+    final cols = ((size.width - offset) / _spacing).ceil();
+    final rows = ((size.height - offset) / _spacing).ceil();
+    if (cols <= 0 || rows <= 0) return;
+
+    final coords = Float32List(cols * rows * 2);
+    var idx = 0;
+    for (var c = 0; c < cols; c++) {
+      final x = offset + c * _spacing;
+      for (var r = 0; r < rows; r++) {
+        coords[idx++] = x;
+        coords[idx++] = offset + r * _spacing;
       }
     }
+
+    final paint = Paint()
+      ..color = dotColor
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    canvas.drawRawPoints(PointMode.points, coords, paint);
   }
 
   @override

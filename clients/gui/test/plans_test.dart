@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' show PointMode;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +15,7 @@ import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/models/composer_reply_target.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/pasteboard_images.dart';
+import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
@@ -687,6 +690,420 @@ void main() {
       final cyclicLayers = computePlanStepLayers(cyclic);
       expect(cyclicLayers.length, 1);
       expect(cyclicLayers.single.map((s) => s.stepKey).toList(), ['A', 'B']);
+    },
+  );
+
+  test('computePlanStepLayers preserves order on ties, partial cycles, single-layer, and empty inputs', () {
+    expect(computePlanStepLayers(const []), isEmpty);
+
+    const singleLayer = [
+      PlanStepView(id: 2, stepKey: 'B', order: 2, title: 'B'),
+      PlanStepView(id: 1, stepKey: 'A', order: 1, title: 'A'),
+    ];
+    expect(
+      computePlanStepLayers(singleLayer)
+          .map((l) => l.map((s) => s.stepKey).toList())
+          .toList(),
+      [
+        ['A', 'B'],
+      ],
+    );
+
+    // Multi-branch with equal-order ties, self-loop, unknown dep, and cyclic tail
+    const complex = [
+      PlanStepView(
+        id: 1,
+        stepKey: 'root',
+        order: 0,
+        title: 'Root',
+        dependsOn: ['root', 'missing'],
+      ),
+      PlanStepView(
+        id: 2,
+        stepKey: 'branch-a',
+        order: 1,
+        title: 'Branch A',
+        dependsOn: ['root'],
+      ),
+      PlanStepView(
+        id: 3,
+        stepKey: 'branch-b',
+        order: 1,
+        title: 'Branch B',
+        dependsOn: ['root'],
+      ),
+      PlanStepView(
+        id: 4,
+        stepKey: 'branch-c',
+        order: 2,
+        title: 'Branch C',
+        dependsOn: ['root'],
+      ),
+      PlanStepView(
+        id: 5,
+        stepKey: 'join',
+        order: 3,
+        title: 'Join',
+        dependsOn: ['branch-a', 'branch-b', 'branch-c'],
+      ),
+      PlanStepView(
+        id: 6,
+        stepKey: 'cyc-1',
+        order: 4,
+        title: 'Cycle 1',
+        dependsOn: ['join', 'cyc-2'],
+      ),
+      PlanStepView(
+        id: 7,
+        stepKey: 'cyc-2',
+        order: 5,
+        title: 'Cycle 2',
+        dependsOn: ['cyc-1'],
+      ),
+    ];
+    expect(
+      computePlanStepLayers(complex)
+          .map((l) => l.map((s) => s.stepKey).toList())
+          .toList(),
+      [
+        ['root'],
+        ['branch-a', 'branch-b', 'branch-c'],
+        ['join'],
+        ['cyc-1', 'cyc-2'],
+      ],
+    );
+  });
+
+  testWidgets(
+    'PlanStepsGraphView caches layout and isolates dot-grid paints across zoom, hover, and equal-step rebuilds',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      var steps = const [
+        PlanStepView(id: 1, stepKey: 'S1', order: 0, title: 'Step 1'),
+        PlanStepView(
+          id: 2,
+          stepKey: 'S2',
+          order: 1,
+          title: 'Step 2',
+          dependsOn: ['S1'],
+        ),
+        PlanStepView(
+          id: 3,
+          stepKey: 'S3',
+          order: 2,
+          title: 'Step 3',
+          dependsOn: ['S2'],
+        ),
+      ];
+      String? selectedStepKey;
+      var fillAvailableSpace = true;
+      var darkMode = false;
+      late StateSetter updateHost;
+
+      debugPlanStepsGraphLayoutCount = 0;
+      debugPlanStepsGraphDotGridPaintCount = 0;
+      debugPlanStepsGraphEdgePaintCount = 0;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setHostState) {
+            updateHost = setHostState;
+            return MaterialApp(
+              theme: (darkMode ? ThemeData.dark() : ThemeData.light()).copyWith(
+                extensions: [
+                  darkMode ? AppVisualTokens.dark : AppVisualTokens.light,
+                ],
+              ),
+              home: FTheme(
+                data: darkMode
+                    ? systemCjkDarkDesktopTheme
+                    : systemCjkLightDesktopTheme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 900,
+                    height: 500,
+                    child: PlanStepsGraphView(
+                      steps: steps,
+                      selectedStepKey: selectedStepKey,
+                      fillAvailableSpace: fillAvailableSpace,
+                      onSelectStep: (k) => setHostState(() {
+                        selectedStepKey = selectedStepKey == k ? null : k;
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(debugPlanStepsGraphLayoutCount, 1);
+      final dotPaintsAfterMount = debugPlanStepsGraphDotGridPaintCount;
+      final edgePaintsAfterMount = debugPlanStepsGraphEdgePaintCount;
+      expect(dotPaintsAfterMount, greaterThanOrEqualTo(1));
+      expect(edgePaintsAfterMount, greaterThanOrEqualTo(1));
+
+      // Zoom interactions update _GraphZoomBar without recomputing layout or repainting canvas
+      await tester.tap(find.byKey(const Key('plans.detail.stepsGraph.zoomIn')));
+      await tester.pump();
+      expect(find.text('115%'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('plans.detail.stepsGraph.zoomReset')),
+      );
+      await tester.pump();
+      expect(find.text('100%'), findsOneWidget);
+      expect(debugPlanStepsGraphLayoutCount, 1);
+      expect(debugPlanStepsGraphDotGridPaintCount, dotPaintsAfterMount);
+      expect(debugPlanStepsGraphEdgePaintCount, edgePaintsAfterMount);
+
+      // Hovering highlights edges without recomputing layout or repainting dot grid
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(
+        tester.getCenter(find.byKey(const Key('plans.detail.stepNode.S1'))),
+      );
+      await tester.pump();
+      expect(debugPlanStepsGraphLayoutCount, 1);
+      expect(debugPlanStepsGraphDotGridPaintCount, dotPaintsAfterMount);
+      expect(
+        debugPlanStepsGraphEdgePaintCount,
+        greaterThan(edgePaintsAfterMount),
+      );
+
+      final edgePaintsAfterHover = debugPlanStepsGraphEdgePaintCount;
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(debugPlanStepsGraphLayoutCount, 1);
+      expect(debugPlanStepsGraphDotGridPaintCount, dotPaintsAfterMount);
+      expect(
+        debugPlanStepsGraphEdgePaintCount,
+        greaterThan(edgePaintsAfterHover),
+      );
+
+      // Passing a freshly allocated List with equal PlanStepView items + selection change
+      // does NOT recompute layout or repaint dot grid
+      updateHost(() {
+        steps = [
+          const PlanStepView(id: 1, stepKey: 'S1', order: 0, title: 'Step 1'),
+          const PlanStepView(
+            id: 2,
+            stepKey: 'S2',
+            order: 1,
+            title: 'Step 2',
+            dependsOn: ['S1'],
+          ),
+          const PlanStepView(
+            id: 3,
+            stepKey: 'S3',
+            order: 2,
+            title: 'Step 3',
+            dependsOn: ['S2'],
+          ),
+        ];
+        selectedStepKey = 'S2';
+      });
+      await tester.pump();
+      expect(debugPlanStepsGraphLayoutCount, 1);
+      expect(debugPlanStepsGraphDotGridPaintCount, dotPaintsAfterMount);
+
+      // Updating step contents invalidates and recomputes cached layout
+      updateHost(() {
+        steps = [
+          ...steps,
+          const PlanStepView(
+            id: 4,
+            stepKey: 'S4',
+            order: 3,
+            title: 'Step 4',
+            dependsOn: ['S3'],
+          ),
+        ];
+      });
+      await tester.pump();
+      expect(debugPlanStepsGraphLayoutCount, 2);
+
+      // Switching theme repaints dot grid and edges cleanly
+      final dotPaintsBeforeTheme = debugPlanStepsGraphDotGridPaintCount;
+      final edgePaintsBeforeTheme = debugPlanStepsGraphEdgePaintCount;
+      updateHost(() {
+        darkMode = true;
+      });
+      await tester.pumpAndSettle();
+      expect(
+        debugPlanStepsGraphDotGridPaintCount,
+        greaterThan(dotPaintsBeforeTheme),
+      );
+      expect(
+        debugPlanStepsGraphEdgePaintCount,
+        greaterThan(edgePaintsBeforeTheme),
+      );
+
+      // Toggling fillAvailableSpace recomputes layout
+      updateHost(() {
+        fillAvailableSpace = false;
+      });
+      await tester.pump();
+      expect(debugPlanStepsGraphLayoutCount, 3);
+    },
+  );
+
+  testWidgets(
+    'PlanStepsGraphView batches dot-grid and edge canvas paint calls on 100-step DAG',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      // 20 layers x 5 rows = 100 steps, 190 edges
+      final steps = <PlanStepView>[];
+      var id = 1;
+      for (var layer = 0; layer < 20; layer++) {
+        for (var row = 0; row < 5; row++) {
+          final deps = <String>[];
+          if (layer > 0) {
+            deps.add('L${layer - 1}_R$row');
+            deps.add('L${layer - 1}_R${(row + 1) % 5}');
+          }
+          steps.add(
+            PlanStepView(
+              id: id,
+              stepKey: 'L${layer}_R$row',
+              order: id - 1,
+              title: 'Step L$layer R$row',
+              dependsOn: deps,
+            ),
+          );
+          id++;
+        }
+      }
+
+      Future<({int dotCircle, int dotRawPoints, int edgePaths})>
+      measurePaintCalls({String? selectedStepKey}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.light().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: Scaffold(
+                body: SizedBox(
+                  width: 1200,
+                  height: 700,
+                  child: PlanStepsGraphView(
+                    steps: steps,
+                    selectedStepKey: selectedStepKey,
+                    fillAvailableSpace: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final dotCanvas = _PlanGraphCountingCanvas();
+        final edgeCanvas = _PlanGraphCountingCanvas();
+        final customPaints = tester.widgetList<CustomPaint>(
+          find.descendant(
+            of: find.byKey(const Key('plans.detail.stepsGraph')),
+            matching: find.byType(CustomPaint),
+          ),
+        );
+        for (final cp in customPaints) {
+          final painter = cp.painter;
+          if (painter == null) continue;
+          final name = painter.runtimeType.toString();
+          if (name.contains('DotGrid')) {
+            painter.paint(dotCanvas, const Size(4800, 900));
+          } else if (name.contains('Edges')) {
+            painter.paint(edgeCanvas, const Size(4800, 900));
+          }
+        }
+        return (
+          dotCircle: dotCanvas.drawCircleCount,
+          dotRawPoints: dotCanvas.drawRawPointsCount,
+          edgePaths: edgeCanvas.drawPathCount,
+        );
+      }
+
+      final defaultCounts = await measurePaintCalls();
+      expect(defaultCounts.dotCircle, 0);
+      expect(defaultCounts.dotRawPoints, 1);
+      expect(defaultCounts.edgePaths, 2);
+
+      final activeCounts = await measurePaintCalls(selectedStepKey: 'L5_R2');
+      expect(activeCounts.dotCircle, 0);
+      expect(activeCounts.dotRawPoints, 1);
+      expect(activeCounts.edgePaths, 4);
+    },
+  );
+
+  testWidgets(
+    'PlanStepsGraphView handles empty, single-layer, and cyclic step lists cleanly',
+    (tester) async {
+      Widget wrap(List<PlanStepView> steps) => MaterialApp(
+        theme: ThemeData.light().copyWith(
+          extensions: const [AppVisualTokens.light],
+        ),
+        home: FTheme(
+          data: systemCjkLightDesktopTheme,
+          child: Scaffold(
+            body: SizedBox(
+              width: 800,
+              height: 400,
+              child: PlanStepsGraphView(steps: steps, fillAvailableSpace: true),
+            ),
+          ),
+        ),
+      );
+
+      // Empty steps
+      await tester.pumpWidget(wrap(const []));
+      await tester.pump();
+      expect(find.byKey(const Key('plans.detail.stepsGraph')), findsNothing);
+
+      // Single-layer graph omits layer headers
+      await tester.pumpWidget(
+        wrap(const [
+          PlanStepView(id: 1, stepKey: 'S1', order: 0, title: 'Step 1'),
+          PlanStepView(id: 2, stepKey: 'S2', order: 1, title: 'Step 2'),
+        ]),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('plans.detail.stepsGraph')), findsOneWidget);
+      expect(find.text('第 1 层'), findsNothing);
+      expect(find.byKey(const Key('plans.detail.stepNode.S1')), findsOneWidget);
+      expect(find.byKey(const Key('plans.detail.stepNode.S2')), findsOneWidget);
+
+      // Cyclic graph renders all nodes safely
+      await tester.pumpWidget(
+        wrap(const [
+          PlanStepView(
+            id: 1,
+            stepKey: 'A',
+            order: 0,
+            title: 'A',
+            dependsOn: ['B'],
+          ),
+          PlanStepView(
+            id: 2,
+            stepKey: 'B',
+            order: 1,
+            title: 'B',
+            dependsOn: ['A'],
+          ),
+        ]),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('plans.detail.stepNode.A')), findsOneWidget);
+      expect(find.byKey(const Key('plans.detail.stepNode.B')), findsOneWidget);
     },
   );
 
@@ -6891,4 +7308,28 @@ class _GatedPlansTransport extends FakeTransport {
     }
     return super.planDetail(planRef);
   }
+}
+
+class _PlanGraphCountingCanvas implements Canvas {
+  int drawCircleCount = 0;
+  int drawRawPointsCount = 0;
+  int drawPathCount = 0;
+
+  @override
+  void drawCircle(Offset c, double radius, Paint paint) {
+    drawCircleCount++;
+  }
+
+  @override
+  void drawRawPoints(PointMode pointMode, Float32List points, Paint paint) {
+    drawRawPointsCount++;
+  }
+
+  @override
+  void drawPath(Path path, Paint paint) {
+    drawPathCount++;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }
