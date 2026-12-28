@@ -191,6 +191,131 @@ test('plugin integration config validates, redacts env/secrets, preserves blank 
   )
 })
 
+test('MCP integration config redacts env/headers with headerKeys, omits empty hints, preserves blanks, deletes cleared maps, and ignores mismatched prev', () => {
+  const httpMcp = validateIntegrationConfig({
+    id: 'docs-mcp',
+    kind: 'mcp',
+    name: 'Docs MCP',
+    enabled: true,
+    settings: {
+      transport: 'http',
+      url: 'https://mcp.example.com/rpc',
+      headers: {
+        Authorization: 'tok-mcp-header-9876',
+        'X-Empty-Header': '',
+      },
+    },
+  })
+
+  const redactedHttp = redactIntegrationConfig(httpMcp)
+  assert.deepEqual(redactedHttp.settings.headers, { Authorization: '', 'X-Empty-Header': '' })
+  assert.deepEqual(redactedHttp.settings.headerKeys, ['Authorization', 'X-Empty-Header'])
+  assert.equal(redactedHttp.secretStatus['headers.Authorization']?.configured, true)
+  assert.equal(redactedHttp.secretStatus['headers.Authorization']?.hint, 'tok-…9876')
+  assert.deepEqual(redactedHttp.secretStatus['headers.X-Empty-Header'], { configured: false })
+  assert.equal('hint' in (redactedHttp.secretStatus['headers.X-Empty-Header'] ?? {}), false)
+  assert.ok(!JSON.stringify(redactedHttp).includes('tok-mcp-header-9876'))
+
+  const stdioMcp = validateIntegrationConfig({
+    id: 'local-mcp',
+    kind: 'mcp',
+    name: 'Local MCP',
+    enabled: true,
+    settings: {
+      transport: 'stdio',
+      command: process.execPath,
+      env: {
+        MCP_TOKEN: 'mcp-env-secret-4321',
+        EMPTY_VAR: '',
+      },
+    },
+  })
+  const redactedStdio = redactIntegrationConfig(stdioMcp)
+  assert.deepEqual(redactedStdio.settings.env, { MCP_TOKEN: '', EMPTY_VAR: '' })
+  assert.deepEqual(redactedStdio.settings.envKeys, ['MCP_TOKEN', 'EMPTY_VAR'])
+  assert.equal(redactedStdio.secretStatus['env.MCP_TOKEN']?.configured, true)
+  assert.equal(redactedStdio.secretStatus['env.MCP_TOKEN']?.hint, 'mcp-…4321')
+  assert.deepEqual(redactedStdio.secretStatus['env.EMPTY_VAR'], { configured: false })
+  assert.equal('hint' in (redactedStdio.secretStatus['env.EMPTY_VAR'] ?? {}), false)
+  assert.ok(!JSON.stringify(redactedStdio).includes('mcp-env-secret-4321'))
+
+  // Blank incoming headers preserve previous non-empty values; non-empty incoming values override.
+  const preservedHttp = mergePreservingSecrets(
+    httpMcp,
+    validateIntegrationConfig({
+      id: 'docs-mcp',
+      kind: 'mcp',
+      name: 'Docs MCP v2',
+      enabled: true,
+      settings: {
+        transport: 'http',
+        url: 'https://mcp.example.com/rpc',
+        headers: {
+          Authorization: '',
+          'X-Extra': 'extra-hdr-val',
+        },
+      },
+    }),
+  )
+  assert.deepEqual(preservedHttp.settings.headers, {
+    Authorization: 'tok-mcp-header-9876',
+    'X-Extra': 'extra-hdr-val',
+  })
+
+  // Clearing all remaining keys deletes the secret map field entirely.
+  const clearedAllHttp = mergePreservingSecrets(
+    httpMcp,
+    validateIntegrationConfig({
+      id: 'docs-mcp',
+      kind: 'mcp',
+      name: 'Docs MCP cleared',
+      enabled: true,
+      settings: {
+        transport: 'http',
+        url: 'https://mcp.example.com/rpc',
+        headers: { Authorization: '' },
+      },
+    }),
+    ['headers.Authorization'],
+  )
+  assert.equal('headers' in clearedAllHttp.settings, false)
+
+  // Missing prev returns next unchanged.
+  const nextStdio = validateIntegrationConfig({
+    id: 'local-mcp',
+    kind: 'mcp',
+    name: 'Local MCP fresh',
+    enabled: true,
+    settings: {
+      transport: 'stdio',
+      command: process.execPath,
+      env: { MCP_TOKEN: '' },
+    },
+  })
+  const mergedWithoutPrev = mergePreservingSecrets(undefined, nextStdio)
+  assert.deepEqual(mergedWithoutPrev, nextStdio)
+
+  // Kind mismatch returns next unchanged without copying secrets across kinds.
+  const pluginPrev = validateIntegrationConfig({
+    id: 'local-mcp',
+    kind: 'plugin',
+    name: 'Plugin with same id',
+    enabled: true,
+    settings: {
+      command: process.execPath,
+      env: { MCP_TOKEN: 'plugin-env-secret-7777' },
+      secrets: { apiKey: 'plugin-key-7777', emptyKey: '' },
+    },
+  })
+  const redactedPlugin = redactIntegrationConfig(pluginPrev)
+  assert.deepEqual(redactedPlugin.settings.secretKeys, ['apiKey', 'emptyKey'])
+  assert.deepEqual(redactedPlugin.secretStatus['secrets.emptyKey'], { configured: false })
+  assert.equal('hint' in (redactedPlugin.secretStatus['secrets.emptyKey'] ?? {}), false)
+
+  const mergedKindMismatch = mergePreservingSecrets(pluginPrev, nextStdio)
+  assert.deepEqual(mergedKindMismatch, nextStdio)
+})
+
 test('PluginGuard enforces L2 token bucket, L3 LRU dedupe, L3 eval budget, L4 circuit breaker, and reset', () => {
   let now = 1_000
   const guard = new PluginGuard({

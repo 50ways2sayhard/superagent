@@ -337,6 +337,49 @@ export function secretHint(value: string): string {
   return `${prefix}…${s.slice(-4)}`
 }
 
+interface SecretMapField {
+  readonly field: 'env' | 'headers' | 'secrets'
+  readonly keysField: 'envKeys' | 'headerKeys' | 'secretKeys'
+}
+
+const SECRET_MAP_FIELDS_BY_KIND: Record<IntegrationKind, readonly SecretMapField[]> = {
+  mcp: [
+    { field: 'env', keysField: 'envKeys' },
+    { field: 'headers', keysField: 'headerKeys' },
+  ],
+  plugin: [
+    { field: 'env', keysField: 'envKeys' },
+    { field: 'secrets', keysField: 'secretKeys' },
+  ],
+}
+
+function secretMapFieldsForKind(kind: string): readonly SecretMapField[] {
+  if (kind === 'mcp' || kind === 'plugin') {
+    return SECRET_MAP_FIELDS_BY_KIND[kind]
+  }
+  return []
+}
+
+function redactSecretMap(
+  settings: Record<string, unknown>,
+  out: Record<string, unknown>,
+  secretStatus: Record<string, IntegrationSecretStatus>,
+  descriptor: SecretMapField,
+): void {
+  const raw = settings[descriptor.field] as Record<string, string> | undefined
+  if (!raw || typeof raw !== 'object') return
+  const keys: string[] = []
+  for (const [k, v] of Object.entries(raw)) {
+    keys.push(k)
+    secretStatus[`${descriptor.field}.${k}`] = {
+      configured: Boolean(v),
+      ...(v ? { hint: secretHint(v) } : {}),
+    }
+  }
+  out[descriptor.field] = Object.fromEntries(keys.map((k) => [k, '']))
+  out[descriptor.keysField] = keys
+}
+
 export function redactIntegrationConfig(cfg: IntegrationConfig): {
   settings: Record<string, unknown>
   secretStatus: Record<string, IntegrationSecretStatus>
@@ -344,61 +387,37 @@ export function redactIntegrationConfig(cfg: IntegrationConfig): {
   const secretStatus: Record<string, IntegrationSecretStatus> = {}
   const out: Record<string, unknown> = { ...cfg.settings }
 
-  if (cfg.kind === 'mcp') {
-    const rawEnv = cfg.settings.env as Record<string, string> | undefined
-    if (rawEnv && typeof rawEnv === 'object') {
-      const envKeys: string[] = []
-      for (const [k, v] of Object.entries(rawEnv)) {
-        envKeys.push(k)
-        secretStatus[`env.${k}`] = { configured: Boolean(v), ...(v ? { hint: secretHint(v) } : {}) }
-      }
-      out.env = Object.fromEntries(envKeys.map((k) => [k, '']))
-      out.envKeys = envKeys
-    }
-    const rawHeaders = cfg.settings.headers as Record<string, string> | undefined
-    if (rawHeaders && typeof rawHeaders === 'object') {
-      const headerKeys: string[] = []
-      for (const [k, v] of Object.entries(rawHeaders)) {
-        headerKeys.push(k)
-        secretStatus[`headers.${k}`] = {
-          configured: Boolean(v),
-          ...(v ? { hint: secretHint(v) } : {}),
-        }
-      }
-      out.headers = Object.fromEntries(headerKeys.map((k) => [k, '']))
-      out.headerKeys = headerKeys
-    }
-    return { settings: out, secretStatus }
-  }
-
-  if (cfg.kind === 'plugin') {
-    const rawEnv = cfg.settings.env as Record<string, string> | undefined
-    if (rawEnv && typeof rawEnv === 'object') {
-      const envKeys: string[] = []
-      for (const [k, v] of Object.entries(rawEnv)) {
-        envKeys.push(k)
-        secretStatus[`env.${k}`] = { configured: Boolean(v), ...(v ? { hint: secretHint(v) } : {}) }
-      }
-      out.env = Object.fromEntries(envKeys.map((k) => [k, '']))
-      out.envKeys = envKeys
-    }
-    const rawSecrets = cfg.settings.secrets as Record<string, string> | undefined
-    if (rawSecrets && typeof rawSecrets === 'object') {
-      const secretKeys: string[] = []
-      for (const [k, v] of Object.entries(rawSecrets)) {
-        secretKeys.push(k)
-        secretStatus[`secrets.${k}`] = {
-          configured: Boolean(v),
-          ...(v ? { hint: secretHint(v) } : {}),
-        }
-      }
-      out.secrets = Object.fromEntries(secretKeys.map((k) => [k, '']))
-      out.secretKeys = secretKeys
-    }
-    return { settings: out, secretStatus }
+  for (const descriptor of secretMapFieldsForKind(cfg.kind)) {
+    redactSecretMap(cfg.settings, out, secretStatus, descriptor)
   }
 
   return { settings: out, secretStatus }
+}
+
+function mergeSecretMap(
+  prevSettings: Record<string, unknown>,
+  nextSettings: Record<string, unknown>,
+  mergedSettings: Record<string, unknown>,
+  clearSet: ReadonlySet<string>,
+  field: SecretMapField['field'],
+): void {
+  const prevMap = (prevSettings[field] as Record<string, string> | undefined) ?? {}
+  const rawNextMap = nextSettings[field] as Record<string, string> | undefined
+  if (rawNextMap === undefined && Object.keys(prevMap).length === 0) return
+
+  const merged: Record<string, string> = {}
+  const keys = new Set([...Object.keys(prevMap), ...Object.keys(rawNextMap ?? {})])
+  for (const k of keys) {
+    if (clearSet.has(`${field}.${k}`)) continue
+    const incoming = rawNextMap?.[k]
+    if (incoming !== undefined && incoming !== '') {
+      merged[k] = incoming
+    } else if (prevMap[k] !== undefined && prevMap[k] !== '') {
+      merged[k] = prevMap[k]
+    }
+  }
+  if (Object.keys(merged).length > 0) mergedSettings[field] = merged
+  else delete mergedSettings[field]
 }
 
 /** Merge an incoming integration update with the previous saved config, preserving blank secret values. */
@@ -414,82 +433,8 @@ export function mergePreservingSecrets(
     return { ...next, settings }
   }
 
-  if (next.kind === 'mcp') {
-    const prevEnv = (prev.settings.env as Record<string, string> | undefined) ?? {}
-    const rawNextEnv = next.settings.env as Record<string, string> | undefined
-    if (rawNextEnv !== undefined || Object.keys(prevEnv).length > 0) {
-      const mergedEnv: Record<string, string> = {}
-      const keys = new Set([...Object.keys(prevEnv), ...Object.keys(rawNextEnv ?? {})])
-      for (const k of keys) {
-        if (clearSet.has(`env.${k}`)) continue
-        const incoming = rawNextEnv?.[k]
-        if (incoming !== undefined && incoming !== '') {
-          mergedEnv[k] = incoming
-        } else if (prevEnv[k] !== undefined && prevEnv[k] !== '') {
-          mergedEnv[k] = prevEnv[k]
-        }
-      }
-      if (Object.keys(mergedEnv).length > 0) settings.env = mergedEnv
-      else delete settings.env
-    }
-
-    const prevHeaders = (prev.settings.headers as Record<string, string> | undefined) ?? {}
-    const rawNextHeaders = next.settings.headers as Record<string, string> | undefined
-    if (rawNextHeaders !== undefined || Object.keys(prevHeaders).length > 0) {
-      const mergedHeaders: Record<string, string> = {}
-      const keys = new Set([...Object.keys(prevHeaders), ...Object.keys(rawNextHeaders ?? {})])
-      for (const k of keys) {
-        if (clearSet.has(`headers.${k}`)) continue
-        const incoming = rawNextHeaders?.[k]
-        if (incoming !== undefined && incoming !== '') {
-          mergedHeaders[k] = incoming
-        } else if (prevHeaders[k] !== undefined && prevHeaders[k] !== '') {
-          mergedHeaders[k] = prevHeaders[k]
-        }
-      }
-      if (Object.keys(mergedHeaders).length > 0) settings.headers = mergedHeaders
-      else delete settings.headers
-    }
-    return { ...next, settings }
-  }
-
-  if (next.kind === 'plugin') {
-    const prevEnv = (prev.settings.env as Record<string, string> | undefined) ?? {}
-    const rawNextEnv = next.settings.env as Record<string, string> | undefined
-    if (rawNextEnv !== undefined || Object.keys(prevEnv).length > 0) {
-      const mergedEnv: Record<string, string> = {}
-      const keys = new Set([...Object.keys(prevEnv), ...Object.keys(rawNextEnv ?? {})])
-      for (const k of keys) {
-        if (clearSet.has(`env.${k}`)) continue
-        const incoming = rawNextEnv?.[k]
-        if (incoming !== undefined && incoming !== '') {
-          mergedEnv[k] = incoming
-        } else if (prevEnv[k] !== undefined && prevEnv[k] !== '') {
-          mergedEnv[k] = prevEnv[k]
-        }
-      }
-      if (Object.keys(mergedEnv).length > 0) settings.env = mergedEnv
-      else delete settings.env
-    }
-
-    const prevSecrets = (prev.settings.secrets as Record<string, string> | undefined) ?? {}
-    const rawNextSecrets = next.settings.secrets as Record<string, string> | undefined
-    if (rawNextSecrets !== undefined || Object.keys(prevSecrets).length > 0) {
-      const mergedSecrets: Record<string, string> = {}
-      const keys = new Set([...Object.keys(prevSecrets), ...Object.keys(rawNextSecrets ?? {})])
-      for (const k of keys) {
-        if (clearSet.has(`secrets.${k}`)) continue
-        const incoming = rawNextSecrets?.[k]
-        if (incoming !== undefined && incoming !== '') {
-          mergedSecrets[k] = incoming
-        } else if (prevSecrets[k] !== undefined && prevSecrets[k] !== '') {
-          mergedSecrets[k] = prevSecrets[k]
-        }
-      }
-      if (Object.keys(mergedSecrets).length > 0) settings.secrets = mergedSecrets
-      else delete settings.secrets
-    }
-    return { ...next, settings }
+  for (const { field } of secretMapFieldsForKind(next.kind)) {
+    mergeSecretMap(prev.settings, next.settings, settings, clearSet, field)
   }
 
   return { ...next, settings }
