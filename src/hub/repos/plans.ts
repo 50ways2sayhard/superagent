@@ -13,6 +13,24 @@ export function getPlanOwner(
   return row ? { id: row.id, initiator: row.initiator } : undefined
 }
 
+export function listPlanInitiatorsByIds(db: Db, planIds: readonly number[]): Map<number, string> {
+  const out = new Map<number, string>()
+  let hasPlanTable: boolean | undefined
+  forEachPositiveIntIdChunk(planIds, (chunk, placeholders) => {
+    if (hasPlanTable === undefined) {
+      hasPlanTable = tableExists(db, 'plan')
+    }
+    if (!hasPlanTable) return
+    const rows = db
+      .prepare(`SELECT id, initiator FROM plan WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as { id: number; initiator: string }[]
+    for (const r of rows) {
+      out.set(r.id, r.initiator)
+    }
+  })
+  return out
+}
+
 export interface ActivePlanBriefRow {
   id: number
   slug: string

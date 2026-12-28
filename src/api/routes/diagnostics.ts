@@ -94,9 +94,13 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
     run: async (d, user) => {
       const view = d.inspect.status()
       if (canGlobalDebug(user)) return view
+      const ticketIds = view.items
+        .filter((item) => item.kind !== 'hub_paused' && Boolean(item.ticketId))
+        .map((item) => item.ticketId!)
+      const initiators = d.queries.listTicketInitiatorsByIds(ticketIds)
       const items = view.items.filter((item) => {
         if (item.kind === 'hub_paused') return true
-        if (item.ticketId) return canReadTicket(d, user, item.ticketId)
+        if (item.ticketId) return canReadInitiator(user, initiators.get(item.ticketId))
         return false
       })
       return {
@@ -144,8 +148,9 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
       }
       const view = d.inspect.usage()
       if (canGlobalDebug(user)) return view
+      const initiators = d.queries.listTicketInitiatorsByIds(view.tickets.map((t) => t.ticketId))
       const ownedTickets = view.tickets.filter((t) =>
-        canReadTicket(d, user, t.ticketId, { allowGlobalDebug: true }),
+        canReadInitiator(user, initiators.get(t.ticketId), { allowGlobalDebug: true }),
       )
       let runs = 0
       let durationMs = 0
@@ -200,10 +205,14 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
         ...(b.topic ? { topic: String(b.topic) } : {}),
       })
       if (canGlobalDebug(user)) return { entries }
+      const ticketIds = entries
+        .map((entry) => entry.ticketId)
+        .filter((id): id is string => Boolean(id))
+      const initiators = d.queries.listTicketInitiatorsByIds(ticketIds)
       return {
         entries: entries.filter((entry) =>
           entry.ticketId
-            ? canReadTicket(d, user, entry.ticketId)
+            ? canReadInitiator(user, initiators.get(entry.ticketId))
             : canReadInitiator(user, entry.by),
         ),
       }

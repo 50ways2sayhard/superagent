@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { openStore, tx, type Db } from '../../src/hub/store/db.ts'
+import { createClientApiQueries } from '../../src/hub/store/client-queries.ts'
 import { inspector } from '../../src/hub/inspect/index.ts'
 import { createClientApi } from '../../src/api/http.ts'
 import { diagnosticsRoutes } from '../../src/api/routes/diagnostics.ts'
@@ -420,4 +421,181 @@ test('inspect.status() and GET /api/v1/status query counts stay bounded when end
   assert.deepEqual(body, baselineStatus)
   assert.equal(httpTicketsCalls, 0)
   assert.equal(spy.queries.length, baselineQueries.length)
+})
+
+test('non-admin diagnostics routes and status dead-queue archive checks use chunked batch queries and preserve exact authz', async (t) => {
+  const db = openStore(tempDbPath())
+  t.after(() => db.close())
+
+  const now = () => 1_700_000_000_000
+  const seedN = (count: number) => {
+    tx(db, () => {
+      for (let i = 0; i < count; i++) {
+        const tid = `T-batch-${i}`
+        const owner = i % 2 === 0 ? (i % 4 === 0 ? '  alice  ' : 'alice') : 'bob'
+        const archived = i % 5 === 0 ? JSON.stringify({ by: owner.trim(), at: now() }) : null
+        db.prepare(
+          'INSERT OR IGNORE INTO ticket (id, short_name, mandate, channel, placement, follows, ended, archived, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ).run(
+          tid,
+          `batch-${i}`,
+          JSON.stringify({ summary: `batch-${i}` }),
+          JSON.stringify({ source: 'cli', threadId: `cli:${tid}` }),
+          JSON.stringify({
+            initiator: owner,
+            capability: 'default',
+            dataClass: 'internal',
+            source: 'cli',
+          }),
+          '[]',
+          null,
+          archived,
+          now() + i,
+        )
+        db.prepare('INSERT OR REPLACE INTO hub_state (key, value) VALUES (?, ?)').run(
+          `ticket_title:${tid}`,
+          `Batch Ticket ${i}`,
+        )
+        db.prepare(
+          'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+        ).run(
+          now() + i,
+          'assignment.ended',
+          tid,
+          `A-batch-${i}`,
+          JSON.stringify({
+            durationMs: 100,
+            usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.001 },
+          }),
+        )
+        db.prepare(
+          'INSERT INTO decision_log (kind, scope, topic, quote, by_login, ticket_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ).run('decided', 'global', `topic-${i}`, `quote-${i}`, owner.trim(), tid, now() + i)
+        db.prepare(
+          'INSERT INTO effect (kind, payload, next_at, done, last_error) VALUES (?, ?, ?, -1, ?)',
+        ).run('relay', JSON.stringify({ ticketId: tid }), now(), 'dead-effect')
+        db.prepare(
+          'INSERT INTO outbox (address, ticket_id, body, next_at, sent, last_error) VALUES (?, ?, ?, ?, -1, ?)',
+        ).run(
+          JSON.stringify({ source: 'cli', threadId: `cli:${tid}` }),
+          tid,
+          'dead-msg',
+          now(),
+          'dead-outbox',
+        )
+      }
+    })
+  }
+
+  // Also seed ticketless decision_log entries and a global dead effect to verify fallback authz
+  tx(db, () => {
+    db.prepare(
+      'INSERT INTO decision_log (kind, scope, topic, quote, by_login, ticket_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run('decided', 'global', 'no-ticket-alice', 'quote', '  alice ', null, now() - 10)
+    db.prepare(
+      'INSERT INTO decision_log (kind, scope, topic, quote, by_login, ticket_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run('decided', 'global', 'no-ticket-bob', 'quote', 'bob', null, now() - 9)
+    db.prepare(
+      'INSERT INTO effect (kind, payload, next_at, done, last_error) VALUES (?, ?, ?, -1, ?)',
+    ).run('eval', JSON.stringify({}), now(), 'global-dead-effect')
+  })
+
+  seedN(500)
+
+  const spy = instrumentDb(db)
+  const insp = inspector({ db, now })
+  const queries = createClientApiQueries(db, () => [], now)
+  const deps = { inspect: insp, queries } as unknown as ClientApiDeps
+
+  const alice = { login: ' alice ', admin: false, scope: 'full' as const }
+  const readonlyDebug = { login: 'observer', admin: false, scope: 'readonly_debug' as const }
+  const admin = { login: 'admin', admin: true, scope: 'full' as const }
+
+  // 1. Non-admin usage: only alice's 250 tickets, <= 2 batch initiator queries
+  spy.reset()
+  const aliceUsage = await diagnosticsRoutes.usage.run(deps, alice, {})
+  const usageQueries = [...spy.queries]
+  const usageBatchInitQueries = usageQueries.filter((q) =>
+    /SELECT id, placement FROM ticket WHERE id IN/i.test(q),
+  )
+  assert.equal(aliceUsage.tickets.length, 250)
+  assert.equal(aliceUsage.runs, 250)
+  assert.ok(
+    usageBatchInitQueries.length <= 2,
+    `expected <= 2 batch initiator queries for usage at N=500, got ${usageBatchInitQueries.length}`,
+  )
+  assert.ok(
+    usageQueries.length < 15,
+    `expected constant-order total queries for usage at N=500, got ${usageQueries.length}`,
+  )
+  for (const q of usageQueries) {
+    assert.doesNotMatch(q, /SELECT placement FROM ticket WHERE id = \?/i)
+  }
+
+  // readonly_debug usage sees all 500 tickets without per-ticket lookups
+  const debugUsage = await diagnosticsRoutes.usage.run(deps, readonlyDebug, {})
+  assert.equal(debugUsage.tickets.length, 500)
+
+  // 2. Non-admin decision-log: 250 ticket-backed + 1 ticketless alice entry, <= 2 batch initiator queries
+  spy.reset()
+  const aliceDlog = await diagnosticsRoutes['decision-log'].run(deps, alice, {})
+  const dlogQueries = [...spy.queries]
+  const dlogBatchInitQueries = dlogQueries.filter((q) =>
+    /SELECT id, placement FROM ticket WHERE id IN/i.test(q),
+  )
+  assert.equal(aliceDlog.entries.length, 251)
+  assert.ok(aliceDlog.entries.some((e: { topic: string }) => e.topic === 'no-ticket-alice'))
+  assert.ok(!aliceDlog.entries.some((e: { topic: string }) => e.topic === 'no-ticket-bob'))
+  assert.ok(
+    dlogBatchInitQueries.length <= 2,
+    `expected <= 2 batch initiator queries for decision-log at N=500, got ${dlogBatchInitQueries.length}`,
+  )
+  assert.ok(
+    dlogQueries.length < 10,
+    `expected constant-order total queries for decision-log at N=500, got ${dlogQueries.length}`,
+  )
+
+  const debugDlog = await diagnosticsRoutes['decision-log'].run(deps, readonlyDebug, {})
+  assert.equal(debugDlog.entries.length, 502)
+
+  // 3. Non-admin status: excludes archived tickets (i % 5 === 0) and bob's tickets and global ticketless effect
+  // Non-archived alice tickets: i in [0..499] where i % 2 === 0 && i % 5 !== 0 -> 200 tickets x 2 dead items = 400 items
+  spy.reset()
+  const aliceStatus = await diagnosticsRoutes.status.run(deps, alice, {})
+  const statusNonAdminQueries = [...spy.queries]
+  const statusArchiveQueries = statusNonAdminQueries.filter((q) => /archived IS NOT NULL/i.test(q))
+  const statusInitQueries = statusNonAdminQueries.filter((q) =>
+    /SELECT id, placement FROM ticket WHERE id IN/i.test(q),
+  )
+  assert.equal(aliceStatus.code, 2)
+  assert.equal(aliceStatus.items.length, 400)
+  assert.ok(
+    statusArchiveQueries.length <= 2,
+    `expected <= 2 archived batch queries for status at N=500, got ${statusArchiveQueries.length}`,
+  )
+  assert.ok(
+    statusInitQueries.length <= 2,
+    `expected <= 2 initiator batch queries for non-admin status at N=500, got ${statusInitQueries.length}`,
+  )
+  assert.ok(
+    statusNonAdminQueries.length < 30,
+    `expected bounded total queries for non-admin status at N=500, got ${statusNonAdminQueries.length}`,
+  )
+  for (const q of statusNonAdminQueries) {
+    assert.doesNotMatch(q, /SELECT 1 FROM ticket WHERE id = \? AND archived IS NOT NULL/i)
+    assert.doesNotMatch(q, /SELECT placement FROM ticket WHERE id = \?/i)
+  }
+
+  // 4. Admin and readonly_debug status: all 400 non-archived tickets x 2 dead items + 1 global dead effect = 801 items
+  spy.reset()
+  const adminStatus = await diagnosticsRoutes.status.run(deps, admin, {})
+  const statusAdminQueries = [...spy.queries]
+  const adminArchiveQueries = statusAdminQueries.filter((q) => /archived IS NOT NULL/i.test(q))
+  assert.equal(adminStatus.code, 2)
+  assert.equal(adminStatus.items.length, 801)
+  assert.ok(adminArchiveQueries.length <= 2)
+  assert.ok(statusAdminQueries.length < 30)
+
+  const debugStatus = await diagnosticsRoutes.status.run(deps, readonlyDebug, {})
+  assert.equal(debugStatus.items.length, 801)
 })

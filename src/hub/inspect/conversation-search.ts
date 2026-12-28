@@ -11,10 +11,14 @@ import {
   searchConversationFts,
   type ConversationWindowRow,
 } from '../repos/conversations.ts'
-import { getPlanById, getPlanOwner } from '../repos/plans.ts'
-import { getQuestionInitiator } from '../repos/questions.ts'
-import { getTicketInitiator } from '../repos/tickets.ts'
-import { getTriggerActorLogin, getTriggerRecord } from '../repos/triggers.ts'
+import { getPlanById, getPlanOwner, listPlanInitiatorsByIds } from '../repos/plans.ts'
+import { getQuestionInitiator, listQuestionInitiatorsByIds } from '../repos/questions.ts'
+import { getTicketInitiator, listTicketInitiatorsByIds } from '../repos/tickets.ts'
+import {
+  getTriggerActorLogin,
+  getTriggerRecord,
+  listTriggerActorLoginsByIds,
+} from '../repos/triggers.ts'
 
 export interface ConversationSearchHit {
   id: number
@@ -127,32 +131,96 @@ function conversationSearchTextOf(entry: ConversationEntry): string {
   return entry.taskCard?.summary || entry.planNotice?.summary || entry.text || taskCardsSummary
 }
 
+interface ConversationOwnerLookup {
+  ticketInitiator(ticketId: string): string | undefined
+  triggerActor(triggerId: string): string | undefined
+  planInitiator(planId: number): string | undefined
+  questionInitiator(questionId: string): string | undefined
+}
+
+function isConversationEntryVisible(
+  entry: ConversationEntry,
+  actorLogin: string,
+  scope: string,
+  owners: ConversationOwnerLookup,
+): boolean {
+  return (
+    (scope.startsWith('plan:') && entry.to === scope) ||
+    (entry.speaker === 'person' && entry.author === actorLogin) ||
+    (!!entry.ticketId && owners.ticketInitiator(entry.ticketId) === actorLogin) ||
+    (Array.isArray(entry.taskCards) &&
+      entry.taskCards.some((tc) => owners.ticketInitiator(tc.ticketId) === actorLogin)) ||
+    (entry.speaker === 'router' &&
+      !!entry.triggerId &&
+      owners.triggerActor(entry.triggerId) === actorLogin) ||
+    (!!entry.planNotice?.planId && owners.planInitiator(entry.planNotice.planId) === actorLogin) ||
+    (!!entry.questionCard?.questionId &&
+      owners.questionInitiator(entry.questionCard.questionId) === actorLogin)
+  )
+}
+
 export function conversationVisibleToActor(
   db: Db,
   entry: ConversationEntry,
   actorLogin: string,
   scope: string,
 ): boolean {
-  const initiatorOf = (ticketId: string): string | undefined => getTicketInitiator(db, ticketId)
-  const triggerActorOf = (triggerId: string): string | undefined =>
-    getTriggerActorLogin(db, triggerId)
-  const planInitiatorOf = (planId: number): string | undefined =>
-    getPlanOwner(db, planId)?.initiator
-  const questionInitiatorOf = (questionId: string): string | undefined =>
-    getQuestionInitiator(db, questionId)
-  return (
-    (scope.startsWith('plan:') && entry.to === scope) ||
-    (entry.speaker === 'person' && entry.author === actorLogin) ||
-    (!!entry.ticketId && initiatorOf(entry.ticketId) === actorLogin) ||
-    (Array.isArray(entry.taskCards) &&
-      entry.taskCards.some((tc) => initiatorOf(tc.ticketId) === actorLogin)) ||
-    (entry.speaker === 'router' &&
-      !!entry.triggerId &&
-      triggerActorOf(entry.triggerId) === actorLogin) ||
-    (!!entry.planNotice?.planId && planInitiatorOf(entry.planNotice.planId) === actorLogin) ||
-    (!!entry.questionCard?.questionId &&
-      questionInitiatorOf(entry.questionCard.questionId) === actorLogin)
-  )
+  return isConversationEntryVisible(entry, actorLogin, scope, {
+    ticketInitiator: (ticketId) => getTicketInitiator(db, ticketId),
+    triggerActor: (triggerId) => getTriggerActorLogin(db, triggerId),
+    planInitiator: (planId) => getPlanOwner(db, planId)?.initiator,
+    questionInitiator: (questionId) => getQuestionInitiator(db, questionId),
+  })
+}
+
+function createBatchConversationVisibilityFilter(
+  db: Db,
+  entries: readonly ConversationEntry[],
+  actorLogin: string,
+  scope: string,
+): (entry: ConversationEntry) => boolean {
+  const ticketIds: string[] = []
+  const triggerIds: string[] = []
+  const planIds: number[] = []
+  const questionIds: string[] = []
+
+  for (const entry of entries) {
+    if (
+      (scope.startsWith('plan:') && entry.to === scope) ||
+      (entry.speaker === 'person' && entry.author === actorLogin)
+    ) {
+      continue
+    }
+    if (entry.ticketId) ticketIds.push(entry.ticketId)
+    if (Array.isArray(entry.taskCards)) {
+      for (const tc of entry.taskCards) {
+        if (tc.ticketId) ticketIds.push(tc.ticketId)
+      }
+    }
+    if (entry.speaker === 'router' && entry.triggerId) {
+      triggerIds.push(entry.triggerId)
+    }
+    if (entry.planNotice?.planId) {
+      planIds.push(entry.planNotice.planId)
+    }
+    if (entry.questionCard?.questionId) {
+      questionIds.push(entry.questionCard.questionId)
+    }
+  }
+
+  const ticketInitiators = listTicketInitiatorsByIds(db, ticketIds)
+  const triggerActors = listTriggerActorLoginsByIds(db, triggerIds)
+  const planInitiators = listPlanInitiatorsByIds(db, planIds)
+  const questionInitiators = listQuestionInitiatorsByIds(db, questionIds)
+
+  const owners: ConversationOwnerLookup = {
+    ticketInitiator: (ticketId) => ticketInitiators.get(ticketId),
+    triggerActor: (triggerId) => triggerActors.get(triggerId),
+    planInitiator: (planId) => planInitiators.get(planId),
+    questionInitiator: (questionId) => questionInitiators.get(questionId),
+  }
+
+  return (entry) => isConversationEntryVisible(entry, actorLogin, scope, owners)
 }
 
 function parseTimeFilter(val: string | number | undefined): number | undefined | { error: string } {
@@ -251,7 +319,9 @@ function executeScopedSearch(
     limit?: number
     offset?: number
     relaxed?: boolean
-    filterVisible?: (entry: ConversationEntry) => boolean
+    createFilterVisible?: (
+      entries: readonly ConversationEntry[],
+    ) => (entry: ConversationEntry) => boolean
   },
 ): ConversationSearchResult {
   const rawQuery = String(opts.query ?? '').trim()
@@ -274,7 +344,9 @@ function executeScopedSearch(
       ? Math.max(0, Math.floor(opts.offset))
       : 0
 
-  const fetchLimit = opts.filterVisible ? Math.min(200, (offset + limit + 1) * 4 + 20) : limit + 1
+  const fetchLimit = opts.createFilterVisible
+    ? Math.min(200, (offset + limit + 1) * 4 + 20)
+    : limit + 1
   const rawRows = searchConversationFts(db, {
     match,
     scope: opts.scope,
@@ -282,14 +354,21 @@ function executeScopedSearch(
     toAt: toParsed,
     speaker: opts.speaker,
     limit: fetchLimit,
-    offset: opts.filterVisible ? 0 : offset,
+    offset: opts.createFilterVisible ? 0 : offset,
   })
 
-  const visibleHits: ConversationSearchHit[] = []
+  const parsedRows: { row: (typeof rawRows)[number]; entry: ConversationEntry }[] = []
   for (const row of rawRows) {
     const entry = parseEntrySafe(row.body)
-    if (!entry) continue
-    if (opts.filterVisible && !opts.filterVisible(entry)) continue
+    if (entry) parsedRows.push({ row, entry })
+  }
+  const filterVisible = opts.createFilterVisible
+    ? opts.createFilterVisible(parsedRows.map((p) => p.entry))
+    : undefined
+
+  const visibleHits: ConversationSearchHit[] = []
+  for (const { row, entry } of parsedRows) {
+    if (filterVisible && !filterVisible(entry)) continue
     const full = conversationSearchTextOf(entry)
     const snippet = buildMatchSnippet(full, rawQuery, SNIPPET_MAX_CHARS)
     visibleHits.push({
@@ -308,10 +387,12 @@ function executeScopedSearch(
     })
   }
 
-  const sliced = opts.filterVisible
+  const sliced = opts.createFilterVisible
     ? visibleHits.slice(offset, offset + limit)
     : visibleHits.slice(0, limit)
-  const hasMore = opts.filterVisible ? visibleHits.length > offset + limit : rawRows.length > limit
+  const hasMore = opts.createFilterVisible
+    ? visibleHits.length > offset + limit
+    : rawRows.length > limit
   const termCount = extractQueryTermsForSnippet(rawQuery).length
   const hint =
     sliced.length === 0 && !relaxed && termCount >= 2
@@ -362,8 +443,8 @@ export function searchMainConversation(
     limit: args.limit,
     offset: args.offset,
     relaxed: args.relaxed,
-    filterVisible: (entry) =>
-      conversationVisibleToActor(c.db, entry, trig.actor.login, requestedScope),
+    createFilterVisible: (entries) =>
+      createBatchConversationVisibilityFilter(c.db, entries, trig.actor.login, requestedScope),
   })
 }
 
@@ -420,17 +501,27 @@ export function readMainConversation(
       afterCount: around,
       scope: effectiveScope,
     })
-    for (const r of scopedWin.before) {
-      const e = parseEntrySafe(r.body)
-      if (e && conversationVisibleToActor(c.db, e, trig.actor.login, effectiveScope)) {
-        before.push(toNeighbor(r, e))
-      }
+    const parsedBefore: { row: ConversationWindowRow; entry: ConversationEntry }[] = []
+    for (const row of scopedWin.before) {
+      const entry = parseEntrySafe(row.body)
+      if (entry) parsedBefore.push({ row, entry })
     }
-    for (const r of scopedWin.after) {
-      const e = parseEntrySafe(r.body)
-      if (e && conversationVisibleToActor(c.db, e, trig.actor.login, effectiveScope)) {
-        after.push(toNeighbor(r, e))
-      }
+    const parsedAfter: { row: ConversationWindowRow; entry: ConversationEntry }[] = []
+    for (const row of scopedWin.after) {
+      const entry = parseEntrySafe(row.body)
+      if (entry) parsedAfter.push({ row, entry })
+    }
+    const isVisible = createBatchConversationVisibilityFilter(
+      c.db,
+      [...parsedBefore.map((p) => p.entry), ...parsedAfter.map((p) => p.entry)],
+      trig.actor.login,
+      effectiveScope,
+    )
+    for (const { row, entry } of parsedBefore) {
+      if (isVisible(entry)) before.push(toNeighbor(row, entry))
+    }
+    for (const { row, entry } of parsedAfter) {
+      if (isVisible(entry)) after.push(toNeighbor(row, entry))
     }
   }
 

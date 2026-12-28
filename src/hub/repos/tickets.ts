@@ -124,6 +124,23 @@ export function getTicketInitiator(db: Db, ticketId: string): string | undefined
   return row ? parsePlacementMeta(row.placement)?.initiator : undefined
 }
 
+export function listTicketInitiatorsByIds(
+  db: Db,
+  ticketIds: readonly string[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(`SELECT id, placement FROM ticket WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as { id: string; placement: string | null }[]
+    for (const r of rows) {
+      const initiator = parsePlacementMeta(r.placement)?.initiator
+      if (initiator !== undefined) out.set(r.id, initiator)
+    }
+  })
+  return out
+}
+
 const TICKET_SUMMARY_COLUMNS =
   "id, short_name, placement, ended, archived, plan_id, created_at, json_extract(mandate, '$.longLived') AS long_lived"
 const TICKET_INITIATOR_MATCH_SQL =
@@ -716,6 +733,19 @@ function mapInspectTicketRow(r: RawInspectTicketRow): TicketInspectRow {
 
 export function isTicketArchived(db: Db, ticketId: string): boolean {
   return !!db.prepare('SELECT 1 FROM ticket WHERE id = ? AND archived IS NOT NULL').get(ticketId)
+}
+
+export function listArchivedTicketIds(db: Db, ticketIds: readonly string[]): Set<string> {
+  const archived = new Set<string>()
+  forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(`SELECT id FROM ticket WHERE id IN (${placeholders}) AND archived IS NOT NULL`)
+      .all(...chunk) as unknown as { id: string }[]
+    for (const r of rows) {
+      archived.add(r.id)
+    }
+  })
+  return archived
 }
 
 export function getTicketShortName(db: Db, ticketId: string): string | undefined {

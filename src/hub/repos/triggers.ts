@@ -350,3 +350,21 @@ export function getTriggerActorLogin(db: Db, triggerId: string): string | undefi
     .get(triggerId) as { login: string | null } | undefined
   return row?.login ?? undefined
 }
+
+export function listTriggerActorLoginsByIds(
+  db: Db,
+  triggerIds: readonly string[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  forEachStringIdChunk(triggerIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(
+        `SELECT id, json_extract(data, '$.actor.login') AS login FROM trigger WHERE id IN (${placeholders})`,
+      )
+      .all(...chunk) as unknown as { id: string; login: string | null }[]
+    for (const r of rows) {
+      if (r.login !== null) out.set(r.id, r.login)
+    }
+  })
+  return out
+}

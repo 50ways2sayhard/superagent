@@ -18,6 +18,7 @@ import {
   getTicketMandateAndCreatedAt,
   getTicketPlacementRaw,
   listClientSubscribedThreads,
+  listTicketInitiatorsByIds,
   listTicketInputsWithTriggers,
   ticketExists,
 } from '../repos/tickets.ts'
@@ -44,6 +45,7 @@ export interface TicketInputEntry {
 export interface ClientApiQueries {
   ticketExists(ticketId: string): boolean
   getTicketPlacement(ticketId: string): TicketPlacement | null
+  listTicketInitiatorsByIds(ticketIds: readonly string[]): Map<string, string>
   getTriggerActorLogin(triggerId: string): string | undefined
   ensureTicketSubscription(ticketId: string, thread: string): void
   listClientThreads(ticketId: string): string[]
@@ -76,6 +78,10 @@ export function createClientApiQueries(
 
     getTicketPlacement(ticketId: string): TicketPlacement | null {
       return getTicketPlacementRaw<TicketPlacement>(db, ticketId) ?? null
+    },
+
+    listTicketInitiatorsByIds(ticketIds: readonly string[]): Map<string, string> {
+      return listTicketInitiatorsByIds(db, ticketIds)
     },
 
     getTriggerActorLogin(triggerId: string): string | undefined {

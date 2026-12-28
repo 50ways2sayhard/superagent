@@ -29,8 +29,9 @@ import {
   searchPlanConversation,
 } from '../../src/hub/inspect/conversation-search.ts'
 import { appendConversation } from '../../src/hub/store/conversation.ts'
-import { openStore } from '../../src/hub/store/db.ts'
+import { openStore, tx, type Db } from '../../src/hub/store/db.ts'
 import { insertPlan } from '../../src/hub/repos/plans.ts'
+import { insertUserQuestion } from '../../src/hub/repos/questions.ts'
 import type { GuiEvent } from '../../src/adapters/sources/gui.ts'
 import { insertTriggerRow } from '../../src/hub/repos/triggers.ts'
 import { Runner } from '../../src/adapters/runner/runner.ts'
@@ -651,5 +652,209 @@ test('P2: low-watermark compaction policy computes from catalog contextWindow an
   assert.throws(
     () => loadHubConfig(writeCfg('  compaction_watermark: 0.99\n'), {}),
     /compaction_watermark/,
+  )
+})
+
+test('searchMainConversation and readMainConversation batch owner lookups and check sqlite_master at most once', (t) => {
+  const instrumentDb = (db: Db) => {
+    const queries: string[] = []
+    const origPrepare = db.prepare.bind(db)
+    db.prepare = ((sql: string) => {
+      queries.push(sql)
+      return origPrepare(sql)
+    }) as typeof db.prepare
+    return {
+      queries,
+      reset() {
+        queries.length = 0
+      },
+    }
+  }
+
+  const runMultiCardSearch = (hitCount: number) => {
+    const db = openStore(tempDbPath())
+    t.after(() => db.close())
+    const now = 1_700_000_000_000
+    seedTrigger(db, 'tr-search-alice', 'alice')
+    seedTrigger(db, 'tr-search-charlie', 'charlie')
+
+    const msgIds: number[] = []
+    tx(db, () => {
+      for (let i = 0; i < hitCount; i++) {
+        // Every 5th item is owned by alice via a different visibility branch:
+        // 0: ticketId, 1: taskCards, 2: router triggerId, 3: planNotice, 4: questionCard; others: bob-only
+        const branch = i % 10
+        const ticketId = `T-mc-${i}`
+        const cardTicketId = `T-card-${i}`
+        db.prepare(
+          'INSERT INTO ticket (id, short_name, mandate, channel, placement, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        ).run(
+          ticketId,
+          `mc-${i}`,
+          '{}',
+          '{}',
+          JSON.stringify({ initiator: branch === 0 ? 'alice' : 'bob' }),
+          now + i,
+        )
+        db.prepare(
+          'INSERT INTO ticket (id, short_name, mandate, channel, placement, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        ).run(
+          cardTicketId,
+          `card-${i}`,
+          '{}',
+          '{}',
+          JSON.stringify({ initiator: branch === 1 ? 'alice' : 'bob' }),
+          now + i,
+        )
+        const trigId = `tr-mc-${i}`
+        seedTrigger(db, trigId, branch === 2 ? 'alice' : 'bob')
+        const planId = insertPlan(db, {
+          sessionId: `sess-mc-${i}`,
+          slug: `mc-plan-${i}`,
+          title: `Plan ${i}`,
+          summary: 'sum',
+          bodyMarkdown: 'body',
+          status: 1,
+          projectId: null,
+          projectName: null,
+          authorRole: null,
+          orchestratorRoleId: null,
+          orchestratorRole: null,
+          planningTicketId: null,
+          initiator: branch === 3 ? 'alice' : 'bob',
+          syncToProjectFile: false,
+          createdAt: now + i,
+          updatedAt: now + i,
+        })
+        const questionId = `q-mc-${i}`
+        insertUserQuestion(db, {
+          id: questionId,
+          callerKind: 'router',
+          targetKind: 'human',
+          channelTo: 'main',
+          initiator: branch === 4 ? 'alice' : 'bob',
+          title: `Q ${i}`,
+          questions: [{ id: 'q1', prompt: `batchtoken question ${i}` }],
+          createdAt: now + i,
+        })
+        const id = appendConversation(db, () => now + i, {
+          speaker: 'router',
+          author: 'router',
+          triggerId: trigId,
+          ticketId,
+          taskCards: [
+            {
+              ticketId: cardTicketId,
+              title: cardTicketId,
+              phase: 'working',
+              event: 'dispatched',
+              summary: 'sum',
+            },
+          ],
+          planNotice: {
+            planId,
+            slug: `mc-plan-${i}`,
+            title: `Plan ${i}`,
+            status: 'active',
+            noticeKind: 'info',
+            summary: `batchtoken plan ${i}`,
+            completedTaskCount: 0,
+            totalTaskCount: 1,
+          },
+          questionCard: {
+            questionId,
+            callerKind: 'router',
+            targetKind: 'human',
+            status: 'pending',
+            title: `Q ${i}`,
+            questions: [{ id: 'q1', prompt: `batchtoken question ${i}` }],
+            createdAt: now + i,
+          },
+          text: `batchtoken multi-card hit ${i}`,
+        })!
+        msgIds.push(id)
+      }
+    })
+
+    const spy = instrumentDb(db)
+    spy.reset()
+    const aliceRes = searchMainConversation(
+      { db },
+      { triggerId: 'tr-search-alice', query: 'batchtoken', limit: 30, offset: 30 },
+    )
+    const aliceQueries = [...spy.queries]
+
+    // Denied actor sees 0 hits
+    const charlieRes = searchMainConversation(
+      { db },
+      { triggerId: 'tr-search-charlie', query: 'batchtoken', limit: 30 },
+    )
+    assert.equal(charlieRes.ok, true)
+    assert.equal(charlieRes.ok && charlieRes.items.length, 0)
+
+    // Verify readMainConversation with around=5 batches neighbor visibility checks
+    spy.reset()
+    const readRes = readMainConversation(
+      { db },
+      { triggerId: 'tr-search-alice', id: msgIds[10]!, around: 5 },
+    )
+    const readQueries = [...spy.queries]
+
+    return { aliceRes, aliceQueries, readRes, readQueries }
+  }
+
+  const h50 = runMultiCardSearch(50)
+  const h200 = runMultiCardSearch(200)
+
+  assert.equal(h50.aliceRes.ok, true)
+  assert.equal(h200.aliceRes.ok, true)
+  // At H=200, 100 hits are visible to alice (5 per 10), offset=30 limit=30 -> 30 returned, hasMore=true
+  assert.equal(h200.aliceRes.ok && h200.aliceRes.items.length, 30)
+  assert.equal(h200.aliceRes.ok && h200.aliceRes.hasMore, true)
+
+  // Query count stays constant between H=50 and H=200 (200 * 2 = 400 ticket IDs fits in 1 chunk of 400)
+  assert.equal(
+    h200.aliceQueries.length,
+    h50.aliceQueries.length,
+    `expected constant query count from H=50 (${h50.aliceQueries.length}) to H=200 (${h200.aliceQueries.length})`,
+  )
+
+  const countMatching = (queries: string[], re: RegExp) => queries.filter((q) => re.test(q)).length
+  assert.ok(
+    countMatching(h200.aliceQueries, /sqlite_master/i) <= 1,
+    `expected <= 1 sqlite_master query at H=200, got ${countMatching(h200.aliceQueries, /sqlite_master/i)}`,
+  )
+  assert.equal(
+    countMatching(h200.aliceQueries, /FROM ticket WHERE id IN/i),
+    1,
+    'expected 1 batch ticket query at H=200 (400 distinct ticket IDs)',
+  )
+  assert.equal(
+    countMatching(h200.aliceQueries, /FROM trigger WHERE id IN/i),
+    1,
+    'expected 1 batch trigger query at H=200',
+  )
+  assert.equal(
+    countMatching(h200.aliceQueries, /FROM plan WHERE id IN/i),
+    1,
+    'expected 1 batch plan query at H=200',
+  )
+  assert.equal(
+    countMatching(h200.aliceQueries, /FROM user_question WHERE id IN/i),
+    1,
+    'expected 1 batch user_question query at H=200',
+  )
+
+  // readMainConversation around=5 returns only alice-visible neighbors with batched queries
+  assert.equal(h200.readRes.ok, true)
+  assert.ok(h200.readRes.ok && (h200.readRes.before?.length ?? 0) === 0)
+  assert.ok(h200.readRes.ok && (h200.readRes.after?.length ?? 0) === 4)
+  assert.ok(
+    countMatching(h200.readQueries, /sqlite_master/i) <= 1,
+    'expected <= 1 sqlite_master query for readMainConversation with around=5',
+  )
+  assert.ok(
+    countMatching(h200.readQueries, /FROM ticket WHERE id IN/i) <= 1,
+    'expected <= 1 batch ticket query for readMainConversation neighbors',
   )
 })

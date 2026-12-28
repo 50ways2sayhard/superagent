@@ -8,7 +8,7 @@ import {
 import { listDeadEffects, listDeadOutbox } from '../repos/effects.ts'
 import { listStateByPrefix } from '../repos/kv.ts'
 import {
-  isTicketArchived,
+  listArchivedTicketIds,
   listFirstTicketInputSummaries,
   listLiveTicketPhaseRows,
   listTicketShortNamesByIds,
@@ -62,13 +62,22 @@ export function status(c: InspectCtx): StatusView {
   // so they are not reported (they can still be seen in the journal). Errors on ended or
   // open tickets stay visible — an undelivered reply is real information the person missed.
   // Items without a ticket stay actionable via dismiss.
-  const effects = listDeadEffects(c.db).filter((e) => {
-    const ticketId = JSON.parse(e.payload).ticketId as string | undefined
-    if (!ticketId) return true
-    return !isTicketArchived(c.db, ticketId)
-  })
-  for (const e of effects) {
-    const ticketId = JSON.parse(e.payload).ticketId as string | undefined
+  const deadEffects = listDeadEffects(c.db).map((effect) => ({
+    effect,
+    ticketId: JSON.parse(effect.payload).ticketId as string | undefined,
+  }))
+  const deadOutbox = listDeadOutbox(c.db)
+  const deadTicketIds: string[] = []
+  for (const { ticketId } of deadEffects) {
+    if (ticketId) deadTicketIds.push(ticketId)
+  }
+  for (const m of deadOutbox) {
+    if (m.ticketId) deadTicketIds.push(m.ticketId)
+  }
+  const archivedTicketIds = listArchivedTicketIds(c.db, deadTicketIds)
+
+  for (const { effect: e, ticketId } of deadEffects) {
+    if (ticketId && archivedTicketIds.has(ticketId)) continue
     items.push({
       kind: 'effect_gave_up',
       id: e.id,
@@ -78,11 +87,8 @@ export function status(c: InspectCtx): StatusView {
     })
   }
 
-  const outbox = listDeadOutbox(c.db).filter((m) => {
-    if (!m.ticketId) return true
-    return !isTicketArchived(c.db, m.ticketId)
-  })
-  for (const m of outbox) {
+  for (const m of deadOutbox) {
+    if (m.ticketId && archivedTicketIds.has(m.ticketId)) continue
     items.push({
       kind: 'outbox_gave_up',
       id: m.id,

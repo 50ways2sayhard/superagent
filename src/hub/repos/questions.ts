@@ -508,6 +508,22 @@ export function getQuestionInitiator(db: Db, questionId: string): string | undef
   return row?.initiator ?? undefined
 }
 
+export function listQuestionInitiatorsByIds(
+  db: Db,
+  questionIds: readonly string[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  forEachStringIdChunk(questionIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(`SELECT id, initiator FROM user_question WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as { id: string; initiator: string | null }[]
+    for (const r of rows) {
+      if (r.initiator !== null) out.set(r.id, r.initiator)
+    }
+  })
+  return out
+}
+
 export function countAnsweredHumanQuestions(db: Db): number {
   if (!tableExists(db, 'user_question')) return 0
   const row = db
