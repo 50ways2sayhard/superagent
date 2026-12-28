@@ -113,6 +113,66 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       'superagent init --json --no-start --no-project',
     ],
   },
+  setup: {
+    summary:
+      'Configure AI provider credentials and refresh local agent CLIs without rotating tokens',
+    group: 'getting_started',
+    options: {
+      provider: {
+        type: 'string',
+        valueHint: '<id>',
+        description: 'AI provider ID (e.g. anthropic, openai, or custom provider ID)',
+      },
+      model: {
+        type: 'string',
+        valueHint: '<model>',
+        description: 'Model ID or provider/model (e.g. claude-sonnet-4-5 or openai/gpt-5.6-sol)',
+      },
+      'api-key': {
+        type: 'string',
+        valueHint: '<key>',
+        description:
+          'Provider API key (prefer environment variables, --api-key-stdin, or TTY prompt)',
+      },
+      'api-key-stdin': {
+        type: 'boolean',
+        default: false,
+        description: 'Read the provider API key from stdin without passing it on the command line',
+      },
+      'base-url': {
+        type: 'string',
+        valueHint: '<url>',
+        description: 'Custom provider base URL (for OpenAI-compatible gateways or local proxies)',
+      },
+      api: {
+        type: 'string',
+        valueHint: '<protocol>',
+        description:
+          'Provider API protocol (anthropic-messages, openai-responses, or openai-completions)',
+      },
+      'thinking-level': {
+        type: 'string',
+        valueHint: '<level>',
+        description: 'Optional thinking level for the main session model',
+      },
+      'skip-agents': {
+        type: 'boolean',
+        default: false,
+        description: 'Skip re-probing local agent CLIs (claude, codex, pi)',
+      },
+      'agents-only': {
+        type: 'boolean',
+        default: false,
+        description: 'Only re-probe local agent CLIs and update worker profiles',
+      },
+    },
+    examples: [
+      'superagent setup',
+      'ANTHROPIC_API_KEY=sk-ant-... superagent setup',
+      'printf "%s" "$ANTHROPIC_API_KEY" | superagent setup --provider anthropic --api-key-stdin',
+      'superagent setup --agents-only',
+    ],
+  },
   serve: {
     summary: 'Run the Hub in the foreground',
     group: 'advanced',
@@ -1714,13 +1774,14 @@ const GLOBAL_PARSE_OPTIONS = toParseOptions(GLOBAL_OPTION_DEFS)
 const VALUE_FLAGS_BEFORE_CMD = new Set(['--hub', '--token', '--dir', '--port'])
 
 function normalizeTokenArgs(argv: string[]): string[] {
-  // Tokens are base64url and may start with '-', which parseArgs would refuse as the value of
-  // `--token <value>`; the next argument is always the token.
+  // Tokens and API keys may start with '-', which parseArgs would refuse as the value of
+  // `--token <value>` or `--api-key <value>`; the next argument is always the secret value.
+  const secretFlags = new Set(['--token', '--api-key'])
   return argv.flatMap((a, i) =>
-    a === '--token' && i + 1 < argv.length
+    secretFlags.has(a) && i + 1 < argv.length
       ? []
-      : argv[i - 1] === '--token' && i > 0
-        ? [`--token=${a}`]
+      : i > 0 && secretFlags.has(argv[i - 1])
+        ? [`${argv[i - 1]}=${a}`]
         : [a],
   )
 }
@@ -1846,6 +1907,14 @@ export interface Opts {
   skills?: string
   // internal metadata: option names explicitly passed on the command line (not defaults)
   explicitOptions?: ReadonlySet<string>
+  // setup
+  provider?: string
+  'api-key'?: string
+  'api-key-stdin': boolean
+  'base-url'?: string
+  api?: string
+  'skip-agents': boolean
+  'agents-only': boolean
 }
 
 export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
@@ -1957,6 +2026,13 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         'thinking-level': typeof v['thinking-level'] === 'string' ? v['thinking-level'] : undefined,
         skills: typeof v.skills === 'string' ? v.skills : undefined,
         explicitOptions,
+        provider: typeof v.provider === 'string' ? v.provider : undefined,
+        'api-key': typeof v['api-key'] === 'string' ? v['api-key'] : undefined,
+        'api-key-stdin': Boolean(v['api-key-stdin']),
+        'base-url': typeof v['base-url'] === 'string' ? v['base-url'] : undefined,
+        api: typeof v.api === 'string' ? v.api : undefined,
+        'skip-agents': Boolean(v['skip-agents']),
+        'agents-only': Boolean(v['agents-only']),
       },
     }
   } catch (e) {

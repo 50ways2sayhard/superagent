@@ -1,11 +1,23 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { parse } from 'yaml'
+import { Client } from '../../clients/cli/client.ts'
+import type { HiddenInputStream } from '../../clients/cli/commands/admin.ts'
+import { setup } from '../../clients/cli/commands/setup.ts'
+import { parse as parseCliArgs } from '../../clients/cli/options.ts'
 import { loadHubConfig } from '../../src/config/hub.ts'
 import { serve } from '../../src/server/serve.ts'
 import { background, freePort, machine, sa, waitFor } from '../support/e2e.ts'
@@ -269,8 +281,11 @@ test('init without credentials prints degraded warning, reports degradedReasons 
 
   const cliRes = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], cleanEnv)
   assert.equal(cliRes.code, 0, cliRes.err)
-  assert.match(cliRes.out, /warning:.*main_session is disabled/i)
+  assert.match(cliRes.out, /warning:.*no AI provider credentials configured/i)
   assert.match(cliRes.out, /ANTHROPIC_API_KEY|OPENAI_API_KEY/)
+  assert.match(cliRes.out, /superagent setup/)
+  assert.doesNotMatch(cliRes.out, /main_session|no_provider_credentials|superagent init --force/)
+  assert.doesNotMatch(cliRes.out, /superagent ask/)
 
   const jsonRes = await sa(
     ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
@@ -281,8 +296,28 @@ test('init without credentials prints degraded warning, reports degradedReasons 
   assert.equal(parsed.mainSession, null)
   assert.equal(parsed.mainSessionStatus, 'degraded')
   assert.deepEqual(parsed.degradedReasons, ['no_provider_credentials'])
+  assert.equal(parsed.ready, false)
+  assert.equal(parsed.readiness?.ready, false)
+  assert.equal(parsed.readiness?.status, 'degraded')
+  assert.equal(parsed.readiness?.hasAgents, true)
+  assert.equal(parsed.readiness?.hasProviderCredentials, false)
+  assert.deepEqual(parsed.readiness?.missing, ['provider_credentials'])
+  assert.ok(
+    Array.isArray(parsed.remediation) &&
+      parsed.remediation.some((step: string) => /superagent setup/.test(step)),
+  )
 
   // SA_INIT_NO_MAIN_SESSION suppresses main_session even when API keys exist.
+  const optOutPlain = await sa(['init', '--admin', 'me', '--force', '--no-start', '--no-project'], {
+    ...cleanEnv,
+    ANTHROPIC_API_KEY: 'sk-ant-ignored',
+    SA_INIT_NO_MAIN_SESSION: '1',
+  })
+  assert.equal(optOutPlain.code, 0, optOutPlain.err)
+  assert.doesNotMatch(optOutPlain.out, /main_session_disabled_by_env|superagent init --force/)
+  assert.doesNotMatch(optOutPlain.out, /superagent ask/)
+  assert.match(optOutPlain.out, /superagent setup/)
+
   const optOutRes = await sa(
     ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
     {
@@ -296,6 +331,8 @@ test('init without credentials prints degraded warning, reports degradedReasons 
   assert.equal(optOutJson.mainSession, null)
   assert.equal(optOutJson.mainSessionStatus, 'degraded')
   assert.deepEqual(optOutJson.degradedReasons, ['main_session_disabled_by_env'])
+  assert.equal(optOutJson.ready, false)
+  assert.equal(optOutJson.readiness?.status, 'degraded')
 })
 
 test('interactive init inside a git repo registers project, starts daemon, and allows immediate ask', async (t) => {
@@ -321,7 +358,8 @@ test('interactive init inside a git repo registers project, starts daemon, and a
   assert.match(r.out, /project:\s+demo-repo/)
   assert.match(r.out, /daemon:\s+started on/)
   assert.doesNotMatch(r.out, /superagent serve/)
-  assert.match(r.out, /superagent ask/)
+  assert.doesNotMatch(r.out, /superagent ask/)
+  assert.match(r.out, /superagent setup/)
 
   const projectsYaml = parse(readFileSync(join(m.dir, 'projects.yaml'), 'utf8')) as {
     projects: { name: string; kind: string; path: string }[]
@@ -473,7 +511,11 @@ test('init outside a git repo prints superagent projects add hint before superag
   const nonGitDir = join(m.root, 'plain-dir')
   mkdirSync(nonGitDir, { recursive: true })
 
-  const r = await sa(['init', '--admin', 'me', '--no-start'], m.env, nonGitDir)
+  const r = await sa(
+    ['init', '--admin', 'me', '--no-start'],
+    { ...m.env, ANTHROPIC_API_KEY: 'sk-ant-ready-test-key' },
+    nonGitDir,
+  )
   assert.equal(r.code, 0, r.err)
   const addIdx = r.out.indexOf('superagent projects add <path>')
   const askIdx = r.out.indexOf('superagent ask ')
@@ -789,4 +831,242 @@ test('init --force --port <other> pre-probes target port before stopping a healt
   assert.match(forceOtherJson.daemonError, /already in use/i)
   assert.equal(forceOtherJson.restartRequired, true)
   assert.doesNotThrow(() => process.kill(managedPid, 0))
+})
+
+test('degraded init with no agent CLIs or provider keys uses plain language, omits ask, and reports readiness in --json', async (t) => {
+  const m = machine(t, {})
+  const cleanEnv = { ...m.env }
+  delete cleanEnv.ANTHROPIC_API_KEY
+  delete cleanEnv.OPENAI_API_KEY
+
+  const plain = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], cleanEnv)
+  assert.equal(plain.code, 0, plain.err)
+  assert.match(plain.out, /no agent CLI found/i)
+  assert.match(plain.out, /no AI provider credentials configured/i)
+  assert.match(plain.out, /superagent setup/)
+  assert.doesNotMatch(plain.out, /superagent ask/)
+  assert.doesNotMatch(plain.out, /superagent init --force/)
+  assert.doesNotMatch(plain.out, /main_session|no_provider_credentials/)
+
+  const jsonRes = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
+    cleanEnv,
+  )
+  assert.equal(jsonRes.code, 0, jsonRes.err)
+  const parsed = JSON.parse(jsonRes.out)
+  assert.equal(parsed.ready, false)
+  assert.deepEqual(parsed.readiness, {
+    ready: false,
+    status: 'degraded',
+    hasAgents: false,
+    hasProviderCredentials: false,
+    missing: ['agent_cli', 'provider_credentials'],
+  })
+  assert.ok(Array.isArray(parsed.remediation) && parsed.remediation.length >= 2)
+  assert.ok(parsed.remediation.some((step: string) => /superagent setup/.test(step)))
+})
+
+test('ready init with both agent CLI and provider key prints superagent ask and ready status in --json', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const readyEnv = { ...m.env, ANTHROPIC_API_KEY: 'sk-ant-ready-check-key' }
+
+  const plain = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], readyEnv)
+  assert.equal(plain.code, 0, plain.err)
+  assert.match(plain.out, /superagent ask "write hello\.py"/)
+  assert.doesNotMatch(plain.out, /superagent setup/)
+
+  const jsonRes = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
+    readyEnv,
+  )
+  assert.equal(jsonRes.code, 0, jsonRes.err)
+  const parsed = JSON.parse(jsonRes.out)
+  assert.equal(parsed.ready, true)
+  assert.deepEqual(parsed.readiness, {
+    ready: true,
+    status: 'ready',
+    hasAgents: true,
+    hasProviderCredentials: true,
+    missing: [],
+  })
+  assert.deepEqual(parsed.remediation, [])
+})
+
+test('superagent setup activates provider credentials from env and refreshes worker CLIs without rotating admin token', async (t) => {
+  const m = machine(t, {})
+  const port = await freePort()
+  const cleanEnv = { ...m.env }
+  delete cleanEnv.ANTHROPIC_API_KEY
+  delete cleanEnv.OPENAI_API_KEY
+
+  t.after(async () => {
+    await sa(['daemon', 'stop', '--dir', m.dir], cleanEnv)
+  })
+
+  // 1. Start degraded hub (no agents, no API keys).
+  const initRes = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-project'],
+    cleanEnv,
+  )
+  assert.equal(initRes.code, 0, initRes.err)
+  assert.doesNotMatch(initRes.out, /superagent ask/)
+  assert.match(initRes.out, /superagent setup/)
+
+  const hubYamlBefore = parse(readFileSync(join(m.dir, 'hub.yaml'), 'utf8')) as {
+    admin: { login: string; token_sha256: string }
+  }
+  const clientBefore = JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')) as {
+    hub: string
+    token: string
+  }
+
+  // Verify degraded hub log uses plain language and recommends superagent setup instead of init --force.
+  const hubLog = readFileSync(join(m.dir, 'hub.log'), 'utf8')
+  assert.match(hubLog, /without an active AI provider/i)
+  assert.match(hubLog, /superagent setup/)
+  assert.doesNotMatch(hubLog, /superagent init --force/)
+
+  // 2. Install a local agent CLI (claude) after init, then run `superagent setup` without API keys.
+  const binDir = join(m.root, 'bin')
+  writeFileSync(join(binDir, 'claude'), fakeClaude)
+  chmodSync(join(binDir, 'claude'), 0o755)
+
+  const agentSetup = await sa(['setup', '--json'], cleanEnv)
+  assert.equal(agentSetup.code, 0, agentSetup.err)
+  const agentJson = JSON.parse(agentSetup.out)
+  assert.equal(agentJson.addedAgents.length, 1)
+  assert.equal(agentJson.addedAgents[0].id, 'claude')
+  assert.equal(agentJson.ready, false)
+  assert.doesNotMatch(agentSetup.out + agentSetup.err, /previous admin token|restartRequired/i)
+
+  const workersAfterAgent = parse(readFileSync(join(m.dir, 'workers.yaml'), 'utf8')) as {
+    profiles: { id: string; agent: string }[]
+  }
+  assert.deepEqual(
+    workersAfterAgent.profiles.map((p) => p.id),
+    ['claude'],
+  )
+
+  // Admin token hash in hub.yaml and client.json token must be unchanged.
+  const hubYamlAfterAgent = parse(readFileSync(join(m.dir, 'hub.yaml'), 'utf8')) as {
+    admin: { login: string; token_sha256: string }
+  }
+  assert.equal(hubYamlAfterAgent.admin.token_sha256, hubYamlBefore.admin.token_sha256)
+  assert.equal(JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')).token, clientBefore.token)
+
+  // 3. Export ANTHROPIC_API_KEY and run `superagent setup` to activate the running Hub non-destructively.
+  const secretKey = 'sk-ant-setup-secret-never-echo-9999'
+  const credSetup = await sa(['setup'], { ...cleanEnv, ANTHROPIC_API_KEY: secretKey })
+  assert.equal(credSetup.code, 0, credSetup.err)
+  assert.match(credSetup.out, /activated anthropic\/claude-sonnet-4-5/)
+  assert.match(credSetup.out, /superagent ask/)
+  assert.doesNotMatch(credSetup.out + credSetup.err, new RegExp(secretKey))
+
+  const hubYamlAfterCred = parse(readFileSync(join(m.dir, 'hub.yaml'), 'utf8')) as {
+    admin: { login: string; token_sha256: string }
+    main_session?: { model?: string }
+  }
+  assert.equal(hubYamlAfterCred.admin.token_sha256, hubYamlBefore.admin.token_sha256)
+  assert.equal(hubYamlAfterCred.main_session?.model, 'anthropic/claude-sonnet-4-5')
+  assert.doesNotMatch(readFileSync(join(m.dir, 'hub.yaml'), 'utf8'), new RegExp(secretKey))
+
+  // Original admin token still authenticates cleanly and /api/v1/health is active.
+  const whoami = await sa(['whoami'], cleanEnv)
+  assert.equal(whoami.code, 0, whoami.err)
+  assert.match(whoami.out, /^me \(admin\)/)
+
+  const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
+  assert.equal(healthRes.status, 200)
+  const health = (await healthRes.json()) as {
+    mainSessionStatus?: string
+    degradedReasons?: string[]
+  }
+  assert.equal(health.mainSessionStatus, 'active')
+  assert.deepEqual(health.degradedReasons, [])
+})
+
+test('superagent setup supports hidden TTY key entry without echoing the secret and handles Ctrl+C', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const cleanEnv = { ...m.env }
+  delete cleanEnv.ANTHROPIC_API_KEY
+  delete cleanEnv.OPENAI_API_KEY
+
+  const initRes = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-start', '--no-project'],
+    cleanEnv,
+  )
+  assert.equal(initRes.code, 0, initRes.err)
+
+  const clientCfg = JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')) as {
+    hub: string
+    token: string
+  }
+  const cfg = loadHubConfig(join(m.dir, 'hub.yaml'), cleanEnv)
+  const prevHome = process.env.HOME
+  process.env.HOME = m.env.HOME
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+  })
+
+  const served = await serve(cfg, () => {})
+  t.after(() => served.close())
+
+  const api = new Client({ hub: `http://127.0.0.1:${port}`, token: clientCfg.token })
+
+  const makeMockTty = (): HiddenInputStream & EventEmitter => {
+    const ee = new EventEmitter()
+    return Object.assign(ee, {
+      isTTY: true,
+      isRaw: false,
+      setRawMode(mode: boolean) {
+        this.isRaw = mode
+      },
+      resume() {},
+      pause() {},
+    }) as HiddenInputStream & EventEmitter
+  }
+
+  // 1. Ctrl+C during hidden prompt cancels cleanly with exit code 130.
+  const cancelTty = makeMockTty()
+  let cancelOut = ''
+  const cancelPromise = setup(
+    api,
+    parseCliArgs(['setup', '--skip-agents', '--provider', 'anthropic']).values,
+    [],
+    {
+      stdin: cancelTty,
+      stderr: { write: (chunk) => (cancelOut += chunk) },
+      env: {},
+    },
+  )
+  await new Promise((r) => setTimeout(r, 20))
+  cancelTty.emit('data', '\u0003')
+  assert.equal(await cancelPromise, 130)
+  assert.match(cancelOut, /Anthropic API key: /)
+
+  // 2. Hidden TTY entry activates the Hub without echoing the secret key.
+  const tty = makeMockTty()
+  const secretKey = 'sk-ant-tty-hidden-secret-4242'
+  let stderrOut = ''
+  const runPromise = setup(
+    api,
+    parseCliArgs(['setup', '--skip-agents', '--provider', 'anthropic']).values,
+    [],
+    {
+      stdin: tty,
+      stderr: { write: (chunk) => (stderrOut += chunk) },
+      env: {},
+    },
+  )
+  await new Promise((r) => setTimeout(r, 20))
+  tty.emit('data', `${secretKey}\r`)
+  assert.equal(await runPromise, 0)
+  assert.match(stderrOut, /Anthropic API key: /)
+  assert.equal(stderrOut.includes(secretKey), false)
+
+  const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
+  const health = (await healthRes.json()) as { mainSessionStatus?: string }
+  assert.equal(health.mainSessionStatus, 'active')
 })
