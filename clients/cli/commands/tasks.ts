@@ -12,11 +12,63 @@ import {
 } from '../format.ts'
 import type { Opts } from '../options.ts'
 import { runWatchLoop } from '../watch.ts'
+import { tickets } from './inspect.ts'
+
+function normalizePlanTarget(raw: string): number | string {
+  const trimmed = raw.trim()
+  const pMatch = /^P-(\d+)$/i.exec(trimmed)
+  if (pMatch) return Number(pMatch[1])
+  if (/^\d+$/.test(trimmed)) return Number(trimmed)
+  return trimmed
+}
 
 export async function ask(api: Client, o: Opts, rest: string[]): Promise<number> {
   if (rest.length === 0) throw new UsageError('superagent ask <task...>')
+  if (o.plan && o.to) {
+    throw new UsageError('pass either --plan <id|slug> or --to <target>, not both')
+  }
   const text = rest.join(' ').trim()
   if (!text) throw new Error('text is empty')
+  if (o.plan) {
+    const res = await api.call<{
+      ok: true
+      planId: number
+      sessionId?: string
+      messageId?: number
+      routedTo: string
+    }>('plans/message', {
+      planId: normalizePlanTarget(o.plan),
+      text,
+      requestId: randomUUID(),
+    })
+    if (o.json) return print(res)
+    console.log(
+      line([`plan:${res.planId}`, 'sent'], {
+        session: res.sessionId,
+        message: res.messageId,
+      }),
+    )
+    return 0
+  }
+  if (o['main-session'] || o.to) {
+    const res = await api.call('instruct', {
+      text,
+      requestId: randomUUID(),
+      ...(o.scope ? { scope: o.scope } : {}),
+      ...(o.to ? { to: o.to } : {}),
+    })
+    if (res.routedTo === 'plan_session') {
+      if (o.json) return print(res)
+      console.log(
+        line([`plan:${res.planId}`, 'sent'], {
+          session: res.sessionId,
+          message: res.messageId,
+        }),
+      )
+      return 0
+    }
+    return submit(api, o, res)
+  }
   return submit(
     api,
     o,
@@ -25,6 +77,22 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       requestId: randomUUID(),
       ...(o.scope ? { scope: o.scope } : {}),
     }),
+  )
+}
+
+export async function ticket(api: Client, o: Opts, rest: string[]): Promise<number> {
+  const [sub, ...args] = rest
+  if (!sub || sub === 'list') return tickets(api, o, args)
+  if (sub === 'reply') return reply(api, o, args)
+  if (sub === 'retry') return retry(api, o, args)
+  if (sub === 'stop') return stop(api, o, args)
+  if (sub === 'close') return close(api, o, args)
+  if (sub === 'archive') return archive(api, o, args)
+  if (sub === 'unarchive') return unarchive(api, o, args)
+  if (sub === 'reopen') return reopen(api, o, args)
+  if (sub === 'messages') return messages(api, o, args)
+  throw new UsageError(
+    `unknown ticket subcommand "${sub}" (expected list, reply, retry, stop, close, archive, unarchive, reopen, or messages)`,
   )
 }
 
