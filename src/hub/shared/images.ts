@@ -3,7 +3,7 @@
 // (so any client can render them from conversation messages), and workers get the on-disk paths
 // through `context.json` like `@file` attachments (see `files.ts`).
 import { randomUUID } from 'node:crypto'
-import { copyFile, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 
 export interface ImageAttachment {
@@ -64,18 +64,21 @@ function validateImageBuffer(
   return { mimeType: sniffed, bytes: buf.length }
 }
 
-function decodeStrictBase64(data: string): Buffer | undefined {
-  if (data.length === 0 || data.length % 4 !== 0) return undefined
-  // Reject any non-ASCII characters (Buffer.from('base64') truncates UTF-16 code units mod 256).
-  if (Buffer.byteLength(data, 'utf8') !== data.length) return undefined
+type DecodeBase64Result = { ok: true; buf: Buffer } | { ok: false; reason: 'invalid' | 'too_large' }
+
+function decodeStrictBase64(data: string, maxBytes: number): DecodeBase64Result {
+  if (data.length === 0 || data.length % 4 !== 0) return { ok: false, reason: 'invalid' }
   const pad = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
-  const expectedEqIdx = pad === 0 ? -1 : data.length - pad
-  if (data.indexOf('=') !== expectedEqIdx) return undefined
-  if (data.includes('-') || data.includes('_')) return undefined
-  const buf = Buffer.from(data, 'base64')
   const expectedLen = (data.length * 3) / 4 - pad
-  if (buf.length !== expectedLen) return undefined
-  return buf
+  if (expectedLen > maxBytes) return { ok: false, reason: 'too_large' }
+  // Reject any non-ASCII characters (Buffer.from('base64') truncates UTF-16 code units mod 256).
+  if (Buffer.byteLength(data, 'utf8') !== data.length) return { ok: false, reason: 'invalid' }
+  const expectedEqIdx = pad === 0 ? -1 : data.length - pad
+  if (data.indexOf('=') !== expectedEqIdx) return { ok: false, reason: 'invalid' }
+  if (data.includes('-') || data.includes('_')) return { ok: false, reason: 'invalid' }
+  const buf = Buffer.from(data, 'base64')
+  if (buf.length !== expectedLen) return { ok: false, reason: 'invalid' }
+  return { ok: true, buf }
 }
 
 // Validate one client-supplied image ({data: base64, mimeType}); the sniffed magic bytes are
@@ -86,8 +89,14 @@ export function parseImageInput(raw: unknown, index: number): ImageAttachment {
   if (typeof obj.data !== 'string' || obj.data.length === 0)
     throw new Error(`image ${index + 1}: data must be base64`)
   const data = obj.data
-  const buf = decodeStrictBase64(data)
-  if (!buf) throw new Error(`image ${index + 1}: data is not valid base64`)
+  const decoded = decodeStrictBase64(data, MAX_IMAGE_BYTES)
+  if (!decoded.ok) {
+    if (decoded.reason === 'too_large') {
+      throw new Error(`image ${index + 1}: too large (max ${MAX_IMAGE_BYTES >> 20} MiB)`)
+    }
+    throw new Error(`image ${index + 1}: data is not valid base64`)
+  }
+  const buf = decoded.buf
   const claimed =
     typeof (raw as { mimeType?: unknown }).mimeType === 'string'
       ? (raw as { mimeType?: string }).mimeType
@@ -118,7 +127,10 @@ export async function saveImageAttachments(
 ): Promise<ImageAttachment[]> {
   if (!images.length) return images
   await mkdir(dir, { recursive: true })
-  const safeBase = /^[A-Za-z0-9._-]{1,100}$/.test(baseName) ? baseName : randomUUID()
+  const safeBase =
+    /^[A-Za-z0-9._-]{1,100}$/.test(baseName) && baseName !== '.' && baseName !== '..'
+      ? baseName
+      : randomUUID()
   return Promise.all(
     images.map(async (img, i) => {
       const file = join(dir, `${safeBase}-${i}.${imageExtension(img.mimeType)}`)
@@ -130,36 +142,17 @@ export async function saveImageAttachments(
   )
 }
 
-async function moveOrCopyFile(src: string, dest: string): Promise<void> {
-  try {
-    await rename(src, dest)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EXDEV') {
-      await copyFile(src, dest)
-      await rm(src, { force: true })
-    } else {
-      throw err
-    }
-  }
+interface AcceptedPluginImage {
+  index: number
+  buf: Buffer
+  attachment: ImageAttachment
 }
-
-type AcceptedPluginImage =
-  | {
-      kind: 'file'
-      target: string
-      isInboxStaging: boolean
-      attachment: ImageAttachment
-    }
-  | {
-      kind: 'inline'
-      attachment: ImageAttachment
-    }
 
 // Validate and ingest images reported by an external `sa-ext/v1` plugin channel event.
 // Confines file paths strictly inside `pluginDataDir`, enforces size and magic-byte limits,
-// moves or copies accepted images into `attachmentsDir`, and cleans up consumed staging files
+// writes validated image buffers into `attachmentsDir`, and cleans up consumed staging files
 // under `<pluginDataDir>/inbox-media/`. Bad images are skipped with a warning log so one
-// malformed attachment never drops the person's message.
+// malformed or unwritable attachment never drops the person's message.
 export async function resolvePluginEventImages(
   rawImages: readonly { data?: string; path?: string; mimeType?: string }[] | undefined,
   opts: {
@@ -208,9 +201,8 @@ export async function resolvePluginEventImages(
         }
         const isInboxStaging = Boolean(inboxRoot && target.startsWith(inboxRoot + sep))
         entry = {
-          kind: 'file',
-          target,
-          isInboxStaging,
+          index: i,
+          buf,
           attachment: { data: buf.toString('base64'), mimeType, bytes },
         }
         if (isInboxStaging && inboxRoot) {
@@ -224,7 +216,9 @@ export async function resolvePluginEventImages(
         if (totalBytes + validated.bytes > MAX_IMAGE_TOTAL_BYTES) {
           throw new Error(`images together exceed ${MAX_IMAGE_TOTAL_BYTES >> 20} MiB`)
         }
-        entry = { kind: 'inline', attachment: validated }
+        const buf = decodedBuffers.get(validated) ?? Buffer.from(validated.data, 'base64')
+        decodedBuffers.delete(validated)
+        entry = { index: i, buf, attachment: validated }
       } else {
         throw new Error('image requires data or path')
       }
@@ -242,54 +236,60 @@ export async function resolvePluginEventImages(
   }
 
   if (accepted.length === 0) return []
-  let result: ImageAttachment[]
-  if (opts.attachmentsDir) {
-    const safeId =
-      opts.requestId
+  let result: ImageAttachment[] = []
+  try {
+    if (opts.attachmentsDir) {
+      const rawSafeId = opts.requestId
         .replace(/[^A-Za-z0-9._-]/g, '_')
         .replace(/^_+|_+$/g, '')
-        .slice(0, 80) || randomUUID()
-    const destDir = join(opts.attachmentsDir, safeId)
-    await mkdir(destDir, { recursive: true })
-    const targetCounts = new Map<string, number>()
-    for (const item of accepted) {
-      if (item.kind === 'file') {
-        targetCounts.set(item.target, (targetCounts.get(item.target) ?? 0) + 1)
+        .slice(0, 80)
+      const safeId =
+        !rawSafeId || rawSafeId === '.' || rawSafeId === '..' ? randomUUID() : rawSafeId
+      const destDir = join(opts.attachmentsDir, safeId)
+      try {
+        await mkdir(destDir, { recursive: true })
+        const settled = await Promise.all(
+          accepted.map(async (item, i): Promise<ImageAttachment | undefined> => {
+            const file = join(destDir, `${safeId}-${i}.${imageExtension(item.attachment.mimeType)}`)
+            try {
+              await writeFile(file, item.buf)
+              return { ...item.attachment, path: file }
+            } catch (err) {
+              opts.log?.({
+                kind: 'plugin.image_skipped',
+                requestId: opts.requestId,
+                index: item.index,
+                reason: err instanceof Error ? err.message : String(err),
+              })
+              return undefined
+            }
+          }),
+        )
+        result = settled.filter((img): img is ImageAttachment => img !== undefined)
+      } catch (err) {
+        opts.log?.({
+          kind: 'plugin.image_skipped',
+          requestId: opts.requestId,
+          reason: err instanceof Error ? err.message : String(err),
+        })
+        result = []
       }
+    } else {
+      result = accepted.map((item) => item.attachment)
     }
-    result = await Promise.all(
-      accepted.map(async (item, i) => {
-        const file = join(destDir, `${safeId}-${i}.${imageExtension(item.attachment.mimeType)}`)
-        if (item.kind === 'file') {
-          if (item.isInboxStaging && targetCounts.get(item.target) === 1) {
-            await moveOrCopyFile(item.target, file)
-          } else {
-            await copyFile(item.target, file)
-          }
-        } else {
-          const buf =
-            decodedBuffers.get(item.attachment) ?? Buffer.from(item.attachment.data, 'base64')
-          await writeFile(file, buf)
-          decodedBuffers.delete(item.attachment)
+  } finally {
+    for (const entry of stagingToClean) {
+      try {
+        await rm(entry.file, { force: true })
+        if (
+          entry.parentDir !== entry.inboxRoot &&
+          entry.parentDir.startsWith(entry.inboxRoot + sep)
+        ) {
+          await rm(entry.parentDir, { recursive: true, force: true })
         }
-        return { ...item.attachment, path: file }
-      }),
-    )
-  } else {
-    result = accepted.map((item) => item.attachment)
-  }
-
-  for (const entry of stagingToClean) {
-    try {
-      await rm(entry.file, { force: true })
-      if (
-        entry.parentDir !== entry.inboxRoot &&
-        entry.parentDir.startsWith(entry.inboxRoot + sep)
-      ) {
-        await rm(entry.parentDir, { recursive: true, force: true })
+      } catch {
+        // Best-effort cleanup; plugin also prunes expired staging directories.
       }
-    } catch {
-      // Best-effort cleanup; plugin also prunes expired staging directories.
     }
   }
   return result

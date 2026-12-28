@@ -1171,8 +1171,8 @@ export class PluginDriverManager {
         this.dispatchNotice(entry, n)
         if (entry.circuitOpen) break
       }
-      if (!entry.circuitOpen) {
-        for (const ev of res.channelEvents ?? []) {
+      if (!entry.circuitOpen && (res.channelEvents?.length ?? 0) > 0) {
+        for (const ev of res.channelEvents!) {
           this.dispatchChannelEvent(entry, ev)
           if (entry.circuitOpen) break
         }
@@ -1390,7 +1390,7 @@ export class PluginDriverManager {
   }
 
   private dispatchChannelEvent(entry: ManagedPlugin, ev: PluginChannelEventParams): void {
-    if (!entry.pluginMeta) return
+    if (this.closed || entry.stopping || entry.circuitOpen || !entry.pluginMeta) return
     const decision = entry.guard.checkChannelEvent(ev.eventId)
     if (typeof decision === 'object' && decision.action === 'trip_circuit') {
       void this.tripCircuit(entry, decision.reason)
@@ -1407,6 +1407,7 @@ export class PluginDriverManager {
     const meta = entry.pluginMeta
     entry.channelQueue = entry.channelQueue
       .then(async () => {
+        if (this.closed || entry.stopping || entry.circuitOpen) return
         await handler(cfg, meta, ev)
       })
       .catch((err) => {
@@ -1551,6 +1552,7 @@ export class PluginDriverManager {
     if (client) {
       await client.close(opts?.preserveCircuitOpen ? 'circuit_open' : 'stopped')
     }
+    await entry.channelQueue
     entry.stopping = false
   }
 }

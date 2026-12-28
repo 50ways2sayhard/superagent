@@ -218,6 +218,7 @@ export async function serve(
   }
   let cachedWorkerDebugToken: string | undefined
   let hubRef: Hub | undefined
+  let closing = false
   const pluginDataRoot = resolve(hubDir, 'plugin-data')
   const attachmentsDir = cfg.db === ':memory:' ? undefined : join(dirname(cfg.db), 'attachments')
   const integrations = new IntegrationRegistry({
@@ -232,13 +233,25 @@ export async function serve(
         ? hubRef.receiveWebhookEvent(intgCfg.id, ev)
         : { matched: 0, disposition: 'unavailable' },
     onPluginChannelEvent: async (intgCfg, meta, ev) => {
+      if (closing) return
       const pSettings = intgCfg.settings as unknown as PluginIntegrationSettings
-      const images = await resolvePluginEventImages(ev.images, {
-        pluginDataDir: join(pluginDataRoot, intgCfg.id),
-        attachmentsDir,
-        requestId: `${meta.sourceName}_${intgCfg.id}_${ev.eventId}`,
-        log,
-      })
+      let images: Awaited<ReturnType<typeof resolvePluginEventImages>> = []
+      try {
+        images = await resolvePluginEventImages(ev.images, {
+          pluginDataDir: join(pluginDataRoot, intgCfg.id),
+          attachmentsDir,
+          requestId: `${meta.sourceName}_${intgCfg.id}_${ev.eventId}`,
+          log,
+        })
+      } catch (err) {
+        log({
+          kind: 'plugin.image_resolve_error',
+          integrationId: intgCfg.id,
+          eventId: ev.eventId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+      if (closing) return
       hubRef?.receive({
         source: meta.sourceName,
         integrationId: intgCfg.id,
@@ -448,7 +461,6 @@ export async function serve(
   let reloadTimer: NodeJS.Timeout | undefined
   let reloading = false
   let reloadQueued = false
-  let closing = false
   const runIntegrationsReload = async () => {
     if (closing) return
     if (reloading) {

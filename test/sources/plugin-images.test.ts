@@ -430,3 +430,170 @@ test('parseImagesInput rejects invalid base64 including url-safe chars, bad padd
     )
   }
 })
+
+test('parseImagesInput rejects oversized base64 before decoding', () => {
+  const oversized = 'A'.repeat(Math.ceil((MAX_IMAGE_BYTES + 3) / 3) * 4)
+  const origFrom = Buffer.from
+  let base64DecodeCalls = 0
+  Buffer.from = ((...args: unknown[]) => {
+    if (args[1] === 'base64') base64DecodeCalls += 1
+    return (origFrom as (...a: unknown[]) => Buffer)(...args)
+  }) as typeof Buffer.from
+  try {
+    assert.throws(
+      () => parseImagesInput([{ data: oversized, mimeType: 'image/png' }]),
+      /image 1: too large \(max 4 MiB\)/,
+    )
+    assert.equal(base64DecodeCalls, 0, 'oversized base64 must exit before Buffer.from(..., base64)')
+  } finally {
+    Buffer.from = origFrom
+  }
+})
+
+test('resolvePluginEventImages isolates per-image write failure, cleans staging, and rejects "."/".." requestId', async () => {
+  const root = tempDir('sa-plugin-images-iso-')
+  const pluginDataDir = join(root, 'plugin-data', 'demo')
+  const inboxItemDir = join(pluginDataDir, 'inbox-media', 'batch-err')
+  const attachmentsDir = join(root, 'attachments')
+  mkdirSync(inboxItemDir, { recursive: true })
+
+  const stagedFile = join(inboxItemDir, 'shot.png')
+  writeFileSync(stagedFile, Buffer.from(PNG_1PX_BASE64, 'base64'))
+
+  // Pre-create a directory at the first output path so writeFile fails with EISDIR on image 0 only.
+  const collisionDir = join(attachmentsDir, 'iso-req', 'iso-req-0.png')
+  mkdirSync(collisionDir, { recursive: true })
+
+  const skipped: Array<Record<string, unknown>> = []
+  const resolved = await resolvePluginEventImages(
+    [
+      { path: stagedFile, mimeType: 'image/png' },
+      { data: PNG_1PX_BASE64, mimeType: 'image/png' },
+    ],
+    {
+      pluginDataDir,
+      attachmentsDir,
+      requestId: 'iso-req',
+      log: (entry) => skipped.push(entry),
+    },
+  )
+
+  assert.equal(resolved.length, 1, 'sibling image must succeed when one image write fails')
+  assert.ok(resolved[0].path && existsSync(resolved[0].path))
+  assert.equal(skipped.length, 1)
+  assert.equal(skipped[0].kind, 'plugin.image_skipped')
+  assert.equal(skipped[0].index, 0)
+  assert.equal(existsSync(stagedFile), false, 'inbox-media staging file must be cleaned on failure')
+  assert.equal(existsSync(inboxItemDir), false, 'inbox-media dir must be cleaned on failure')
+
+  for (const badId of ['.', '..', ' .. ', '_.._']) {
+    const out = await resolvePluginEventImages([{ data: PNG_1PX_BASE64, mimeType: 'image/png' }], {
+      attachmentsDir,
+      requestId: badId,
+    })
+    assert.equal(out.length, 1)
+    assert.ok(
+      out[0].path && out[0].path.startsWith(attachmentsDir + '/'),
+      `requestId ${JSON.stringify(badId)} must not escape attachmentsDir (got ${out[0].path})`,
+    )
+    assert.equal(existsSync(out[0].path), true)
+  }
+})
+
+test('PluginDriverManager close() drains in-flight onChannelEvent and skips queued events', async () => {
+  const order: string[] = []
+  let markFirstStarted!: () => void
+  const firstStarted = new Promise<void>((resolve) => {
+    markFirstStarted = resolve
+  })
+  let releaseFirst!: () => void
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+
+  const mgr = new PluginDriverManager({
+    publicUrl: 'http://127.0.0.1:0',
+    onChannelEvent: async (_cfg, _meta, ev) => {
+      order.push(`start:${ev.eventId}`)
+      if (ev.eventId === 'ev-1') {
+        markFirstStarted()
+        await firstGate
+      }
+      order.push(`end:${ev.eventId}`)
+    },
+  })
+
+  const fakeEntry = {
+    cfg: { id: 'p1', kind: 'plugin', name: 'P1', enabled: true, settings: {} },
+    pluginMeta: { sourceName: 'demo' },
+    guard: {
+      checkChannelEvent: () => 'allow',
+      shouldEmitRateLimitLog: () => ({ emit: false, suppressed: 0 }),
+    },
+    stopping: false,
+    circuitOpen: false,
+    channelQueue: Promise.resolve(),
+  }
+  ;(mgr as unknown as { entries: Map<string, unknown> }).entries.set('p1', fakeEntry)
+
+  const dispatch = (
+    mgr as unknown as {
+      dispatchChannelEvent: (
+        entry: unknown,
+        ev: { eventId: string; kind: string; threadId: string; actor: { login: string } },
+      ) => void
+    }
+  ).dispatchChannelEvent.bind(mgr)
+
+  dispatch(fakeEntry, { eventId: 'ev-1', kind: 'message', threadId: 't1', actor: { login: 'a' } })
+  dispatch(fakeEntry, { eventId: 'ev-2', kind: 'message', threadId: 't1', actor: { login: 'a' } })
+
+  await firstStarted
+  let closeResolved = false
+  const closePromise = mgr.close().then(() => {
+    closeResolved = true
+  })
+
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(closeResolved, false, 'close() must wait for in-flight channelQueue handler')
+
+  releaseFirst()
+  await closePromise
+  assert.equal(closeResolved, true)
+  assert.deepEqual(order, ['start:ev-1', 'end:ev-1'])
+})
+
+test('PluginDriverManager handleWebhook skips awaiting channelQueue when channelEvents is empty', async () => {
+  const mgr = new PluginDriverManager({ publicUrl: 'http://127.0.0.1:0' })
+  let releaseQueue!: () => void
+  const blockedQueue = new Promise<void>((resolve) => {
+    releaseQueue = resolve
+  })
+
+  const cfg = { id: 'p1', kind: 'plugin' as const, name: 'P1', enabled: true, settings: {} }
+  const fakeEntry = {
+    cfg,
+    settings: { timeoutMs: 1000 },
+    initialized: true,
+    circuitOpen: false,
+    stopping: false,
+    capabilities: { webhookTransform: true },
+    client: {
+      request: async () => ({ status: 200, body: { ok: true }, channelEvents: [] }),
+    },
+    channelQueue: blockedQueue,
+  }
+  ;(mgr as unknown as { entries: Map<string, unknown> }).entries.set('p1', fakeEntry)
+
+  try {
+    const res = await mgr.handleWebhook(cfg, {
+      method: 'POST',
+      headers: {},
+      rawBody: Buffer.from('{}'),
+    })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body, { ok: true })
+  } finally {
+    releaseQueue()
+  }
+})
