@@ -159,6 +159,111 @@ test('P4: human priority runs ahead of background and yields mid-drain on new hu
   db.close()
 })
 
+test('P4: runEffects records single-effect failure backoff and releases claim lease on unexpected errors', async () => {
+  const dbPath = tempDbPath()
+  const db = openStore(dbPath)
+  const now = 1_700_000_000_000
+  const c: Ctx = {
+    db,
+    now: () => now,
+    allowlist: ['alice'],
+    roles: [],
+    projects: [],
+    rules: [],
+    policyVersion: 'v1',
+    settings: DEFAULT_SETTINGS,
+    timing: { ...DEFAULT_TIMING },
+    sources: new Map(),
+    mainSession: { route: async () => [] },
+    executor: {
+      profiles: [],
+      attach() {},
+      launch() {},
+      cancel() {},
+      busy: () => false,
+      idle: async () => {},
+      close: async () => {},
+    },
+  }
+
+  try {
+    // 1. Transient failure backs off, increments attempts, clears lease, and journals effect.failed.
+    const flakyId = insertEffect(db, 'flaky', { ticketId: 'T-FAIL-1' }, now, EFFECT_PRIORITY.normal)
+    const ran = await runEffects(c, {
+      async flaky() {
+        throw new Error('transient network timeout')
+      },
+    })
+    assert.equal(ran, true)
+    assert.equal(listDueEffects(db, now).length, 0, 'failed effect must be backed off from now')
+
+    const failedRow = db
+      .prepare('SELECT done, attempts, next_at, last_error, claim_id FROM effect WHERE id = ?')
+      .get(flakyId) as {
+      done: number
+      attempts: number
+      next_at: number
+      last_error: string | null
+      claim_id: string | null
+    }
+    assert.equal(failedRow.done, 0)
+    assert.equal(failedRow.attempts, 1)
+    assert.equal(failedRow.next_at, now + 2_000)
+    assert.match(failedRow.last_error ?? '', /transient network timeout/)
+    assert.equal(failedRow.claim_id, null)
+    assert.equal(
+      listDueEffects(db, now + 2_000).length,
+      1,
+      'backed-off effect must become due once backoff elapses',
+    )
+
+    const failedJournal = db
+      .prepare("SELECT ref, ticket_id, data FROM journal WHERE kind = 'effect.failed'")
+      .all() as { ref: string | null; ticket_id: string | null; data: string }[]
+    assert.equal(failedJournal.length, 1)
+    assert.equal(failedJournal[0].ref, String(flakyId))
+    assert.equal(failedJournal[0].ticket_id, 'T-FAIL-1')
+    assert.equal((JSON.parse(failedJournal[0].data) as { attempts: number }).attempts, 1)
+
+    // 2. Unexpected error before settlement (e.g. inside onGiveUp) releases claim lease in finally.
+    db.prepare('DELETE FROM effect').run()
+    const brokenId = insertEffect(db, 'boom', { x: 1 }, now, EFFECT_PRIORITY.normal)
+    await assert.rejects(
+      () =>
+        runEffects(
+          c,
+          {
+            async boom() {
+              throw Object.assign(new Error('fatal boom'), { transient: false })
+            },
+          },
+          undefined,
+          {
+            boom() {
+              throw new Error('unexpected error inside onGiveUp transaction')
+            },
+          },
+        ),
+      /unexpected error inside onGiveUp/,
+    )
+
+    const afterRelease = listDueEffects(db, now)
+    assert.equal(
+      afterRelease.length,
+      1,
+      'unexpected error must release effect claim lease so the row is immediately re-claimable',
+    )
+    assert.equal(afterRelease[0].id, brokenId)
+    const releasedRow = db
+      .prepare('SELECT claim_id, claim_lease_until FROM effect WHERE id = ?')
+      .get(brokenId) as { claim_id: string | null; claim_lease_until: number | null }
+    assert.equal(releasedRow.claim_id, null)
+    assert.equal(releasedRow.claim_lease_until, null)
+  } finally {
+    db.close()
+  }
+})
+
 test('P4: rolling 60s relay rate limit defers excess non-urgent relays, bumps deadline floor, and lets urgent bypass', async () => {
   const dbPath = tempDbPath()
   let now = 1_700_000_000_000

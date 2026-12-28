@@ -132,9 +132,89 @@ function startEffectLeaseHeartbeat(
   }
 }
 
+interface RunnableRelay {
+  row: DueEffectRow
+  meta: RelayPayloadMeta
+}
+
+function prepareRunnableRelays(
+  c: Ctx,
+  relayEffects: readonly DueEffectRow[],
+  rateLimitEnabled: boolean,
+  rateLimitMax: number,
+  rateLimitWindowMs: number,
+): { deferredIds: Set<number>; activeRunnableRelays: RunnableRelay[] } {
+  const deferredIds = new Set<number>()
+  const runnableRelays: RunnableRelay[] = []
+
+  if (relayEffects.length === 0) {
+    return { deferredIds, activeRunnableRelays: runnableRelays }
+  }
+
+  const busy = Boolean(c.mainSession.isBusy?.())
+  const maxDefer = c.timing.relayMaxDeferMs ?? 60_000
+  const deferredRelays: { id: number; reportId?: number }[] = []
+  for (const re of relayEffects) {
+    const parsed = parseRelayPayload(re.payload)
+    const enqueuedAt = typeof parsed.enqueuedAt === 'number' ? parsed.enqueuedAt : c.now()
+    if (busy && !parsed.urgent && c.now() - enqueuedAt < maxDefer) {
+      deferredRelays.push({
+        id: re.id,
+        reportId: typeof parsed.reportId === 'number' ? parsed.reportId : undefined,
+      })
+      deferredIds.add(re.id)
+    } else {
+      runnableRelays.push({ row: re, meta: parsed })
+    }
+  }
+  if (deferredRelays.length > 0) {
+    const deferUntil = c.now() + 1_000
+    const deadlineFloor = deferUntil + c.timing.relayWaitMs
+    tx(c.db, () => {
+      deferRelayEffects(c.db, deferredRelays, deferUntil, deadlineFloor)
+    })
+  }
+
+  // Rolling rate-limit window on non-urgent relays (urgent relays NEVER wait).
+  if (rateLimitEnabled) {
+    const nonUrgent = runnableRelays.filter((r) => !r.meta.urgent)
+    if (nonUrgent.length > 0) {
+      const now = c.now()
+      const recent = readActiveRateWindow(c, now, rateLimitWindowMs)
+      if (recent.length >= rateLimitMax) {
+        const oldest = Math.min(...recent)
+        const deferUntil = Math.max(now + 1_000, oldest + rateLimitWindowMs)
+        const deadlineFloor = deferUntil + c.timing.relayWaitMs
+        const rateDeferred = nonUrgent.map((r) => ({
+          id: r.row.id,
+          reportId: typeof r.meta.reportId === 'number' ? r.meta.reportId : undefined,
+        }))
+        tx(c.db, () => {
+          deferRelayEffects(c.db, rateDeferred, deferUntil, deadlineFloor)
+          journal(
+            c,
+            'relay.rate_limited',
+            {},
+            {
+              deferred: rateDeferred.length,
+              windowCount: recent.length,
+              limit: rateLimitMax,
+              deferUntil,
+            },
+          )
+        })
+        for (const r of nonUrgent) deferredIds.add(r.row.id)
+      }
+    }
+  }
+
+  const activeRunnableRelays = runnableRelays.filter((r) => !deferredIds.has(r.row.id))
+  return { deferredIds, activeRunnableRelays }
+}
+
 function executeRelayBatchWork(
   c: Ctx,
-  claimedBatch: { row: DueEffectRow; meta: RelayPayloadMeta }[],
+  claimedBatch: RunnableRelay[],
   claimId: string,
   leaseMs: number,
   consumesRateSlot: boolean,
@@ -290,69 +370,13 @@ export function claimNextEffect(
   const checkHumanPriority = opts.respectHumanPriority ?? !opts.only
 
   const relayEffects = opts.skipRelay ? [] : due.filter((e) => e.kind === 'relay')
-  const deferredIds = new Set<number>()
-  const runnableRelays: { row: DueEffectRow; meta: RelayPayloadMeta }[] = []
-
-  if (relayEffects.length > 0) {
-    const busy = Boolean(c.mainSession.isBusy?.())
-    const maxDefer = c.timing.relayMaxDeferMs ?? 60_000
-    const deferredRelays: { id: number; reportId?: number }[] = []
-    for (const re of relayEffects) {
-      const parsed = parseRelayPayload(re.payload)
-      const enqueuedAt = typeof parsed.enqueuedAt === 'number' ? parsed.enqueuedAt : c.now()
-      if (busy && !parsed.urgent && c.now() - enqueuedAt < maxDefer) {
-        deferredRelays.push({
-          id: re.id,
-          reportId: typeof parsed.reportId === 'number' ? parsed.reportId : undefined,
-        })
-        deferredIds.add(re.id)
-      } else {
-        runnableRelays.push({ row: re, meta: parsed })
-      }
-    }
-    if (deferredRelays.length > 0) {
-      const deferUntil = c.now() + 1_000
-      const deadlineFloor = deferUntil + c.timing.relayWaitMs
-      tx(c.db, () => {
-        deferRelayEffects(c.db, deferredRelays, deferUntil, deadlineFloor)
-      })
-    }
-
-    // Rolling rate-limit window on non-urgent relays (urgent relays NEVER wait).
-    if (rateLimitEnabled) {
-      const nonUrgent = runnableRelays.filter((r) => !r.meta.urgent)
-      if (nonUrgent.length > 0) {
-        const now = c.now()
-        const recent = readActiveRateWindow(c, now, rateLimitWindowMs)
-        if (recent.length >= rateLimitMax) {
-          const oldest = Math.min(...recent)
-          const deferUntil = Math.max(now + 1_000, oldest + rateLimitWindowMs)
-          const deadlineFloor = deferUntil + c.timing.relayWaitMs
-          const rateDeferred = nonUrgent.map((r) => ({
-            id: r.row.id,
-            reportId: typeof r.meta.reportId === 'number' ? r.meta.reportId : undefined,
-          }))
-          tx(c.db, () => {
-            deferRelayEffects(c.db, rateDeferred, deferUntil, deadlineFloor)
-            journal(
-              c,
-              'relay.rate_limited',
-              {},
-              {
-                deferred: rateDeferred.length,
-                windowCount: recent.length,
-                limit: rateLimitMax,
-                deferUntil,
-              },
-            )
-          })
-          for (const r of nonUrgent) deferredIds.add(r.row.id)
-        }
-      }
-    }
-  }
-
-  const activeRunnableRelays = runnableRelays.filter((r) => !deferredIds.has(r.row.id))
+  const { deferredIds, activeRunnableRelays } = prepareRunnableRelays(
+    c,
+    relayEffects,
+    rateLimitEnabled,
+    rateLimitMax,
+    rateLimitWindowMs,
+  )
 
   for (const e of due) {
     if (e.kind === 'relay') {
@@ -465,71 +489,18 @@ export async function runEffects(
 ): Promise<boolean> {
   const due = listDueEffects(c.db, c.now(), only)
   const relayEffects = due.filter((e) => e.kind === 'relay')
-  const busy = Boolean(c.mainSession.isBusy?.())
-  const maxDefer = c.timing.relayMaxDeferMs ?? 60_000
   const rateLimitMax = c.timing.relayRateLimitMax ?? 0
   const rateLimitWindowMs = c.timing.relayRateLimitWindowMs ?? 60_000
   const rateLimitEnabled = rateLimitMax > 0 && rateLimitWindowMs > 0
   const leaseMs = c.timing.effectLeaseMs ?? 5 * 60_000
 
-  const runnableRelays: { row: DueEffectRow; meta: RelayPayloadMeta }[] = []
-  const deferredRelays: { id: number; reportId?: number }[] = []
-  const deferredIds = new Set<number>()
-  for (const re of relayEffects) {
-    const parsed = parseRelayPayload(re.payload)
-    const enqueuedAt = typeof parsed.enqueuedAt === 'number' ? parsed.enqueuedAt : c.now()
-    if (busy && !parsed.urgent && c.now() - enqueuedAt < maxDefer) {
-      deferredRelays.push({
-        id: re.id,
-        reportId: typeof parsed.reportId === 'number' ? parsed.reportId : undefined,
-      })
-      deferredIds.add(re.id)
-    } else {
-      runnableRelays.push({ row: re, meta: parsed })
-    }
-  }
-  if (deferredRelays.length > 0) {
-    const deferUntil = c.now() + 1_000
-    const deadlineFloor = deferUntil + c.timing.relayWaitMs
-    tx(c.db, () => {
-      deferRelayEffects(c.db, deferredRelays, deferUntil, deadlineFloor)
-    })
-  }
-
-  // Rolling rate-limit window on non-urgent relays (urgent relays NEVER wait).
-  if (rateLimitEnabled) {
-    const nonUrgent = runnableRelays.filter((r) => !r.meta.urgent)
-    if (nonUrgent.length > 0) {
-      const now = c.now()
-      const recent = readActiveRateWindow(c, now, rateLimitWindowMs)
-      if (recent.length >= rateLimitMax) {
-        const oldest = Math.min(...recent)
-        const deferUntil = Math.max(now + 1_000, oldest + rateLimitWindowMs)
-        const deadlineFloor = deferUntil + c.timing.relayWaitMs
-        const rateDeferred = nonUrgent.map((r) => ({
-          id: r.row.id,
-          reportId: typeof r.meta.reportId === 'number' ? r.meta.reportId : undefined,
-        }))
-        tx(c.db, () => {
-          deferRelayEffects(c.db, rateDeferred, deferUntil, deadlineFloor)
-          journal(
-            c,
-            'relay.rate_limited',
-            {},
-            {
-              deferred: rateDeferred.length,
-              windowCount: recent.length,
-              limit: rateLimitMax,
-              deferUntil,
-            },
-          )
-        })
-        for (const r of nonUrgent) deferredIds.add(r.row.id)
-      }
-    }
-  }
-
-  const activeRunnableRelays = runnableRelays.filter((r) => !deferredIds.has(r.row.id))
+  const { deferredIds, activeRunnableRelays } = prepareRunnableRelays(
+    c,
+    relayEffects,
+    rateLimitEnabled,
+    rateLimitMax,
+    rateLimitWindowMs,
+  )
   const handledRelayIds = new Set<number>()
   let executed = false
 
@@ -572,54 +543,16 @@ export async function runEffects(
           for (const r of sameOrigin) handledRelayIds.add(r.row.id)
           if (claimedBatch.length === 0) continue
           executed = true
-          const claimedIds = claimedBatch.map((r) => r.row.id)
-          const batchPayloads = claimedBatch.map(
-            (r) =>
-              JSON.parse(r.row.payload) as { reportId: number; ticketId: string; urgent?: boolean },
-          )
           const consumesRateSlot = rateLimitEnabled && claimedBatch.some((r) => !r.meta.urgent)
-          let settled = false
-          const stopHeartbeat = startEffectLeaseHeartbeat(c, claimedIds, claimId, leaseMs)
-          try {
-            await runRelayBatch(c, batchPayloads)
-            tx(c.db, () => {
-              for (const r of claimedBatch) markEffectDone(c.db, r.row.id)
-              if (consumesRateSlot) recordRateWindowDelivery(c, c.now(), rateLimitWindowMs)
-            })
-            settled = true
-          } catch (err) {
-            const msg = errorMessage(err)
-            tx(c.db, () => {
-              for (let i = 0; i < claimedBatch.length; i++) {
-                const re = claimedBatch[i].row
-                const payload = batchPayloads[i]
-                const attempts = re.attempts + 1
-                const giveUp = !isTransient(err) || attempts > c.timing.maxRetries
-                markEffectFailed(c.db, re.id, {
-                  giveUp,
-                  attempts,
-                  nextAt: c.now() + backoff(attempts, 2_000, 60_000),
-                  lastError: msg,
-                })
-                journal(
-                  c,
-                  giveUp ? 'effect.gave_up' : 'effect.failed',
-                  {
-                    ref: re.id,
-                    ...(typeof payload?.ticketId === 'string'
-                      ? { ticketId: payload.ticketId }
-                      : {}),
-                  },
-                  { effect: re.kind, attempts, error: msg },
-                )
-                if (giveUp) onGiveUp?.[re.kind]?.(c, payload, err)
-              }
-            })
-            settled = true
-          } finally {
-            stopHeartbeat()
-            if (!settled) releaseEffectClaims(c.db, claimedIds, claimId)
-          }
+          await executeRelayBatchWork(
+            c,
+            claimedBatch,
+            claimId,
+            leaseMs,
+            consumesRateSlot,
+            rateLimitWindowMs,
+            onGiveUp,
+          )()
           // Re-enter runEffects on the next drain pass so busy/rate-limit/human-priority
           // state is refreshed before dispatching another origin or background effect.
           return true
@@ -642,47 +575,18 @@ export async function runEffects(
     if (claimed.length === 0) continue
 
     executed = true
-    const payload = JSON.parse(e.payload)
-    const consumesRateSlot = e.kind === 'relay' && rateLimitEnabled && !payload?.urgent
-    let settled = false
-    const stopHeartbeat = startEffectLeaseHeartbeat(c, [e.id], claimId, leaseMs)
-    try {
-      await handlers[e.kind](c, payload)
-      tx(c.db, () => {
-        markEffectDone(c.db, e.id)
-        if (consumesRateSlot) recordRateWindowDelivery(c, c.now(), rateLimitWindowMs)
-        if (e.kind === 'role_card' && typeof payload?.ticketId === 'string')
-          notePhase(c, payload.ticketId)
-      })
-      settled = true
-    } catch (err) {
-      const attempts = e.attempts + 1
-      const giveUp = !isTransient(err) || attempts > c.timing.maxRetries
-      const msg = errorMessage(err)
-      tx(c.db, () => {
-        markEffectFailed(c.db, e.id, {
-          giveUp,
-          attempts,
-          nextAt: c.now() + backoff(attempts, 2_000, 60_000),
-          lastError: msg,
-        })
-        journal(
-          c,
-          giveUp ? 'effect.gave_up' : 'effect.failed',
-          {
-            ref: e.id,
-            ...(typeof payload?.triggerId === 'string' ? { triggerId: payload.triggerId } : {}),
-            ...(typeof payload?.ticketId === 'string' ? { ticketId: payload.ticketId } : {}),
-          },
-          { effect: e.kind, attempts, error: msg },
-        )
-        if (giveUp) onGiveUp?.[e.kind]?.(c, payload, err)
-      })
-      settled = true
-    } finally {
-      stopHeartbeat()
-      if (!settled) releaseEffectClaims(c.db, [e.id], claimId)
-    }
+    const consumesRateSlot =
+      e.kind === 'relay' && rateLimitEnabled && !parseRelayPayload(e.payload).urgent
+    await executeSingleEffectWork(
+      c,
+      e,
+      claimId,
+      leaseMs,
+      handlers,
+      rateLimitEnabled,
+      rateLimitWindowMs,
+      onGiveUp,
+    )()
     if (consumesRateSlot) return true
   }
   return executed
