@@ -3844,6 +3844,29 @@ test('computePlanStatusCode preserves exact status parity across ticket types an
       donePlanId,
     )
     assert.equal(computePlanStatusCode(c, donePlanId), PLAN_STATUS_CODE.completed)
+
+    // 7. Regression: computePlanStatusCode scopes latest-assignment queries to live ticket IDs
+    // even when many unrelated historical ended tickets/assignments exist.
+    for (let i = 0; i < 60; i++) {
+      const hid = `T-hist-${i}`
+      addTicket({ id: hid, planId: donePlanId, ended: true })
+      addAssignmentAndReport({ ticketId: hid, assignmentId: `A-hist-${i}` })
+    }
+    const origPrepare = db.prepare.bind(db)
+    const assignmentWindowSql: string[] = []
+    db.prepare = ((sql: string) => {
+      if (sql.includes('ROW_NUMBER()') && sql.includes('FROM assignment')) {
+        assignmentWindowSql.push(sql)
+      }
+      return origPrepare(sql)
+    }) as typeof db.prepare
+    try {
+      assert.equal(computePlanStatusCode(c, attnNonRolePlanId), PLAN_STATUS_CODE.needs_attention)
+    } finally {
+      db.prepare = origPrepare
+    }
+    assert.equal(assignmentWindowSql.length, 1)
+    assert.match(assignmentWindowSql[0]!, /WHERE ticket_id IN \(/)
   } finally {
     db.close()
   }
