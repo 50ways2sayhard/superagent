@@ -35,7 +35,7 @@ export const integrationRoutes: Record<string, RouteDef> = {
     run: async (d) => ({
       integrations: d.listIntegrations?.() ?? [],
       drivers: d.integrationDrivers?.() ?? [],
-      plugins: d.installedPlugins?.() ?? [],
+      plugins: (await d.installedPlugins?.()) ?? [],
       configurable: Boolean(d.saveIntegration),
     }),
   },
@@ -75,7 +75,7 @@ export const integrationRoutes: Record<string, RouteDef> = {
           skipSelfCheck: b?.skipSelfCheck === true,
         })
         if (!res.ok) return fail(400, res.error ?? 'plugin install failed', { result: res })
-        return { ...res, plugins: d.installedPlugins?.() ?? [] }
+        return { ...res, plugins: (await d.installedPlugins?.()) ?? [] }
       } catch (e) {
         return fail(400, e instanceof Error ? e.message : String(e))
       }
@@ -95,7 +95,7 @@ export const integrationRoutes: Record<string, RouteDef> = {
           skipSelfCheck: b?.skipSelfCheck === true,
         })
         if (!res.ok) return fail(400, res.error ?? 'plugin setup failed', { result: res })
-        return { ...res, plugins: d.installedPlugins?.() ?? [] }
+        return { ...res, plugins: (await d.installedPlugins?.()) ?? [] }
       } catch (e) {
         return fail(400, e instanceof Error ? e.message : String(e))
       }
@@ -119,7 +119,7 @@ export const integrationRoutes: Record<string, RouteDef> = {
           skipSelfCheck: b?.skipSelfCheck === true,
         })
         if (!res.ok) return fail(400, res.error ?? 'plugin update failed', { result: res })
-        return { ...res, plugins: d.installedPlugins?.() ?? [] }
+        return { ...res, plugins: (await d.installedPlugins?.()) ?? [] }
       } catch (e) {
         return fail(400, e instanceof Error ? e.message : String(e))
       }
@@ -139,7 +139,7 @@ export const integrationRoutes: Record<string, RouteDef> = {
           res.activeIntegrations ? { activeIntegrations: res.activeIntegrations } : undefined,
         )
       }
-      return { ...res, plugins: d.installedPlugins?.() ?? [] }
+      return { ...res, plugins: (await d.installedPlugins?.()) ?? [] }
     },
   },
   'plugins/reload': {
@@ -150,7 +150,7 @@ export const integrationRoutes: Record<string, RouteDef> = {
       if (!id) return fail(400, 'id is required')
       try {
         const res = await d.reloadPlugin(id)
-        return { ...res, plugins: d.installedPlugins?.() ?? [] }
+        return { ...res, plugins: (await d.installedPlugins?.()) ?? [] }
       } catch (e) {
         return fail(400, e instanceof Error ? e.message : String(e))
       }

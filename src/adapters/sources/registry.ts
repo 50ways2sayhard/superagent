@@ -1,5 +1,6 @@
 // Central IntegrationRegistry managing MCP servers and `sa-ext/v1` plugins with
 // persistence, secret preservation, redaction, hot-reload notifications, and clean shutdown.
+import { stat } from 'node:fs/promises'
 import {
   mergePreservingSecrets,
   redactIntegrationConfig,
@@ -47,12 +48,14 @@ import {
   type PluginDriverOptions,
 } from './plugin/driver.ts'
 import {
-  discoverInstalledPlugins,
+  discoverInstalledPluginsAsync,
   loadPluginManifest,
   resolvePluginEntryDir,
   validatePluginId,
 } from './plugin/discovery.ts'
 import { PluginInstaller } from './plugin/installer.ts'
+
+const DEFAULT_PLUGIN_DISCOVERY_CACHE_TTL_MS = 15_000
 
 export interface IntegrationRegistryOptions {
   initial?: readonly IntegrationConfig[]
@@ -88,6 +91,12 @@ export interface IntegrationRegistryOptions {
     | 'log'
   >
   log?: (entry: Record<string, unknown>) => void
+  pluginDiscoveryCacheTtlMs?: number
+  now?: () => number
+  discoverPlugins?: (
+    pluginsDir: string | undefined,
+    log?: (entry: Record<string, unknown>) => void,
+  ) => Promise<InstalledPluginManifest[]>
 }
 
 export class IntegrationRegistry implements IntegrationManagerPort {
@@ -99,12 +108,33 @@ export class IntegrationRegistry implements IntegrationManagerPort {
   private readonly onChanged?: (next: IntegrationConfig[], by: string) => void
   private readonly log?: (entry: Record<string, unknown>) => void
   private readonly pluginsDir?: string
+  private readonly pluginDiscoveryCacheTtlMs: number
+  private readonly now: () => number
+  private readonly discoverPlugins: (
+    pluginsDir: string | undefined,
+    log?: (entry: Record<string, unknown>) => void,
+  ) => Promise<InstalledPluginManifest[]>
+  private pluginCache?: {
+    value: InstalledPluginManifest[]
+    expiresAt: number
+    dirSignature: string
+  }
+  private pluginDiscoveryInFlight?: {
+    generation: number
+    dirSignature: string
+    promise: Promise<InstalledPluginManifest[]>
+  }
+  private pluginDiscoveryGeneration = 0
   private listeners = new Set<() => void>()
 
   constructor(opts: IntegrationRegistryOptions) {
     this.onChanged = opts.onChanged
     this.log = opts.log
     this.pluginsDir = opts.pluginsDir
+    this.pluginDiscoveryCacheTtlMs =
+      opts.pluginDiscoveryCacheTtlMs ?? DEFAULT_PLUGIN_DISCOVERY_CACHE_TTL_MS
+    this.now = opts.now ?? Date.now
+    this.discoverPlugins = opts.discoverPlugins ?? discoverInstalledPluginsAsync
     this.mcp = new McpDriverManager({
       clientOpts: opts.mcpClientOpts,
       onStatusChanged: () => this.emitChanged(),
@@ -142,8 +172,64 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     return [MCP_DRIVER_DESCRIPTOR, PLUGIN_DRIVER_DESCRIPTOR]
   }
 
-  installedPlugins(): InstalledPluginManifest[] {
-    return discoverInstalledPlugins(this.pluginsDir, this.log)
+  private invalidateInstalledPluginsCache(): void {
+    this.pluginDiscoveryGeneration += 1
+    this.pluginCache = undefined
+    this.pluginDiscoveryInFlight = undefined
+  }
+
+  private async readPluginsDirSignature(): Promise<string> {
+    if (!this.pluginsDir) return 'none'
+    try {
+      const info = await stat(this.pluginsDir, { bigint: true })
+      return `${info.ino}:${info.mtimeNs}:${info.ctimeNs}:${info.nlink}`
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return 'missing'
+      return `err:${this.now()}`
+    }
+  }
+
+  async installedPlugins(): Promise<InstalledPluginManifest[]> {
+    const startGeneration = this.pluginDiscoveryGeneration
+    const dirSignature = this.pluginsDir ? await this.readPluginsDirSignature() : 'none'
+    const now = this.now()
+    if (
+      startGeneration === this.pluginDiscoveryGeneration &&
+      this.pluginCache &&
+      now < this.pluginCache.expiresAt &&
+      this.pluginCache.dirSignature === dirSignature
+    ) {
+      return [...this.pluginCache.value]
+    }
+    if (
+      this.pluginDiscoveryInFlight &&
+      this.pluginDiscoveryInFlight.generation === this.pluginDiscoveryGeneration &&
+      this.pluginDiscoveryInFlight.dirSignature === dirSignature
+    ) {
+      return [...(await this.pluginDiscoveryInFlight.promise)]
+    }
+    const generation = this.pluginDiscoveryGeneration
+    const promise = this.discoverPlugins(this.pluginsDir, this.log)
+    this.pluginDiscoveryInFlight = { generation, dirSignature, promise }
+    try {
+      const discovered = await promise
+      if (
+        startGeneration === this.pluginDiscoveryGeneration &&
+        generation === this.pluginDiscoveryGeneration &&
+        this.pluginDiscoveryCacheTtlMs > 0
+      ) {
+        this.pluginCache = {
+          value: [...discovered],
+          expiresAt: this.now() + this.pluginDiscoveryCacheTtlMs,
+          dirSignature,
+        }
+      }
+      return [...discovered]
+    } finally {
+      if (this.pluginDiscoveryInFlight?.promise === promise) {
+        this.pluginDiscoveryInFlight = undefined
+      }
+    }
   }
 
   private pluginCandidateDirs(id: string): string[] {
@@ -181,23 +267,30 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     runSetup?: boolean
     skipSelfCheck?: boolean
   }): Promise<PluginInstallResult> {
-    const res = await this.requireInstaller().install({
-      ...input,
-      onBeforeSwap: async (pluginId) => {
-        await this.plugin.stopPluginInstances(pluginId, this.pluginCandidateDirs(pluginId))
-      },
-      onAfterSwap: async (pluginId) => {
-        const reloaded = await this.plugin.reloadPluginInstances(
-          pluginId,
-          this.pluginCandidateDirs(pluginId),
-          [...this.configs.values()],
-        )
-        this.emitChanged()
-        void reloaded
-      },
-    })
-    if (res.ok) this.emitChanged()
-    return res
+    try {
+      const res = await this.requireInstaller().install({
+        ...input,
+        onBeforeSwap: async (pluginId) => {
+          await this.plugin.stopPluginInstances(pluginId, this.pluginCandidateDirs(pluginId))
+        },
+        onAfterSwap: async (pluginId) => {
+          const reloaded = await this.plugin.reloadPluginInstances(
+            pluginId,
+            this.pluginCandidateDirs(pluginId),
+            [...this.configs.values()],
+          )
+          this.invalidateInstalledPluginsCache()
+          this.emitChanged()
+          void reloaded
+        },
+      })
+      this.invalidateInstalledPluginsCache()
+      if (res.ok) this.emitChanged()
+      return res
+    } catch (err) {
+      this.invalidateInstalledPluginsCache()
+      throw err
+    }
   }
 
   async runPluginSetup(input: {
@@ -206,19 +299,25 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     runSetup?: boolean
     skipSelfCheck?: boolean
   }): Promise<PluginInstallResult> {
-    const res = await this.requireInstaller().runSetup({
-      ...input,
-      onReload: async (pluginId) => {
-        const reloaded = await this.plugin.reloadPluginInstances(
-          pluginId,
-          this.pluginCandidateDirs(pluginId),
-          [...this.configs.values()],
-        )
-        return reloaded.length
-      },
-    })
-    this.emitChanged()
-    return res
+    try {
+      const res = await this.requireInstaller().runSetup({
+        ...input,
+        onReload: async (pluginId) => {
+          const reloaded = await this.plugin.reloadPluginInstances(
+            pluginId,
+            this.pluginCandidateDirs(pluginId),
+            [...this.configs.values()],
+          )
+          return reloaded.length
+        },
+      })
+      this.invalidateInstalledPluginsCache()
+      this.emitChanged()
+      return res
+    } catch (err) {
+      this.invalidateInstalledPluginsCache()
+      throw err
+    }
   }
 
   async updatePlugin(input: {
@@ -229,20 +328,27 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     runSetup?: boolean
     skipSelfCheck?: boolean
   }): Promise<PluginInstallResult> {
-    const res = await this.requireInstaller().update({
-      ...input,
-      onBeforeSwap: async (pluginId) => {
-        await this.plugin.stopPluginInstances(pluginId, this.pluginCandidateDirs(pluginId))
-      },
-      onAfterSwap: async (pluginId) => {
-        await this.plugin.reloadPluginInstances(pluginId, this.pluginCandidateDirs(pluginId), [
-          ...this.configs.values(),
-        ])
-        this.emitChanged()
-      },
-    })
-    if (res.ok) this.emitChanged()
-    return res
+    try {
+      const res = await this.requireInstaller().update({
+        ...input,
+        onBeforeSwap: async (pluginId) => {
+          await this.plugin.stopPluginInstances(pluginId, this.pluginCandidateDirs(pluginId))
+        },
+        onAfterSwap: async (pluginId) => {
+          await this.plugin.reloadPluginInstances(pluginId, this.pluginCandidateDirs(pluginId), [
+            ...this.configs.values(),
+          ])
+          this.invalidateInstalledPluginsCache()
+          this.emitChanged()
+        },
+      })
+      this.invalidateInstalledPluginsCache()
+      if (res.ok) this.emitChanged()
+      return res
+    } catch (err) {
+      this.invalidateInstalledPluginsCache()
+      throw err
+    }
   }
 
   async removePlugin(input: { id: string; force?: boolean }): Promise<PluginRemoveResult> {
@@ -254,6 +360,7 @@ export class IntegrationRegistry implements IntegrationManagerPort {
           pluginDir,
         ]),
     })
+    this.invalidateInstalledPluginsCache()
     if (res.ok) this.emitChanged()
     return res
   }
@@ -267,6 +374,7 @@ export class IntegrationRegistry implements IntegrationManagerPort {
       this.pluginCandidateDirs(normalized),
       [...this.configs.values()],
     )
+    this.invalidateInstalledPluginsCache()
     this.emitChanged()
     return {
       ok: true,
@@ -390,6 +498,7 @@ export class IntegrationRegistry implements IntegrationManagerPort {
   }
 
   async close(): Promise<void> {
+    this.invalidateInstalledPluginsCache()
     await this.mcp.close()
     await this.plugin.close()
     this.listeners.clear()
@@ -411,6 +520,7 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     this.configs = nextMap
     await this.mcp.sync([...this.configs.values()])
     await this.plugin.sync([...this.configs.values()])
+    this.invalidateInstalledPluginsCache()
     this.emitChanged()
     return true
   }
@@ -521,6 +631,7 @@ export class IntegrationRegistry implements IntegrationManagerPort {
       else errors[outcome.id] = outcome.error
     }
     await this.plugin.resetAndSync(id, [...this.configs.values()])
+    this.invalidateInstalledPluginsCache()
     this.emitChanged()
     return { ok: Object.keys(errors).length === 0, refreshed, errors }
   }
