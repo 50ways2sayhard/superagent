@@ -138,6 +138,7 @@ class TicketDetailState extends Equatable {
   final List<DeliverableView> deliverables;
   final List<DeliverableView> globalDeliverables;
   final bool loadingGlobalDeliverables;
+  final String? globalDeliverablesError;
   final WhyExplanation? why;
   final bool isLoading;
   final bool stopping;
@@ -170,6 +171,7 @@ class TicketDetailState extends Equatable {
     this.deliverables = const [],
     this.globalDeliverables = const [],
     this.loadingGlobalDeliverables = false,
+    this.globalDeliverablesError,
     this.why,
     this.isLoading = false,
     this.stopping = false,
@@ -210,6 +212,8 @@ class TicketDetailState extends Equatable {
     List<DeliverableView>? deliverables,
     List<DeliverableView>? globalDeliverables,
     bool? loadingGlobalDeliverables,
+    String? globalDeliverablesError,
+    bool clearGlobalDeliverablesError = false,
     WhyExplanation? why,
     bool clearWhy = false,
     bool? isLoading,
@@ -243,6 +247,9 @@ class TicketDetailState extends Equatable {
       globalDeliverables: globalDeliverables ?? this.globalDeliverables,
       loadingGlobalDeliverables:
           loadingGlobalDeliverables ?? this.loadingGlobalDeliverables,
+      globalDeliverablesError: clearGlobalDeliverablesError
+          ? null
+          : (globalDeliverablesError ?? this.globalDeliverablesError),
       why: clearWhy ? null : (why ?? this.why),
       isLoading: isLoading ?? this.isLoading,
       stopping: stopping ?? this.stopping,
@@ -278,6 +285,7 @@ class TicketDetailState extends Equatable {
     deliverables,
     globalDeliverables,
     loadingGlobalDeliverables,
+    globalDeliverablesError,
     why,
     isLoading,
     stopping,
@@ -803,6 +811,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             : state.deliverables,
         globalDeliverables: state.globalDeliverables,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
+        globalDeliverablesError: state.globalDeliverablesError,
         why: switching ? cached?.why : state.why,
         isLoading: switching ? cached == null : state.messages.isEmpty,
         submittedFeedbackLabels: switching
@@ -843,6 +852,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       TicketDetailState(
         globalDeliverables: state.globalDeliverables,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
+        globalDeliverablesError: state.globalDeliverablesError,
         contextTarget: 'main',
         actionOutcomeNonce: state.actionOutcomeNonce,
         lastActionOutcome: state.lastActionOutcome,
@@ -856,17 +866,28 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    emit(state.copyWith(loadingGlobalDeliverables: true));
+    emit(
+      state.copyWith(
+        loadingGlobalDeliverables: true,
+        clearGlobalDeliverablesError: true,
+      ),
+    );
     try {
       final items = await active.deliverables();
       emit(
         state.copyWith(
           globalDeliverables: items,
           loadingGlobalDeliverables: false,
+          clearGlobalDeliverablesError: true,
         ),
       );
-    } catch (_) {
-      emit(state.copyWith(loadingGlobalDeliverables: false));
+    } catch (e) {
+      emit(
+        state.copyWith(
+          loadingGlobalDeliverables: false,
+          globalDeliverablesError: formatHubError(e, fallbackPrefix: '加载产物库失败'),
+        ),
+      );
     }
   }
 
@@ -1203,7 +1224,12 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             .deliverables()
             .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null);
         if (globalItems != null && !emit.isDone) {
-          emit(state.copyWith(globalDeliverables: globalItems));
+          emit(
+            state.copyWith(
+              globalDeliverables: globalItems,
+              clearGlobalDeliverablesError: true,
+            ),
+          );
         }
       } catch (_) {}
     }

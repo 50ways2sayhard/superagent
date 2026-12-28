@@ -12,6 +12,7 @@ import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/live_status_region.dart';
 
 /// Removable chips for the contextual @project / @file mentions in the composer.
 /// Role mentions are intentionally represented by the routing selector in the
@@ -170,6 +171,8 @@ class ComposerMentionPopup extends StatelessWidget {
     required this.query,
     required this.selectedIndex,
     required this.searchingFiles,
+    this.fileSearchError,
+    this.onRetryFileSearch,
     required this.scrollController,
     required this.itemKeyFor,
     required this.onSelect,
@@ -181,6 +184,8 @@ class ComposerMentionPopup extends StatelessWidget {
   final String query;
   final int selectedIndex;
   final bool searchingFiles;
+  final String? fileSearchError;
+  final VoidCallback? onRetryFileSearch;
   final ScrollController scrollController;
 
   /// Stable key per candidate so the selected row can be scrolled into view.
@@ -190,6 +195,10 @@ class ComposerMentionPopup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
+    final trimmedFileError = fileSearchError?.trim();
+    final hasFileError =
+        trimmedFileError != null && trimmedFileError.isNotEmpty;
     final selectedIdx = candidates.isEmpty
         ? -1
         : selectedIndex.clamp(0, candidates.length - 1);
@@ -252,6 +261,59 @@ class ComposerMentionPopup extends StatelessWidget {
                 '正在搜索文件…',
                 style: theme.typography.body.xs.copyWith(
                   color: theme.colors.mutedForeground,
+                ),
+              ),
+            )
+          : (hasFileError && candidates.isEmpty)
+          ? Padding(
+              key: const Key('shell.composer.mentionError'),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.dangerSurface,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+                  border: Border.all(color: tokens.alertBorder),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Icon(
+                      FLucideIcons.circleAlert,
+                      size: 15,
+                      color: tokens.dangerText,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: LiveStatusRegion(
+                        label: trimmedFileError,
+                        kind: LiveStatusKind.alert,
+                        child: Text(
+                          trimmedFileError,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            color: tokens.dangerText,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (onRetryFileSearch != null) ...[
+                      const SizedBox(width: 8),
+                      FButton(
+                        key: const Key('shell.composer.mentionErrorRetry'),
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: onRetryFileSearch,
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             )

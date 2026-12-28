@@ -502,6 +502,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   List<FileSearchMatchView> _mentionFileResults = const [];
   List<FsEntryView> _mentionFsEntries = const [];
   bool _searchingMentionFiles = false;
+  String? _mentionFileError;
   int _fileSearchEpoch = 0;
   String? _lastFileSearchKey;
   bool _hasNonEmptyText = false;
@@ -553,6 +554,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _mentionFileResults = const [];
     _mentionFsEntries = const [];
     _searchingMentionFiles = false;
+    _mentionFileError = null;
   }
 
   void _maybeRestoreFailedDraft() {
@@ -762,6 +764,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       _mentionFileResults = const [];
       _mentionFsEntries = const [];
       _searchingMentionFiles = false;
+      _mentionFileError = null;
       return;
     }
     final conn = context.read<ConnectionBloc>().state;
@@ -783,6 +786,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _lastFileSearchKey = key;
     final epoch = ++_fileSearchEpoch;
     _searchingMentionFiles = true;
+    _mentionFileError = null;
     _mentionFileResults = const [];
     _mentionFsEntries = const [];
     unawaited(() async {
@@ -797,6 +801,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             );
             _mentionFileResults = const [];
             _searchingMentionFiles = false;
+            _mentionFileError = null;
             _mentionSelectedIndex = 0;
           });
         } else {
@@ -810,19 +815,39 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
             _mentionFileResults = results;
             _mentionFsEntries = const [];
             _searchingMentionFiles = false;
+            _mentionFileError = null;
             _mentionSelectedIndex = 0;
           });
         }
         _scheduleScrollSelectedMentionIntoView();
-      } catch (_) {
+      } catch (e) {
         if (!mounted || epoch != _fileSearchEpoch) return;
         setState(() {
           _mentionFileResults = const [];
           _mentionFsEntries = const [];
           _searchingMentionFiles = false;
+          _lastFileSearchKey = null;
+          _mentionFileError = formatHubError(
+            e,
+            fallbackPrefix: browse != null ? '浏览目录失败' : '搜索文件失败',
+          );
         });
       }
     }());
+  }
+
+  void _retryFileSearch() {
+    final mention = _activeMention;
+    if (mention == null || !isFileMentionQuery(mention.query)) return;
+    setState(() {
+      _mentionDismissed = false;
+      _lastFileSearchKey = null;
+      _mentionFileError = null;
+      _maybeTriggerFileSearch(mention, _contextMentions);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _composerFocus.requestFocus();
+    });
   }
 
   /// Rewrites the active mention's query text (keeping the caret inside the
@@ -944,6 +969,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       _mentionFileResults = const [];
       _mentionFsEntries = const [];
       _searchingMentionFiles = false;
+      _mentionFileError = null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _composerFocus.requestFocus();
@@ -970,6 +996,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       _mentionFileResults = const [];
       _mentionFsEntries = const [];
       _searchingMentionFiles = false;
+      _mentionFileError = null;
       _contextMentions = extractComposerContextMentions(
         text: nextText,
         projects: widget.gov.projects,
@@ -1101,7 +1128,10 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.escape) {
-      setState(() => _mentionDismissed = true);
+      setState(() {
+        _mentionDismissed = true;
+        _mentionFileError = null;
+      });
       return KeyEventResult.handled;
     }
     if (candidates.isEmpty) {
@@ -1401,8 +1431,15 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         _textController.text.trim().isNotEmpty ||
         _stagedImages.isNotEmpty;
     final mentionCandidates = _visibleMentionCandidates(conn);
+    final activeFileMentionError =
+        (_activeMention != null &&
+            !_mentionDismissed &&
+            isFileMentionQuery(_activeMention!.query))
+        ? _mentionFileError
+        : null;
     final showEmptyFileMention =
         !_searchingMentionFiles &&
+        activeFileMentionError == null &&
         mentionCandidates.isEmpty &&
         _activeMention != null &&
         !_mentionDismissed &&
@@ -1514,6 +1551,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                 ),
               if (mentionCandidates.isNotEmpty ||
                   _searchingMentionFiles ||
+                  activeFileMentionError != null ||
                   showEmptyFileMention)
                 ComposerMentionPopup(
                   conn: conn,
@@ -1522,6 +1560,10 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   query: _activeMention?.query ?? '',
                   selectedIndex: _mentionSelectedIndex,
                   searchingFiles: _searchingMentionFiles,
+                  fileSearchError: activeFileMentionError,
+                  onRetryFileSearch: activeFileMentionError != null
+                      ? _retryFileSearch
+                      : null,
                   scrollController: _mentionScrollController,
                   itemKeyFor: (suffix) => _mentionItemKeys.putIfAbsent(
                     suffix,
