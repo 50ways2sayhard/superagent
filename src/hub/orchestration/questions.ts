@@ -25,7 +25,7 @@ import {
 import { appendPlanDecisionInTx, enqueuePlanCard } from '../store/plan-state.ts'
 import { hasPendingQuestionForTicket, pendingQuestionForTicket } from '../store/ticket-phase.ts'
 import { deleteStates } from '../repos/kv.ts'
-import { getPlanById, getPlanSlug } from '../repos/plans.ts'
+import { getPlanById, getPlanOwner, getPlanSlug } from '../repos/plans.ts'
 import {
   getPendingRouterQuestionById,
   getQuestionById,
@@ -796,6 +796,13 @@ export function answerUserQuestion(
           error: 'remember.scopeKind must be one of: global, project, role, plan',
         }
       }
+      if (!args.by.admin && scopeKind !== 'plan') {
+        return {
+          ok: false,
+          status: 403,
+          error: 'only an admin can remember to global, project, or role scope',
+        }
+      }
       let scopeId = ''
       if (scopeKind === 'global') {
         scopeId = ''
@@ -818,6 +825,24 @@ export function answerUserQuestion(
           ok: false,
           status: 400,
           error: `cannot remember to "${scopeKind}" scope: target scopeId could not be resolved`,
+        }
+      }
+      if (scopeKind === 'plan') {
+        const planMatch = /^(?:plan:)?([1-9]\d*)$/.exec(scopeId)
+        const targetPlanId = planMatch ? Number(planMatch[1]) : Number.NaN
+        if (!planMatch || !Number.isSafeInteger(targetPlanId) || targetPlanId <= 0) {
+          return {
+            ok: false,
+            status: 400,
+            error: `plan scopeId must be a positive integer planId (got "${scopeId}")`,
+          }
+        }
+        scopeId = String(targetPlanId)
+        if (!args.by.admin) {
+          const owner = getPlanOwner(c.db, targetPlanId)
+          if (!owner || owner.initiator !== args.by.login) {
+            return { ok: false, status: 403, error: 'forbidden' }
+          }
         }
       }
       const readableSummary = normalizedAnswers

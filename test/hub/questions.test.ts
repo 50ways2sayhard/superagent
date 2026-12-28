@@ -1125,3 +1125,234 @@ test('question context and relatedTicketIds persist across conversation/question
     db.close()
   }
 })
+
+test('questions/answer remember enforces admin for global/project/role scopes and plan ownership for non-admins', async (t) => {
+  const workRoot = mkdtempSync(join(tmpdir(), 'sa-q-remember-authz-'))
+  const projectRoot = mkdtempSync(join(tmpdir(), 'sa-q-remember-proj-'))
+  const runner = new Runner({
+    agents: { 'w-coder': new ScriptedAgent(() => []) },
+    profiles: PROFILES,
+    workRoot,
+  })
+  const askedByRequest: string[] = []
+  const router = new BoundRouterSession((engine, cand) => {
+    const ctx = engine.evalContext(cand.triggerId)
+    assert.ok(!('error' in ctx))
+    if (ctx.answeredQuestion) {
+      engine.route([{ triggerId: cand.triggerId, decision: 'direct', note: 'answered_done' }])
+      return { triggerId: cand.triggerId, decision: 'direct', note: 'answered_done' }
+    }
+    const res = engine.askUserQuestion!({
+      triggerId: cand.triggerId,
+      title: 'Authz remember test',
+      questions: [{ id: 'q1', prompt: 'Pick a value' }],
+    })
+    assert.equal(res.ok, true)
+    if (res.ok) askedByRequest.push(res.questionId)
+    engine.route([{ triggerId: cand.triggerId, decision: 'direct', note: 'asked' }])
+    return { triggerId: cand.triggerId, decision: 'direct', note: 'asked' }
+  })
+
+  const hub = openHub({
+    dbPath: tempDbPath(),
+    allowlist: ['alice', 'bob'],
+    sources: [],
+    mainSession: router,
+    executor: runner,
+    roles: ROLES,
+    projects: [{ name: 'demo', kind: 'local', path: projectRoot }],
+  })
+  t.after(() => hub.close())
+  const aliceToken = hub.users.add('alice', { admin: true })
+  const bobToken = hub.users.add('bob', { admin: false })
+  const { srv, req } = await startApi(hub)
+  t.after(() => srv.close())
+
+  // Create one plan owned by admin alice and one plan owned by non-admin bob.
+  const alicePlanRes = await req('POST', 'plans/create', aliceToken, {
+    title: 'Alice Plan',
+    summary: 'Admin owned plan',
+    bodyMarkdown: '# Alice Plan',
+    project: 'demo',
+  })
+  assert.equal(alicePlanRes.status, 200)
+  const adminPlanId = alicePlanRes.data.plan.id as number
+
+  const bobPlanRes = await req('POST', 'plans/create', bobToken, {
+    title: 'Bob Plan',
+    summary: 'Bob owned plan',
+    bodyMarkdown: '# Bob Plan',
+    project: 'demo',
+  })
+  assert.equal(bobPlanRes.status, 200)
+  const bobPlanId = bobPlanRes.data.plan.id as number
+
+  const askFor = async (token: string, requestId: string): Promise<string> => {
+    const beforeLen = askedByRequest.length
+    const sent = await req('POST', 'instruct', token, { text: `ask ${requestId}`, requestId })
+    assert.equal(sent.status, 200)
+    await hub.drain()
+    assert.equal(askedByRequest.length, beforeLen + 1)
+    return askedByRequest[askedByRequest.length - 1]!
+  }
+
+  // Baseline: non-admin bob is blocked on direct POST /api/v1/memories/save (HTTP 403).
+  const directSave = await req('POST', 'memories/save', bobToken, {
+    scopeKind: 'global',
+    key: 'security.direct_save_blocked',
+    abstract: 'should be blocked',
+  })
+  assert.equal(directSave.status, 403)
+
+  // Non-admin bob asks a question (owned by bob).
+  const bobQ1 = await askFor(bobToken, 'bob-authz-1')
+
+  // Reject global, project, and role scopes for non-admin bob with 403.
+  for (const remember of [
+    { scopeKind: 'global', key: 'security.test_global_marker', abstract: 'marker-global' },
+    {
+      scopeKind: 'project',
+      scopeId: 'demo',
+      key: 'security.test_project_marker',
+      abstract: 'marker-project',
+    },
+    {
+      scopeKind: 'role',
+      scopeId: 'coder',
+      key: 'security.test_role_marker',
+      abstract: 'marker-role',
+    },
+  ]) {
+    const res = await req('POST', 'questions/answer', bobToken, {
+      questionId: bobQ1,
+      answers: [{ questionId: 'q1', text: 'marker-answer' }],
+      remember,
+    })
+    assert.equal(res.status, 403)
+    assert.match(res.data.error, /only an admin/)
+  }
+
+  // Reject plan scope targeting another user's plan (both numeric and plan:<id> forms) with 403.
+  for (const targetScopeId of [String(adminPlanId), `plan:${adminPlanId}`]) {
+    const res = await req('POST', 'questions/answer', bobToken, {
+      questionId: bobQ1,
+      answers: [{ questionId: 'q1', text: 'marker-admin-plan-answer' }],
+      remember: {
+        scopeKind: 'plan',
+        scopeId: targetScopeId,
+        key: 'security.test_admin_plan_marker',
+        abstract: 'marker-admin-plan',
+      },
+    })
+    assert.equal(res.status, 403)
+  }
+
+  // Reject non-existent plan ID with 403 (not 404) to avoid plan ID enumeration.
+  const nonexistentPlan = await req('POST', 'questions/answer', bobToken, {
+    questionId: bobQ1,
+    answers: [{ questionId: 'q1', text: 'marker-missing-plan' }],
+    remember: {
+      scopeKind: 'plan',
+      scopeId: '999999',
+      key: 'security.test_missing_plan',
+      abstract: 'marker-missing-plan',
+    },
+  })
+  assert.equal(nonexistentPlan.status, 403)
+
+  // Reject invalid / non-numeric / non-positive plan scopeId with 400.
+  for (const badScopeId of ['not-a-plan', '0', '-1', 'plan:0']) {
+    const res = await req('POST', 'questions/answer', bobToken, {
+      questionId: bobQ1,
+      answers: [{ questionId: 'q1', text: 'marker-bad-plan' }],
+      remember: {
+        scopeKind: 'plan',
+        scopeId: badScopeId,
+        key: 'security.test_bad_plan',
+        abstract: 'marker-bad-plan',
+      },
+    })
+    assert.equal(res.status, 400)
+  }
+
+  // Zero memories should have been persisted by any of the rejected attempts.
+  assert.equal(hub.listMemories({}).length, 0)
+
+  // Question must still be pending and answerable without remember.
+  const pendingCheck = await req('GET', 'questions', bobToken, { status: 'pending' })
+  assert.equal(
+    pendingCheck.data.questions.some((q: any) => q.questionId === bobQ1),
+    true,
+  )
+  const plainAns = await req('POST', 'questions/answer', bobToken, {
+    questionId: bobQ1,
+    answers: [{ questionId: 'q1', text: 'plain answer without remember' }],
+  })
+  assert.equal(plainAns.status, 200)
+  assert.equal(plainAns.data.question.status, 'answered')
+  assert.equal(hub.listMemories({}).length, 0)
+
+  // Non-admin bob CAN remember to their own plan (numeric and plan:<id> formats).
+  const bobQ2 = await askFor(bobToken, 'bob-authz-2')
+  const bobOwnPlanAns = await req('POST', 'questions/answer', bobToken, {
+    questionId: bobQ2,
+    answers: [{ questionId: 'q1', text: 'bob own plan ruling' }],
+    remember: {
+      scopeKind: 'plan',
+      scopeId: String(bobPlanId),
+      key: 'plan.bob_choice',
+      abstract: 'Bob own plan choice',
+    },
+  })
+  assert.equal(bobOwnPlanAns.status, 200)
+  assert.equal(bobOwnPlanAns.data.rememberedMemory?.scopeKind, 'plan')
+  assert.equal(bobOwnPlanAns.data.rememberedMemory?.scopeId, String(bobPlanId))
+
+  const bobQ3 = await askFor(bobToken, 'bob-authz-3')
+  const bobOwnPlanPrefixed = await req('POST', 'questions/answer', bobToken, {
+    questionId: bobQ3,
+    answers: [{ questionId: 'q1', text: 'bob own plan ruling prefixed' }],
+    remember: {
+      scopeKind: 'plan',
+      scopeId: `plan:${bobPlanId}`,
+      key: 'plan.bob_prefixed_choice',
+      abstract: 'Bob prefixed plan choice',
+    },
+  })
+  assert.equal(bobOwnPlanPrefixed.status, 200)
+  assert.equal(bobOwnPlanPrefixed.data.rememberedMemory?.scopeKind, 'plan')
+  assert.equal(bobOwnPlanPrefixed.data.rememberedMemory?.scopeId, String(bobPlanId))
+
+  // Admin alice retains full access across global, project, role, and any plan scope.
+  for (const [idx, remember] of [
+    { scopeKind: 'global', key: 'workflow.admin_global', abstract: 'Admin global rule' },
+    {
+      scopeKind: 'project',
+      scopeId: 'demo',
+      key: 'workflow.admin_project',
+      abstract: 'Admin project rule',
+    },
+    {
+      scopeKind: 'role',
+      scopeId: 'coder',
+      key: 'workflow.admin_role',
+      abstract: 'Admin role rule',
+    },
+    {
+      scopeKind: 'plan',
+      scopeId: String(bobPlanId),
+      key: 'plan.admin_on_bob_plan',
+      abstract: 'Admin note on bob plan',
+    },
+  ].entries()) {
+    const qId = await askFor(aliceToken, `alice-authz-${idx}`)
+    const res = await req('POST', 'questions/answer', aliceToken, {
+      questionId: qId,
+      answers: [{ questionId: 'q1', text: `admin answer ${idx}` }],
+      remember,
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.data.rememberedMemory?.key, remember.key)
+    assert.equal(res.data.rememberedMemory?.trust, 'confirmed')
+  }
+})
