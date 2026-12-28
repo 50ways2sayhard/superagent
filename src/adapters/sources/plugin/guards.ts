@@ -110,10 +110,6 @@ export class PluginGuard {
     return this.circuitOpen
   }
 
-  get openReason(): string | undefined {
-    return this.circuitReason
-  }
-
   updateLimits(limits: PluginRateLimitSettings | undefined): void {
     const chBurst = limits?.channelBurst ?? DEFAULT_CHANNEL_BURST
     const ntBurst = limits?.noticesBurst ?? DEFAULT_NOTICE_BURST

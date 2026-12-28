@@ -63,17 +63,6 @@ export const MEMORY_STATUSES: readonly MemoryStatus[] = [
   'deleted',
 ]
 
-export const MEMORY_STANDARD_DOMAINS = [
-  'git',
-  'verify',
-  'repo',
-  'workflow',
-  'env',
-  'style',
-  'product',
-  'plan',
-] as const
-
 export interface MemoryStandardKeyMeta {
   key: string
   domain: string

@@ -41,26 +41,6 @@ export interface PreparedStateDelta {
   needsFullBrief: boolean
 }
 
-export interface SessionCard {
-  kind: 'candidate' | 'relay' | 'relay_batch' | 'notice' | 'directive'
-  triggerId?: string
-  threadId?: string
-  strength?: 'explicit' | 'inferred'
-  actor?: string
-  rules?: string[]
-  instruction?: string // directive only: a trusted host instruction
-  note?: string
-  ref?: string
-  what?: string
-  // relay only: a worker's report waiting to be told to the person.
-  reportId?: number
-  ticketId?: string
-  status?: string
-  role?: string
-  // relay_batch only: multiple reports due within the same short window.
-  reports?: { reportId: number; ticketId: string; status: string; role: string }[]
-}
-
 export interface RouteDecision {
   triggerId: string
   decision: 'accept' | 'attach' | 'ignore' | 'stop' | 'direct'

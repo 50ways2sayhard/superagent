@@ -362,11 +362,6 @@ export function parseRemediation(raw: unknown): PluginRemediation | undefined {
   }
 }
 
-export function isValidPluginSourceName(raw: string): boolean {
-  const s = raw.trim().toLowerCase()
-  return SOURCE_NAME_RE.test(s) && !RESERVED_SOURCE_NAMES.has(s)
-}
-
 export function parseInitializeResult(raw: unknown): PluginInitializeResult {
   if (!isPlainObject(raw)) throw new Error('initialize result must be an object')
   const protocolVersion = reqTrimmedString(raw.protocolVersion, 'protocolVersion')

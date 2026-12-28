@@ -182,15 +182,6 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 CREATE INDEX IF NOT EXISTS activity_ticket ON activity (ticket_id, id);
 CREATE INDEX IF NOT EXISTS activity_assignment ON activity (assignment_id, id);
-CREATE TABLE IF NOT EXISTS skill (
-  name TEXT NOT NULL,
-  version TEXT NOT NULL,
-  compat TEXT NOT NULL,
-  files TEXT NOT NULL,
-  current INTEGER NOT NULL DEFAULT 1,
-  loaded_at INTEGER NOT NULL,
-  PRIMARY KEY (name, version)
-);
 CREATE TABLE IF NOT EXISTS effect (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,

@@ -129,15 +129,6 @@ const TICKET_SUMMARY_COLUMNS =
 const TICKET_INITIATOR_MATCH_SQL =
   "CASE WHEN placement IS NOT NULL AND json_valid(placement) AND json_type(placement, '$.initiator') = 'text' THEN TRIM(json_extract(placement, '$.initiator')) END = ?"
 
-export function listUnarchivedTicketSummaries(db: Db): TicketSummaryRow[] {
-  const rows = db
-    .prepare(
-      `SELECT ${TICKET_SUMMARY_COLUMNS} FROM ticket WHERE archived IS NULL ORDER BY created_at DESC, id DESC`,
-    )
-    .all() as unknown as RawTicketRow[]
-  return rows.map(mapSummaryRow)
-}
-
 export function listLiveTicketSummaries(db: Db, initiator?: string): TicketSummaryRow[] {
   const rows = initiator
     ? (db
@@ -782,20 +773,6 @@ export function isTicketLongLived(db: Db, ticketId: string): boolean {
     .prepare("SELECT json_extract(mandate, '$.longLived') AS l FROM ticket WHERE id = ?")
     .get(ticketId) as { l: string | null } | undefined
   return !!row?.l
-}
-
-export interface OpenTicketRef {
-  id: string
-  shortName: string
-}
-
-export function listOpenTicketRefs(db: Db): OpenTicketRef[] {
-  const rows = db
-    .prepare(
-      'SELECT id, short_name FROM ticket WHERE ended IS NULL AND archived IS NULL ORDER BY created_at, id',
-    )
-    .all() as unknown as { id: string; short_name: string }[]
-  return rows.map((r) => ({ id: r.id, shortName: r.short_name }))
 }
 
 export function listTicketInspectRows(db: Db): TicketInspectRow[] {

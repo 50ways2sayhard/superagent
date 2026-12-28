@@ -262,8 +262,6 @@ export interface ControlDeps {
   dismissHealthItem?(kind: 'effect' | 'outbox', id: number, by: string): boolean
 }
 
-export type ControlReadDeps = ControlDeps
-
 export interface ControlEngine {
   authorize(
     triggerId: string | undefined,

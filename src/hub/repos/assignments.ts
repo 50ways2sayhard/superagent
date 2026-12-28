@@ -208,10 +208,6 @@ export function findActiveAssignmentId(db: Db, ticketId: string): { id: string }
   return row ? { id: row.id } : undefined
 }
 
-export function hasAnyPendingAssignment(db: Db): boolean {
-  return !!db.prepare("SELECT 1 FROM assignment WHERE status = 'pending'").get()
-}
-
 export function hasAnyUnqueuedPendingAssignment(db: Db): boolean {
   return !!db
     .prepare(
