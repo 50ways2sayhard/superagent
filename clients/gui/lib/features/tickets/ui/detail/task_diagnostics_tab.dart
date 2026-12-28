@@ -86,7 +86,6 @@ class _TaskDiagnosticsTabState extends State<TaskDiagnosticsTab> {
           ticketId: selected.id,
           submittedLabels: detail.submittedFeedbackLabels,
           buttonKeyPrefix: 'shell.execution.feedback',
-          confirmationMode: FeedbackConfirmationMode.genericBadge,
           onFeedbackSubmitted: (_, displayLabel) =>
               ActionToastScope.maybeOf(context)
                   ?.showInfo('已提交反馈：$displayLabel'),
@@ -326,7 +325,7 @@ class _TaskDiagnosticsTabState extends State<TaskDiagnosticsTab> {
     if (analysis == null) {
       final hasArchive = runDetail.data['archive'] != null;
       final reason = !hasArchive
-          ? '该次执行无运行留档（可能已提前停止或未生成留档）'
+          ? (isRunning ? '运行中，尚未生成留档（可稍后重新加载）' : '该次执行无运行留档（可能已提前停止或未生成留档）')
           : runDetail.files.isEmpty
           ? '留档目录不存在或已清理，无法分析耗时与副作用'
           : '未解析到耗时或副作用数据（若刚更新服务端代码，请重启 Hub 后重试）';

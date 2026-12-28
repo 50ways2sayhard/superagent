@@ -898,6 +898,12 @@ void main() {
                 ),
                 effects: [
                   RunEffectEntry(kind: 'shell', target: 'npm test', count: 2),
+                  RunEffectEntry(
+                    kind: 'shell',
+                    target: 'flutter analyze',
+                    count: 1,
+                    failed: true,
+                  ),
                 ],
                 steps: [],
                 stepCount: 0,
@@ -946,6 +952,10 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('shell: npm test ×2'), findsOneWidget);
+        final failedEffectFinder = find.text('shell: flutter analyze [失败]');
+        expect(failedEffectFinder, findsOneWidget);
+        final failedEffectText = tester.widget<Text>(failedEffectFinder);
+        expect(failedEffectText.style?.color, AppVisualTokens.light.dangerText);
         expect(
           find.byKey(const Key('shell.feedback.confirmation')),
           findsOneWidget,
@@ -1231,6 +1241,13 @@ void main() {
               assignmentId: 'A-zero',
               data: {'outcome': 'done'},
             ),
+            TraceEntryView(
+              seq: 6,
+              at: 6000,
+              kind: 'assignment.started',
+              assignmentId: 'A-running-noarch',
+              data: {'assignmentId': 'A-running-noarch'},
+            ),
           ],
           runDetails: {
             'A-noarch': TraceEntryView(
@@ -1239,6 +1256,14 @@ void main() {
               kind: 'assignment.ended',
               assignmentId: 'A-noarch',
               data: {'outcome': 'stopped'},
+            ),
+            'A-running-noarch': TraceEntryView(
+              seq: 6,
+              at: 6000,
+              kind: 'assignment.started',
+              assignmentId: 'A-running-noarch',
+              running: true,
+              data: {'assignmentId': 'A-running-noarch'},
             ),
             'A-cleaned': TraceEntryView(
               seq: 3,
@@ -1355,6 +1380,22 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(fake.calls, contains('run:A-zero'));
+
+        // 4. Running assignment without archive yet shows distinct copy + retry.
+        expect(
+          find.byKey(
+            const Key('shell.execution.runAnalysisEmpty.A-running-noarch'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('运行中，尚未生成留档（可稍后重新加载）'), findsOneWidget);
+        await tester.tap(
+          find.byKey(
+            const Key('shell.execution.reloadRunAnalysis.A-running-noarch'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('run:A-running-noarch'));
       },
     );
 
