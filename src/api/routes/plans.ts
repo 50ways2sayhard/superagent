@@ -268,7 +268,7 @@ export const planRoutes: Record<string, RouteDef> = {
       let images: ReturnType<typeof parseImagesInput> = []
       const req = resolveRequestId(b?.requestId)
       if (!req.ok) return fail(400, req.error)
-      const stored = planChannelImages(d, b?.images, req.value)
+      const stored = await planChannelImages(d, b?.images, req.value)
       if (!stored.ok) return fail(400, stored.error)
       images = stored.images
       const reply = parseOptionalReplyToId(b?.replyToId)

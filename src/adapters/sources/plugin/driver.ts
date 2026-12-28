@@ -78,7 +78,7 @@ export interface PluginDriverOptions {
     cfg: IntegrationConfig,
     meta: PluginMetadata,
     ev: PluginChannelEventParams,
-  ) => void
+  ) => void | Promise<void>
   onNoticeEvent?: (
     cfg: IntegrationConfig,
     ev: NormalizedWebhookEvent,
@@ -124,6 +124,7 @@ interface ManagedPlugin {
   circuitOpen: boolean
   authRequired: boolean
   setupRequired: boolean
+  channelQueue: Promise<void>
 }
 
 function structuralKeyOf(settings: PluginIntegrationSettings): string {
@@ -864,6 +865,7 @@ export class PluginDriverManager {
             circuitOpen: false,
             authRequired: false,
             setupRequired: false,
+            channelQueue: Promise.resolve(),
           })
         }
         continue
@@ -906,6 +908,7 @@ export class PluginDriverManager {
         circuitOpen: false,
         authRequired: false,
         setupRequired: false,
+        channelQueue: Promise.resolve(),
       }
       this.entries.set(cfg.id, entry)
       await this.spawnPlugin(entry)
@@ -1173,6 +1176,7 @@ export class PluginDriverManager {
           this.dispatchChannelEvent(entry, ev)
           if (entry.circuitOpen) break
         }
+        await entry.channelQueue
       }
       return { status: res.status, body: res.body }
     } catch (err) {
@@ -1397,7 +1401,22 @@ export class PluginDriverManager {
       this.maybeLogRateLimit(entry, decision)
       return
     }
-    this.onChannelEvent?.(entry.cfg, entry.pluginMeta, ev)
+    const handler = this.onChannelEvent
+    if (!handler) return
+    const cfg = entry.cfg
+    const meta = entry.pluginMeta
+    entry.channelQueue = entry.channelQueue
+      .then(async () => {
+        await handler(cfg, meta, ev)
+      })
+      .catch((err) => {
+        this.log?.({
+          kind: 'plugin.channel_event_error',
+          integrationId: cfg.id,
+          eventId: ev.eventId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
   }
 
   private dispatchNotice(entry: ManagedPlugin, ev: PluginNoticeEmitParams): void {

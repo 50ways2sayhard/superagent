@@ -231,9 +231,9 @@ export async function serve(
       hubRef
         ? hubRef.receiveWebhookEvent(intgCfg.id, ev)
         : { matched: 0, disposition: 'unavailable' },
-    onPluginChannelEvent: (intgCfg, meta, ev) => {
+    onPluginChannelEvent: async (intgCfg, meta, ev) => {
       const pSettings = intgCfg.settings as unknown as PluginIntegrationSettings
-      const images = resolvePluginEventImages(ev.images, {
+      const images = await resolvePluginEventImages(ev.images, {
         pluginDataDir: join(pluginDataRoot, intgCfg.id),
         attachmentsDir,
         requestId: `${meta.sourceName}_${intgCfg.id}_${ev.eventId}`,

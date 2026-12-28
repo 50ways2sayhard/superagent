@@ -190,7 +190,7 @@ export const conversationRoutes: Record<string, RouteDef> = {
         }
         const req = resolveRequestId(b.requestId)
         if (!req.ok) return fail(400, req.error)
-        const stored = planChannelImages(d, b.images, req.value)
+        const stored = await planChannelImages(d, b.images, req.value)
         if (!stored.ok) return fail(400, stored.error)
         const reply = parseOptionalReplyToId(b.replyToId)
         if (!reply.ok) return fail(400, reply.error)

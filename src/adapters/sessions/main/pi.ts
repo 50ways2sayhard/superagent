@@ -88,7 +88,7 @@ export class PiMainSession implements MainSession {
           this.evalCalledFor.add(t)
           return this.requireEngine().evalContext(t)
         },
-        evalImages: (t) => this.requireEngine().evalImages?.(t) ?? [],
+        evalImages: async (t) => (await this.requireEngine().evalImages?.(t)) ?? [],
         reportContext: (r) => this.requireEngine().reportContext(r),
         deliver: (r, x) => this.requireEngine().deliver(r, x),
         deliverBatch: (args) =>
