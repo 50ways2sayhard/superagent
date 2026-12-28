@@ -33,6 +33,7 @@ const ALLOWED_BACKEND_ONLY_OPS = new Set([
   'proposals',
   'replay',
   'resume',
+  'sessions/notify',
   'terminal/sessions',
   'users/add',
 ])
