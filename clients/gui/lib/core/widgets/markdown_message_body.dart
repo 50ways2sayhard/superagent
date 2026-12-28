@@ -264,7 +264,7 @@ class MarkdownMessageBody extends StatelessWidget {
       }
     }
     if (!launched && context.mounted) {
-      ActionToastScope.maybeOf(context)?.showInfo('无法打开链接：$url');
+      ActionToastScope.maybeOf(context)?.showError('无法打开链接：$url');
     }
   }
 

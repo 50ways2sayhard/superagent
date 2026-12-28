@@ -370,28 +370,35 @@ void main() {
           ),
           findsWidgets,
         );
-        // Execution Log modal -> inspect Runs, Trace, and Meta/Feedback tabs.
+        // Inline execution tab -> diagnostics mode: Runs, Trace, Why, and Feedback + toast.
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.execution')));
+        await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(const Key('shell.rightPanel.executionLogButton')),
+          find.byKey(const Key('shell.execution.mode.diagnostics')),
         );
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.inspector.run.2')), findsOneWidget);
-        await tester.tap(find.byKey(const Key('shell.executionLog.tab.trace')));
         await tester.pumpAndSettle();
         expect(
-          find.byKey(const Key('shell.inspector.trace.1')),
+          find.byKey(const Key('shell.execution.diagnostics.why')),
           findsOneWidget,
         );
-        await tester.tap(find.byKey(const Key('shell.executionLog.tab.meta')));
-        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.execution.run.2')), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.execution.trace.1')),
+        );
         expect(
-          find.byKey(const Key('shell.inspector.whyCard')),
+          find.byKey(const Key('shell.execution.trace.1')),
           findsOneWidget,
         );
-        await tester.tap(find.byKey(const Key('shell.feedback.correct')));
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.execution.feedback.correct')),
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.execution.feedback.correct')),
+        );
         await tester.pumpAndSettle();
         expect(fake.calls, contains('feedback:T-101:correct'));
-        await tester.tap(find.byKey(const Key('shell.executionLog.close')));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.tasks')));
         // Wait for the feedback confirmation toast (bottom-right overlay) to dismiss before tapping Right Dock composer.
         await tester.pump(const Duration(seconds: 6));
         await tester.pumpAndSettle();
@@ -5781,27 +5788,34 @@ void main() {
         expect(fake.calls, contains('stop:T-102'));
         expect(find.text('已停止 · 等待下一步'), findsAtLeastNWidgets(1));
 
-        // 5. Execution Log feedback shows selected state + confirmation.
+        // 5. Inline diagnostics feedback shows selected state + confirmation + toast.
         await tester.tap(
           find.byKey(const Key('shell.ticketInspector.closeButton')),
         );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.board.card.T-101')));
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.execution')));
+        await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(const Key('shell.rightPanel.executionLogButton')),
+          find.byKey(const Key('shell.execution.mode.diagnostics')),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.executionLog.tab.meta')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.feedback.correct')));
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.execution.feedback.correct')),
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.execution.feedback.correct')),
+        );
         await tester.pumpAndSettle();
         expect(fake.calls, contains('feedback:T-101:correct'));
         expect(
           find.byKey(const Key('shell.feedback.confirmation')),
           findsOneWidget,
         );
-        await tester.tap(find.byKey(const Key('shell.executionLog.close')));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.tasks')));
+        await tester.pump(const Duration(seconds: 6));
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('shell.attentionArchiveButton')));
@@ -5811,7 +5825,8 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.actionToast.undo')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('unarchive:T-101'));
-        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+        expect(find.byKey(const Key('shell.actionToast.undo')), findsNothing);
+        expect(find.text('已取消归档工单 T-101'), findsOneWidget);
 
         // 6. Role editor inline validation + server saveError keeps editor open; Decisions inline validation + server error keeps text.
         await tester.tap(find.byKey(const Key('shell.openSettingsButton')));
@@ -6139,23 +6154,24 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.nav.work')));
         await tester.pumpAndSettle();
 
-        // 4. Execution Log modal shows trace raw toggle & Chinese feedback labels.
+        // 4. Inline diagnostics tab shows trace raw toggle & Chinese feedback labels.
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.execution')));
+        await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(const Key('shell.rightPanel.executionLogButton')),
+          find.byKey(const Key('shell.execution.mode.diagnostics')),
         );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.executionLog.tab.trace')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.inspector.traceRaw.1')));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('fix-claude-usage'), findsOneWidget);
-        await tester.tap(find.byKey(const Key('shell.executionLog.tab.meta')));
         await tester.pumpAndSettle();
         expect(find.text('准确'), findsOneWidget);
         expect(find.text('误触发'), findsOneWidget);
         expect(find.text('漏处理'), findsOneWidget);
         expect(find.text('结果不满意'), findsOneWidget);
-        await tester.tap(find.byKey(const Key('shell.executionLog.close')));
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.execution.traceRaw.1')),
+        );
+        await tester.tap(find.byKey(const Key('shell.execution.traceRaw.1')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('fix-claude-usage'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.tasks')));
         await tester.pumpAndSettle();
 
         // 5. Decisions edit & delete, Observability health retry & ticket jump (promoted top-level sidebar views).
@@ -8316,13 +8332,15 @@ void main() {
         );
         expect(composerField.controller.text, '@coder ');
 
-        // Open failed ticket -> opens in Right Panel; open Execution Log for timing bar & effects,
-        // and expand to Center Stage for E3 inline retry card.
+        // Open failed ticket -> inspect inline diagnostics for timing bar & effects,
+        // and switch back to conversation tab for E3 inline retry card.
         await tester.tap(find.text('Unplaced build task').first);
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.execution')));
+        await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(const Key('shell.rightPanel.executionLogButton')),
+          find.byKey(const Key('shell.execution.mode.diagnostics')),
         );
         await tester.pumpAndSettle();
 
@@ -8336,7 +8354,7 @@ void main() {
         );
         expect(find.textContaining('fs.read: src/main.ts ×2'), findsOneWidget);
         expect(find.textContaining('shell: npm test [失败]'), findsOneWidget);
-        await tester.tap(find.byKey(const Key('shell.executionLog.close')));
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.tasks')));
         await tester.pumpAndSettle();
 
         // E3 inline retry card & retry button work directly inside Right Panel.
@@ -8411,16 +8429,22 @@ void main() {
 
         await tester.tap(find.text('Stopped early ticket').first);
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.execution')));
+        await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(const Key('shell.rightPanel.executionLogButton')),
+          find.byKey(const Key('shell.execution.mode.diagnostics')),
         );
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const Key('shell.inspector.runAnalysisEmpty.A-1')),
+          find.byKey(const Key('shell.execution.runAnalysisEmpty.A-1')),
           findsOneWidget,
         );
         expect(find.textContaining('该次执行无运行留档'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.execution.reloadRunAnalysis.A-1')),
+          findsOneWidget,
+        );
       },
     );
 
@@ -8871,12 +8895,14 @@ void main() {
 
         await tester.tap(find.text('Solo direct runs test').first);
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.execution')));
+        await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(const Key('shell.rightPanel.executionLogButton')),
+          find.byKey(const Key('shell.execution.mode.diagnostics')),
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('执行记录 (2)'), findsAtLeastNWidgets(1));
+        expect(find.text('执行记录与副作用 (2)'), findsAtLeastNWidgets(1));
         expect(find.textContaining('A-work-1'), findsOneWidget);
         expect(find.text('角色直接执行 · Coder · A-solo-99'), findsOneWidget);
         expect(
@@ -8885,11 +8911,11 @@ void main() {
         );
         expect(find.text('由角色直接执行完成，无独立执行器运行留档'), findsOneWidget);
         expect(
-          find.byKey(const Key('shell.inspector.loadRunAnalysis.A-solo-99')),
+          find.byKey(const Key('shell.execution.loadRunAnalysis.A-solo-99')),
           findsNothing,
         );
         expect(
-          find.byKey(const Key('shell.inspector.runAnalysisEmpty.A-solo-99')),
+          find.byKey(const Key('shell.execution.runAnalysisEmpty.A-solo-99')),
           findsNothing,
         );
       },
@@ -9647,23 +9673,24 @@ void main() {
         await tester.pumpAndSettle();
         expect(fake.calls, contains('reply:T-101:Looks great, ship it!'));
 
-        // 4. Open Execution Log dialog -> switch between Runs / Trace / Meta tabs.
+        // 4. Switch to inline Execution tab -> Diagnostics mode shows trace timeline.
+        await tester.tap(find.byKey(const Key('shell.inspectorTab.execution')));
+        await tester.pumpAndSettle();
         await tester.tap(
-          find.byKey(const Key('shell.rightPanel.executionLogButton')),
+          find.byKey(const Key('shell.execution.mode.diagnostics')),
         );
         await tester.pumpAndSettle();
         expect(
-          find.byKey(const Key('shell.executionLogDialog')),
+          find.byKey(const Key('shell.execution.diagnosticsTab')),
           findsOneWidget,
         );
-        await tester.tap(find.byKey(const Key('shell.executionLog.tab.trace')));
-        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.execution.trace.1')),
+        );
         expect(
-          find.byKey(const Key('shell.inspector.trace.1')),
+          find.byKey(const Key('shell.execution.trace.1')),
           findsOneWidget,
         );
-        await tester.tap(find.byKey(const Key('shell.executionLog.close')));
-        await tester.pumpAndSettle();
 
         // 5. Switch to Task Artifacts tab -> opens ArtifactDetailDialog for T-101 deliverable.
         await tester.tap(find.byKey(const Key('shell.inspectorTab.artifacts')));

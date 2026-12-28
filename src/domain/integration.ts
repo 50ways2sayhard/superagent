@@ -476,7 +476,7 @@ export interface IntegrationManagerPort {
   get(id: string): RedactedIntegrationView | null
   getRaw?(id: string): IntegrationConfig | null
   drivers(): IntegrationDriverDescriptor[]
-  installedPlugins?(): InstalledPluginManifest[]
+  installedPlugins?(): InstalledPluginManifest[] | Promise<InstalledPluginManifest[]>
   previewPluginInstall?(input: {
     source: string
     mode?: PluginInstallMode

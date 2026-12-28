@@ -44,10 +44,10 @@ Color _expectedActiveBorder({bool dark = false}) {
   final tokens = dark ? AppVisualTokens.dark : AppVisualTokens.light;
   final fTheme = dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme;
   return Color.lerp(
-    tokens.borderFocus,
-    fTheme.colors.primary,
-    dark ? 0.22 : 0.18,
-  )!.withValues(alpha: dark ? 0.55 : 0.68);
+    tokens.borderSubtle,
+    Color.lerp(tokens.borderFocus, fTheme.colors.primary, dark ? 0.22 : 0.18)!,
+    dark ? 0.55 : 0.68,
+  )!;
 }
 
 void main() {

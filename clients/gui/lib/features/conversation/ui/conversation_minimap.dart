@@ -445,6 +445,7 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
   }
 
   Widget _buildDot(FThemeData theme, int index, MinimapTurn turn) {
+    final tokens = context.visualTokens;
     final isHovered = _hoveredIndex == index;
     final isActive = _activeIndex == index;
     final diameter = isHovered
@@ -452,11 +453,9 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
         : isActive
         ? 7.5
         : 6.0;
-    final color = isHovered
-        ? theme.colors.foreground.withValues(alpha: 0.92)
-        : isActive
-        ? theme.colors.foreground
-        : theme.colors.mutedForeground.withValues(alpha: 0.42);
+    final color = (isHovered || isActive)
+        ? tokens.textPrimary
+        : tokens.borderFocus;
 
     final dotKeyId = '${turn.id}:$index';
     return FocusableInteractiveControl(

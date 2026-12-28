@@ -26,7 +26,6 @@ import '../../../conversation/state/conversation_timeline_projector.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/status_indicators.dart';
-import '../inspector/execution_log_dialog.dart';
 import 'ticket_session_progress.dart';
 
 /// Right-panel Task Detail view: conclusive conversation, status actions,
@@ -162,7 +161,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       await boardCubit.startBacklogTicket(widget.ticket.id);
       toast?.showInfo('已启动任务「${widget.ticket.displayTitle}」');
     } catch (e) {
-      toast?.showInfo(formatHubError(e, fallbackPrefix: '启动任务失败'));
+      toast?.showError(formatHubError(e, fallbackPrefix: '启动任务失败'));
     }
   }
 
@@ -208,16 +207,20 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     final detail = widget.detail;
     final items = _conclusiveItems();
     final conn = context.watch<ConnectionBloc>().state;
-    final board = context.watch<TicketBoardCubit>().state;
+    final boardSlice = context.select(
+      (TicketBoardCubit c) => (
+        tickets: c.state.tickets,
+        selectedProjectScope: c.state.selectedProjectScope,
+      ),
+    );
+    final board = TicketBoardState(
+      tickets: boardSlice.tickets,
+      selectedProjectScope: boardSlice.selectedProjectScope,
+    );
     final turns = splitActivitiesByReply(items, detail.activity);
 
     void openFullExecution() {
-      final cb = widget.onOpenExecutionTab;
-      if (cb != null) {
-        cb();
-      } else {
-        showExecutionLogDialog(context, ticket: t);
-      }
+      widget.onOpenExecutionTab?.call();
     }
 
     return Column(
@@ -233,146 +236,90 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
               bottom: BorderSide(color: context.visualTokens.hairline),
             ),
           ),
-          child: Row(
-            children: [
-              MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    key: const Key('shell.rightPanel.executionLogButton'),
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: () => showExecutionLogDialog(context, ticket: t),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 4,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            FLucideIcons.scrollText,
-                            size: 12,
-                            color: theme.colors.mutedForeground,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              alignment: WrapAlignment.end,
+              children: [
+                if (t.isBacklog)
+                  FButton(
+                    key: Key('shell.rightPanel.start.${t.id}'),
+                    variant: FButtonVariant.primary,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: const Icon(FLucideIcons.play, size: 11),
+                    onPress: _startBacklog,
+                    child: const Text('立即开始'),
+                  ),
+                if (t.phase.isWorking)
+                  FButton(
+                    key: const Key('shell.rightPanel.stopTicket'),
+                    variant: FButtonVariant.destructive,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: const Icon(FLucideIcons.square, size: 11),
+                    onPress: detail.stopping
+                        ? null
+                        : () => context.read<TicketDetailBloc>().add(
+                            TicketStopRequested(ticketId: t.id),
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            detail.runEntries.isNotEmpty
-                                ? '执行日志 (${detail.runEntries.length})'
-                                : '执行日志',
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: theme.colors.foreground.withValues(
-                                alpha: 0.85,
-                              ),
-                            ),
+                    child: Text(detail.stopping ? '停止中…' : '停止'),
+                  ),
+                if (t.canRetry)
+                  FButton(
+                    key: const Key('shell.rightPanel.retryTicket'),
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: const Icon(FLucideIcons.rotateCw, size: 11),
+                    onPress: detail.retrying
+                        ? null
+                        : () => context.read<TicketDetailBloc>().add(
+                            TicketRetryRequested(ticketId: t.id),
                           ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            FLucideIcons.chevronRight,
-                            size: 12,
-                            color: theme.colors.mutedForeground,
-                          ),
-                        ],
-                      ),
+                    child: Text(detail.retrying ? '重试中…' : '重试'),
+                  ),
+                if (!t.phase.isInactive)
+                  FButton(
+                    key: const Key('shell.rightPanel.closeTicket'),
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: const Icon(FLucideIcons.check, size: 11),
+                    onPress: () => closeTicketWithGuard(
+                      context,
+                      ticket: t,
+                      ticketId: t.id,
                     ),
+                    child: const Text('结束'),
                   ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Wrap(
-                    spacing: 4,
-                    runSpacing: 4,
-                    alignment: WrapAlignment.end,
-                    children: [
-                      if (t.isBacklog)
-                        FButton(
-                          key: Key('shell.rightPanel.start.${t.id}'),
-                          variant: FButtonVariant.primary,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.play, size: 11),
-                          onPress: _startBacklog,
-                          child: const Text('立即开始'),
-                        ),
-                      if (t.phase.isWorking)
-                        FButton(
-                          key: const Key('shell.rightPanel.stopTicket'),
-                          variant: FButtonVariant.destructive,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.square, size: 11),
-                          onPress: detail.stopping
-                              ? null
-                              : () => context.read<TicketDetailBloc>().add(
-                                  TicketStopRequested(ticketId: t.id),
-                                ),
-                          child: Text(detail.stopping ? '停止中…' : '停止'),
-                        ),
-                      if (t.canRetry)
-                        FButton(
-                          key: const Key('shell.rightPanel.retryTicket'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.rotateCw, size: 11),
-                          onPress: detail.retrying
-                              ? null
-                              : () => context.read<TicketDetailBloc>().add(
-                                  TicketRetryRequested(ticketId: t.id),
-                                ),
-                          child: Text(detail.retrying ? '重试中…' : '重试'),
-                        ),
-                      if (!t.phase.isInactive)
-                        FButton(
-                          key: const Key('shell.rightPanel.closeTicket'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.check, size: 11),
-                          onPress: () => closeTicketWithGuard(
-                            context,
-                            ticket: t,
-                            ticketId: t.id,
-                          ),
-                          child: const Text('结束'),
-                        ),
-                      if (t.phase.canArchive && !t.phase.needsPerson)
-                        FButton(
-                          key: const Key('shell.rightPanel.archiveTicket'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.archive, size: 11),
-                          onPress: () =>
-                              archiveTicketWithUndo(context, ticketId: t.id),
-                          child: const Text('归档'),
-                        ),
-                      if (t.phase.isArchived)
-                        FButton(
-                          key: const Key('shell.rightPanel.unarchiveTicket'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(
-                            FLucideIcons.archiveRestore,
-                            size: 11,
-                          ),
-                          onPress: () => context.read<TicketDetailBloc>().add(
-                            TicketUnarchiveRequested(ticketId: t.id),
-                          ),
-                          child: const Text('取消归档'),
-                        ),
-                    ],
+                if (t.phase.canArchive && !t.phase.needsPerson)
+                  FButton(
+                    key: const Key('shell.rightPanel.archiveTicket'),
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: const Icon(FLucideIcons.archive, size: 11),
+                    onPress: () =>
+                        archiveTicketWithUndo(context, ticketId: t.id),
+                    child: const Text('归档'),
                   ),
-                ),
-              ),
-            ],
+                if (t.phase.isArchived)
+                  FButton(
+                    key: const Key('shell.rightPanel.unarchiveTicket'),
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: const Icon(FLucideIcons.archiveRestore, size: 11),
+                    onPress: () => context.read<TicketDetailBloc>().add(
+                      TicketUnarchiveRequested(ticketId: t.id),
+                    ),
+                    child: const Text('取消归档'),
+                  ),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -390,7 +337,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
               child: Text(
                 t.phase.isWorking
                     ? '任务执行中，过程步骤会实时出现在下方。'
-                    : '暂无结论性对话，可点击上方「执行日志」查看执行过程。',
+                    : '暂无结论性对话，可切换到上方「执行过程」标签查看执行详情。',
                 style: theme.typography.body.xs.copyWith(
                   color: theme.colors.mutedForeground,
                 ),

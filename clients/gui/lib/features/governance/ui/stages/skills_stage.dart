@@ -221,8 +221,12 @@ class _SkillsStageState extends State<SkillsStage> {
               ),
             ),
             const SizedBox(height: 8),
-            if (skills.isEmpty)
-              Padding(
+            AsyncListSection(
+              isLoading: widget.gov.isLoading && widget.gov.skills.isEmpty,
+              isEmpty: skills.isEmpty,
+              denseSkeleton: true,
+              skeletonKey: const Key('shell.skills.loading'),
+              emptyBuilder: (_) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 child: Text(
                   widget.gov.skills.isEmpty
@@ -232,9 +236,13 @@ class _SkillsStageState extends State<SkillsStage> {
                     color: theme.colors.mutedForeground,
                   ),
                 ),
-              )
-            else
-              for (final s in skills) _buildSkillTile(theme, s),
+              ),
+              contentBuilder: (_) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [for (final s in skills) _buildSkillTile(theme, s)],
+              ),
+            ),
           ],
         ),
       ),

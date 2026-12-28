@@ -317,7 +317,7 @@ class TicketInspectorPane extends StatelessWidget {
                                           : false;
                                       if (!ok && context.mounted) {
                                         ActionToastScope.maybeOf(context)
-                                            ?.showInfo('无法打开外部链接：${f.url}');
+                                            ?.showError('无法打开外部链接：${f.url}');
                                       }
                                     },
                                     child: Text(
@@ -469,7 +469,7 @@ class TicketInspectorPane extends StatelessWidget {
       }
     } catch (e) {
       if (context.mounted) {
-        toast?.showInfo(formatHubError(e, fallbackPrefix: '更新暂缓状态失败'));
+        toast?.showError(formatHubError(e, fallbackPrefix: '更新暂缓状态失败'));
       }
     }
   }

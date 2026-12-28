@@ -15,6 +15,7 @@ import '../../tickets/ui/shared/ticket_actions.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/structured_search_bar.dart';
 import 'memory_editor_dialog.dart';
@@ -312,11 +313,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
             key: const Key('shell.memories.pendingPromotions'),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: theme.colors.primary.withValues(alpha: 0.05),
+              color: tokens.softCard,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: theme.colors.primary.withValues(alpha: 0.25),
-              ),
+              border: Border.all(color: tokens.borderSubtle),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -492,28 +491,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                   const SizedBox(height: 10),
                   if (_legacyFormError != null ||
                       insights.saveError != null) ...[
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.colors.destructive.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: theme.colors.destructive.withValues(
-                            alpha: 0.35,
-                          ),
-                        ),
-                      ),
-                      child: Text(
-                        _legacyFormError ?? insights.saveError!,
-                        key: const Key('shell.decisions.formError'),
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.destructive,
-                        ),
-                      ),
+                    ErrorCallout(
+                      message: _legacyFormError ?? insights.saveError!,
+                      messageKey: const Key('shell.decisions.formError'),
                     ),
                     const SizedBox(height: 10),
                   ],

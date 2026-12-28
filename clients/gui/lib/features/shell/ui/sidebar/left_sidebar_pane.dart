@@ -129,7 +129,22 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
     final selectedScope = context.select(
       (TicketBoardCubit c) => c.state.selectedProjectScope,
     );
-    final plans = context.watch<PlansBloc>().state;
+    final plansSlice = context.select(
+      (PlansBloc b) => (
+        plans: b.state.plans,
+        deletedPlanIds: b.state.deletedPlanIds,
+        pendingHumanQuestionCounts: b.state.pendingHumanQuestionCounts,
+        unreadConversationCounts: b.state.unreadConversationCounts,
+        selectedPlanId: b.state.selectedPlanId,
+      ),
+    );
+    final plans = PlansState(
+      plans: plansSlice.plans,
+      deletedPlanIds: plansSlice.deletedPlanIds,
+      pendingHumanQuestionCounts: plansSlice.pendingHumanQuestionCounts,
+      unreadConversationCounts: plansSlice.unreadConversationCounts,
+      selectedPlanId: plansSlice.selectedPlanId,
+    );
     final conversationItems = context.select(
       (MainSessionBloc b) => b.state.conversationItems,
     );
@@ -399,7 +414,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                             vertical: 1,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: tokens.dangerText,
+                                            color: tokens.dangerBadgeBg,
                                             borderRadius: BorderRadius.circular(
                                               999,
                                             ),
@@ -412,10 +427,10 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                                                 ? '99+'
                                                 : '$needsPersonCount',
                                             textAlign: TextAlign.center,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 9.5,
                                               fontWeight: FontWeight.w700,
-                                              color: Colors.white,
+                                              color: tokens.dangerBadgeFg,
                                               height: 1.15,
                                             ),
                                           ),
@@ -950,7 +965,7 @@ class _FocusableSidebarControl extends StatelessWidget {
             ? tokens.active
             : hovered
             ? tokens.hover
-            : tokens.hover.withValues(alpha: 0.0);
+            : Colors.transparent;
         final strokeColor = focused ? tokens.borderFocus : null;
         final strokeWidth = focused ? 2.0 : 0.0;
         return AnimatedContainer(
@@ -1244,9 +1259,7 @@ class _SidebarNavEntryTile extends StatelessWidget {
                                           height: 1.25,
                                           leadingDistribution:
                                               TextLeadingDistribution.even,
-                                          color: tokens.textTertiary.withValues(
-                                            alpha: 0.65,
-                                          ),
+                                          color: tokens.textTertiary,
                                           fontFeatures: const [
                                             FontFeature.tabularFigures(),
                                           ],

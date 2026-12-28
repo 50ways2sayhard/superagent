@@ -5,9 +5,13 @@ import 'package:forui/forui.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/ui_labels.dart';
+import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/right_panel_task_detail.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/task_diagnostics_tab.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/ticket_execution_view.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/ticket_session_progress.dart';
@@ -1151,6 +1155,389 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining('Step 2: verify UI'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TaskDiagnosticsTab handles all four run-analysis states and retries on empty states',
+      (tester) async {
+        final fake = FakeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: board,
+          pollInterval: null,
+        );
+        addTearDown(() async {
+          await detailBloc.close();
+          await board.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        const ticket = TicketSummary(
+          id: 'T-diag-states',
+          shortName: 't-diag-states',
+          title: 'Run analysis states test',
+          role: 'coder',
+          phase: TicketPhase.ended,
+        );
+        const detailState = TicketDetailState(
+          openTicketId: 'T-diag-states',
+          ticket: ticket,
+          trace: [
+            TraceEntryView(
+              seq: 1,
+              at: 1000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-unloaded',
+              data: {'outcome': 'done'},
+            ),
+            TraceEntryView(
+              seq: 2,
+              at: 2000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-noarch',
+              data: {'outcome': 'stopped'},
+            ),
+            TraceEntryView(
+              seq: 3,
+              at: 3000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-cleaned',
+              data: {'outcome': 'done'},
+            ),
+            TraceEntryView(
+              seq: 4,
+              at: 4000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-unparsed',
+              data: {'outcome': 'done'},
+            ),
+            TraceEntryView(
+              seq: 5,
+              at: 5000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-zero',
+              data: {'outcome': 'done'},
+            ),
+          ],
+          runDetails: {
+            'A-noarch': TraceEntryView(
+              seq: 2,
+              at: 2000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-noarch',
+              data: {'outcome': 'stopped'},
+            ),
+            'A-cleaned': TraceEntryView(
+              seq: 3,
+              at: 3000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-cleaned',
+              data: {'outcome': 'done', 'archive': '/tmp/missing'},
+              files: [],
+            ),
+            'A-unparsed': TraceEntryView(
+              seq: 4,
+              at: 4000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-unparsed',
+              data: {'outcome': 'done', 'archive': '/tmp/present'},
+              files: ['stdout.log'],
+            ),
+            'A-zero': TraceEntryView(
+              seq: 5,
+              at: 5000,
+              kind: 'assignment.ended',
+              assignmentId: 'A-zero',
+              data: {'outcome': 'done', 'archive': '/tmp/zero'},
+              files: ['stdout.log'],
+              analysis: RunAnalysisView(
+                timingBreakdown: RunTimingBreakdown(
+                  generationMs: 0,
+                  readSearchMs: 0,
+                  commandMs: 0,
+                  toolMs: 0,
+                  totalMs: 0,
+                ),
+                effects: [],
+                steps: [],
+                stepCount: 0,
+              ),
+            ),
+          },
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider.value(value: conn),
+                  BlocProvider.value(value: board),
+                  BlocProvider.value(value: detailBloc),
+                ],
+                child: const Scaffold(
+                  body: SizedBox(
+                    width: 680,
+                    height: 1200,
+                    child: TaskDiagnosticsTab(
+                      ticket: ticket,
+                      detail: detailState,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // 1. Unloaded run shows load button and dispatches TicketRunDetailRequested.
+        expect(
+          find.byKey(const Key('shell.execution.loadRunAnalysis.A-unloaded')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.execution.loadRunAnalysis.A-unloaded')),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('run:A-unloaded'));
+
+        // 2a. Missing archive reason + retry.
+        expect(
+          find.byKey(const Key('shell.execution.runAnalysisEmpty.A-noarch')),
+          findsOneWidget,
+        );
+        expect(find.text('该次执行无运行留档（可能已提前停止或未生成留档）'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('shell.execution.reloadRunAnalysis.A-noarch')),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('run:A-noarch'));
+
+        // 2b. Cleaned archive directory reason + retry.
+        expect(find.text('留档目录不存在或已清理，无法分析耗时与副作用'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('shell.execution.reloadRunAnalysis.A-cleaned')),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('run:A-cleaned'));
+
+        // 2c. Unparsed data reason + retry.
+        expect(
+          find.text('未解析到耗时或副作用数据（若刚更新服务端代码，请重启 Hub 后重试）'),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.execution.reloadRunAnalysis.A-unparsed')),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('run:A-unparsed'));
+
+        // 3. Zero-data analysis reason + retry.
+        expect(find.text('留档中无耗时或工具调用记录'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('shell.execution.reloadRunAnalysis.A-zero')),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('run:A-zero'));
+      },
+    );
+
+    testWidgets(
+      'TaskDiagnosticsTab renders solo direct run duration, directExecutionNoLogHint, and feedback toast',
+      (tester) async {
+        final fake = FakeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: board,
+          pollInterval: null,
+        );
+        addTearDown(() async {
+          await detailBloc.close();
+          await board.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        const ticket = TicketSummary(
+          id: 'T-diag-solo',
+          shortName: 't-diag-solo',
+          title: 'Solo direct run diagnostics',
+          role: 'Coder',
+          phase: TicketPhase.ended,
+        );
+        const detailState = TicketDetailState(
+          openTicketId: 'T-diag-solo',
+          ticket: ticket,
+          trace: [
+            TraceEntryView(
+              seq: 1,
+              at: 10000,
+              kind: 'role.dispatched',
+              data: {'role': 'Coder'},
+            ),
+            TraceEntryView(
+              seq: 2,
+              at: 25000,
+              kind: 'role.reported',
+              assignmentId: 'A-solo-1',
+              data: {'role': 'Coder', 'status': 'ready', 'direct': true},
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider.value(value: conn),
+                  BlocProvider.value(value: board),
+                  BlocProvider.value(value: detailBloc),
+                ],
+                child: const ActionToastHost(
+                  child: Scaffold(
+                    body: SizedBox(
+                      width: 680,
+                      height: 800,
+                      child: TaskDiagnosticsTab(
+                        ticket: ticket,
+                        detail: detailState,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('角色直接执行 · Coder · A-solo-1'), findsOneWidget);
+        expect(
+          find.textContaining('角色: Coder · 状态: ready · 耗时: 15 秒'),
+          findsOneWidget,
+        );
+        expect(find.text(directExecutionNoLogHint), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.execution.loadRunAnalysis.A-solo-1')),
+          findsNothing,
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.execution.feedback.correct')),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('feedback:T-diag-solo:correct'));
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        expect(find.text('已提交反馈：准确'), findsOneWidget);
+
+        // Let toast auto-dismiss timer finish cleanly.
+        await tester.pump(const Duration(seconds: 6));
+      },
+    );
+
+    testWidgets(
+      'RightPanelTaskDetail omits legacy executionLogButton and directs empty conversation to inline execution tab',
+      (tester) async {
+        final fake = FakeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: board,
+          pollInterval: null,
+        );
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detailBloc,
+          pollInterval: null,
+        );
+        addTearDown(() async {
+          await mainSession.close();
+          await detailBloc.close();
+          await board.close();
+          await conn.close();
+        });
+
+        const ticket = TicketSummary(
+          id: 'T-empty-conv',
+          shortName: 't-empty-conv',
+          title: 'Empty conversation ticket',
+          role: 'coder',
+          phase: TicketPhase.ended,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider.value(value: conn),
+                  BlocProvider.value(value: board),
+                  BlocProvider.value(value: detailBloc),
+                  BlocProvider.value(value: mainSession),
+                ],
+                child: const Scaffold(
+                  body: SizedBox(
+                    width: 680,
+                    height: 800,
+                    child: RightPanelTaskDetail(
+                      ticket: ticket,
+                      detail: TicketDetailState(
+                        openTicketId: 'T-empty-conv',
+                        ticket: ticket,
+                      ),
+                      session: MainSessionState(),
+                      gov: GovernanceState(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.rightPanel.executionLogButton')),
+          findsNothing,
+        );
+        expect(find.textContaining('执行过程'), findsOneWidget);
+        expect(find.textContaining('执行日志'), findsNothing);
       },
     );
   });

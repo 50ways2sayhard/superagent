@@ -21,6 +21,7 @@ class InsightsState extends Equatable {
   final DebugJournalView? debugJournal;
   final String debugJournalKindPrefix;
   final bool isLoading;
+  final bool hasLoaded;
   final bool isDebugLoading;
   final bool isExportingBundle;
   final String? lastExportedBundle;
@@ -43,6 +44,7 @@ class InsightsState extends Equatable {
     this.debugJournal,
     this.debugJournalKindPrefix = '',
     this.isLoading = false,
+    this.hasLoaded = false,
     this.isDebugLoading = false,
     this.isExportingBundle = false,
     this.lastExportedBundle,
@@ -72,6 +74,7 @@ class InsightsState extends Equatable {
     bool clearDebugJournal = false,
     String? debugJournalKindPrefix,
     bool? isLoading,
+    bool? hasLoaded,
     bool? isDebugLoading,
     bool? isExportingBundle,
     String? lastExportedBundle,
@@ -102,6 +105,7 @@ class InsightsState extends Equatable {
       debugJournalKindPrefix:
           debugJournalKindPrefix ?? this.debugJournalKindPrefix,
       isLoading: isLoading ?? this.isLoading,
+      hasLoaded: hasLoaded ?? this.hasLoaded,
       isDebugLoading: isDebugLoading ?? this.isDebugLoading,
       isExportingBundle: isExportingBundle ?? this.isExportingBundle,
       lastExportedBundle: clearLastExportedBundle
@@ -135,6 +139,7 @@ class InsightsState extends Equatable {
     debugJournal,
     debugJournalKindPrefix,
     isLoading,
+    hasLoaded,
     isDebugLoading,
     isExportingBundle,
     lastExportedBundle,
@@ -484,10 +489,11 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
           debugJournal: journal,
           clearDebugJournal: !isAdmin || journal == null,
           isLoading: false,
+          hasLoaded: true,
         ),
       );
     } catch (e) {
-      emit(state.copyWith(isLoading: false));
+      emit(state.copyWith(isLoading: false, hasLoaded: true));
       _connection.reportError(formatHubError(e, fallbackPrefix: '加载记忆与用量失败'));
     }
   }

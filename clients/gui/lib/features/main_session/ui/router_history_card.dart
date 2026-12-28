@@ -10,6 +10,7 @@ import '../state/service_notice.dart';
 import '../../tickets/state/ticket_board_cubit.dart';
 import '../../tickets/state/ticket_detail_bloc.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
+import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/formatting.dart';
 import '../../../core/widgets/motion_preferences.dart';
 import '../../../core/models/composer_reply_target.dart';
@@ -258,10 +259,14 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
         final t = _spin.value;
         final baseBorder = context.visualTokens.borderSubtle;
         final activeBorder = Color.lerp(
-          context.visualTokens.borderFocus,
-          theme.colors.primary,
-          isDark ? 0.22 : 0.18,
-        )!.withValues(alpha: isDark ? 0.55 : 0.68);
+          baseBorder,
+          Color.lerp(
+            context.visualTokens.borderFocus,
+            theme.colors.primary,
+            isDark ? 0.22 : 0.18,
+          )!,
+          isDark ? 0.55 : 0.68,
+        )!;
         // Gentle border pulse while the spin animation is running; steady
         // active highlight when spin is active under reduced motion; settled
         // otherwise.
@@ -390,29 +395,19 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
                       matchedTicket.canRetry)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Container(
+                      child: ErrorCallout.custom(
                         key: Key('shell.routerCard.error.${item.requestId}'),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 8,
                         ),
-                        decoration: BoxDecoration(
-                          color: theme.colors.destructive.withValues(
-                            alpha: 0.08,
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: theme.colors.destructive.withValues(
-                              alpha: 0.35,
-                            ),
-                          ),
-                        ),
+                        borderRadius: AppVisualTokens.radiusMd,
                         child: Row(
                           children: [
                             Icon(
                               FLucideIcons.triangleAlert,
                               size: 14,
-                              color: theme.colors.destructive,
+                              color: context.visualTokens.dangerText,
                             ),
                             const SizedBox(width: 6),
                             Expanded(

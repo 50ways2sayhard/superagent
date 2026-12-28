@@ -28,7 +28,6 @@ class StructuredQueryEditingController extends TextEditingController {
     }
 
     final tokens = context.visualTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final parsed = StructuredSearchQuery.parse(raw, schema);
 
     final composingValid =
@@ -42,33 +41,35 @@ class StructuredQueryEditingController extends TextEditingController {
         ? value.composing.end.clamp(compStart, raw.length)
         : -1;
 
-    final positiveBg = tokens.link.withValues(alpha: isDark ? 0.16 : 0.10);
+    final positiveBg = tokens.statusInfoSurface;
     final positiveKeyStyle = baseStyle.copyWith(
-      color: tokens.link.withValues(alpha: 0.85),
+      color: tokens.link,
+      fontWeight: FontWeight.w400,
       backgroundColor: positiveBg,
     );
     final positiveValStyle = baseStyle.copyWith(
       color: tokens.link,
-      fontWeight: FontWeight.w500,
+      fontWeight: FontWeight.w600,
       backgroundColor: positiveBg,
     );
     final positiveIncompleteStyle = baseStyle.copyWith(
       color: tokens.link,
-      fontWeight: FontWeight.w500,
+      fontWeight: FontWeight.w600,
     );
 
     final negatedKeyStyle = baseStyle.copyWith(
-      color: tokens.dangerText.withValues(alpha: 0.88),
+      color: tokens.dangerText,
+      fontWeight: FontWeight.w400,
       backgroundColor: tokens.dangerSurface,
     );
     final negatedValStyle = baseStyle.copyWith(
       color: tokens.dangerText,
-      fontWeight: FontWeight.w500,
+      fontWeight: FontWeight.w600,
       backgroundColor: tokens.dangerSurface,
     );
     final negatedIncompleteStyle = baseStyle.copyWith(
       color: tokens.dangerText,
-      fontWeight: FontWeight.w500,
+      fontWeight: FontWeight.w600,
     );
     final negatedTextStyle = baseStyle.copyWith(
       color: tokens.dangerText,
@@ -916,11 +917,10 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
     final displayValue = formatter != null
         ? token.values.map(formatter).join(', ')
         : token.values.join(', ');
-    final chipBg = token.negated ? tokens.dangerSurface : tokens.active;
-    final textColor = token.negated ? tokens.dangerText : tokens.textPrimary;
-    final mutedColor = token.negated
-        ? tokens.dangerText.withValues(alpha: 0.78)
-        : tokens.textTertiary;
+    final chipBg = token.negated
+        ? tokens.dangerSurface
+        : tokens.statusInfoSurface;
+    final textColor = token.negated ? tokens.dangerText : tokens.link;
 
     return Material(
       type: MaterialType.transparency,
@@ -930,9 +930,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
           color: chipBg,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: token.negated
-                ? tokens.dangerText.withValues(alpha: 0.25)
-                : tokens.borderSubtle,
+            color: token.negated ? tokens.alertBorder : tokens.borderSubtle,
           ),
         ),
         child: Row(
@@ -952,14 +950,15 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                         text: '$prefix$keyLabel: ',
                         style: theme.typography.body.xs.copyWith(
                           fontSize: 11,
-                          color: mutedColor,
+                          fontWeight: FontWeight.w400,
+                          color: textColor,
                         ),
                       ),
                       TextSpan(
                         text: displayValue,
                         style: theme.typography.body.xs.copyWith(
                           fontSize: 11,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
                           color: textColor,
                         ),
                       ),
@@ -978,7 +977,7 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
               onTap: () => _removeToken(token),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(2, 4, 7, 4),
-                child: Icon(FLucideIcons.x, size: 10, color: mutedColor),
+                child: Icon(FLucideIcons.x, size: 10, color: textColor),
               ),
             ),
           ],

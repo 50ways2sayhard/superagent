@@ -629,6 +629,9 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   db.exec(
     'CREATE INDEX IF NOT EXISTS ticket_ended_unarchived ON ticket (id, created_at) WHERE ended IS NOT NULL AND archived IS NULL',
   )
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS ticket_live ON ticket (created_at, id) WHERE ended IS NULL AND archived IS NULL',
+  )
   const conversationIndexColAssignments = (bodyExpr: string) => `
     target_to = COALESCE(NULLIF(trim(json_extract(${bodyExpr}, '$.to')), ''), 'main'),
     speaker = NULLIF(json_extract(${bodyExpr}, '$.speaker'), ''),

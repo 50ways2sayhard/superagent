@@ -199,18 +199,14 @@ class CenterStageHeader extends StatelessWidget {
                           end: 4,
                           top: 4,
                           child: IgnorePointer(
-                            child: Container(
-                              key: const Key(
+                            child: StatusDot(
+                              dotKey: const Key(
                                 'shell.header.sidebarHiddenAttentionBadge',
                               ),
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                color: hasUrgentDrawerCue
-                                    ? tokens.dangerText
-                                    : tokens.textSecondary,
-                                shape: BoxShape.circle,
-                              ),
+                              tone: hasUrgentDrawerCue
+                                  ? StatusTone.attention
+                                  : StatusTone.muted,
+                              size: 8,
                             ),
                           ),
                         ),
@@ -328,9 +324,9 @@ class CenterStageHeader extends StatelessWidget {
                               return Shimmer(
                                 key: const Key('plans.detail.titleShimmer'),
                                 colors: [
-                                  tokens.textPrimary.withValues(alpha: 0.58),
+                                  tokens.textTertiary,
                                   tokens.textPrimary,
-                                  tokens.textPrimary.withValues(alpha: 0.58),
+                                  tokens.textTertiary,
                                 ],
                                 child: titleText,
                               );
@@ -687,7 +683,7 @@ class _HeaderIconButtonState extends State<_HeaderIconButton> {
                   ? tokens.active
                   : hovered
                   ? tokens.hover
-                  : tokens.hover.withValues(alpha: 0.0),
+                  : Colors.transparent,
               borderRadius: radius,
             ),
             foregroundDecoration: focused
@@ -730,12 +726,7 @@ class _SoftDangerPill extends StatelessWidget {
         duration: FocusableInteractiveControl.transitionDuration(context),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: hovered
-              ? Color.alphaBlend(
-                  tokens.dangerText.withValues(alpha: 0.08),
-                  tokens.dangerSurface,
-                )
-              : tokens.dangerSurface,
+          color: hovered ? tokens.alertSurfaceHover : tokens.dangerSurface,
           borderRadius: radius,
         ),
         child: DefaultTextStyle.merge(

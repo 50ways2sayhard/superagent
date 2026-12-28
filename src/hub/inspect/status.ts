@@ -147,7 +147,7 @@ export function status(c: InspectCtx): StatusView {
         extraShortNames = listTicketShortNamesByIds(c.db, missingShortNameIds)
       }
       if (missingTitleIds.some((id) => openShortNames.has(id) || extraShortNames.has(id))) {
-        firstInputs = listFirstTicketInputSummaries(c.db)
+        firstInputs = listFirstTicketInputSummaries(c.db, missingTitleIds)
       }
     }
 
