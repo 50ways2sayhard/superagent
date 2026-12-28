@@ -351,8 +351,8 @@ test('tickets(), status(), usage(), usageSummaryByTicket(), and buildL0Brief() r
   assert.equal(m200.usageQueries, m20.usageQueries)
   assert.ok(m200.usageQueries <= 4, `Expected usage() <= 4 queries, got ${m200.usageQueries}`)
 
-  assert.equal(m200.usageSummaryQueries, 2)
-  assert.equal(m20.usageSummaryQueries, 2)
+  assert.equal(m200.usageSummaryQueries, 1)
+  assert.equal(m20.usageSummaryQueries, 1)
 
   assert.equal(m200.briefQueries, m20.briefQueries)
 })

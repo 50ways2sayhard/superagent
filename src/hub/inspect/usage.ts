@@ -70,76 +70,31 @@ interface AggregatedTicketUsage {
   costUsd: number
 }
 
-function aggregateTicketUsage(
-  c: InspectCtx,
-  filterTicketIds?: string | readonly string[],
-): {
+interface UsageBucket {
+  input: number
+  output: number
+  cost: number
+}
+
+interface TicketUsageAccumulator {
+  runs: number
+  durationMs: number
+  direct: UsageBucket
+  bySession: Map<string, UsageBucket>
+}
+
+interface TicketUsageSnapshot {
   runs: number
   durationMs: number
   inputTokens: number
   outputTokens: number
   costUsd: number
   tickets: AggregatedTicketUsage[]
-} {
-  if (Array.isArray(filterTicketIds) && filterTicketIds.length === 0) {
-    return { runs: 0, durationMs: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, tickets: [] }
-  }
-  const rows = listAssignmentEndedJournalRows(c.db, filterTicketIds)
-  if (rows.length === 0) {
-    return {
-      runs: 0,
-      durationMs: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      costUsd: 0,
-      tickets: [],
-    }
-  }
-  const sessions = listAssignmentSessionMap(c.db, filterTicketIds)
+}
 
-  const byTicket = new Map<
-    string,
-    {
-      runs: number
-      durationMs: number
-      direct: { input: number; output: number; cost: number }
-      bySession: Map<string, { input: number; output: number; cost: number }>
-    }
-  >()
-
-  for (const r of rows) {
-    if (!r.ticketId) continue
-    let t = byTicket.get(r.ticketId)
-    if (!t) {
-      t = { runs: 0, durationMs: 0, direct: { input: 0, output: 0, cost: 0 }, bySession: new Map() }
-      byTicket.set(r.ticketId, t)
-    }
-    const d = JSON.parse(r.data) as {
-      durationMs?: number
-      usage?: {
-        inputTokens?: number
-        outputTokens?: number
-        costUsd?: number
-        cumulative?: boolean
-      }
-    }
-    t.runs++
-    t.durationMs += d.durationMs ?? 0
-    if (!d.usage) continue
-    const u = {
-      input: d.usage.inputTokens ?? 0,
-      output: d.usage.outputTokens ?? 0,
-      cost: d.usage.costUsd ?? 0,
-    }
-    const session = r.assignmentId ? sessions.get(r.assignmentId) : null
-    if (d.usage.cumulative && session) t.bySession.set(session, u)
-    else {
-      t.direct.input += u.input
-      t.direct.output += u.output
-      t.direct.cost += u.cost
-    }
-  }
-
+function buildTicketUsageSnapshot(
+  byTicket: ReadonlyMap<string, TicketUsageAccumulator>,
+): TicketUsageSnapshot {
   const tickets: AggregatedTicketUsage[] = []
   let runs = 0
   let durationMs = 0
@@ -180,6 +135,100 @@ function aggregateTicketUsage(
     costUsd: Math.round(costUsd * 1e6) / 1e6,
     tickets,
   }
+}
+
+function foldTicketUsageRow(
+  byTicket: Map<string, TicketUsageAccumulator>,
+  ticketId: string,
+  data: string,
+  session: string | null,
+): void {
+  let t = byTicket.get(ticketId)
+  if (!t) {
+    t = { runs: 0, durationMs: 0, direct: { input: 0, output: 0, cost: 0 }, bySession: new Map() }
+    byTicket.set(ticketId, t)
+  }
+  const d = JSON.parse(data) as {
+    durationMs?: number
+    usage?: {
+      inputTokens?: number
+      outputTokens?: number
+      costUsd?: number
+      cumulative?: boolean
+    }
+  }
+  t.runs++
+  t.durationMs += d.durationMs ?? 0
+  if (!d.usage) return
+  const u: UsageBucket = {
+    input: d.usage.inputTokens ?? 0,
+    output: d.usage.outputTokens ?? 0,
+    cost: d.usage.costUsd ?? 0,
+  }
+  if (d.usage.cumulative && session) t.bySession.set(session, u)
+  else {
+    t.direct.input += u.input
+    t.direct.output += u.output
+    t.direct.cost += u.cost
+  }
+}
+
+function getUnscopedTicketUsage(db: Db): TicketUsageSnapshot {
+  let state = ticketUsageCache.get(db)
+  if (!state) {
+    state = {
+      lastSeq: 0,
+      byTicket: new Map(),
+      snapshot: null,
+    }
+    ticketUsageCache.set(db, state)
+  }
+  const rows = listAssignmentEndedRowsSince(db, state.lastSeq)
+  let dirty = state.snapshot === null
+  for (const r of rows) {
+    if (r.seq > state.lastSeq) state.lastSeq = r.seq
+    if (!r.ticketId) continue
+    const session = r.assignmentId ? r.sessionRef : null
+    foldTicketUsageRow(state.byTicket, r.ticketId, r.data, session)
+    dirty = true
+  }
+  if (dirty || !state.snapshot) {
+    state.snapshot = buildTicketUsageSnapshot(state.byTicket)
+  }
+  return state.snapshot
+}
+
+function aggregateTicketUsage(
+  c: InspectCtx,
+  filterTicketIds?: string | readonly string[],
+): TicketUsageSnapshot {
+  if (filterTicketIds === undefined) {
+    return getUnscopedTicketUsage(c.db)
+  }
+  if (Array.isArray(filterTicketIds) && filterTicketIds.length === 0) {
+    return { runs: 0, durationMs: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, tickets: [] }
+  }
+  const rows = listAssignmentEndedJournalRows(c.db, filterTicketIds)
+  if (rows.length === 0) {
+    return {
+      runs: 0,
+      durationMs: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      tickets: [],
+    }
+  }
+  const sessions = listAssignmentSessionMap(c.db, filterTicketIds)
+  const byTicket = new Map<string, TicketUsageAccumulator>()
+
+  for (const r of rows) {
+    if (!r.ticketId) continue
+    const session = r.assignmentId ? (sessions.get(r.assignmentId) ?? null) : null
+    foldTicketUsageRow(byTicket, r.ticketId, r.data, session)
+  }
+
+  return buildTicketUsageSnapshot(byTicket)
 }
 
 // Per-ticket and total usage (§17.3, §17.5). When an agent reports `cumulative: true` (Claude Code,
@@ -244,12 +293,6 @@ export function usageSummaryByTicket(
   return out
 }
 
-interface UsageBucket {
-  input: number
-  output: number
-  cost: number
-}
-
 interface ConversationReadMetricsCache {
   lastId: number
   deliveredMessages: number
@@ -266,6 +309,12 @@ interface EndedRunMetricsCache {
   bySession: Map<string, Map<string, UsageBucket>>
 }
 
+interface TicketUsageCache {
+  lastSeq: number
+  byTicket: Map<string, TicketUsageAccumulator>
+  snapshot: TicketUsageSnapshot | null
+}
+
 const METRICS_JOURNAL_KINDS = [
   'retry.scheduled',
   'retry.gave_up',
@@ -276,6 +325,7 @@ const METRICS_JOURNAL_KINDS = [
 
 const conversationReadMetricsCache = new WeakMap<Db, ConversationReadMetricsCache>()
 const endedRunMetricsCache = new WeakMap<Db, EndedRunMetricsCache>()
+const ticketUsageCache = new WeakMap<Db, TicketUsageCache>()
 
 function getConversationReadMetrics(db: Db): {
   deliveredMessages: number
