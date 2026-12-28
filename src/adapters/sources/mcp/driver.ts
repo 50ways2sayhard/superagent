@@ -1,8 +1,10 @@
 // MCP integration driver: caches live McpClient instances, enforces accessMode & tool
 // allow/block lists, tracks runtime status, and supports isolated connection tests.
 import {
+  DEFAULT_INTEGRATION_SYNC_CONCURRENCY,
   isMcpToolAllowed,
   isMcpToolReadOnly,
+  mapWithConcurrency,
   type ExternalMcpServerSpec,
   type IntegrationConfig,
   type IntegrationDriverDescriptor,
@@ -54,10 +56,16 @@ export class McpDriverManager {
   private inflightListTools = new Map<string, Promise<McpToolInfo[]>>()
   private readonly clientOpts: McpClientOptions | undefined
   private readonly onStatusChanged: (() => void) | undefined
+  private readonly syncConcurrency: number
 
-  constructor(opts?: { clientOpts?: McpClientOptions; onStatusChanged?: () => void }) {
+  constructor(opts?: {
+    clientOpts?: McpClientOptions
+    onStatusChanged?: () => void
+    syncConcurrency?: number
+  }) {
     this.clientOpts = opts?.clientOpts
     this.onStatusChanged = opts?.onStatusChanged
+    this.syncConcurrency = opts?.syncConcurrency ?? DEFAULT_INTEGRATION_SYNC_CONCURRENCY
   }
 
   getStatus(id: string): IntegrationRuntimeStatus {
@@ -71,6 +79,7 @@ export class McpDriverManager {
 
   async sync(configs: readonly IntegrationConfig[]): Promise<void> {
     const nextIds = new Set<string>()
+    const clientsToClose: McpClient[] = []
     for (const cfg of configs) {
       if (cfg.kind !== 'mcp') continue
       nextIds.add(cfg.id)
@@ -85,14 +94,17 @@ export class McpDriverManager {
         tools: [],
         status: cfg.enabled ? { state: 'idle' } : { state: 'disabled' },
       })
-      if (prev?.client) await prev.client.close()
+      if (prev?.client) clientsToClose.push(prev.client)
     }
     for (const [id, entry] of [...this.entries.entries()]) {
       if (nextIds.has(id)) continue
       this.inflightListTools.delete(id)
       this.entries.delete(id)
-      if (entry.client) await entry.client.close()
+      if (entry.client) clientsToClose.push(entry.client)
     }
+    await mapWithConcurrency(clientsToClose, this.syncConcurrency, async (client) => {
+      await client.close().catch(() => {})
+    })
   }
 
   async testConnection(cfg: IntegrationConfig): Promise<IntegrationTestResult> {

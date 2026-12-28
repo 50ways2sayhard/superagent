@@ -115,39 +115,49 @@ function handleMessage(raw) {
   if (msg.method === 'initialize') {
     config = (msg.params && msg.params.config) || {}
     secrets = (msg.params && msg.params.secrets) || {}
+    if (config.hangInit) {
+      return
+    }
     failSendCount = config.failFirstSend ? 1 : 0
     const sourceName = typeof config.sourceName === 'string' ? config.sourceName : 'fakeext'
-    sendResult(msg.id, {
-      protocolVersion: 'sa-ext/v1',
-      plugin: {
-        name: config.pluginName || 'fake-ext-plugin',
-        version: '1.0.0',
-        sourceName,
-        humanChannel: config.humanChannel !== false,
-        display: {
-          label: config.displayLabel || 'FakeExt',
-          avatar: config.avatar || 'lucide:plug',
-          accentColor: config.accentColor || '#2563EB',
-        },
-      },
-      capabilities: config.capabilities || {
-        channel: {
-          inbound: true,
-          outbound: true,
-          supportsThreadReply: true,
-          supportsStructuredQuestion: Boolean(config.supportsStructuredQuestion),
-        },
-        notices: true,
-        webhookTransform: true,
-        artifactPatterns: [
-          {
-            regex: '^https://fake\\.example/([^/]+/[^/]+)/mr/(\\d+)$',
-            threadIdTemplate: `${sourceName}:$integrationId:mr:$1!$2`,
-            urlTemplate: 'https://fake.example/$1/mr/$2',
+    const reply = () =>
+      sendResult(msg.id, {
+        protocolVersion: 'sa-ext/v1',
+        plugin: {
+          name: config.pluginName || 'fake-ext-plugin',
+          version: '1.0.0',
+          sourceName,
+          humanChannel: config.humanChannel !== false,
+          display: {
+            label: config.displayLabel || 'FakeExt',
+            avatar: config.avatar || 'lucide:plug',
+            accentColor: config.accentColor || '#2563EB',
           },
-        ],
-      },
-    })
+        },
+        capabilities: config.capabilities || {
+          channel: {
+            inbound: true,
+            outbound: true,
+            supportsThreadReply: true,
+            supportsStructuredQuestion: Boolean(config.supportsStructuredQuestion),
+          },
+          notices: true,
+          webhookTransform: true,
+          artifactPatterns: [
+            {
+              regex: '^https://fake\\.example/([^/]+/[^/]+)/mr/(\\d+)$',
+              threadIdTemplate: `${sourceName}:$integrationId:mr:$1!$2`,
+              urlTemplate: 'https://fake.example/$1/mr/$2',
+            },
+          ],
+        },
+      })
+    const initDelayMs = Number(config.initDelayMs || 0)
+    if (initDelayMs > 0) {
+      setTimeout(reply, initDelayMs)
+    } else {
+      reply()
+    }
     return
   }
 
@@ -222,10 +232,18 @@ function handleMessage(raw) {
   }
 
   if (msg.method === 'shutdown') {
-    stopping = true
+    const delayMs = Number(config.shutdownDelayMs || 0)
     if (cmdTimer) clearInterval(cmdTimer)
-    send({ jsonrpc: '2.0', id: msg.id, result: { ok: true } })
-    setImmediate(() => process.exit(0))
+    const finish = () => {
+      sendResult(msg.id, { ok: true })
+      stopping = true
+      setImmediate(() => process.exit(0))
+    }
+    if (delayMs > 0) {
+      setTimeout(finish, delayMs)
+    } else {
+      finish()
+    }
     return
   }
 }

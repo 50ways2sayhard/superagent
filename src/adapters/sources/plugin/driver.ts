@@ -3,22 +3,24 @@
 // Credential Vault token injection/refresh, interactive auth RPCs, and dynamic Sources.
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
-import type {
-  IntegrationAuthBeginResult,
-  IntegrationAuthCallbackInput,
-  IntegrationAuthCallbackResult,
-  IntegrationAuthCompleteResult,
-  IntegrationAuthLogoutResult,
-  IntegrationAuthPollResult,
-  IntegrationConfig,
-  IntegrationDriverDescriptor,
-  IntegrationRuntimeStatus,
-  IntegrationTestResult,
-  NormalizedWebhookEvent,
-  PluginDisplayMeta,
-  PluginIntegrationSettings,
-  WebhookHttpRequest,
-  WebhookHttpResponse,
+import {
+  DEFAULT_INTEGRATION_SYNC_CONCURRENCY,
+  mapWithConcurrency,
+  type IntegrationAuthBeginResult,
+  type IntegrationAuthCallbackInput,
+  type IntegrationAuthCallbackResult,
+  type IntegrationAuthCompleteResult,
+  type IntegrationAuthLogoutResult,
+  type IntegrationAuthPollResult,
+  type IntegrationConfig,
+  type IntegrationDriverDescriptor,
+  type IntegrationRuntimeStatus,
+  type IntegrationTestResult,
+  type NormalizedWebhookEvent,
+  type PluginDisplayMeta,
+  type PluginIntegrationSettings,
+  type WebhookHttpRequest,
+  type WebhookHttpResponse,
 } from '../../../domain/integration.ts'
 import type { Source } from '../../../domain/source.ts'
 import type {
@@ -74,6 +76,7 @@ export interface PluginDriverOptions {
   vault?: CredentialVault
   baseEnv?: NodeJS.ProcessEnv
   guardOpts?: Omit<PluginGuardOptions, 'limits'>
+  syncConcurrency?: number
   onChannelEvent?: (
     cfg: IntegrationConfig,
     meta: PluginMetadata,
@@ -175,12 +178,14 @@ export class PluginDriverManager {
   private authSessionsById = new Map<string, PendingAuthSession>()
   private authSessionByState = new Map<string, string>()
   private closed = false
+  private syncQueue: Promise<void> = Promise.resolve()
   private publicUrl: string
   private readonly hubVersion: string
   private readonly dataRoot?: string
   private readonly vault?: CredentialVault
   private readonly baseEnv?: NodeJS.ProcessEnv
   private readonly guardOpts?: Omit<PluginGuardOptions, 'limits'>
+  private readonly syncConcurrency: number
   private readonly onChannelEvent?: PluginDriverOptions['onChannelEvent']
   private readonly onNoticeEvent?: PluginDriverOptions['onNoticeEvent']
   private readonly onCircuitOpen?: PluginDriverOptions['onCircuitOpen']
@@ -194,11 +199,23 @@ export class PluginDriverManager {
     this.vault = opts.vault
     this.baseEnv = opts.baseEnv
     this.guardOpts = opts.guardOpts
+    this.syncConcurrency = opts.syncConcurrency ?? DEFAULT_INTEGRATION_SYNC_CONCURRENCY
     this.onChannelEvent = opts.onChannelEvent
     this.onNoticeEvent = opts.onNoticeEvent
     this.onCircuitOpen = opts.onCircuitOpen
     this.onStatusChanged = opts.onStatusChanged
     this.log = opts.log
+  }
+
+  private runSerializedSync<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.syncQueue
+    let release!: () => void
+    this.syncQueue = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return prev.then(fn).finally(() => {
+      release()
+    })
   }
 
   setPublicUrl(url: string): void {
@@ -819,34 +836,82 @@ export class PluginDriverManager {
   }
 
   async sync(configs: readonly IntegrationConfig[]): Promise<void> {
+    return this.runSerializedSync(() => this.syncInternal(configs))
+  }
+
+  private async syncInternal(configs: readonly IntegrationConfig[]): Promise<void> {
     if (this.closed) return
     const desired = new Map<string, IntegrationConfig>()
     for (const cfg of configs) {
       if (cfg.kind === 'plugin') desired.set(cfg.id, cfg)
     }
 
-    // Stop removed or disabled plugins.
+    // Collect removed, disabled, and replaced entries to stop in parallel.
+    const toStop: Array<{
+      id: string
+      entry: ManagedPlugin
+      action: 'remove' | 'disable' | 'replace'
+      nextCfg?: IntegrationConfig
+    }> = []
     for (const [id, entry] of this.entries.entries()) {
       const next = desired.get(id)
-      if (!next || !next.enabled) {
-        await this.stopEntry(entry)
-        if (!next) {
-          this.entries.delete(id)
-          this.vaultSummaries.delete(id)
-        } else {
-          entry.cfg = next
-          entry.settings = next.settings as unknown as PluginIntegrationSettings
-          entry.structuralKey = structuralKeyOf(entry.settings)
-          entry.circuitOpen = false
-          entry.authRequired = false
-          entry.setupRequired = false
-          entry.guard.reset()
-          entry.status = { state: 'disabled' }
-        }
+      if (!next) {
+        toStop.push({ id, entry, action: 'remove' })
+        continue
+      }
+      if (!next.enabled) {
+        toStop.push({ id, entry, action: 'disable', nextCfg: next })
+        continue
+      }
+      const nextSettings = next.settings as unknown as PluginIntegrationSettings
+      const nextKey = structuralKeyOf(nextSettings)
+      if (entry.structuralKey !== nextKey) {
+        toStop.push({ id, entry, action: 'replace' })
+        continue
+      }
+      const wasDisabled = entry.status.state === 'disabled'
+      if (
+        !wasDisabled &&
+        !entry.circuitOpen &&
+        !entry.authRequired &&
+        !entry.setupRequired &&
+        !entry.client &&
+        !entry.restartTimer
+      ) {
+        toStop.push({ id, entry, action: 'replace' })
       }
     }
 
-    // Start, update in-place, or restart enabled plugins.
+    await mapWithConcurrency(toStop, this.syncConcurrency, async (item) => {
+      try {
+        await this.stopEntry(item.entry)
+      } catch (err) {
+        this.log?.({
+          kind: 'plugin.stop_error',
+          integrationId: item.id,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+      if (this.closed) return
+      if (item.action === 'remove') {
+        this.entries.delete(item.id)
+        this.vaultSummaries.delete(item.id)
+      } else if (item.action === 'disable' && item.nextCfg) {
+        const next = item.nextCfg
+        item.entry.cfg = next
+        item.entry.settings = next.settings as unknown as PluginIntegrationSettings
+        item.entry.structuralKey = structuralKeyOf(item.entry.settings)
+        item.entry.circuitOpen = false
+        item.entry.authRequired = false
+        item.entry.setupRequired = false
+        item.entry.guard.reset()
+        item.entry.status = { state: 'disabled' }
+      }
+    })
+    if (this.closed) return
+
+    // Prepare disabled, in-place updated, and newly started/restarted enabled plugins.
+    const toSpawn: ManagedPlugin[] = []
     for (const cfg of desired.values()) {
       const settings = cfg.settings as unknown as PluginIntegrationSettings
       const key = structuralKeyOf(settings)
@@ -881,7 +946,7 @@ export class PluginDriverManager {
           existing.authRequired = false
           existing.setupRequired = false
           existing.guard.reset()
-          await this.spawnPlugin(existing)
+          toSpawn.push(existing)
           continue
         }
         if (
@@ -895,7 +960,6 @@ export class PluginDriverManager {
         }
       }
 
-      if (existing) await this.stopEntry(existing)
       const entry: ManagedPlugin = {
         cfg,
         settings,
@@ -911,46 +975,80 @@ export class PluginDriverManager {
         channelQueue: Promise.resolve(),
       }
       this.entries.set(cfg.id, entry)
-      await this.spawnPlugin(entry)
+      toSpawn.push(entry)
     }
-    for (const id of desired.keys()) {
+
+    // Spawn and initialize enabled plugins in parallel with bounded concurrency and error isolation.
+    const spawnedIds = new Set<string>()
+    await mapWithConcurrency(toSpawn, this.syncConcurrency, async (entry) => {
+      spawnedIds.add(entry.cfg.id)
+      try {
+        await this.spawnPlugin(entry)
+      } catch (err) {
+        if (this.closed || entry.stopping || entry.circuitOpen) return
+        const msg = err instanceof Error ? err.message : String(err)
+        entry.status = { state: 'error', lastError: msg, lastCheckedAt: Date.now() }
+        this.log?.({ kind: 'plugin.init_error', integrationId: entry.cfg.id, error: msg })
+        this.onStatusChanged?.()
+      }
+    })
+    if (this.closed) return
+
+    // Skip redundant vault summary refreshes for plugins already spawned in this pass.
+    const idsToRefresh = [...desired.keys()].filter((id) => !spawnedIds.has(id))
+    await mapWithConcurrency(idsToRefresh, this.syncConcurrency, async (id) => {
       await this.refreshVaultSummary(id)
-    }
+    })
+    if (this.closed) return
     this.onStatusChanged?.()
   }
 
   async resetAndSync(id: string | undefined, configs: readonly IntegrationConfig[]): Promise<void> {
-    if (id) {
-      const entry = this.entries.get(id)
-      if (entry) {
-        entry.circuitOpen = false
-        entry.authRequired = false
-        entry.setupRequired = false
-        entry.guard.reset()
-        entry.backoffIndex = 0
-        await this.stopEntry(entry)
-        if (entry.cfg.enabled) {
-          await this.spawnPlugin(entry)
-        }
-      }
-    } else {
-      for (const entry of this.entries.values()) {
-        if (
-          entry.circuitOpen ||
-          entry.setupRequired ||
-          entry.authRequired ||
-          entry.status.state === 'error'
-        ) {
+    return this.runSerializedSync(async () => {
+      if (id) {
+        const entry = this.entries.get(id)
+        if (entry) {
           entry.circuitOpen = false
           entry.authRequired = false
           entry.setupRequired = false
           entry.guard.reset()
           entry.backoffIndex = 0
           await this.stopEntry(entry)
+          if (entry.cfg.enabled) {
+            await this.spawnPlugin(entry)
+          }
         }
+      } else {
+        const toReset: ManagedPlugin[] = []
+        for (const entry of this.entries.values()) {
+          if (
+            entry.circuitOpen ||
+            entry.setupRequired ||
+            entry.authRequired ||
+            entry.status.state === 'error'
+          ) {
+            entry.circuitOpen = false
+            entry.authRequired = false
+            entry.setupRequired = false
+            entry.guard.reset()
+            entry.backoffIndex = 0
+            toReset.push(entry)
+          }
+        }
+        await mapWithConcurrency(toReset, this.syncConcurrency, async (entry) => {
+          try {
+            await this.stopEntry(entry)
+          } catch (err) {
+            this.log?.({
+              kind: 'plugin.stop_error',
+              integrationId: entry.cfg.id,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          }
+        })
       }
-    }
-    await this.sync(configs)
+      await this.syncInternal(configs)
+    })
   }
 
   private matchesPlugin(entry: ManagedPlugin, pluginId: string, dirs: readonly string[]): boolean {
@@ -976,14 +1074,27 @@ export class PluginDriverManager {
   }
 
   async stopPluginInstances(pluginId: string, dirs: readonly string[]): Promise<string[]> {
-    const stopped: string[] = []
-    for (const entry of this.entries.values()) {
-      if (!this.matchesPlugin(entry, pluginId, dirs)) continue
-      stopped.push(entry.cfg.id)
-      await this.stopEntry(entry)
-    }
-    if (stopped.length > 0) this.onStatusChanged?.()
-    return stopped
+    return this.runSerializedSync(async () => {
+      const matched: ManagedPlugin[] = []
+      for (const entry of this.entries.values()) {
+        if (!this.matchesPlugin(entry, pluginId, dirs)) continue
+        matched.push(entry)
+      }
+      await mapWithConcurrency(matched, this.syncConcurrency, async (entry) => {
+        try {
+          await this.stopEntry(entry)
+        } catch (err) {
+          this.log?.({
+            kind: 'plugin.stop_error',
+            integrationId: entry.cfg.id,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        }
+      })
+      const stopped = matched.map((e) => e.cfg.id)
+      if (stopped.length > 0) this.onStatusChanged?.()
+      return stopped
+    })
   }
 
   async reloadPluginInstances(
@@ -991,20 +1102,32 @@ export class PluginDriverManager {
     dirs: readonly string[],
     configs: readonly IntegrationConfig[],
   ): Promise<string[]> {
-    const matched: ManagedPlugin[] = []
-    for (const entry of this.entries.values()) {
-      if (!this.matchesPlugin(entry, pluginId, dirs)) continue
-      matched.push(entry)
-      entry.circuitOpen = false
-      entry.authRequired = false
-      entry.setupRequired = false
-      entry.guard.reset()
-      entry.backoffIndex = 0
-      await this.stopEntry(entry)
-    }
-    await this.sync(configs)
-    this.onStatusChanged?.()
-    return matched.map((e) => e.cfg.id)
+    return this.runSerializedSync(async () => {
+      const matched: ManagedPlugin[] = []
+      for (const entry of this.entries.values()) {
+        if (!this.matchesPlugin(entry, pluginId, dirs)) continue
+        matched.push(entry)
+        entry.circuitOpen = false
+        entry.authRequired = false
+        entry.setupRequired = false
+        entry.guard.reset()
+        entry.backoffIndex = 0
+      }
+      await mapWithConcurrency(matched, this.syncConcurrency, async (entry) => {
+        try {
+          await this.stopEntry(entry)
+        } catch (err) {
+          this.log?.({
+            kind: 'plugin.stop_error',
+            integrationId: entry.cfg.id,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        }
+      })
+      await this.syncInternal(configs)
+      this.onStatusChanged?.()
+      return matched.map((e) => e.cfg.id)
+    })
   }
 
   async testConnection(cfg: IntegrationConfig): Promise<IntegrationTestResult> {
@@ -1246,9 +1369,9 @@ export class PluginDriverManager {
     })
     entry.client = client
     entry.status = { ...entry.status, state: 'idle', lastCheckedAt: Date.now() }
-    client.start()
 
     try {
+      client.start()
       const initRaw = await client.request(
         'initialize',
         {
@@ -1295,7 +1418,7 @@ export class PluginDriverManager {
       entry.status = { state: 'error', lastError: msg, lastCheckedAt: Date.now() }
       this.log?.({ kind: 'plugin.init_error', integrationId: entry.cfg.id, error: msg })
       this.onStatusChanged?.()
-      await client.close('init_failed')
+      await client.close('init_failed').catch(() => {})
       if (entry.client === client) {
         entry.client = undefined
         this.scheduleReconnect(entry)

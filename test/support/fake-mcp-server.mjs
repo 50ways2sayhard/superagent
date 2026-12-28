@@ -5,6 +5,15 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const stateFile = process.env.FAKE_MCP_STATE_FILE || process.argv[2]
+const sigtermDelayMs = Number(process.env.FAKE_MCP_SIGTERM_DELAY_MS || 0)
+if (sigtermDelayMs > 0) {
+  let exiting = false
+  process.on('SIGTERM', () => {
+    if (exiting) return
+    exiting = true
+    setTimeout(() => process.exit(0), sigtermDelayMs)
+  })
+}
 
 function readState() {
   if (!stateFile) {
