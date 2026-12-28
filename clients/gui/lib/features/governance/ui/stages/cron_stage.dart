@@ -11,6 +11,7 @@ import '../shared/plan_selector_field.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
 
@@ -272,7 +273,13 @@ class _CronStageState extends State<CronStage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = constraints.maxWidth >= 780;
-        final listPane = _buildListPane(context, theme, jobs, isAdmin);
+        final listPane = _buildListPane(
+          context,
+          theme,
+          jobs,
+          isAdmin,
+          widget.gov.isLoading,
+        );
         final editorPane = _buildEditorPane(context, theme, isAdmin);
 
         if (wide) {
@@ -309,6 +316,7 @@ class _CronStageState extends State<CronStage> {
     FThemeData theme,
     List<CronJobView> jobs,
     bool isAdmin,
+    bool isLoading,
   ) {
     return Container(
       decoration: BoxDecoration(
@@ -345,8 +353,12 @@ class _CronStageState extends State<CronStage> {
               ],
             ),
             const SizedBox(height: 10),
-            if (jobs.isEmpty)
-              Padding(
+            AsyncListSection(
+              isLoading: isLoading,
+              isEmpty: jobs.isEmpty,
+              denseSkeleton: true,
+              skeletonKey: const Key('shell.cron.loading'),
+              emptyBuilder: (_) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
                   '暂无定时任务。\n点击右上角「新建」配置周期调度。',
@@ -354,9 +366,8 @@ class _CronStageState extends State<CronStage> {
                     color: theme.colors.mutedForeground,
                   ),
                 ),
-              )
-            else
-              Column(
+              ),
+              contentBuilder: (_) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -364,6 +375,7 @@ class _CronStageState extends State<CronStage> {
                     _buildJobTile(context, theme, j, isAdmin),
                 ],
               ),
+            ),
           ],
         ),
       ),
