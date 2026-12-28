@@ -21,7 +21,7 @@ import 'package:superagent_gui/core/platform/text_selection_colors.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/ui_labels.dart';
 import 'package:superagent_gui/features/file_browser/ui/code_syntax_highlighter.dart';
-import 'package:superagent_gui/features/tickets/ui/inspector/execution_log_dialog.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/ticket_execution_view.dart';
 import 'package:superagent_gui/features/file_browser/ui/file_type_icon.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
@@ -2653,7 +2653,7 @@ void main() {
     );
 
     testWidgets(
-      'Execution Log dialog echoes the worker that actually ran the ticket',
+      'TicketExecutionView echoes the worker that actually ran the ticket',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -2688,57 +2688,43 @@ void main() {
           phase: TicketPhase.workingQueued,
         );
 
-        await tester.pumpWidget(
-          MaterialApp(
-            home: FTheme(
-              data: FTheme.neutral.light.desktop,
-              child: Scaffold(
-                body: BlocProvider.value(
-                  value: detail,
-                  child: Builder(
-                    builder: (context) => Column(
-                      children: [
-                        TextButton(
-                          onPressed: () =>
-                              showExecutionLogDialog(context, ticket: ran),
-                          child: const Text('open ran'),
-                        ),
-                        TextButton(
-                          onPressed: () =>
-                              showExecutionLogDialog(context, ticket: queued),
-                          child: const Text('open queued'),
-                        ),
-                      ],
-                    ),
-                  ),
+        Widget buildExecutionHost(TicketSummary ticket) => MaterialApp(
+          theme: ThemeData.light().copyWith(
+            extensions: const [AppVisualTokens.light],
+          ),
+          home: FTheme(
+            data: FTheme.neutral.light.desktop,
+            child: Scaffold(
+              body: BlocProvider.value(
+                value: detail,
+                child: TicketExecutionView(
+                  ticket: ticket,
+                  detail: const TicketDetailState(),
+                  gov: const GovernanceState(),
                 ),
               ),
             ),
           ),
         );
 
-        await tester.tap(find.text('open ran'));
+        await tester.pumpWidget(buildExecutionHost(ran));
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const Key('shell.executionLogDialog')),
+          find.byKey(const Key('shell.execution.view.T-8d2e0392')),
           findsOneWidget,
         );
-        // Next to the ticket id, so the Runs, Trace and Meta tabs all see it.
         expect(
-          find.byKey(const Key('shell.executionLog.worker.T-8d2e0392')),
+          find.byKey(const Key('shell.execution.worker.T-8d2e0392')),
           findsOneWidget,
         );
         expect(find.text('planner'), findsOneWidget);
 
-        await tester.tap(find.byKey(const Key('shell.executionLog.close')));
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text('open queued'));
+        await tester.pumpWidget(buildExecutionHost(queued));
         await tester.pumpAndSettle();
 
         expect(
-          find.byKey(const Key('shell.executionLog.worker.T-queued')),
+          find.byKey(const Key('shell.execution.worker.T-queued')),
           findsNothing,
           reason: 'nothing has run on it yet',
         );
