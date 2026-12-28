@@ -1,0 +1,234 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/widgets/layout_primitives.dart';
+import '../state/plans_bloc.dart';
+import 'plan_accept_hooks_dialog.dart';
+
+typedef _PlanCancelResult = ({
+  bool stopRunningTickets,
+  String? reason,
+  List<String> skipHookIds,
+  List<String> approvedPlanHookIds,
+});
+
+/// Opens a destructive confirmation modal before cancelling [plan].
+///
+/// Always requires explicit confirmation. Surfaces running-ticket controls when
+/// any plan task has `phase.isWorking`, an optional single-line reason field,
+/// and the shared hook preview checklist when enabled `plan.cancelled` hooks
+/// exist. Dispatches [PlanCancelled] only on explicit confirmation while
+/// [context] is still mounted.
+Future<void> confirmAndCancelPlan(
+  BuildContext context,
+  PlanDetailView plan,
+) async {
+  final runningTicketCount = plan.tasks.where((t) => t.phase.isWorking).length;
+  final activeHooks = plan.hooks
+      .where((h) => h.enabled && h.on.contains('plan.cancelled'))
+      .toList();
+
+  final result = await showFDialog<_PlanCancelResult>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogCtx, _, animation) => FDialog(
+      animation: animation,
+      constraints: responsiveDialogConstraints(
+        dialogCtx,
+        minWidth: 360,
+        maxWidth: 520,
+        maxHeight: 640,
+      ),
+      builder: (_, _) => _PlanCancelDialogBody(
+        plan: plan,
+        runningTicketCount: runningTicketCount,
+        activeHooks: activeHooks,
+      ),
+    ),
+  );
+
+  if (result == null || !context.mounted) return;
+  context.read<PlansBloc>().add(
+    PlanCancelled(
+      plan.id,
+      stopRunningTickets: result.stopRunningTickets,
+      reason: result.reason,
+      skipHookIds: result.skipHookIds,
+      approvedPlanHookIds: result.approvedPlanHookIds,
+    ),
+  );
+}
+
+class _PlanCancelDialogBody extends StatefulWidget {
+  final PlanDetailView plan;
+  final int runningTicketCount;
+  final List<ResolvedPlanHookView> activeHooks;
+
+  const _PlanCancelDialogBody({
+    required this.plan,
+    required this.runningTicketCount,
+    required this.activeHooks,
+  });
+
+  @override
+  State<_PlanCancelDialogBody> createState() => _PlanCancelDialogBodyState();
+}
+
+class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
+  late bool _stopRunningTickets = widget.runningTicketCount > 0;
+  late final TextEditingController _reasonCtrl = TextEditingController();
+  late final Map<String, bool> _checked = {
+    for (final h in widget.activeHooks) h.id: !h.requiresApproval,
+  };
+
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  void _confirm() {
+    final trimmedReason = _reasonCtrl.text.trim();
+    final selections = collectPlanHookSelections(widget.activeHooks, _checked);
+    Navigator.of(context).pop<_PlanCancelResult>((
+      stopRunningTickets: widget.runningTicketCount > 0
+          ? _stopRunningTickets
+          : false,
+      reason: trimmedReason.isEmpty ? null : trimmedReason,
+      skipHookIds: selections.skipHookIds,
+      approvedPlanHookIds: selections.approvedPlanHookIds,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final hasRunningTickets = widget.runningTicketCount > 0;
+
+    return KeyedSubtree(
+      key: const Key('plans.cancel.dialog'),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  FLucideIcons.triangleAlert,
+                  size: 18,
+                  color: theme.colors.destructive,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '取消计划「${widget.plan.title}」？',
+                    style: theme.typography.body.md.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      hasRunningTickets
+                          ? '当前有 ${widget.runningTicketCount} 个工单正在运行。取消后该计划将标记为已取消，无法恢复。'
+                          : '取消后该计划将标记为已取消，无法恢复。',
+                      style: theme.typography.body.sm.copyWith(
+                        color: theme.colors.mutedForeground,
+                        height: 1.45,
+                      ),
+                    ),
+                    if (hasRunningTickets) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: tokens.canvas,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: tokens.borderSubtle),
+                        ),
+                        child: FCheckbox(
+                          key: const Key('plans.cancel.stopRunningTickets'),
+                          value: _stopRunningTickets,
+                          label: Text(
+                            '同时停止这 ${widget.runningTicketCount} 个运行中的工单',
+                            style: theme.typography.body.xs.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          description: Text(
+                            '取消勾选将仅标记计划为已取消，保持运行中的工单继续执行。',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
+                          ),
+                          onChange: (v) =>
+                              setState(() => _stopRunningTickets = v),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    FTextField(
+                      key: const Key('plans.cancel.reason'),
+                      control: FTextFieldControl.managed(
+                        controller: _reasonCtrl,
+                      ),
+                      label: const Text('取消原因（可选）'),
+                      hint: '例如：需求变更、方案调整…',
+                      maxLines: 1,
+                    ),
+                    if (widget.activeHooks.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      PlanHookPreviewChecklist(
+                        hooks: widget.activeHooks,
+                        checked: _checked,
+                        keyPrefix: 'plans.cancel.hook',
+                        introText: '取消后将按顺序执行以下钩子（可取消勾选跳过本次执行；Agent 提议的自定义命令默认不勾选，需确认后执行）：',
+                        onChanged: (id, value) =>
+                            setState(() => _checked[id] = value),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                FButton(
+                  key: const Key('plans.cancel.dismiss'),
+                  variant: FButtonVariant.outline,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(),
+                  child: const Text('暂不取消'),
+                ),
+                const SizedBox(width: 8),
+                FButton(
+                  key: const Key('plans.cancel.confirm'),
+                  variant: FButtonVariant.destructive,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: _confirm,
+                  child: const Text('确认取消'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
