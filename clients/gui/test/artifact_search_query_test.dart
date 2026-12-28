@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/search/structured_search_query.dart';
 import 'package:superagent_gui/features/tickets/state/artifact_search_query.dart';
 
 void main() {
@@ -73,19 +74,19 @@ void main() {
 
   String? resolveProject(DeliverableView d) => d.project;
 
-  group('ArtifactSearchQuery.parse', () {
+  group('parseArtifactSearchQuery', () {
     test(
       'parses qualifiers, aliases, negation, quotes, comma lists, and URLs',
       () {
         const input =
             'kind:document,report -role:Coder project:"my app" repo:superagent '
             'https://github.com/org/repo/pull/1 "auth audit" -draft -';
-        final parsed = ArtifactSearchQuery.parse(input);
+        final parsed = parseArtifactSearchQuery(input);
         expect(parsed.tokens.length, 8);
 
         final t0 = parsed.tokens[0];
-        expect(t0.kind, ArtifactTokenKind.qualifier);
-        expect(t0.qualifierKey, ArtifactQualifierKey.type);
+        expect(t0.kind, StructuredTokenKind.qualifier);
+        expect(t0.qualifierKey, 'type');
         expect(t0.rawKey, 'kind');
         expect(t0.negated, isFalse);
         expect(t0.values, ['document', 'report']);
@@ -95,38 +96,38 @@ void main() {
         expect(t0.end, 'kind:document,report'.length);
 
         final t1 = parsed.tokens[1];
-        expect(t1.kind, ArtifactTokenKind.qualifier);
-        expect(t1.qualifierKey, ArtifactQualifierKey.role);
+        expect(t1.kind, StructuredTokenKind.qualifier);
+        expect(t1.qualifierKey, 'role');
         expect(t1.negated, isTrue);
         expect(t1.values, ['Coder']);
 
         final t2 = parsed.tokens[2];
-        expect(t2.kind, ArtifactTokenKind.qualifier);
-        expect(t2.qualifierKey, ArtifactQualifierKey.project);
+        expect(t2.kind, StructuredTokenKind.qualifier);
+        expect(t2.qualifierKey, 'project');
         expect(t2.isQuoted, isTrue);
         expect(t2.values, ['my app']);
 
         final t3 = parsed.tokens[3];
-        expect(t3.kind, ArtifactTokenKind.qualifier);
-        expect(t3.qualifierKey, ArtifactQualifierKey.project);
+        expect(t3.kind, StructuredTokenKind.qualifier);
+        expect(t3.qualifierKey, 'project');
         expect(t3.values, ['superagent']);
 
         final t4 = parsed.tokens[4];
-        expect(t4.kind, ArtifactTokenKind.text);
+        expect(t4.kind, StructuredTokenKind.text);
         expect(t4.term, 'https://github.com/org/repo/pull/1');
 
         final t5 = parsed.tokens[5];
-        expect(t5.kind, ArtifactTokenKind.text);
+        expect(t5.kind, StructuredTokenKind.text);
         expect(t5.isQuoted, isTrue);
         expect(t5.term, 'auth audit');
 
         final t6 = parsed.tokens[6];
-        expect(t6.kind, ArtifactTokenKind.text);
+        expect(t6.kind, StructuredTokenKind.text);
         expect(t6.negated, isTrue);
         expect(t6.term, 'draft');
 
         final t7 = parsed.tokens[7];
-        expect(t7.kind, ArtifactTokenKind.text);
+        expect(t7.kind, StructuredTokenKind.text);
         expect(t7.negated, isFalse);
         expect(t7.term, '');
         expect(t7.hasValue, isFalse);
@@ -134,17 +135,17 @@ void main() {
     );
 
     test('handles unclosed quotes gracefully while typing', () {
-      final parsed = ArtifactSearchQuery.parse('project:"my');
+      final parsed = parseArtifactSearchQuery('project:"my');
       expect(parsed.tokens.length, 1);
       final t = parsed.tokens.first;
-      expect(t.kind, ArtifactTokenKind.qualifier);
-      expect(t.qualifierKey, ArtifactQualifierKey.project);
+      expect(t.kind, StructuredTokenKind.qualifier);
+      expect(t.qualifierKey, 'project');
       expect(t.values, ['my']);
       expect(t.isQuoted, isTrue);
     });
 
     test('treats unknown colon tokens like times as plain text', () {
-      final parsed = ArtifactSearchQuery.parse('12:30 foo:bar');
+      final parsed = parseArtifactSearchQuery('12:30 foo:bar');
       expect(parsed.activeQualifiers, isEmpty);
       expect(parsed.textTokens.map((t) => t.term).toList(), [
         '12:30',
@@ -153,12 +154,17 @@ void main() {
     });
   });
 
-  group('ArtifactSearchQuery.matches', () {
+  group('matchesArtifactSearchQuery', () {
     List<int> matchIds(String raw) {
-      final q = ArtifactSearchQuery.parse(raw);
+      final q = parseArtifactSearchQuery(raw);
       return [
         for (final d in sampleDeliverables)
-          if (q.matches(d, resolvedProject: resolveProject(d))) d.reportId,
+          if (matchesArtifactSearchQuery(
+            q,
+            d,
+            resolvedProject: resolveProject(d),
+          ))
+            d.reportId,
       ];
     }
 
@@ -211,20 +217,25 @@ void main() {
   });
 
   group('Facets and autocomplete suggestions', () {
-    late ArtifactSearchFacets facets;
+    late StructuredSearchFacets facets;
 
     setUp(() {
-      facets = ArtifactSearchFacets.fromDeliverables(
+      facets = buildArtifactSearchFacets(
         sampleDeliverables,
         resolveProject: resolveProject,
       );
     });
 
     test('empty input suggests qualifiers and quick filters', () {
-      final state = computeArtifactSuggestions('', 0, facets);
-      expect(state.mode, ArtifactSuggestionMode.qualifiers);
+      final state = computeStructuredSuggestions(
+        '',
+        0,
+        kArtifactSearchSchema,
+        facets,
+      );
+      expect(state.mode, StructuredSuggestionMode.qualifiers);
       final qualIds = state.items
-          .where((i) => i.kind == ArtifactSuggestionKind.qualifier)
+          .where((i) => i.kind == StructuredSuggestionKind.qualifier)
           .map((i) => i.insertText)
           .toList();
       expect(
@@ -232,7 +243,7 @@ void main() {
         containsAll(['type:', 'project:', 'role:', 'is:', 'plan:', 'ticket:']),
       );
       final quickIds = state.items
-          .where((i) => i.kind == ArtifactSuggestionKind.quickFilter)
+          .where((i) => i.kind == StructuredSuggestionKind.quickFilter)
           .map((i) => i.insertText)
           .toList();
       expect(quickIds, ['is:curated', 'is:pr', 'is:file', 'is:plan']);
@@ -240,110 +251,166 @@ void main() {
 
     test('prefix matches qualifiers strictly without triggering on plain search words', () {
       expect(
-        computeArtifactSuggestions(
+        computeStructuredSuggestions(
           'pro',
           3,
+          kArtifactSearchSchema,
           facets,
         ).items.map((i) => i.insertText).toList(),
         ['project:'],
       );
       expect(
-        computeArtifactSuggestions(
+        computeStructuredSuggestions(
           '项目',
           2,
+          kArtifactSearchSchema,
           facets,
         ).items.map((i) => i.insertText).toList(),
         ['project:'],
       );
       expect(
-        computeArtifactSuggestions(
+        computeStructuredSuggestions(
           '-r',
           2,
+          kArtifactSearchSchema,
           facets,
         ).items.map((i) => i.syntaxBadge).toList(),
         ['-role:'],
       );
       expect(
-        computeArtifactSuggestions('report', 6, facets).mode,
-        ArtifactSuggestionMode.none,
+        computeStructuredSuggestions(
+          'report',
+          6,
+          kArtifactSearchSchema,
+          facets,
+        ).mode,
+        StructuredSuggestionMode.none,
       );
       expect(
-        computeArtifactSuggestions('beta/api', 8, facets).mode,
-        ArtifactSuggestionMode.none,
+        computeStructuredSuggestions(
+          'beta/api',
+          8,
+          kArtifactSearchSchema,
+          facets,
+        ).mode,
+        StructuredSuggestionMode.none,
       );
       expect(
-        computeArtifactSuggestions('inbox', 5, facets).mode,
-        ArtifactSuggestionMode.none,
+        computeStructuredSuggestions(
+          'inbox',
+          5,
+          kArtifactSearchSchema,
+          facets,
+        ).mode,
+        StructuredSuggestionMode.none,
       );
     });
 
     test('value suggestions support prefix filtering, negation, Chinese labels, and selected flags', () {
-      final projState = computeArtifactSuggestions('project:', 8, facets);
-      expect(projState.mode, ArtifactSuggestionMode.qualifierValues);
-      expect(projState.activeQualifier, ArtifactQualifierKey.project);
+      final projState = computeStructuredSuggestions(
+        'project:',
+        8,
+        kArtifactSearchSchema,
+        facets,
+      );
+      expect(projState.mode, StructuredSuggestionMode.qualifierValues);
+      expect(projState.activeQualifierKey, 'project');
       expect(projState.items.map((i) => i.insertText).toList(), [
         'superagent',
         'my app',
       ]);
       expect(projState.items.first.count, 2);
 
-      final selectedState = computeArtifactSuggestions(
+      final selectedState = computeStructuredSuggestions(
         'role:Coder',
         10,
+        kArtifactSearchSchema,
         facets,
       );
       expect(selectedState.items.single.selected, isTrue);
 
-      final negatedState = computeArtifactSuggestions('-role:co', 8, facets);
+      final negatedState = computeStructuredSuggestions(
+        '-role:co',
+        8,
+        kArtifactSearchSchema,
+        facets,
+      );
       expect(negatedState.negated, isTrue);
       expect(negatedState.items.map((i) => i.insertText).toList(), ['Coder']);
 
-      final zhTypeState = computeArtifactSuggestions('type:报', 6, facets);
+      final zhTypeState = computeStructuredSuggestions(
+        'type:报',
+        6,
+        kArtifactSearchSchema,
+        facets,
+      );
       expect(zhTypeState.items.map((i) => i.insertText).toList(), ['report']);
     });
 
-    test('applyArtifactSuggestion quotes spaces, keeps qualifier open, and toggles quick filters', () {
-      final qualState = computeArtifactSuggestions('pro', 3, facets);
-      final afterQual = applyArtifactSuggestion(
+    test('applyStructuredSuggestion quotes spaces, keeps qualifier open, and toggles quick filters', () {
+      final qualState = computeStructuredSuggestions(
+        'pro',
+        3,
+        kArtifactSearchSchema,
+        facets,
+      );
+      final afterQual = applyStructuredSuggestion(
         'pro',
         qualState,
         qualState.items.single,
+        kArtifactSearchSchema,
       );
       expect(afterQual.text, 'project:');
       expect(afterQual.cursorOffset, 8);
       expect(qualState.items.single.closeAfterApply, isFalse);
 
-      final valState = computeArtifactSuggestions('project:', 8, facets);
+      final valState = computeStructuredSuggestions(
+        'project:',
+        8,
+        kArtifactSearchSchema,
+        facets,
+      );
       final myApp = valState.items.firstWhere((i) => i.insertText == 'my app');
-      final afterVal = applyArtifactSuggestion('project:', valState, myApp);
+      final afterVal = applyStructuredSuggestion(
+        'project:',
+        valState,
+        myApp,
+        kArtifactSearchSchema,
+      );
       expect(afterVal.text, 'project:"my app" ');
       expect(afterVal.cursorOffset, afterVal.text.length);
       expect(myApp.closeAfterApply, isTrue);
 
-      final quickState = computeArtifactSuggestions('is:curated ', 11, facets);
+      final quickState = computeStructuredSuggestions(
+        'is:curated ',
+        11,
+        kArtifactSearchSchema,
+        facets,
+      );
       final curatedQuick = quickState.items.firstWhere(
         (i) => i.insertText == 'is:curated',
       );
       expect(curatedQuick.selected, isTrue);
-      final afterToggleOff = applyArtifactSuggestion(
+      final afterToggleOff = applyStructuredSuggestion(
         'is:curated ',
         quickState,
         curatedQuick,
+        kArtifactSearchSchema,
       );
       expect(afterToggleOff.text, '');
       expect(afterToggleOff.cursorOffset, 0);
     });
 
-    test('removeArtifactToken collapses whitespace cleanly', () {
+    test('removeStructuredToken collapses whitespace cleanly', () {
       const raw = 'project:superagent -role:Coder inbox';
-      final parsed = ArtifactSearchQuery.parse(raw);
-      expect(removeArtifactToken(raw, parsed.tokens[0]), '-role:Coder inbox');
+      final parsed = parseArtifactSearchQuery(raw);
+      expect(removeStructuredToken(raw, parsed.tokens[0]), '-role:Coder inbox');
       expect(
-        removeArtifactToken(raw, parsed.tokens[1]),
+        removeStructuredToken(raw, parsed.tokens[1]),
         'project:superagent inbox',
       );
       expect(
-        removeArtifactToken(raw, parsed.tokens[2]),
+        removeStructuredToken(raw, parsed.tokens[2]),
         'project:superagent -role:Coder',
       );
     });

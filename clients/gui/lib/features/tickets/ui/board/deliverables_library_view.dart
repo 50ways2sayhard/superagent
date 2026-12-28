@@ -95,10 +95,14 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
       }
     }
 
-    final parsedQuery = ArtifactSearchQuery.parse(activeQuery);
+    final parsedQuery = parseArtifactSearchQuery(activeQuery);
     final filtered = libraryArtifacts
         .where(
-          (d) => parsedQuery.matches(d, resolvedProject: resolveProject(d)),
+          (d) => matchesArtifactSearchQuery(
+            parsedQuery,
+            d,
+            resolvedProject: resolveProject(d),
+          ),
         )
         .toList();
 

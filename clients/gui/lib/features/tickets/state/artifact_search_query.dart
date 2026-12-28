@@ -90,41 +90,6 @@ String _statusDisplayLabel(String status) => switch (status) {
   _ => status,
 };
 
-enum ArtifactQualifierKey {
-  type,
-  project,
-  role,
-  isFlag,
-  has,
-  plan,
-  ticket,
-  status,
-}
-
-ArtifactQualifierKey? _qualifierKeyFromName(String? name) => switch (name) {
-  'type' => ArtifactQualifierKey.type,
-  'project' => ArtifactQualifierKey.project,
-  'role' => ArtifactQualifierKey.role,
-  'is' => ArtifactQualifierKey.isFlag,
-  'has' => ArtifactQualifierKey.has,
-  'plan' => ArtifactQualifierKey.plan,
-  'ticket' => ArtifactQualifierKey.ticket,
-  'status' => ArtifactQualifierKey.status,
-  _ => null,
-};
-
-String artifactQualifierCanonicalName(ArtifactQualifierKey key) =>
-    switch (key) {
-      ArtifactQualifierKey.type => 'type',
-      ArtifactQualifierKey.project => 'project',
-      ArtifactQualifierKey.role => 'role',
-      ArtifactQualifierKey.isFlag => 'is',
-      ArtifactQualifierKey.has => 'has',
-      ArtifactQualifierKey.plan => 'plan',
-      ArtifactQualifierKey.ticket => 'ticket',
-      ArtifactQualifierKey.status => 'status',
-    };
-
 String _artifactDisplayTypeFormatter(String raw) =>
     artifactKindDisplayLabel(normalizeArtifactKindValue(raw));
 
@@ -211,89 +176,41 @@ final StructuredSearchSchema kArtifactSearchSchema = StructuredSearchSchema(
   },
 );
 
-enum ArtifactTokenKind { qualifier, text }
+StructuredSearchQuery parseArtifactSearchQuery(String input) =>
+    StructuredSearchQuery.parse(input, kArtifactSearchSchema);
 
-class ArtifactQueryToken {
-  final StructuredQueryToken inner;
-
-  const ArtifactQueryToken(this.inner);
-
-  int get start => inner.start;
-  int get end => inner.end;
-  String get rawText => inner.rawText;
-  ArtifactTokenKind get kind => inner.kind == StructuredTokenKind.qualifier
-      ? ArtifactTokenKind.qualifier
-      : ArtifactTokenKind.text;
-  bool get negated => inner.negated;
-  bool get isQuoted => inner.isQuoted;
-  ArtifactQualifierKey? get qualifierKey =>
-      _qualifierKeyFromName(inner.qualifierKey);
-  String? get rawKey => inner.rawKey;
-  int? get colonIndex => inner.colonIndex;
-  int? get valueStart => inner.valueStart;
-  String get value => inner.value;
-  List<String> get values => inner.values;
-  String get term => inner.term;
-  bool get hasValue => inner.hasValue;
-  String get canonicalKeyName => inner.canonicalKeyName;
-}
-
-class ArtifactSearchQuery {
-  final StructuredSearchQuery inner;
-
-  const ArtifactSearchQuery(this.inner);
-
-  factory ArtifactSearchQuery.parse(String input) => ArtifactSearchQuery(
-    StructuredSearchQuery.parse(input, kArtifactSearchSchema),
+bool matchesArtifactSearchQuery(
+  StructuredSearchQuery query,
+  DeliverableView d, {
+  String? resolvedProject,
+}) {
+  if (d.kind == 'handoff') return false;
+  return query.matches(
+    matchQualifier: (key, val) =>
+        _matchesArtifactQualifier(d, key, val, resolvedProject),
+    buildHaystack: () {
+      final primaryKind = artifactPrimaryKindOf(d);
+      final rawKind = d.kind;
+      return [
+        d.title ?? '',
+        d.body ?? '',
+        d.ticketTitle ?? '',
+        d.ticketId,
+        resolvedProject ?? '',
+        d.role ?? '',
+        primaryKind,
+        artifactKindDisplayLabel(primaryKind),
+        rawKind ?? '',
+        rawKind != null ? artifactKindDisplayLabel(rawKind) : '',
+        d.curated ? '精选 curated' : '',
+        d.planTitle ?? '',
+        d.planSlug ?? '',
+        d.pr ?? '',
+        ...d.allFilePaths,
+        ...d.links,
+      ].join(' ');
+    },
   );
-
-  String get raw => inner.raw;
-
-  List<ArtifactQueryToken> get tokens => [
-    for (final t in inner.tokens) ArtifactQueryToken(t),
-  ];
-
-  List<ArtifactQueryToken> get activeQualifiers => [
-    for (final t in inner.activeQualifiers) ArtifactQueryToken(t),
-  ];
-
-  List<ArtifactQueryToken> get textTokens => [
-    for (final t in inner.textTokens) ArtifactQueryToken(t),
-  ];
-
-  bool get hasRawInput => inner.hasRawInput;
-  bool get hasActiveFilters => inner.hasActiveFilters;
-  bool get isEmpty => inner.isEmpty;
-
-  bool matches(DeliverableView d, {String? resolvedProject}) {
-    if (d.kind == 'handoff') return false;
-    return inner.matches(
-      matchQualifier: (key, val) =>
-          _matchesArtifactQualifier(d, key, val, resolvedProject),
-      buildHaystack: () {
-        final primaryKind = artifactPrimaryKindOf(d);
-        final rawKind = d.kind;
-        return [
-          d.title ?? '',
-          d.body ?? '',
-          d.ticketTitle ?? '',
-          d.ticketId,
-          resolvedProject ?? '',
-          d.role ?? '',
-          primaryKind,
-          artifactKindDisplayLabel(primaryKind),
-          rawKind ?? '',
-          rawKind != null ? artifactKindDisplayLabel(rawKind) : '',
-          d.curated ? '精选 curated' : '',
-          d.planTitle ?? '',
-          d.planSlug ?? '',
-          d.pr ?? '',
-          ...d.allFilePaths,
-          ...d.links,
-        ].join(' ');
-      },
-    );
-  }
 }
 
 bool _matchesArtifactQualifier(
@@ -543,93 +460,3 @@ StructuredSearchFacets buildArtifactSearchFacets(
     },
   );
 }
-
-class ArtifactSearchFacets {
-  final StructuredSearchFacets inner;
-
-  const ArtifactSearchFacets(this.inner);
-
-  factory ArtifactSearchFacets.fromDeliverables(
-    List<DeliverableView> items, {
-    required String? Function(DeliverableView) resolveProject,
-  }) => ArtifactSearchFacets(
-    buildArtifactSearchFacets(items, resolveProject: resolveProject),
-  );
-}
-
-enum ArtifactSuggestionMode { none, qualifiers, qualifierValues }
-
-enum ArtifactSuggestionKind { qualifier, value, quickFilter }
-
-class ArtifactSuggestion {
-  final StructuredSuggestion inner;
-
-  const ArtifactSuggestion(this.inner);
-
-  String get id => inner.id;
-  ArtifactSuggestionKind get kind => switch (inner.kind) {
-    StructuredSuggestionKind.qualifier => ArtifactSuggestionKind.qualifier,
-    StructuredSuggestionKind.value => ArtifactSuggestionKind.value,
-    StructuredSuggestionKind.quickFilter => ArtifactSuggestionKind.quickFilter,
-  };
-  ArtifactQualifierKey? get qualifierKey =>
-      _qualifierKeyFromName(inner.qualifierKey);
-  bool get negated => inner.negated;
-  String get insertText => inner.insertText;
-  String get title => inner.title;
-  String? get subtitle => inner.subtitle;
-  String? get syntaxBadge => inner.syntaxBadge;
-  int? get count => inner.count;
-  bool get selected => inner.selected;
-  bool get closeAfterApply => inner.closeAfterApply;
-}
-
-class ArtifactSuggestionState {
-  final StructuredSuggestionState inner;
-
-  const ArtifactSuggestionState(this.inner);
-
-  ArtifactSuggestionMode get mode => switch (inner.mode) {
-    StructuredSuggestionMode.none => ArtifactSuggestionMode.none,
-    StructuredSuggestionMode.qualifiers => ArtifactSuggestionMode.qualifiers,
-    StructuredSuggestionMode.qualifierValues =>
-      ArtifactSuggestionMode.qualifierValues,
-  };
-  ArtifactQualifierKey? get activeQualifier =>
-      _qualifierKeyFromName(inner.activeQualifierKey);
-  bool get negated => inner.negated;
-  int get replaceStart => inner.replaceStart;
-  int get replaceEnd => inner.replaceEnd;
-  List<ArtifactSuggestion> get items => [
-    for (final i in inner.items) ArtifactSuggestion(i),
-  ];
-  bool get isEmpty => inner.isEmpty;
-  bool get isNotEmpty => inner.isNotEmpty;
-}
-
-ArtifactSuggestionState computeArtifactSuggestions(
-  String text,
-  int cursorOffset,
-  ArtifactSearchFacets facets,
-) => ArtifactSuggestionState(
-  computeStructuredSuggestions(
-    text,
-    cursorOffset,
-    kArtifactSearchSchema,
-    facets.inner,
-  ),
-);
-
-({String text, int cursorOffset}) applyArtifactSuggestion(
-  String text,
-  ArtifactSuggestionState state,
-  ArtifactSuggestion item,
-) => applyStructuredSuggestion(
-  text,
-  state.inner,
-  item.inner,
-  kArtifactSearchSchema,
-);
-
-String removeArtifactToken(String text, ArtifactQueryToken token) =>
-    removeStructuredToken(text, token.inner);

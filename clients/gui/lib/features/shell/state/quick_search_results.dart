@@ -119,11 +119,15 @@ List<QuickSearchItem> buildQuickSearchItems({
   }
 
   // 3. Deliverables (excluding internal handoffs)
-  final parsedArtifact = ArtifactSearchQuery.parse(trimmed);
+  final parsedArtifact = parseArtifactSearchQuery(trimmed);
   final matchedDeliverables = deliverables.where((d) {
     if (d.kind == 'handoff') return false;
     if (trimmed.isEmpty) return true;
-    return parsedArtifact.matches(d, resolvedProject: resolveProject(d));
+    return matchesArtifactSearchQuery(
+      parsedArtifact,
+      d,
+      resolvedProject: resolveProject(d),
+    );
   }).toList();
   for (final d in matchedDeliverables.take(limit)) {
     final resolvedProject = resolveProject(d);
