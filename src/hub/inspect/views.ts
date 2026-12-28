@@ -1253,49 +1253,102 @@ interface TicketDeliverableState {
   missingPr: boolean
 }
 
-function deliverablesWithBoundedBatches(
-  c: InspectCtx,
-  filter: DeliverableFilter,
-  scopedInitiator: string | undefined,
-  effectiveLimit: number,
-  curatedContext:
-    | { mode: 'exclude'; reportIds: Set<number>; prs: Set<string> }
-    | { mode: 'include'; rows: PlanArtifactWithPlanRecord[]; views: DeliverableView[] },
-): DeliverableView[] {
-  const ticketStates = new Map<string, TicketDeliverableState>()
-  const seenReportIds = new Set<number>()
-  const hydratedTicketIds = new Set<string>()
-  const hydratedPlanIds = new Set<number>()
-  const hydratedPrs = new Set<string>()
-  const pendingPrHydrationTickets = new Set<string>()
-  const dirtyTicketIds = new Set<string>()
-  const newTicketIds: string[] = []
+type CuratedDeliverableContext =
+  | { mode: 'exclude'; reportIds: Set<number>; prs: Set<string> }
+  | { mode: 'include'; rows: PlanArtifactWithPlanRecord[]; views: DeliverableView[] }
+
+class IncrementalDeliverablesIndex {
+  private readonly c: InspectCtx
+  private readonly filter: DeliverableFilter
+  private readonly curatedContext: CuratedDeliverableContext
+  private readonly hasCurated: boolean
+
+  private readonly ticketStates = new Map<string, TicketDeliverableState>()
+  private readonly seenReportIds = new Set<number>()
+  private readonly hydratedTicketIds = new Set<string>()
+  private readonly hydratedPlanIds = new Set<number>()
+  private readonly hydratedPrs = new Set<string>()
+  private readonly pendingPrHydrationTickets = new Set<string>()
+  private readonly dirtyTicketIds = new Set<string>()
+  private readonly newTicketIds: string[] = []
 
   // Incremental PR merge groups (raw per-ticket DeliverableView objects stay immutable).
-  const prGroupRaw = new Map<string, Map<number, DeliverableView>>()
-  const mergedPrDeliverables = new Map<string, DeliverableView>()
+  private readonly prGroupRaw = new Map<string, Map<number, DeliverableView>>()
+  private readonly mergedPrDeliverables = new Map<string, DeliverableView>()
 
   // Incremental matched output items keyed by stable group/item ID.
-  const matchedItems = new Map<string, DeliverableView>()
+  private readonly matchedItems = new Map<string, DeliverableView>()
+  private matchesDirty = true
+  private sortedMatchesCache: DeliverableView[] = []
 
   // Pre-indexed curated state when mode === 'include' and curated artifacts exist.
-  const hasCurated = curatedContext.mode === 'include' && curatedContext.rows.length > 0
-  const curatedIndexByReportId = new Map<number, number>()
-  const curatedIndexByPr = new Map<string, number>()
-  const curatedIndicesByPr = new Map<string, number[]>()
-  const curatedNonPrTicketIds = new Set<string>()
-  const curatedContributors: Map<string, DeliverableView>[] = []
-  const enrichedCurated: DeliverableView[] = []
-  const ticketItemCuratedTarget = new Map<string, number>()
-  const nonPrContentGroups = new Map<string, Map<string, DeliverableView>>()
-  const nonPrItemContentKey = new Map<string, string>()
+  private readonly curatedIndexByReportId = new Map<number, number>()
+  private readonly curatedIndexByPr = new Map<string, number>()
+  private readonly curatedIndicesByPr = new Map<string, number[]>()
+  private readonly curatedNonPrTicketIds = new Set<string>()
+  private readonly curatedContributors: Map<string, DeliverableView>[] = []
+  private readonly enrichedCurated: DeliverableView[] = []
+  private readonly ticketItemCuratedTarget = new Map<string, number>()
+  private readonly nonPrContentGroups = new Map<string, Map<string, DeliverableView>>()
+  private readonly nonPrItemContentKey = new Map<string, string>()
 
-  const syncContentGroup = (contentKey: string): void => {
-    const group = nonPrContentGroups.get(contentKey)
+  constructor(c: InspectCtx, filter: DeliverableFilter, curatedContext: CuratedDeliverableContext) {
+    this.c = c
+    this.filter = filter
+    this.curatedContext = curatedContext
+    this.hasCurated = curatedContext.mode === 'include' && curatedContext.rows.length > 0
+    this.initCuratedIndex()
+  }
+
+  get matchCount(): number {
+    return this.matchedItems.size
+  }
+
+  private setMatchedItem(key: string, view: DeliverableView): void {
+    this.matchedItems.set(key, view)
+    this.matchesDirty = true
+  }
+
+  private deleteMatchedItem(key: string): void {
+    if (this.matchedItems.delete(key)) {
+      this.matchesDirty = true
+    }
+  }
+
+  private initCuratedIndex(): void {
+    if (!this.hasCurated || this.curatedContext.mode !== 'include') return
+    const initialDirty = new Set<number>()
+    for (let i = 0; i < this.curatedContext.rows.length; i++) {
+      const row = this.curatedContext.rows[i]
+      const view = this.curatedContext.views[i]
+      this.curatedContributors.push(new Map())
+      this.enrichedCurated.push(cloneDeliverableView(view))
+      if (typeof row.sourceReportId === 'number') {
+        this.curatedIndexByReportId.set(row.sourceReportId, i)
+      }
+      if (view.pr) {
+        const norm = normalizePrUrl(view.pr)
+        this.curatedIndexByPr.set(norm, i)
+        let list = this.curatedIndicesByPr.get(norm)
+        if (!list) {
+          list = []
+          this.curatedIndicesByPr.set(norm, list)
+        }
+        list.push(i)
+      } else {
+        this.curatedNonPrTicketIds.add(view.ticketId)
+      }
+      initialDirty.add(i)
+    }
+    this.rebuildCuratedIndices(initialDirty)
+  }
+
+  private syncContentGroup(contentKey: string): void {
+    const group = this.nonPrContentGroups.get(contentKey)
     const matchKey = `ck:${contentKey}`
     if (!group || group.size === 0) {
-      nonPrContentGroups.delete(contentKey)
-      matchedItems.delete(matchKey)
+      this.nonPrContentGroups.delete(contentKey)
+      this.deleteMatchedItem(matchKey)
       return
     }
     let best: DeliverableView | undefined
@@ -1304,40 +1357,42 @@ function deliverablesWithBoundedBatches(
         best = candidate
       }
     }
-    if (best && matchesDeliverableFilter(best, filter)) {
-      matchedItems.set(matchKey, best)
+    if (best && matchesDeliverableFilter(best, this.filter)) {
+      this.setMatchedItem(matchKey, best)
     } else {
-      matchedItems.delete(matchKey)
+      this.deleteMatchedItem(matchKey)
     }
   }
 
-  const setNonPrContentItem = (itemKey: string, view: DeliverableView | undefined): void => {
-    const prevCk = nonPrItemContentKey.get(itemKey)
+  private setNonPrContentItem(itemKey: string, view: DeliverableView | undefined): void {
+    const prevCk = this.nonPrItemContentKey.get(itemKey)
     const nextCk = view ? deliverableContentKey(view) : undefined
     if (prevCk !== undefined && prevCk !== nextCk) {
-      nonPrContentGroups.get(prevCk)?.delete(itemKey)
-      syncContentGroup(prevCk)
+      this.nonPrContentGroups.get(prevCk)?.delete(itemKey)
+      this.syncContentGroup(prevCk)
     }
     if (view && nextCk !== undefined) {
-      let group = nonPrContentGroups.get(nextCk)
+      let group = this.nonPrContentGroups.get(nextCk)
       if (!group) {
         group = new Map()
-        nonPrContentGroups.set(nextCk, group)
+        this.nonPrContentGroups.set(nextCk, group)
       }
       group.set(itemKey, view)
-      nonPrItemContentKey.set(itemKey, nextCk)
-      syncContentGroup(nextCk)
+      this.nonPrItemContentKey.set(itemKey, nextCk)
+      this.syncContentGroup(nextCk)
     } else {
-      nonPrItemContentKey.delete(itemKey)
+      this.nonPrItemContentKey.delete(itemKey)
     }
   }
 
-  const rebuildCuratedIndices = (dirtyCurated: Set<number>): void => {
-    if (!hasCurated || dirtyCurated.size === 0 || curatedContext.mode !== 'include') return
+  private rebuildCuratedIndices(dirtyCurated: Set<number>): void {
+    if (!this.hasCurated || dirtyCurated.size === 0 || this.curatedContext.mode !== 'include') {
+      return
+    }
     const dirtyCuratedPrs = new Set<string>()
     for (const idx of dirtyCurated) {
-      const view = cloneDeliverableView(curatedContext.views[idx])
-      const contribs = curatedContributors[idx]
+      const view = cloneDeliverableView(this.curatedContext.views[idx])
+      const contribs = this.curatedContributors[idx]
       if (contribs.size > 0) {
         const sorted =
           contribs.size === 1
@@ -1349,152 +1404,125 @@ function deliverablesWithBoundedBatches(
           view.projectId ??= d.projectId
         }
       }
-      enrichedCurated[idx] = view
+      this.enrichedCurated[idx] = view
       if (view.pr) {
         dirtyCuratedPrs.add(normalizePrUrl(view.pr))
       } else {
-        setNonPrContentItem(`curated:${idx}`, view)
+        this.setNonPrContentItem(`curated:${idx}`, view)
       }
     }
     for (const normPr of dirtyCuratedPrs) {
-      const indices = curatedIndicesByPr.get(normPr)!
-      const views = indices.map((i) => enrichedCurated[i])
+      const indices = this.curatedIndicesByPr.get(normPr)!
+      const views = indices.map((i) => this.enrichedCurated[i])
       if (views.length > 1) views.sort(compareDeliverablesDesc)
       const merged = views.length === 1 ? views[0] : mergeDeliverablesByPr(views)[0]
       const matchKey = `curated-pr:${normPr}`
-      if (matchesDeliverableFilter(merged, filter)) {
-        matchedItems.set(matchKey, merged)
+      if (matchesDeliverableFilter(merged, this.filter)) {
+        this.setMatchedItem(matchKey, merged)
       } else {
-        matchedItems.delete(matchKey)
+        this.deleteMatchedItem(matchKey)
       }
     }
   }
 
-  if (hasCurated && curatedContext.mode === 'include') {
-    const initialDirty = new Set<number>()
-    for (let i = 0; i < curatedContext.rows.length; i++) {
-      const row = curatedContext.rows[i]
-      const view = curatedContext.views[i]
-      curatedContributors.push(new Map())
-      enrichedCurated.push(cloneDeliverableView(view))
-      if (typeof row.sourceReportId === 'number') {
-        curatedIndexByReportId.set(row.sourceReportId, i)
-      }
-      if (view.pr) {
-        const norm = normalizePrUrl(view.pr)
-        curatedIndexByPr.set(norm, i)
-        let list = curatedIndicesByPr.get(norm)
-        if (!list) {
-          list = []
-          curatedIndicesByPr.set(norm, list)
-        }
-        list.push(i)
-      } else {
-        curatedNonPrTicketIds.add(view.ticketId)
-      }
-      initialDirty.add(i)
-    }
-    rebuildCuratedIndices(initialDirty)
-  }
-
-  const removeTicketDeliverable = (itemKey: string, dirtyCurated: Set<number>): void => {
-    if (hasCurated) {
-      const prevTarget = ticketItemCuratedTarget.get(itemKey)
+  private removeTicketDeliverable(itemKey: string, dirtyCurated: Set<number>): void {
+    if (this.hasCurated) {
+      const prevTarget = this.ticketItemCuratedTarget.get(itemKey)
       if (prevTarget !== undefined) {
-        ticketItemCuratedTarget.delete(itemKey)
-        curatedContributors[prevTarget].delete(itemKey)
+        this.ticketItemCuratedTarget.delete(itemKey)
+        this.curatedContributors[prevTarget].delete(itemKey)
         dirtyCurated.add(prevTarget)
         return
       }
-      if (nonPrItemContentKey.has(itemKey)) {
-        setNonPrContentItem(itemKey, undefined)
+      if (this.nonPrItemContentKey.has(itemKey)) {
+        this.setNonPrContentItem(itemKey, undefined)
         return
       }
     }
-    matchedItems.delete(itemKey)
+    this.deleteMatchedItem(itemKey)
   }
 
-  const upsertTicketDeliverable = (
+  private upsertTicketDeliverable(
     itemKey: string,
     view: DeliverableView,
     dirtyCurated: Set<number>,
-  ): void => {
-    if (curatedContext.mode === 'exclude') {
+  ): void {
+    if (this.curatedContext.mode === 'exclude') {
       if (
-        curatedContext.reportIds.has(view.reportId) ||
-        (view.pr && curatedContext.prs.has(normalizePrUrl(view.pr)))
+        this.curatedContext.reportIds.has(view.reportId) ||
+        (view.pr && this.curatedContext.prs.has(normalizePrUrl(view.pr)))
       ) {
-        matchedItems.delete(itemKey)
+        this.deleteMatchedItem(itemKey)
         return
       }
-      if (matchesDeliverableFilter(view, filter)) {
-        matchedItems.set(itemKey, view)
+      if (matchesDeliverableFilter(view, this.filter)) {
+        this.setMatchedItem(itemKey, view)
       } else {
-        matchedItems.delete(itemKey)
+        this.deleteMatchedItem(itemKey)
       }
       return
     }
 
-    if (!hasCurated) {
-      if (matchesDeliverableFilter(view, filter)) {
-        matchedItems.set(itemKey, view)
+    if (!this.hasCurated) {
+      if (matchesDeliverableFilter(view, this.filter)) {
+        this.setMatchedItem(itemKey, view)
       } else {
-        matchedItems.delete(itemKey)
+        this.deleteMatchedItem(itemKey)
       }
       return
     }
 
     // curatedByReportId takes precedence over curatedByPr.
-    let targetIdx = curatedIndexByReportId.get(view.reportId)
+    let targetIdx = this.curatedIndexByReportId.get(view.reportId)
     if (targetIdx === undefined && view.pr) {
-      targetIdx = curatedIndexByPr.get(normalizePrUrl(view.pr))
+      targetIdx = this.curatedIndexByPr.get(normalizePrUrl(view.pr))
     }
 
-    const prevTarget = ticketItemCuratedTarget.get(itemKey)
+    const prevTarget = this.ticketItemCuratedTarget.get(itemKey)
     if (prevTarget !== undefined && prevTarget !== targetIdx) {
-      curatedContributors[prevTarget].delete(itemKey)
+      this.curatedContributors[prevTarget].delete(itemKey)
       dirtyCurated.add(prevTarget)
-      ticketItemCuratedTarget.delete(itemKey)
+      this.ticketItemCuratedTarget.delete(itemKey)
     }
 
     if (targetIdx !== undefined) {
       if (prevTarget === undefined) {
-        if (nonPrItemContentKey.has(itemKey)) {
-          setNonPrContentItem(itemKey, undefined)
+        if (this.nonPrItemContentKey.has(itemKey)) {
+          this.setNonPrContentItem(itemKey, undefined)
         } else {
-          matchedItems.delete(itemKey)
+          this.deleteMatchedItem(itemKey)
         }
       }
-      ticketItemCuratedTarget.set(itemKey, targetIdx)
-      curatedContributors[targetIdx].set(itemKey, view)
+      this.ticketItemCuratedTarget.set(itemKey, targetIdx)
+      this.curatedContributors[targetIdx].set(itemKey, view)
       dirtyCurated.add(targetIdx)
       return
     }
 
-    if (!view.pr && curatedNonPrTicketIds.has(view.ticketId)) {
-      matchedItems.delete(itemKey)
-      setNonPrContentItem(itemKey, view)
+    if (!view.pr && this.curatedNonPrTicketIds.has(view.ticketId)) {
+      this.deleteMatchedItem(itemKey)
+      this.setNonPrContentItem(itemKey, view)
     } else {
-      if (nonPrItemContentKey.has(itemKey)) {
-        setNonPrContentItem(itemKey, undefined)
+      if (this.nonPrItemContentKey.has(itemKey)) {
+        this.setNonPrContentItem(itemKey, undefined)
       }
-      if (matchesDeliverableFilter(view, filter)) {
-        matchedItems.set(itemKey, view)
+      if (matchesDeliverableFilter(view, this.filter)) {
+        this.setMatchedItem(itemKey, view)
       } else {
-        matchedItems.delete(itemKey)
+        this.deleteMatchedItem(itemKey)
       }
     }
   }
 
-  const mergeRows = (rows: DeliverableReportRow[]): boolean => {
+  mergeRows(rows: DeliverableReportRow[]): boolean {
     let added = false
     for (const r of rows) {
-      if (seenReportIds.has(r.id)) continue
-      seenReportIds.add(r.id)
+      if (this.seenReportIds.has(r.id)) continue
+      this.seenReportIds.add(r.id)
       added = true
-      let st = ticketStates.get(r.ticketId)
+      let st = this.ticketStates.get(r.ticketId)
       if (!st) {
-        const { role, longLived, meta } = parseTicketDeliverableMeta(c, r)
+        const { role, longLived, meta } = parseTicketDeliverableMeta(this.c, r)
         st = {
           ticketId: r.ticketId,
           role,
@@ -1507,8 +1535,8 @@ function deliverablesWithBoundedBatches(
           nonPrDeliverables: [],
           missingPr: false,
         }
-        ticketStates.set(r.ticketId, st)
-        newTicketIds.push(r.ticketId)
+        this.ticketStates.set(r.ticketId, st)
+        this.newTicketIds.push(r.ticketId)
       } else {
         const prev = st.rows[st.rows.length - 1]
         if (r.at > prev.at || (r.at === prev.at && r.id > prev.id)) {
@@ -1516,31 +1544,31 @@ function deliverablesWithBoundedBatches(
         }
         st.rows.push(r)
       }
-      dirtyTicketIds.add(r.ticketId)
+      this.dirtyTicketIds.add(r.ticketId)
     }
     return added
   }
 
-  const flushDirtyTickets = (): void => {
-    if (dirtyTicketIds.size === 0) return
+  flushDirtyTickets(): void {
+    if (this.dirtyTicketIds.size === 0) return
 
-    if (newTicketIds.length > 0) {
+    if (this.newTicketIds.length > 0) {
       const titleState = getStatesByKeys(
-        c.db,
-        newTicketIds.map((id) => `ticket_title:${id}`),
+        this.c.db,
+        this.newTicketIds.map((id) => `ticket_title:${id}`),
       )
-      for (const id of newTicketIds) {
-        const st = ticketStates.get(id)!
+      for (const id of this.newTicketIds) {
+        const st = this.ticketStates.get(id)!
         st.ticketTitle = titleState.get(`ticket_title:${id}`) ?? st.rows[0].shortName
       }
-      newTicketIds.length = 0
+      this.newTicketIds.length = 0
     }
 
     const dirtyPrs = new Set<string>()
     const dirtyCurated = new Set<number>()
 
-    for (const ticketId of dirtyTicketIds) {
-      const st = ticketStates.get(ticketId)!
+    for (const ticketId of this.dirtyTicketIds) {
+      const st = this.ticketStates.get(ticketId)!
       if (!st.rowsSorted) {
         st.rows.sort((a, b) => b.at - a.at || b.id - a.id)
         st.rowsSorted = true
@@ -1556,10 +1584,10 @@ function deliverablesWithBoundedBatches(
       })
 
       st.missingPr = extracted.missingPr
-      if (extracted.missingPr && !hydratedTicketIds.has(ticketId)) {
-        pendingPrHydrationTickets.add(ticketId)
+      if (extracted.missingPr && !this.hydratedTicketIds.has(ticketId)) {
+        this.pendingPrHydrationTickets.add(ticketId)
       } else {
-        pendingPrHydrationTickets.delete(ticketId)
+        this.pendingPrHydrationTickets.delete(ticketId)
       }
 
       const nextPrDeliverables: { normPr: string; view: DeliverableView }[] = []
@@ -1588,18 +1616,18 @@ function deliverablesWithBoundedBatches(
 
       // Update PR groups for removed/added per-ticket PR deliverables.
       for (const prev of st.prDeliverables) {
-        const group = prGroupRaw.get(prev.normPr)
+        const group = this.prGroupRaw.get(prev.normPr)
         if (group) {
           group.delete(prev.view.reportId)
-          if (group.size === 0) prGroupRaw.delete(prev.normPr)
+          if (group.size === 0) this.prGroupRaw.delete(prev.normPr)
         }
         dirtyPrs.add(prev.normPr)
       }
       for (const next of nextPrDeliverables) {
-        let group = prGroupRaw.get(next.normPr)
+        let group = this.prGroupRaw.get(next.normPr)
         if (!group) {
           group = new Map()
-          prGroupRaw.set(next.normPr, group)
+          this.prGroupRaw.set(next.normPr, group)
         }
         group.set(next.view.reportId, next.view)
         dirtyPrs.add(next.normPr)
@@ -1610,26 +1638,26 @@ function deliverablesWithBoundedBatches(
         const nextNonPrIds = new Set(nextNonPrDeliverables.map((d) => d.reportId))
         for (const prev of st.nonPrDeliverables) {
           if (!nextNonPrIds.has(prev.reportId)) {
-            removeTicketDeliverable(`rep:${prev.reportId}`, dirtyCurated)
+            this.removeTicketDeliverable(`rep:${prev.reportId}`, dirtyCurated)
           }
         }
       }
       for (const next of nextNonPrDeliverables) {
-        upsertTicketDeliverable(`rep:${next.reportId}`, next, dirtyCurated)
+        this.upsertTicketDeliverable(`rep:${next.reportId}`, next, dirtyCurated)
       }
 
       st.prDeliverables = nextPrDeliverables
       st.nonPrDeliverables = nextNonPrDeliverables
     }
-    dirtyTicketIds.clear()
+    this.dirtyTicketIds.clear()
 
     // Recompute only PR groups touched by dirty tickets.
     for (const normPr of dirtyPrs) {
-      const group = prGroupRaw.get(normPr)
+      const group = this.prGroupRaw.get(normPr)
       const itemKey = `pr:${normPr}`
       if (!group || group.size === 0) {
-        mergedPrDeliverables.delete(normPr)
-        removeTicketDeliverable(itemKey, dirtyCurated)
+        this.mergedPrDeliverables.delete(normPr)
+        this.removeTicketDeliverable(itemKey, dirtyCurated)
         continue
       }
       let merged: DeliverableView
@@ -1643,18 +1671,118 @@ function deliverablesWithBoundedBatches(
           mergeDeliverableInto(merged, sorted[i])
         }
       }
-      mergedPrDeliverables.set(normPr, merged)
-      upsertTicketDeliverable(itemKey, merged, dirtyCurated)
+      this.mergedPrDeliverables.set(normPr, merged)
+      this.upsertTicketDeliverable(itemKey, merged, dirtyCurated)
     }
 
     if (dirtyCurated.size > 0) {
-      rebuildCuratedIndices(dirtyCurated)
+      this.rebuildCuratedIndices(dirtyCurated)
     }
   }
 
-  const getSortedMatches = (): DeliverableView[] => {
-    return [...matchedItems.values()].sort(compareDeliverablesDesc)
+  hydrateAboveCutoff(cutoffAt: number, scopedInitiator: string | undefined): boolean {
+    const ticketIdsToHydrate = new Set<string>()
+    const planIdsToHydrate = new Set<number>()
+    const prsToHydrate = new Set<string>()
+
+    for (const ticketId of this.pendingPrHydrationTickets) {
+      if (this.hydratedTicketIds.has(ticketId)) {
+        this.pendingPrHydrationTickets.delete(ticketId)
+        continue
+      }
+      const st = this.ticketStates.get(ticketId)
+      const top = st?.nonPrDeliverables[0]
+      if (!top || top.at < cutoffAt) continue
+      ticketIdsToHydrate.add(ticketId)
+    }
+
+    if (this.curatedContext.mode === 'include') {
+      for (const cRow of this.curatedContext.rows) {
+        if (cRow.updatedAt < cutoffAt) continue
+        if (cRow.sourceTicketId && !this.hydratedTicketIds.has(cRow.sourceTicketId)) {
+          ticketIdsToHydrate.add(cRow.sourceTicketId)
+        }
+        if (cRow.pr) {
+          const norm = normalizePrUrl(cRow.pr)
+          if (!this.hydratedPrs.has(norm)) prsToHydrate.add(norm)
+        }
+        if (
+          !cRow.sourceTicketId &&
+          typeof cRow.sourceReportId === 'number' &&
+          !this.seenReportIds.has(cRow.sourceReportId) &&
+          !this.hydratedPlanIds.has(cRow.planId)
+        ) {
+          planIdsToHydrate.add(cRow.planId)
+        }
+      }
+    }
+
+    for (const [norm, d] of this.mergedPrDeliverables) {
+      if (d.at < cutoffAt) continue
+      if (!this.hydratedPrs.has(norm)) prsToHydrate.add(norm)
+    }
+
+    if (ticketIdsToHydrate.size === 0 && planIdsToHydrate.size === 0 && prsToHydrate.size === 0) {
+      return false
+    }
+
+    let mergedAny = false
+    if (prsToHydrate.size > 0) {
+      const prList = [...prsToHydrate]
+      for (const pr of prList) this.hydratedPrs.add(pr)
+      const prRows = listDeliverableReportRowsForPrs(this.c.db, prList, {
+        planId: this.filter.planId,
+        initiator: scopedInitiator,
+        excludeTicketIds: [...this.hydratedTicketIds],
+      })
+      if (this.mergeRows(prRows)) mergedAny = true
+      for (const r of prRows) {
+        if (!this.hydratedTicketIds.has(r.ticketId)) ticketIdsToHydrate.add(r.ticketId)
+      }
+    }
+
+    if (ticketIdsToHydrate.size > 0) {
+      const ticketList = [...ticketIdsToHydrate]
+      for (const id of ticketList) {
+        this.hydratedTicketIds.add(id)
+        this.pendingPrHydrationTickets.delete(id)
+      }
+      const ticketRows = listDeliverableReportRowsForTickets(this.c.db, ticketList, {
+        planId: this.filter.planId,
+        initiator: scopedInitiator,
+      })
+      if (this.mergeRows(ticketRows)) mergedAny = true
+    }
+
+    if (planIdsToHydrate.size > 0) {
+      const planList = [...planIdsToHydrate]
+      for (const pid of planList) this.hydratedPlanIds.add(pid)
+      const planRows = listDeliverableReportRowsForPlans(this.c.db, planList, {
+        initiator: scopedInitiator,
+      })
+      if (this.mergeRows(planRows)) mergedAny = true
+    }
+
+    return mergedAny
   }
+
+  getSortedMatches(): DeliverableView[] {
+    if (this.matchesDirty) {
+      this.sortedMatchesCache = [...this.matchedItems.values()].sort(compareDeliverablesDesc)
+      this.matchesDirty = false
+    }
+    return this.sortedMatchesCache
+  }
+}
+
+function deliverablesWithBoundedBatches(
+  c: InspectCtx,
+  filter: DeliverableFilter,
+  scopedInitiator: string | undefined,
+  effectiveLimit: number,
+  curatedContext: CuratedDeliverableContext,
+): DeliverableView[] {
+  const index = new IncrementalDeliverablesIndex(c, filter, curatedContext)
 
   let beforeAt: number | undefined
   let beforeId: number | undefined
@@ -1668,7 +1796,7 @@ function deliverablesWithBoundedBatches(
       beforeId,
       limit: batchSize,
     })
-    mergeRows(batch)
+    index.mergeRows(batch)
     const exhausted = batch.length < batchSize
     if (!exhausted) {
       const last = batch[batch.length - 1]
@@ -1676,111 +1804,22 @@ function deliverablesWithBoundedBatches(
       beforeId = last.id
     }
 
-    flushDirtyTickets()
+    index.flushDirtyTickets()
 
     if (exhausted) {
-      return getSortedMatches().slice(0, effectiveLimit)
+      return index.getSortedMatches().slice(0, effectiveLimit)
     }
 
-    if (matchedItems.size >= effectiveLimit && beforeAt !== undefined) {
-      let filtered = getSortedMatches()
+    if (index.matchCount >= effectiveLimit && beforeAt !== undefined) {
+      let filtered = index.getSortedMatches()
       if (filtered[effectiveLimit - 1].at > beforeAt) {
-        while (true) {
-          const cutoffAt = filtered[effectiveLimit - 1].at
-          const ticketIdsToHydrate = new Set<string>()
-          const planIdsToHydrate = new Set<number>()
-          const prsToHydrate = new Set<string>()
-
-          for (const ticketId of pendingPrHydrationTickets) {
-            if (hydratedTicketIds.has(ticketId)) {
-              pendingPrHydrationTickets.delete(ticketId)
-              continue
-            }
-            const st = ticketStates.get(ticketId)
-            const top = st?.nonPrDeliverables[0]
-            if (!top || top.at < cutoffAt) continue
-            ticketIdsToHydrate.add(ticketId)
-          }
-
-          if (curatedContext.mode === 'include') {
-            for (const cRow of curatedContext.rows) {
-              if (cRow.updatedAt < cutoffAt) continue
-              if (cRow.sourceTicketId && !hydratedTicketIds.has(cRow.sourceTicketId)) {
-                ticketIdsToHydrate.add(cRow.sourceTicketId)
-              }
-              if (cRow.pr) {
-                const norm = normalizePrUrl(cRow.pr)
-                if (!hydratedPrs.has(norm)) prsToHydrate.add(norm)
-              }
-              if (
-                !cRow.sourceTicketId &&
-                typeof cRow.sourceReportId === 'number' &&
-                !seenReportIds.has(cRow.sourceReportId) &&
-                !hydratedPlanIds.has(cRow.planId)
-              ) {
-                planIdsToHydrate.add(cRow.planId)
-              }
-            }
-          }
-
-          for (const [norm, d] of mergedPrDeliverables) {
-            if (d.at < cutoffAt) continue
-            if (!hydratedPrs.has(norm)) prsToHydrate.add(norm)
-          }
-
-          if (
-            ticketIdsToHydrate.size === 0 &&
-            planIdsToHydrate.size === 0 &&
-            prsToHydrate.size === 0
-          ) {
-            break
-          }
-
-          let mergedAny = false
-          if (prsToHydrate.size > 0) {
-            const prList = [...prsToHydrate]
-            for (const pr of prList) hydratedPrs.add(pr)
-            const prRows = listDeliverableReportRowsForPrs(c.db, prList, {
-              planId: filter.planId,
-              initiator: scopedInitiator,
-              excludeTicketIds: [...hydratedTicketIds],
-            })
-            if (mergeRows(prRows)) mergedAny = true
-            for (const r of prRows) {
-              if (!hydratedTicketIds.has(r.ticketId)) ticketIdsToHydrate.add(r.ticketId)
-            }
-          }
-
-          if (ticketIdsToHydrate.size > 0) {
-            const ticketList = [...ticketIdsToHydrate]
-            for (const id of ticketList) {
-              hydratedTicketIds.add(id)
-              pendingPrHydrationTickets.delete(id)
-            }
-            const ticketRows = listDeliverableReportRowsForTickets(c.db, ticketList, {
-              planId: filter.planId,
-              initiator: scopedInitiator,
-            })
-            if (mergeRows(ticketRows)) mergedAny = true
-          }
-
-          if (planIdsToHydrate.size > 0) {
-            const planList = [...planIdsToHydrate]
-            for (const pid of planList) hydratedPlanIds.add(pid)
-            const planRows = listDeliverableReportRowsForPlans(c.db, planList, {
-              initiator: scopedInitiator,
-            })
-            if (mergeRows(planRows)) mergedAny = true
-          }
-
-          if (!mergedAny) break
-
-          flushDirtyTickets()
-          if (matchedItems.size < effectiveLimit) {
+        while (index.hydrateAboveCutoff(filtered[effectiveLimit - 1].at, scopedInitiator)) {
+          index.flushDirtyTickets()
+          if (index.matchCount < effectiveLimit) {
             filtered = []
             break
           }
-          filtered = getSortedMatches()
+          filtered = index.getSortedMatches()
           if (filtered[effectiveLimit - 1].at <= beforeAt) {
             break
           }

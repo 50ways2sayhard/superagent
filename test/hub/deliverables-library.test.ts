@@ -1471,3 +1471,258 @@ test('Bounded incremental deliverables preserves PR hydration transitions, curat
     'https://example.com/sib-303',
   ])
 })
+
+test('Bounded incremental deliverables handles cross-batch longLived duplicate contentKey, hydration target switch, and curated:false refill', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  let now = 1_700_000_000_000
+  const planId = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (session_id, slug, title, summary, body_markdown, status, project_id, project_name, initiator, created_at, updated_at)
+         VALUES ('sess-bound', 'plan-bound', 'Plan Bound', 'sum', 'body', 2, 'proj_b', 'bound', 'alice', ?, ?)`,
+      )
+      .run(now, now).lastInsertRowid,
+  )
+
+  const addTicket = (id: string, title: string, opts?: { longLived?: boolean }) => {
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at, plan_id)
+       VALUES (?, ?, '{}', '[]', ?, ?, ?, ?)`,
+    ).run(
+      id,
+      id.toLowerCase(),
+      JSON.stringify(opts?.longLived ? { longLived: true } : {}),
+      JSON.stringify({ role: 'coder', projectId: 'proj_b', project: 'bound', initiator: 'alice' }),
+      now,
+      planId,
+    )
+    setState(db, `ticket_title:${id}`, title)
+  }
+
+  const addReport = (
+    ticketId: string,
+    suffix: string,
+    data: Record<string, unknown>,
+    at: number,
+  ) => {
+    const assignmentId = `A-${ticketId}-${suffix}`
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, 'work', 'done', '', ?)`,
+    ).run(assignmentId, ticketId, at)
+    return insertReport(db, {
+      ticketId,
+      assignmentId,
+      origin: 'role',
+      status: 'ready',
+      data: { status: 'ready', summary: 'ok', ...data },
+      at,
+    })
+  }
+
+  // --- Scenario 1 (older batch): longLived ticket with duplicate non-PR contentKey + distinct non-PR item ---
+  addTicket('T-LL-DUP', 'Long Lived Dup', { longLived: true })
+  const llDupOldReportId = addReport(
+    'T-LL-DUP',
+    '1',
+    {
+      deliverable: { kind: 'document', title: 'Weekly Digest', body: 'identical digest body' },
+    },
+    (now += 10),
+  )
+  addReport(
+    'T-LL-DUP',
+    '2',
+    {
+      deliverable: { kind: 'document', title: 'Distinct Digest', body: 'unique digest body' },
+    },
+    (now += 10),
+  )
+
+  // --- Scenario 2 (older batch): earlier PR #777 report on T-SWITCH-NEW (will be hydrated later) ---
+  addTicket('T-SWITCH-NEW', 'Switch Target Newer')
+  addReport(
+    'T-SWITCH-NEW',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/777',
+      deliverable: { title: 'Switch Initial PR 777', body: 'initial' },
+    },
+    (now += 10),
+  )
+
+  // --- Scenario 3 (older batch): earlier PR #909 reports + truly uncurated fallback tickets ---
+  for (let i = 1; i <= 3; i++) {
+    addTicket(`T-EX-REAL-${i}`, `Uncurated Real ${i}`)
+    addReport(
+      `T-EX-REAL-${i}`,
+      '1',
+      {
+        deliverable: {
+          kind: 'document',
+          title: `ex-target real ${i}`,
+          body: `real uncurated body ${i}`,
+        },
+      },
+      (now += 10),
+    )
+  }
+  for (let i = 1; i <= 3; i++) {
+    addTicket(`T-EX-DISQ-${i}`, `Disqualified By Hydration ${i}`)
+    addReport(
+      `T-EX-DISQ-${i}`,
+      '1',
+      {
+        pr: 'https://github.com/org/repo/pull/909',
+        deliverable: { title: `Initial PR 909 #${i}`, body: 'establishes curated PR' },
+      },
+      (now += 10),
+    )
+  }
+
+  // Filler tickets so Batch 1 (limit=40) strictly separates newer reports from older reports above.
+  for (let i = 0; i < 45; i++) {
+    const id = `T-BOUND-FILL-${i}`
+    addTicket(id, `Bound Fill ${i}`)
+    addReport(
+      id,
+      '1',
+      {
+        deliverable: { kind: 'document', title: `Filler Doc ${i}`, body: `filler body ${i}` },
+      },
+      (now += 10),
+    )
+  }
+
+  // --- Scenario 1 (Batch 1): newer duplicate non-PR contentKey on T-LL-DUP ---
+  const llDupNewReportId = addReport(
+    'T-LL-DUP',
+    '3',
+    {
+      deliverable: { kind: 'document', title: 'Weekly Digest', body: 'identical digest body' },
+    },
+    (now += 100),
+  )
+
+  // --- Scenario 2 (Batch 1): T-SWITCH-OLD initially binds pr:#777 to curatedByPr;
+  // hydration of T-SWITCH-NEW promotes pr:#777's top reportId to switchReportId (curatedByReportId),
+  // switching prevTarget !== targetIdx on itemKey 'pr:https://github.com/org/repo/pull/777'.
+  addTicket('T-SWITCH-OLD', 'Switch Target Older')
+  addReport(
+    'T-SWITCH-OLD',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/777',
+      deliverable: {
+        title: 'Switch Old PR 777',
+        body: 'old pr body',
+        links: ['https://example.com/switch-old'],
+      },
+      files: ['src/switch-old.ts'],
+    },
+    (now += 100),
+  )
+  const switchReportId = addReport(
+    'T-SWITCH-NEW',
+    '2',
+    {
+      deliverable: {
+        title: 'Switch New Follow-up',
+        body: 'new follow-up without pr',
+        links: ['https://example.com/switch-new'],
+      },
+      files: ['src/switch-new.ts'],
+    },
+    (now += 100),
+  )
+
+  // Curated artifact A matches by PR #777; Curated artifact B matches by sourceReportId = switchReportId.
+  upsertPlanArtifact(db, {
+    planId,
+    key: 'switch-curated-by-pr',
+    kind: 'pr',
+    title: 'Switch Curated By PR',
+    pr: 'https://github.com/org/repo/pull/777',
+    links: ['https://example.com/curated-777-pr'],
+    role: 'coder',
+    at: (now += 100),
+  })
+  upsertPlanArtifact(db, {
+    planId,
+    key: 'switch-curated-by-report',
+    kind: 'document',
+    title: 'Switch Curated By ReportId',
+    body: 'report id winner after hydration',
+    sourceReportId: switchReportId,
+    role: 'coder',
+    at: (now += 100),
+  })
+
+  // --- Scenario 3 (Batch 1): 3 newer reports matching query 'ex-target' without PR.
+  // Early-exit hydration for curated:false discovers their older PR #909 (which is curated),
+  // disqualifying all 3 and forcing bounded batching to fetch the next batch for T-EX-REAL-1..3.
+  upsertPlanArtifact(db, {
+    planId,
+    key: 'curated-pr-909',
+    kind: 'pr',
+    title: 'Curated PR 909',
+    pr: 'https://github.com/org/repo/pull/909',
+    role: 'coder',
+    at: (now += 100),
+  })
+  for (let i = 1; i <= 3; i++) {
+    addReport(
+      `T-EX-DISQ-${i}`,
+      '2',
+      {
+        deliverable: {
+          kind: 'document',
+          title: `ex-target disq ${i}`,
+          body: `will inherit curated pr 909 #${i}`,
+        },
+      },
+      (now += 100),
+    )
+  }
+
+  const ctx = { db, now: () => now }
+
+  // 1. Cross-batch longLived duplicate non-PR contentKey: keeps newer Weekly Digest + Distinct Digest, drops older duplicate.
+  const llBounded = deliverables(ctx, { query: 'Digest', limit: 5 })
+  const llUnbounded = deliverables(ctx, { query: 'Digest' }).slice(0, 5)
+  assert.deepEqual(llBounded, llUnbounded)
+  assert.equal(llBounded.length, 2)
+  assert.equal(llBounded[0].title, 'Weekly Digest')
+  assert.equal(llBounded[0].reportId, llDupNewReportId)
+  assert.notEqual(llBounded[0].reportId, llDupOldReportId)
+  assert.equal(llBounded[1].title, 'Distinct Digest')
+
+  // 2. Out-of-order hydration switching prevTarget !== targetIdx on pr:#777:
+  // Switch Curated By ReportId gets merged files/links from both T-SWITCH-NEW and T-SWITCH-OLD,
+  // while Switch Curated By PR does NOT retain stale files/links from T-SWITCH-OLD.
+  const switchBounded = deliverables(ctx, { limit: 10 })
+  const switchUnbounded = deliverables(ctx).slice(0, 10)
+  assert.deepEqual(switchBounded, switchUnbounded)
+  const byReport = switchBounded.find((d) => d.title === 'Switch Curated By ReportId')!
+  const byPr = switchBounded.find((d) => d.title === 'Switch Curated By PR')!
+  assert.ok(byReport)
+  assert.ok(byPr)
+  assert.deepEqual(byReport.files?.sort(), ['src/switch-new.ts', 'src/switch-old.ts'])
+  assert.deepEqual(byReport.links.sort(), [
+    'https://example.com/switch-new',
+    'https://example.com/switch-old',
+  ])
+  assert.equal(byPr.files, undefined)
+  assert.deepEqual(byPr.links, ['https://example.com/curated-777-pr'])
+
+  // 3. curated: false early-exit hydration disqualifies T-EX-DISQ-1..3 and fetches next batch for T-EX-REAL-1..3.
+  const exBounded = deliverables(ctx, { curated: false, query: 'ex-target', limit: 3 })
+  const exUnbounded = deliverables(ctx, { curated: false, query: 'ex-target' }).slice(0, 3)
+  assert.deepEqual(exBounded, exUnbounded)
+  assert.deepEqual(
+    exBounded.map((d) => d.ticketId),
+    ['T-EX-REAL-3', 'T-EX-REAL-2', 'T-EX-REAL-1'],
+  )
+})
