@@ -26,7 +26,6 @@ const List<String> _migratedFeatureFiles = [
   'lib/features/tickets/ui/board/board_stage.dart',
   'lib/features/tickets/ui/shared/ticket_list_tile.dart',
   'lib/features/tickets/ui/detail/task_diagnostics_tab.dart',
-  'lib/features/tickets/ui/inspector/execution_log_dialog.dart',
   'lib/features/plans/ui/dependency_plan_view.dart',
   'lib/features/plans/ui/plan_steps_graph.dart',
   'lib/features/plans/ui/plan_detail_view.dart',
