@@ -520,10 +520,8 @@ void main() {
           find.byKey(const Key('shell.overflow.filterNeedsAttention')),
           findsOneWidget,
         );
-        expect(
-          find.byKey(const Key('shell.overflow.quietMode')),
-          findsOneWidget,
-        );
+        // Quiet mode is a no-op while attention-only filter is enabled, so it stays hidden.
+        expect(find.byKey(const Key('shell.overflow.quietMode')), findsNothing);
         await tester.tap(
           find.byKey(const Key('shell.overflow.filterNeedsAttention')),
         );
@@ -532,6 +530,15 @@ void main() {
         expect(
           find.byKey(const Key('shell.header.overflowActiveDot')),
           findsNothing,
+        );
+        // Once attention-only filter is turned off, quiet mode appears in the overflow menu.
+        await tester.tap(
+          find.byKey(const Key('shell.header.sessionOverflowMenu')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.overflow.quietMode')),
+          findsOneWidget,
         );
         expect(layoutCubit.isClosed, isFalse);
         expect(tester.takeException(), isNull);
