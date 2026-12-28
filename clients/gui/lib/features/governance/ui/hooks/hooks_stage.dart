@@ -6,6 +6,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import 'hook_editor_dialog.dart';
@@ -225,8 +226,11 @@ class _HooksStageState extends State<HooksStage> {
           ),
           const SizedBox(height: 12),
         ],
-        if (filtered.isEmpty)
-          Container(
+        AsyncListSection(
+          isLoading: widget.gov.isLoading && widget.gov.hooks.isEmpty,
+          isEmpty: filtered.isEmpty,
+          skeletonKey: const Key('shell.hooks.loading'),
+          emptyBuilder: (_) => Container(
             key: const Key('shell.hooks.empty'),
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
@@ -252,112 +256,123 @@ class _HooksStageState extends State<HooksStage> {
                 ),
               ],
             ),
-          )
-        else
-          for (final hook in filtered)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Container(
-                key: Key('shell.hooks.card.${hook.id}'),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: tokens.panel,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: tokens.borderSubtle),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+          ),
+          contentBuilder: (_) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final hook in filtered)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Container(
+                    key: Key('shell.hooks.card.${hook.id}'),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                hook.name,
-                                style: theme.typography.body.sm.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    hook.name,
+                                    style: theme.typography.body.sm.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  FBadge(
+                                    variant: FBadgeVariant.secondary,
+                                    child: Text(
+                                      hook.scope == 'global'
+                                          ? '全局'
+                                          : '@${hook.project ?? hook.projectId ?? '?'}',
+                                    ),
+                                  ),
+                                  if (!hook.enabled)
+                                    FBadge(
+                                      variant: FBadgeVariant.outline,
+                                      child: const Text('已停用'),
+                                    ),
+                                  for (final ev in hook.on)
+                                    FBadge(
+                                      variant: FBadgeVariant.outline,
+                                      child: Text(ev),
+                                    ),
+                                ],
                               ),
-                              FBadge(
-                                variant: FBadgeVariant.secondary,
+                            ),
+                            if (isAdmin) ...[
+                              FButton(
+                                variant: FButtonVariant.ghost,
+                                size: FButtonSizeVariant.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPress: () =>
+                                    context.read<GovernanceBloc>().add(
+                                      GovernanceHookSaved(
+                                        hook: hook.copyWith(
+                                          enabled: !hook.enabled,
+                                        ),
+                                      ),
+                                    ),
+                                child: Text(hook.enabled ? '停用' : '启用'),
+                              ),
+                              FButton(
+                                variant: FButtonVariant.ghost,
+                                size: FButtonSizeVariant.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPress: () => _openEditor(hook),
+                                child: const Text('编辑'),
+                              ),
+                              FButton(
+                                variant: FButtonVariant.ghost,
+                                size: FButtonSizeVariant.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPress: () => _confirmDelete(hook),
                                 child: Text(
-                                  hook.scope == 'global'
-                                      ? '全局'
-                                      : '@${hook.project ?? hook.projectId ?? '?'}',
+                                  '删除',
+                                  style: TextStyle(
+                                    color: theme.colors.destructive,
+                                  ),
                                 ),
                               ),
-                              if (!hook.enabled)
-                                FBadge(
-                                  variant: FBadgeVariant.outline,
-                                  child: const Text('已停用'),
-                                ),
-                              for (final ev in hook.on)
-                                FBadge(
-                                  variant: FBadgeVariant.outline,
-                                  child: Text(ev),
-                                ),
                             ],
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.sidebar,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            hook.action.command,
+                            style: theme.typography.body.xs.copyWith(
+                              fontFamily: 'monospace',
+                              color: theme.colors.mutedForeground,
+                            ),
                           ),
                         ),
-                        if (isAdmin) ...[
-                          FButton(
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => context.read<GovernanceBloc>().add(
-                              GovernanceHookSaved(
-                                hook: hook.copyWith(enabled: !hook.enabled),
-                              ),
-                            ),
-                            child: Text(hook.enabled ? '停用' : '启用'),
-                          ),
-                          FButton(
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => _openEditor(hook),
-                            child: const Text('编辑'),
-                          ),
-                          FButton(
-                            variant: FButtonVariant.ghost,
-                            size: FButtonSizeVariant.xs,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => _confirmDelete(hook),
-                            child: Text(
-                              '删除',
-                              style: TextStyle(color: theme.colors.destructive),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
-                    const SizedBox(height: 8),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.sidebar,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        hook.action.command,
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
+            ],
+          ),
+        ),
         const SizedBox(height: 20),
         Text(
           '最近执行记录（${runs.length}）',

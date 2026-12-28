@@ -6,6 +6,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
@@ -741,8 +742,11 @@ class _PluginsStageState extends State<PluginsStage> {
             const SizedBox(height: 12),
           ],
 
-          if (entries.isEmpty)
-            Container(
+          AsyncListSection(
+            isLoading: gov.isLoading,
+            isEmpty: entries.isEmpty,
+            skeletonKey: const Key('shell.plugins.loading'),
+            emptyBuilder: (_) => Container(
               width: double.infinity,
               padding: const EdgeInsets.all(28),
               decoration: BoxDecoration(
@@ -770,59 +774,64 @@ class _PluginsStageState extends State<PluginsStage> {
                   ),
                 ],
               ),
-            )
-          else if (filtered.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Center(
-                child: Text(
-                  '未找到匹配的插件',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textTertiary,
-                  ),
-                ),
-              ),
-            )
-          else
-            Container(
-              decoration: BoxDecoration(
-                color: tokens.elevated,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  for (var i = 0; i < filtered.length; i++) ...[
-                    if (i > 0) const AppDivider(),
-                    _PluginRow(
-                      entry: filtered[i],
-                      statusHint: _statusHint(filtered[i], tokens),
-                      isAdmin: isAdmin,
-                      isBusy: gov.isSaving,
-                      onTap: () {
-                        if (gov.saveError != null) {
-                          context.read<GovernanceBloc>().add(
-                            const GovernanceSaveErrorCleared(),
-                          );
-                        }
-                        setState(() {
-                          _selectedPluginId = filtered[i].id;
-                          _enableAfterSave = false;
-                        });
-                      },
-                      onToggle: (v) => _handleToggle(context, filtered[i], v),
-                    ),
-                  ],
-                ],
-              ),
             ),
+            contentBuilder: (_) => filtered.isEmpty
+                ? Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: tokens.softCard,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    child: Center(
+                      child: Text(
+                        '未找到匹配的插件',
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    ),
+                  )
+                : Container(
+                    decoration: BoxDecoration(
+                      color: tokens.elevated,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < filtered.length; i++) ...[
+                          if (i > 0) const AppDivider(),
+                          _PluginRow(
+                            entry: filtered[i],
+                            statusHint: _statusHint(filtered[i], tokens),
+                            isAdmin: isAdmin,
+                            isBusy: gov.isSaving,
+                            onTap: () {
+                              if (gov.saveError != null) {
+                                context.read<GovernanceBloc>().add(
+                                  const GovernanceSaveErrorCleared(),
+                                );
+                              }
+                              setState(() {
+                                _selectedPluginId = filtered[i].id;
+                                _enableAfterSave = false;
+                              });
+                            },
+                            onToggle: (v) =>
+                                _handleToggle(context, filtered[i], v),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
 
           if (pluginWatches.isNotEmpty || gov.wakeups.isNotEmpty) ...[
             const SizedBox(height: 14),
