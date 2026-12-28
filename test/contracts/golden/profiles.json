@@ -1,0 +1,21 @@
+{
+  "profiles": [
+    {
+      "id": "claude-high",
+      "agent": "claude_code",
+      "provider": {
+        "name": "anthropic",
+        "kind": "approved_saas"
+      },
+      "satisfies": [
+        "coder.high"
+      ],
+      "capabilities": [
+        "tools:write"
+      ]
+    }
+  ],
+  "capabilityClasses": [
+    "coder.high"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "runs": 1,
+  "durationMs": 0,
+  "inputTokens": 0,
+  "outputTokens": 0,
+  "costUsd": 0,
+  "tickets": [
+    {
+      "ticketId": "T-00000001",
+      "title": "Implement feature X",
+      "runs": 1,
+      "durationMs": 0,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "costUsd": 0
+    }
+  ]
+}

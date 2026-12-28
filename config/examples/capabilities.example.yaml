@@ -1,0 +1,22 @@
+# Hub settings: Capability Classes and data classes. See ARCHITECTURE.md §8.3 / §8.7.
+# Asymmetric pairing: route heavy/ambiguous work to `coder.high` and bounded
+# exploration/routine edits to `coder.fast` so ~90% of worker tokens run on a cheaper tier.
+default_class: coder.high
+classes:
+  coder.high:        { needs: [tools:write, network:git] }
+  coder.fast:        { needs: [tools:write, network:git] }
+  reviewer.readonly: { needs: [tools:readonly], forbid: [network] }
+data_classes:
+  levels: [personal, company]          # low → high
+  providers:
+    personal: [any]
+    company: [private, approved_saas]
+approved_saas: [anthropic, openai]
+sources:
+  github:
+    default: personal
+    scopes:
+      "acme/*": company
+review:                                 # cross review before a person is asked (§10)
+  capability: reviewer.readonly
+  max_rounds: 3

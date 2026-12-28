@@ -1,0 +1,625 @@
+// Parity and regression tests for projected plan summary rows and batched artifact counting:
+// - Exact parity between listPlans() and getPlanDetail() across curated artifacts, PR duplicates,
+//   handoff reports, long-lived tickets, untyped deliverables, worker/role suppression, whitespace
+//   body/summary edge cases, filters, and ordering.
+// - SQL projection guard ensuring listPlans() transfers zero body_markdown, completion_summary, or
+//   plan_artifact.body text and executes a constant O(1) number of queries regardless of plan count.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { openStore, type Db } from '../../src/hub/store/db.ts'
+import {
+  getPlanDetail,
+  listPlans,
+  PLAN_STATUS_CODE,
+  type PlanSummaryView,
+} from '../../src/hub/orchestration/plans/plans.ts'
+import { listPlanSummaryRows } from '../../src/hub/repos/plans.ts'
+import { setState } from '../../src/hub/repos/kv.ts'
+import type { ProjectConfig, RoleConfig } from '../../src/config/defaults.ts'
+
+function captureSql<T>(db: Db, fn: () => T): { result: T; sqls: string[] } {
+  const sqls: string[] = []
+  const orig = db.prepare.bind(db)
+  const wrapped = ((sql: string) => {
+    sqls.push(sql)
+    return orig(sql)
+  }) as Db['prepare']
+  db.prepare = wrapped
+  try {
+    const result = fn()
+    return { result, sqls }
+  } finally {
+    db.prepare = orig
+  }
+}
+
+function insertPlan(
+  db: Db,
+  opts: {
+    slug: string
+    title?: string
+    summary?: string
+    bodyMarkdown?: string
+    status?: number
+    projectId?: string | null
+    projectName?: string | null
+    authorRole?: string | null
+    orchestratorRoleId?: string | null
+    orchestratorRole?: string | null
+    planningTicketId?: string | null
+    completionSummary?: string | null
+    createdAt?: number
+    updatedAt?: number
+    archivedAt?: number | null
+  },
+): number {
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO plan (
+           slug, title, summary, body_markdown, status, project_id, project_name,
+           author_role, orchestrator_role_id, orchestrator_role, planning_ticket_id,
+           initiator, version, sync_to_project_file, completion_summary,
+           created_at, updated_at, archived_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'alice', 1, 0, ?, ?, ?, ?)`,
+      )
+      .run(
+        opts.slug,
+        opts.title ?? opts.slug,
+        opts.summary ?? `summary:${opts.slug}`,
+        opts.bodyMarkdown ?? '',
+        opts.status ?? PLAN_STATUS_CODE.executing,
+        opts.projectId ?? null,
+        opts.projectName ?? null,
+        opts.authorRole ?? null,
+        opts.orchestratorRoleId ?? null,
+        opts.orchestratorRole ?? null,
+        opts.planningTicketId ?? null,
+        opts.completionSummary ?? null,
+        opts.createdAt ?? 10_000,
+        opts.updatedAt ?? 20_000,
+        opts.archivedAt ?? null,
+      ).lastInsertRowid,
+  )
+}
+
+function insertTicket(
+  db: Db,
+  opts: {
+    id: string
+    planId: number
+    shortName?: string
+    role?: string
+    longLived?: boolean
+    ended?: boolean
+    archived?: boolean
+    createdAt?: number
+  },
+): void {
+  db.prepare(
+    `INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, plan_id, created_at)
+     VALUES (?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`,
+  ).run(
+    opts.id,
+    opts.shortName ?? opts.id,
+    JSON.stringify({ triggerId: `tr-${opts.id}`, ...(opts.longLived ? { longLived: true } : {}) }),
+    JSON.stringify({ source: 'cli', thread: `cli:${opts.id}` }),
+    opts.ended ? JSON.stringify({ reason: 'done' }) : null,
+    opts.archived ? JSON.stringify({ by: 'alice', at: 25_000 }) : null,
+    JSON.stringify({
+      capability: 'default',
+      dataClass: 'internal',
+      initiator: 'alice',
+      source: 'cli',
+      ...(opts.role ? { role: opts.role } : {}),
+    }),
+    opts.planId,
+    opts.createdAt ?? 15_000,
+  )
+}
+
+function insertAssignment(
+  db: Db,
+  opts: {
+    id: string
+    ticketId: string
+    status?: string
+    role?: 'work' | 'review'
+    createdAt?: number
+  },
+): void {
+  db.prepare(
+    `INSERT INTO assignment (id, ticket_id, status, role, prompt, context, accepted, attempt, created_at)
+     VALUES (?, ?, ?, ?, 'do work', '[]', 1, 1, ?)`,
+  ).run(
+    opts.id,
+    opts.ticketId,
+    opts.status ?? 'ended',
+    opts.role ?? 'work',
+    opts.createdAt ?? 16_000,
+  )
+}
+
+function insertReport(
+  db: Db,
+  opts: {
+    ticketId: string
+    assignmentId: string
+    status?: string
+    origin?: string | null
+    data: Record<string, unknown>
+    at?: number
+  },
+): number {
+  return Number(
+    db
+      .prepare(
+        'INSERT INTO report (ticket_id, assignment_id, status, data, at, origin) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        opts.ticketId,
+        opts.assignmentId,
+        opts.status ?? 'ready',
+        JSON.stringify(opts.data),
+        opts.at ?? 17_000,
+        opts.origin ?? null,
+      ).lastInsertRowid,
+  )
+}
+
+function insertCuratedArtifact(
+  db: Db,
+  opts: {
+    planId: number
+    key: string
+    kind?: string
+    title?: string
+    body?: string | null
+    pr?: string | null
+    sourceTicketId?: string | null
+    sourceReportId?: number | null
+    updatedAt?: number
+  },
+): void {
+  db.prepare(
+    `INSERT INTO plan_artifact (
+       plan_id, key, kind, title, body, pr, file_path, links_json,
+       source_ticket_id, source_report_id, role, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, NULL, '[]', ?, ?, 'coder', ?, ?)`,
+  ).run(
+    opts.planId,
+    opts.key,
+    opts.kind ?? 'document',
+    opts.title ?? `Artifact ${opts.key}`,
+    opts.body ?? 'Detailed curated markdown body',
+    opts.pr ?? null,
+    opts.sourceTicketId ?? null,
+    opts.sourceReportId ?? null,
+    opts.updatedAt ?? 18_000,
+    opts.updatedAt ?? 18_000,
+  )
+}
+
+function summaryOnly(detail: NonNullable<ReturnType<typeof getPlanDetail>>): PlanSummaryView {
+  return {
+    id: detail.id,
+    sessionId: detail.sessionId,
+    sessionActive: detail.sessionActive,
+    slug: detail.slug,
+    title: detail.title,
+    summary: detail.summary,
+    status: detail.status,
+    ...(detail.projectId ? { projectId: detail.projectId } : {}),
+    ...(detail.project ? { project: detail.project } : {}),
+    ...(detail.authorRole ? { authorRole: detail.authorRole } : {}),
+    ...(detail.orchestratorRoleId ? { orchestratorRoleId: detail.orchestratorRoleId } : {}),
+    ...(detail.orchestratorRole ? { orchestratorRole: detail.orchestratorRole } : {}),
+    ...(detail.pendingReapprovalReason
+      ? { pendingReapprovalReason: detail.pendingReapprovalReason }
+      : {}),
+    ...(detail.planningTicketId ? { planningTicketId: detail.planningTicketId } : {}),
+    initiator: detail.initiator,
+    version: detail.version,
+    syncToProjectFile: detail.syncToProjectFile,
+    stepCount: detail.stepCount,
+    expandedStepCount: detail.expandedStepCount,
+    completedTaskCount: detail.completedTaskCount,
+    totalTaskCount: detail.totalTaskCount,
+    backlogTaskCount: detail.backlogTaskCount,
+    needsAttentionCount: detail.needsAttentionCount,
+    artifactCount: detail.artifactCount,
+    roles: detail.roles,
+    createdAt: detail.createdAt,
+    updatedAt: detail.updatedAt,
+    ...(typeof detail.archivedAt === 'number' ? { archivedAt: detail.archivedAt } : {}),
+    ...(typeof detail.snoozedUntil === 'number' ? { snoozedUntil: detail.snoozedUntil } : {}),
+  }
+}
+
+test('listPlans matches getPlanDetail (including artifactCount) across curated artifacts, PR duplicates, handoffs, long-lived tickets, untyped deliverables, and whitespace fields', () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const projects: ProjectConfig[] = [
+    { id: 'prj_alpha', name: 'alpha', kind: 'local', path: '/tmp/alpha' },
+    { id: 'prj_beta', name: 'beta', kind: 'local', path: '/tmp/beta' },
+  ]
+  const roles: RoleConfig[] = [
+    {
+      id: 'role_arch',
+      name: 'architect',
+      prompt: 'arch',
+      model: { provider: { name: 'openai', kind: 'approved_saas' }, modelId: 'gpt-5' },
+      workers: [],
+      collaboration: 'solo',
+    },
+  ]
+  const ctx = { db, now: () => now, projects, roles }
+
+  // Plan 1: Curated artifacts + sourceReportId override + PR normalization duplicate + curatedHidesUntyped + planningTicketId excluded
+  const p1 = insertPlan(db, {
+    slug: 'curated-and-dedup',
+    bodyMarkdown: '# Plan 1 Body',
+    status: PLAN_STATUS_CODE.executing,
+    projectId: 'prj_alpha',
+    projectName: 'alpha',
+    authorRole: 'architect',
+    orchestratorRoleId: 'role_arch',
+    planningTicketId: 'T-P1-PLAN',
+    updatedAt: 50_000,
+  })
+  // Planning ticket report should be excluded
+  insertTicket(db, { id: 'T-P1-PLAN', planId: p1, ended: true })
+  insertAssignment(db, { id: 'A-P1-PLAN', ticketId: 'T-P1-PLAN' })
+  insertReport(db, {
+    ticketId: 'T-P1-PLAN',
+    assignmentId: 'A-P1-PLAN',
+    data: {
+      pr: 'https://github.com/org/repo/pull/999',
+      deliverable: { kind: 'document', title: 'Planning Doc' },
+    },
+  })
+  // Exec ticket 1: report overridden by curated sourceReportId
+  insertTicket(db, { id: 'T-P1-1', planId: p1, role: 'coder', ended: true })
+  insertAssignment(db, { id: 'A-P1-1', ticketId: 'T-P1-1' })
+  const rP1_1 = insertReport(db, {
+    ticketId: 'T-P1-1',
+    assignmentId: 'A-P1-1',
+    origin: 'role',
+    data: { deliverable: { kind: 'report', title: 'Overridden Report', body: 'body' } },
+    at: 20_000,
+  })
+  // Worker report on same role ticket should be suppressed
+  insertReport(db, {
+    ticketId: 'T-P1-1',
+    assignmentId: 'A-P1-1-W',
+    origin: 'worker',
+    data: { pr: 'https://github.com/org/repo/pull/777' },
+    at: 21_000,
+  })
+  // Exec ticket 2: PR matching curated PR via /files suffix + uppercase host
+  insertTicket(db, { id: 'T-P1-2', planId: p1, ended: true })
+  insertAssignment(db, { id: 'A-P1-2', ticketId: 'T-P1-2' })
+  insertReport(db, {
+    ticketId: 'T-P1-2',
+    assignmentId: 'A-P1-2',
+    data: { pr: 'HTTPS://GITHUB.COM/org/repo/pull/42/files' },
+    at: 22_000,
+  })
+  // Exec ticket 3: untyped deliverable (only files/links) -> hidden because curated artifacts exist!
+  insertTicket(db, { id: 'T-P1-3', planId: p1, ended: true })
+  insertAssignment(db, { id: 'A-P1-3', ticketId: 'T-P1-3' })
+  insertReport(db, {
+    ticketId: 'T-P1-3',
+    assignmentId: 'A-P1-3',
+    data: {
+      files: ['src/foo.ts'],
+      deliverable: { title: 'Untyped Note', body: 'hidden when curated exists' },
+    },
+    at: 23_000,
+  })
+  // Exec ticket 4: typed document deliverable NOT overridden -> survives!
+  insertTicket(db, { id: 'T-P1-4', planId: p1, ended: false })
+  insertAssignment(db, { id: 'A-P1-4', ticketId: 'T-P1-4' })
+  insertReport(db, {
+    ticketId: 'T-P1-4',
+    assignmentId: 'A-P1-4',
+    data: { deliverable: { kind: 'document', title: 'Surviving Doc', body: 'visible' } },
+    at: 24_000,
+  })
+  // Curated artifacts: 1 with sourceReportId, 2 sharing the same normalized PR (should merge to 1!)
+  insertCuratedArtifact(db, {
+    planId: p1,
+    key: 'k-rep',
+    title: 'Curated Report',
+    sourceReportId: rP1_1,
+    updatedAt: 30_000,
+  })
+  insertCuratedArtifact(db, {
+    planId: p1,
+    key: 'k-pr-a',
+    title: 'Curated PR A',
+    pr: 'https://github.com/org/repo/pull/42',
+    updatedAt: 31_000,
+  })
+  insertCuratedArtifact(db, {
+    planId: p1,
+    key: 'k-pr-b',
+    title: 'Curated PR B',
+    pr: 'https://github.com/org/repo/pull/42/commits',
+    updatedAt: 32_000,
+  })
+  setState(db, `plan_session_active:${p1}`, '1')
+  db.prepare(
+    'INSERT INTO attention_snooze (target_kind, target_id, snoozed_until, snoozed_by, created_at) VALUES (1, ?, ?, ?, ?)',
+  ).run(String(p1), now + 60_000, 'alice', now)
+
+  // Plan 2: No curated artifacts -> untyped deliverables visible + handoff reports (with/without PR) + rework PR inheritance + cross-ticket PR dedup
+  const p2 = insertPlan(db, {
+    slug: 'untyped-handoff-rework',
+    bodyMarkdown: '   \n\t\r\n  ', // whitespace-only -> hasBodyMarkdown = false
+    completionSummary: '  \t\n ', // whitespace-only -> hasCompletionSummary = false
+    status: PLAN_STATUS_CODE.needs_attention,
+    projectId: 'prj_beta',
+    projectName: 'beta',
+    updatedAt: 40_000,
+  })
+  // Ticket A: handoff without PR (ignored) + handoff with PR (kept as pr)
+  insertTicket(db, { id: 'T-P2-HO1', planId: p2, ended: true })
+  insertAssignment(db, { id: 'A-P2-HO1', ticketId: 'T-P2-HO1' })
+  insertReport(db, {
+    ticketId: 'T-P2-HO1',
+    assignmentId: 'A-P2-HO1',
+    data: { deliverable: { kind: 'handoff', title: 'Handoff no PR', body: 'skip me' } },
+    at: 20_000,
+  })
+  insertTicket(db, { id: 'T-P2-HO2', planId: p2, ended: true })
+  insertAssignment(db, { id: 'A-P2-HO2', ticketId: 'T-P2-HO2' })
+  insertReport(db, {
+    ticketId: 'T-P2-HO2',
+    assignmentId: 'A-P2-HO2',
+    data: {
+      pr: 'https://github.com/org/repo/pull/100',
+      deliverable: { kind: 'handoff', title: 'Handoff with PR' },
+    },
+    at: 21_000,
+  })
+  // Ticket B: normal ticket with rework -> newer report has no PR, inherits PR from earlier assignment
+  insertTicket(db, { id: 'T-P2-RW', planId: p2, ended: true })
+  insertAssignment(db, { id: 'A-P2-RW-1', ticketId: 'T-P2-RW', createdAt: 15_000 })
+  insertAssignment(db, { id: 'A-P2-RW-2', ticketId: 'T-P2-RW', createdAt: 16_000 })
+  insertReport(db, {
+    ticketId: 'T-P2-RW',
+    assignmentId: 'A-P2-RW-1',
+    data: { pr: 'https://github.com/org/repo/pull/100/' }, // same PR as HO2 after normalization!
+    at: 19_000,
+  })
+  insertReport(db, {
+    ticketId: 'T-P2-RW',
+    assignmentId: 'A-P2-RW-2',
+    data: { deliverable: { title: 'Rework pass', body: 'addressed review' } },
+    at: 22_000,
+  })
+  // Ticket C: untyped deliverable -> visible because Plan 2 has no curated artifacts
+  insertTicket(db, { id: 'T-P2-UT', planId: p2, ended: false })
+  insertAssignment(db, { id: 'A-P2-UT', ticketId: 'T-P2-UT' })
+  insertReport(db, {
+    ticketId: 'T-P2-UT',
+    assignmentId: 'A-P2-UT',
+    data: { files: ['README.md'] },
+    at: 23_000,
+  })
+  // Review / system / handback / non-ready reports should all be excluded
+  insertAssignment(db, { id: 'A-P2-REV', ticketId: 'T-P2-UT', role: 'review' })
+  insertReport(db, {
+    ticketId: 'T-P2-UT',
+    assignmentId: 'A-P2-REV',
+    data: { pr: 'https://github.com/org/repo/pull/888' },
+    at: 24_000,
+  })
+  insertReport(db, {
+    ticketId: 'T-P2-UT',
+    assignmentId: 'A-handback-1',
+    data: { pr: 'https://github.com/org/repo/pull/889' },
+    at: 25_000,
+  })
+  insertReport(db, {
+    ticketId: 'T-P2-UT',
+    assignmentId: 'A-P2-UT',
+    status: 'progress',
+    data: { pr: 'https://github.com/org/repo/pull/890' },
+    at: 26_000,
+  })
+
+  // Plan 3: Long-lived ticket with multiple deliverables + archived with completion_summary
+  const p3 = insertPlan(db, {
+    slug: 'long-lived-archived',
+    bodyMarkdown: '# Long-lived Plan',
+    completionSummary: 'All milestones completed.',
+    status: PLAN_STATUS_CODE.archived,
+    projectId: 'prj_alpha',
+    projectName: 'alpha',
+    updatedAt: 30_000,
+    archivedAt: 35_000,
+  })
+  insertTicket(db, { id: 'T-P3-LL', planId: p3, longLived: true, ended: true })
+  insertAssignment(db, { id: 'A-P3-1', ticketId: 'T-P3-LL', createdAt: 10_000 })
+  insertAssignment(db, { id: 'A-P3-2', ticketId: 'T-P3-LL', createdAt: 11_000 })
+  insertAssignment(db, { id: 'A-P3-3', ticketId: 'T-P3-LL', createdAt: 12_000 })
+  insertReport(db, {
+    ticketId: 'T-P3-LL',
+    assignmentId: 'A-P3-1',
+    data: { deliverable: { kind: 'document', title: 'Doc 1', body: 'v1' } },
+    at: 20_000,
+  })
+  insertReport(db, {
+    ticketId: 'T-P3-LL',
+    assignmentId: 'A-P3-2',
+    data: { deliverable: { kind: 'document', title: 'Doc 1', body: 'v1' } }, // exact content duplicate -> deduped
+    at: 21_000,
+  })
+  insertReport(db, {
+    ticketId: 'T-P3-LL',
+    assignmentId: 'A-P3-3',
+    data: {
+      pr: 'https://github.com/org/repo/pull/301',
+      deliverable: { kind: 'report', title: 'Final PR' },
+    },
+    at: 22_000,
+  })
+
+  // Verify exact parity for all plans (includeArchived: true)
+  const listedAll = listPlans(ctx, { includeArchived: true })
+  assert.equal(listedAll.length, 3)
+  // Verify ordering: needs_attention (3) -> executing (2) -> archived (6)
+  assert.deepEqual(
+    listedAll.map((p) => p.slug),
+    ['untyped-handoff-rework', 'curated-and-dedup', 'long-lived-archived'],
+  )
+
+  for (const summary of listedAll) {
+    const detail = getPlanDetail(ctx, summary.id)
+    assert.ok(detail, `detail should exist for plan ${summary.id}`)
+    assert.deepEqual(summary, summaryOnly(detail), `PlanSummaryView mismatch for ${summary.slug}`)
+    assert.equal(
+      summary.artifactCount,
+      detail.artifacts.length,
+      `artifactCount mismatch vs detail.artifacts.length for ${summary.slug}`,
+    )
+  }
+
+  // Verify filter combinations
+  assert.deepEqual(
+    listPlans(ctx).map((p) => p.slug),
+    ['untyped-handoff-rework', 'curated-and-dedup'],
+  )
+  assert.deepEqual(
+    listPlans(ctx, { projectId: 'prj_alpha', includeArchived: true }).map((p) => p.slug),
+    ['curated-and-dedup', 'long-lived-archived'],
+  )
+  assert.deepEqual(
+    listPlans(ctx, { project: 'beta' }).map((p) => p.slug),
+    ['untyped-handoff-rework'],
+  )
+  assert.deepEqual(
+    listPlans(ctx, { status: 'archived' }).map((p) => p.slug),
+    ['long-lived-archived'],
+  )
+
+  // Verify listPlanSummaryRows presence flags directly on whitespace-only vs non-empty
+  const summaryRows = listPlanSummaryRows(db, {})
+  const rowBySlug = new Map(summaryRows.map((r) => [r.slug, r]))
+  assert.equal(rowBySlug.get('curated-and-dedup')?.hasBodyMarkdown, true)
+  assert.equal(rowBySlug.get('curated-and-dedup')?.hasCompletionSummary, false)
+  assert.equal(rowBySlug.get('untyped-handoff-rework')?.hasBodyMarkdown, false)
+  assert.equal(rowBySlug.get('untyped-handoff-rework')?.hasCompletionSummary, false)
+  assert.equal(rowBySlug.get('long-lived-archived')?.hasBodyMarkdown, true)
+  assert.equal(rowBySlug.get('long-lived-archived')?.hasCompletionSummary, true)
+})
+
+test('listPlans does not project body_markdown, completion_summary, or plan_artifact.body and executes constant O(1) queries from 10 to 100 plans', () => {
+  function seedWorkspace(planCount: number): { db: Db; now: number } {
+    const db = openStore(':memory:')
+    const now = 1_700_000_000_000
+    const bigBody = '# Plan\n' + 'x'.repeat(20_000)
+    db.exec('BEGIN')
+    for (let i = 1; i <= planCount; i++) {
+      const status = i % 2 === 0 ? PLAN_STATUS_CODE.archived : PLAN_STATUS_CODE.executing
+      const planId = insertPlan(db, {
+        slug: `plan-${i}`,
+        bodyMarkdown: bigBody,
+        completionSummary:
+          status === PLAN_STATUS_CODE.archived ? 'Summary ' + 'y'.repeat(5_000) : null,
+        status,
+        updatedAt: now - i * 100,
+        archivedAt: status === PLAN_STATUS_CODE.archived ? now - i * 50 : null,
+      })
+      const tid = `T-${i}-1`
+      insertTicket(db, {
+        id: tid,
+        planId,
+        role: 'coder',
+        ended: status === PLAN_STATUS_CODE.archived,
+      })
+      db.prepare(
+        'INSERT INTO plan_step (plan_id, step_key, sort_order, title, description, role, ticket_id) VALUES (?, ?, 0, ?, ?, ?, ?)',
+      ).run(planId, 's1', 'Step 1', 'Desc', 'coder', tid)
+      const aid = `A-${tid}`
+      insertAssignment(db, { id: aid, ticketId: tid, status: 'ended' })
+      insertReport(db, {
+        ticketId: tid,
+        assignmentId: aid,
+        origin: 'role',
+        data: {
+          pr: `https://github.com/org/repo/pull/${i}`,
+          deliverable: { kind: 'report', title: `R${i}` },
+        },
+      })
+      insertCuratedArtifact(db, {
+        planId,
+        key: `art-${i}`,
+        body: 'z'.repeat(10_000),
+        pr: `https://github.com/org/repo/pull/${i}`,
+      })
+    }
+    db.exec('COMMIT')
+    return { db, now }
+  }
+
+  const small = seedWorkspace(10)
+  const large = seedWorkspace(100)
+
+  const smallRun = captureSql(small.db, () =>
+    listPlans({ db: small.db, now: () => small.now }, { includeArchived: true }),
+  )
+  const largeRun = captureSql(large.db, () =>
+    listPlans({ db: large.db, now: () => large.now }, { includeArchived: true }),
+  )
+
+  assert.equal(smallRun.result.length, 10)
+  assert.equal(largeRun.result.length, 100)
+
+  // Assert zero text-blob projections across every SQL statement executed by listPlans
+  for (const sql of largeRun.sqls) {
+    assert.ok(!/SELECT\s+\*\s+FROM\s+plan\b/i.test(sql), `unexpected SELECT * FROM plan: ${sql}`)
+    assert.ok(
+      !/SELECT\s+\*\s+FROM\s+plan_artifact\b/i.test(sql),
+      `unexpected SELECT * FROM plan_artifact: ${sql}`,
+    )
+    if (/FROM\s+plan\b/i.test(sql)) {
+      // Ensure body_markdown and completion_summary are never projected as bare columns
+      assert.ok(
+        !/,\s*body_markdown\s*(,|\bFROM\b)/i.test(sql),
+        `bare body_markdown column selected: ${sql}`,
+      )
+      assert.ok(
+        !/,\s*completion_summary\s*(,|\bFROM\b)/i.test(sql),
+        `bare completion_summary column selected: ${sql}`,
+      )
+    }
+    if (/FROM\s+plan_artifact\b/i.test(sql)) {
+      assert.ok(!/\bbody\b/i.test(sql), `plan_artifact.body should not be queried: ${sql}`)
+    }
+  }
+
+  // Assert constant O(1) query counts between 10 and 100 plans
+  const artifactQueriesSmall = smallRun.sqls.filter((s) =>
+    /\bFROM\s+(plan_artifact|report)\b/i.test(s),
+  ).length
+  const artifactQueriesLarge = largeRun.sqls.filter((s) =>
+    /\bFROM\s+(plan_artifact|report)\b/i.test(s),
+  ).length
+  assert.equal(
+    artifactQueriesSmall,
+    artifactQueriesLarge,
+    'artifact/report query count must be constant regardless of plan count',
+  )
+  assert.ok(
+    artifactQueriesLarge <= 4,
+    `expected bounded batched artifact/report queries, got ${artifactQueriesLarge}`,
+  )
+  assert.equal(
+    smallRun.sqls.length,
+    largeRun.sqls.length,
+    `total listPlans query count must be constant between 10 (${smallRun.sqls.length}) and 100 (${largeRun.sqls.length}) plans`,
+  )
+})

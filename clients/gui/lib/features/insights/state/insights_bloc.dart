@@ -1,0 +1,916 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../../data/repositories/insights_repository.dart';
+import '../../../data/sync/connection_session_port.dart';
+import '../../../data/sync/hub_sync_coordinator.dart';
+
+/// Decision log, layered memories, usage summary, and admin debug diagnostics
+/// of the connected Hub.
+class InsightsState extends Equatable {
+  final List<DecisionLogEntryView> decisionLog;
+  final List<MemoryEntryView> memories;
+  final List<MemoryStandardKeyInfo> standardKeys;
+  final UsageSummaryView usage;
+  final DebugDoctorView? debugDoctor;
+  final DebugQueuesView? debugQueues;
+  final DebugJournalView? debugJournal;
+  final String debugJournalKindPrefix;
+  final bool isLoading;
+  final bool isDebugLoading;
+  final bool isExportingBundle;
+  final String? lastExportedBundle;
+  final int bundleExportNonce;
+  final bool isSaving;
+  final int saveSuccessNonce;
+  final int saveErrorNonce;
+  final String? lastSaveAction;
+  final String? lastSaveTargetId;
+  final String? saveError;
+  final String? memorySaveError;
+
+  const InsightsState({
+    this.decisionLog = const [],
+    this.memories = const [],
+    this.standardKeys = const [],
+    this.usage = const UsageSummaryView(),
+    this.debugDoctor,
+    this.debugQueues,
+    this.debugJournal,
+    this.debugJournalKindPrefix = '',
+    this.isLoading = false,
+    this.isDebugLoading = false,
+    this.isExportingBundle = false,
+    this.lastExportedBundle,
+    this.bundleExportNonce = 0,
+    this.isSaving = false,
+    this.saveSuccessNonce = 0,
+    this.saveErrorNonce = 0,
+    this.lastSaveAction,
+    this.lastSaveTargetId,
+    this.saveError,
+    this.memorySaveError,
+  });
+
+  int get pendingPromotionCount =>
+      memories.where((m) => m.hasPendingPromotion).length;
+
+  InsightsState copyWith({
+    List<DecisionLogEntryView>? decisionLog,
+    List<MemoryEntryView>? memories,
+    List<MemoryStandardKeyInfo>? standardKeys,
+    UsageSummaryView? usage,
+    DebugDoctorView? debugDoctor,
+    bool clearDebugDoctor = false,
+    DebugQueuesView? debugQueues,
+    bool clearDebugQueues = false,
+    DebugJournalView? debugJournal,
+    bool clearDebugJournal = false,
+    String? debugJournalKindPrefix,
+    bool? isLoading,
+    bool? isDebugLoading,
+    bool? isExportingBundle,
+    String? lastExportedBundle,
+    bool clearLastExportedBundle = false,
+    int? bundleExportNonce,
+    bool? isSaving,
+    int? saveSuccessNonce,
+    int? saveErrorNonce,
+    String? lastSaveAction,
+    bool clearLastSaveAction = false,
+    String? lastSaveTargetId,
+    bool clearLastSaveTargetId = false,
+    String? saveError,
+    bool clearSaveError = false,
+    String? memorySaveError,
+    bool clearMemorySaveError = false,
+  }) {
+    return InsightsState(
+      decisionLog: decisionLog ?? this.decisionLog,
+      memories: memories ?? this.memories,
+      standardKeys: standardKeys ?? this.standardKeys,
+      usage: usage ?? this.usage,
+      debugDoctor: clearDebugDoctor ? null : (debugDoctor ?? this.debugDoctor),
+      debugQueues: clearDebugQueues ? null : (debugQueues ?? this.debugQueues),
+      debugJournal: clearDebugJournal
+          ? null
+          : (debugJournal ?? this.debugJournal),
+      debugJournalKindPrefix:
+          debugJournalKindPrefix ?? this.debugJournalKindPrefix,
+      isLoading: isLoading ?? this.isLoading,
+      isDebugLoading: isDebugLoading ?? this.isDebugLoading,
+      isExportingBundle: isExportingBundle ?? this.isExportingBundle,
+      lastExportedBundle: clearLastExportedBundle
+          ? null
+          : (lastExportedBundle ?? this.lastExportedBundle),
+      bundleExportNonce: bundleExportNonce ?? this.bundleExportNonce,
+      isSaving: isSaving ?? this.isSaving,
+      saveSuccessNonce: saveSuccessNonce ?? this.saveSuccessNonce,
+      saveErrorNonce: saveErrorNonce ?? this.saveErrorNonce,
+      lastSaveAction: clearLastSaveAction
+          ? null
+          : (lastSaveAction ?? this.lastSaveAction),
+      lastSaveTargetId: clearLastSaveTargetId
+          ? null
+          : (lastSaveTargetId ?? this.lastSaveTargetId),
+      saveError: clearSaveError ? null : (saveError ?? this.saveError),
+      memorySaveError: clearMemorySaveError
+          ? null
+          : (memorySaveError ?? this.memorySaveError),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    decisionLog,
+    memories,
+    standardKeys,
+    usage,
+    debugDoctor,
+    debugQueues,
+    debugJournal,
+    debugJournalKindPrefix,
+    isLoading,
+    isDebugLoading,
+    isExportingBundle,
+    lastExportedBundle,
+    bundleExportNonce,
+    isSaving,
+    saveSuccessNonce,
+    saveErrorNonce,
+    lastSaveAction,
+    lastSaveTargetId,
+    saveError,
+    memorySaveError,
+  ];
+}
+
+sealed class InsightsEvent extends Equatable {
+  const InsightsEvent();
+
+  @override
+  List<Object?> get props => [];
+}
+
+final class InsightsDecisionAdded extends InsightsEvent {
+  final String kind;
+  final String topic;
+  final String quote;
+  final String? scope;
+
+  const InsightsDecisionAdded({
+    required this.kind,
+    required this.topic,
+    required this.quote,
+    this.scope,
+  });
+
+  @override
+  List<Object?> get props => [kind, topic, quote, scope];
+}
+
+final class InsightsDecisionUpdated extends InsightsEvent {
+  final int id;
+  final String kind;
+  final String topic;
+  final String quote;
+  final String? scope;
+
+  const InsightsDecisionUpdated({
+    required this.id,
+    required this.kind,
+    required this.topic,
+    required this.quote,
+    this.scope,
+  });
+
+  @override
+  List<Object?> get props => [id, kind, topic, quote, scope];
+}
+
+final class InsightsDecisionDeleted extends InsightsEvent {
+  final int id;
+
+  const InsightsDecisionDeleted(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}
+
+final class InsightsHealthItemRetried extends InsightsEvent {
+  final String kind;
+  final int id;
+
+  const InsightsHealthItemRetried({required this.kind, required this.id});
+
+  @override
+  List<Object?> get props => [kind, id];
+}
+
+final class InsightsHealthItemDismissed extends InsightsEvent {
+  final String kind;
+  final int id;
+
+  const InsightsHealthItemDismissed({required this.kind, required this.id});
+
+  @override
+  List<Object?> get props => [kind, id];
+}
+
+final class InsightsMemorySaved extends InsightsEvent {
+  final int? id;
+  final String horizon;
+  final String scopeKind;
+  final String? scopeId;
+  final String trust;
+  final String key;
+  final String abstractText;
+  final String? content;
+
+  const InsightsMemorySaved({
+    this.id,
+    required this.horizon,
+    required this.scopeKind,
+    this.scopeId,
+    this.trust = 'confirmed',
+    required this.key,
+    required this.abstractText,
+    this.content,
+  });
+
+  @override
+  List<Object?> get props => [
+    id,
+    horizon,
+    scopeKind,
+    scopeId,
+    trust,
+    key,
+    abstractText,
+    content,
+  ];
+}
+
+final class InsightsMemoryDeleted extends InsightsEvent {
+  final int id;
+
+  const InsightsMemoryDeleted(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}
+
+final class InsightsMemoryPromoted extends InsightsEvent {
+  final int id;
+  final String? scopeKind;
+  final String? scopeId;
+  final String? key;
+  final String? abstractText;
+  final String? content;
+
+  const InsightsMemoryPromoted({
+    required this.id,
+    this.scopeKind,
+    this.scopeId,
+    this.key,
+    this.abstractText,
+    this.content,
+  });
+
+  @override
+  List<Object?> get props => [
+    id,
+    scopeKind,
+    scopeId,
+    key,
+    abstractText,
+    content,
+  ];
+}
+
+final class InsightsMemoryPromotionDismissed extends InsightsEvent {
+  final int id;
+
+  const InsightsMemoryPromotionDismissed(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}
+
+final class InsightsMemoriesRefreshed extends InsightsEvent {
+  const InsightsMemoriesRefreshed();
+}
+
+final class InsightsMemorySaveErrorCleared extends InsightsEvent {
+  const InsightsMemorySaveErrorCleared();
+}
+
+final class InsightsDebugRefreshed extends InsightsEvent {
+  final String? journalKindPrefix;
+
+  const InsightsDebugRefreshed({this.journalKindPrefix});
+
+  @override
+  List<Object?> get props => [journalKindPrefix];
+}
+
+final class InsightsDebugBundleExported extends InsightsEvent {
+  final String scope;
+  final String? ref;
+  final String format;
+
+  const InsightsDebugBundleExported({
+    this.scope = 'hub',
+    this.ref,
+    this.format = 'markdown',
+  });
+
+  @override
+  List<Object?> get props => [scope, ref, format];
+}
+
+final class _InsightsSynced extends InsightsEvent {
+  const _InsightsSynced();
+}
+
+final class _InsightsRemoteChanged extends InsightsEvent {
+  const _InsightsRemoteChanged();
+}
+
+final class _InsightsReset extends InsightsEvent {
+  const _InsightsReset();
+}
+
+const _insightsChangeKinds = {'memory', 'question'};
+
+/// Loads the decision log, layered memories, and usage summary for the session
+/// owned by [ConnectionBloc], and records updates.
+///
+/// Follows the connection the same way as `GovernanceBloc`: reloads when
+/// [HubConnectionState.syncGeneration] changes or `hub.changed` fires for
+/// memories/questions, resets when the session ends, and reports failures
+/// through [ConnectionErrorReported].
+class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
+  final ConnectionSessionPort _connection;
+  late final HubSyncCoordinator _sync;
+  bool _remoteReloadActive = false;
+  bool _remoteReloadQueued = false;
+
+  InsightsBloc({required ConnectionSessionPort connection})
+    : _connection = connection,
+      super(const InsightsState()) {
+    on<_InsightsSynced>(_onSynced);
+    on<_InsightsRemoteChanged>(_onRemoteChanged);
+    on<_InsightsReset>(_onReset);
+    on<InsightsDecisionAdded>(_onDecisionAdded);
+    on<InsightsDecisionUpdated>(_onDecisionUpdated);
+    on<InsightsDecisionDeleted>(_onDecisionDeleted);
+    on<InsightsMemorySaved>(_onMemorySaved);
+    on<InsightsMemoryDeleted>(_onMemoryDeleted);
+    on<InsightsMemoryPromoted>(_onMemoryPromoted);
+    on<InsightsMemoryPromotionDismissed>(_onMemoryPromotionDismissed);
+    on<InsightsMemoriesRefreshed>(_onMemoriesRefreshed);
+    on<InsightsMemorySaveErrorCleared>(
+      (event, emit) => emit(state.copyWith(clearMemorySaveError: true)),
+    );
+    on<InsightsHealthItemRetried>(_onHealthItemRetried);
+    on<InsightsHealthItemDismissed>(_onHealthItemDismissed);
+    on<InsightsDebugRefreshed>(_onDebugRefreshed);
+    on<InsightsDebugBundleExported>(_onDebugBundleExported);
+    _sync = HubSyncCoordinator(
+      sessionPort: connection,
+      onSync: (session, {required fresh}) => add(const _InsightsSynced()),
+      onReset: () => add(const _InsightsReset()),
+      changeFilter: (event) => _insightsChangeKinds.contains(event.kind),
+      onChange: (event, session) {
+        if (!isClosed) add(const _InsightsRemoteChanged());
+      },
+    );
+  }
+
+  InsightsRepository? get _client =>
+      _connection.currentSession.repositories?.insights;
+
+  Future<MemoriesResponse> _fetchMemoriesSafe(InsightsRepository client) async {
+    try {
+      return await client.memories(includeArchived: true);
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501) {
+        return const MemoriesResponse();
+      }
+      rethrow;
+    }
+  }
+
+  Future<DebugDoctorView?> _fetchDebugDoctorSafe(
+    InsightsRepository client,
+  ) async {
+    try {
+      return await client.debugDoctor();
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 403 || e.status == 404 || e.status == 501) {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<DebugQueuesView?> _fetchDebugQueuesSafe(
+    InsightsRepository client,
+  ) async {
+    try {
+      return await client.debugQueues(limit: 20);
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 403 || e.status == 404 || e.status == 501) {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<DebugJournalView?> _fetchDebugJournalSafe(
+    InsightsRepository client, {
+    String kindPrefix = '',
+  }) async {
+    try {
+      return await client.debugJournal(
+        kindPrefix: kindPrefix.isEmpty ? null : kindPrefix,
+        limit: 40,
+      );
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 403 || e.status == 404 || e.status == 501) {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _onSynced(
+    _InsightsSynced event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final isAdmin = _connection.currentSession.isAdmin;
+    emit(state.copyWith(isLoading: true));
+    try {
+      final results = await Future.wait([
+        active.decisionLog(),
+        active.usage(),
+        _fetchMemoriesSafe(active),
+        if (isAdmin) _fetchDebugDoctorSafe(active),
+        if (isAdmin) _fetchDebugQueuesSafe(active),
+        if (isAdmin)
+          _fetchDebugJournalSafe(
+            active,
+            kindPrefix: state.debugJournalKindPrefix,
+          ),
+      ]);
+      final decisions = results[0] as List<DecisionLogEntryView>;
+      final usage = results[1] as UsageSummaryView;
+      final memRes = results[2] as MemoriesResponse;
+      final doctor = isAdmin ? results[3] as DebugDoctorView? : null;
+      final queues = isAdmin ? results[4] as DebugQueuesView? : null;
+      final journal = isAdmin ? results[5] as DebugJournalView? : null;
+      emit(
+        state.copyWith(
+          decisionLog: decisions,
+          memories: memRes.memories,
+          standardKeys: memRes.standardKeys,
+          usage: usage,
+          debugDoctor: doctor,
+          clearDebugDoctor: !isAdmin || doctor == null,
+          debugQueues: queues,
+          clearDebugQueues: !isAdmin || queues == null,
+          debugJournal: journal,
+          clearDebugJournal: !isAdmin || journal == null,
+          isLoading: false,
+        ),
+      );
+    } catch (e) {
+      emit(state.copyWith(isLoading: false));
+      _connection.reportError(formatHubError(e, fallbackPrefix: '加载记忆与用量失败'));
+    }
+  }
+
+  Future<void> _onDebugRefreshed(
+    InsightsDebugRefreshed event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null || !_connection.currentSession.isAdmin) return;
+    final prefix = event.journalKindPrefix ?? state.debugJournalKindPrefix;
+    emit(state.copyWith(isDebugLoading: true, debugJournalKindPrefix: prefix));
+    try {
+      final results = await Future.wait([
+        _fetchDebugDoctorSafe(active),
+        _fetchDebugQueuesSafe(active),
+        _fetchDebugJournalSafe(active, kindPrefix: prefix),
+      ]);
+      final doctor = results[0] as DebugDoctorView?;
+      final queues = results[1] as DebugQueuesView?;
+      final journal = results[2] as DebugJournalView?;
+      emit(
+        state.copyWith(
+          debugDoctor: doctor,
+          clearDebugDoctor: doctor == null,
+          debugQueues: queues,
+          clearDebugQueues: queues == null,
+          debugJournal: journal,
+          clearDebugJournal: journal == null,
+          isDebugLoading: false,
+        ),
+      );
+    } catch (e) {
+      emit(state.copyWith(isDebugLoading: false));
+      _connection.reportError(formatHubError(e, fallbackPrefix: '刷新排查数据失败'));
+    }
+  }
+
+  Future<void> _onDebugBundleExported(
+    InsightsDebugBundleExported event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null || !_connection.currentSession.isAdmin) return;
+    emit(state.copyWith(isExportingBundle: true));
+    try {
+      final res = await active.debugBundle(
+        scope: event.scope,
+        ref: event.ref,
+        format: event.format,
+      );
+      final String text;
+      if (event.format == 'json') {
+        text = const JsonEncoder.withIndent('  ')
+            .convert(res.bundle ?? const <String, dynamic>{});
+      } else {
+        text =
+            res.markdown ??
+            const JsonEncoder.withIndent('  ')
+                .convert(res.bundle ?? const <String, dynamic>{});
+      }
+      emit(
+        state.copyWith(
+          isExportingBundle: false,
+          lastExportedBundle: text,
+          bundleExportNonce: state.bundleExportNonce + 1,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      emit(state.copyWith(isExportingBundle: false));
+      _connection.reportError(formatHubError(e, fallbackPrefix: '导出诊断包失败'));
+    }
+  }
+
+  Future<void> _onRemoteChanged(
+    _InsightsRemoteChanged event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    if (_remoteReloadActive) {
+      _remoteReloadQueued = true;
+      return;
+    }
+    _remoteReloadActive = true;
+    try {
+      do {
+        _remoteReloadQueued = false;
+        final decisions = await active.decisionLog();
+        final memRes = await _fetchMemoriesSafe(active);
+        if (!isClosed) {
+          emit(
+            state.copyWith(
+              decisionLog: decisions,
+              memories: memRes.memories,
+              standardKeys: memRes.standardKeys,
+            ),
+          );
+        }
+      } while (_remoteReloadQueued && !isClosed);
+    } catch (_) {
+      // Background refresh failures shouldn't hijack an active error banner.
+    } finally {
+      _remoteReloadActive = false;
+    }
+  }
+
+  void _onReset(_InsightsReset event, Emitter<InsightsState> emit) {
+    emit(const InsightsState());
+  }
+
+  Future<void> _onMemoriesRefreshed(
+    InsightsMemoriesRefreshed event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      final decisions = await active.decisionLog();
+      final memRes = await _fetchMemoriesSafe(active);
+      emit(
+        state.copyWith(
+          decisionLog: decisions,
+          memories: memRes.memories,
+          standardKeys: memRes.standardKeys,
+        ),
+      );
+    } catch (e) {
+      _connection.reportError(formatHubError(e, fallbackPrefix: '刷新记忆列表失败'));
+    }
+  }
+
+  Future<void> _onMemorySaved(
+    InsightsMemorySaved event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final targetId = '${event.id ?? event.key}';
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          memorySaveError: '未连接到 Hub，无法保存记忆',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'memory.save',
+          lastSaveTargetId: targetId,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearMemorySaveError: true));
+    try {
+      await active.saveMemory(
+        id: event.id,
+        horizon: event.horizon,
+        scopeKind: event.scopeKind,
+        scopeId: event.scopeId,
+        trust: event.trust,
+        key: event.key,
+        abstractText: event.abstractText,
+        content: event.content,
+      );
+      final memRes = await _fetchMemoriesSafe(active);
+      emit(
+        state.copyWith(
+          memories: memRes.memories,
+          standardKeys: memRes.standardKeys,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'memory.save',
+          lastSaveTargetId: targetId,
+          clearMemorySaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '保存记忆失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          memorySaveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'memory.save',
+          lastSaveTargetId: targetId,
+        ),
+      );
+      _connection.reportError(msg);
+    }
+  }
+
+  Future<void> _onMemoryDeleted(
+    InsightsMemoryDeleted event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.deleteMemory(event.id);
+      final memRes = await _fetchMemoriesSafe(active);
+      emit(
+        state.copyWith(
+          memories: memRes.memories,
+          standardKeys: memRes.standardKeys,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      _connection.reportError(formatHubError(e, fallbackPrefix: '删除记忆失败'));
+    }
+  }
+
+  Future<void> _onMemoryPromoted(
+    InsightsMemoryPromoted event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final targetId = '${event.id}';
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          memorySaveError: '未连接到 Hub，无法提炼记忆',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'memory.promote',
+          lastSaveTargetId: targetId,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearMemorySaveError: true));
+    try {
+      await active.promoteMemory(
+        id: event.id,
+        scopeKind: event.scopeKind,
+        scopeId: event.scopeId,
+        key: event.key,
+        abstractText: event.abstractText,
+        content: event.content,
+      );
+      final memRes = await _fetchMemoriesSafe(active);
+      emit(
+        state.copyWith(
+          memories: memRes.memories,
+          standardKeys: memRes.standardKeys,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'memory.promote',
+          lastSaveTargetId: targetId,
+          clearMemorySaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '提炼记忆失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          memorySaveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'memory.promote',
+          lastSaveTargetId: targetId,
+        ),
+      );
+      _connection.reportError(msg);
+    }
+  }
+
+  Future<void> _onMemoryPromotionDismissed(
+    InsightsMemoryPromotionDismissed event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.dismissMemoryPromotion(event.id);
+      final memRes = await _fetchMemoriesSafe(active);
+      emit(
+        state.copyWith(
+          memories: memRes.memories,
+          standardKeys: memRes.standardKeys,
+        ),
+      );
+    } catch (e) {
+      _connection.reportError(formatHubError(e, fallbackPrefix: '忽略提炼建议失败'));
+    }
+  }
+
+  Future<void> _onDecisionAdded(
+    InsightsDecisionAdded event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      await active.addDecisionLog(
+        kind: event.kind,
+        topic: event.topic,
+        quote: event.quote,
+        scope: event.scope,
+      );
+      final decisions = await active.decisionLog();
+      emit(
+        state.copyWith(
+          decisionLog: decisions,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'decision.add',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '记录定论失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'decision.add',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      _connection.reportError(msg);
+    }
+  }
+
+  Future<void> _onDecisionUpdated(
+    InsightsDecisionUpdated event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      await active.updateDecisionLog(
+        id: event.id,
+        kind: event.kind,
+        topic: event.topic,
+        quote: event.quote,
+        scope: event.scope ?? '',
+      );
+      final decisions = await active.decisionLog();
+      emit(
+        state.copyWith(
+          decisionLog: decisions,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'decision.update',
+          lastSaveTargetId: '${event.id}',
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '更新定论失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'decision.update',
+          lastSaveTargetId: '${event.id}',
+        ),
+      );
+      _connection.reportError(msg);
+    }
+  }
+
+  Future<void> _onDecisionDeleted(
+    InsightsDecisionDeleted event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.deleteDecisionLog(event.id);
+      final decisions = await active.decisionLog();
+      emit(state.copyWith(decisionLog: decisions));
+      _connection.clearError();
+    } catch (e) {
+      _connection.reportError(formatHubError(e, fallbackPrefix: '删除定论失败'));
+    }
+  }
+
+  Future<void> _onHealthItemRetried(
+    InsightsHealthItemRetried event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.retryHealthItem(kind: event.kind, id: event.id);
+      _connection.requestHealthRefresh();
+    } catch (e) {
+      _connection.reportError(formatHubError(e, fallbackPrefix: '重试异常项失败'));
+    }
+  }
+
+  Future<void> _onHealthItemDismissed(
+    InsightsHealthItemDismissed event,
+    Emitter<InsightsState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.dismissHealthItem(kind: event.kind, id: event.id);
+      _connection.requestHealthRefresh();
+    } catch (e) {
+      _connection.reportError(formatHubError(e, fallbackPrefix: '忽略异常项失败'));
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    await _sync.dispose();
+    return super.close();
+  }
+}

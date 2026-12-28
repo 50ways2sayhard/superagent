@@ -1,0 +1,792 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import { parse } from 'yaml'
+import { loadHubConfig } from '../../src/config/hub.ts'
+import { serve } from '../../src/server/serve.ts'
+import { background, freePort, machine, sa, waitFor } from '../support/e2e.ts'
+
+const fakeClaude = `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('2.1.311 (Claude Code)'); process.exit(0) }
+require('fs').writeFileSync('hello.py', 'print("hello")\\n')
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '\`\`\`superagent-report\\n{"status":"ready","summary":"Wrote hello.py"}\\n\`\`\`' }))
+`
+const fakeCodex = `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('codex-cli 0.160.1'); process.exit(0) }
+process.exit(1)
+`
+
+test('init, serve, ask: a fresh machine runs its first task without copying any token', async (t) => {
+  const m = machine(t, { claude: fakeClaude, codex: fakeCodex })
+  const port = await freePort()
+
+  const init = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-start', '--no-project'],
+    m.env,
+  )
+  assert.equal(init.code, 0, init.err)
+  assert.match(init.out, /claude_code 2\.1\.311/)
+  assert.match(init.out, /codex 0\.160\.1/)
+  assert.match(init.out, /superagent serve/)
+
+  const runner = parse(readFileSync(join(m.dir, 'workers.yaml'), 'utf8'))
+  assert.deepEqual(
+    runner.profiles.map((p: { agent: string }) => p.agent),
+    ['claude_code', 'codex'],
+  )
+  assert.doesNotMatch(
+    readFileSync(join(m.dir, 'hub.yaml'), 'utf8'),
+    new RegExp(JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')).token),
+  )
+
+  const hub = background(m, ['serve'])
+  await waitFor(
+    async () => (await sa(['status'], m.env)).code === 0,
+    () => `hub to start:\n${hub.log()}`,
+  )
+  const asked = await sa(['ask', 'write hello.py', '--wait'], m.env)
+
+  assert.equal(asked.code, 0, asked.err + hub.log())
+  assert.match(asked.out, /Wrote hello\.py/)
+  assert.ok(existsSync(join(m.dir, 'hub.db')))
+})
+
+test('init refuses to overwrite an existing setup unless forced', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  await sa(['init', '--admin', 'me', '--no-start', '--no-project'], m.env)
+  const firstToken = JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')).token
+
+  const again = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], m.env)
+  const forced = await sa(['init', '--admin', 'me', '--force', '--no-start', '--no-project'], m.env)
+
+  assert.equal(again.code, 1)
+  assert.match(again.err, /already initialized.*--force/i)
+  assert.equal(forced.code, 0)
+  assert.notEqual(JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')).token, firstToken)
+})
+
+test('init says so when no agent CLI is installed', async (t) => {
+  const m = machine(t, {})
+
+  const r = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], m.env)
+
+  assert.equal(r.code, 0)
+  assert.match(r.out + r.err, /no agent CLI found/i)
+})
+
+test('serve refuses a hub.yaml timing it does not know', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  await sa(['init', '--admin', 'me', '--no-start', '--no-project'], m.env)
+  writeFileSync(join(m.dir, 'hub.yaml'), 'timing:\n  retry_base: 200\n', { flag: 'a' })
+
+  const r = await sa(['serve'], m.env)
+
+  assert.equal(r.code, 1)
+  assert.match(r.err, /timing\.retry_base/)
+})
+
+test('serve refuses a cron job it cannot schedule and a rule with an unknown mode', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  await sa(['init', '--admin', 'me', '--no-start', '--no-project'], m.env)
+  const hubYaml = readFileSync(join(m.dir, 'hub.yaml'), 'utf8')
+  writeFileSync(join(m.dir, 'hub.yaml'), hubYaml + 'cron:\n  - { job: digest, at: ["8am"] }\n')
+  const badCron = await sa(['serve'], m.env)
+  writeFileSync(
+    join(m.dir, 'rules.yaml'),
+    '- { id: digest, instruction: x, match: { source: cron }, mode: sometimes }\n',
+  )
+  writeFileSync(join(m.dir, 'hub.yaml'), hubYaml + 'rules: rules.yaml\n')
+  const badRule = await sa(['serve'], m.env)
+
+  assert.equal(badCron.code, 1)
+  assert.match(badCron.err, /cron\.digest\.at takes "HH:MM"/)
+  assert.equal(badRule.code, 1)
+  assert.match(badRule.err, /rule digest: mode is off, observe or auto/)
+})
+
+test('Phase 3 init: validates --port, backs up configs on --force, includes --dir in next, and discovers pi', async (t) => {
+  const fakePi = `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('pi 0.42.0'); process.exit(0) }
+process.exit(0)
+`
+  const m = machine(t, { claude: fakeClaude, pi: fakePi })
+
+  // Invalid --port exits 64.
+  const badPort = await sa(['init', '--port', 'abc', '--no-start', '--no-project'], m.env)
+  assert.equal(badPort.code, 64)
+  assert.match(badPort.err, /invalid --port/)
+
+  // Seed ~/.pi/agent/models.json inside isolated HOME so pi & main_session are auto-discovered.
+  const piDir = join(m.env.HOME!, '.pi', 'agent')
+  mkdirSync(piDir, { recursive: true })
+  writeFileSync(
+    join(piDir, 'models.json'),
+    JSON.stringify({
+      providers: {
+        localproxy: {
+          api: 'openai-completions',
+          baseUrl: 'http://127.0.0.1:4000/v1',
+          models: [{ id: 'dev-model' }],
+        },
+      },
+    }),
+  )
+
+  const customDir = join(m.root, 'custom-hub')
+  const first = await sa(
+    ['init', '--dir', customDir, '--admin', 'me', '--no-start', '--no-project'],
+    m.env,
+  )
+  assert.equal(first.code, 0, first.err)
+  assert.match(
+    first.out,
+    new RegExp(`superagent serve --dir ${customDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+  )
+  assert.match(first.out, /main_session: localproxy\/dev-model/)
+
+  const workers = parse(readFileSync(join(customDir, 'workers.yaml'), 'utf8'))
+  assert.ok(
+    workers.profiles.some(
+      (p: { agent: string; pi_provider?: string }) =>
+        p.agent === 'pi' && p.pi_provider === 'localproxy',
+    ),
+  )
+
+  // --force backs up existing hub.yaml and workers.yaml.
+  const forced = await sa(
+    [
+      'init',
+      '--dir',
+      customDir,
+      '--admin',
+      'me',
+      '--force',
+      '--no-start',
+      '--no-project',
+      '--json',
+    ],
+    m.env,
+  )
+  assert.equal(forced.code, 0, forced.err)
+  const parsed = JSON.parse(forced.out)
+  assert.equal(parsed.backups.length, 2)
+  assert.ok(parsed.backups.every((b: string) => existsSync(b)))
+  assert.equal(parsed.mainSessionStatus, 'active')
+  assert.deepEqual(parsed.degradedReasons, [])
+})
+
+test('init auto-discovers ANTHROPIC_API_KEY / OPENAI_API_KEY without models.json, never writes raw keys, and activates plan sessions', async (t) => {
+  // 1. Codex-only machine with both keys matches OpenAI worker provider.
+  const mCodex = machine(t, { codex: fakeCodex })
+  const codexEnv = {
+    ...mCodex.env,
+    ANTHROPIC_API_KEY: 'sk-ant-secret-never-write',
+    OPENAI_API_KEY: 'sk-openai-secret-never-write',
+  }
+  const codexInit = await sa(
+    ['init', '--admin', 'me', '--no-start', '--no-project', '--json'],
+    codexEnv,
+  )
+  assert.equal(codexInit.code, 0, codexInit.err)
+  const codexJson = JSON.parse(codexInit.out)
+  assert.equal(codexJson.mainSession, 'openai/gpt-5.6-sol')
+  assert.equal(codexJson.mainSessionStatus, 'active')
+  assert.deepEqual(codexJson.degradedReasons, [])
+  const codexHubYaml = readFileSync(join(mCodex.dir, 'hub.yaml'), 'utf8')
+  const codexWorkersYaml = readFileSync(join(mCodex.dir, 'workers.yaml'), 'utf8')
+  assert.doesNotMatch(codexHubYaml, /sk-ant-secret|sk-openai-secret/)
+  assert.doesNotMatch(codexWorkersYaml, /sk-ant-secret|sk-openai-secret/)
+
+  // 2. Claude machine with ANTHROPIC_API_KEY writes anthropic main_session and serve() activates PiMainSession + PiPlanSessions.
+  const mClaude = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const prevAnthropicKey = process.env.ANTHROPIC_API_KEY
+  const prevOpenaiKey = process.env.OPENAI_API_KEY
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-live-test-key'
+  delete process.env.OPENAI_API_KEY
+  try {
+    const claudeInit = await sa(
+      ['init', '--admin', 'me', '--port', String(port), '--no-start', '--no-project', '--json'],
+      {
+        ...mClaude.env,
+        ANTHROPIC_API_KEY: 'sk-ant-live-test-key',
+      },
+    )
+    assert.equal(claudeInit.code, 0, claudeInit.err)
+    const claudeJson = JSON.parse(claudeInit.out)
+    assert.equal(claudeJson.mainSession, 'anthropic/claude-sonnet-4-5')
+    assert.equal(claudeJson.mainSessionStatus, 'active')
+    assert.deepEqual(claudeJson.degradedReasons, [])
+
+    const cfg = loadHubConfig(join(mClaude.dir, 'hub.yaml'), mClaude.env)
+    assert.equal(cfg.mainSession?.model, 'anthropic/claude-sonnet-4-5')
+
+    const served = await serve(cfg, () => {})
+    t.after(() => served.close())
+    assert.equal(served.mainSessionStatus, 'active')
+    assert.deepEqual(served.degradedReasons, [])
+
+    const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
+    assert.equal(healthRes.status, 200)
+    const health = (await healthRes.json()) as {
+      mainSessionStatus?: string
+      degradedReasons?: string[]
+    }
+    assert.equal(health.mainSessionStatus, 'active')
+    assert.deepEqual(health.degradedReasons, [])
+
+    const created = served.hub.createPlan({
+      title: 'Test Plan',
+      slug: 'test-plan',
+      summary: 'Verify plan sessions are enabled',
+      bodyMarkdown: '## Goal\nCheck plan sessions',
+      initiator: 'me',
+      steps: [{ stepKey: 's1', title: 'Step 1' }],
+    })
+    assert.equal(created.ok, true)
+    const planMsg = served.hub.sendPlanMessage(created.plan.id, {
+      text: 'hello plan',
+      by: { login: 'me', admin: true },
+    })
+    assert.equal(planMsg.ok, true)
+  } finally {
+    if (prevAnthropicKey === undefined) delete process.env.ANTHROPIC_API_KEY
+    else process.env.ANTHROPIC_API_KEY = prevAnthropicKey
+    if (prevOpenaiKey === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = prevOpenaiKey
+  }
+})
+
+test('init without credentials prints degraded warning, reports degradedReasons in --json, and SA_INIT_NO_MAIN_SESSION opts out', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const cleanEnv = { ...m.env }
+  delete cleanEnv.ANTHROPIC_API_KEY
+  delete cleanEnv.OPENAI_API_KEY
+
+  const cliRes = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], cleanEnv)
+  assert.equal(cliRes.code, 0, cliRes.err)
+  assert.match(cliRes.out, /warning:.*main_session is disabled/i)
+  assert.match(cliRes.out, /ANTHROPIC_API_KEY|OPENAI_API_KEY/)
+
+  const jsonRes = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
+    cleanEnv,
+  )
+  assert.equal(jsonRes.code, 0, jsonRes.err)
+  const parsed = JSON.parse(jsonRes.out)
+  assert.equal(parsed.mainSession, null)
+  assert.equal(parsed.mainSessionStatus, 'degraded')
+  assert.deepEqual(parsed.degradedReasons, ['no_provider_credentials'])
+
+  // SA_INIT_NO_MAIN_SESSION suppresses main_session even when API keys exist.
+  const optOutRes = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
+    {
+      ...cleanEnv,
+      ANTHROPIC_API_KEY: 'sk-ant-ignored',
+      SA_INIT_NO_MAIN_SESSION: '1',
+    },
+  )
+  assert.equal(optOutRes.code, 0, optOutRes.err)
+  const optOutJson = JSON.parse(optOutRes.out)
+  assert.equal(optOutJson.mainSession, null)
+  assert.equal(optOutJson.mainSessionStatus, 'degraded')
+  assert.deepEqual(optOutJson.degradedReasons, ['main_session_disabled_by_env'])
+})
+
+test('interactive init inside a git repo registers project, starts daemon, and allows immediate ask', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const repoDir = join(m.root, 'demo-repo')
+  mkdirSync(repoDir, { recursive: true })
+  execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' })
+
+  const envWithGit: NodeJS.ProcessEnv = {
+    ...m.env,
+    PATH: `${m.env.PATH}:/usr/bin:/bin`,
+  }
+  delete envWithGit.ANTHROPIC_API_KEY
+  delete envWithGit.OPENAI_API_KEY
+
+  t.after(async () => {
+    await sa(['daemon', 'stop', '--dir', m.dir], envWithGit)
+  })
+
+  const r = await sa(['init', '--admin', 'me', '--port', String(port)], envWithGit, repoDir)
+  assert.equal(r.code, 0, r.err)
+  assert.match(r.out, /project:\s+demo-repo/)
+  assert.match(r.out, /daemon:\s+started on/)
+  assert.doesNotMatch(r.out, /superagent serve/)
+  assert.match(r.out, /superagent ask/)
+
+  const projectsYaml = parse(readFileSync(join(m.dir, 'projects.yaml'), 'utf8')) as {
+    projects: { name: string; kind: string; path: string }[]
+  }
+  assert.equal(projectsYaml.projects.length, 1)
+  assert.equal(projectsYaml.projects[0].name, 'demo-repo')
+  assert.equal(projectsYaml.projects[0].kind, 'local')
+  assert.equal(projectsYaml.projects[0].path, realpathSync(repoDir))
+
+  const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
+  assert.equal(healthRes.status, 200)
+  const health = (await healthRes.json()) as {
+    mainSessionStatus?: string
+    degradedReasons?: string[]
+  }
+  assert.equal(health.mainSessionStatus, 'degraded')
+  assert.deepEqual(health.degradedReasons, ['main_session_not_configured'])
+
+  const asked = await sa(['ask', 'write hello.py', '--wait'], envWithGit)
+  assert.equal(asked.code, 0, asked.err)
+  assert.match(asked.out, /Wrote hello\.py/)
+})
+
+test('init preserves malformed or invalid projects.yaml with a warning and still creates missing projects.yaml', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const repoDir = join(m.root, 'demo-repo')
+  mkdirSync(repoDir, { recursive: true })
+  execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' })
+
+  const envWithGit: NodeJS.ProcessEnv = {
+    ...m.env,
+    PATH: `${m.env.PATH}:/usr/bin:/bin`,
+  }
+  const projectsPath = join(m.dir, 'projects.yaml')
+
+  // 1. YAML syntax error in existing projects.yaml is preserved and warns.
+  const brokenYaml = 'projects:\n  - name: existing\n    kind: [unterminated\n'
+  mkdirSync(m.dir, { recursive: true })
+  writeFileSync(projectsPath, brokenYaml)
+
+  const syntaxRes = await sa(['init', '--admin', 'me', '--no-start'], envWithGit, repoDir)
+  assert.equal(syntaxRes.code, 0, syntaxRes.err)
+  assert.equal(readFileSync(projectsPath, 'utf8'), brokenYaml)
+  assert.match(syntaxRes.out, /warning:.*projects\.yaml/i)
+  assert.doesNotMatch(syntaxRes.out, /^\s+project:/m)
+  assert.doesNotMatch(syntaxRes.out, /--scope/)
+
+  // 2. Schema validation error (non-array projects) is preserved and warns.
+  const invalidSchemaYaml = 'projects: "not-a-list"\n'
+  writeFileSync(projectsPath, invalidSchemaYaml)
+
+  const schemaRes = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start'],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(schemaRes.code, 0, schemaRes.err)
+  assert.equal(readFileSync(projectsPath, 'utf8'), invalidSchemaYaml)
+  assert.match(schemaRes.out, /warning:.*projects\.yaml.*projects must be a list/i)
+  assert.doesNotMatch(schemaRes.out, /^\s+project:/m)
+  assert.doesNotMatch(schemaRes.out, /--scope/)
+
+  // 3. Duplicate project names validation error is preserved and warns.
+  const duplicateNamesYaml =
+    'projects:\n  - name: dup\n    kind: local\n    path: /tmp/a\n  - name: dup\n    kind: local\n    path: /tmp/b\n'
+  writeFileSync(projectsPath, duplicateNamesYaml)
+
+  const dupRes = await sa(['init', '--admin', 'me', '--force', '--no-start'], envWithGit, repoDir)
+  assert.equal(dupRes.code, 0, dupRes.err)
+  assert.equal(readFileSync(projectsPath, 'utf8'), duplicateNamesYaml)
+  assert.match(dupRes.out, /warning:.*projects\.yaml/i)
+  assert.doesNotMatch(dupRes.out, /^\s+project:/m)
+  assert.doesNotMatch(dupRes.out, /--scope/)
+
+  // 4. Missing projects.yaml (ENOENT) still creates the file and registers the current git repo.
+  const { rmSync } = await import('node:fs')
+  rmSync(projectsPath)
+  assert.equal(existsSync(projectsPath), false)
+
+  const missingRes = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start'],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(missingRes.code, 0, missingRes.err)
+  assert.match(missingRes.out, /project:\s+demo-repo/)
+  assert.doesNotMatch(missingRes.out, /warning:.*projects\.yaml/i)
+
+  const created = parse(readFileSync(projectsPath, 'utf8')) as {
+    projects: { name: string; kind: string; path: string }[]
+  }
+  assert.equal(created.projects.length, 1)
+  assert.equal(created.projects[0].name, 'demo-repo')
+  assert.equal(created.projects[0].kind, 'local')
+  assert.equal(created.projects[0].path, realpathSync(repoDir))
+})
+
+test('init --json inside a git repo registers project, starts daemon unless --no-start, and reports structured results', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const repoDir = join(m.root, 'json-repo')
+  mkdirSync(repoDir, { recursive: true })
+  execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' })
+
+  const envWithGit: NodeJS.ProcessEnv = {
+    ...m.env,
+    PATH: `${m.env.PATH}:/usr/bin:/bin`,
+  }
+  delete envWithGit.ANTHROPIC_API_KEY
+  delete envWithGit.OPENAI_API_KEY
+
+  t.after(async () => {
+    await sa(['daemon', 'stop', '--dir', m.dir], envWithGit)
+  })
+
+  const r = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--json'],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(r.code, 0, r.err)
+  const parsed = JSON.parse(r.out)
+  assert.equal(parsed.project?.name, 'json-repo')
+  assert.equal(parsed.project?.path, realpathSync(repoDir))
+  assert.equal(parsed.project?.alreadyRegistered, false)
+  assert.equal(parsed.projectError, null)
+  assert.equal(parsed.daemon?.running, true)
+  assert.equal(parsed.daemon?.hubUrl, `http://127.0.0.1:${port}`)
+  assert.equal(parsed.daemonError, null)
+
+  await sa(['daemon', 'stop', '--dir', m.dir], envWithGit)
+
+  const noStart = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--force', '--no-start', '--json'],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(noStart.code, 0, noStart.err)
+  const noStartJson = JSON.parse(noStart.out)
+  assert.equal(noStartJson.project?.name, 'json-repo')
+  assert.equal(noStartJson.project?.alreadyRegistered, true)
+  assert.equal(noStartJson.projectError, null)
+  assert.equal(noStartJson.daemon, null)
+  assert.equal(noStartJson.daemonError, null)
+})
+
+test('init outside a git repo prints superagent projects add hint before superagent ask', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const nonGitDir = join(m.root, 'plain-dir')
+  mkdirSync(nonGitDir, { recursive: true })
+
+  const r = await sa(['init', '--admin', 'me', '--no-start'], m.env, nonGitDir)
+  assert.equal(r.code, 0, r.err)
+  const addIdx = r.out.indexOf('superagent projects add <path>')
+  const askIdx = r.out.indexOf('superagent ask ')
+  assert.ok(addIdx > 0, `expected projects add hint in output:\n${r.out}`)
+  assert.ok(askIdx > addIdx, `expected projects add hint before superagent ask:\n${r.out}`)
+})
+
+test('init --json reports --no-project, projectError, daemonError, and savedLogin: false', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const repoDir = join(m.root, 'edge-repo')
+  mkdirSync(repoDir, { recursive: true })
+  execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' })
+  const envWithGit: NodeJS.ProcessEnv = { ...m.env, PATH: `${m.env.PATH}:/usr/bin:/bin` }
+
+  // 1. --no-project skips project registration even inside a git repo.
+  const noProj = await sa(
+    ['init', '--admin', 'me', '--no-start', '--no-project', '--json'],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(noProj.code, 0, noProj.err)
+  const noProjJson = JSON.parse(noProj.out)
+  assert.equal(noProjJson.project, null)
+  assert.equal(noProjJson.projectError, null)
+  assert.equal(existsSync(join(m.dir, 'projects.yaml')), false)
+
+  // 2. Corrupt projects.yaml populates projectError cleanly in JSON output.
+  writeFileSync(join(m.dir, 'projects.yaml'), 'projects: [invalid: yaml: :::', 'utf8')
+  const projErr = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start', '--json'],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(projErr.code, 0, projErr.err)
+  const projErrJson = JSON.parse(projErr.out)
+  assert.equal(projErrJson.project, null)
+  assert.equal(typeof projErrJson.projectError, 'string')
+  assert.ok(projErrJson.projectError.length > 0)
+
+  // 3. Occupied non-SuperAgent port populates daemonError without throwing.
+  const blocker = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' }).end('not superagent')
+  })
+  await new Promise<void>((r) => blocker.listen(0, '127.0.0.1', r))
+  t.after(async () => {
+    blocker.closeAllConnections()
+    await new Promise<void>((r) => blocker.close(() => r()))
+  })
+  const blockedPort = (blocker.address() as AddressInfo).port
+  const daemonErr = await sa(
+    ['init', '--admin', 'me', '--force', '--no-project', '--port', String(blockedPort), '--json'],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(daemonErr.code, 0, daemonErr.err)
+  const daemonErrJson = JSON.parse(daemonErr.out)
+  assert.equal(daemonErrJson.daemon, null)
+  assert.equal(typeof daemonErrJson.daemonError, 'string')
+  assert.match(daemonErrJson.daemonError, /already in use|not a superagent/i)
+
+  // 4. --dir targeting a different hub than existing client.json keeps savedLogin=false and emits token.
+  const otherDir = join(m.root, 'other-hub-dir')
+  const otherPort = await freePort()
+  const separate = await sa(
+    [
+      'init',
+      '--admin',
+      'me',
+      '--dir',
+      otherDir,
+      '--port',
+      String(otherPort),
+      '--no-start',
+      '--no-project',
+      '--json',
+    ],
+    envWithGit,
+    repoDir,
+  )
+  assert.equal(separate.code, 0, separate.err)
+  const separateJson = JSON.parse(separate.out)
+  assert.equal(separateJson.clientConfig, undefined)
+  assert.equal(typeof separateJson.token, 'string')
+  assert.ok(separateJson.token.length > 0)
+})
+
+test('init --force restarts an active managed daemon so rotated token works immediately', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const env: NodeJS.ProcessEnv = {
+    ...m.env,
+    SA_INIT_NO_MAIN_SESSION: '1',
+  }
+
+  t.after(async () => {
+    await sa(['daemon', 'stop', '--dir', m.dir], env)
+  })
+
+  const first = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-project', '--json'],
+    env,
+  )
+  assert.equal(first.code, 0, first.err)
+  const firstJson = JSON.parse(first.out)
+  assert.equal(firstJson.daemon?.running, true)
+  assert.equal(firstJson.restartRequired, false)
+  const firstPid = firstJson.daemon.pid
+  const firstToken = JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')).token
+
+  const forced = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--force', '--no-project', '--json'],
+    env,
+  )
+  assert.equal(forced.code, 0, forced.err)
+  const forcedJson = JSON.parse(forced.out)
+  assert.equal(forcedJson.daemon?.running, true)
+  assert.equal(forcedJson.daemon?.managed, true)
+  assert.equal(forcedJson.daemon?.restarted, true)
+  assert.equal(forcedJson.restartRequired, false)
+  assert.notEqual(forcedJson.daemon?.pid, firstPid)
+
+  const secondToken = JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')).token
+  assert.notEqual(secondToken, firstToken)
+
+  // Follow-up authenticated CLI command succeeds immediately without HTTP 401.
+  const st = await sa(['status'], env)
+  assert.equal(st.code, 0, st.err)
+
+  // --force with --no-start while managed daemon is active warns and sets restartRequired: true.
+  const noStartJsonRes = await sa(
+    [
+      'init',
+      '--admin',
+      'me',
+      '--port',
+      String(port),
+      '--force',
+      '--no-start',
+      '--no-project',
+      '--json',
+    ],
+    env,
+  )
+  assert.equal(noStartJsonRes.code, 0, noStartJsonRes.err)
+  const noStartJson = JSON.parse(noStartJsonRes.out)
+  assert.equal(noStartJson.daemon, null)
+  assert.equal(noStartJson.restartRequired, true)
+
+  const noStartPlain = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--force', '--no-start', '--no-project'],
+    env,
+  )
+  assert.equal(noStartPlain.code, 0, noStartPlain.err)
+  assert.match(noStartPlain.out, /warning:.*still running.*previous admin token/i)
+  assert.match(noStartPlain.out, /superagent daemon restart/)
+  assert.doesNotMatch(noStartPlain.out, /superagent ask/)
+})
+
+test('init --force against an external Hub leaves it alive, warns, and sets restartRequired: true', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const env: NodeJS.ProcessEnv = {
+    ...m.env,
+    SA_INIT_NO_MAIN_SESSION: '1',
+  }
+
+  const initial = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-start', '--no-project'],
+    env,
+  )
+  assert.equal(initial.code, 0, initial.err)
+
+  // Start an external Hub (not managed via hub.pid).
+  const hub = background(m, ['serve', '--port', String(port)])
+  await waitFor(
+    async () =>
+      (await fetch(`http://127.0.0.1:${port}/api/v1/health`).catch(() => null))?.ok === true,
+    () => `external hub to start:\n${hub.log()}`,
+  )
+
+  const forcedJsonRes = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--force', '--no-project', '--json'],
+    env,
+  )
+  assert.equal(forcedJsonRes.code, 0, forcedJsonRes.err)
+  const forcedJson = JSON.parse(forcedJsonRes.out)
+  assert.equal(forcedJson.daemon?.external, true)
+  assert.equal(forcedJson.restartRequired, true)
+
+  // External Hub must remain untouched.
+  const stillUp = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
+  assert.equal(stillUp.status, 200)
+
+  const forcedPlain = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--force', '--no-project'],
+    env,
+  )
+  assert.equal(forcedPlain.code, 0, forcedPlain.err)
+  assert.match(forcedPlain.out, /warning:.*external hub.*previous admin token/i)
+  assert.doesNotMatch(forcedPlain.out, /superagent ask/)
+})
+
+test('init --force refuses to kill an unrelated live process referenced by a stale hub.pid', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const env: NodeJS.ProcessEnv = {
+    ...m.env,
+    SA_INIT_NO_MAIN_SESSION: '1',
+  }
+
+  const initial = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-start', '--no-project'],
+    env,
+  )
+  assert.equal(initial.code, 0, initial.err)
+
+  // Spawn an unrelated process and plant its PID in hub.pid to simulate OS PID recycling.
+  const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+  })
+  assert.ok(unrelated.pid)
+  t.after(() => {
+    try {
+      unrelated.kill('SIGKILL')
+    } catch {
+      // Ignore already exited.
+    }
+  })
+  writeFileSync(join(m.dir, 'hub.pid'), `${unrelated.pid}\n`)
+
+  const forced = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--force', '--no-project', '--json'],
+    env,
+  )
+  assert.equal(forced.code, 0, forced.err)
+  const parsed = JSON.parse(forced.out)
+  assert.equal(parsed.daemon, null)
+  assert.match(parsed.daemonError, /refusing to stop pid/i)
+  assert.equal(parsed.restartRequired, false)
+
+  // Unrelated process must still be alive.
+  assert.doesNotThrow(() => process.kill(unrelated.pid!, 0))
+})
+
+test('init --force --port <other> pre-probes target port before stopping a healthy managed Hub', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const managedPort = await freePort()
+  const env: NodeJS.ProcessEnv = {
+    ...m.env,
+    SA_INIT_NO_MAIN_SESSION: '1',
+  }
+
+  t.after(async () => {
+    await sa(['daemon', 'stop', '--dir', m.dir], env)
+  })
+
+  // Start a healthy managed Hub on managedPort.
+  const first = await sa(
+    ['init', '--admin', 'me', '--port', String(managedPort), '--no-project', '--json'],
+    env,
+  )
+  assert.equal(first.code, 0, first.err)
+  const firstJson = JSON.parse(first.out)
+  assert.equal(firstJson.daemon?.running, true)
+  const managedPid = firstJson.daemon.pid
+  assert.ok(typeof managedPid === 'number' && managedPid > 0)
+
+  // 1. Target port occupied by an external Hub: managed Hub must remain alive untouched.
+  const extHub = createServer((req, res) => {
+    if (req.url === '/api/v1/health') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ service: 'superagent-hub', ok: true, pid: 999999 }))
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise<void>((r) => extHub.listen(0, '127.0.0.1', r))
+  t.after(async () => {
+    extHub.closeAllConnections()
+    await new Promise<void>((r) => extHub.close(() => r()))
+  })
+  const extPort = (extHub.address() as AddressInfo).port
+
+  const forceExt = await sa(
+    ['init', '--admin', 'me', '--port', String(extPort), '--force', '--no-project', '--json'],
+    env,
+  )
+  assert.equal(forceExt.code, 0, forceExt.err)
+  const forceExtJson = JSON.parse(forceExt.out)
+  assert.equal(forceExtJson.daemon?.external, true)
+  assert.equal(forceExtJson.daemon?.pid, 999999)
+  assert.equal(forceExtJson.restartRequired, true)
+  assert.doesNotThrow(() => process.kill(managedPid, 0))
+
+  // 2. Target port occupied by another non-SuperAgent service: managed Hub must still remain alive.
+  const otherSvc = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' }).end('not superagent')
+  })
+  await new Promise<void>((r) => otherSvc.listen(0, '127.0.0.1', r))
+  t.after(async () => {
+    otherSvc.closeAllConnections()
+    await new Promise<void>((r) => otherSvc.close(() => r()))
+  })
+  const otherPort = (otherSvc.address() as AddressInfo).port
+
+  const forceOther = await sa(
+    ['init', '--admin', 'me', '--port', String(otherPort), '--force', '--no-project', '--json'],
+    env,
+  )
+  assert.equal(forceOther.code, 0, forceOther.err)
+  const forceOtherJson = JSON.parse(forceOther.out)
+  assert.equal(forceOtherJson.daemon, null)
+  assert.match(forceOtherJson.daemonError, /already in use/i)
+  assert.equal(forceOtherJson.restartRequired, true)
+  assert.doesNotThrow(() => process.kill(managedPid, 0))
+})

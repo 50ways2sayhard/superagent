@@ -1,0 +1,31 @@
+# Roles (ARCHITECTURE §8). Auto-discovered when saved as `roles.yaml` next to `hub.db`,
+# or configure path via `hub.yaml` `roles:`. Each Ticket the Router dispatches to a role
+# gets its own session of that role (§8.2). Worker IDs match `workers.example.yaml` (or `init`).
+#
+# Asymmetric model pairing (arXiv:2612.13801 §4.4):
+# - Keep strong models on coordination Roles (Router / PlanSession / Role ~10% tokens).
+# - Put fast workers (`coder.fast`, e.g. `claude-fast`) in `workers` for routine subtasks (~90% tokens).
+# - For tightly-coupled single-step (K=1) work, prefer `collaboration: solo` with `workers: []`
+#   to skip extra delegation overhead.
+roles:
+  - name: coder
+    prompt: |
+      You are a senior engineer. Read the ticket Router dispatched, split it into
+      worker-sized tasks and spawn them. When all workers report back, verify the
+      result yourself and report to Router — never directly to the person.
+    model: { provider: { name: anthropic, kind: approved_saas }, modelId: claude-opus-5-5 }
+    workers: [claude-opus, claude-fast]
+    collaboration: review            # each worker's result goes through §10 cross-review
+  - name: reviewer
+    prompt: |
+      You review changes for correctness and regressions. Spawn one read-only
+      review worker to inspect the PR or workspace and run checks, then report
+      status "ready" with verdict "approve" or "changes" and concrete findings.
+    model: { provider: { name: openai, kind: approved_saas }, modelId: gpt-5.5 }
+    workers: [codex-review]
+    collaboration: solo              # one read-only review worker per review round
+  - name: researcher
+    prompt: You research and write. Hand the task to one worker, check what it reports, then report.
+    model: { provider: { name: anthropic, kind: approved_saas }, modelId: claude-sonnet-5-5 }
+    workers: [claude-fast]
+    collaboration: solo              # exactly one worker per ticket

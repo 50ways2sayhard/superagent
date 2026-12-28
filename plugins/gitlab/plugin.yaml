@@ -1,0 +1,117 @@
+id: gitlab
+name: GitLab
+version: 1.0.0
+description: 监听 MR、Pipeline 与评论动态并支持直接回复，默认复用本机 glab 登录态。
+sourceName: gitlab
+humanChannel: false
+display:
+  label: GitLab
+  avatar: lucide:git-merge
+  accentColor: "#FC6D26"
+requirements:
+  protocol: sa-ext/v1
+  hub: ">=0.6.0"
+  os:
+    - darwin
+    - linux
+    - win32
+prerequisites:
+  - id: glab
+    label: GitLab CLI (glab)
+    kind: binary
+    command: glab
+    checkArgs:
+      - --version
+    optional: true
+    install:
+      darwin: brew install glab
+      linux: brew install glab
+      win32: winget install GLab.GLab
+      manualUrl: https://gitlab.com/gitlab-org/cli
+auth:
+  mode: external_cli
+  loginCommand: glab auth login
+  description: 默认复用本机 glab 登录态（可执行 glab auth login --hostname <host>），也可在配置中切换为 Token 或仅 Webhook 模式。
+entry:
+  command: node
+  args:
+    - ./index.mjs
+capabilities:
+  channel: true
+  notices: true
+  webhookTransform: true
+  auth: true
+configSchema:
+  - key: authMode
+    label: 鉴权方式
+    type: enum
+    defaultValue: glab
+    section: basic
+    options:
+      - value: glab
+        label: 本机 glab 登录态（推荐）
+      - value: token
+        label: Private Token / Vault
+      - value: webhook_only
+        label: 仅被动 Webhook
+  - key: host
+    label: GitLab 实例域名
+    type: string
+    defaultValue: gitlab.com
+    placeholder: gitlab.com 或公司内网 GitLab 域名
+    section: basic
+  - key: projects
+    label: 监听项目（可选）
+    type: string_list
+    placeholder: group/repo1, group/repo2（留空不按项目轮询）
+    section: basic
+  - key: watchedMrs
+    label: 精确监听 MR（可选）
+    type: string_list
+    placeholder: group/repo!123（精确轮询指定 MR 状态与评论）
+    section: basic
+  - key: pollIntervalSec
+    label: 轮询间隔（秒）
+    type: number
+    defaultValue: 60
+    description: 零公网主动轮询间隔（秒）；设为 0 关闭轮询。
+    section: basic
+  - key: botLogin
+    label: 机器人 / 本人用户名（可选）
+    type: string
+    placeholder: 用于忽略自身评论与识别 @提及
+    section: basic
+  - key: emitChannelOnMention
+    label: MR 评论 @提及 转为对话
+    type: boolean
+    defaultValue: true
+    description: 开启后，MR 评论中提及 @botLogin 时作为对话事件投递并允许回评。
+    section: basic
+  - key: token
+    label: Private Token（可选）
+    type: secret
+    placeholder: authMode=token 时填写
+    section: advanced
+  - key: webhookSecret
+    label: Webhook 验签密钥（可选）
+    type: secret
+    description: 配置后才启用 Webhook 接收并校验 X-Gitlab-Token；留空默认关闭并拒绝未验签请求。
+    placeholder: 校验 X-Gitlab-Token 请求头
+    section: advanced
+  - key: allowUnauthenticated
+    label: 允许未验签 Webhook（不推荐）
+    type: boolean
+    defaultValue: false
+    description: 未配置 webhookSecret 时默认拒绝未验签请求（fail-closed）；仅在受信任内网且 authMode=webhook_only 时显式开启。
+    section: advanced
+  - key: glabBinary
+    label: glab 路径
+    type: string
+    defaultValue: glab
+    placeholder: glab 或 /opt/homebrew/bin/glab
+    section: advanced
+  - key: allowedEvents
+    label: 允许的事件类型（可选）
+    type: string_list
+    placeholder: 留空接收全部，如 merged,closed,comment,pipeline_failed
+    section: advanced

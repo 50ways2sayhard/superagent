@@ -1,0 +1,216 @@
+import '../../core/models/hub_models.dart';
+import '../../core/protocol/superagent_client.dart';
+
+/// Narrow repository port for Ticket lifecycle, detail polling, deliverables,
+/// diagnostics (`trace` / `why` / `run` / `context`), and snooze.
+abstract interface class TicketRepository {
+  Future<List<TicketSummary>> tickets();
+  Future<TicketConversation> messages(String ticketId);
+  Future<TicketUpdatesSnapshot> updates({
+    required String ref,
+    int after = 0,
+    int? activityAfter,
+    int waitMs = 0,
+  });
+  Future<AskResult> ask({
+    required String text,
+    required String requestId,
+    String? scope,
+  });
+  Future<AskResult> reply({
+    required String ticketId,
+    required String text,
+    required String requestId,
+    int? replyToId,
+    String? to,
+    List<ImageAttachmentView>? images,
+  });
+  Future<AskResult> reopen({
+    required String ticketId,
+    required String text,
+    required String requestId,
+    int? replyToId,
+    String? to,
+    List<ImageAttachmentView>? images,
+  });
+  Future<void> stopTicket({required String ticketId, String? reason});
+  Future<void> retryTicket({required String ticketId});
+  Future<void> closeTicket({required String ticketId, String? reason});
+  Future<void> archiveTicket({required String ticketId, String? reason});
+  Future<void> unarchiveTicket({required String ticketId});
+  Future<TicketSummary?> updateTicketDeps({
+    required String ticketId,
+    required List<String> dependsOn,
+  });
+  Future<TicketSummary?> startTicket(String ticketId);
+  Future<void> addFeedback({
+    required String ref,
+    required String label,
+    String? note,
+  });
+  Future<List<TraceEntryView>> trace(String ref);
+  Future<WhyExplanation> why(String ref);
+  Future<TraceEntryView> runArchive(String assignmentId);
+  Future<RunStreamChunk> runStream(
+    String assignmentId, {
+    int offset = 0,
+    int stderrOffset = 0,
+    int? maxBytes,
+    int? maxLines,
+  });
+  Future<SessionContextView> fetchContext({String target = 'main'});
+  Future<List<DeliverableView>> deliverables({String? ticketId});
+  Future<void> setSnooze({
+    required String targetKind,
+    required String targetId,
+    int? snoozedUntil,
+  });
+}
+
+class TransportTicketRepository implements TicketRepository {
+  final SuperAgentTransport _transport;
+
+  const TransportTicketRepository(this._transport);
+
+  @override
+  Future<List<TicketSummary>> tickets() => _transport.tickets();
+
+  @override
+  Future<TicketConversation> messages(String ticketId) =>
+      _transport.messages(ticketId);
+
+  @override
+  Future<TicketUpdatesSnapshot> updates({
+    required String ref,
+    int after = 0,
+    int? activityAfter,
+    int waitMs = 0,
+  }) => _transport.updates(
+    ref: ref,
+    after: after,
+    activityAfter: activityAfter,
+    waitMs: waitMs,
+  );
+
+  @override
+  Future<AskResult> ask({
+    required String text,
+    required String requestId,
+    String? scope,
+  }) => _transport.ask(text: text, requestId: requestId, scope: scope);
+
+  @override
+  Future<AskResult> reply({
+    required String ticketId,
+    required String text,
+    required String requestId,
+    int? replyToId,
+    String? to,
+    List<ImageAttachmentView>? images,
+  }) => _transport.reply(
+    ticketId: ticketId,
+    text: text,
+    requestId: requestId,
+    replyToId: replyToId,
+    to: to,
+    images: images,
+  );
+
+  @override
+  Future<AskResult> reopen({
+    required String ticketId,
+    required String text,
+    required String requestId,
+    int? replyToId,
+    String? to,
+    List<ImageAttachmentView>? images,
+  }) => _transport.reopen(
+    ticketId: ticketId,
+    text: text,
+    requestId: requestId,
+    replyToId: replyToId,
+    to: to,
+    images: images,
+  );
+
+  @override
+  Future<void> stopTicket({required String ticketId, String? reason}) =>
+      _transport.stopTicket(ticketId: ticketId, reason: reason);
+
+  @override
+  Future<void> retryTicket({required String ticketId}) =>
+      _transport.retryTicket(ticketId: ticketId);
+
+  @override
+  Future<void> closeTicket({required String ticketId, String? reason}) =>
+      _transport.closeTicket(ticketId: ticketId, reason: reason);
+
+  @override
+  Future<void> archiveTicket({required String ticketId, String? reason}) =>
+      _transport.archiveTicket(ticketId: ticketId, reason: reason);
+
+  @override
+  Future<void> unarchiveTicket({required String ticketId}) =>
+      _transport.unarchiveTicket(ticketId: ticketId);
+
+  @override
+  Future<TicketSummary?> updateTicketDeps({
+    required String ticketId,
+    required List<String> dependsOn,
+  }) => _transport.updateTicketDeps(ticketId: ticketId, dependsOn: dependsOn);
+
+  @override
+  Future<TicketSummary?> startTicket(String ticketId) =>
+      _transport.startTicket(ticketId);
+
+  @override
+  Future<void> addFeedback({
+    required String ref,
+    required String label,
+    String? note,
+  }) => _transport.addFeedback(ref: ref, label: label, note: note);
+
+  @override
+  Future<List<TraceEntryView>> trace(String ref) => _transport.trace(ref);
+
+  @override
+  Future<WhyExplanation> why(String ref) => _transport.why(ref);
+
+  @override
+  Future<TraceEntryView> runArchive(String assignmentId) =>
+      _transport.runArchive(assignmentId);
+
+  @override
+  Future<RunStreamChunk> runStream(
+    String assignmentId, {
+    int offset = 0,
+    int stderrOffset = 0,
+    int? maxBytes,
+    int? maxLines,
+  }) => _transport.runStream(
+    assignmentId,
+    offset: offset,
+    stderrOffset: stderrOffset,
+    maxBytes: maxBytes,
+    maxLines: maxLines,
+  );
+
+  @override
+  Future<SessionContextView> fetchContext({String target = 'main'}) =>
+      _transport.fetchContext(target: target);
+
+  @override
+  Future<List<DeliverableView>> deliverables({String? ticketId}) =>
+      _transport.deliverables(ticketId: ticketId);
+
+  @override
+  Future<void> setSnooze({
+    required String targetKind,
+    required String targetId,
+    int? snoozedUntil,
+  }) => _transport.setSnooze(
+    targetKind: targetKind,
+    targetId: targetId,
+    snoozedUntil: snoozedUntil,
+  );
+}

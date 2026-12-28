@@ -1,0 +1,561 @@
+import 'dart:io';
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/conversation_scroll_to_bottom_button.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
+import 'package:superagent_gui/core/widgets/layout_primitives.dart';
+import 'package:superagent_gui/features/conversation/ui/telegram_widgets.dart';
+
+Widget _wrapTestApp(
+  Widget child, {
+  Brightness brightness = Brightness.light,
+  bool disableAnimations = false,
+}) {
+  final isDark = brightness == Brightness.dark;
+  final theme = ThemeData(
+    brightness: brightness,
+    extensions: [isDark ? AppVisualTokens.dark : AppVisualTokens.light],
+  );
+  final fTheme = isDark
+      ? systemCjkDarkDesktopTheme
+      : systemCjkLightDesktopTheme;
+  Widget body = MaterialApp(
+    theme: theme,
+    home: FTheme(
+      data: fTheme,
+      child: Scaffold(body: Center(child: child)),
+    ),
+  );
+  if (disableAnimations) {
+    body = MediaQuery(
+      data: const MediaQueryData(disableAnimations: true),
+      child: body,
+    );
+  }
+  return body;
+}
+
+DecoratedBox? _findForegroundFocusRing(WidgetTester tester, Finder scope) {
+  final decoratedBoxes = tester.widgetList<DecoratedBox>(
+    find.descendant(of: scope, matching: find.byType(DecoratedBox)),
+  );
+  for (final box in decoratedBoxes) {
+    if (box.position == DecorationPosition.foreground) {
+      return box;
+    }
+  }
+  return null;
+}
+
+void main() {
+  group('FocusableInteractiveControl', () {
+    testWidgets(
+      'supports Tab focus traversal, Enter/Space activation, and skips disabled controls',
+      (tester) async {
+        var firstTaps = 0;
+        var disabledTaps = 0;
+        var secondTaps = 0;
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FocusableInteractiveControl(
+                  key: const Key('control.first'),
+                  onTap: () => firstTaps++,
+                  child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Text('First'),
+                  ),
+                ),
+                FocusableInteractiveControl(
+                  key: const Key('control.disabled'),
+                  enabled: false,
+                  onTap: () => disabledTaps++,
+                  child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Text('Disabled'),
+                  ),
+                ),
+                FocusableInteractiveControl(
+                  key: const Key('control.second'),
+                  onTap: () => secondTaps++,
+                  child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Text('Second'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        // Tab to first control and activate with Enter.
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(firstTaps, 1);
+        expect(disabledTaps, 0);
+        expect(secondTaps, 0);
+
+        // Activate first control again with Space.
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+        expect(firstTaps, 2);
+
+        // Next Tab skips disabled control and moves directly to second.
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(disabledTaps, 0);
+        expect(secondTaps, 1);
+
+        // Tapping disabled control does nothing.
+        await tester.tap(find.byKey(const Key('control.disabled')));
+        await tester.pump();
+        expect(disabledTaps, 0);
+      },
+    );
+
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      testWidgets(
+        'paints 2px inner AppVisualTokens.borderFocus ring without layout shift ($brightness)',
+        (tester) async {
+          final expectedTokens = brightness == Brightness.dark
+              ? AppVisualTokens.dark
+              : AppVisualTokens.light;
+          const key = Key('control.ring');
+          final radius = BorderRadius.circular(10);
+
+          await tester.pumpWidget(
+            _wrapTestApp(
+              brightness: brightness,
+              FocusableInteractiveControl(
+                key: key,
+                borderRadius: radius,
+                onTap: () {},
+                child: const SizedBox(
+                  width: 120,
+                  height: 36,
+                  child: Center(child: Text('Action')),
+                ),
+              ),
+            ),
+          );
+
+          final sizeBefore = tester.getSize(find.byKey(key));
+          expect(_findForegroundFocusRing(tester, find.byKey(key)), isNull);
+
+          // Focus via keyboard Tab -> enters traditional highlight mode.
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+
+          final sizeAfter = tester.getSize(find.byKey(key));
+          expect(sizeAfter, sizeBefore);
+
+          final ring = _findForegroundFocusRing(tester, find.byKey(key));
+          expect(ring, isNotNull);
+          final decoration = ring!.decoration as BoxDecoration;
+          expect(decoration.borderRadius, radius);
+          expect(decoration.shape, BoxShape.rectangle);
+          final border = decoration.border! as Border;
+          expect(border.top.color, expectedTokens.borderFocus);
+          expect(border.top.width, 2.0);
+          expect(border.top.strokeAlign, BorderSide.strokeAlignInside);
+        },
+      );
+    }
+
+    testWidgets('supports circular focus ring shape', (tester) async {
+      const key = Key('control.circle');
+      await tester.pumpWidget(
+        _wrapTestApp(
+          FocusableInteractiveControl(
+            key: key,
+            shape: BoxShape.circle,
+            onTap: () {},
+            child: const SizedBox(width: 32, height: 32),
+          ),
+        ),
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+
+      final ring = _findForegroundFocusRing(tester, find.byKey(key));
+      expect(ring, isNotNull);
+      final decoration = ring!.decoration as BoxDecoration;
+      expect(decoration.shape, BoxShape.circle);
+      expect(decoration.borderRadius, isNull);
+    });
+
+    testWidgets(
+      'tracks pointer hover via MouseRegion regardless of highlight mode',
+      (tester) async {
+        final hoverHistory = <bool>[];
+        bool? builderHovered;
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            FocusableInteractiveControl(
+              key: const Key('control.hover'),
+              onHoverChanged: hoverHistory.add,
+              onTap: () {},
+              builder: (context, hovered, focused) {
+                builderHovered = hovered;
+                return SizedBox(
+                  width: 80,
+                  height: 32,
+                  child: Center(child: Text(hovered ? 'Hovered' : 'Idle')),
+                );
+              },
+            ),
+          ),
+        );
+
+        expect(builderHovered, isFalse);
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: Offset.zero);
+        await tester.pump();
+
+        await mouse.moveTo(
+          tester.getCenter(find.byKey(const Key('control.hover'))),
+        );
+        await tester.pump();
+        expect(hoverHistory, [true]);
+        expect(builderHovered, isTrue);
+
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        expect(hoverHistory, [true, false]);
+        expect(builderHovered, isFalse);
+      },
+    );
+
+    testWidgets(
+      'exposes Semantics role, label, enabled, selected, expanded, and onTap',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            _wrapTestApp(
+              FocusableInteractiveControl(
+                key: const Key('control.semantics'),
+                semanticLabel: 'Toggle section',
+                selected: true,
+                expanded: true,
+                onTap: () {},
+                child: const Text('Ignored inner text'),
+              ),
+            ),
+          );
+
+          final node = tester.getSemantics(
+            find.byKey(const Key('control.semantics')),
+          );
+          final data = node.getSemanticsData();
+          expect(data.label, 'Toggle section');
+          expect(data.flagsCollection.isButton, isTrue);
+          expect(data.flagsCollection.isSelected, Tristate.isTrue);
+          expect(data.flagsCollection.isExpanded, Tristate.isTrue);
+          expect(data.flagsCollection.isEnabled, Tristate.isTrue);
+          expect(data.hasAction(SemanticsAction.tap), isTrue);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'respects MediaQuery disableAnimations for transitionDuration',
+      (tester) async {
+        late Duration reducedDuration;
+        late Duration normalDuration;
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            disableAnimations: true,
+            Builder(
+              builder: (context) {
+                reducedDuration =
+                    FocusableInteractiveControl.transitionDuration(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        expect(reducedDuration, Duration.zero);
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            disableAnimations: false,
+            Builder(
+              builder: (context) {
+                normalDuration = FocusableInteractiveControl.transitionDuration(
+                  context,
+                );
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+        expect(normalDuration, const Duration(milliseconds: 140));
+      },
+    );
+
+    testWidgets(
+      'sibling interactive controls focus independently without duplicate callbacks',
+      (tester) async {
+        var primaryCount = 0;
+        var clearCount = 0;
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FocusableInteractiveControl(
+                  key: const Key('pill.primary'),
+                  onTap: () => primaryCount++,
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Text('Project A'),
+                  ),
+                ),
+                FocusableInteractiveControl(
+                  key: const Key('pill.clear'),
+                  semanticLabel: 'Clear project scope',
+                  onTap: () => clearCount++,
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(Icons.close, size: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(primaryCount, 1);
+        expect(clearCount, 0);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+        expect(primaryCount, 1);
+        expect(clearCount, 1);
+      },
+    );
+  });
+
+  group('Migrated shared primitives keyboard accessibility', () {
+    testWidgets(
+      'SegmentedPillControl supports Tab focus, Enter/Space selection, focus ring, and Semantics',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          var selected = 'a';
+
+          await tester.pumpWidget(
+            _wrapTestApp(
+              StatefulBuilder(
+                builder: (context, setState) => SegmentedPillControl<String>(
+                  selected: selected,
+                  onSelected: (v) => setState(() => selected = v),
+                  items: const [
+                    SegmentedPillItem(
+                      value: 'a',
+                      label: 'Kanban',
+                      key: Key('seg.a'),
+                    ),
+                    SegmentedPillItem(
+                      value: 'b',
+                      label: 'List',
+                      key: Key('seg.b'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+          // Tab to first option -> focus ring visible.
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(
+            _findForegroundFocusRing(tester, find.byKey(const Key('seg.a'))),
+            isNotNull,
+          );
+
+          // Tab to second option and select via Space.
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(
+            _findForegroundFocusRing(tester, find.byKey(const Key('seg.b'))),
+            isNotNull,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await tester.pump();
+          expect(selected, 'b');
+
+          final nodeB = tester.getSemantics(find.byKey(const Key('seg.b')));
+          expect(
+            nodeB.getSemanticsData().flagsCollection.isSelected,
+            Tristate.isTrue,
+          );
+          expect(nodeB.getSemanticsData().flagsCollection.isButton, isTrue);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'SoftFilterPill, UnderlineFilterTab, ConversationScrollToBottomButton, and TelegramReplyQuote support keyboard activation',
+      (tester) async {
+        var filterCount = 0;
+        var tabCount = 0;
+        var scrollBottomCount = 0;
+        var quoteCount = 0;
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SoftFilterPill(
+                  key: const Key('prim.filter'),
+                  label: 'Active',
+                  selected: false,
+                  onTap: () => filterCount++,
+                ),
+                const SizedBox(height: 8),
+                UnderlineFilterTab(
+                  key: const Key('prim.tab'),
+                  label: 'Details',
+                  selected: true,
+                  onTap: () => tabCount++,
+                ),
+                const SizedBox(height: 8),
+                ConversationScrollToBottomButton(
+                  key: const Key('prim.scrollBottom'),
+                  unread: true,
+                  onTap: () => scrollBottomCount++,
+                ),
+                const SizedBox(height: 8),
+                TelegramReplyQuote(
+                  quoteKey: const Key('prim.quote'),
+                  author: 'Alice',
+                  preview: 'Quoted message',
+                  onTap: () => quoteCount++,
+                ),
+              ],
+            ),
+          ),
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(filterCount, 1);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+        expect(tabCount, 1);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(scrollBottomCount, 1);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(quoteCount, 1);
+      },
+    );
+  });
+
+  group('Static accessibility guardrails', () {
+    const allowedGestureDetectorFiles = <String>{
+      'lib/core/widgets/focusable_interactive_control.dart',
+      'lib/core/platform/macos_window_chrome.dart',
+      'lib/features/conversation/ui/lazy_conversation_list.dart',
+      'lib/features/shell/ui/dock/right_dock_pane.dart',
+      'lib/features/shell/ui/lobe_shell_view.dart',
+    };
+
+    const allowedFocusableActionDetectorFiles = <String>{
+      'lib/core/widgets/focusable_interactive_control.dart',
+      // Accessible horizontal pane splitter with custom ArrowLeft/ArrowRight
+      // resize shortcuts and horizontal drag gestures.
+      'lib/features/shell/ui/lobe_shell_view.dart',
+    };
+
+    test('forbids bare interactive GestureDetector tap controls outside allowlist', () {
+      final libDir = Directory('lib');
+      final violations = <String>[];
+
+      for (final entity in libDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final normalized = entity.path.replaceAll('\\', '/');
+        if (allowedGestureDetectorFiles.contains(normalized)) continue;
+        final source = entity.readAsStringSync();
+        if (source.contains('GestureDetector(')) {
+          violations.add(normalized);
+        }
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Use FocusableInteractiveControl instead of bare GestureDetector for tap controls: $violations',
+      );
+    });
+
+    test('consolidates all FocusableActionDetector usage into FocusableInteractiveControl', () {
+      final libDir = Directory('lib');
+      final violations = <String>[];
+
+      for (final entity in libDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final normalized = entity.path.replaceAll('\\', '/');
+        if (allowedFocusableActionDetectorFiles.contains(normalized)) continue;
+        final source = entity.readAsStringSync();
+        if (source.contains('FocusableActionDetector(')) {
+          violations.add(normalized);
+        }
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Use FocusableInteractiveControl instead of duplicating FocusableActionDetector: $violations',
+      );
+    });
+  });
+}

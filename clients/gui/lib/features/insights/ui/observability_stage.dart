@@ -1,0 +1,753 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../../core/ui_labels.dart';
+import '../../../core/widgets/async_state_widgets.dart';
+import '../../../core/widgets/stage_scaffold.dart';
+import '../../connect/state/connection_bloc.dart';
+import '../../tickets/ui/shared/ticket_actions.dart';
+import '../state/insights_bloc.dart';
+
+const _journalFilterOptions = <(String label, String prefix)>[
+  ('全部', ''),
+  ('工单', 'ticket.'),
+  ('派单', 'assignment.'),
+  ('排查', 'debug.'),
+  ('控制', 'control.'),
+];
+
+/// 系统健康、用量 KPI、异常一键恢复与管理员只读排查面板
+class ObservabilityStage extends StatefulWidget {
+  const ObservabilityStage({
+    super.key,
+    required this.conn,
+    required this.insights,
+    required this.scrollController,
+  });
+
+  final HubConnectionState conn;
+  final InsightsState insights;
+  final ScrollController scrollController;
+
+  @override
+  State<ObservabilityStage> createState() => _ObservabilityStageState();
+}
+
+class _ObservabilityStageState extends State<ObservabilityStage> {
+  String? _bundleCopiedHint;
+
+  void _openTicket(BuildContext context, String ticketId) {
+    openTicketInRightPanel(context, ticketId);
+  }
+
+  Future<void> _copyExportedBundle(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    setState(() {
+      _bundleCopiedHint = '已复制脱敏诊断包到剪贴板 (${text.length} 字符)';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final conn = widget.conn;
+    final insights = widget.insights;
+    final usage = insights.usage;
+    final hubStatus = conn.hubStatus;
+    final statusItems = hubStatus?.items ?? const [];
+    final isAdmin = conn.user?.admin == true;
+    final sortedTickets = [...usage.tickets]
+      ..sort((a, b) => b.costUsd.compareTo(a.costUsd));
+
+    return BlocListener<InsightsBloc, InsightsState>(
+      listenWhen: (previous, current) =>
+          previous.bundleExportNonce != current.bundleExportNonce &&
+          current.lastExportedBundle != null,
+      listener: (context, state) {
+        final bundle = state.lastExportedBundle;
+        if (bundle != null) {
+          _copyExportedBundle(bundle);
+        }
+      },
+      child: StageScrollBody(
+        scrollKey: const Key('shell.observabilityStage'),
+        controller: widget.scrollController,
+        children: [
+          Text(
+            '用量概览',
+            style: theme.typography.body.md.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            key: const Key('shell.observability.usageSummary'),
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              _KpiCard(
+                label: '运行轮次',
+                value: '${usage.runs} 次',
+                icon: FLucideIcons.play,
+              ),
+              _KpiCard(
+                label: '输入 / 输出 Token',
+                value:
+                    '${formatTokenCount(usage.inputTokens)} / ${formatTokenCount(usage.outputTokens)}',
+                icon: FLucideIcons.cpu,
+              ),
+              _KpiCard(
+                label: '累计花费',
+                value: '\$${usage.costUsd.toStringAsFixed(4)}',
+                icon: FLucideIcons.coins,
+              ),
+              _KpiCard(
+                label: '总耗时',
+                value: formatDurationHuman(usage.durationMs),
+                icon: FLucideIcons.clock,
+              ),
+            ],
+          ),
+          if (sortedTickets.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            Text(
+              '按工单消耗排行',
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final t in sortedTickets.take(10))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: FCard(
+                  key: Key('shell.observability.ticketUsage.${t.ticketId}'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                t.title != null && t.title!.trim().isNotEmpty
+                                    ? '${t.title!.trim()} (${t.ticketId})'
+                                    : t.ticketId,
+                                style: theme.typography.body.sm.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              Text(
+                                '${t.runs} 轮 · ${formatTokenCount(t.inputTokens + t.outputTokens)} Token · ${formatDurationHuman(t.durationMs)} · \$${t.costUsd.toStringAsFixed(4)}',
+                                style: theme.typography.body.xs.copyWith(
+                                  color: theme.colors.mutedForeground,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        FButton(
+                          key: Key(
+                            'shell.observability.jumpTicket.${t.ticketId}',
+                          ),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => _openTicket(context, t.ticketId),
+                          child: const Text('查看工单 →'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+          const SizedBox(height: 20),
+          Text(
+            hubStatus == null ? '系统健康状态' : '系统健康状态 (${statusItems.length})',
+            style: theme.typography.body.sm.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (insights.isLoading && hubStatus == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(child: FCircularProgress()),
+            )
+          else if (hubStatus == null)
+            AsyncErrorCard(
+              key: const Key('shell.observability.unavailableCard'),
+              tone: AsyncCardTone.warning,
+              inlineAction: true,
+              title: '暂无法获取系统健康状态',
+              message: !conn.hubReachable
+                  ? '无法连接到 Hub，请检查服务是否正在运行'
+                  : '暂未获取到 Hub 健康探针结果，请点击重新检查',
+              retryLabel: '重新检查',
+              retryButtonKey: const Key('shell.observability.retryHealth'),
+              onRetry: () => context.read<ConnectionBloc?>()?.add(
+                const ConnectionHealthCheckTicked(),
+              ),
+            )
+          else if (statusItems.isEmpty)
+            FCard(
+              key: const Key('shell.observability.healthyCard'),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    Icon(
+                      FLucideIcons.circleCheck,
+                      size: 18,
+                      color: theme.colors.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '系统运行正常 · 当前无超时或卡滞任务',
+                        style: theme.typography.body.sm,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            for (final item in statusItems)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: FCard(
+                  key: Key('shell.health.item.${item.id ?? item.kind}'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          FLucideIcons.triangleAlert,
+                          size: 16,
+                          color: theme.colors.destructive,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                healthKindLabel(item.kind),
+                                style: theme.typography.body.sm.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (item.title != null || item.ticketId != null)
+                                Text(
+                                  '关联工单：${item.title ?? item.ticketId}${item.title != null && item.ticketId != null ? ' (${item.ticketId})' : ''}',
+                                  style: theme.typography.body.xs.copyWith(
+                                    color: theme.colors.mutedForeground,
+                                  ),
+                                ),
+                              if (item.reason != null || item.error != null)
+                                Text(
+                                  item.error ?? item.reason!,
+                                  style: theme.typography.body.xs,
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (item.ticketId != null)
+                          FButton(
+                            key: Key('shell.health.jump.${item.ticketId}'),
+                            variant: FButtonVariant.ghost,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => _openTicket(context, item.ticketId!),
+                            child: const Text('查看工单 →'),
+                          ),
+                        if (isAdmin && item.kind == 'hub_paused') ...[
+                          const SizedBox(width: 6),
+                          FButton(
+                            key: const Key('shell.health.resumeHub'),
+                            variant: FButtonVariant.outline,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => context.read<ConnectionBloc>().add(
+                              const ConnectionPauseToggled(),
+                            ),
+                            child: const Text('恢复运行'),
+                          ),
+                        ],
+                        if (isAdmin && item.canRetryOrDismiss) ...[
+                          const SizedBox(width: 6),
+                          FButton(
+                            key: Key('shell.health.retry.${item.id}'),
+                            variant: FButtonVariant.outline,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => context.read<InsightsBloc>().add(
+                              InsightsHealthItemRetried(
+                                kind: item.healthActionKind!,
+                                id: item.id!,
+                              ),
+                            ),
+                            child: const Text('重试'),
+                          ),
+                          const SizedBox(width: 4),
+                          FButton(
+                            key: Key('shell.health.dismiss.${item.id}'),
+                            variant: FButtonVariant.ghost,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => context.read<InsightsBloc>().add(
+                              InsightsHealthItemDismissed(
+                                kind: item.healthActionKind!,
+                                id: item.id!,
+                              ),
+                            ),
+                            child: const Text('忽略'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          if (isAdmin) ...[
+            const SizedBox(height: 24),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '只读排查工具',
+                  style: theme.typography.body.md.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                FButton(
+                  key: const Key('shell.observability.debugRefresh'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: insights.isDebugLoading
+                      ? null
+                      : () => context.read<InsightsBloc>().add(
+                          const InsightsDebugRefreshed(),
+                        ),
+                  child: Text(insights.isDebugLoading ? '刷新中...' : '刷新排查数据'),
+                ),
+                FButton(
+                  key: const Key('shell.observability.exportBundleMd'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: insights.isExportingBundle
+                      ? null
+                      : () => context.read<InsightsBloc>().add(
+                          const InsightsDebugBundleExported(format: 'markdown'),
+                        ),
+                  child: Text(
+                    insights.isExportingBundle
+                        ? '导出中...'
+                        : '复制脱敏诊断包 (Markdown)',
+                  ),
+                ),
+                FButton(
+                  key: const Key('shell.observability.exportBundleJson'),
+                  variant: FButtonVariant.ghost,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: insights.isExportingBundle
+                      ? null
+                      : () => context.read<InsightsBloc>().add(
+                          const InsightsDebugBundleExported(format: 'json'),
+                        ),
+                  child: const Text('复制 JSON'),
+                ),
+              ],
+            ),
+            if (_bundleCopiedHint != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _bundleCopiedHint!,
+                key: const Key('shell.observability.bundleCopiedHint'),
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.primary,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            _DoctorCard(doctor: insights.debugDoctor),
+            const SizedBox(height: 12),
+            _QueuesCard(
+              queues: insights.debugQueues,
+              onOpenTicket: (id) => _openTicket(context, id),
+            ),
+            const SizedBox(height: 16),
+            _JournalSection(
+              journal: insights.debugJournal,
+              selectedPrefix: insights.debugJournalKindPrefix,
+              isLoading: insights.isDebugLoading,
+              onSelectPrefix: (prefix) => context.read<InsightsBloc>().add(
+                InsightsDebugRefreshed(journalKindPrefix: prefix),
+              ),
+              onOpenTicket: (id) => _openTicket(context, id),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DoctorCard extends StatelessWidget {
+  const _DoctorCard({required this.doctor});
+
+  final DebugDoctorView? doctor;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final data = doctor;
+    return FCard(
+      key: const Key('shell.observability.doctorCard'),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  data == null || data.ok
+                      ? FLucideIcons.circleCheck
+                      : FLucideIcons.triangleAlert,
+                  size: 16,
+                  color: data == null || data.ok
+                      ? theme.colors.primary
+                      : theme.colors.destructive,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    data == null
+                        ? 'Doctor 自检（暂无数据）'
+                        : 'Doctor 自检 · ${data.ok ? '全部通过' : '存在异常'} (OK ${data.okCount} · WARN ${data.warnCount} · FAIL ${data.failCount})',
+                    style: theme.typography.body.sm.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (data != null && data.checks.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              for (final c in data.checks)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '[${c.severity.toUpperCase()}] ',
+                        style: theme.typography.body.xs.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: c.severity == 'fail'
+                              ? theme.colors.destructive
+                              : c.severity == 'warn'
+                              ? theme.colors.foreground
+                              : theme.colors.mutedForeground,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          '${c.id}: ${c.summary}',
+                          style: theme.typography.body.xs,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QueuesCard extends StatelessWidget {
+  const _QueuesCard({required this.queues, required this.onOpenTicket});
+
+  final DebugQueuesView? queues;
+  final void Function(String ticketId) onOpenTicket;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final data = queues;
+    final activeItems = data == null
+        ? const <DebugQueueItemView>[]
+        : [...data.effects, ...data.outbox];
+
+    return FCard(
+      key: const Key('shell.observability.queuesCard'),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              observabilityQueuesTitle,
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (data == null)
+              Text(
+                '暂无队列数据',
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              )
+            else ...[
+              Text(
+                formatQueueCountsSummary(
+                  effectPending: data.effectCounts.pending,
+                  effectRetrying: data.effectCounts.retrying,
+                  effectDead: data.effectCounts.dead,
+                  outboxPending: data.outboxCounts.pending,
+                  outboxRetrying: data.outboxCounts.retrying,
+                  outboxDead: data.outboxCounts.dead,
+                ),
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+              if (activeItems.isEmpty) ...[
+                const SizedBox(height: 6),
+                Text('当前队列无积压或死信项', style: theme.typography.body.xs),
+              ] else ...[
+                const SizedBox(height: 8),
+                for (final item in activeItems.take(10))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '[${queueKindLabel(item.queue)}/${queueStateLabel(item.state)}] #${item.id}${item.kind != null ? ' ${queueItemKindLabel(item.kind!)}' : ''} · 重试 ${item.attempts} 次${item.overdueMs > 0 ? ' · 超时 ${formatDurationHuman(item.overdueMs)}' : ''}',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              if (item.lastError != null &&
+                                  item.lastError!.isNotEmpty)
+                                Text(
+                                  item.lastError!,
+                                  style: theme.typography.body.xs.copyWith(
+                                    color: theme.colors.destructive,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (item.ticketId != null && item.ticketId!.isNotEmpty)
+                          FButton(
+                            variant: FButtonVariant.ghost,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => onOpenTicket(item.ticketId!),
+                            child: const Text('查看工单 →'),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _JournalSection extends StatelessWidget {
+  const _JournalSection({
+    required this.journal,
+    required this.selectedPrefix,
+    required this.isLoading,
+    required this.onSelectPrefix,
+    required this.onOpenTicket,
+  });
+
+  final DebugJournalView? journal;
+  final String selectedPrefix;
+  final bool isLoading;
+  final void Function(String prefix) onSelectPrefix;
+  final void Function(String ticketId) onOpenTicket;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final entries = journal?.entries ?? const <TraceEntryView>[];
+    return Column(
+      key: const Key('shell.observability.journalSection'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          formatObservabilityJournalHeading(total: journal?.total),
+          style: theme.typography.body.sm.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final (label, prefix) in _journalFilterOptions)
+              FButton(
+                key: Key(
+                  'shell.observability.journalFilter.${prefix.isEmpty ? 'all' : prefix}',
+                ),
+                variant: selectedPrefix == prefix
+                    ? FButtonVariant.primary
+                    : FButtonVariant.outline,
+                size: FButtonSizeVariant.xs,
+                mainAxisSize: MainAxisSize.min,
+                onPress: isLoading ? null : () => onSelectPrefix(prefix),
+                child: Text(label),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (entries.isEmpty)
+          FCard(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                '暂无匹配的脱敏事件记录',
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            ),
+          )
+        else
+          for (final e in entries.take(20))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: FCard(
+                key: Key('shell.observability.journalEntry.${e.seq}'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '#${e.seq} · ${traceEventLabel(e.kind)}${e.ticketId != null ? ' · ${e.ticketId}' : ''}${e.assignmentId != null ? ' · ${e.assignmentId}' : ''}',
+                              style: theme.typography.body.xs.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (e.data.isNotEmpty)
+                              Text(
+                                e.data.entries
+                                    .take(4)
+                                    .map((kv) => '${kv.key}=${kv.value}')
+                                    .join(' · '),
+                                style: theme.typography.body.xs.copyWith(
+                                  color: theme.colors.mutedForeground,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (e.ticketId != null && e.ticketId!.isNotEmpty)
+                        FButton(
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => onOpenTicket(e.ticketId!),
+                          child: const Text('查看工单 →'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+class _KpiCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+
+  const _KpiCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return SizedBox(
+      width: 210,
+      child: FCard(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 14, color: theme.colors.mutedForeground),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                value,
+                style: theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,244 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../connect/state/connection_bloc.dart';
+import '../../governance/state/governance_bloc.dart';
+import '../../plans/state/plans_bloc.dart';
+import '../../tickets/state/ticket_board_cubit.dart';
+import '../../tickets/ui/shared/ticket_actions.dart';
+import '../state/right_dock_cubit.dart';
+import '../state/shell_layout_cubit.dart';
+import '../../../core/widgets/action_feedback.dart';
+
+/// Dispatches live `ui.action` events (pushed over `/api/v1/ws` to the
+/// originating `clientSessionId`) and clicked `UiActionLink` chips from
+/// conversation messages onto the appropriate shell BLoCs/Cubits.
+class UiActionCoordinator {
+  const UiActionCoordinator._();
+
+  static NavSection? _parseNavSection(String? raw) {
+    final name = raw?.trim();
+    if (name == null || name.isEmpty) return null;
+    if (name == 'integrations') return NavSection.plugins;
+    if (name == 'board' || name == 'plans' || name == 'work') {
+      return NavSection.work;
+    }
+    if (name == 'welcome') return NavSection.workbench;
+    for (final s in NavSection.values) {
+      if (s.name == name) return s;
+    }
+    return null;
+  }
+
+  static InspectorTab? _parseInspectorTab(String? raw) {
+    final name = raw?.trim();
+    if (name == null || name.isEmpty) return null;
+    for (final t in InspectorTab.values) {
+      if (t.name == name) return t;
+    }
+    return null;
+  }
+
+  static String? _projectRootFor(
+    BuildContext context, {
+    String? projectName,
+    String? path,
+  }) {
+    final gov = context.read<GovernanceBloc?>()?.state;
+    if (gov == null) return null;
+    if (projectName != null && projectName.trim().isNotEmpty) {
+      for (final p in gov.projects) {
+        if (p.isLocal &&
+            p.name == projectName &&
+            (p.path?.trim().isNotEmpty ?? false)) {
+          return p.path!.trim();
+        }
+      }
+    }
+    if (path != null && path.trim().isNotEmpty) {
+      ProjectView? best;
+      var bestLen = -1;
+      for (final p in gov.projects) {
+        final root = p.path?.trim() ?? '';
+        if (!p.isLocal || root.isEmpty) continue;
+        if ((path == root || path.startsWith('$root/')) &&
+            root.length > bestLen) {
+          best = p;
+          bestLen = root.length;
+        }
+      }
+      return best?.path?.trim();
+    }
+    return null;
+  }
+
+  static void dispatch(
+    BuildContext context,
+    UiActionEvent action, {
+    required WindowSizeClass sizeClass,
+  }) {
+    final layoutCubit = context.read<ShellLayoutCubit?>();
+    final dockCubit = context.read<RightDockCubit?>();
+    final payload = action.payload;
+
+    switch (action.kind) {
+      case 'open_file':
+        final path = (payload['path'] as String?)?.trim() ?? '';
+        if (path.isEmpty) return;
+        final project = (payload['project'] as String?)?.trim();
+        final startLine = (payload['startLine'] as num?)?.toInt();
+        final endLine = (payload['endLine'] as num?)?.toInt();
+        final rootPath = _projectRootFor(
+          context,
+          projectName: project,
+          path: path,
+        );
+        layoutCubit?.openInspector(sizeClass: sizeClass);
+        dockCubit?.openFilePreview(
+          path: path,
+          projectName: project,
+          rootPath: rootPath,
+          startLine: startLine,
+          endLine: endLine,
+        );
+        final label = action.label?.trim();
+        if (label != null && label.isNotEmpty) {
+          ActionToastScope.maybeOf(context)?.showInfo('已在右侧打开 $label');
+        }
+        return;
+
+      case 'open_directory':
+        final path = (payload['path'] as String?)?.trim() ?? '';
+        if (path.isEmpty) return;
+        final project = (payload['project'] as String?)?.trim();
+        layoutCubit?.openInspector(sizeClass: sizeClass);
+        dockCubit?.openDirectory(path: path, projectName: project);
+        final label = action.label?.trim();
+        if (label != null && label.isNotEmpty) {
+          ActionToastScope.maybeOf(context)?.showInfo('已在右侧打开 $label');
+        }
+        return;
+
+      case 'open_terminal':
+        final isAdmin =
+            context.read<ConnectionBloc?>()?.state.user?.admin == true;
+        if (!isAdmin) return;
+        final cwd = (payload['cwd'] as String?)?.trim();
+        final project = (payload['project'] as String?)?.trim();
+        final proposalId = (payload['proposalId'] as String?)?.trim();
+        final rawCmd = (payload['runCommand'] as String?)?.trim();
+        // Defense-in-depth: only execute a terminal command when backed by an authorized proposalId.
+        final authorizedCmd =
+            (proposalId != null &&
+                proposalId.isNotEmpty &&
+                rawCmd != null &&
+                rawCmd.isNotEmpty)
+            ? rawCmd
+            : null;
+        layoutCubit?.openInspector(sizeClass: sizeClass);
+        dockCubit?.openTerminalTab(
+          cwd: cwd,
+          projectName: project,
+          runCommand: authorizedCmd,
+        );
+        if (authorizedCmd != null) {
+          ActionToastScope.maybeOf(context)
+              ?.showInfo('已在终端执行命令：$authorizedCmd');
+        }
+        return;
+
+      case 'open_ticket':
+        final ticketId = (payload['ticketId'] as String?)?.trim() ?? '';
+        if (ticketId.isEmpty) return;
+        final tab =
+            _parseInspectorTab(payload['inspectorTab'] as String?) ??
+            InspectorTab.tasks;
+        openTicketInRightPanel(context, ticketId, tab: tab);
+        return;
+
+      case 'open_plan':
+        final planId = payload['planId'];
+        final slug = payload['slug'] as String?;
+        final ref = planId ?? slug;
+        if (ref == null) return;
+        layoutCubit?.openWork(mode: 'plans');
+        context.read<PlansBloc?>()?.add(PlanSelected(ref));
+        return;
+
+      case 'navigate':
+        final rawSection = (payload['section'] as String?)?.trim();
+        final section = _parseNavSection(rawSection);
+        if (section == null) return;
+        if (section == NavSection.work) {
+          final mode = switch (rawSection) {
+            'plans' => 'plans',
+            'board' =>
+              layoutCubit?.state.boardViewMode == 'plans'
+                  ? 'kanban'
+                  : layoutCubit?.state.boardViewMode,
+            _ => payload['boardViewMode'] as String?,
+          };
+          layoutCubit?.openWork(mode: mode);
+        } else {
+          layoutCubit?.selectSection(section);
+        }
+        final projectScope = (payload['projectScope'] as String?)?.trim();
+        if (projectScope != null && projectScope.isNotEmpty) {
+          context.read<TicketBoardCubit?>()?.projectScopeChanged(projectScope);
+        }
+        return;
+
+      case 'update_prefs':
+        if (layoutCubit == null) return;
+        final darkMode = payload['darkMode'] as String?;
+        if (darkMode == 'dark') {
+          layoutCubit.setThemeOverride(true);
+        } else if (darkMode == 'light') {
+          layoutCubit.setThemeOverride(false);
+        } else if (darkMode == 'system') {
+          layoutCubit.setThemeOverride(null);
+        }
+        if (payload.containsKey('monoFontFamily')) {
+          layoutCubit.setMonoFontFamily(payload['monoFontFamily'] as String?);
+        }
+        final monoSize = (payload['monoFontSize'] as num?)?.toDouble();
+        if (monoSize != null) {
+          layoutCubit.setMonoFontSize(monoSize);
+        }
+        final leftOpen = payload['leftSidebarOpen'];
+        if (leftOpen is bool && leftOpen != layoutCubit.state.leftSidebarOpen) {
+          layoutCubit.toggleLeftSidebar();
+        }
+        final rightOpen = payload['rightInspectorOpen'];
+        if (rightOpen is bool) {
+          final currentlyOpen = layoutCubit.state.isInspectorVisible(sizeClass);
+          if (rightOpen != currentlyOpen) {
+            layoutCubit.toggleRightInspector(sizeClass: sizeClass);
+          }
+        }
+        final wide = payload['rightInspectorWide'];
+        if (wide is bool) {
+          layoutCubit.setRightInspectorWide(wide);
+        }
+        final minimap = payload['minimap'];
+        if (minimap is bool) {
+          layoutCubit.setConversationMinimapEnabled(minimap);
+        }
+        final boardMode = payload['boardViewMode'] as String?;
+        if (boardMode == 'kanban' ||
+            boardMode == 'list' ||
+            boardMode == 'plans' ||
+            boardMode == 'deps' ||
+            boardMode == 'artifacts') {
+          layoutCubit.setBoardViewMode(boardMode!);
+        }
+        final showTokens = payload['boardShowTokens'];
+        if (showTokens is bool) {
+          layoutCubit.setBoardShowTokens(showTokens);
+        }
+        ActionToastScope.maybeOf(context)?.showInfo('已更新界面偏好');
+        return;
+    }
+  }
+}

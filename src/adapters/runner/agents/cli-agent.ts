@@ -1,0 +1,289 @@
+// Shared machinery for headless agent CLIs (Claude Code, Codex, pi): one process per turn in its
+// own process group, LF-delimited JSON events, the superagent-report protocol with in-session
+// repair (§7.3), a clean environment, and the run archive. Subclasses say how to build argv,
+// how to read their event stream, and where their agent looks for Skills.
+import { spawn, execFile, type ChildProcess } from 'node:child_process'
+import type { Readable } from 'node:stream'
+import { cleanReport } from '../../../protocol/report.ts'
+import type {
+  AgentAdapter,
+  AgentEvent,
+  AssignmentContext,
+  ProbeResult,
+  SessionHandle,
+} from './adapter.ts'
+
+export const REPORT_INSTRUCTIONS = `You are a worker for SuperAgent. When you finish this turn, end your final message with exactly one block:
+
+\`\`\`superagent-report
+{"status": "ready" | "waiting" | "blocked" | "failed" | "dropped", "summary": "<direct reply to the human>", "pr": "<pull request URL, if you opened or updated one>"}
+\`\`\`
+
+Only the superagent-report block is delivered to the human; anything written outside it is recorded only as internal run activity. During multi-step or long-running work, briefly output a concise 1-line progress note before major phases (e.g. diagnosis complete, starting edits, running verification tests) so a human watching the live feed can track progress without waiting in silence — keep in mind those interim lines are progress-only and never reach the orchestrator, so still put your final answer inside superagent-report. Put your complete answer directly inside "summary" (or "deliverable" for a structured document), speaking directly to the human — never write the answer outside the block and then describe it in the third person ("explained to the user...") inside "summary".
+
+When you were asked to review, also include "verdict": "approve" or "changes".
+When the result is something for a person to read (a digest, a report, findings), also include
+"deliverable": {"kind": "document" | "report" | "handoff", "title": "<short title>", "body": "<the full text, markdown>", "links": ["<url>", ...]} (omit "kind" or use "handoff" for internal step handoffs to an orchestrator, use "document" or "report" for final human-facing deliverables, and never attach "deliverable" on waiting/blocked/failed — put those in "summary").
+To ask for follow-on work by another agent, include "emit": [{"key": "<id>", "topic": "<kind of work>", "text": "<what is needed>"}];
+the same key means the same request (sent once per ticket), so use a new key for a new request; it only runs if a rule allows that topic.
+To be woken up later in this same session (e.g. to check CI), report "waiting" and include
+"later": {"key": "<id>", "after_seconds": <n>, "about": "<what to check>"}; a newer later with the same key replaces it.
+
+- ready: the work is done (include "pr" if you opened a pull request; add "needsDecision": true ONLY if a human decision or sign-off is genuinely required before closing).
+- waiting: you need input from a human; ask in "summary".
+- blocked / failed: you cannot proceed; explain why.
+- dropped: there is nothing to do.
+If you worked on a git branch, push it before reporting ready.`
+
+export const REPAIR_PROMPT =
+  'Your last message did not end with a valid superagent-report block. Do not redo any work and do not call any tools: ' +
+  'only rewrite your final message so that it ends with exactly one superagent-report block as specified, with your full reply to the human inside "summary" (or "deliverable").'
+
+// For CLIs without a system-prompt flag: the instructions lead the first prompt of a session.
+export function withInstructions(prompt: string): string {
+  return `${REPORT_INSTRUCTIONS}\n\n---\n\n${prompt}`
+}
+
+const MAX_REPAIRS = 2
+const CANCEL_GRACE_MS = 10_000
+
+export type TurnMode = 'new' | 'resume' | 'repair'
+
+export type TurnEnd =
+  | { ok: true; text: string }
+  | { ok: false; error: Extract<AgentEvent, { type: 'error' }> }
+
+// Reads one turn's stdout. `line` sees each parsed JSON line; `end` decides the outcome.
+export interface TurnReader {
+  line(msg: any): AgentEvent[]
+  end(exitCode: number | null, stderr: string): TurnEnd
+}
+
+export interface CliHandle extends SessionHandle {
+  ctx: AssignmentContext
+  child: ChildProcess
+  cancelled?: boolean
+}
+
+export abstract class CliAgent implements AgentAdapter {
+  abstract kind: string
+  bin: string
+
+  constructor(bin: string) {
+    this.bin = bin
+  }
+
+  // The session id to start with: chosen up front when the CLI lets us, '' when it only tells us.
+  protected abstract newRef(ctx: AssignmentContext): string
+  protected abstract args(
+    ctx: AssignmentContext,
+    prompt: string,
+    ref: string,
+    mode: TurnMode,
+  ): string[]
+  protected abstract reader(h: CliHandle): TurnReader
+  // Make the pinned Skills visible to this agent (§9.3). Called once per Assignment.
+  protected installSkills(_ctx: AssignmentContext): void | Promise<void> {}
+  // Allow subclasses to adjust the clean child environment without reading process.env directly.
+  protected env(_ctx: AssignmentContext, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    return base
+  }
+
+  probe(): Promise<ProbeResult> {
+    return new Promise((resolve) => {
+      execFile(this.bin, ['--version'], { timeout: 10_000, env: cleanEnv() }, (err, stdout) => {
+        if (err) return resolve({ ok: false, error: err.message })
+        const version = /\d+\.\d+\.\d+/.exec(stdout)?.[0]
+        resolve(
+          version
+            ? { ok: true, version }
+            : { ok: false, error: `unexpected --version output: ${stdout.trim()}` },
+        )
+      })
+    })
+  }
+
+  async start(ctx: AssignmentContext): Promise<SessionHandle> {
+    if (ctx.skills?.length) await this.installSkills(ctx)
+    const ref = ctx.resumeRef ?? this.newRef(ctx)
+    const handle: CliHandle = { ref, ctx, child: undefined as unknown as ChildProcess }
+    handle.child = this.spawnTurn(handle, ctx.prompt, ctx.resumeRef ? 'resume' : 'new', 'work')
+    return handle
+  }
+
+  async *events(h: SessionHandle): AsyncIterable<AgentEvent> {
+    const handle = h as CliHandle
+    for (let repairs = 0; ; repairs++) {
+      const turn = yield* this.readTurn(handle)
+      if (!turn.ok) {
+        if (!handle.cancelled) yield turn.error
+        return
+      }
+      if (handle.cancelled) return
+      const report = parseReport(turn.text)
+      if (report) {
+        yield report
+        break
+      }
+      if (repairs === MAX_REPAIRS || !handle.ref) {
+        yield {
+          type: 'report',
+          status: 'blocked',
+          summary: `The agent finished without a readable report. Its last message:\n\n${turn.text.trim()}`,
+        }
+        break
+      }
+      // Ask for the report again without redoing any work (same session).
+      handle.child = this.spawnTurn(handle, REPAIR_PROMPT, 'repair', 'repair')
+    }
+    yield { type: 'turn_end' }
+  }
+
+  async cancel(h: SessionHandle): Promise<void> {
+    const handle = h as CliHandle
+    handle.cancelled = true
+    const { child } = handle
+    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
+    const exited = new Promise<void>((r) => child.once('exit', () => r()))
+    killGroup(child.pid, 'SIGTERM')
+    const timer = setTimeout(() => killGroup(child.pid!, 'SIGKILL'), CANCEL_GRACE_MS)
+    await exited
+    clearTimeout(timer)
+    // The leader may exit first; make sure nothing it started is left behind.
+    killGroup(child.pid, 'SIGKILL')
+  }
+
+  private spawnTurn(
+    h: CliHandle,
+    prompt: string,
+    mode: TurnMode,
+    purpose: 'work' | 'repair',
+  ): ChildProcess {
+    const { ctx } = h
+    const args = this.args(ctx, prompt, h.ref, mode)
+    const baseEnv = cleanEnv()
+    const env = {
+      ...this.env(ctx, baseEnv),
+      SA_TICKET: ctx.ticketId,
+      SA_ASSIGNMENT: ctx.assignmentId,
+      SA_NAME: ctx.shortName,
+      SA_DIR: ctx.dir,
+    }
+    ctx.archive?.process({ purpose, argv: args, cwd: ctx.dir, envNames: Object.keys(env).sort() })
+    // Own process group, so cancel can stop everything the agent started.
+    return spawn(this.bin, args, {
+      cwd: ctx.dir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+      env,
+    })
+  }
+
+  private async *readTurn(h: CliHandle): AsyncGenerator<AgentEvent, TurnEnd> {
+    const child = h.child
+    const archive = h.ctx.archive
+    let spawnError = ''
+    const exited = new Promise<number | null>((resolve) => {
+      child.once('exit', (code) => resolve(code))
+      child.once('error', (err) => {
+        spawnError = err.message
+        archive?.stderr(`${err.message}\n`)
+        resolve(-1)
+      })
+    })
+    let stderr = ''
+    child.stderr!.on('data', (d) => {
+      stderr += d
+      archive?.stderr(String(d))
+    })
+    const reader = this.reader(h)
+    for await (const line of lines(child.stdout!)) {
+      if (!line.trim()) continue
+      archive?.stdout(line)
+      let msg: any
+      try {
+        msg = JSON.parse(line)
+      } catch {
+        continue
+      }
+      yield* reader.line(msg)
+    }
+    const code = await exited
+    archive?.exit(code)
+    return reader.end(code, stderr || spawnError)
+  }
+}
+
+// Split on LF only: JSON may legally contain U+2028/U+2029, which readline treats as line breaks.
+async function* lines(stream: Readable): AsyncIterable<string> {
+  let buf = ''
+  for await (const chunk of stream) {
+    buf += chunk
+    let i: number
+    while ((i = buf.indexOf('\n')) >= 0) {
+      yield buf.slice(0, i)
+      buf = buf.slice(i + 1)
+    }
+  }
+  if (buf) yield buf
+}
+
+export function parseReport(text: string): Extract<AgentEvent, { type: 'report' }> | null {
+  const m = /```superagent-report\s*\n([\s\S]*?)\n```/.exec(text)
+  if (!m) return null
+  try {
+    const r = cleanReport(JSON.parse(m[1]))
+    return r ? { type: 'report', ...r } : null
+  } catch {
+    return null
+  }
+}
+
+const ENVIRONMENT_ERROR =
+  /model is no longer available|switch to a different model|model\s+\S+\s+not found|unsupported model|invalid model|not logged in|please log in|authentication_error|invalid[_ ]api[_ ]key|credit balance is too low|local directory not found|local path is not a directory|\bENOENT\b|\bEACCES\b|unknown option|unrecognized option|invalid_request_error|permission_error|not_found_error|invalid git clone arguments|repository not found|could not read from remote repository|authentication failed/i
+
+// Usage / rate limits wait for the reset instead of burning retries (§12). Message shapes are
+// best-effort per CLI; "...|<epoch seconds>" carries a reset time.
+export function classifyError(
+  message: string,
+  quota = /usage limit|limit reached|rate limit|\b429\b/i,
+): Extract<AgentEvent, { type: 'error' }> {
+  if (quota.test(message)) {
+    const epoch = /\|(\d{9,})\s*$/.exec(message)
+    return {
+      type: 'error',
+      message,
+      kind: 'quota',
+      ...(epoch ? { retryAt: Number(epoch[1]) * 1000 } : {}),
+    }
+  }
+  if (ENVIRONMENT_ERROR.test(message)) {
+    return { type: 'error', message, kind: 'environment' }
+  }
+  return { type: 'error', message }
+}
+
+function killGroup(pid: number, signal: NodeJS.Signals) {
+  try {
+    process.kill(-pid, signal)
+  } catch {}
+}
+
+// Variables that would tie the child to a parent agent session (when the Runner itself runs
+// under one), plus Hub-internal secrets/config and SA_* which are set per Assignment.
+const INHERITED_SESSION_VARS = [
+  'CLAUDECODE',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+  'CODEX_THREAD_ID',
+  'PI_SESSION_ID',
+  'SUPERAGENT_CONFIG',
+  'GITHUB_WEBHOOK_SECRET',
+]
+
+export function cleanEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = { ...source }
+  for (const k of INHERITED_SESSION_VARS) delete env[k]
+  for (const k of Object.keys(env)) if (k.startsWith('SA_')) delete env[k]
+  return env
+}

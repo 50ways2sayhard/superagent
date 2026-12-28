@@ -1,0 +1,360 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:forui/forui.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/widgets/animated_disclosure.dart';
+import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/status_indicators.dart';
+import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
+
+/// Inline collapsible side drawer (docked when available pane width >= 940px,
+/// overlay sheet below 940px) displaying core deliverables, collapsible step
+/// reports, and plan tasks inside the `执行` mode of `PlanDetailPane`.
+class PlanExecutionDrawer extends StatefulWidget {
+  final PlanDetailView plan;
+  final bool isSheet;
+  final VoidCallback? onClose;
+  final ValueChanged<String> onOpenTicket;
+  final ValueChanged<TicketSummary> onStartBacklogTicket;
+
+  const PlanExecutionDrawer({
+    super.key,
+    required this.plan,
+    this.isSheet = false,
+    this.onClose,
+    required this.onOpenTicket,
+    required this.onStartBacklogTicket,
+  });
+
+  @override
+  State<PlanExecutionDrawer> createState() => _PlanExecutionDrawerState();
+}
+
+class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
+  bool _stepReportsExpanded = false;
+
+  @override
+  void didUpdateWidget(covariant PlanExecutionDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.plan.id != widget.plan.id) {
+      _stepReportsExpanded = false;
+    }
+  }
+
+  StatusTone _taskTone(TicketPhase phase) {
+    if (phase.needsPerson) return StatusTone.attention;
+    if (phase.isWorking) return StatusTone.live;
+    if (phase.isEnded || phase.isArchived) return StatusTone.success;
+    return StatusTone.muted;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final plan = widget.plan;
+    final doneCount = plan.tasks
+        .where((t) => t.phase.isEnded || t.phase.isArchived)
+        .length;
+    final totalCount = plan.tasks.isNotEmpty
+        ? plan.tasks.length
+        : plan.steps.length;
+
+    void openFile(DeliverableView d, String filePath) {
+      openArtifactFileInDock(context, d, filePath, project: plan.project);
+    }
+
+    return Container(
+      key: const Key('plans.detail.executionDrawer'),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        border: Border(left: BorderSide(color: tokens.hairline)),
+        boxShadow: widget.isSheet ? tokens.popoverShadow : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Header
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: tokens.hairline)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '计划产出与任务',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.sm.copyWith(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                ),
+                if (totalCount > 0)
+                  Text(
+                    '$doneCount/$totalCount',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11.5,
+                      color: tokens.textTertiary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                if (widget.isSheet && widget.onClose != null) ...[
+                  const SizedBox(width: 6),
+                  AppIconButton(
+                    key: const Key('plans.detail.executionDrawer.close'),
+                    semanticLabel: '关闭计划产出与任务抽屉',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: widget.onClose,
+                    child: const Icon(FLucideIcons.x, size: 14),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          // Scrollable body
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                // Core Artifacts section
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    '核心产物 (${plan.artifacts.length})',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textTertiary,
+                    ),
+                  ),
+                ),
+                if (plan.artifacts.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      '暂无核心产出。',
+                      style: theme.typography.body.xs.copyWith(
+                        color: tokens.textTertiary,
+                      ),
+                    ),
+                  )
+                else
+                  for (final d in plan.artifacts)
+                    ArtifactListRow(
+                      deliverable: d,
+                      showTicketId: true,
+                      onOpenFilePath: (p) => openFile(d, p),
+                      onTap: () => showArtifactDetailDialog(
+                        context,
+                        d,
+                        onOpenFilePath: (p) => openFile(d, p),
+                      ),
+                    ),
+                if (plan.stepReports.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  FocusableInteractiveControl(
+                    key: const Key('plans.detail.artifacts.stepReportsToggle'),
+                    borderRadius: BorderRadius.circular(8),
+                    expanded: _stepReportsExpanded,
+                    onTap: () => setState(
+                      () => _stepReportsExpanded = !_stepReportsExpanded,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.softCard,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          AnimatedDisclosureChevron(
+                            expanded: _stepReportsExpanded,
+                            size: 13,
+                            color: tokens.textTertiary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '步骤过程报告 (${plan.stepReports.length})',
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  AnimatedDisclosure(
+                    expanded: _stepReportsExpanded,
+                    builder: (_) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 6),
+                        for (final d in plan.stepReports)
+                          ArtifactListRow(
+                            deliverable: d,
+                            showTicketId: true,
+                            muted: true,
+                            onOpenFilePath: (p) => openFile(d, p),
+                            onTap: () => showArtifactDetailDialog(
+                              context,
+                              d,
+                              onOpenFilePath: (p) => openFile(d, p),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: tokens.hairline,
+                  ),
+                ),
+                // Task list section
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        '任务列表',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '(${plan.tasks.length})',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11,
+                          color: tokens.textTertiary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (plan.tasks.isEmpty)
+                  Text(
+                    '尚未生成关联任务，点击顶部「批准并执行」即可展开步骤。',
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.textTertiary,
+                    ),
+                  )
+                else
+                  for (final t in plan.tasks)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        borderRadius: BorderRadius.circular(8),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          key: Key('plans.detail.task.${t.id}'),
+                          onTap: () => widget.onOpenTicket(t.id),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: tokens.canvas,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: tokens.hairline),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    StatusDot(
+                                      tone: _taskTone(t.phase),
+                                      size: 7,
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: Text(
+                                        t.displayTitle,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: tokens.textPrimary,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    const SizedBox(width: 14),
+                                    StatusBadge(
+                                      tone: _taskTone(t.phase),
+                                      label: t.displayPhaseLabel,
+                                    ),
+                                    const Spacer(),
+                                    if (t.role != null &&
+                                        t.role!.trim().isNotEmpty)
+                                      Flexible(
+                                        child: Text(
+                                          '@${t.role}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                fontFamily: 'monospace',
+                                                fontSize: 11,
+                                                color: tokens.textTertiary,
+                                              ),
+                                        ),
+                                      ),
+                                    if (t.isBacklog) ...[
+                                      const SizedBox(width: 6),
+                                      FButton(
+                                        variant: FButtonVariant.primary,
+                                        size: FButtonSizeVariant.xs,
+                                        mainAxisSize: MainAxisSize.min,
+                                        onPress: () =>
+                                            widget.onStartBacklogTicket(t),
+                                        child: const Text('启动'),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,465 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../core/theme/app_visual_tokens.dart';
+
+import 'package:forui/forui.dart';
+
+import '../../../connect/state/connection_bloc.dart';
+import '../../../governance/state/governance_bloc.dart';
+import 'project_mention.dart';
+import '../../../../core/widgets/role_avatar.dart';
+import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/completion_popup.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/layout_primitives.dart';
+
+/// Removable chips for the contextual @project / @file mentions in the composer.
+/// Role mentions are intentionally represented by the routing selector in the
+/// composer's bottom toolbar instead of duplicating them here.
+class ComposerContextChips extends StatelessWidget {
+  const ComposerContextChips({
+    super.key,
+    required this.mentions,
+    required this.onRemove,
+    this.padding = const EdgeInsets.only(bottom: 8),
+  });
+
+  final ComposerContextMentions mentions;
+  final void Function(ComposerMentionKind kind, String target) onRemove;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final chips = <Widget>[
+      if (mentions.isPlanMode)
+        _ContextChip(
+          key: const Key('shell.composer.chip.slash.plan'),
+          icon: FLucideIcons.listChecks,
+          label: '计划模式（只读规划）',
+          tooltip: '先由角色只读调研并输出计划，确认后再执行（点击移除）',
+          onRemove: () => onRemove(ComposerMentionKind.slashCommand, 'plan'),
+        ),
+      for (final pl in mentions.plans)
+        _ContextChip(
+          key: Key('shell.composer.chip.plan.$pl'),
+          icon: FLucideIcons.listChecks,
+          label: '计划: $pl',
+          tooltip: '引用计划 @plan:$pl（点击移除）',
+          onRemove: () => onRemove(ComposerMentionKind.plan, pl),
+        ),
+      for (final p in mentions.projects)
+        _ContextChip(
+          key: Key('shell.composer.chip.project.$p'),
+          icon: FLucideIcons.folderGit2,
+          label: '项目: $p',
+          tooltip: '关联项目 $p（点击移除）',
+          onRemove: () => onRemove(ComposerMentionKind.project, p),
+        ),
+      for (final f in mentions.files)
+        _ContextChip(
+          key: Key('shell.composer.chip.file.$f'),
+          icon: _isImageFilePath(f)
+              ? FLucideIcons.image
+              : FLucideIcons.fileText,
+          label: _isImageFilePath(f)
+              ? '图片: ${_fileBasename(f)}'
+              : '文件: ${_fileBasename(f)}',
+          tooltip: '$f（点击移除）',
+          onRemove: () => onRemove(ComposerMentionKind.file, f),
+        ),
+    ];
+    if (chips.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: padding,
+        child: Wrap(
+          key: const Key('shell.composer.contextChips'),
+          spacing: 6,
+          runSpacing: 6,
+          children: chips,
+        ),
+      ),
+    );
+  }
+}
+
+bool _isImageFilePath(String rawPath) {
+  final cleaned = rawPath.trim().toLowerCase();
+  return RegExp(r'\.(png|jpe?g|gif|webp|heic|heif|svg|bmp)$').hasMatch(cleaned);
+}
+
+String _fileBasename(String rawPath) {
+  final cleaned = rawPath.trim().replaceAll(RegExp(r'[/\\]+$'), '');
+  if (cleaned.isEmpty) return rawPath;
+  final parts = cleaned.split(RegExp(r'[/\\]+')).where((s) => s.isNotEmpty);
+  return parts.isEmpty ? cleaned : parts.last;
+}
+
+class _ContextChip extends StatelessWidget {
+  const _ContextChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.onRemove,
+  });
+
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final chip = Container(
+      padding: const EdgeInsets.only(left: 8, right: 2),
+      decoration: BoxDecoration(
+        color: theme.colors.secondary,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: context.visualTokens.borderSubtle),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: theme.colors.primary),
+          const SizedBox(width: 5),
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 200),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          FocusableInteractiveControl(
+            onTap: onRemove,
+            semanticLabel: '移除 $label',
+            shape: BoxShape.circle,
+            child: MinTargetBox(
+              child: Icon(
+                FLucideIcons.x,
+                size: 12,
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return AppTooltip(message: tooltip, child: chip);
+  }
+}
+
+/// The @ autocomplete popup above the composer: header, file-search state and candidate rows.
+class ComposerMentionPopup extends StatelessWidget {
+  const ComposerMentionPopup({
+    super.key,
+    required this.conn,
+    required this.gov,
+    required this.candidates,
+    required this.query,
+    required this.selectedIndex,
+    required this.searchingFiles,
+    required this.scrollController,
+    required this.itemKeyFor,
+    required this.onSelect,
+  });
+
+  final HubConnectionState conn;
+  final GovernanceState gov;
+  final List<ComposerMentionItem> candidates;
+  final String query;
+  final int selectedIndex;
+  final bool searchingFiles;
+  final ScrollController scrollController;
+
+  /// Stable key per candidate so the selected row can be scrolled into view.
+  final GlobalKey Function(String keySuffix) itemKeyFor;
+  final ValueChanged<ComposerMentionItem> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final selectedIdx = candidates.isEmpty
+        ? -1
+        : selectedIndex.clamp(0, candidates.length - 1);
+    final fileMode = isFileMentionQuery(query);
+    final browseMode = fileMode && (query.contains('/') || query.contains('~'));
+    final headerText = fileMode
+        ? (browseMode
+              ? '浏览目录与文件：@$query'
+              : query.trim().toLowerCase() == 'file' ||
+                    query.trim().toLowerCase() == 'file:'
+              ? '附加文件到上下文（输入文件名搜索，输入路径浏览目录）'
+              : '搜索工作区文件：@$query')
+        : query.isEmpty
+        ? '输入 @ 可指定角色、项目或附加文件'
+        : '匹配上下文：@$query';
+
+    return CompletionPopupSurface(
+      containerKey: const Key('shell.composer.mentionPopup'),
+      margin: const EdgeInsets.only(bottom: 8),
+      maxHeight: 240,
+      borderRadius: AppVisualTokens.radiusLg,
+      header: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+        child: LayoutBuilder(
+          builder: (ctx, constraints) => Row(
+            children: [
+              Icon(
+                fileMode ? FLucideIcons.fileText : FLucideIcons.atSign,
+                size: 13,
+                color: theme.colors.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  headerText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.xs.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (constraints.maxWidth >= 420) ...[
+                const SizedBox(width: 8),
+                Text(
+                  '↑↓ 选择 · Tab / Enter 补全 · Esc 关闭',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      body: (searchingFiles && candidates.isEmpty)
+          ? Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Text(
+                '正在搜索文件…',
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            )
+          : candidates.isEmpty
+          ? Padding(
+              key: const Key('shell.composer.mentionEmpty'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Text(
+                fileMode ? '未找到匹配文件，可继续输入路径或按 Esc 关闭' : '未找到匹配上下文，按 Esc 关闭',
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            )
+          : Flexible(
+              child: SingleChildScrollView(
+                key: const Key('shell.composer.mentionScroll'),
+                controller: scrollController,
+                padding: const EdgeInsets.all(4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var idx = 0; idx < candidates.length; idx++)
+                      KeyedSubtree(
+                        key: itemKeyFor('${candidates[idx].keySuffix}:$idx'),
+                        child: _MentionRow(
+                          gov: gov,
+                          item: candidates[idx],
+                          selected: idx == selectedIdx,
+                          onSelect: onSelect,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _MentionRow extends StatelessWidget {
+  const _MentionRow({
+    required this.gov,
+    required this.item,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final GovernanceState gov;
+  final ComposerMentionItem item;
+  final bool selected;
+  final ValueChanged<ComposerMentionItem> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final optionKey = Key('shell.composer.mentionOption.${item.keySuffix}');
+    late final Widget leading;
+    late final String title;
+    late final String subtitle;
+    Widget? trailing;
+
+    switch (item.kind) {
+      case ComposerMentionKind.project:
+        final p = item.project!;
+        final owner = p.ownerRole;
+        final ownerAvatar = gov.avatarForRole(owner);
+        leading = Icon(
+          p.isGit ? FLucideIcons.gitBranch : FLucideIcons.folder,
+          size: 14,
+          color: selected ? theme.colors.primary : theme.colors.mutedForeground,
+        );
+        title = '@${p.name}';
+        subtitle = p.description?.trim().isNotEmpty == true
+            ? p.description!.trim()
+            : p.location;
+        if (owner != null && owner.isNotEmpty) {
+          trailing = FBadge(
+            variant: FBadgeVariant.outline,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RoleAvatar(roleName: owner, avatar: ownerAvatar, size: 14),
+                const SizedBox(width: 4),
+                Text('负责人: $owner'),
+              ],
+            ),
+          );
+        } else {
+          trailing = FBadge(
+            variant: FBadgeVariant.outline,
+            child: const Text('项目'),
+          );
+        }
+      case ComposerMentionKind.role:
+        final r = item.role!;
+        leading = RoleAvatar(roleName: r.name, avatar: r.avatar, size: 16);
+        title = formatRoleMentionToken(r.name, allProjects: gov.projects);
+        subtitle = r.prompt.trim();
+        trailing = FBadge(
+          variant: FBadgeVariant.outline,
+          child: const Text('角色'),
+        );
+      case ComposerMentionKind.plan:
+        final pl = item.plan!;
+        leading = Icon(
+          FLucideIcons.listChecks,
+          size: 14,
+          color: selected ? theme.colors.primary : theme.colors.mutedForeground,
+        );
+        title = '@plan:${pl.slug}';
+        subtitle = pl.title;
+        trailing = FBadge(
+          variant: FBadgeVariant.outline,
+          child: Text(pl.status.label),
+        );
+      case ComposerMentionKind.slashCommand:
+        leading = Icon(
+          FLucideIcons.listChecks,
+          size: 14,
+          color: selected ? theme.colors.primary : theme.colors.foreground,
+        );
+        title = '/plan';
+        subtitle = '先让角色只读调研并输出可执行计划，确认后再执行';
+        trailing = FBadge(
+          variant: FBadgeVariant.outline,
+          child: const Text('计划模式'),
+        );
+      case ComposerMentionKind.file:
+        final f = item.file!;
+        leading = Icon(
+          FLucideIcons.fileCode2,
+          size: 14,
+          color: selected ? theme.colors.primary : theme.colors.mutedForeground,
+        );
+        title = f.relativePath.isNotEmpty ? f.relativePath : f.name;
+        subtitle = f.path;
+        if (f.project != null && f.project!.isNotEmpty) {
+          trailing = FBadge(
+            variant: FBadgeVariant.outline,
+            child: Text(f.project!),
+          );
+        }
+      case ComposerMentionKind.fileTrigger:
+        leading = Icon(
+          FLucideIcons.paperclip,
+          size: 14,
+          color: selected ? theme.colors.primary : theme.colors.foreground,
+        );
+        title = '附加文件… (@file)';
+        subtitle = '输入文件名搜索工作区，或输入路径（~/、/、./）逐层浏览';
+        trailing = FBadge(
+          variant: FBadgeVariant.outline,
+          child: const Text('文件'),
+        );
+      case ComposerMentionKind.fsEntry:
+        final e = item.fsEntry!;
+        leading = Icon(
+          e.isDir ? FLucideIcons.folder : FLucideIcons.file,
+          size: 14,
+          color: selected ? theme.colors.primary : theme.colors.mutedForeground,
+        );
+        title = e.name;
+        subtitle = e.path;
+        trailing = FBadge(
+          variant: FBadgeVariant.outline,
+          child: Text(e.isDir ? '目录' : '文件'),
+        );
+    }
+
+    return CompletionPopupRow(
+      itemKey: optionKey,
+      selected: selected,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      borderRadius: 6,
+      onTap: () => onSelect(item),
+      child: Row(
+        children: [
+          leading,
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.sm.copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 8), trailing],
+        ],
+      ),
+    );
+  }
+}

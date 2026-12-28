@@ -1,0 +1,84 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/models/hub_models.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../shell/state/shell_layout_cubit.dart';
+import '../../../shell/ui/ui_action_coordinator.dart';
+
+class UiActionChipBar extends StatelessWidget {
+  final int messageId;
+  final List<UiActionLink> links;
+
+  const UiActionChipBar({
+    super.key,
+    required this.messageId,
+    required this.links,
+  });
+
+  IconData _iconFor(String kind) => switch (kind) {
+    'open_file' => FLucideIcons.fileCode,
+    'open_directory' => FLucideIcons.folderOpen,
+    'open_terminal' => FLucideIcons.terminal,
+    'open_ticket' => FLucideIcons.ticket,
+    'open_plan' => FLucideIcons.listChecks,
+    'navigate' => FLucideIcons.compass,
+    _ => FLucideIcons.arrowUpRight,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (var i = 0; i < links.length; i++)
+          FocusableInteractiveControl(
+            key: Key('shell.conversation.uiLink.$messageId.$i'),
+            onTap: () {
+              final width = MediaQuery.sizeOf(context).width;
+              UiActionCoordinator.dispatch(
+                context,
+                links[i].toEvent(actionId: 'chip-$messageId-$i'),
+                sizeClass: WindowSizeClass.fromWidth(width),
+              );
+            },
+            semanticLabel: links[i].label,
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: context.visualTokens.card,
+                border: Border.all(color: context.visualTokens.borderSubtle),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _iconFor(links[i].kind),
+                    size: 12,
+                    color: theme.colors.primary,
+                  ),
+                  const SizedBox(width: 5),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 260),
+                    child: Text(
+                      links[i].label,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        color: theme.colors.foreground,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

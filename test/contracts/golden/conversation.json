@@ -1,0 +1,76 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "speaker": "person",
+      "author": "alice",
+      "origin": "direct",
+      "text": "Implement feature X",
+      "triggerId": "gui:instruct:contract-req-1",
+      "source": "gui",
+      "ticketId": "T-00000001",
+      "at": 1700000000000
+    },
+    {
+      "id": 2,
+      "speaker": "router",
+      "author": "router",
+      "ticketId": "T-00000001",
+      "role": "coder",
+      "to": "main",
+      "origin": "system",
+      "originMeta": {
+        "sourceKind": "system",
+        "ticketId": "T-00000001",
+        "role": "coder"
+      },
+      "status": "working",
+      "taskCard": {
+        "ticketId": "T-00000001",
+        "title": "Implement feature X",
+        "role": "coder",
+        "phase": "person/answer",
+        "event": "dispatched",
+        "summary": "2023-11-14-implement-feature-x",
+        "hasFullReport": false,
+        "needsPerson": true
+      },
+      "text": "2023-11-14-implement-feature-x",
+      "at": 1700000000000
+    },
+    {
+      "id": 3,
+      "speaker": "role",
+      "author": "coder",
+      "role": "coder",
+      "ticketId": "T-00000001",
+      "origin": "forwarded",
+      "originMeta": {
+        "sourceKind": "role",
+        "ticketId": "T-00000001",
+        "role": "coder",
+        "answersTo": {
+          "id": 1,
+          "author": "alice",
+          "preview": "Implement feature X"
+        }
+      },
+      "status": "waiting",
+      "taskCard": {
+        "ticketId": "T-00000001",
+        "title": "Implement feature X",
+        "role": "coder",
+        "phase": "person/answer",
+        "event": "waiting",
+        "summary": "awaiting human review",
+        "needsPerson": true,
+        "hasFullReport": false
+      },
+      "text": "awaiting human review",
+      "at": 1700000000000
+    }
+  ],
+  "cursor": 3,
+  "hasMore": false,
+  "remainingOlder": 0
+}

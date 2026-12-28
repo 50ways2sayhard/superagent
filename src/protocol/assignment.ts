@@ -1,0 +1,304 @@
+import type { SkillRef } from './skills.ts'
+
+// Hub ↔ Runner contract (§8.2 Executor port). In-process only — neither side imports the other,
+// only this file.
+
+// A message from the outside world, handed to the agent as data, never spliced into the prompt.
+export interface ContextItem {
+  source: string
+  author: string
+  url: string
+  title?: string
+  text: string
+}
+
+// Where a project-scoped Assignment runs: either an existing local directory or a cloned git repo.
+export type ProjectWorkspace =
+  | { kind: 'local'; name: string; path: string }
+  | { kind: 'git'; name: string; gitUrl: string; branch?: string }
+
+// Controlled read-only diagnostic MCP mount passed by the Hub only for roles with
+// `debugTools: true` on direct human-originated tickets (never GitHub/Cron/inferred).
+export interface DebugMcpConfig {
+  hubUrl: string
+  token: string
+  cliEntry?: string
+}
+
+// External MCP server spec passed structurally from IntegrationRegistry to workers
+// (kept self-contained in protocol/ so protocol/ maintains zero internal imports).
+export interface WorkerMcpServerSpec {
+  id: string
+  name: string
+  transport: 'stdio' | 'http'
+  command?: string
+  args?: string[]
+  env?: Record<string, string>
+  url?: string
+  headers?: Record<string, string>
+  accessMode: 'read_only' | 'read_write'
+  allowedTools?: string[]
+  blockedTools?: string[]
+}
+
+// Hub → Runner: one unit of work.
+export interface AssignmentSpec {
+  assignmentId: string
+  ticketId: string
+  shortName: string
+  prompt: string
+  context: ContextItem[]
+  resumeRef?: string
+  // Which of the Executor's Profiles Placement chose (workers.yaml `profiles:`, §8.4).
+  profileId?: string
+  // Capability class for this run (e.g. coder.high, reviewer.readonly).
+  capability?: string
+  // Skills to install for this run, pinned to versions (§9.3).
+  skills?: SkillRef[]
+  // Local skill names explicitly bound to the role (merged with Runner's always/match local skills).
+  localSkillNames?: string[]
+  // review: a cross-review round on the Ticket's PR (§10), run in its own session.
+  role?: AssignmentRole
+  // Enforce read-only worker tools/sandbox (used by review rounds and plan-mode research).
+  readOnly?: boolean
+  // Omit verbose thinking text, tool outputs, and input diffs from streamed progress (e.g. `secret` data class).
+  redactVerbose?: boolean
+  // Project workspace to run inside instead of an empty scratch directory.
+  workspace?: ProjectWorkspace
+  // Optional read-only SuperAgent debug MCP server configuration (role-gated).
+  debugMcp?: DebugMcpConfig
+  // Optional external MCP servers granted to this ticket's role (only on authorized direct tickets).
+  externalMcps?: WorkerMcpServerSpec[]
+}
+
+export type AssignmentRole = 'work' | 'review'
+
+export function isReadOnlyAssignment(spec: Pick<AssignmentSpec, 'role' | 'readOnly'>): boolean {
+  return spec.readOnly === true || spec.role === 'review'
+}
+
+export type ReportStatus = 'progress' | 'waiting' | 'ready' | 'blocked' | 'failed' | 'dropped'
+
+export interface Report {
+  status: ReportStatus
+  summary?: string
+  pr?: string
+  // Follow-on work for other agents (§6.3): each becomes an `internal` Trigger that must pass the
+  // Policy rules on its own. `key` makes a retried report emit the same Trigger again.
+  emit?: Emit[]
+  // Wake this ticket again later in the same session (waiting on CI, a release...).
+  later?: Later
+  // ready only: what the person gets to read (a digest, a report, links), delivered as is.
+  deliverable?: Deliverable
+  // Hub-verified workspace/project file paths referenced by this report (never populated from untrusted agent JSON).
+  files?: string[]
+  // ready only: true when the work is done but still requires a person's decision/sign-off.
+  needsDecision?: boolean
+  // Review rounds only: approve, or send the findings in `summary` back to the author.
+  verdict?: 'approve' | 'changes'
+}
+
+export interface Emit {
+  key: string
+  topic: string
+  text: string
+}
+
+export interface Later {
+  key: string
+  // When: an ISO 8601 time, or seconds from the report.
+  at?: string
+  after_seconds?: number
+  about: string
+}
+
+export type DeliverableKind = 'document' | 'report' | 'handoff'
+
+export interface Deliverable {
+  kind?: DeliverableKind
+  title?: string
+  body: string
+  links?: string[]
+}
+
+export type FailureKind = 'quota' | 'transient' | 'environment'
+
+export function isSecretDataClass(dataClass?: string): boolean {
+  return typeof dataClass === 'string' && dataClass.trim().toLowerCase() === 'secret'
+}
+
+// What the Runner kept about one Assignment (§17.3). Times are the Runner's clock (ms epoch).
+export interface RunSummary {
+  // Directory holding invocation.json, stream.jsonl, stderr.log, context.json, summary.json.
+  archive: string
+  outcome: 'turn_end' | 'error'
+  failure?: FailureKind
+  startedAt: number
+  firstEventAt?: number
+  endedAt: number
+  // One per agent process: the work turn, then any report rewrites.
+  exitCodes: (number | null)[]
+  repairs: number
+  // cumulative: session totals as of this run's end (the CLI reports no per-run figure).
+  usage?: { inputTokens: number; outputTokens: number; costUsd?: number; cumulative?: boolean }
+}
+
+export type Outcome = (
+  | { reason: 'turn_end' }
+  | { reason: 'error'; message: string; kind: FailureKind; retryAt?: number }
+) & { run?: RunSummary }
+
+// Who is doing the work: which agent and Profile.
+export interface Assignee {
+  agent: string
+  profile?: string
+}
+
+// One visible step of a running Assignment: an interim assistant message (`text`), a tool
+// call (`tool`, `text` is the tool's name), a `thinking` indicator (with optional detail-only
+// `meta.thinkingText`), or a structured `todo` progress checklist snapshot.
+// Progress display only — never a reply channel or wakeup trigger.
+export type ActivityKind = 'text' | 'tool' | 'thinking' | 'todo'
+export type ActivityStatus = 'running' | 'ok' | 'error'
+export type ActivityActor = 'worker' | 'role'
+
+export interface TodoProgressItem {
+  content: string
+  status: 'pending' | 'in_progress' | 'completed'
+  activeForm?: string
+}
+
+export interface ActivityMeta {
+  callId?: string
+  tool?: string
+  target?: string
+  status?: ActivityStatus
+  durationMs?: number
+  detail?: string
+  output?: string
+  inputSummary?: string
+  thinkingText?: string
+  todos?: TodoProgressItem[]
+  actor?: ActivityActor
+  role?: string
+}
+
+export interface ActivityItem {
+  kind: ActivityKind
+  text: string
+  meta?: ActivityMeta
+}
+
+export interface ActivityView {
+  id: number
+  assignmentId: string
+  kind: ActivityKind
+  text: string
+  meta?: ActivityMeta
+  at: number
+}
+
+// Runner → Hub: what happened to an Assignment.
+export interface ExecutorEvents {
+  started(
+    assignmentId: string,
+    sessionRef: string,
+    assignee?: Assignee,
+    meta?: { archive?: string },
+  ): void
+  // The agent has taken the prompt (first event seen): from here on, retries resume its session.
+  accepted(assignmentId: string): void
+  report(assignmentId: string, report: Report): void
+  // Live progress for clients watching the ticket. Optional: an Executor that has nothing to
+  // show simply leaves it out.
+  activity?(assignmentId: string, item: ActivityItem): void
+  ended(assignmentId: string, outcome: Outcome): void
+}
+
+// One way this machine can run an agent (workers.yaml `profiles:`, §8.3): what Placement needs
+// to match it to a Capability Class and a Data Class.
+export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number]
+export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+export function allowedEffortsForAgent(agent: string): readonly ThinkingLevel[] {
+  return agent === 'claude_code' ? CLAUDE_EFFORT_LEVELS : THINKING_LEVELS
+}
+
+export function parseThinkingLevel(
+  raw: unknown,
+  label: string,
+  allowed: readonly string[] = THINKING_LEVELS,
+): ThinkingLevel | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') throw new Error(`${label} must be one of: ${allowed.join(', ')}`)
+  const v = raw.trim().toLowerCase()
+  if (!v) return undefined
+  if (!allowed.includes(v)) throw new Error(`${label} must be one of: ${allowed.join(', ')}`)
+  return v as ThinkingLevel
+}
+
+export interface ProfileInfo {
+  id: string
+  agent: string
+  provider: { name: string; kind: string }
+  satisfies: string[]
+  capabilities?: string[]
+  model?: string
+  effort?: ThinkingLevel | string
+  bin?: string
+  args?: string[]
+  piProvider?: string
+  // Optional per-profile concurrency cap (>= 1; unset = unlimited).
+  maxConcurrent?: number
+}
+
+export interface LocalSkillSummary {
+  name: string
+  version: string
+  bind: 'always' | 'match'
+  when?: { capability?: string }
+  report: 'name_and_hash' | 'none'
+  description?: string
+  frontmatter?: Record<string, string>
+  files: string[]
+}
+
+export interface SkillFileContent {
+  name: string
+  path: string
+  content: string
+}
+
+export interface RuntimeProbeResult {
+  agent: 'claude_code' | 'codex' | 'pi' | string
+  bin: string
+  available: boolean
+  version?: string
+  error?: string
+}
+
+// The Hub's view of whatever runs Assignments.
+export interface Executor {
+  // Profiles to place work on (§8.4). Without them, every Assignment runs on the one agent there is.
+  readonly profiles?: ProfileInfo[]
+  // Directory where unaffiliated (no-project) tickets create human-readable temp workspaces.
+  readonly scratchRoot?: string
+  updateProfiles?(profiles: ProfileInfo[]): void
+  listSkills?(): LocalSkillSummary[]
+  getSkillSummary?(name: string): LocalSkillSummary | undefined
+  readSkillFile?(name: string, relPath: string): SkillFileContent | null
+  reloadSkills?(): LocalSkillSummary[]
+  probeRuntimes?(): Promise<RuntimeProbeResult[]>
+  attach(events: ExecutorEvents): void
+  launch(spec: AssignmentSpec): void
+  // Stop one Assignment without reporting anything back: the Hub has already ended it.
+  cancel(assignmentId: string): void | Promise<void>
+  busy(): boolean
+  // Resolves once nothing is running (tests and graceful shutdown).
+  idle(): Promise<void>
+  // Stop without reporting anything back, as if the host went away.
+  close(): Promise<void>
+  // Periodic housekeeping. Returns whether anything changed.
+  sweep?(): boolean
+}

@@ -1,0 +1,53 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "import"],
+  "ignorePatterns": [
+    "node_modules/**",
+    "clients/gui/**",
+    "work/**",
+    "inbox-test/**",
+    "test/inbox/**"
+  ],
+  "rules": {
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_"
+      }
+    ],
+    "typescript/consistent-type-imports": [
+      "error",
+      {
+        "prefer": "type-imports",
+        "fixStyle": "inline-type-imports"
+      }
+    ],
+    "import/no-duplicates": "error",
+    "no-var": "error",
+    "prefer-const": ["error", { "ignoreReadBeforeAssign": true }],
+    "eqeqeq": ["error", "smart"],
+    "no-empty": ["error", { "allowEmptyCatch": true }],
+    "typescript/no-explicit-any": "off"
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/protocol/**/*.ts",
+        "src/domain/**/*.ts",
+        "src/config/**/*.ts",
+        "src/adapters/**/*.ts",
+        "src/hub/**/*.ts",
+        "src/api/**/*.ts",
+        "src/server/**/*.ts",
+        "clients/cli/**/*.ts",
+        "plugins/**/*.mjs",
+        "scripts/**/*.mjs"
+      ],
+      "rules": {
+        "import/no-cycle": "error"
+      }
+    }
+  ]
+}

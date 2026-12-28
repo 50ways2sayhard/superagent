@@ -1,0 +1,6 @@
+{
+  "error": "cannot delete role coder: referenced by open ticket(s) T-00000001; pass force: true to delete anyway",
+  "activeTickets": [
+    "T-00000001"
+  ]
+}

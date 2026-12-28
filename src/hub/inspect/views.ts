@@ -1,0 +1,1342 @@
+// Read-only views over Engine state.
+import type { ActivityView, Assignee, Report } from '../../protocol/assignment.ts'
+import type { FollowedThread } from '../engine/context.ts'
+import {
+  getBlockedTickets,
+  getTicketDependencies,
+  getUnmetDependencies,
+  hasPendingQuestionForTicket,
+  hasUnmetDependencies,
+  isTicketBacklog,
+  loadBulkPhasePreload,
+  pendingQuestionForTicket,
+  phaseOf,
+  phasesOf,
+  PHASE_STATE_PREFIXES,
+  type BulkPhasePreload,
+  type Phase,
+} from '../store/ticket-phase.ts'
+import type { Candidate } from '../session/main-session.ts'
+import { findProjectByRef } from '../shared/projects.ts'
+import {
+  getAssignmentStatusAndRole,
+  getLatestAssignmentSummary,
+  hasActiveAssignment,
+  listDeliverableReportRows,
+  listDeliverableReportRowsForTickets,
+  listLatestAssignmentSummariesByTicket,
+  listStepProcessReportRowsForTickets,
+  listTicketActivitySummaries,
+  type DeliverableCountReportRow,
+  type DeliverableReportRow,
+} from '../repos/assignments.ts'
+import {
+  getLatestResolvedProposalForSourceTicket,
+  getPendingProposalForSourceTicket,
+  listLatestResolvedProposalsBySourceTicket,
+} from '../repos/control-proposals.ts'
+import {
+  getNextPendingRetryEffect,
+  hasPendingRoleCardEffect,
+  listNextPendingRetryEffectsByTicket,
+} from '../repos/effects.ts'
+import {
+  getLatestPlacementWaitingData,
+  getLatestStartedAssignee,
+  getMaxJournalAtForTicket,
+  listLatestPlacementWaitingDataByAssignments,
+  listLatestStartedAssigneesByTicket,
+  maxJournalAtByTicket,
+} from '../repos/journal.ts'
+import { getState, hasState, listStateByPrefixes } from '../repos/kv.ts'
+import {
+  listAllPlanArtifacts,
+  type PlanArtifactCountRow,
+  type PlanArtifactRecord,
+} from '../repos/plans.ts'
+import {
+  getFirstTicketInputSummary,
+  getTicketInspectRow,
+  listFirstTicketInputSummaries,
+  listTicketDependencyGraph,
+  listTicketInspectRows,
+  listTicketInspectRowsByIds,
+  type TicketDependencyGraph,
+  type TicketInspectRow,
+} from '../repos/tickets.ts'
+import { hasQueuedHandbackTrigger, listAllDecisionRows } from '../repos/triggers.ts'
+import { activeSnoozeMap, activeSnoozeUntil } from '../services/snooze.ts'
+import type { InspectCtx } from './index.ts'
+import { usageSummaryByTicket } from './usage.ts'
+
+export { phaseOf, phasesOf, type Phase }
+
+export interface TicketView {
+  id: string
+  shortName: string
+  title?: string
+  scope?: string
+  projectId?: string
+  project?: string
+  source?: string
+  role?: string
+  // The worker Profile that actually started this Ticket's latest run, and what it was doing
+  // (§8.4). A Role may have several workers; this is the one Placement picked and the Runner ran.
+  worker?: { profile: string; agent: string; kind: 'work' | 'review' }
+  phase: Phase
+  statusReason?: string
+  statusDetail?: string
+  canRetry?: boolean
+  retryAt?: number
+  retryAttempt?: number
+  dependsOn?: string[]
+  blocks?: string[]
+  usageSummary?: { totalTokens: number; costUsd?: number }
+  latestActivity?: ActivityView
+  activityCount?: number
+  planId?: number
+  planStepId?: number
+  createdAt?: number
+  updatedAt?: number
+  snoozedUntil?: number
+  follows: { url: string; closed: boolean }[]
+  ended: { reason: string } | null
+  archived: { by: string; at: number; reason?: string } | null
+}
+
+export interface TicketPollState {
+  id: string
+  phase: Phase
+  statusReason?: string
+  retryAt?: number
+  ended: { reason: string } | null
+  archived: { by: string; at: number; reason?: string } | null
+}
+
+export type DeliverableViewKind =
+  | 'summary'
+  | 'plan_doc'
+  | 'pr'
+  | 'document'
+  | 'report'
+  | 'handoff'
+  | 'file'
+  | 'link'
+
+export type DeliverableSourceSession =
+  | { kind: 'ticket'; ticketId: string }
+  | { kind: 'plan'; planId: number; planSlug?: string }
+
+export interface DeliverableFilter {
+  ticketId?: string
+  project?: string
+  role?: string
+  kind?: DeliverableViewKind | DeliverableViewKind[]
+  planId?: number
+  curated?: boolean
+  query?: string
+  initiator?: string
+  limit?: number
+}
+
+export interface DeliverableView {
+  reportId: number
+  ticketId: string
+  ticketTitle?: string
+  assignmentId: string
+  role?: string
+  projectId?: string
+  project?: string
+  planId?: number
+  planSlug?: string
+  planTitle?: string
+  sourceSession?: DeliverableSourceSession
+  status: string
+  kind?: DeliverableViewKind
+  curated?: boolean
+  artifactKey?: string
+  filePath?: string
+  title?: string
+  body?: string
+  links: string[]
+  files?: string[]
+  pr?: string
+  at: number
+}
+
+export interface DecisionView {
+  triggerId: string
+  threadId: string
+  strength: string
+  basis: string
+  decision: string
+  note?: string
+  ticketId?: string
+  policyVersion: string
+  // What the main session saw, kept so the decision can be replayed against a new policy.
+  candidate: Candidate
+  at: number
+}
+
+interface TicketViewPreload {
+  phases: Map<string, Phase>
+  phasePreload: BulkPhasePreload
+  firstInputs: Map<string, { title: string | null; text: string | null }>
+  maxJournalAt: Map<string, number>
+  deps: TicketDependencyGraph
+  retryEffects: Map<string, { nextAt: number; afterId: string | null; retryAttempt?: number }>
+  latestStartedAssignees: Map<string, { assigneeJson: string; kind: string }>
+  placementWaitingByAssignment: Map<
+    string,
+    { rejected?: { profileId?: string; reason: string }[]; reasons?: string[] }
+  >
+  resolvedProposals: Map<string, { id: string; status: string; summary: string; at: number }>
+}
+
+function ticketRowToView(
+  c: InspectCtx,
+  r: TicketInspectRow,
+  usageMap?: Map<string, { totalTokens: number; costUsd?: number }>,
+  activeSnoozes?: ReadonlyMap<string, number>,
+  activityMap?: ReadonlyMap<string, { latest: ActivityView; count: number }>,
+  preloaded?: TicketViewPreload,
+): TicketView {
+  const follows = (JSON.parse(r.follows) as FollowedThread[]).map(({ url, closed }) => ({
+    url,
+    closed,
+  }))
+  const placement = r.placement
+    ? (JSON.parse(r.placement) as {
+        source?: string
+        scope?: string
+        projectId?: string
+        project?: string
+        role?: string
+        roleUnplaced?: string
+      })
+    : undefined
+  const resolvedProject = c.projects?.length
+    ? findProjectByRef(c.projects, { id: placement?.projectId, name: placement?.project })
+    : undefined
+  const effectiveProjectId = resolvedProject?.id ?? placement?.projectId
+  const effectiveProjectName = resolvedProject?.name ?? placement?.project
+  const titled = preloaded
+    ? preloaded.phasePreload.state.get(`ticket_title:${r.id}`)
+    : getState(c.db, `ticket_title:${r.id}`)
+  const firstInput = !titled
+    ? preloaded
+      ? preloaded.firstInputs.get(r.id)
+      : getFirstTicketInputSummary(c.db, r.id)
+    : undefined
+  const title =
+    titled ?? fallbackTitle(firstInput?.title ?? firstInput?.text ?? '', r.shortName, r.id)
+  const inferredScope =
+    placement?.scope ?? effectiveProjectName ?? repoScopeFromUrl(follows[0]?.url)
+  const phase = preloaded ? preloaded.phases.get(r.id)! : phaseOf(c, r.id, r.ended, r.archived)
+  const stoppedVal =
+    phase === 'person/answer'
+      ? preloaded
+        ? preloaded.phasePreload.state.get(`ticket_stopped:${r.id}`)
+        : getState(c.db, `ticket_stopped:${r.id}`)
+      : undefined
+  const stopped = stoppedVal !== undefined
+  const latestAssign = preloaded
+    ? preloaded.phasePreload.latestAssignments.get(r.id)
+    : getLatestAssignmentSummary(c.db, r.id)
+  const latestJournalAt = preloaded
+    ? preloaded.maxJournalAt.get(r.id)
+    : getMaxJournalAtForTicket(c.db, r.id)
+  const roleFailedVal =
+    !r.ended && !r.archived
+      ? preloaded
+        ? preloaded.phasePreload.state.get(`role_session_failed:${r.id}`)
+        : getState(c.db, `role_session_failed:${r.id}`)
+      : undefined
+
+  let statusDetail: string | undefined
+  if (stoppedVal !== undefined) {
+    try {
+      const parsed = JSON.parse(stoppedVal) as { reason?: string }
+      statusDetail = parsed.reason?.trim() || '已手动停止'
+    } catch {
+      statusDetail = '已手动停止'
+    }
+  } else if (roleFailedVal !== undefined) {
+    try {
+      const parsed = JSON.parse(roleFailedVal) as { detail?: string; reason?: string }
+      statusDetail = parsed.detail?.trim() || parsed.reason?.trim() || undefined
+    } catch {
+      statusDetail = undefined
+    }
+  } else if (placement?.roleUnplaced) {
+    statusDetail = placement.roleUnplaced
+  } else if (latestAssign?.endedReason === 'unplaced') {
+    const waitingJournal = preloaded
+      ? preloaded.placementWaitingByAssignment.get(latestAssign.id)
+      : getLatestPlacementWaitingData(c.db, latestAssign.id)
+    if (waitingJournal) {
+      statusDetail = waitingJournal.reasons?.length
+        ? `unplaced: ${waitingJournal.reasons.join(', ')}`
+        : 'No matching worker profile'
+    } else {
+      statusDetail = 'No matching worker profile'
+    }
+  } else if (phase === 'person/failed' || phase === 'person/blocked') {
+    if (latestAssign?.failure) {
+      try {
+        const f = JSON.parse(latestAssign.failure) as { error?: string; kind?: string }
+        statusDetail = f.error?.trim() || f.kind?.trim() || undefined
+      } catch {
+        statusDetail = latestAssign.failure
+      }
+    }
+    statusDetail ??= latestAssign?.endedReason ?? undefined
+  }
+
+  const canRetry =
+    !r.ended &&
+    !r.archived &&
+    (phase === 'person/failed' ||
+      phase === 'person/blocked' ||
+      stopped ||
+      latestAssign?.endedReason === 'unplaced' ||
+      !!placement?.roleUnplaced)
+
+  const retryRow =
+    !r.ended && !r.archived
+      ? preloaded
+        ? preloaded.retryEffects.get(r.id)
+        : getNextPendingRetryEffect(c.db, r.id)
+      : undefined
+  const retryAttempt = preloaded
+    ? (retryRow as { nextAt: number; afterId: string | null; retryAttempt?: number } | undefined)
+        ?.retryAttempt
+    : retryRow?.afterId
+      ? getAssignmentStatusAndRole(c.db, retryRow.afterId)?.attempt
+      : undefined
+  const dependsOn = preloaded
+    ? (preloaded.deps.dependsOn.get(r.id) ?? [])
+    : getTicketDependencies(c.db, r.id)
+  const blocks = preloaded ? (preloaded.deps.blocks.get(r.id) ?? []) : getBlockedTickets(c.db, r.id)
+  const unmetDeps =
+    !r.ended && !r.archived && dependsOn.length > 0
+      ? preloaded
+        ? (preloaded.deps.unmet.get(r.id) ?? [])
+        : getUnmetDependencies(c.db, r.id)
+      : []
+  const backlog =
+    !r.ended &&
+    !r.archived &&
+    (preloaded
+      ? preloaded.phasePreload.state.has(`ticket_backlog:${r.id}`)
+      : isTicketBacklog(c.db, r.id))
+  let statusReason: string | undefined = stopped ? 'stopped' : undefined
+  if (!statusReason && !r.ended && !r.archived) {
+    if (phase === 'working') {
+      const hasRoleActive = preloaded
+        ? preloaded.phasePreload.state.has(`role_session_active:${r.id}`)
+        : hasState(c.db, `role_session_active:${r.id}`)
+      const hasRunningOrPendingAssign = preloaded
+        ? preloaded.phasePreload.activeAssignments.running.has(r.id) ||
+          preloaded.phasePreload.activeAssignments.pending.has(r.id)
+        : hasActiveAssignment(c.db, r.id)
+      const hasPendingRoleCard = preloaded
+        ? preloaded.phasePreload.pendingRoleCardTickets.has(r.id)
+        : hasPendingRoleCardEffect(c.db, r.id)
+      const hasQueuedHandback = preloaded
+        ? preloaded.phasePreload.queuedHandbackTickets.has(r.id)
+        : hasQueuedHandbackTrigger(c.db, r.id)
+      if (
+        !hasRoleActive &&
+        !hasRunningOrPendingAssign &&
+        !hasPendingRoleCard &&
+        hasQueuedHandback
+      ) {
+        statusReason = 'handback_routing'
+        statusDetail ??= '已移交主会话，正在生成变更确认提案'
+      }
+    } else if (phase === 'person/answer') {
+      const pendingQ = preloaded
+        ? preloaded.phasePreload.pendingQuestions.get(r.id)
+        : pendingQuestionForTicket(c.db, r.id)
+      if (pendingQ) {
+        statusReason = 'pending_question'
+        statusDetail ??= `等待回答问题：${pendingQ.title || pendingQ.firstPrompt}`
+      }
+    } else if (phase === 'person/review') {
+      const pendingProp = preloaded
+        ? preloaded.phasePreload.pendingProposals.get(r.id)
+        : getPendingProposalForSourceTicket(c.db, r.id, c.now())
+      if (pendingProp) {
+        statusReason = 'pending_approval'
+        statusDetail ??= `等待确认变更提案：${pendingProp.summary}`
+      } else {
+        const resolvedProp = preloaded
+          ? preloaded.resolvedProposals.get(r.id)
+          : getLatestResolvedProposalForSourceTicket(c.db, r.id)
+        if (resolvedProp) {
+          statusDetail ??=
+            resolvedProp.status === 'rejected'
+              ? '关联变更提案已取消，可在工单中继续调整或关闭工单'
+              : resolvedProp.status === 'expired'
+                ? '关联变更提案已过期，可在工单中重新提交或关闭工单'
+                : '关联变更提案已失效（底层配置已变化），可在工单中重新提交'
+        }
+      }
+    } else if (phase === 'idle') {
+      if (backlog) {
+        statusReason = 'backlog'
+        statusDetail ??= '已放入积压队列，等待手动启动'
+      } else if (unmetDeps.length > 0) {
+        statusReason = 'waiting_deps'
+        statusDetail ??= `等待前置工单：${unmetDeps.join(', ')}`
+      }
+    }
+  }
+  const started = preloaded
+    ? preloaded.latestStartedAssignees.get(r.id)
+    : getLatestStartedAssignee(c.db, r.id)
+  let worker: TicketView['worker']
+  if (started) {
+    const assignee = JSON.parse(started.assigneeJson) as Assignee
+    worker = {
+      profile: assignee.profile ?? assignee.agent,
+      agent: assignee.agent,
+      kind: started.kind === 'review' ? 'review' : 'work',
+    }
+  }
+  const usageSummary = usageMap ? usageMap.get(r.id) : usageSummaryByTicket(c, r.id).get(r.id)
+  const archivedParsed = r.archived
+    ? (JSON.parse(r.archived) as { by: string; at: number; reason?: string })
+    : null
+  const updatedAt = Math.max(
+    r.createdAt,
+    latestAssign?.createdAt ?? 0,
+    latestJournalAt ?? 0,
+    archivedParsed?.at ?? 0,
+  )
+  const snoozedUntil = activeSnoozes
+    ? activeSnoozes.get(`ticket:${r.id}`)
+    : activeSnoozeUntil(c.db, c.now(), 'ticket', r.id)
+  const actSummary = activityMap?.get(r.id)
+  return {
+    id: r.id,
+    shortName: r.shortName,
+    title,
+    ...(inferredScope ? { scope: inferredScope } : {}),
+    ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+    ...(effectiveProjectName ? { project: effectiveProjectName } : {}),
+    ...(placement?.source ? { source: placement.source } : {}),
+    ...(placement?.role ? { role: placement.role } : {}),
+    ...(worker ? { worker } : {}),
+    phase,
+    ...(statusReason ? { statusReason } : {}),
+    ...(statusDetail ? { statusDetail } : {}),
+    ...(canRetry ? { canRetry: true } : {}),
+    ...(retryRow
+      ? { retryAt: retryRow.nextAt, ...(retryAttempt !== undefined ? { retryAttempt } : {}) }
+      : {}),
+    ...(dependsOn.length ? { dependsOn } : {}),
+    ...(blocks.length ? { blocks } : {}),
+    ...(usageSummary ? { usageSummary } : {}),
+    ...(actSummary ? { latestActivity: actSummary.latest, activityCount: actSummary.count } : {}),
+    ...(typeof r.planId === 'number' ? { planId: r.planId } : {}),
+    ...(typeof r.planStepId === 'number' ? { planStepId: r.planStepId } : {}),
+    createdAt: r.createdAt,
+    updatedAt,
+    ...(typeof snoozedUntil === 'number' ? { snoozedUntil } : {}),
+    follows,
+    ended: r.ended ? JSON.parse(r.ended) : null,
+    archived: archivedParsed,
+  }
+}
+
+function placementInitiator(placementRaw: string | null | undefined): string | undefined {
+  if (!placementRaw) return undefined
+  try {
+    const parsed = JSON.parse(placementRaw) as { initiator?: unknown }
+    return typeof parsed.initiator === 'string' && parsed.initiator.trim()
+      ? parsed.initiator.trim()
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function buildTicketViewsFromRows(
+  c: InspectCtx,
+  rows: TicketInspectRow[],
+  scopedTicketIds?: readonly string[],
+): TicketView[] {
+  if (rows.length === 0) return []
+  const usageMap = usageSummaryByTicket(c, scopedTicketIds)
+  const activeSnoozes = activeSnoozeMap(c.db, c.now())
+  const activityMap = listTicketActivitySummaries(c.db, scopedTicketIds)
+  const state = listStateByPrefixes(c.db, ['ticket_title:', ...PHASE_STATE_PREFIXES])
+  const latestAssignments = listLatestAssignmentSummariesByTicket(c.db, scopedTicketIds)
+  const deps = listTicketDependencyGraph(c.db)
+  const phasePreload = loadBulkPhasePreload(c, rows, {
+    state,
+    latestAssignments,
+    unmetDeps: deps.unmet,
+  })
+  const phases = phasesOf(c, rows, phasePreload)
+  const hasLiveRows = rows.some((r) => !r.ended && !r.archived)
+  const firstInputs = rows.some((r) => !state.get(`ticket_title:${r.id}`))
+    ? listFirstTicketInputSummaries(c.db, scopedTicketIds)
+    : new Map<string, { title: string | null; text: string | null }>()
+  const maxJournalAt = maxJournalAtByTicket(c.db, scopedTicketIds)
+  const retryEffects = hasLiveRows
+    ? listNextPendingRetryEffectsByTicket(c.db)
+    : new Map<string, { nextAt: number; afterId: string | null; retryAttempt?: number }>()
+  const latestStartedAssignees = listLatestStartedAssigneesByTicket(c.db, scopedTicketIds)
+
+  const unplacedAssignmentIds: string[] = []
+  let needsResolvedProposals = false
+  for (const r of rows) {
+    const a = latestAssignments.get(r.id)
+    if (a?.endedReason === 'unplaced') {
+      unplacedAssignmentIds.push(a.id)
+    }
+    if (
+      !r.ended &&
+      !r.archived &&
+      phases.get(r.id) === 'person/review' &&
+      !phasePreload.pendingProposals.has(r.id)
+    ) {
+      needsResolvedProposals = true
+    }
+  }
+  const placementWaitingByAssignment =
+    unplacedAssignmentIds.length > 0
+      ? listLatestPlacementWaitingDataByAssignments(c.db, unplacedAssignmentIds)
+      : new Map()
+  const resolvedProposals = needsResolvedProposals
+    ? listLatestResolvedProposalsBySourceTicket(c.db)
+    : new Map()
+
+  const preloaded: TicketViewPreload = {
+    phases,
+    phasePreload,
+    firstInputs,
+    maxJournalAt,
+    deps,
+    retryEffects,
+    latestStartedAssignees,
+    placementWaitingByAssignment,
+    resolvedProposals,
+  }
+  return rows.map((r) => ticketRowToView(c, r, usageMap, activeSnoozes, activityMap, preloaded))
+}
+
+export function tickets(c: InspectCtx, opts?: { initiator?: string }): TicketView[] {
+  const rawRows = listTicketInspectRows(c.db)
+  const scopedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  const rows =
+    scopedInitiator !== undefined
+      ? scopedInitiator
+        ? rawRows.filter((r) => placementInitiator(r.placement) === scopedInitiator)
+        : []
+      : rawRows
+  if (rows.length === 0) return []
+  const scopedTicketIds = scopedInitiator !== undefined ? rows.map((r) => r.id) : undefined
+  return buildTicketViewsFromRows(c, rows, scopedTicketIds)
+}
+
+export function ticketsByIds(c: InspectCtx, ids: readonly string[]): TicketView[] {
+  const uniqueIds = [...new Set(ids.filter(Boolean))]
+  if (uniqueIds.length === 0) return []
+  const rows = listTicketInspectRowsByIds(c.db, uniqueIds)
+  if (rows.length === 0) return []
+  const views = buildTicketViewsFromRows(c, rows, uniqueIds)
+  const byId = new Map(views.map((v) => [v.id, v]))
+  const ordered: TicketView[] = []
+  for (const id of uniqueIds) {
+    const view = byId.get(id)
+    if (view) ordered.push(view)
+  }
+  return ordered
+}
+
+export function ticket(c: InspectCtx, id: string): TicketView | undefined {
+  const row = getTicketInspectRow(c.db, id)
+  if (!row) return undefined
+  const activityMap = listTicketActivitySummaries(c.db, id)
+  return ticketRowToView(c, row, undefined, undefined, activityMap)
+}
+
+export function ticketPollState(c: InspectCtx, id: string): TicketPollState | undefined {
+  const r = getTicketInspectRow(c.db, id)
+  if (!r) return undefined
+  const phase = phaseOf(c, r.id, r.ended, r.archived)
+  const ended = r.ended ? (JSON.parse(r.ended) as { reason: string }) : null
+  const archived = r.archived
+    ? (JSON.parse(r.archived) as { by: string; at: number; reason?: string })
+    : null
+  if (ended || archived) {
+    return { id: r.id, phase, ended, archived }
+  }
+
+  let statusReason: string | undefined
+  if (phase === 'working') {
+    if (
+      !hasState(c.db, `role_session_active:${r.id}`) &&
+      !hasActiveAssignment(c.db, r.id) &&
+      !hasPendingRoleCardEffect(c.db, r.id) &&
+      hasQueuedHandbackTrigger(c.db, r.id)
+    ) {
+      statusReason = 'handback_routing'
+    }
+  } else if (phase === 'person/answer') {
+    if (hasState(c.db, `ticket_stopped:${r.id}`)) {
+      statusReason = 'stopped'
+    } else if (hasPendingQuestionForTicket(c.db, r.id)) {
+      statusReason = 'pending_question'
+    }
+  } else if (phase === 'person/review') {
+    if (getPendingProposalForSourceTicket(c.db, r.id, c.now())) {
+      statusReason = 'pending_approval'
+    }
+  } else if (phase === 'idle') {
+    if (isTicketBacklog(c.db, r.id)) {
+      statusReason = 'backlog'
+    } else if (hasUnmetDependencies(c.db, r.id)) {
+      statusReason = 'waiting_deps'
+    }
+  }
+
+  const retryRow = getNextPendingRetryEffect(c.db, r.id)
+  return {
+    id: r.id,
+    phase,
+    ...(statusReason ? { statusReason } : {}),
+    ...(retryRow ? { retryAt: retryRow.nextAt } : {}),
+    ended,
+    archived,
+  }
+}
+
+export function normalizePrUrl(raw: string): string {
+  const trimmed = raw.trim()
+  try {
+    const u = new URL(trimmed)
+    const pathname = u.pathname
+      .replace(/\/+$/, '')
+      .replace(/(\/(?:pull|merge_requests)\/\d+)\/(?:files|commits|checks|diffs)$/i, '$1')
+    return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${pathname}`
+  } catch {
+    return trimmed.replace(/\/+$/, '')
+  }
+}
+
+function mergeStringLists(target: DeliverableView, source: DeliverableView): void {
+  for (const l of source.links) {
+    if (!target.links.includes(l)) target.links.push(l)
+  }
+  if (source.files?.length) {
+    const merged = target.files ? [...target.files] : []
+    for (const f of source.files) {
+      if (!merged.includes(f)) merged.push(f)
+    }
+    if (merged.length > 0) target.files = merged
+  }
+}
+
+export function mergeDeliverablesByPr(items: DeliverableView[]): DeliverableView[] {
+  const out: DeliverableView[] = []
+  const byPr = new Map<string, DeliverableView>()
+  const seenContent = new Set<string>()
+  for (const item of items) {
+    if (item.pr) {
+      const key = normalizePrUrl(item.pr)
+      const existing = byPr.get(key)
+      if (existing) {
+        mergeStringLists(existing, item)
+        existing.title ??= item.title
+        existing.body ??= item.body
+        existing.project ??= item.project
+        existing.projectId ??= item.projectId
+        existing.planId ??= item.planId
+        existing.planSlug ??= item.planSlug
+        existing.planTitle ??= item.planTitle
+        existing.sourceSession ??= item.sourceSession
+      } else {
+        const copy: DeliverableView = {
+          ...item,
+          links: [...item.links],
+          ...(item.files ? { files: [...item.files] } : {}),
+        }
+        byPr.set(key, copy)
+        out.push(copy)
+      }
+    } else {
+      const contentKey = `${item.ticketId}|${item.title ?? ''}|${item.body ?? ''}|${item.links.join(',')}|${item.files?.join(',') ?? ''}`
+      if (!seenContent.has(contentKey)) {
+        seenContent.add(contentKey)
+        out.push(item)
+      }
+    }
+  }
+  return out
+}
+
+function parseDeliverableFields(
+  parsed: Report,
+  allowHandoffWithoutPr: boolean,
+): {
+  title?: string
+  body?: string
+  links: string[]
+  files: string[]
+  pr?: string
+  kind?: DeliverableViewKind
+} | null {
+  const deliv = parsed.deliverable
+  const delivKind = deliv?.kind
+  const pr = typeof parsed.pr === 'string' && parsed.pr.trim() ? parsed.pr.trim() : undefined
+  if (!allowHandoffWithoutPr && delivKind === 'handoff' && !pr) return null
+  const title =
+    typeof deliv?.title === 'string' && deliv.title.trim() ? deliv.title.trim() : undefined
+  const delivBody =
+    typeof deliv?.body === 'string' && deliv.body.trim() ? deliv.body.trim() : undefined
+  const summary =
+    allowHandoffWithoutPr && typeof parsed.summary === 'string' && parsed.summary.trim()
+      ? parsed.summary.trim()
+      : undefined
+  const body = delivBody ?? summary
+  const links = Array.isArray(deliv?.links)
+    ? [...new Set(deliv.links.map((x) => String(x).trim()).filter(Boolean))]
+    : []
+  const files = Array.isArray(parsed.files)
+    ? [...new Set(parsed.files.map((x) => String(x).trim()).filter(Boolean))]
+    : []
+  if (!title && !body && links.length === 0 && files.length === 0 && !pr) return null
+  const kind: DeliverableViewKind | undefined =
+    delivKind === 'handoff'
+      ? allowHandoffWithoutPr
+        ? 'handoff'
+        : 'pr'
+      : delivKind === 'document' || delivKind === 'report'
+        ? delivKind
+        : pr
+          ? 'pr'
+          : !title && !body && files.length > 0
+            ? 'file'
+            : !title && !body && links.length > 0
+              ? 'link'
+              : undefined
+  return { title, body, links, files, pr, kind }
+}
+
+interface DeliverableMeta {
+  projectId?: string
+  project?: string
+  planId?: number
+  planSlug?: string
+  planTitle?: string
+}
+
+function buildDeliverableView(
+  row: DeliverableReportRow,
+  role: string | undefined,
+  ticketTitle: string,
+  allowHandoffWithoutPr: boolean,
+  meta?: DeliverableMeta,
+): DeliverableView | null {
+  let parsed: Report
+  try {
+    parsed = JSON.parse(row.data) as Report
+  } catch {
+    return null
+  }
+  const fields = parseDeliverableFields(parsed, allowHandoffWithoutPr)
+  if (!fields) return null
+  return {
+    reportId: row.id,
+    ticketId: row.ticketId,
+    ticketTitle,
+    assignmentId: row.assignmentId,
+    ...(role ? { role } : {}),
+    ...(meta?.projectId ? { projectId: meta.projectId } : {}),
+    ...(meta?.project ? { project: meta.project } : {}),
+    ...(typeof meta?.planId === 'number' ? { planId: meta.planId } : {}),
+    ...(meta?.planSlug ? { planSlug: meta.planSlug } : {}),
+    ...(meta?.planTitle ? { planTitle: meta.planTitle } : {}),
+    sourceSession: { kind: 'ticket', ticketId: row.ticketId },
+    status: row.status,
+    ...(fields.kind ? { kind: fields.kind } : {}),
+    ...(fields.title ? { title: fields.title } : {}),
+    ...(fields.body ? { body: fields.body } : {}),
+    links: fields.links,
+    ...(fields.files.length ? { files: fields.files } : {}),
+    ...(fields.pr ? { pr: fields.pr } : {}),
+    at: row.at,
+  }
+}
+
+function parseDeliverableRow(
+  row: DeliverableReportRow,
+  role: string | undefined,
+  ticketTitle: string,
+  meta?: DeliverableMeta,
+): DeliverableView | null {
+  return buildDeliverableView(row, role, ticketTitle, false, meta)
+}
+
+export function planArtifactToDeliverableView(
+  db: InspectCtx['db'],
+  row: PlanArtifactRecord,
+  planMeta: {
+    id?: number
+    slug: string
+    title: string
+    project?: string | null
+    projectId?: string | null
+  },
+): DeliverableView {
+  const planId = planMeta.id ?? row.planId
+  const ticketId = row.sourceTicketId ?? `plan:${planMeta.slug}`
+  const ticketTitle = row.sourceTicketId
+    ? (getState(db, `ticket_title:${row.sourceTicketId}`) ?? row.sourceTicketId)
+    : planMeta.title
+  const body = row.body ?? (row.filePath ? `\`${row.filePath}\`` : undefined)
+  const project = planMeta.project?.trim() || undefined
+  const projectId = planMeta.projectId?.trim() || undefined
+  const sourceSession: DeliverableSourceSession = row.sourceTicketId
+    ? { kind: 'ticket', ticketId: row.sourceTicketId }
+    : { kind: 'plan', planId, planSlug: planMeta.slug }
+  return {
+    reportId: -(1_000_000 + row.id),
+    ticketId,
+    ticketTitle,
+    assignmentId: `plan:${row.planId}:artifact:${row.key}`,
+    ...(row.role ? { role: row.role } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(project ? { project } : {}),
+    planId,
+    planSlug: planMeta.slug,
+    planTitle: planMeta.title,
+    sourceSession,
+    status: 'ready',
+    kind: row.kind,
+    curated: true,
+    artifactKey: row.key,
+    ...(row.filePath ? { filePath: row.filePath } : {}),
+    title: row.title,
+    ...(body ? { body } : {}),
+    links: [...row.links],
+    ...(row.pr ? { pr: row.pr } : {}),
+    at: row.updatedAt,
+  }
+}
+
+export function combineCuratedAndTicketDeliverables(
+  curatedRows: PlanArtifactRecord[],
+  curatedViews: DeliverableView[],
+  ticketDeliverables: DeliverableView[],
+  opts: { curatedHidesUntyped: boolean },
+): DeliverableView[] {
+  const curatedClones = curatedViews.map((v) => ({
+    ...v,
+    links: [...v.links],
+    ...(v.files ? { files: [...v.files] } : {}),
+  }))
+  const curatedByReportId = new Map<number, DeliverableView>()
+  const curatedByPr = new Map<string, DeliverableView>()
+  for (let i = 0; i < curatedRows.length; i++) {
+    const row = curatedRows[i]
+    const view = curatedClones[i]
+    if (typeof row.sourceReportId === 'number') {
+      curatedByReportId.set(row.sourceReportId, view)
+    }
+    if (view.pr) {
+      curatedByPr.set(normalizePrUrl(view.pr), view)
+    }
+  }
+
+  const remaining: DeliverableView[] = []
+  for (const d of ticketDeliverables) {
+    const byRep = curatedByReportId.get(d.reportId)
+    if (byRep) {
+      mergeStringLists(byRep, d)
+      byRep.project ??= d.project
+      byRep.projectId ??= d.projectId
+      continue
+    }
+    if (d.pr) {
+      const byPr = curatedByPr.get(normalizePrUrl(d.pr))
+      if (byPr) {
+        mergeStringLists(byPr, d)
+        byPr.project ??= d.project
+        byPr.projectId ??= d.projectId
+        continue
+      }
+    }
+    if (opts.curatedHidesUntyped && curatedViews.length > 0) {
+      if (!(Boolean(d.pr) || d.kind === 'document' || d.kind === 'report')) continue
+    }
+    remaining.push(d)
+  }
+
+  const combined = [...curatedClones, ...remaining]
+  combined.sort((a, b) => b.at - a.at || b.reportId - a.reportId)
+  return mergeDeliverablesByPr(combined)
+}
+
+interface AuthoritativeTicketRows {
+  ticketId: string
+  role: string | undefined
+  longLived: boolean
+  ticketTitle: string
+  meta: DeliverableMeta
+  rows: DeliverableReportRow[]
+}
+
+function collectAuthoritativeTicketRows(
+  c: InspectCtx,
+  rows: DeliverableReportRow[],
+): AuthoritativeTicketRows[] {
+  const byTicket = new Map<string, DeliverableReportRow[]>()
+  for (const row of rows) {
+    let list = byTicket.get(row.ticketId)
+    if (!list) {
+      list = []
+      byTicket.set(row.ticketId, list)
+    }
+    list.push(row)
+  }
+
+  const titleState =
+    byTicket.size > 0 ? listStateByPrefixes(c.db, ['ticket_title:']) : new Map<string, string>()
+
+  const out: AuthoritativeTicketRows[] = []
+  for (const [ticketId, ticketRows] of byTicket) {
+    let role: string | undefined
+    let placementProjectId: string | undefined
+    let placementProject: string | undefined
+    let placementScope: string | undefined
+    if (ticketRows[0].placement) {
+      try {
+        const parsed = JSON.parse(ticketRows[0].placement) as {
+          role?: string
+          projectId?: string
+          project?: string
+          scope?: string
+        }
+        role = parsed.role
+        placementProjectId =
+          typeof parsed.projectId === 'string' && parsed.projectId.trim()
+            ? parsed.projectId.trim()
+            : undefined
+        placementProject =
+          typeof parsed.project === 'string' && parsed.project.trim()
+            ? parsed.project.trim()
+            : undefined
+        placementScope =
+          typeof parsed.scope === 'string' && parsed.scope.trim() ? parsed.scope.trim() : undefined
+      } catch {}
+    }
+    const resolvedProject = c.projects?.length
+      ? findProjectByRef(c.projects, { id: placementProjectId, name: placementProject })
+      : undefined
+    const projectId = resolvedProject?.id ?? placementProjectId
+    const project = resolvedProject?.name ?? placementProject ?? placementScope
+    const first = ticketRows[0]
+    const meta: DeliverableMeta = {
+      ...(projectId ? { projectId } : {}),
+      ...(project ? { project } : {}),
+      ...(typeof first.planId === 'number' ? { planId: first.planId } : {}),
+      ...(first.planSlug ? { planSlug: first.planSlug } : {}),
+      ...(first.planTitle ? { planTitle: first.planTitle } : {}),
+    }
+    const hasRole = Boolean(role)
+    let longLived = false
+    if (ticketRows[0].mandate) {
+      try {
+        longLived = Boolean(
+          (JSON.parse(ticketRows[0].mandate) as { longLived?: unknown }).longLived,
+        )
+      } catch {}
+    }
+    const ticketTitle = titleState.get(`ticket_title:${ticketId}`) ?? ticketRows[0].shortName
+
+    // Keep at most the newest report per assignment before filtering out summary-only rows,
+    // so legacy DBs (origin IS NULL) still suppress worker deliverables superseded by a Role report.
+    const seenAssignment = new Set<string>()
+    const authoritativeRows: DeliverableReportRow[] = []
+    for (const row of ticketRows) {
+      if (hasRole && row.origin === 'worker') continue
+      if (seenAssignment.has(row.assignmentId)) continue
+      seenAssignment.add(row.assignmentId)
+      authoritativeRows.push(row)
+    }
+    out.push({ ticketId, role, longLived, ticketTitle, meta, rows: authoritativeRows })
+  }
+  return out
+}
+
+function extractDeliverablesFromRows(
+  c: InspectCtx,
+  rows: DeliverableReportRow[],
+): DeliverableView[] {
+  const collected: DeliverableView[] = []
+  for (const ticket of collectAuthoritativeTicketRows(c, rows)) {
+    if (ticket.longLived) {
+      for (const row of ticket.rows) {
+        const parsed = parseDeliverableRow(row, ticket.role, ticket.ticketTitle, ticket.meta)
+        if (parsed) collected.push(parsed)
+      }
+    } else {
+      for (let i = 0; i < ticket.rows.length; i++) {
+        const picked = parseDeliverableRow(
+          ticket.rows[i],
+          ticket.role,
+          ticket.ticketTitle,
+          ticket.meta,
+        )
+        if (!picked) continue
+        if (!picked.pr) {
+          for (let j = i + 1; j < ticket.rows.length; j++) {
+            try {
+              const earlier = JSON.parse(ticket.rows[j].data) as Report
+              if (typeof earlier.pr === 'string' && earlier.pr.trim()) {
+                picked.pr = earlier.pr.trim()
+                picked.kind ??= 'pr'
+                break
+              }
+            } catch {}
+          }
+        }
+        collected.push(picked)
+        break
+      }
+    }
+  }
+
+  collected.sort((a, b) => b.at - a.at || b.reportId - a.reportId)
+  return mergeDeliverablesByPr(collected)
+}
+
+function matchesDeliverableFilter(d: DeliverableView, filter: DeliverableFilter): boolean {
+  if (d.kind === 'handoff') return false
+  if (filter.project !== undefined) {
+    const target = filter.project.trim().toLowerCase()
+    if (target) {
+      const p = d.project?.toLowerCase() ?? ''
+      const pid = d.projectId?.toLowerCase() ?? ''
+      if (p !== target && pid !== target) return false
+    }
+  }
+  if (filter.role !== undefined) {
+    const target = filter.role.trim().toLowerCase()
+    if (target && (d.role?.toLowerCase() ?? '') !== target) return false
+  }
+  if (filter.kind !== undefined) {
+    const allowed = Array.isArray(filter.kind) ? filter.kind : [filter.kind]
+    if (allowed.length > 0 && (!d.kind || !allowed.includes(d.kind))) return false
+  }
+  if (typeof filter.planId === 'number' && d.planId !== filter.planId) return false
+  if (typeof filter.curated === 'boolean' && Boolean(d.curated) !== filter.curated) return false
+  if (filter.query !== undefined) {
+    const q = filter.query.trim().toLowerCase()
+    if (q) {
+      const haystack = [
+        d.title ?? '',
+        d.body ?? '',
+        d.ticketTitle ?? '',
+        d.ticketId,
+        d.project ?? '',
+        d.role ?? '',
+        d.planTitle ?? '',
+        d.planSlug ?? '',
+        d.kind ?? '',
+        d.pr ?? '',
+        d.filePath ?? '',
+        ...(d.files ?? []),
+        ...d.links,
+      ]
+        .join(' ')
+        .toLowerCase()
+      if (!haystack.includes(q)) return false
+    }
+  }
+  return true
+}
+
+export function deliverables(
+  c: InspectCtx,
+  ticketIdOrFilter?: string | DeliverableFilter,
+): DeliverableView[] {
+  const filter: DeliverableFilter =
+    typeof ticketIdOrFilter === 'string'
+      ? { ticketId: ticketIdOrFilter }
+      : ticketIdOrFilter
+        ? ticketIdOrFilter
+        : {}
+  const rawReportRows = listDeliverableReportRows(c.db, filter.ticketId)
+  const scopedInitiator = filter.initiator !== undefined ? filter.initiator.trim() : undefined
+  const scopedReportRows =
+    scopedInitiator !== undefined
+      ? scopedInitiator
+        ? rawReportRows.filter((r) => placementInitiator(r.placement) === scopedInitiator)
+        : []
+      : rawReportRows
+  const ticketDeliverables = extractDeliverablesFromRows(c, scopedReportRows)
+  let items: DeliverableView[]
+  if (filter.ticketId !== undefined) {
+    items = ticketDeliverables
+  } else {
+    const rawCuratedRows = listAllPlanArtifacts(c.db)
+    const curatedRows =
+      scopedInitiator !== undefined
+        ? scopedInitiator
+          ? rawCuratedRows.filter((r) => r.planInitiator?.trim() === scopedInitiator)
+          : []
+        : rawCuratedRows
+    if (curatedRows.length === 0) {
+      items = ticketDeliverables
+    } else {
+      const curatedViews = curatedRows.map((r) =>
+        planArtifactToDeliverableView(c.db, r, {
+          id: r.planId,
+          slug: r.planSlug,
+          title: r.planTitle,
+          project: r.planProject,
+          projectId: r.planProjectId,
+        }),
+      )
+      items = combineCuratedAndTicketDeliverables(curatedRows, curatedViews, ticketDeliverables, {
+        curatedHidesUntyped: false,
+      })
+    }
+  }
+
+  const filtered = items.filter((d) => matchesDeliverableFilter(d, filter))
+  if (typeof filter.limit === 'number' && Number.isFinite(filter.limit) && filter.limit > 0) {
+    return filtered.slice(0, Math.floor(filter.limit))
+  }
+  return filtered
+}
+
+export function deliverablesForTickets(c: InspectCtx, ticketIds: string[]): DeliverableView[] {
+  return extractDeliverablesFromRows(c, listDeliverableReportRowsForTickets(c.db, ticketIds))
+}
+
+export interface DeliverableCountItem {
+  reportId: number
+  ticketId: string
+  at: number
+  kind?: DeliverableViewKind
+  pr?: string
+  contentKey?: string
+}
+
+function parseDeliverableCountItem(row: DeliverableCountReportRow): DeliverableCountItem | null {
+  let parsed: Report
+  try {
+    parsed = JSON.parse(row.data) as Report
+  } catch {
+    return null
+  }
+  const fields = parseDeliverableFields(parsed, false)
+  if (!fields) return null
+  return {
+    reportId: row.id,
+    ticketId: row.ticketId,
+    at: row.at,
+    ...(fields.kind ? { kind: fields.kind } : {}),
+    ...(fields.pr ? { pr: fields.pr } : {}),
+    ...(!fields.pr
+      ? {
+          contentKey: `${row.ticketId}|${fields.title ?? ''}|${fields.body ?? ''}|${fields.links.join(',')}|${fields.files.length ? fields.files.join(',') : ''}`,
+        }
+      : {}),
+  }
+}
+
+export function extractDeliverableCountItemsByTicket(
+  rows: readonly DeliverableCountReportRow[],
+): Map<string, DeliverableCountItem[]> {
+  const byTicket = new Map<string, DeliverableCountReportRow[]>()
+  for (const row of rows) {
+    let list = byTicket.get(row.ticketId)
+    if (!list) {
+      list = []
+      byTicket.set(row.ticketId, list)
+    }
+    list.push(row)
+  }
+
+  const out = new Map<string, DeliverableCountItem[]>()
+  for (const [ticketId, ticketRows] of byTicket) {
+    let hasRole = false
+    if (ticketRows[0].placement) {
+      try {
+        hasRole = Boolean((JSON.parse(ticketRows[0].placement) as { role?: string }).role)
+      } catch {}
+    }
+    let longLived = false
+    if (ticketRows[0].mandate) {
+      try {
+        longLived = Boolean(
+          (JSON.parse(ticketRows[0].mandate) as { longLived?: unknown }).longLived,
+        )
+      } catch {}
+    }
+
+    const seenAssignment = new Set<string>()
+    const authoritativeRows: DeliverableCountReportRow[] = []
+    for (const row of ticketRows) {
+      if (hasRole && row.origin === 'worker') continue
+      if (seenAssignment.has(row.assignmentId)) continue
+      seenAssignment.add(row.assignmentId)
+      authoritativeRows.push(row)
+    }
+
+    const items: DeliverableCountItem[] = []
+    if (longLived) {
+      for (const row of authoritativeRows) {
+        const parsed = parseDeliverableCountItem(row)
+        if (parsed) items.push(parsed)
+      }
+    } else {
+      for (let i = 0; i < authoritativeRows.length; i++) {
+        const picked = parseDeliverableCountItem(authoritativeRows[i])
+        if (!picked) continue
+        if (!picked.pr) {
+          for (let j = i + 1; j < authoritativeRows.length; j++) {
+            try {
+              const earlier = JSON.parse(authoritativeRows[j].data) as Report
+              if (typeof earlier.pr === 'string' && earlier.pr.trim()) {
+                picked.pr = earlier.pr.trim()
+                picked.kind ??= 'pr'
+                delete picked.contentKey
+                break
+              }
+            } catch {}
+          }
+        }
+        items.push(picked)
+        break
+      }
+    }
+    if (items.length > 0) {
+      out.set(ticketId, items)
+    }
+  }
+  return out
+}
+
+export function countPlanExecutionArtifactsFromBatch(
+  curatedRows: readonly PlanArtifactCountRow[],
+  execTicketIds: readonly string[],
+  ticketItemsByTicket: ReadonlyMap<string, readonly DeliverableCountItem[]>,
+): number {
+  const collected: DeliverableCountItem[] = []
+  const seenTickets = new Set<string>()
+  for (const ticketId of execTicketIds) {
+    if (!ticketId || seenTickets.has(ticketId)) continue
+    seenTickets.add(ticketId)
+    const items = ticketItemsByTicket.get(ticketId)
+    if (items) {
+      for (const item of items) collected.push(item)
+    }
+  }
+  collected.sort((a, b) => b.at - a.at || b.reportId - a.reportId)
+
+  const dedupedTicketItems: DeliverableCountItem[] = []
+  const seenTicketPr = new Set<string>()
+  const seenTicketContent = new Set<string>()
+  for (const item of collected) {
+    if (item.pr) {
+      const key = normalizePrUrl(item.pr)
+      if (!seenTicketPr.has(key)) {
+        seenTicketPr.add(key)
+        dedupedTicketItems.push(item)
+      }
+    } else {
+      const contentKey = item.contentKey ?? ''
+      if (!seenTicketContent.has(contentKey)) {
+        seenTicketContent.add(contentKey)
+        dedupedTicketItems.push(item)
+      }
+    }
+  }
+
+  const curatedReportIds = new Set<number>()
+  const curatedPrs = new Set<string>()
+  let curatedWithoutPrCount = 0
+  for (const row of curatedRows) {
+    if (typeof row.sourceReportId === 'number') {
+      curatedReportIds.add(row.sourceReportId)
+    }
+    if (row.pr) {
+      curatedPrs.add(normalizePrUrl(row.pr))
+    } else {
+      curatedWithoutPrCount++
+    }
+  }
+
+  let remainingCount = 0
+  const hasCurated = curatedRows.length > 0
+  for (const d of dedupedTicketItems) {
+    if (curatedReportIds.has(d.reportId)) continue
+    if (d.pr && curatedPrs.has(normalizePrUrl(d.pr))) continue
+    if (hasCurated && !(Boolean(d.pr) || d.kind === 'document' || d.kind === 'report')) continue
+    remainingCount++
+  }
+
+  return curatedPrs.size + curatedWithoutPrCount + remainingCount
+}
+
+export function stepReportsForTickets(
+  c: InspectCtx,
+  ticketIds: string[],
+  opts?: { excludeReportIds?: Set<number>; excludePrUrls?: Set<string> },
+): DeliverableView[] {
+  const collected: DeliverableView[] = []
+  for (const ticket of collectAuthoritativeTicketRows(
+    c,
+    listStepProcessReportRowsForTickets(c.db, ticketIds),
+  )) {
+    for (const row of ticket.rows) {
+      if (opts?.excludeReportIds?.has(row.id)) continue
+      const view = buildDeliverableView(row, ticket.role, ticket.ticketTitle, true, ticket.meta)
+      if (!view) continue
+      if (view.pr && opts?.excludePrUrls?.has(normalizePrUrl(view.pr))) continue
+      collected.push(view)
+    }
+  }
+  collected.sort((a, b) => b.at - a.at || b.reportId - a.reportId)
+  return collected
+}
+
+export function fallbackTitle(rawText: string, shortName: string, ticketId: string): string {
+  const line = rawText
+    .replace(/@[\w-]+/g, '')
+    .replace(/https?:\/\/\S+/g, '')
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[#>*-\s]+/, '').trim())
+    .find((l) => l.length > 0)
+  if (line) {
+    return line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line
+  }
+  if (shortName && shortName.toLowerCase() !== ticketId.toLowerCase()) {
+    const words = shortName.replace(/[-_]+/g, ' ').trim()
+    return words ? words[0].toUpperCase() + words.slice(1) : shortName
+  }
+  return shortName || ticketId
+}
+
+function repoScopeFromUrl(url?: string): string | undefined {
+  if (!url) return undefined
+  const m = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\//.exec(url)
+  return m?.[1]
+}
+
+export function decisions(c: InspectCtx): DecisionView[] {
+  return listAllDecisionRows(c.db).map((r) => ({
+    ...r,
+    candidate: r.candidate as Candidate,
+  }))
+}

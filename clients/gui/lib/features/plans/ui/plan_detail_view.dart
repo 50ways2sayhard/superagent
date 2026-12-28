@@ -1,0 +1,2253 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/models/hub_models.dart';
+import '../../../core/ui_labels.dart';
+import '../../connect/state/connection_bloc.dart';
+import '../../governance/state/governance_bloc.dart';
+import '../../insights/state/insights_bloc.dart';
+import '../../shell/state/shell_layout_cubit.dart';
+import '../state/plans_bloc.dart';
+import '../../tickets/state/ticket_board_cubit.dart';
+import '../../../core/widgets/action_feedback.dart';
+import '../../../core/widgets/animated_disclosure.dart';
+import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/markdown_message_body.dart';
+import '../../../core/widgets/role_avatar.dart';
+import '../../../core/widgets/status_indicators.dart';
+import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
+import '../../conversation/ui/activity_widgets.dart';
+import '../../tickets/ui/shared/ticket_actions.dart';
+import 'plan_accept_hooks_dialog.dart';
+import 'plan_conversation_tab.dart';
+import 'plan_execution_drawer.dart';
+import 'plan_hooks_panel.dart';
+import 'plan_metadata_strip.dart';
+import 'plan_steps_graph.dart';
+import 'plan_timeline_view.dart';
+
+enum _PlanDetailMode { execute, blueprint }
+
+/// Minimum center-pane width required to dock `PlanExecutionDrawer` (272px)
+/// inline beside the conversation stream without cramping conversation reading.
+const double _kInlineDrawerPaneBreakpoint = 940.0;
+
+class PlanDetailPane extends StatefulWidget {
+  final PlanDetailPaneData data;
+  final GovernanceState gov;
+  final TicketBoardState board;
+
+  const PlanDetailPane({
+    super.key,
+    required this.data,
+    required this.gov,
+    required this.board,
+  });
+
+  @override
+  State<PlanDetailPane> createState() => _PlanDetailPaneState();
+}
+
+/// Wrapper passing detail + loading/mutating flags cleanly to [PlanDetailPane].
+class PlanDetailPaneData {
+  final PlanDetailView detail;
+  final bool mutating;
+  final PlanExportResult? lastExport;
+  final List<ConversationItemView> conversation;
+  final List<PlanActivityEntry> activities;
+  final bool loadingConversation;
+  final bool sendingMessage;
+
+  const PlanDetailPaneData({
+    required this.detail,
+    required this.mutating,
+    this.lastExport,
+    this.conversation = const [],
+    this.activities = const [],
+    this.loadingConversation = false,
+    this.sendingMessage = false,
+  });
+}
+
+class _PlanDetailPaneState extends State<PlanDetailPane> {
+  late _PlanDetailMode _mode;
+  String? _selectedStepKey;
+  bool _metaExpanded = false;
+  bool? _drawerOpenOverride;
+  bool _hooksExpanded = false;
+  bool _timelineExpanded = false;
+  final FocusNode _drawerFocusNode = FocusNode(
+    debugLabel: 'planExecutionDrawer',
+  );
+
+  @override
+  void dispose() {
+    _drawerFocusNode.dispose();
+    super.dispose();
+  }
+
+  static bool _hasCompletionSummary(PlanDetailView plan) =>
+      plan.status == PlanStatus.pendingAcceptance ||
+      plan.status == PlanStatus.completed ||
+      (plan.status == PlanStatus.archived &&
+          (plan.completionSummary?.trim().isNotEmpty ?? false));
+
+  /// Only a finished plan leads with its completion summary in Blueprint mode.
+  /// Every other status — `pendingAcceptance` included, since the person still
+  /// has to accept it — leads with Execution mode.
+  static bool _leadsWithSummary(PlanDetailView plan) =>
+      _hasCompletionSummary(plan) &&
+      plan.status != PlanStatus.pendingAcceptance;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = _leadsWithSummary(widget.data.detail)
+        ? _PlanDetailMode.blueprint
+        : _PlanDetailMode.execute;
+  }
+
+  @override
+  void didUpdateWidget(covariant PlanDetailPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldPlan = oldWidget.data.detail;
+    final nextPlan = widget.data.detail;
+    if (oldPlan.id != nextPlan.id) {
+      _selectedStepKey = null;
+      _metaExpanded = false;
+      _drawerOpenOverride = null;
+      _hooksExpanded = false;
+      _timelineExpanded = false;
+      _mode = _leadsWithSummary(nextPlan)
+          ? _PlanDetailMode.blueprint
+          : _PlanDetailMode.execute;
+    } else if (oldPlan.status != nextPlan.status &&
+        _leadsWithSummary(nextPlan)) {
+      _mode = _PlanDetailMode.blueprint;
+    }
+  }
+
+  void _openHooksSettings(BuildContext context) {
+    context.read<ShellLayoutCubit?>()?.openSettings(NavSection.hooks);
+  }
+
+  Future<void> _startSingleBacklogTicket(
+    BuildContext context,
+    TicketSummary ticket,
+  ) async {
+    final connBloc = context.read<ConnectionBloc>();
+    final boardCubit = context.read<TicketBoardCubit>();
+    final plansBloc = context.read<PlansBloc>();
+    final toast = ActionToastScope.maybeOf(context);
+    if (!connBloc.state.isConnected) return;
+    try {
+      await boardCubit.startBacklogTicket(ticket.id);
+      plansBloc.add(PlanSelected(widget.data.detail.id));
+      toast?.showInfo('已启动任务「${ticket.displayTitle}」');
+    } catch (e) {
+      toast?.showError(formatHubError(e, fallbackPrefix: '启动任务失败'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final plan = widget.data.detail;
+    final needsAttentionTickets = plan.tasks
+        .where((t) => t.phase.needsPerson)
+        .toList();
+    final planIdStr = '${plan.id}';
+    final watchCount =
+        widget.gov.watches
+            .where(
+              (w) =>
+                  w.ownerKind == 'plan' &&
+                  w.ownerId == planIdStr &&
+                  w.status == 'active',
+            )
+            .length +
+        widget.gov.wakeups
+            .where(
+              (w) =>
+                  w.ownerKind == 'plan' &&
+                  w.ownerId == planIdStr &&
+                  w.status == 'pending',
+            )
+            .length;
+
+    // Collect compact inline role chips for the sub-header bar.
+    final inlineRoles = <String>[];
+    final orch = plan.orchestratorRole?.trim();
+    if (orch != null && orch.isNotEmpty) {
+      inlineRoles.add(orch);
+    }
+    for (final r in plan.roleDetails) {
+      if (!inlineRoles.contains(r.role)) {
+        inlineRoles.add(r.role);
+      }
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final isWideInlineDrawer =
+            availableWidth >= _kInlineDrawerPaneBreakpoint;
+        final drawerOpen = _drawerOpenOverride ?? isWideInlineDrawer;
+        final visibleInlineRoles = availableWidth >= 680.0
+            ? inlineRoles.take(2).toList()
+            : const <String>[];
+        final overflowRoleCount =
+            inlineRoles.length - visibleInlineRoles.length;
+
+        return Material(
+          type: MaterialType.transparency,
+          child: Column(
+            key: Key('plans.detail.${plan.slug}'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 40px sub-header: two-mode toggle (`执行` / `蓝图`) + compact roles,
+              // plan-scoped Hooks link, expandable metadata toggle, and inline drawer toggle.
+              Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: tokens.canvas,
+                  border: Border(bottom: BorderSide(color: tokens.hairline)),
+                ),
+                child: Row(
+                  children: [
+                    SegmentedPillControl<_PlanDetailMode>(
+                      selected: _mode,
+                      onSelected: (nextMode) {
+                        setState(() => _mode = nextMode);
+                        if (nextMode == _PlanDetailMode.execute) {
+                          context.read<PlansBloc>().add(
+                            PlanConversationRequested(plan.id),
+                          );
+                          context.read<PlansBloc>().add(
+                            PlanActivityRequested(plan.id),
+                          );
+                        }
+                      },
+                      items: const [
+                        SegmentedPillItem<_PlanDetailMode>(
+                          value: _PlanDetailMode.execute,
+                          label: '执行',
+                          key: Key('plans.detail.mode.execute'),
+                        ),
+                        SegmentedPillItem<_PlanDetailMode>(
+                          value: _PlanDetailMode.blueprint,
+                          label: '蓝图',
+                          key: Key('plans.detail.mode.blueprint'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        reverse: true,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final roleName in visibleInlineRoles) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.softCard,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: tokens.borderSubtle,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    RoleAvatar(
+                                      roleName: roleName,
+                                      avatar: widget.gov.avatarForRole(
+                                        roleName,
+                                      ),
+                                      size: 14,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      '@$roleName',
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontFamily: 'monospace',
+                                        fontSize: 11,
+                                        color: tokens.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            if (overflowRoleCount > 0 &&
+                                visibleInlineRoles.isNotEmpty) ...[
+                              Text(
+                                '+$overflowRoleCount',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.textTertiary,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            AppTooltip(
+                              message: '查看计划生效$hookTabLabel与目标工作区',
+                              child: FocusableInteractiveControl(
+                                key: const Key('plans.detail.hooksLink'),
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => setState(() {
+                                  _mode = _PlanDetailMode.blueprint;
+                                  _hooksExpanded = true;
+                                }),
+                                child: MinTargetBox(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          (_mode == _PlanDetailMode.blueprint &&
+                                              _hooksExpanded)
+                                          ? tokens.active
+                                          : tokens.softCard,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: tokens.borderSubtle,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          FLucideIcons.webhook,
+                                          size: 12,
+                                          color: tokens.textSecondary,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          plan.hooks.isNotEmpty
+                                              ? '$hookTabLabel (${plan.hooks.length})'
+                                              : hookTabLabel,
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w500,
+                                                color: tokens.textSecondary,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            AppTooltip(
+                              message: _metaExpanded ? '收起计划元信息' : '展开计划元信息',
+                              child: FocusableInteractiveControl(
+                                key: const Key('plans.detail.metaToggle'),
+                                borderRadius: BorderRadius.circular(6),
+                                expanded: _metaExpanded,
+                                onTap: () => setState(
+                                  () => _metaExpanded = !_metaExpanded,
+                                ),
+                                child: MinTargetBox(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _metaExpanded
+                                          ? tokens.active
+                                          : tokens.softCard,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: tokens.borderSubtle,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          watchCount > 0
+                                              ? '详情 · 监听 $watchCount'
+                                              : '详情',
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w500,
+                                                color: _metaExpanded
+                                                    ? tokens.textPrimary
+                                                    : tokens.textSecondary,
+                                              ),
+                                        ),
+                                        const SizedBox(width: 3),
+                                        AnimatedDisclosureChevron(
+                                          expanded: _metaExpanded,
+                                          size: 12,
+                                          color: tokens.textTertiary,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (_mode == _PlanDetailMode.execute) ...[
+                              const SizedBox(width: 6),
+                              AppTooltip(
+                                message: drawerOpen ? '收起计划产出与任务' : '展开计划产出与任务',
+                                child: AppIconButton(
+                                  key: const Key('plans.detail.drawerToggle'),
+                                  semanticLabel: drawerOpen
+                                      ? '收起计划产出与任务'
+                                      : '展开计划产出与任务',
+                                  variant: drawerOpen
+                                      ? FButtonVariant.secondary
+                                      : FButtonVariant.ghost,
+                                  size: FButtonSizeVariant.xs,
+                                  onPress: () {
+                                    final nextOpen = !drawerOpen;
+                                    setState(
+                                      () => _drawerOpenOverride = nextOpen,
+                                    );
+                                    if (nextOpen && !isWideInlineDrawer) {
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                            if (mounted) {
+                                              _drawerFocusNode.requestFocus();
+                                            }
+                                          });
+                                    }
+                                  },
+                                  child: const Icon(
+                                    FLucideIcons.panelRight,
+                                    size: 15,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Compact expandable metadata strip (roles, watches, source ticket)
+              AnimatedDisclosure(
+                expanded: _metaExpanded,
+                builder: (_) => PlanMetadataStrip(plan: plan, gov: widget.gov),
+              ),
+              // Unified two-mode body
+              Expanded(
+                child: switch (_mode) {
+                  _PlanDetailMode.execute => _buildExecuteMode(
+                    context,
+                    plan,
+                    isWideInlineDrawer: isWideInlineDrawer,
+                    drawerOpen: drawerOpen,
+                  ),
+                  _PlanDetailMode.blueprint => _buildBlueprintMode(
+                    context,
+                    plan,
+                    needsAttentionTickets,
+                  ),
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildExecuteMode(
+    BuildContext context,
+    PlanDetailView plan, {
+    required bool isWideInlineDrawer,
+    required bool drawerOpen,
+  }) {
+    final mutating = widget.data.mutating;
+    final conversation = PlanConversationTab(
+      plan: plan,
+      gov: widget.gov,
+      items: widget.data.conversation,
+      activities: widget.data.activities,
+      loading: widget.data.loadingConversation,
+      sending: widget.data.sendingMessage,
+      onApproveReapproval: mutating
+          ? null
+          : () => context.read<PlansBloc>().add(
+              PlanExecuted(plan.id, mode: 'auto'),
+            ),
+    );
+
+    if (isWideInlineDrawer) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: conversation),
+          if (drawerOpen)
+            SizedBox(
+              width: 272,
+              child: PlanExecutionDrawer(
+                plan: plan,
+                onOpenTicket: (ticketId) =>
+                    openTicketInRightPanel(context, ticketId),
+                onStartBacklogTicket: (t) =>
+                    _startSingleBacklogTicket(context, t),
+              ),
+            ),
+        ],
+      );
+    }
+
+    // Below pane breakpoint: collapse inline deliverables & tasks into a toggleable sheet.
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 800.0;
+        final sheetWidth = math.min(300.0, math.max(240.0, maxWidth - 28.0));
+        final scrimColor = Theme.of(ctx).colorScheme.scrim;
+        return CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            if (drawerOpen)
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  setState(() => _drawerOpenOverride = false),
+          },
+          child: Stack(
+            children: [
+              Positioned.fill(child: conversation),
+              if (drawerOpen) ...[
+                Positioned.fill(
+                  child: FocusableInteractiveControl(
+                    key: const Key('plans.detail.executionDrawer.scrim'),
+                    semanticLabel: '关闭计划产出与任务抽屉',
+                    onTap: () => setState(() => _drawerOpenOverride = false),
+                    child: Opacity(
+                      opacity: 0.18,
+                      child: ColoredBox(color: scrimColor),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  width: sheetWidth,
+                  child: Focus(
+                    focusNode: _drawerFocusNode,
+                    autofocus: true,
+                    child: PlanExecutionDrawer(
+                      plan: plan,
+                      isSheet: true,
+                      onClose: () =>
+                          setState(() => _drawerOpenOverride = false),
+                      onOpenTicket: (ticketId) {
+                        setState(() => _drawerOpenOverride = false);
+                        openTicketInRightPanel(context, ticketId);
+                      },
+                      onStartBacklogTicket: (t) =>
+                          _startSingleBacklogTicket(context, t),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBlueprintMode(
+    BuildContext context,
+    PlanDetailView plan,
+    List<TicketSummary> needsAttentionTickets,
+  ) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final hasSummary = _hasCompletionSummary(plan);
+
+    return ListView(
+      key: const Key('plans.detail.blueprintView'),
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (hasSummary) ...[
+          _buildSummarySection(context, plan),
+          const SizedBox(height: 16),
+        ],
+        if (needsAttentionTickets.isNotEmpty) ...[
+          _buildNeedsAttentionBanner(context, needsAttentionTickets),
+        ],
+        // Plan summary & spec overview
+        if (plan.summary.isNotEmpty) ...[
+          Text(
+            plan.summary,
+            style: theme.typography.body.sm.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: theme.colors.card,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: plan.bodyMarkdown.trim().isNotEmpty
+              ? MarkdownMessageBody(data: plan.bodyMarkdown)
+              : Text(
+                  '暂无计划正文，点击右上角「更多操作 → 编辑」或通过 `/plan` 补充方案内容。',
+                  style: theme.typography.body.sm.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+        ),
+        const SizedBox(height: 16),
+        // Canonical interactive step dependency graph
+        Row(
+          children: [
+            Text(
+              '步骤依赖拓扑',
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.textPrimary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '(${plan.steps.length})',
+              style: theme.typography.body.xs.copyWith(
+                color: tokens.textTertiary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Container(
+          height: plan.steps.isEmpty ? 120 : 480,
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: _buildStepsTab(context, plan),
+        ),
+        const SizedBox(height: 16),
+        FocusableInteractiveControl(
+          key: const Key('plans.detail.blueprint.hooksToggle'),
+          borderRadius: BorderRadius.circular(10),
+          expanded: _hooksExpanded,
+          onTap: () => setState(() => _hooksExpanded = !_hooksExpanded),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: tokens.softCard,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Row(
+              children: [
+                AnimatedDisclosureChevron(
+                  expanded: _hooksExpanded,
+                  size: 14,
+                  color: tokens.textTertiary,
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  FLucideIcons.webhook,
+                  size: 13,
+                  color: tokens.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '$hookTabLabel与目标工作区 (${plan.hooks.length}${plan.hookRuns.isNotEmpty ? ' · 运行记录 ${plan.hookRuns.length}' : ''})',
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedDisclosure(
+          expanded: _hooksExpanded,
+          builder: (_) => Container(
+            margin: const EdgeInsets.only(top: 8),
+            decoration: BoxDecoration(
+              color: tokens.panel,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: PlanHooksPanel(
+              plan: plan,
+              embedded: true,
+              onOpenHooksSettings: () => _openHooksSettings(context),
+            ),
+          ),
+        ),
+        if (plan.timeline.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          FocusableInteractiveControl(
+            key: const Key('plans.detail.blueprint.timelineToggle'),
+            borderRadius: BorderRadius.circular(10),
+            expanded: _timelineExpanded,
+            onTap: () => setState(() => _timelineExpanded = !_timelineExpanded),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: tokens.softCard,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Row(
+                children: [
+                  AnimatedDisclosureChevron(
+                    expanded: _timelineExpanded,
+                    size: 14,
+                    color: tokens.textTertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '执行时间线 (${plan.timeline.length})',
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedDisclosure(
+            expanded: _timelineExpanded,
+            builder: (_) => Container(
+              margin: const EdgeInsets.only(top: 8),
+              height: 280,
+              decoration: BoxDecoration(
+                color: tokens.canvas,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: PlanTimelineView(
+                timeline: plan.timeline,
+                steps: plan.steps,
+                tasks: plan.tasks,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildNeedsAttentionBanner(
+    BuildContext context,
+    List<TicketSummary> needsAttentionTickets,
+  ) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: tokens.alertSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: tokens.alertBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '有 ${needsAttentionTickets.length} 个关联任务等待人工介入',
+            style: theme.typography.body.sm.copyWith(
+              fontWeight: FontWeight.w600,
+              color: tokens.dangerText,
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (final t in needsAttentionTickets)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: InkWell(
+                onTap: () => openTicketInRightPanel(context, t.id),
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '• ${t.displayTitle} (${t.displayPhaseLabel})',
+                          style: theme.typography.body.xs,
+                        ),
+                      ),
+                      const Icon(FLucideIcons.chevronRight, size: 14),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static String _formatDurationMs(int ms) {
+    final totalSeconds = (ms / 1000).round().clamp(0, 1 << 30);
+    if (totalSeconds < 60) return '${totalSeconds}s';
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    if (hours > 0) {
+      return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
+    }
+    return '${minutes}m ${seconds.toString().padLeft(2, '0')}s';
+  }
+
+  static String _fallbackCompletionSummary(PlanDetailView plan) {
+    final buf = StringBuffer()
+      ..writeln('# 结项总结 · ${plan.title}')
+      ..writeln()
+      ..writeln('> 计划 `@plan:${plan.slug}` 已全部执行完毕。');
+    if (plan.summary.trim().isNotEmpty) {
+      buf
+        ..writeln()
+        ..writeln(plan.summary.trim());
+    }
+    if (plan.steps.isNotEmpty) {
+      buf
+        ..writeln()
+        ..writeln('## 步骤完成明细')
+        ..writeln();
+      for (var i = 0; i < plan.steps.length; i++) {
+        final s = plan.steps[i];
+        buf.writeln(
+          '- **${i + 1}. `${s.stepKey}` — ${s.title}**${s.role != null ? ' (`@${s.role}`)' : ''}',
+        );
+      }
+    }
+    return buf.toString().trim();
+  }
+
+  Widget _buildSummarySection(BuildContext context, PlanDetailView plan) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final isPendingAcceptance = plan.status == PlanStatus.pendingAcceptance;
+    final toneColors = statusToneColors(
+      isPendingAcceptance ? StatusTone.warning : StatusTone.success,
+      tokens,
+    );
+    final bannerAccent = toneColors.color;
+    final bannerText = toneColors.text;
+    final bannerSurface = isPendingAcceptance
+        ? tokens.statusWarningSurface
+        : tokens.statusSuccessSurface;
+    final bannerBorder = isPendingAcceptance
+        ? tokens.statusWarningBorder
+        : tokens.statusSuccessBorder;
+    final summaryMarkdown = (plan.completionSummary?.trim().isNotEmpty ?? false)
+        ? plan.completionSummary!.trim()
+        : _fallbackCompletionSummary(plan);
+    final mutating = widget.data.mutating;
+    final insightsState = context.watch<InsightsBloc?>()?.state;
+    final planPromotions = insightsState == null
+        ? const <MemoryEntryView>[]
+        : insightsState.memories
+              .where(
+                (m) =>
+                    m.scopeKind == 'plan' &&
+                    m.scopeId == '${plan.id}' &&
+                    m.hasPendingPromotion,
+              )
+              .toList();
+    final isAdmin =
+        (context.watch<ConnectionBloc?>()?.state.user?.admin) ?? false;
+
+    return Column(
+      key: const Key('plans.detail.summaryView'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: bannerSurface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: bannerBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(
+                    isPendingAcceptance
+                        ? FLucideIcons.circleDashedCheck
+                        : FLucideIcons.circleCheck,
+                    color: bannerAccent,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isPendingAcceptance
+                              ? '全部步骤已执行完毕，等待验收'
+                              : plan.status == PlanStatus.archived
+                              ? '计划已完成并归档'
+                              : '计划已验收完成',
+                          style: theme.typography.body.sm.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: bannerText,
+                          ),
+                        ),
+                        if (isPendingAcceptance) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            '如需调整，直接在「对话」中向$planSessionLabel说明。',
+                            style: theme.typography.body.xs.copyWith(
+                              color: tokens.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (isPendingAcceptance)
+                        FButton(
+                          key: const Key('plans.detail.summaryAccept'),
+                          variant: FButtonVariant.primary,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: mutating
+                              ? null
+                              : () => confirmAndAcceptPlan(context, plan),
+                          child: const Text('验收通过'),
+                        ),
+                      FButton(
+                        key: const Key('plans.detail.copySummary'),
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () {
+                          Clipboard.setData(
+                            ClipboardData(text: summaryMarkdown),
+                          );
+                          ActionToastScope.maybeOf(context)
+                              ?.showInfo('已复制结项总结');
+                        },
+                        child: const Text('复制总结'),
+                      ),
+                      if (plan.status == PlanStatus.completed)
+                        FButton(
+                          key: const Key('plans.detail.summaryArchive'),
+                          variant: FButtonVariant.secondary,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: mutating
+                              ? null
+                              : () => context.read<PlansBloc>().add(
+                                  PlanArchived(plan.id),
+                                ),
+                          child: const Text('归档'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              if (plan.durationMs != null || plan.completedAt != null) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (plan.durationMs != null)
+                      _summaryMetricChip(
+                        context,
+                        '耗时 ${_formatDurationMs(plan.durationMs!)}',
+                      ),
+                    if (plan.completedAt != null)
+                      _summaryMetricChip(
+                        context,
+                        '完成于 ${formatTimestampShort(plan.completedAt!)}',
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: theme.colors.card,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: MarkdownMessageBody(data: summaryMarkdown),
+        ),
+        // Option 1: memory promotion suggestions live below the completion
+        // summary so they scroll with the document instead of inflating chrome.
+        if (planPromotions.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Container(
+            key: Key('plans.detail.memoryPromotions.${plan.id}'),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: tokens.softCard,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.hairline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      FLucideIcons.brain,
+                      size: 13,
+                      color: theme.colors.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '可提炼为长期记忆 (${planPromotions.length})',
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                for (final (idx, m) in planPromotions.indexed) ...[
+                  () {
+                    final prop = m.promotionProposal!;
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(
+                              FLucideIcons.arrowUpRight,
+                              size: 12,
+                              color: tokens.textTertiary,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        prop.key,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              fontFamily: 'monospace',
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: tokens.textPrimary,
+                                            ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        '→ ${prop.targetScopeTag}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              fontSize: 11,
+                                              color: tokens.textTertiary,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  prop.reason != null
+                                      ? '${prop.abstractText} · ${prop.reason}'
+                                      : prop.abstractText,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.typography.body.xs.copyWith(
+                                    color: tokens.textSecondary,
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (isAdmin) ...[
+                            const SizedBox(width: 10),
+                            AppIconButton(
+                              key: Key('plans.detail.dismissPromotion.${m.id}'),
+                              semanticLabel: '忽略这条提炼建议',
+                              variant: FButtonVariant.ghost,
+                              size: FButtonSizeVariant.xs,
+                              onPress: () => context.read<InsightsBloc>().add(
+                                InsightsMemoryPromotionDismissed(m.id),
+                              ),
+                              child: Icon(
+                                FLucideIcons.x,
+                                size: 13,
+                                color: tokens.textTertiary,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            FButton(
+                              key: Key('plans.detail.promoteMemory.${m.id}'),
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: () => context.read<InsightsBloc>().add(
+                                InsightsMemoryPromoted(id: m.id),
+                              ),
+                              child: const Text('提炼'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }(),
+                  if (idx < planPromotions.length - 1)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: tokens.hairline,
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _summaryMetricChip(BuildContext context, String text) {
+    final theme = context.theme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: theme.colors.secondary,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        style: theme.typography.body.xs.copyWith(
+          color: theme.colors.foreground,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  PlanStepView? _findSelectedStep(List<PlanStepView> orderedSteps) {
+    final targetKey = _selectedStepKey;
+    if (targetKey == null) return null;
+    for (final s in orderedSteps) {
+      if (s.stepKey == targetKey) return s;
+    }
+    return null;
+  }
+
+  TicketSummary? _findStepTicket(PlanDetailView plan, PlanStepView step) {
+    final tid = step.ticketId?.trim();
+    if (tid == null || tid.isEmpty) return null;
+    for (final t in plan.tasks) {
+      if (t.id == tid) return t;
+    }
+    return widget.board.byId(tid);
+  }
+
+  FBadgeVariant _stepPhaseBadgeVariant(TicketPhase? phase) {
+    if (phase == null) return FBadgeVariant.outline;
+    if (phase.needsPerson) return FBadgeVariant.destructive;
+    if (phase.isWorking) return FBadgeVariant.primary;
+    if (phase.isEnded || phase.isArchived) return FBadgeVariant.secondary;
+    return FBadgeVariant.outline;
+  }
+
+  Widget _buildStepJumpChip(
+    BuildContext context,
+    PlanStepView target, {
+    required bool isUpstream,
+  }) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return Material(
+      type: MaterialType.transparency,
+      borderRadius: BorderRadius.circular(6),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: Key(
+          'plans.detail.stepDetail.${isUpstream ? 'dep' : 'downstream'}.${target.stepKey}',
+        ),
+        onTap: () => setState(() => _selectedStepKey = target.stepKey),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: tokens.hover,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isUpstream
+                    ? FLucideIcons.cornerUpLeft
+                    : FLucideIcons.cornerDownRight,
+                size: 11,
+                color: tokens.textTertiary,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                target.stepKey,
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: tokens.textPrimary,
+                ),
+              ),
+              const SizedBox(width: 5),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 200),
+                child: Text(
+                  target.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.xs.copyWith(
+                    color: tokens.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStepsTab(BuildContext context, PlanDetailView plan) {
+    final theme = context.theme;
+    if (plan.steps.isEmpty) {
+      return Center(
+        child: Text(
+          '暂无拆解步骤。',
+          style: theme.typography.body.sm.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
+        ),
+      );
+    }
+
+    final orderedSteps = List<PlanStepView>.from(plan.steps)
+      ..sort((a, b) => a.order.compareTo(b.order));
+    final byKey = {for (final s in orderedSteps) s.stepKey: s};
+    final selected = _findSelectedStep(orderedSteps);
+
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 1000.0;
+        final drawerWidth = (maxWidth * 0.44)
+            .clamp(340.0, 480.0)
+            .clamp(240.0, math.max(240.0, maxWidth - 48))
+            .toDouble();
+
+        Widget? floatingSheet;
+        if (selected != null) {
+          final selectedIdx = orderedSteps.indexWhere(
+            (s) => s.stepKey == selected.stepKey,
+          );
+          final upstreamSteps = [
+            for (final depKey in selected.dependsOn)
+              if (byKey[depKey] != null) byKey[depKey]!,
+          ];
+          final downstreamSteps = [
+            for (final s in orderedSteps)
+              if (s.stepKey != selected.stepKey &&
+                  s.dependsOn.contains(selected.stepKey))
+                s,
+          ];
+          final boundTicket = _findStepTicket(plan, selected);
+          final effectivePhase = boundTicket?.phase ?? selected.ticketPhase;
+          final tid = selected.ticketId?.trim();
+          final stepCoreArtifacts = (tid == null || tid.isEmpty)
+              ? const <DeliverableView>[]
+              : plan.artifacts.where((a) => a.ticketId == tid).toList();
+          final stepProcessReports = (tid == null || tid.isEmpty)
+              ? const <DeliverableView>[]
+              : plan.stepReports.where((a) => a.ticketId == tid).toList();
+          final stepTimeline = plan.timeline
+              .where(
+                (e) =>
+                    (tid != null && tid.isNotEmpty && e.ticketId == tid) ||
+                    e.data['stepKey']?.toString().trim() == selected.stepKey,
+              )
+              .toList()
+              .reversed
+              .toList();
+
+          floatingSheet = Positioned(
+            top: 64,
+            right: 26,
+            bottom: 26,
+            width: drawerWidth,
+            child: _buildStepDetailSheet(
+              context,
+              plan: plan,
+              selected: selected,
+              selectedIdx: selectedIdx,
+              orderedSteps: orderedSteps,
+              upstreamSteps: upstreamSteps,
+              downstreamSteps: downstreamSteps,
+              boundTicket: boundTicket,
+              effectivePhase: effectivePhase,
+              stepCoreArtifacts: stepCoreArtifacts,
+              stepProcessReports: stepProcessReports,
+              stepTimeline: stepTimeline,
+            ),
+          );
+        }
+
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: PlanStepsGraphView(
+                  steps: orderedSteps,
+                  selectedStepKey: selected?.stepKey,
+                  fillAvailableSpace: true,
+                  onTapBackground: selected != null
+                      ? () => setState(() => _selectedStepKey = null)
+                      : null,
+                  onSelectStep: (key) => setState(
+                    () =>
+                        _selectedStepKey = _selectedStepKey == key ? null : key,
+                  ),
+                ),
+              ),
+            ),
+            ?floatingSheet,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildStepDetailSheet(
+    BuildContext context, {
+    required PlanDetailView plan,
+    required PlanStepView selected,
+    required int selectedIdx,
+    required List<PlanStepView> orderedSteps,
+    required List<PlanStepView> upstreamSteps,
+    required List<PlanStepView> downstreamSteps,
+    required TicketSummary? boundTicket,
+    required TicketPhase? effectivePhase,
+    required List<DeliverableView> stepCoreArtifacts,
+    required List<DeliverableView> stepProcessReports,
+    required List<PlanTimelineEntry> stepTimeline,
+  }) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final totalArtifactsCount =
+        stepCoreArtifacts.length + stepProcessReports.length;
+    final doneUpstreamCount = upstreamSteps.where((dep) {
+      final depPhase = _findStepTicket(plan, dep)?.phase ?? dep.ticketPhase;
+      return depPhase != null && (depPhase.isEnded || depPhase.isArchived);
+    }).length;
+    final formattedDescription = formatStepDescriptionMarkdown(
+      selected.description,
+    );
+
+    void openArtifactFile(DeliverableView d, String filePath) {
+      openArtifactFileInDock(context, d, filePath, project: plan.project);
+    }
+
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        key: const Key('plans.detail.stepDetail'),
+        decoration: BoxDecoration(
+          color: isDark ? tokens.card : tokens.elevated,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+          border: Border.all(color: tokens.borderSubtle),
+          boxShadow: tokens.popoverShadow,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+          child: Column(
+            key: Key('plans.detail.stepDetail.${selected.stepKey}'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Pinned sheet header
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: tokens.hairline)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colors.secondary,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            selected.stepKey,
+                            style: theme.typography.body.xs.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        if (selected.role != null &&
+                            selected.role!.trim().isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.hover,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '@${selected.role}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.typography.body.xs.copyWith(
+                                  color: tokens.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 6),
+                        FBadge(
+                          variant: _stepPhaseBadgeVariant(effectivePhase),
+                          child: Text(
+                            boundTicket?.displayPhaseLabel ??
+                                effectivePhase?.label ??
+                                '未启动',
+                          ),
+                        ),
+                        const Spacer(),
+                        if (orderedSteps.length > 1) ...[
+                          AppIconButton(
+                            key: const Key('plans.detail.stepDetail.prev'),
+                            semanticLabel: '上一步骤',
+                            variant: FButtonVariant.ghost,
+                            size: FButtonSizeVariant.xs,
+                            onPress: selectedIdx > 0
+                                ? () => setState(
+                                    () => _selectedStepKey =
+                                        orderedSteps[selectedIdx - 1].stepKey,
+                                  )
+                                : null,
+                            child: const Icon(
+                              FLucideIcons.chevronLeft,
+                              size: 14,
+                            ),
+                          ),
+                          Text(
+                            '${selectedIdx + 1}/${orderedSteps.length}',
+                            style: theme.typography.body.xs.copyWith(
+                              color: tokens.textTertiary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          AppIconButton(
+                            key: const Key('plans.detail.stepDetail.next'),
+                            semanticLabel: '下一步骤',
+                            variant: FButtonVariant.ghost,
+                            size: FButtonSizeVariant.xs,
+                            onPress:
+                                selectedIdx >= 0 &&
+                                    selectedIdx < orderedSteps.length - 1
+                                ? () => setState(
+                                    () => _selectedStepKey =
+                                        orderedSteps[selectedIdx + 1].stepKey,
+                                  )
+                                : null,
+                            child: const Icon(
+                              FLucideIcons.chevronRight,
+                              size: 14,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 2),
+                        AppIconButton(
+                          key: const Key('plans.detail.stepDetail.close'),
+                          semanticLabel: '关闭步骤详情',
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          onPress: () =>
+                              setState(() => _selectedStepKey = null),
+                          child: const Icon(FLucideIcons.x, size: 14),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      selected.title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.md.copyWith(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        height: 1.35,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Scrollable step context body
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (boundTicket != null ||
+                          (selected.ticketId != null &&
+                              selected.ticketId!.isNotEmpty)) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.elevated,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: tokens.borderSubtle),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                FLucideIcons.ticket,
+                                size: 14,
+                                color: tokens.textSecondary,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      boundTicket != null
+                                          ? '${boundTicket.id} · ${boundTicket.displayTitle}'
+                                          : '关联任务 ${selected.ticketId}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: tokens.textPrimary,
+                                      ),
+                                    ),
+                                    if (boundTicket?.statusDetail
+                                            ?.trim()
+                                            .isNotEmpty ==
+                                        true)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                          boundTicket!.statusDetail!.trim(),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                color: tokens.textSecondary,
+                                              ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (boundTicket != null) ...[
+                                if (boundTicket.isBacklog) ...[
+                                  const SizedBox(width: 8),
+                                  FButton(
+                                    key: Key(
+                                      'plans.detail.stepDetail.startTicket.${boundTicket.id}',
+                                    ),
+                                    variant: FButtonVariant.primary,
+                                    size: FButtonSizeVariant.xs,
+                                    mainAxisSize: MainAxisSize.min,
+                                    onPress: () => _startSingleBacklogTicket(
+                                      context,
+                                      boundTicket,
+                                    ),
+                                    child: const Text('启动任务'),
+                                  ),
+                                ],
+                                const SizedBox(width: 8),
+                                FButton(
+                                  key: Key(
+                                    'plans.detail.stepDetail.openTicket.${boundTicket.id}',
+                                  ),
+                                  variant: FButtonVariant.secondary,
+                                  size: FButtonSizeVariant.xs,
+                                  mainAxisSize: MainAxisSize.min,
+                                  onPress: () => openTicketInRightPanel(
+                                    context,
+                                    boundTicket.id,
+                                  ),
+                                  child: const Text('查看任务详情'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        if (boundTicket != null)
+                          Builder(
+                            builder: (context) {
+                              final liveSlice = context.select((
+                                TicketBoardCubit? c,
+                              ) {
+                                final s = c?.state;
+                                if (s == null) return null;
+                                return (
+                                  activities: s.activitiesFor(boundTicket.id),
+                                  latest: s.latestActivityFor(boundTicket),
+                                  count: s.activityCountFor(boundTicket),
+                                );
+                              });
+                              final cached =
+                                  (liveSlice != null &&
+                                      liveSlice.activities.isNotEmpty)
+                                  ? liveSlice.activities
+                                  : widget.board.activitiesFor(boundTicket.id);
+                              final widgetLatest = widget.board
+                                  .latestActivityFor(boundTicket);
+                              final liveLatest = liveSlice?.latest;
+                              final effectiveLatest =
+                                  liveLatest != null &&
+                                      (widgetLatest == null ||
+                                          liveLatest.id >= widgetLatest.id)
+                                  ? liveLatest
+                                  : widgetLatest;
+                              final stepActivities = cached.isNotEmpty
+                                  ? cached
+                                  : (effectiveLatest != null
+                                        ? [effectiveLatest]
+                                        : const <TicketActivity>[]);
+                              final isWorking =
+                                  effectivePhase?.isWorking == true;
+                              if (!isWorking && stepActivities.isEmpty) {
+                                return const SizedBox.shrink();
+                              }
+                              final tail = stepActivities.length <= 3
+                                  ? stepActivities
+                                  : stepActivities.sublist(
+                                      stepActivities.length - 3,
+                                    );
+                              final totalCount = math.max(
+                                stepActivities.length,
+                                math.max(
+                                  liveSlice?.count ?? 0,
+                                  widget.board.activityCountFor(boundTicket),
+                                ),
+                              );
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Container(
+                                  key: const Key(
+                                    'plans.detail.stepDetail.liveActivity',
+                                  ),
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    10,
+                                    8,
+                                    10,
+                                    8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: tokens.softCard,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: tokens.hairline),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          StatusIcon(
+                                            tone: isWorking
+                                                ? StatusTone.live
+                                                : StatusTone.muted,
+                                            live: isWorking,
+                                            size: 13,
+                                            slotSize: 14,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            isWorking
+                                                ? executorLiveActivityTitle
+                                                : '最近动态',
+                                            style: theme.typography.body.xs
+                                                .copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                  color: tokens.textSecondary,
+                                                ),
+                                          ),
+                                          const Spacer(),
+                                          if (totalCount > 0)
+                                            Text(
+                                              '$totalCount 条',
+                                              style: theme.typography.body.xs
+                                                  .copyWith(
+                                                    fontSize: 11,
+                                                    color: tokens.textTertiary,
+                                                    fontFeatures: const [
+                                                      FontFeature.tabularFigures(),
+                                                    ],
+                                                  ),
+                                            ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      if (tail.isEmpty)
+                                        Text(
+                                          executorStartingActivityHint,
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                color: tokens.textTertiary,
+                                              ),
+                                        )
+                                      else
+                                        for (final (idx, act) in tail.indexed)
+                                          Padding(
+                                            padding: EdgeInsets.only(
+                                              top: idx > 0 ? 4 : 0,
+                                            ),
+                                            child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.center,
+                                              children: [
+                                                Icon(
+                                                  act.isThinking
+                                                      ? FLucideIcons.sparkles
+                                                      : (act.isTool
+                                                            ? activityToolVisual(
+                                                                act.toolName,
+                                                              ).icon
+                                                            : FLucideIcons.bot),
+                                                  size: 11,
+                                                  color:
+                                                      act.meta?.isError == true
+                                                      ? statusToneColors(
+                                                          activityStatusTone(
+                                                            act,
+                                                            live: isWorking,
+                                                          ),
+                                                          tokens,
+                                                        ).color
+                                                      : tokens.textTertiary,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    formatActivityPreviewLine(
+                                                      act,
+                                                      ticketWorking: isWorking,
+                                                    ),
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: theme
+                                                        .typography
+                                                        .body
+                                                        .xs
+                                                        .copyWith(
+                                                          fontSize: 11.5,
+                                                          color: act.isThinking
+                                                              ? tokens
+                                                                    .textTertiary
+                                                              : tokens
+                                                                    .textSecondary,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                      ] else ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.softCard,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: tokens.hairline),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                FLucideIcons.circleDashed,
+                                size: 13.5,
+                                color: tokens.textTertiary,
+                              ),
+                              const SizedBox(width: 7),
+                              Text(
+                                '尚未展开为执行任务',
+                                style: theme.typography.body.xs.copyWith(
+                                  color: tokens.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              if (upstreamSteps.isNotEmpty) ...[
+                                const Spacer(),
+                                Text(
+                                  '前置依赖 $doneUpstreamCount/${upstreamSteps.length} 已完成',
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 11,
+                                    color: tokens.textTertiary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (upstreamSteps.isNotEmpty ||
+                          downstreamSteps.isNotEmpty) ...[
+                        Wrap(
+                          spacing: 14,
+                          runSpacing: 10,
+                          children: [
+                            if (upstreamSteps.isNotEmpty)
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '前置依赖 (${upstreamSteps.length})',
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.textTertiary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final dep in upstreamSteps)
+                                        _buildStepJumpChip(
+                                          context,
+                                          dep,
+                                          isUpstream: true,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            if (downstreamSteps.isNotEmpty)
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '下游步骤 (${downstreamSteps.length})',
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.textTertiary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (final next in downstreamSteps)
+                                        _buildStepJumpChip(
+                                          context,
+                                          next,
+                                          isUpstream: false,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      Text(
+                        '步骤说明',
+                        style: theme.typography.body.xs.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (formattedDescription.isNotEmpty)
+                        MarkdownMessageBody(
+                          data: formattedDescription,
+                          style: theme.typography.body.sm.copyWith(
+                            fontSize: 13,
+                            height: 1.62,
+                            color: tokens.textPrimary,
+                          ),
+                        )
+                      else
+                        Text(
+                          '该步骤暂无详细说明。',
+                          style: theme.typography.body.sm.copyWith(
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                      if (totalArtifactsCount > 0) ...[
+                        const SizedBox(height: 16),
+                        Column(
+                          key: const Key('plans.detail.stepDetail.artifacts'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              '交付产物 ($totalArtifactsCount)',
+                              style: theme.typography.body.xs.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textTertiary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            for (final d in stepCoreArtifacts)
+                              ArtifactListRow(
+                                deliverable: d,
+                                showTicketId: false,
+                                onOpenFilePath: (p) => openArtifactFile(d, p),
+                                onTap: () => showArtifactDetailDialog(
+                                  context,
+                                  d,
+                                  onOpenFilePath: (p) => openArtifactFile(d, p),
+                                ),
+                              ),
+                            for (final d in stepProcessReports)
+                              ArtifactListRow(
+                                deliverable: d,
+                                showTicketId: false,
+                                muted: true,
+                                onOpenFilePath: (p) => openArtifactFile(d, p),
+                                onTap: () => showArtifactDetailDialog(
+                                  context,
+                                  d,
+                                  onOpenFilePath: (p) => openArtifactFile(d, p),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                      if (stepTimeline.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Column(
+                          key: const Key('plans.detail.stepDetail.timeline'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              '执行记录 (${stepTimeline.length})',
+                              style: theme.typography.body.xs.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textTertiary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            for (final entry in stepTimeline.take(8))
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: _StepTimelineCompactRow(entry: entry),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Formats step specification text into scannable Markdown:
+/// - Legacy zero-newline long paragraphs broken cleanly at known Chinese
+///   section labels (outside backtick spans) into readable paragraphs.
+/// - Multi-line descriptions promote single `\n` between plain prose lines
+///   into Markdown hard line breaks (`  \n`) while preserving code fences,
+///   lists, headings, tables, and blockquotes verbatim.
+String formatStepDescriptionMarkdown(String raw) {
+  final text = raw.replaceAll('\r\n', '\n').trim();
+  if (text.isEmpty) return '';
+
+  if (!text.contains('\n')) {
+    if (text.length < 100) return text;
+    return _formatLegacySingleLineStepDescription(text);
+  }
+
+  final lines = text.split('\n');
+  final out = StringBuffer();
+  var inFence = false;
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    final trimmedLeft = line.trimLeft();
+    if (trimmedLeft.startsWith('```')) {
+      inFence = !inFence;
+    }
+    out.write(line);
+    if (i < lines.length - 1) {
+      final nextTrimmedLeft = lines[i + 1].trimLeft();
+      final preserveRawNewline =
+          inFence ||
+          _isMarkdownBlockLine(trimmedLeft) ||
+          _isMarkdownBlockLine(nextTrimmedLeft);
+      out.write(preserveRawNewline ? '\n' : '  \n');
+    }
+  }
+  return out.toString();
+}
+
+bool _isMarkdownBlockLine(String trimmedLeft) {
+  if (trimmedLeft.isEmpty) return true;
+  if (trimmedLeft.startsWith('```') ||
+      trimmedLeft.startsWith('>') ||
+      trimmedLeft.startsWith('|')) {
+    return true;
+  }
+  if (RegExp(r'^#{1,6}(?:\s|$)').hasMatch(trimmedLeft)) return true;
+  if (RegExp(r'^[-*+]\s+').hasMatch(trimmedLeft)) return true;
+  if (RegExp(r'^\d+[.)]\s+').hasMatch(trimmedLeft)) return true;
+  if (RegExp(r'^(?:---+|\*\*\*+|___+)$').hasMatch(trimmedLeft)) return true;
+  return false;
+}
+
+final RegExp _inlineCodeSpanRe = RegExp(r'`[^`]+`');
+const String _kStepSectionNames =
+    '背景|核实结论|结论|目标|方案|拟加|改动|实现|硬约束|约束|注意事项|风险|验收|验证';
+final RegExp _stepSectionSplitRe = RegExp(
+  r'([。；;】])\s*(?=(?:\*\*)?(?:' +
+      _kStepSectionNames +
+      r')(?:（[^）\n]{1,40}）|\([^)\n]{1,40}\))?[：:])',
+);
+final RegExp _leadingStepSectionRe = RegExp(
+  r'^((?:' +
+      _kStepSectionNames +
+      r')(?:（[^）\n]{1,40}）|\([^)\n]{1,40}\))?)([：:])',
+);
+
+String _formatLegacySingleLineStepDescription(String text) {
+  final splitBuf = StringBuffer();
+  var cursor = 0;
+  for (final codeMatch in _inlineCodeSpanRe.allMatches(text)) {
+    if (codeMatch.start > cursor) {
+      final slice = text.substring(cursor, codeMatch.start);
+      splitBuf.write(
+        slice.replaceAllMapped(_stepSectionSplitRe, (m) => '${m[1]}\n\n'),
+      );
+    }
+    splitBuf.write(codeMatch.group(0));
+    cursor = codeMatch.end;
+  }
+  if (cursor < text.length) {
+    splitBuf.write(
+      text
+          .substring(cursor)
+          .replaceAllMapped(_stepSectionSplitRe, (m) => '${m[1]}\n\n'),
+    );
+  }
+
+  final paragraphs = splitBuf.toString().split('\n\n');
+  for (var i = 0; i < paragraphs.length; i++) {
+    final p = paragraphs[i].trim();
+    if (p.startsWith('`') || p.startsWith('**') || p.startsWith('【')) {
+      paragraphs[i] = p;
+      continue;
+    }
+    paragraphs[i] = p.replaceFirstMapped(
+      _leadingStepSectionRe,
+      (m) => '**${m[1]}**${m[2]}',
+    );
+  }
+  return paragraphs.join('\n\n');
+}
+
+class _StepTimelineCompactRow extends StatelessWidget {
+  final PlanTimelineEntry entry;
+
+  const _StepTimelineCompactRow({required this.entry});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final label = planTimelineEventLabel(entry.kind);
+    final transition = planTimelineTransitionText(entry.data);
+    final metaSegments = planTimelineMetadataSegments(entry.data);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: tokens.softCard,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+        border: Border.all(color: tokens.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      label,
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                    if (transition != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.hover,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          transition,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 10.5,
+                            color: tokens.textSecondary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                formatTimestampShort(entry.at),
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 11,
+                  color: tokens.textTertiary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          if (metaSegments.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Wrap(
+              spacing: 10,
+              runSpacing: 2,
+              children: [
+                for (final seg in metaSegments)
+                  Text(
+                    seg,
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11,
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

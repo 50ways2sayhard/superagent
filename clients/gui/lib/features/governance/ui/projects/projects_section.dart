@@ -1,0 +1,206 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/models/hub_models.dart';
+import '../../../connect/state/connection_bloc.dart';
+import '../../state/governance_bloc.dart';
+import '../../../../core/widgets/action_feedback.dart';
+import '../hooks/hook_editor_dialog.dart';
+import '../shared/governance_editor_dialog.dart';
+import 'project_card.dart';
+import 'project_editor_card.dart';
+
+/// Manages viewing, creating, editing, and deleting `projects.yaml` entries.
+class ProjectsSection extends StatefulWidget {
+  final HubConnectionState conn;
+  final GovernanceState gov;
+  final ValueChanged<ProjectView> onStartChatWithProject;
+
+  const ProjectsSection({
+    super.key,
+    required this.conn,
+    required this.gov,
+    required this.onStartChatWithProject,
+  });
+
+  @override
+  State<ProjectsSection> createState() => _ProjectsSectionState();
+}
+
+class _ProjectsSectionState extends State<ProjectsSection> {
+  Future<void> _openEditor([ProjectView? project]) {
+    return showGovernanceEditorDialog(
+      context,
+      dialogKey: const Key('shell.projects.editorDialog'),
+      maxWidth: 620,
+      builder: (dialogCtx, conn, gov, onCancel, markAwaitingSave) =>
+          ProjectEditorCard(
+            conn: conn,
+            gov: gov,
+            initialProject: project,
+            embeddedInDialog: true,
+            onCancel: onCancel,
+            onSave: (saved, renameFrom) {
+              if (!markAwaitingSave(action: 'project.save')) {
+                return;
+              }
+              dialogCtx.read<GovernanceBloc>().add(
+                GovernanceProjectSaved(project: saved, renameFrom: renameFrom),
+              );
+            },
+          ),
+    );
+  }
+
+  Future<void> _addHookForProject(ProjectView project) {
+    return showHookEditorDialog(
+      context,
+      presetProjectId: project.id,
+      presetProjectName: project.name,
+      projects: widget.gov.projects,
+    );
+  }
+
+  Future<void> _confirmDelete(ProjectView project) async {
+    final bloc = context.read<GovernanceBloc>();
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '删除项目「${project.name}」？',
+      description:
+          '删除后将从 projects.yaml 移除，对话中的 @${project.name} 将不再绑定该工作区（已有工单记录保留）。',
+      confirmLabel: '确认删除',
+      destructive: true,
+    );
+    if (!confirmed) return;
+    bloc.add(GovernanceProjectDeleted(project.name, projectId: project.id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final conn = widget.conn;
+    final gov = widget.gov;
+    final isAdmin = conn.user?.admin == true;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '项目列表（${gov.projects.length}）',
+                key: const Key('shell.projects.section'),
+                style: theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (isAdmin)
+              FButton(
+                key: const Key('shell.projects.openEditorButton'),
+                variant: FButtonVariant.outline,
+                size: FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                prefix: const Icon(FLucideIcons.plus, size: 14),
+                onPress: _openEditor,
+                child: const Text('新建项目'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '可绑定本地目录或远程 Git 仓库并指定项目负责人；聊到相关项目或在输入框输入 @项目名 时，将优先由项目负责人处理并在项目工作区执行。',
+          style: theme.typography.body.xs.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
+        ),
+        if (!isAdmin) ...[
+          const SizedBox(height: 10),
+          Container(
+            key: const Key('shell.readOnlyHint'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: tokens.card,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Text(
+              '当前为只读视图（仅管理员可新建、修改或删除项目）',
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        if (gov.isLoading && gov.projects.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(child: FCircularProgress()),
+          )
+        else if (gov.projects.isEmpty)
+          FCard(
+            key: const Key('shell.projects.emptyCard'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+              child: Column(
+                children: [
+                  Icon(
+                    FLucideIcons.folderGit2,
+                    size: 28,
+                    color: theme.colors.mutedForeground,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '暂未配置项目',
+                    style: theme.typography.body.sm.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '添加本地目录或远程 Git 仓库，即可在对话中通过 @项目名 自动补全，并由指定的项目负责人优先处理。',
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (isAdmin) ...[
+                    const SizedBox(height: 12),
+                    FButton(
+                      key: const Key('shell.projects.emptyCreateButton'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.sm,
+                      mainAxisSize: MainAxisSize.min,
+                      prefix: const Icon(FLucideIcons.plus, size: 14),
+                      onPress: _openEditor,
+                      child: const Text('新建项目'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          )
+        else
+          for (final project in gov.projects)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: ProjectCard(
+                project: project,
+                ownerAvatar: gov.avatarForRole(project.ownerRole),
+                hookCount: gov.hooksForProject(project).length,
+                isAdmin: isAdmin,
+                onStartChat: () => widget.onStartChatWithProject(project),
+                onEdit: () => _openEditor(project),
+                onDelete: () => _confirmDelete(project),
+                onManageHooks: () => _addHookForProject(project),
+              ),
+            ),
+      ],
+    );
+  }
+}

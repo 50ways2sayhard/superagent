@@ -1,0 +1,250 @@
+// Ticket lifecycle, listing, dependencies, snooze, and deliverables routes.
+import type { DeliverableFilter, DeliverableViewKind } from '../../hub/inspect/views.ts'
+import { isSnoozeTargetKind, type SnoozeTargetKind } from '../../hub/services/snooze.ts'
+import {
+  canGlobalDebug,
+  fail,
+  requireNonEmpty,
+  resolveRequestId,
+  submitClientReply,
+  type RouteDef,
+} from './types.ts'
+
+const VALID_DELIVERABLE_KINDS = new Set<DeliverableViewKind>([
+  'summary',
+  'plan_doc',
+  'pr',
+  'document',
+  'report',
+  'handoff',
+  'file',
+  'link',
+])
+
+export function hasSnoozeMutationParams(b: unknown): boolean {
+  if (!b || typeof b !== 'object') return false
+  const rec = b as Record<string, unknown>
+  return rec.targetId !== undefined || rec.snoozedUntil !== undefined || rec.clear !== undefined
+}
+
+export const ticketRoutes: Record<string, RouteDef> = {
+  reopen: {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b.ticketId)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!String(b.text ?? '').trim() && !Array.isArray(b.images))
+        return fail(400, 'say what to do next')
+      const req = resolveRequestId(b.requestId)
+      if (!req.ok) return fail(400, req.error)
+      const hasGuiReplyRef = Number.isInteger(Number(b.replyToId)) && Number(b.replyToId) > 0
+      const thread =
+        d.queries.listClientThreads(ticketId)[0] ?? `${hasGuiReplyRef ? 'gui' : 'cli'}:${req.value}`
+      const r = d.reopenTicket(ticketId, user, thread)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can reopen it')
+      if (r === 'open') return fail(409, 'that ticket is still open; use superagent reply')
+      return submitClientReply(d, user, { ...b, ticketId, requestId: req.value })
+    },
+  },
+  stop: {
+    run: async (d, user, b) => {
+      const id = requireNonEmpty(b.ticketId) ?? requireNonEmpty(b.ref)
+      if (!id) return fail(400, 'ticketId is required')
+      if (!d.stopTicket) return fail(501, 'stop is not supported')
+      const r = d.stopTicket(id, user, b.reason ? String(b.reason) : undefined)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can stop it')
+      if (r === 'ended') return fail(409, 'that ticket has already ended')
+      return { ticketId: id, status: 'stopped', phase: 'person/answer' }
+    },
+  },
+  retry: {
+    run: async (d, user, b) => {
+      const id = requireNonEmpty(b.ticketId) ?? requireNonEmpty(b.ref)
+      if (!id) return fail(400, 'ticketId is required')
+      if (!d.retryTicket) return fail(501, 'retry is not supported')
+      const r = d.retryTicket(id, user)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can retry it')
+      if (r === 'ended') return fail(409, 'that ticket has already ended')
+      if (r === 'busy') return fail(409, 'that ticket is already running or queued')
+      return { ticketId: id, status: 'retried', phase: d.inspect.ticket(id)?.phase ?? 'working' }
+    },
+  },
+  close: {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b.ticketId)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const r = d.closeTicket(ticketId, user, b.reason ? String(b.reason) : undefined)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can close it')
+      if (r === 'ended') return fail(409, 'that ticket has already ended')
+      return {}
+    },
+  },
+  archive: {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b.ticketId)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const r = d.archiveTicket(ticketId, user, b.reason ? String(b.reason) : undefined)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden')
+        return fail(403, 'only the person who asked or an admin can archive it')
+      if (r === 'already_archived') return fail(409, 'that ticket is already archived')
+      if (r === 'in_progress')
+        return fail(409, 'cannot archive an in-progress ticket; close it first')
+      return {}
+    },
+  },
+  unarchive: {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b.ticketId)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const r = d.unarchiveTicket(ticketId, user)
+      if (r === 'not_found') return fail(404, 'no such ticket')
+      if (r === 'forbidden')
+        return fail(403, 'only the person who asked or an admin can unarchive it')
+      if (r === 'not_archived') return fail(409, 'that ticket is not archived')
+      return {}
+    },
+  },
+  tickets: {
+    run: async (d, user) => ({
+      tickets: d.inspect.tickets(canGlobalDebug(user) ? undefined : { initiator: user.login }),
+    }),
+  },
+  'tickets/deps': {
+    run: async (d, user, b) => {
+      if (!d.setTicketDeps) return fail(501, 'ticket dependencies are not enabled on this hub')
+      const ticketId = requireNonEmpty(b?.ticketId)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!Array.isArray(b?.dependsOn)) return fail(400, 'dependsOn must be an array of ticket IDs')
+      const res = d.setTicketDeps(ticketId, b.dependsOn, user)
+      if (!res.ok) return fail(res.status, res.error)
+      return { ticket: d.inspect.ticket(ticketId), unlocked: res.unlocked }
+    },
+  },
+  'tickets/start': {
+    run: async (d, user, b) => {
+      if (!d.startTicket) return fail(501, 'ticket backlog start is not enabled on this hub')
+      const ticketId = requireNonEmpty(b?.ticketId)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const res = d.startTicket(ticketId, user)
+      if (!res.ok) return fail(res.status, res.error)
+      return { ticket: d.inspect.ticket(ticketId), started: res.started }
+    },
+  },
+  deliverables: {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId)
+      const project = requireNonEmpty(b?.project)
+      const role = requireNonEmpty(b?.role)
+      const query = requireNonEmpty(b?.query) ?? requireNonEmpty(b?.q)
+      const globalRead = canGlobalDebug(user)
+      const hasExtra =
+        !globalRead ||
+        project !== undefined ||
+        role !== undefined ||
+        query !== undefined ||
+        b?.kind !== undefined ||
+        b?.planId !== undefined ||
+        b?.curated !== undefined ||
+        b?.limit !== undefined
+      if (!hasExtra) {
+        return { deliverables: d.inspect.deliverables(ticketId) }
+      }
+      const filter: DeliverableFilter = {
+        ...(ticketId ? { ticketId } : {}),
+        ...(project ? { project } : {}),
+        ...(role ? { role } : {}),
+        ...(query ? { query } : {}),
+        ...(globalRead ? {} : { initiator: user.login }),
+      }
+      if (b?.kind !== undefined) {
+        const rawKinds = Array.isArray(b.kind) ? b.kind : [b.kind]
+        const kinds: DeliverableViewKind[] = []
+        for (const item of rawKinds) {
+          const k = typeof item === 'string' ? item.trim() : ''
+          if (!VALID_DELIVERABLE_KINDS.has(k as DeliverableViewKind)) {
+            return fail(400, `unknown deliverable kind "${String(item)}"`)
+          }
+          kinds.push(k as DeliverableViewKind)
+        }
+        if (kinds.length === 1) filter.kind = kinds[0]
+        else if (kinds.length > 1) filter.kind = kinds
+      }
+      if (b?.planId !== undefined && b.planId !== null && b.planId !== '') {
+        const n = Number(b.planId)
+        if (!Number.isInteger(n) || n <= 0) return fail(400, 'planId must be a positive integer')
+        filter.planId = n
+      }
+      if (b?.curated !== undefined && b.curated !== null && b.curated !== '') {
+        if (typeof b.curated === 'boolean') {
+          filter.curated = b.curated
+        } else if (b.curated === 'true' || b.curated === 'false') {
+          filter.curated = b.curated === 'true'
+        } else {
+          return fail(400, 'curated must be a boolean')
+        }
+      }
+      if (b?.limit !== undefined && b.limit !== null && b.limit !== '') {
+        const n = Number(b.limit)
+        if (!Number.isInteger(n) || n <= 0) return fail(400, 'limit must be a positive integer')
+        filter.limit = n
+      }
+      return { deliverables: d.inspect.deliverables(filter) }
+    },
+  },
+  snooze: {
+    run: async (d, user, b) => {
+      const hasMutateParams = hasSnoozeMutationParams(b)
+      if (!hasMutateParams) {
+        if (!d.listSnoozes) return fail(501, 'snooze is not enabled on this hub')
+        const rawKind = requireNonEmpty(b?.targetKind)
+        let targetKind: SnoozeTargetKind | undefined
+        if (rawKind) {
+          if (!isSnoozeTargetKind(rawKind)) {
+            return fail(400, `unknown snooze targetKind "${rawKind}"`)
+          }
+          targetKind = rawKind
+        }
+        return {
+          items: d.listSnoozes({
+            ...(targetKind ? { targetKind } : {}),
+            ...(user.admin ? {} : { initiator: user.login }),
+          }),
+        }
+      }
+      if (user.scope === 'readonly_debug') {
+        return fail(403, 'readonly_debug token is restricted to read-only diagnostic endpoints')
+      }
+      if (!d.setSnooze || !d.clearSnooze) return fail(501, 'snooze is not enabled on this hub')
+      if (!isSnoozeTargetKind(b?.targetKind)) {
+        return fail(400, 'targetKind must be ticket, plan, or question')
+      }
+      const targetId =
+        typeof b?.targetId === 'number' && Number.isInteger(b.targetId)
+          ? String(b.targetId)
+          : requireNonEmpty(b?.targetId)
+      if (!targetId) return fail(400, 'targetId is required')
+      if (b?.snoozedUntil === null || b?.snoozedUntil === 0 || b?.clear === true) {
+        const res = d.clearSnooze({ targetKind: b.targetKind, targetId, by: user })
+        return res.ok ? { ok: true, cleared: res.cleared } : fail(res.status, res.error)
+      }
+      if (b?.snoozedUntil === undefined) {
+        return fail(400, 'snoozedUntil is required (or pass null / clear: true to unsnooze)')
+      }
+      const until = typeof b.snoozedUntil === 'number' ? b.snoozedUntil : Number(b.snoozedUntil)
+      if (!Number.isFinite(until)) {
+        return fail(400, 'snoozedUntil must be a valid timestamp')
+      }
+      const res = d.setSnooze({
+        targetKind: b.targetKind,
+        targetId,
+        snoozedUntil: until,
+        by: user,
+      })
+      return res.ok ? { ok: true, entry: res.entry } : fail(res.status, res.error)
+    },
+  },
+}

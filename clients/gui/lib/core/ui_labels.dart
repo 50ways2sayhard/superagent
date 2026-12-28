@@ -1,0 +1,319 @@
+/// Centralized user-facing Chinese labels and human-readable formatters
+/// replacing internal/protocol jargon (`Router`, `Eval`, `Worker`, `Solo`,
+/// `Effect`, `Outbox`, `Code 0`, `wont_do`, `false_wake`, raw trace event
+/// keys, untranslated queue states, etc.).
+library;
+
+/// Canonical Simplified Chinese domain nouns aligned with `DESIGN.md`.
+const String mainSessionLabel = '主会话';
+const String planSessionLabel = '计划会话';
+const String executorLabel = '执行器';
+const String directExecutionLabel = '角色直接执行';
+const String effectQueueLabel = '外部同步';
+const String outboxQueueLabel = '消息投递';
+const String lifecycleHooksLabel = '生命周期钩子';
+const String hookTabLabel = '钩子';
+const String hookIdLabel = '钩子标识';
+const String memoryScopeTargetLabel = '适用对象';
+const String observabilityJournalTitle = '全局事件流';
+
+/// Unassigned project owner fallback label (replaces `Router`).
+const String projectOwnerUnassignedLabel = '未指定（由$mainSessionLabel自动分配）';
+
+/// Human-readable Chinese status badge for inline question cards.
+String questionStatusLabel(String status, {required bool isAgentTargeted}) =>
+    switch (status) {
+      'answered' => isAgentTargeted ? '$mainSessionLabel已答复' : '已答复',
+      'declined' => '$mainSessionLabel拒答',
+      'dismissed' => '已关闭',
+      _ => isAgentTargeted ? '等待$mainSessionLabel' : '待确认',
+    };
+
+/// Default title for an inline question card when no explicit title is set.
+String questionDefaultTitle({required bool isAgentTargeted}) =>
+    isAgentTargeted ? '计划向$mainSessionLabel的提问' : '需要你的确认';
+
+/// Human-readable declined summary for an agent-targeted question card.
+String questionDeclinedSummary(String? reason) =>
+    '$mainSessionLabel拒答：${reason ?? '（未给出理由）'}';
+
+/// Pending hint shown on agent-targeted question cards awaiting coordinator reply.
+const String questionAgentPendingHint = '等待$mainSessionLabel回答…';
+
+/// Human-readable Chinese label for layered memory scope kinds.
+String memoryScopeKindLabel(String scopeKind) => switch (scopeKind) {
+  'all' => '全部',
+  'global' => '全局',
+  'project' => '项目',
+  'role' => '角色',
+  'plan' => '计划',
+  'worker' => executorLabel,
+  'legacy' => '历史定论',
+  _ => scopeKind,
+};
+
+/// Formats a memory scope badge (e.g. `全局`, `执行器:claude-local`).
+String formatMemoryScopeTag(String scopeKind, [String scopeId = '']) {
+  final base = memoryScopeKindLabel(scopeKind);
+  final trimmed = scopeId.trim();
+  return scopeKind == 'global' || trimmed.isEmpty ? base : '$base:$trimmed';
+}
+
+/// Scope injection priority hint displayed in memory management screens.
+const String memoryScopePriorityHint =
+    '按作用域优先级注入会话：计划 > 项目 > 角色 > $executorLabel > 全局';
+
+/// Placeholder hint for the memory scope target input field.
+String memoryScopeIdHint(String scopeKind) => switch (scopeKind) {
+  'project' => '输入项目名，如 acme/app',
+  'role' => '输入角色名，如 PlanOrchestrator',
+  'plan' => '输入计划 ID 数字，如 12',
+  'worker' => '输入$executorLabel配置名，如 claude-local',
+  _ => '输入$memoryScopeTargetLabel',
+};
+
+/// Placeholder hint for promoting a legacy decision to a scoped memory.
+const String memoryPromoteScopeIdHint = '输入项目/角色/$executorLabel名称';
+
+/// Empty-state copy when a ticket has no standalone executor run stream.
+const String executorStreamEmptyHint =
+    '当前工单暂无独立$executorLabel原始运行流（$directExecutionLabel或尚未启动$executorLabel）。';
+
+/// Waiting-state copy while an executor stream is running with no events yet.
+const String executorStreamWaitingHint = '等待$executorLabel输出首条事件…';
+
+/// Live-activity panel header when an executor is actively running.
+const String executorLiveActivityTitle = '$executorLabel实时动态';
+
+/// Placeholder copy while an executor is starting and has not emitted tool activity.
+const String executorStartingActivityHint = '$executorLabel正在启动，等待首条工具动态…';
+
+/// Formats the title for a direct role execution (formerly `Solo`) run record.
+String directExecutionRunTitle({String? roleName, String? assignmentId}) => [
+  directExecutionLabel,
+  if (roleName != null && roleName.isNotEmpty) roleName,
+  if (assignmentId != null && assignmentId.isNotEmpty) assignmentId,
+].join(' · ');
+
+/// Explanation shown on direct role execution records without an executor run log.
+const String directExecutionNoLogHint =
+    '由$directExecutionLabel完成，无独立$executorLabel运行留档';
+
+/// Title for the observability background queues monitoring card.
+const String observabilityQueuesTitle =
+    '$effectQueueLabel / $outboxQueueLabel队列监控';
+
+/// Human-readable Chinese label for observability queue kinds (`effect`, `outbox`).
+String queueKindLabel(String queue) => switch (queue) {
+  'effect' || 'effects' => effectQueueLabel,
+  'outbox' => outboxQueueLabel,
+  _ => queue,
+};
+
+/// Human-readable Chinese label for observability queue item states.
+String queueStateLabel(String state) => switch (state) {
+  'pending' => '待处理',
+  'retrying' => '重试中',
+  'dead' => '已失败',
+  _ => state,
+};
+
+/// Human-readable Chinese label for observability queue item kinds.
+String queueItemKindLabel(String kind) => switch (kind) {
+  'eval' => '意图评估',
+  'title' => '生成标题',
+  'launch' => '启动$executorLabel',
+  'retry' => '重试任务',
+  'cancel' => '取消执行',
+  'unplaced' => '缺少可用$executorLabel通知',
+  'review_deadline' => '审核超时兜底',
+  'role_card' => '角色卡片推送',
+  'plan_card' => '计划卡片推送',
+  'relay' => '中转汇报',
+  'relay_deadline' => '汇报超时兜底',
+  'hook' => '执行$lifecycleHooksLabel',
+  'internal' => '内部调度',
+  _ => kind,
+};
+
+/// Formats the observability global event stream section heading in Chinese.
+String formatObservabilityJournalHeading({int? total}) => total != null
+    ? '$observabilityJournalTitle（共 $total 条）'
+    : observabilityJournalTitle;
+
+/// Formats the effect/outbox queue health counts summary line in Chinese.
+String formatQueueCountsSummary({
+  required int effectPending,
+  required int effectRetrying,
+  required int effectDead,
+  required int outboxPending,
+  required int outboxRetrying,
+  required int outboxDead,
+}) =>
+    '$effectQueueLabel：${queueStateLabel('pending')} $effectPending · '
+    '${queueStateLabel('retrying')} $effectRetrying · '
+    '${queueStateLabel('dead')} $effectDead   |   '
+    '$outboxQueueLabel：${queueStateLabel('pending')} $outboxPending · '
+    '${queueStateLabel('retrying')} $outboxRetrying · '
+    '${queueStateLabel('dead')} $outboxDead';
+
+/// Normalizes a user-supplied Hub URL by trimming whitespace, stripping
+/// trailing slashes, and prepending `http://` when no scheme is provided.
+String normalizeHubUrl(String raw) {
+  var value = raw.trim();
+  if (value.isEmpty) return '';
+  if (!RegExp(r'^https?://', caseSensitive: false).hasMatch(value)) {
+    value = 'http://$value';
+  }
+  while (value.endsWith('/')) {
+    value = value.substring(0, value.length - 1);
+  }
+  return value;
+}
+
+/// Human-readable Chinese label for Inspector quality feedback codes.
+String feedbackLabelText(String code) => switch (code) {
+  'correct' => '准确',
+  'false_wake' => '误触发',
+  'missed_wake' => '漏处理',
+  'bad_output' => '结果不满意',
+  _ => code,
+};
+
+/// Human-readable Chinese label for Decision Log kind codes.
+String decisionKindLabel(String kind) => switch (kind) {
+  'decided' => '已定论',
+  'wont_do' => '明确不做',
+  _ => kind,
+};
+
+/// Human-readable Chinese label for Hub health item kinds.
+String healthKindLabel(String kind) => switch (kind) {
+  'hub_paused' => '系统已暂停派发',
+  'effect_gave_up' => '外部同步失败',
+  'outbox_gave_up' => '消息投递失败',
+  'assignment_silent' => '任务执行长时间无响应',
+  'assignment_unplaced' => '缺少可用执行器',
+  'ticket_needs_person' => '等待人工处理',
+  _ => kind,
+};
+
+/// Human-readable Chinese label for causal Trace and Journal event kinds.
+String traceEventLabel(String kind) => switch (kind) {
+  'trigger.received' => '收到请求',
+  'trigger.duplicate' => '重复请求',
+  'trigger.fanned_out' => '请求已分发',
+  'trigger.filtered' => '请求已过滤',
+  'intake.deduped' => '请求去重合并',
+  'eval.started' => '开始意图评估',
+  'eval.decided' => '完成角色分单',
+  'eval.failed' => '意图评估失败',
+  'eval.dropped' => '请求已忽略',
+  'assignment.accepted' => '$executorLabel已接单',
+  'assignment.started' => '$executorLabel开始运行',
+  'assignment.ended' => '$executorLabel运行结束',
+  'assignment.recovered' => '$executorLabel已恢复',
+  'assignment.retrying' => '执行失败准备重试',
+  'role.dispatched' => '已派发角色',
+  'role.unplaced' => '角色缺少可用$executorLabel',
+  'role.handoff' => '角色协作交接',
+  'role.reported' => '角色汇报结果',
+  'review.requested' => '发起审核',
+  'review.verdict' => '审核给出结论',
+  'ticket.created' => '创建工单',
+  'ticket.titled' => '更新工单标题',
+  'ticket.phase_changed' => '工单状态变更',
+  'ticket.ended' => '工单已结束',
+  'ticket.stopped' => '已人工停止',
+  'ticket.closed' => '工单已关闭',
+  'ticket.archived' => '工单已归档',
+  'ticket.auto_archived' => '工单自动归档',
+  'ticket.unarchived' => '已取消归档',
+  'ticket.reopened' => '工单已重开',
+  'ticket.retried' => '工单已重试',
+  'ticket.stalled' => '工单执行停滞',
+  'ticket.unstalled' => '工单恢复执行',
+  'ticket.backlogged' => '工单进入待办',
+  'ticket.waiting_deps' => '等待前置依赖',
+  'ticket.unblocked' => '前置依赖已解除',
+  'ticket.pr_bound' => '已关联 PR',
+  'plan.accepted' => '计划已验收',
+  'plan.status_changed' => '计划状态变更',
+  'plan.updated' => '计划已更新',
+  'plan.archived' => '计划已归档',
+  'plan.unarchived' => '计划取消归档',
+  'plan_session.started' => '$planSessionLabel已启动',
+  'plan_session.failed' => '$planSessionLabel启动失败',
+  'hook.failed' => '$lifecycleHooksLabel执行失败',
+  'hooks.updated' => '$lifecycleHooksLabel已更新',
+  'hooks.deleted' => '$lifecycleHooksLabel已删除',
+  'outbox.sent' => '$outboxQueueLabel已发送',
+  'effect.yielded_to_human' => '$effectQueueLabel转交人工',
+  'effect.claims_reclaimed' => '$effectQueueLabel任务已回收',
+  'hub.opened' => '服务已启动',
+  'hub.paused' => '系统已暂停派发',
+  'hub.resumed' => '系统已恢复派发',
+  'debug.queried' => '诊断查询',
+  'feedback.recorded' => '已记录质量反馈',
+  'health.retried' => '已重试健康异常项',
+  'health.dismissed' => '已忽略健康提示',
+  'cron.triggered_manually' => '手动触发定时任务',
+  'cron.updated' => '定时任务已更新',
+  'cron.deleted' => '定时任务已删除',
+  'memory.consolidated' => '记忆已整理合并',
+  'memory.consolidation_failed' => '记忆整理失败',
+  'reply.sent' => '已回复用户',
+  _ => kind,
+};
+
+/// Human-readable Chinese label for `WhyExplanation.outcome`.
+String whyOutcomeLabel(String outcome) => switch (outcome) {
+  'dispatched' || 'queued' || 'started' => '已派发执行',
+  'replied' || 'fanned_out' => '已跟进处理',
+  'handled_direct' => '主会话直接回复',
+  'dropped' => '已忽略未建单',
+  'eval_failed' => '分单评估失败',
+  'unknown' => '暂无分单记录',
+  _ => outcome,
+};
+
+/// Formats millisecond duration concisely in Chinese (`1.2 秒`, `3 分 12 秒`).
+String formatDurationHuman(int durationMs) {
+  if (durationMs <= 0) return '0 秒';
+  if (durationMs < 1000) return '${durationMs}ms';
+  final totalSeconds = durationMs / 1000.0;
+  if (totalSeconds < 60) {
+    final fixed = totalSeconds >= 10
+        ? totalSeconds.toStringAsFixed(0)
+        : totalSeconds.toStringAsFixed(1);
+    return '$fixed 秒';
+  }
+  final mins = totalSeconds ~/ 60;
+  final secs = (totalSeconds % 60).round();
+  if (mins < 60) {
+    return secs == 0 ? '$mins 分钟' : '$mins 分 $secs 秒';
+  }
+  final hours = mins ~/ 60;
+  final remMins = mins % 60;
+  return remMins == 0 ? '$hours 小时' : '$hours 小时 $remMins 分';
+}
+
+/// Formats token counts compactly (`850`, `4.5k`, `1.2M`).
+String formatTokenCount(int tokens) {
+  if (tokens < 1000) return '$tokens';
+  if (tokens < 1000000) {
+    return '${(tokens / 1000).toStringAsFixed(1)}k';
+  }
+  return '${(tokens / 1000000).toStringAsFixed(2)}M';
+}
+
+/// Formats an epoch millisecond timestamp as local `MM-dd HH:mm` (or `yyyy-MM-dd` if [dateOnly]).
+String formatTimestampShort(int epochMs, {bool dateOnly = false}) {
+  if (epochMs <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(epochMs);
+  String two(int n) => n.toString().padLeft(2, '0');
+  if (dateOnly) {
+    return '${dt.year}-${two(dt.month)}-${two(dt.day)}';
+  }
+  return '${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)}';
+}

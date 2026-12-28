@@ -1,0 +1,473 @@
+import Cocoa
+import Darwin
+import FlutterMacOS
+import UniformTypeIdentifiers
+
+class MainFlutterWindow: NSWindow {
+  private var directoryPickerChannel: FlutterMethodChannel?
+  private var pasteboardChannel: FlutterMethodChannel?
+  private var appLifecycleChannel: FlutterMethodChannel?
+  private var systemFontsChannel: FlutterMethodChannel?
+  private var windowDragChannel: FlutterMethodChannel?
+  private var titlebarMouseTarget: NSView?
+  private var rightTitlebarMouseTarget: NSView?
+  private var lastLeftMouseEvent: NSEvent?
+
+  override func awakeFromNib() {
+    let flutterViewController = FlutterViewController()
+    let windowFrame = self.frame
+    self.contentViewController = flutterViewController
+    self.setFrame(windowFrame, display: true)
+
+    RegisterGeneratedPlugins(registry: flutterViewController)
+
+    let channel = FlutterMethodChannel(
+      name: "superagent/directory_picker",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      let args = call.arguments as? [String: Any]
+      let initialDirectory = args?["initialDirectory"] as? String
+      let prompt = args?["prompt"] as? String
+      let imagesOnly = (args?["imagesOnly"] as? Bool) ?? false
+
+      switch call.method {
+      case "pickDirectory":
+        self?.presentOpenPanel(
+          chooseDirectories: true,
+          initialDirectory: initialDirectory,
+          prompt: prompt,
+          result: result
+        )
+      case "pickFile":
+        self?.presentOpenPanel(
+          chooseDirectories: false,
+          initialDirectory: initialDirectory,
+          prompt: prompt,
+          imagesOnly: imagesOnly,
+          result: result
+        )
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.directoryPickerChannel = channel
+
+    let pasteboard = FlutterMethodChannel(
+      name: "superagent/pasteboard",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    pasteboard.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "readImages":
+        result(self?.readPasteboardImages() ?? [])
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.pasteboardChannel = pasteboard
+
+    let systemFonts = FlutterMethodChannel(
+      name: "superagent/system_fonts",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    systemFonts.setMethodCallHandler { call, result in
+      switch call.method {
+      case "listMonospaceFonts":
+        result(listMonospaceFontFamilies())
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.systemFontsChannel = systemFonts
+
+    let lifecycle = FlutterMethodChannel(
+      name: "superagent/app_lifecycle",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    lifecycle.setMethodCallHandler { [weak self] call, result in
+      let args = call.arguments as? [String: Any]
+      switch call.method {
+      case "setManagedHubQuitPolicy":
+        let stopOnQuit = (args?["stopOnQuit"] as? Bool) ?? false
+        let pidValue = (args?["pid"] as? Int) ?? 0
+        let pidFile = args?["pidFile"] as? String
+        if let appDelegate = NSApp.delegate as? AppDelegate {
+          appDelegate.stopManagedHubOnQuit = stopOnQuit
+          appDelegate.managedHubPid = Int32(pidValue)
+          appDelegate.managedHubPidFile = pidFile
+        }
+        result(nil)
+      case "revealInFinder":
+        guard let rawPath = args?["path"] as? String,
+              !rawPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let window = self
+        else {
+          result(false)
+          return
+        }
+        let expanded = window.expandHomePath(rawPath.trimmingCharacters(in: .whitespacesAndNewlines))
+        let url = URL(fileURLWithPath: expanded)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        result(true)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.appLifecycleChannel = lifecycle
+
+    let windowDrag = FlutterMethodChannel(
+      name: "superagent/window_drag",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    windowDrag.setMethodCallHandler { [weak self] call, result in
+      guard let window = self else {
+        result(nil)
+        return
+      }
+      switch call.method {
+      case "startDrag":
+        if let event = MainFlutterWindow.resolveLeftMouseDragEvent(
+          lastLeftMouseEvent: window.lastLeftMouseEvent,
+          currentEvent: NSApp.currentEvent,
+          windowNumber: window.windowNumber
+        ) {
+          let activeTarget = window.titlebarMouseTarget
+            ?? window.contentViewHitTest(event.locationInWindow)
+          window.titlebarMouseTarget = nil
+          window.lastLeftMouseEvent = nil
+          window.performDrag(with: event)
+          // `performDrag(with:)` runs a modal tracking loop that consumes the
+          // real `.leftMouseUp`. Synthesize a matching mouse-up so Flutter
+          // releases the pressed pointer cleanly instead of sticking.
+          if let target = activeTarget,
+             let upEvent = MainFlutterWindow.synthesizedLeftMouseUp(
+               matching: event,
+               location: window.mouseLocationOutsideOfEventStream,
+               windowNumber: window.windowNumber
+             ) {
+            target.mouseUp(with: upEvent)
+          }
+        }
+        result(nil)
+      case "toggleZoom":
+        window.performZoom(nil)
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.windowDragChannel = windowDrag
+
+    // Immersive transparent titlebar: the Flutter chrome band extends to the
+    // very top edge of the window, with the traffic lights floating over the
+    // sidebar / center-stage header (insets are handled in Dart).
+    self.styleMask.insert(.fullSizeContentView)
+    self.titleVisibility = .hidden
+    self.titlebarAppearsTransparent = true
+    self.isMovableByWindowBackground = false
+    if #available(macOS 11.0, *) {
+      let toolbar = NSToolbar(identifier: NSToolbar.Identifier("SuperAgentUnifiedToolbar"))
+      toolbar.showsBaselineSeparator = false
+      toolbar.allowsUserCustomization = false
+      self.toolbar = toolbar
+      self.toolbarStyle = .unified
+    }
+
+    super.awakeFromNib()
+  }
+
+  override func resignKey() {
+    super.resignKey()
+    self.titlebarMouseTarget = nil
+    self.rightTitlebarMouseTarget = nil
+    self.lastLeftMouseEvent = nil
+  }
+
+  /// With `.fullSizeContentView` + a `.unified` `NSToolbar`, AppKit places a
+  /// 52pt `NSTitlebarContainerView` (`NSTitlebarView` + `NSToolbarView`) above
+  /// `contentView` in `NSThemeFrame`, swallowing clicks over our top Flutter
+  /// chrome bar. Forward mouse events inside that band directly to `contentView`
+  /// while leaving the traffic lights, window resize borders, sheets, and
+  /// fullscreen mode to AppKit.
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown:
+      if isInTitlebarContentArea(event.locationInWindow),
+         let target = contentViewHitTest(event.locationInWindow) {
+        if !self.isKeyWindow && !event.modifierFlags.contains(.command) {
+          self.makeKeyAndOrderFront(nil)
+        }
+        self.titlebarMouseTarget = target
+        self.lastLeftMouseEvent = event
+        target.mouseDown(with: event)
+        return
+      }
+      self.titlebarMouseTarget = nil
+      self.lastLeftMouseEvent = event
+
+    case .leftMouseDragged:
+      self.lastLeftMouseEvent = event
+      if let target = self.titlebarMouseTarget {
+        target.mouseDragged(with: event)
+        return
+      }
+
+    case .leftMouseUp:
+      self.lastLeftMouseEvent = nil
+      if let target = self.titlebarMouseTarget {
+        self.titlebarMouseTarget = nil
+        target.mouseUp(with: event)
+        return
+      }
+
+    case .rightMouseDown:
+      if isInTitlebarContentArea(event.locationInWindow),
+         let target = contentViewHitTest(event.locationInWindow) {
+        self.rightTitlebarMouseTarget = target
+        target.rightMouseDown(with: event)
+        return
+      }
+      self.rightTitlebarMouseTarget = nil
+
+    case .rightMouseDragged:
+      if let target = self.rightTitlebarMouseTarget {
+        target.rightMouseDragged(with: event)
+        return
+      }
+
+    case .rightMouseUp:
+      if let target = self.rightTitlebarMouseTarget {
+        self.rightTitlebarMouseTarget = nil
+        target.rightMouseUp(with: event)
+        return
+      }
+
+    case .scrollWheel:
+      if isInTitlebarContentArea(event.locationInWindow),
+         let target = contentViewHitTest(event.locationInWindow) {
+        target.scrollWheel(with: event)
+        return
+      }
+
+    default:
+      break
+    }
+
+    super.sendEvent(event)
+  }
+
+  /// Returns an event safe for `NSWindow.performDrag(with:)` and
+  /// `NSEvent.eventNumber`: only `.leftMouseDown` or `.leftMouseDragged`
+  /// belonging to `windowNumber`. Rejects `.scrollWheel`, `.mouseMoved`,
+  /// `.leftMouseUp`, `.keyDown`, `.appKitDefined`, etc., where AppKit
+  /// asserts inside `-[NSEvent eventNumber]`.
+  static func resolveLeftMouseDragEvent(
+    lastLeftMouseEvent: NSEvent?,
+    currentEvent: NSEvent?,
+    windowNumber: Int
+  ) -> NSEvent? {
+    let candidates = [lastLeftMouseEvent, currentEvent].compactMap { $0 }
+    return candidates.first { event in
+      (event.type == .leftMouseDown || event.type == .leftMouseDragged)
+        && event.windowNumber == windowNumber
+    }
+  }
+
+  /// Synthesizes a `.leftMouseUp` matching an active left-mouse drag event so
+  /// Flutter releases its pressed pointer after `performDrag(with:)` completes.
+  static func synthesizedLeftMouseUp(
+    matching event: NSEvent,
+    location: NSPoint,
+    windowNumber: Int
+  ) -> NSEvent? {
+    guard event.type == .leftMouseDown || event.type == .leftMouseDragged else {
+      return nil
+    }
+    return NSEvent.mouseEvent(
+      with: .leftMouseUp,
+      location: location,
+      modifierFlags: event.modifierFlags,
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: windowNumber,
+      context: nil,
+      eventNumber: event.eventNumber,
+      clickCount: 1,
+      pressure: 0
+    )
+  }
+
+  private func contentViewHitTest(_ pointInWindow: NSPoint) -> NSView? {
+    guard let contentView = self.contentView else { return nil }
+    let pointInSuperview = contentView.superview?.convert(pointInWindow, from: nil) ?? pointInWindow
+    return contentView.hitTest(pointInSuperview)
+  }
+
+  private func isInTitlebarContentArea(_ pointInWindow: NSPoint) -> Bool {
+    guard self.attachedSheet == nil,
+          !self.styleMask.contains(.fullScreen)
+    else {
+      return false
+    }
+
+    let width = self.frame.width
+    let height = self.frame.height
+    let titlebarBottomY = self.contentLayoutRect.maxY
+    let resizeEdgeInset: CGFloat = 4.0
+
+    guard titlebarBottomY < height,
+          pointInWindow.y >= titlebarBottomY,
+          pointInWindow.y <= height - resizeEdgeInset,
+          pointInWindow.x >= resizeEdgeInset,
+          pointInWindow.x <= width - resizeEdgeInset
+    else {
+      return false
+    }
+
+    // Preserve native hit-testing for macOS traffic light buttons (plus a
+    // small margin covering the narrow gaps between them).
+    var trafficLightsRect = NSRect.null
+    for buttonType: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = self.standardWindowButton(buttonType), !button.isHidden else {
+        continue
+      }
+      let buttonRect = button.convert(button.bounds, to: nil)
+      trafficLightsRect = trafficLightsRect.union(buttonRect)
+    }
+    if !trafficLightsRect.isNull,
+       trafficLightsRect.insetBy(dx: -4.0, dy: -4.0).contains(pointInWindow) {
+      return false
+    }
+
+    return true
+  }
+
+  // Images on the general pasteboard: raw bytes of copied image files (png/jpg/gif/webp) or, for
+  // in-memory images (screenshots, browser copies), a PNG encoding of the bitmap.
+  private func readPasteboardImages() -> [[String: Any]] {
+    let pb = NSPasteboard.general
+    var out: [[String: Any]] = []
+    var seenData = Set<Data>()
+
+    // Image files copied in Finder arrive as file URLs — reading the bytes keeps the original encoding.
+    if let urls = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] {
+      let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp"]
+      for url in urls where url.isFileURL && imageExts.contains(url.pathExtension.lowercased()) {
+        if let data = try? Data(contentsOf: url), seenData.insert(data).inserted {
+          let ext = url.pathExtension.lowercased() == "jpg" ? "jpeg" : url.pathExtension.lowercased()
+          out.append(["bytes": FlutterStandardTypedData(bytes: data), "mimeType": "image/\(ext)"])
+        }
+      }
+    }
+    if !out.isEmpty { return out }
+
+    if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage] {
+      for image in images {
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { continue }
+        if seenData.insert(png).inserted {
+          out.append(["bytes": FlutterStandardTypedData(bytes: png), "mimeType": "image/png"])
+        }
+      }
+    }
+    return out
+  }
+
+  private func presentOpenPanel(
+    chooseDirectories: Bool,
+    initialDirectory: String?,
+    prompt: String?,
+    imagesOnly: Bool = false,
+    result: @escaping FlutterResult
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      guard let window = self, window.attachedSheet == nil else {
+        result(nil)
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = !chooseDirectories
+      panel.canChooseDirectories = chooseDirectories
+      panel.allowsMultipleSelection = false
+      panel.canCreateDirectories = chooseDirectories
+      panel.resolvesAliases = true
+      if !chooseDirectories && imagesOnly {
+        if #available(macOS 11.0, *) {
+          panel.allowedContentTypes = [.image]
+        } else {
+          panel.allowedFileTypes = ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg", "bmp"]
+        }
+      }
+      if let prompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+         !prompt.isEmpty {
+        panel.prompt = prompt
+      }
+      if let rawInitial = initialDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+         !rawInitial.isEmpty {
+        let expanded = window.expandHomePath(rawInitial)
+        if expanded.hasPrefix("/") {
+          panel.directoryURL = URL(fileURLWithPath: expanded, isDirectory: true)
+        }
+      }
+      panel.beginSheetModal(for: window) { response in
+        if response == .OK, let path = panel.url?.path, !path.isEmpty {
+          result(path)
+        } else {
+          result(nil)
+        }
+      }
+    }
+  }
+
+  private func expandHomePath(_ raw: String) -> String {
+    let home = realHomeDirectory()
+    if raw == "~" || raw == "~/" {
+      return home
+    }
+    if raw.hasPrefix("~/") {
+      let suffix = String(raw.dropFirst(2))
+      return (home as NSString).appendingPathComponent(suffix)
+    }
+    return raw
+  }
+
+  private func realHomeDirectory() -> String {
+    if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+      return String(cString: dir)
+    }
+    return NSHomeDirectory()
+  }
+}
+
+
+/// Monospace font families installed on this machine.
+///
+/// AppKit's fixed-pitch trait bit misses many coding fonts (Nerd Fonts and
+/// several programming typefaces do not set it), so well-known coding family
+/// names are merged in from the full family list as well.
+private func listMonospaceFontFamilies() -> [String] {
+  var families = Set<String>()
+  let manager = NSFontManager.shared
+  let codingHints = [
+    "mono", "code", "nerd", "consola", "menlo", "courier",
+    "fira", "hack", "inconsolata", "iosevka", "sarasa",
+  ]
+
+  // `availableFontNames(with:)` is unreliable across macOS releases (its
+  // Any? result can fail the array cast, silently dropping genuine fixed
+  // pitch families such as PT Mono). Walk families and ask AppKit whether a
+  // concrete member font is fixed pitch instead. This runs once when Settings
+  // opens; a few hundred families are cheap enough for that one-shot scan.
+  for family in manager.availableFontFamilies {
+    if family.hasPrefix(".") { continue }
+    // NSFont accepts the family name for its regular member; `isFixedPitch`
+    // is the same AppKit property fixed-pitch font matching ultimately uses.
+    let isMonospace = NSFont(name: family, size: 12)?.isFixedPitch == true
+    let lowered = family.lowercased()
+    if isMonospace || codingHints.contains(where: { lowered.contains($0) }) {
+      families.insert(family)
+    }
+  }
+  return families.sorted()
+}

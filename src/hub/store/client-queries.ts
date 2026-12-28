@@ -1,0 +1,181 @@
+// Read/write queries used by the Client API gateway (`src/api/`), delegating strictly to
+// `src/hub/repos/*` so `src/api/` has zero direct SQLite or repository imports.
+import type { Trigger } from '../../domain/trigger.ts'
+import type { ContextItem } from '../../protocol/assignment.ts'
+import type { ProjectConfig } from '../../config/defaults.ts'
+import type { TicketPlacement } from '../engine/context.ts'
+import type { Db } from './db.ts'
+import { listTicketActivityAfter } from '../repos/assignments.ts'
+import { listCliMessagesAfter } from '../repos/conversations.ts'
+import {
+  hasPendingRetryEffect,
+  hasUnsentOutboxOrRelayForTicket,
+  listSentOutboxForTicket,
+} from '../repos/effects.ts'
+import { getLatestStartedAssignee } from '../repos/journal.ts'
+import {
+  addSubscription,
+  getTicketMandateAndCreatedAt,
+  getTicketPlacementRaw,
+  listClientSubscribedThreads,
+  listTicketInputsWithTriggers,
+  ticketExists,
+} from '../repos/tickets.ts'
+import { getTriggerDataAndReceivedAt, getTriggerRecord } from '../repos/triggers.ts'
+import {
+  conversationItemById,
+  readConversationPage,
+  type ConversationItem,
+  type ConversationPage,
+  type ConversationPageOptions,
+} from './conversation.ts'
+
+export interface TicketInputEntry {
+  id: string
+  author: string
+  source: string
+  text: string
+  url: string
+  title?: string
+  images?: { data: string; mimeType: string; bytes: number }[]
+  at: number
+}
+
+export interface ClientApiQueries {
+  ticketExists(ticketId: string): boolean
+  getTicketPlacement(ticketId: string): TicketPlacement | null
+  getTriggerActorLogin(triggerId: string): string | undefined
+  ensureTicketSubscription(ticketId: string, thread: string): void
+  listClientThreads(ticketId: string): string[]
+  latestAssignee(ticketId: string): unknown
+  listTicketActivity(
+    ticketId: string,
+    after: number,
+    limit?: number,
+  ): ReturnType<typeof listTicketActivityAfter>
+  listTicketMessages(ticketId: string, after: number): { id: number; body: string; at: number }[]
+  listTicketInputs(ticketId: string): TicketInputEntry[]
+  hasPendingRetry(ticketId: string): boolean
+  hasUnsentOutput(ticketId: string): boolean
+  readConversationPage(opts?: ConversationPageOptions): ConversationPage
+  conversationItemById(id: number): ConversationItem | undefined
+}
+
+export function createClientApiQueries(
+  db: Db,
+  getProjects: () => ProjectConfig[],
+  now?: () => number,
+): ClientApiQueries {
+  const listClientThreads = (ticketId: string): string[] =>
+    listClientSubscribedThreads(db, ticketId, { excludeMain: true })
+
+  return {
+    ticketExists(ticketId: string): boolean {
+      return ticketExists(db, ticketId)
+    },
+
+    getTicketPlacement(ticketId: string): TicketPlacement | null {
+      return getTicketPlacementRaw<TicketPlacement>(db, ticketId) ?? null
+    },
+
+    getTriggerActorLogin(triggerId: string): string | undefined {
+      const login = getTriggerRecord(db, triggerId)?.trigger?.actor?.login
+      return typeof login === 'string' && login.trim() ? login.trim() : undefined
+    },
+
+    ensureTicketSubscription(ticketId: string, thread: string): void {
+      addSubscription(db, ticketId, thread)
+    },
+
+    listClientThreads,
+
+    latestAssignee(ticketId: string): unknown {
+      const s = getLatestStartedAssignee(db, ticketId)
+      return s ? JSON.parse(s.assigneeJson) : undefined
+    },
+
+    listTicketActivity(ticketId: string, after: number, limit?: number) {
+      return listTicketActivityAfter(db, ticketId, after, limit)
+    },
+
+    listTicketMessages(ticketId: string, after: number) {
+      const threads = listClientThreads(ticketId)
+      if (threads.length > 0) {
+        return listCliMessagesAfter(db, threads, after)
+      }
+      return listSentOutboxForTicket(db, ticketId, { afterId: after })
+    },
+
+    listTicketInputs(ticketId: string): TicketInputEntry[] {
+      const ticket = getTicketMandateAndCreatedAt(db, ticketId)
+      if (!ticket) return []
+      type InputImage = { data: string; mimeType: string; bytes: number }
+      const inputs: TicketInputEntry[] = []
+      let lastAt = ticket.createdAt
+      const push = (id: string, item: ContextItem, at: number, images?: InputImage[]) => {
+        inputs.push({
+          id,
+          author: item.author,
+          source: item.source,
+          text: item.text,
+          url: item.url,
+          ...(item.title ? { title: item.title } : {}),
+          ...(images?.length ? { images } : {}),
+          at,
+        })
+        lastAt = Math.max(lastAt, at)
+      }
+      const metaImages = (meta: Record<string, unknown>): InputImage[] =>
+        (Array.isArray(meta.images) ? (meta.images as InputImage[]) : [])
+          .filter((img) => typeof img.data === 'string')
+          .map(({ data, mimeType, bytes }) => ({ data, mimeType, bytes }))
+      const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
+      const origin = originId ? getTriggerDataAndReceivedAt(db, originId) : undefined
+      if (origin) {
+        const t = JSON.parse(origin.data) as Trigger
+        if (t.text || metaImages(t.meta).length) {
+          push(
+            `trigger:${originId}`,
+            {
+              source: t.source,
+              author: t.actor.login,
+              url: String(t.meta.url ?? t.threadUrl),
+              ...(typeof t.meta.title === 'string' ? { title: t.meta.title } : {}),
+              text: t.text,
+            },
+            origin.receivedAt,
+            metaImages(t.meta),
+          )
+        }
+      }
+      const rows = listTicketInputsWithTriggers(db, ticketId)
+      for (const r of rows) {
+        const images = r.triggerData
+          ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)
+          : undefined
+        push(`input:${r.id}`, r.item, r.receivedAt ?? lastAt, images)
+      }
+      return inputs.sort((a, b) => a.at - b.at)
+    },
+
+    hasPendingRetry(ticketId: string): boolean {
+      return hasPendingRetryEffect(db, ticketId)
+    },
+
+    hasUnsentOutput(ticketId: string): boolean {
+      return hasUnsentOutboxOrRelayForTicket(db, ticketId)
+    },
+
+    readConversationPage(opts?: ConversationPageOptions): ConversationPage {
+      return readConversationPage(db, {
+        ...opts,
+        projects: opts?.projects ?? getProjects(),
+        now: opts?.now ?? now?.(),
+      })
+    },
+
+    conversationItemById(id: number): ConversationItem | undefined {
+      return conversationItemById(db, id)
+    },
+  }
+}

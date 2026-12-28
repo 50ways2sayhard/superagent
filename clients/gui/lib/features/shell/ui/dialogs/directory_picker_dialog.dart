@@ -1,0 +1,554 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/models/hub_models.dart';
+import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/app_divider.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
+
+typedef DirectoryListLoader = Future<DirectoryListingView> Function({
+  String? path,
+  bool showHidden,
+});
+
+/// Opens a Hub-side read-only directory picker modal and returns the chosen path, or `null`.
+Future<String?> showDirectoryPickerDialog({
+  required BuildContext context,
+  required DirectoryListLoader listDirectories,
+  String? initialPath,
+}) {
+  return showFDialog<String>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogContext, _, animation) => FDialog(
+      animation: animation,
+      constraints: const BoxConstraints(minWidth: 340, maxWidth: 620),
+      builder: (_, _) => _FsPickerDialogBody(
+        listDirectories: listDirectories,
+        initialPath: initialPath,
+      ),
+    ),
+  );
+}
+
+class _BreadcrumbItem {
+  final String label;
+  final String path;
+
+  const _BreadcrumbItem({required this.label, required this.path});
+}
+
+class _FsPickerDialogBody extends StatefulWidget {
+  final DirectoryListLoader listDirectories;
+  final String? initialPath;
+
+  const _FsPickerDialogBody({required this.listDirectories, this.initialPath});
+
+  @override
+  State<_FsPickerDialogBody> createState() => _FsPickerDialogBodyState();
+}
+
+class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
+  final _filterController = TextEditingController();
+  final _pathInputController = TextEditingController();
+
+  FsListingView? _listing;
+  bool _loading = true;
+  bool _showHidden = false;
+  String? _error;
+  int _requestToken = 0;
+
+  String get _keyPrefix => 'dirPicker';
+
+  @override
+  void initState() {
+    super.initState();
+    _load(widget.initialPath, fallbackToHomeOn400: true);
+  }
+
+  @override
+  void dispose() {
+    _filterController.dispose();
+    _pathInputController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load(String? path, {bool fallbackToHomeOn400 = false}) async {
+    final reqId = ++_requestToken;
+    final normalized = path?.trim();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final dirs = await widget.listDirectories(
+        path: (normalized == null || normalized.isEmpty) ? null : normalized,
+        showHidden: _showHidden,
+      );
+      final listing = FsListingView(
+        path: dirs.path,
+        home: dirs.home,
+        parent: dirs.parent,
+        isGit: dirs.isGit,
+        truncated: dirs.truncated,
+        entries: [
+          for (final d in dirs.entries)
+            FsEntryView(
+              name: d.name,
+              path: d.path,
+              kind: 'dir',
+              isGit: d.isGit,
+            ),
+        ],
+      );
+      if (!mounted || reqId != _requestToken) return;
+      _filterController.clear();
+      _pathInputController.text = listing.path;
+      setState(() {
+        _listing = listing;
+        _loading = false;
+      });
+    } on SuperAgentApiException catch (e) {
+      if (!mounted || reqId != _requestToken) return;
+      if (fallbackToHomeOn400 &&
+          e.status == 400 &&
+          normalized != null &&
+          normalized.isNotEmpty) {
+        return _load(null, fallbackToHomeOn400: false);
+      }
+      setState(() {
+        _error = e.message;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || reqId != _requestToken) return;
+      setState(() {
+        _error = formatHubError(e, fallbackPrefix: '无法读取目录');
+        _loading = false;
+      });
+    }
+  }
+
+  List<_BreadcrumbItem> _breadcrumbs(FsListingView listing) {
+    final full = listing.path;
+    final home = listing.home;
+    final sep = full.contains('\\') && !full.contains('/') ? '\\' : '/';
+    if (home.isNotEmpty &&
+        (full == home ||
+            full.startsWith('$home/') ||
+            full.startsWith('$home\\'))) {
+      final crumbs = <_BreadcrumbItem>[_BreadcrumbItem(label: '~', path: home)];
+      final rest = full.substring(home.length);
+      final segments = rest
+          .split(RegExp(r'[/\\]+'))
+          .where((s) => s.isNotEmpty)
+          .toList();
+      var acc = home;
+      for (final seg in segments) {
+        acc = acc.endsWith(sep) ? '$acc$seg' : '$acc$sep$seg';
+        crumbs.add(_BreadcrumbItem(label: seg, path: acc));
+      }
+      return crumbs;
+    }
+
+    final segments = full
+        .split(RegExp(r'[/\\]+'))
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (full.startsWith('/')) {
+      final crumbs = <_BreadcrumbItem>[
+        const _BreadcrumbItem(label: '/', path: '/'),
+      ];
+      var acc = '';
+      for (final seg in segments) {
+        acc = '$acc/$seg';
+        crumbs.add(_BreadcrumbItem(label: seg, path: acc));
+      }
+      return crumbs;
+    }
+    final crumbs = <_BreadcrumbItem>[];
+    var acc = '';
+    for (var i = 0; i < segments.length; i++) {
+      final seg = segments[i];
+      acc = i == 0
+          ? '$seg$sep'
+          : (acc.endsWith(sep) ? '$acc$seg' : '$acc$sep$seg');
+      crumbs.add(_BreadcrumbItem(label: seg, path: acc));
+    }
+    return crumbs;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final listing = _listing;
+    final query = _filterController.text.trim().toLowerCase();
+    final filteredEntries = listing == null
+        ? const <FsEntryView>[]
+        : [
+            for (final entry in listing.entries)
+              if (query.isEmpty || entry.name.toLowerCase().contains(query))
+                entry,
+          ];
+    final breadcrumbs = listing == null
+        ? const <_BreadcrumbItem>[]
+        : _breadcrumbs(listing);
+
+    return Material(
+      type: MaterialType.transparency,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  FLucideIcons.folderOpen,
+                  size: 16,
+                  color: theme.colors.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '选择项目目录',
+                        style: theme.typography.body.md.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '浏览 Hub 所在主机的文件夹并选择工作区',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                AppIconButton(
+                  key: Key('shell.$_keyPrefix.close'),
+                  semanticLabel: '关闭弹窗',
+                  variant: FButtonVariant.ghost,
+                  size: FButtonSizeVariant.xs,
+                  onPress: () => Navigator.of(context).pop(),
+                  child: const Icon(FLucideIcons.x, size: 15),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: FTextField(
+                    key: Key('shell.$_keyPrefix.pathInput'),
+                    control: FTextFieldControl.managed(
+                      controller: _pathInputController,
+                    ),
+                    hint: '输入或粘贴绝对路径，如 /Users/alice/projects/app…',
+                    onSubmit: (_) => _load(_pathInputController.text),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                FButton(
+                  key: Key('shell.$_keyPrefix.goButton'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: _loading
+                      ? null
+                      : () => _load(_pathInputController.text),
+                  child: const Text('前往'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                AppIconButton(
+                  key: Key('shell.$_keyPrefix.upButton'),
+                  semanticLabel: '上一级',
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  onPress: (_loading || listing?.parent == null)
+                      ? null
+                      : () => _load(listing!.parent),
+                  child: const Icon(FLucideIcons.arrowUp, size: 14),
+                ),
+                const SizedBox(width: 4),
+                AppIconButton(
+                  key: Key('shell.$_keyPrefix.homeButton'),
+                  semanticLabel: '主目录 (~)',
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  onPress: _loading ? null : () => _load(listing?.home),
+                  child: const Icon(FLucideIcons.house, size: 14),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Container(
+                    height: 28,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      color: context.visualTokens.hover,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: context.visualTokens.borderSubtle,
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < breadcrumbs.length; i++) ...[
+                            if (i > 0)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 2,
+                                ),
+                                child: Icon(
+                                  FLucideIcons.chevronRight,
+                                  size: 12,
+                                  color: theme.colors.mutedForeground,
+                                ),
+                              ),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(4),
+                              onTap: _loading
+                                  ? null
+                                  : () => _load(breadcrumbs[i].path),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  breadcrumbs[i].label,
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontWeight: i == breadcrumbs.length - 1
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: i == breadcrumbs.length - 1
+                                        ? theme.colors.foreground
+                                        : theme.colors.mutedForeground,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                FButton(
+                  key: Key('shell.$_keyPrefix.toggleHidden'),
+                  variant: _showHidden
+                      ? FButtonVariant.secondary
+                      : FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  prefix: Icon(
+                    _showHidden ? FLucideIcons.eye : FLucideIcons.eyeOff,
+                    size: 13,
+                  ),
+                  onPress: _loading
+                      ? null
+                      : () {
+                          _showHidden = !_showHidden;
+                          _load(listing?.path);
+                        },
+                  child: Text(_showHidden ? '隐藏点文件' : '显示隐藏项'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            FTextField(
+              key: Key('shell.$_keyPrefix.filterField'),
+              control: FTextFieldControl.managed(
+                controller: _filterController,
+                onChange: (_) => setState(() {}),
+              ),
+              clearable: (v) => v.text.isNotEmpty,
+              hint: '筛选当前目录下的子文件夹…',
+            ),
+            if (listing?.truncated == true) ...[
+              const SizedBox(height: 6),
+              Text(
+                '当前目录子项较多，仅显示前 500 项，可直接筛选或切换目录。',
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Container(
+              height: 280,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: context.visualTokens.borderSubtle),
+              ),
+              child: _buildListBody(context, filteredEntries),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                if (listing?.isGit == true) ...[
+                  FBadge(
+                    variant: FBadgeVariant.secondary,
+                    child: const Text('Git 仓库'),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Expanded(
+                  child: Text(
+                    listing?.path ?? '',
+                    key: Key('shell.$_keyPrefix.currentPath'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      fontFamily: 'monospace',
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                FButton(
+                  key: Key('shell.$_keyPrefix.cancelButton'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 8),
+                FButton(
+                  key: Key('shell.$_keyPrefix.confirmButton'),
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: (!_loading && listing != null)
+                      ? () => Navigator.of(context).pop(listing.path)
+                      : null,
+                  child: const Text('选择当前目录'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildListBody(BuildContext context, List<FsEntryView> entries) {
+    final theme = context.theme;
+    if (_loading) {
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+        ),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _error!,
+                key: Key('shell.$_keyPrefix.error'),
+                style: theme.typography.body.sm.copyWith(
+                  color: theme.colors.destructive,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 10),
+              FButton(
+                variant: FButtonVariant.outline,
+                size: FButtonSizeVariant.xs,
+                mainAxisSize: MainAxisSize.min,
+                onPress: () => _load(null),
+                child: const Text('返回主目录'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (entries.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            _filterController.text.trim().isNotEmpty
+                ? '没有匹配的条目'
+                : '当前目录下没有子文件夹，可直接点击「选择当前目录」',
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      itemCount: entries.length,
+      separatorBuilder: (_, _) =>
+          AppDivider(color: context.visualTokens.hairline),
+      itemBuilder: (context, index) {
+        final entry = entries[index];
+        return InkWell(
+          key: Key('shell.$_keyPrefix.entry.${entry.name}'),
+          onTap: () => _load(entry.path),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Row(
+              children: [
+                Icon(
+                  entry.isGit ? FLucideIcons.folderGit2 : FLucideIcons.folder,
+                  size: 16,
+                  color: entry.isGit
+                      ? theme.colors.primary
+                      : theme.colors.mutedForeground,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    entry.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.sm,
+                  ),
+                ),
+                if (entry.isGit) ...[
+                  const SizedBox(width: 6),
+                  FBadge(
+                    variant: FBadgeVariant.secondary,
+                    child: const Text('Git'),
+                  ),
+                ],
+                const SizedBox(width: 8),
+                FButton(
+                  key: Key('shell.$_keyPrefix.select.${entry.name}'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(entry.path),
+                  child: const Text('选择'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

@@ -1,0 +1,522 @@
+import 'package:material_ui/material_ui.dart';
+
+/// ChatGPT-style tonal visual tokens defined by `DESIGN.md`.
+///
+/// All shell chrome (sidebar, center stage, right dock, headers) reads
+/// surface/border/text/status colors plus elevation shadows from this single
+/// extension so Light and Dark stay in lockstep with the design document.
+class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
+  // Surface colors.
+  final Color sidebar;
+  final Color canvas;
+  final Color panel;
+  final Color elevated;
+  final Color userBubble;
+  final Color card;
+  final Color cardHover;
+  final Color softCard;
+  final Color codeBg;
+  final Color codeHeader;
+  final Color hover;
+  final Color active;
+
+  // Borders.
+  final Color hairline;
+  final Color borderSubtle;
+  final Color borderFocus;
+
+  // Text & actions.
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textTertiary;
+  final Color actionBg;
+  final Color actionBgHover;
+  final Color actionFg;
+  final Color actionDisabledBg;
+  final Color actionDisabledFg;
+  final Color link;
+  final Color linkHover;
+
+  // Status & semantic accents.
+  final Color statusInfo;
+  final Color statusInfoSurface;
+  final Color statusSuccess;
+  final Color statusSuccessSurface;
+  final Color statusSuccessBorder;
+  final Color statusWarning;
+  final Color statusWarningSurface;
+  final Color statusWarningBorder;
+  final Color statusAttention;
+  final Color statusLive;
+  final Color dangerSurface;
+  final Color dangerText;
+
+  // Alert card surfaces & borders.
+  final Color alertSurface;
+  final Color alertSurfaceHover;
+  final Color alertBorder;
+  final Color alertBorderHover;
+  final Color alertDivider;
+
+  // Diff line backgrounds & markers.
+  final Color diffAddedSurface;
+  final Color diffAddedMarker;
+  final Color diffRemovedSurface;
+  final Color diffRemovedMarker;
+
+  // Worker stream markers.
+  final Color streamThinking;
+  final Color streamThinkingSurface;
+  final Color streamNeutralSurface;
+
+  // Execution timing breakdown segments.
+  final Color timingGeneration;
+  final Color timingReadSearch;
+  final Color timingCommand;
+  final Color timingTool;
+
+  // Shadows.
+  final List<BoxShadow> floatingShadow;
+  final List<BoxShadow> popoverShadow;
+  final List<BoxShadow> cardShadow;
+
+  // Layout constants (DESIGN.md `spacing:`).
+  static const double headerHeight = 52.0;
+  static const double readingMaxWidth = 768.0;
+  static const double macOsTrafficLightsInset = 76.0;
+
+  /// Minimum pointer target dimension (24x24 logical px) aligned with
+  /// WCAG 2.2 SC 2.5.8 Target Size (Minimum) (Level AA) and Technique C42.
+  static const double minTargetSize = 24.0;
+
+  // Radius constants (DESIGN.md `rounded:`).
+  static const double radiusXs = 6.0;
+  static const double radiusSm = 8.0;
+  static const double radiusMd = 10.0;
+  static const double radiusLg = 14.0;
+  static const double radiusXl = 20.0;
+  static const double radius2xl = 24.0;
+
+  const AppVisualTokens({
+    required this.sidebar,
+    required this.canvas,
+    required this.panel,
+    required this.elevated,
+    required this.userBubble,
+    required this.card,
+    required this.cardHover,
+    required this.softCard,
+    required this.codeBg,
+    required this.codeHeader,
+    required this.hover,
+    required this.active,
+    required this.hairline,
+    required this.borderSubtle,
+    required this.borderFocus,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textTertiary,
+    required this.actionBg,
+    required this.actionBgHover,
+    required this.actionFg,
+    required this.actionDisabledBg,
+    required this.actionDisabledFg,
+    required this.link,
+    required this.linkHover,
+    required this.statusInfo,
+    required this.statusInfoSurface,
+    required this.statusSuccess,
+    required this.statusSuccessSurface,
+    required this.statusSuccessBorder,
+    required this.statusWarning,
+    required this.statusWarningSurface,
+    required this.statusWarningBorder,
+    required this.statusAttention,
+    required this.statusLive,
+    required this.dangerSurface,
+    required this.dangerText,
+    required this.alertSurface,
+    required this.alertSurfaceHover,
+    required this.alertBorder,
+    required this.alertBorderHover,
+    required this.alertDivider,
+    required this.diffAddedSurface,
+    required this.diffAddedMarker,
+    required this.diffRemovedSurface,
+    required this.diffRemovedMarker,
+    required this.streamThinking,
+    required this.streamThinkingSurface,
+    required this.streamNeutralSurface,
+    required this.timingGeneration,
+    required this.timingReadSearch,
+    required this.timingCommand,
+    required this.timingTool,
+    required this.floatingShadow,
+    required this.popoverShadow,
+    required this.cardShadow,
+  });
+
+  static const light = AppVisualTokens(
+    sidebar: Color(0xFFF9F9F9),
+    canvas: Color(0xFFFFFFFF),
+    panel: Color(0xFFFAFAFA),
+    elevated: Color(0xFFFFFFFF),
+    userBubble: Color(0xFFF4F4F4),
+    card: Color(0xFFF8F8F8),
+    cardHover: Color(0xFFF7F7F8),
+    softCard: Color(0xFFF4F4F5),
+    codeBg: Color(0xFFF7F7F8),
+    codeHeader: Color(0xFFEFEFF1),
+    hover: Color(0xFFF2F2F2),
+    active: Color(0xFFEBEBEB),
+    hairline: Color(0xFFECECEC),
+    borderSubtle: Color(0xFFE2E2E2),
+    borderFocus: Color(0xFF767676),
+    textPrimary: Color(0xFF0D0D0D),
+    textSecondary: Color(0xFF5D5D5D),
+    textTertiary: Color(0xFF595959),
+    actionBg: Color(0xFF0D0D0D),
+    actionBgHover: Color(0xFF262626),
+    actionFg: Color(0xFFFFFFFF),
+    actionDisabledBg: Color(0xFFF0F0F0),
+    actionDisabledFg: Color(0xFF666666),
+    link: Color(0xFF1D4ED8),
+    linkHover: Color(0xFF1E40AF),
+    statusInfo: Color(0xFF2563EB),
+    statusInfoSurface: Color(0xFFEFF6FF),
+    statusSuccess: Color(0xFF0B7259),
+    statusSuccessSurface: Color(0xFFECFDF5),
+    statusSuccessBorder: Color(0xFFA7F3D0),
+    statusWarning: Color(0xFF92400E),
+    statusWarningSurface: Color(0xFFFFFBEB),
+    statusWarningBorder: Color(0xFFFDE68A),
+    statusAttention: Color(0xFFE5484D),
+    statusLive: Color(0xFF0B7259),
+    dangerSurface: Color(0xFFFEF2F2),
+    dangerText: Color(0xFFB91C1C),
+    alertSurface: Color(0xFFFEF6F6),
+    alertSurfaceHover: Color(0xFFFDECEC),
+    alertBorder: Color(0xFFF1B8B8),
+    alertBorderHover: Color(0xFFE58A8A),
+    alertDivider: Color(0xFFF5D0D0),
+    diffAddedSurface: Color(0xFFECFDF3),
+    diffAddedMarker: Color(0xFF15803D),
+    diffRemovedSurface: Color(0xFFFEF2F2),
+    diffRemovedMarker: Color(0xFFB91C1C),
+    streamThinking: Color(0xFF7C3AED),
+    streamThinkingSurface: Color(0xFFF5F3FF),
+    streamNeutralSurface: Color(0xFFF3F4F6),
+    timingGeneration: Color(0xFF4F46E5),
+    timingReadSearch: Color(0xFF047857),
+    timingCommand: Color(0xFFB45309),
+    timingTool: Color(0xFF2563EB),
+    floatingShadow: [
+      BoxShadow(color: Color(0x0F000000), blurRadius: 20, offset: Offset(0, 4)),
+      BoxShadow(color: Color(0x0A000000), blurRadius: 3, offset: Offset(0, 1)),
+    ],
+    popoverShadow: [
+      BoxShadow(color: Color(0x1A000000), blurRadius: 30, offset: Offset(0, 8)),
+    ],
+    cardShadow: [
+      BoxShadow(color: Color(0x0A000000), blurRadius: 14, offset: Offset(0, 2)),
+      BoxShadow(color: Color(0x06000000), blurRadius: 3, offset: Offset(0, 1)),
+    ],
+  );
+
+  static const dark = AppVisualTokens(
+    sidebar: Color(0xFF171717),
+    canvas: Color(0xFF212121),
+    panel: Color(0xFF1B1B1B),
+    elevated: Color(0xFF2F2F2F),
+    userBubble: Color(0xFF2F2F2F),
+    card: Color(0xFF282828),
+    cardHover: Color(0xFF323232),
+    softCard: Color(0xFF262626),
+    codeBg: Color(0xFF0D0D0D),
+    codeHeader: Color(0xFF1C1C1E),
+    hover: Color(0xFF262626),
+    active: Color(0xFF2E2E2E),
+    hairline: Color(0xFF2E2E2E),
+    borderSubtle: Color(0xFF383838),
+    borderFocus: Color(0xFF858585),
+    textPrimary: Color(0xFFECECEC),
+    textSecondary: Color(0xFFB4B4B4),
+    textTertiary: Color(0xFFADADAD),
+    actionBg: Color(0xFFFFFFFF),
+    actionBgHover: Color(0xFFE5E5E5),
+    actionFg: Color(0xFF0D0D0D),
+    actionDisabledBg: Color(0xFF383838),
+    actionDisabledFg: Color(0xFFA8A8A8),
+    link: Color(0xFF60A5FA),
+    linkHover: Color(0xFF93C5FD),
+    statusInfo: Color(0xFF60A5FA),
+    statusInfoSurface: Color(0xFF1D2A3A),
+    statusSuccess: Color(0xFF19C37D),
+    statusSuccessSurface: Color(0xFF182E26),
+    statusSuccessBorder: Color(0xFF234E3E),
+    statusWarning: Color(0xFFF59E0B),
+    statusWarningSurface: Color(0xFF352A18),
+    statusWarningBorder: Color(0xFF5C441E),
+    statusAttention: Color(0xFFF87171),
+    statusLive: Color(0xFF19C37D),
+    dangerSurface: Color(0xFF3B181A),
+    dangerText: Color(0xFFFCA5A5),
+    alertSurface: Color(0xFF322325),
+    alertSurfaceHover: Color(0xFF3A272A),
+    alertBorder: Color(0xFF7A383A),
+    alertBorderHover: Color(0xFFA64A4D),
+    alertDivider: Color(0xFF542B2D),
+    diffAddedSurface: Color(0xFF172D22),
+    diffAddedMarker: Color(0xFF4ADE80),
+    diffRemovedSurface: Color(0xFF331C1E),
+    diffRemovedMarker: Color(0xFFF87171),
+    streamThinking: Color(0xFFC084FC),
+    streamThinkingSurface: Color(0xFF2B2038),
+    streamNeutralSurface: Color(0xFF2E2E30),
+    timingGeneration: Color(0xFF818CF8),
+    timingReadSearch: Color(0xFF34D399),
+    timingCommand: Color(0xFFFBBF24),
+    timingTool: Color(0xFF60A5FA),
+    floatingShadow: [
+      BoxShadow(color: Color(0x47000000), blurRadius: 24, offset: Offset(0, 6)),
+    ],
+    popoverShadow: [
+      BoxShadow(
+        color: Color(0x73000000),
+        blurRadius: 36,
+        offset: Offset(0, 10),
+      ),
+    ],
+    cardShadow: [
+      BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 3)),
+    ],
+  );
+
+  @override
+  AppVisualTokens copyWith({
+    Color? sidebar,
+    Color? canvas,
+    Color? panel,
+    Color? elevated,
+    Color? userBubble,
+    Color? card,
+    Color? cardHover,
+    Color? softCard,
+    Color? codeBg,
+    Color? codeHeader,
+    Color? hover,
+    Color? active,
+    Color? hairline,
+    Color? borderSubtle,
+    Color? borderFocus,
+    Color? textPrimary,
+    Color? textSecondary,
+    Color? textTertiary,
+    Color? actionBg,
+    Color? actionBgHover,
+    Color? actionFg,
+    Color? actionDisabledBg,
+    Color? actionDisabledFg,
+    Color? link,
+    Color? linkHover,
+    Color? statusInfo,
+    Color? statusInfoSurface,
+    Color? statusSuccess,
+    Color? statusSuccessSurface,
+    Color? statusSuccessBorder,
+    Color? statusWarning,
+    Color? statusWarningSurface,
+    Color? statusWarningBorder,
+    Color? statusAttention,
+    Color? statusLive,
+    Color? dangerSurface,
+    Color? dangerText,
+    Color? alertSurface,
+    Color? alertSurfaceHover,
+    Color? alertBorder,
+    Color? alertBorderHover,
+    Color? alertDivider,
+    Color? diffAddedSurface,
+    Color? diffAddedMarker,
+    Color? diffRemovedSurface,
+    Color? diffRemovedMarker,
+    Color? streamThinking,
+    Color? streamThinkingSurface,
+    Color? streamNeutralSurface,
+    Color? timingGeneration,
+    Color? timingReadSearch,
+    Color? timingCommand,
+    Color? timingTool,
+    List<BoxShadow>? floatingShadow,
+    List<BoxShadow>? popoverShadow,
+    List<BoxShadow>? cardShadow,
+  }) {
+    return AppVisualTokens(
+      sidebar: sidebar ?? this.sidebar,
+      canvas: canvas ?? this.canvas,
+      panel: panel ?? this.panel,
+      elevated: elevated ?? this.elevated,
+      userBubble: userBubble ?? this.userBubble,
+      card: card ?? this.card,
+      cardHover: cardHover ?? this.cardHover,
+      softCard: softCard ?? this.softCard,
+      codeBg: codeBg ?? this.codeBg,
+      codeHeader: codeHeader ?? this.codeHeader,
+      hover: hover ?? this.hover,
+      active: active ?? this.active,
+      hairline: hairline ?? this.hairline,
+      borderSubtle: borderSubtle ?? this.borderSubtle,
+      borderFocus: borderFocus ?? this.borderFocus,
+      textPrimary: textPrimary ?? this.textPrimary,
+      textSecondary: textSecondary ?? this.textSecondary,
+      textTertiary: textTertiary ?? this.textTertiary,
+      actionBg: actionBg ?? this.actionBg,
+      actionBgHover: actionBgHover ?? this.actionBgHover,
+      actionFg: actionFg ?? this.actionFg,
+      actionDisabledBg: actionDisabledBg ?? this.actionDisabledBg,
+      actionDisabledFg: actionDisabledFg ?? this.actionDisabledFg,
+      link: link ?? this.link,
+      linkHover: linkHover ?? this.linkHover,
+      statusInfo: statusInfo ?? this.statusInfo,
+      statusInfoSurface: statusInfoSurface ?? this.statusInfoSurface,
+      statusSuccess: statusSuccess ?? this.statusSuccess,
+      statusSuccessSurface: statusSuccessSurface ?? this.statusSuccessSurface,
+      statusSuccessBorder: statusSuccessBorder ?? this.statusSuccessBorder,
+      statusWarning: statusWarning ?? this.statusWarning,
+      statusWarningSurface: statusWarningSurface ?? this.statusWarningSurface,
+      statusWarningBorder: statusWarningBorder ?? this.statusWarningBorder,
+      statusAttention: statusAttention ?? this.statusAttention,
+      statusLive: statusLive ?? this.statusLive,
+      dangerSurface: dangerSurface ?? this.dangerSurface,
+      dangerText: dangerText ?? this.dangerText,
+      alertSurface: alertSurface ?? this.alertSurface,
+      alertSurfaceHover: alertSurfaceHover ?? this.alertSurfaceHover,
+      alertBorder: alertBorder ?? this.alertBorder,
+      alertBorderHover: alertBorderHover ?? this.alertBorderHover,
+      alertDivider: alertDivider ?? this.alertDivider,
+      diffAddedSurface: diffAddedSurface ?? this.diffAddedSurface,
+      diffAddedMarker: diffAddedMarker ?? this.diffAddedMarker,
+      diffRemovedSurface: diffRemovedSurface ?? this.diffRemovedSurface,
+      diffRemovedMarker: diffRemovedMarker ?? this.diffRemovedMarker,
+      streamThinking: streamThinking ?? this.streamThinking,
+      streamThinkingSurface:
+          streamThinkingSurface ?? this.streamThinkingSurface,
+      streamNeutralSurface: streamNeutralSurface ?? this.streamNeutralSurface,
+      timingGeneration: timingGeneration ?? this.timingGeneration,
+      timingReadSearch: timingReadSearch ?? this.timingReadSearch,
+      timingCommand: timingCommand ?? this.timingCommand,
+      timingTool: timingTool ?? this.timingTool,
+      floatingShadow: floatingShadow ?? this.floatingShadow,
+      popoverShadow: popoverShadow ?? this.popoverShadow,
+      cardShadow: cardShadow ?? this.cardShadow,
+    );
+  }
+
+  static List<BoxShadow> _lerpShadows(
+    List<BoxShadow> a,
+    List<BoxShadow> b,
+    double t,
+  ) {
+    if (a.length != b.length) return t < 0.5 ? a : b;
+    return [for (var i = 0; i < a.length; i++) BoxShadow.lerp(a[i], b[i], t)!];
+  }
+
+  @override
+  AppVisualTokens lerp(ThemeExtension<AppVisualTokens>? other, double t) {
+    if (other is! AppVisualTokens) return this;
+    Color lerpColor(Color a, Color b) => Color.lerp(a, b, t)!;
+    return AppVisualTokens(
+      sidebar: lerpColor(sidebar, other.sidebar),
+      canvas: lerpColor(canvas, other.canvas),
+      panel: lerpColor(panel, other.panel),
+      elevated: lerpColor(elevated, other.elevated),
+      userBubble: lerpColor(userBubble, other.userBubble),
+      card: lerpColor(card, other.card),
+      cardHover: lerpColor(cardHover, other.cardHover),
+      softCard: lerpColor(softCard, other.softCard),
+      codeBg: lerpColor(codeBg, other.codeBg),
+      codeHeader: lerpColor(codeHeader, other.codeHeader),
+      hover: lerpColor(hover, other.hover),
+      active: lerpColor(active, other.active),
+      hairline: lerpColor(hairline, other.hairline),
+      borderSubtle: lerpColor(borderSubtle, other.borderSubtle),
+      borderFocus: lerpColor(borderFocus, other.borderFocus),
+      textPrimary: lerpColor(textPrimary, other.textPrimary),
+      textSecondary: lerpColor(textSecondary, other.textSecondary),
+      textTertiary: lerpColor(textTertiary, other.textTertiary),
+      actionBg: lerpColor(actionBg, other.actionBg),
+      actionBgHover: lerpColor(actionBgHover, other.actionBgHover),
+      actionFg: lerpColor(actionFg, other.actionFg),
+      actionDisabledBg: lerpColor(actionDisabledBg, other.actionDisabledBg),
+      actionDisabledFg: lerpColor(actionDisabledFg, other.actionDisabledFg),
+      link: lerpColor(link, other.link),
+      linkHover: lerpColor(linkHover, other.linkHover),
+      statusInfo: lerpColor(statusInfo, other.statusInfo),
+      statusInfoSurface: lerpColor(statusInfoSurface, other.statusInfoSurface),
+      statusSuccess: lerpColor(statusSuccess, other.statusSuccess),
+      statusSuccessSurface: lerpColor(
+        statusSuccessSurface,
+        other.statusSuccessSurface,
+      ),
+      statusSuccessBorder: lerpColor(
+        statusSuccessBorder,
+        other.statusSuccessBorder,
+      ),
+      statusWarning: lerpColor(statusWarning, other.statusWarning),
+      statusWarningSurface: lerpColor(
+        statusWarningSurface,
+        other.statusWarningSurface,
+      ),
+      statusWarningBorder: lerpColor(
+        statusWarningBorder,
+        other.statusWarningBorder,
+      ),
+      statusAttention: lerpColor(statusAttention, other.statusAttention),
+      statusLive: lerpColor(statusLive, other.statusLive),
+      dangerSurface: lerpColor(dangerSurface, other.dangerSurface),
+      dangerText: lerpColor(dangerText, other.dangerText),
+      alertSurface: lerpColor(alertSurface, other.alertSurface),
+      alertSurfaceHover: lerpColor(alertSurfaceHover, other.alertSurfaceHover),
+      alertBorder: lerpColor(alertBorder, other.alertBorder),
+      alertBorderHover: lerpColor(alertBorderHover, other.alertBorderHover),
+      alertDivider: lerpColor(alertDivider, other.alertDivider),
+      diffAddedSurface: lerpColor(diffAddedSurface, other.diffAddedSurface),
+      diffAddedMarker: lerpColor(diffAddedMarker, other.diffAddedMarker),
+      diffRemovedSurface: lerpColor(
+        diffRemovedSurface,
+        other.diffRemovedSurface,
+      ),
+      diffRemovedMarker: lerpColor(diffRemovedMarker, other.diffRemovedMarker),
+      streamThinking: lerpColor(streamThinking, other.streamThinking),
+      streamThinkingSurface: lerpColor(
+        streamThinkingSurface,
+        other.streamThinkingSurface,
+      ),
+      streamNeutralSurface: lerpColor(
+        streamNeutralSurface,
+        other.streamNeutralSurface,
+      ),
+      timingGeneration: lerpColor(timingGeneration, other.timingGeneration),
+      timingReadSearch: lerpColor(timingReadSearch, other.timingReadSearch),
+      timingCommand: lerpColor(timingCommand, other.timingCommand),
+      timingTool: lerpColor(timingTool, other.timingTool),
+      floatingShadow: _lerpShadows(floatingShadow, other.floatingShadow, t),
+      popoverShadow: _lerpShadows(popoverShadow, other.popoverShadow, t),
+      cardShadow: _lerpShadows(cardShadow, other.cardShadow, t),
+    );
+  }
+}
+
+extension AppVisualTokensContext on BuildContext {
+  /// Visual tokens for the current brightness. Falls back to a brightness
+  /// matched static instance when the extension was never mounted on the
+  /// theme (standalone widget tests), so chrome never crashes in isolation.
+  AppVisualTokens get visualTokens {
+    final ext = Theme.of(this).extension<AppVisualTokens>();
+    if (ext != null) return ext;
+    final brightness = Theme.of(this).brightness;
+    return brightness == Brightness.dark
+        ? AppVisualTokens.dark
+        : AppVisualTokens.light;
+  }
+}

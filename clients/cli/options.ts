@@ -1,0 +1,1496 @@
+// Command-line options, declarative command registry, and generated help for `superagent`.
+import { parseArgs } from 'node:util'
+import { UsageError } from './client.ts'
+
+export type CommandGroup = 'getting_started' | 'agents' | 'inspect' | 'admin' | 'advanced'
+
+export interface OptionDef {
+  type: 'string' | 'boolean'
+  short?: string
+  default?: string | boolean
+  valueHint?: string
+  description: string
+  group?: string
+}
+
+export interface SubcommandDef {
+  summary: string
+  args?: string
+  optionNames?: string[]
+  examples?: string[]
+}
+
+export interface CommandDef {
+  summary: string
+  group: CommandGroup
+  args?: string
+  usageSummary?: string
+  options: Record<string, OptionDef>
+  subcommands?: Record<string, SubcommandDef>
+  examples?: string[]
+  hiddenInUsage?: boolean
+}
+
+const GROUP_META: { id: CommandGroup; title: string; advancedOnly?: boolean }[] = [
+  { id: 'getting_started', title: 'Getting started' },
+  { id: 'agents', title: 'Working with agents' },
+  { id: 'inspect', title: 'Projects, roles & status' },
+  { id: 'admin', title: 'Admin & diagnostics' },
+  { id: 'advanced', title: 'Advanced & policy tools', advancedOnly: true },
+]
+
+export const GLOBAL_OPTION_DEFS: Record<string, OptionDef> = {
+  hub: {
+    type: 'string',
+    valueHint: '<url>',
+    description: 'Hub base URL (overrides SA_HUB and saved login)',
+  },
+  token: {
+    type: 'string',
+    valueHint: '<token>',
+    description: 'Bearer token (overrides SA_TOKEN and saved login)',
+  },
+  json: {
+    type: 'boolean',
+    default: false,
+    description: 'Print machine-readable JSON output',
+  },
+  help: {
+    type: 'boolean',
+    short: 'h',
+    default: false,
+    description: 'Show help for a command or subcommand',
+  },
+  version: {
+    type: 'boolean',
+    short: 'v',
+    default: false,
+    description: 'Show the CLI version',
+  },
+}
+
+export const COMMAND_REGISTRY: Record<string, CommandDef> = {
+  init: {
+    summary: 'Set up this machine: hub config, detected agents, git project, daemon, and login',
+    group: 'getting_started',
+    options: {
+      admin: {
+        type: 'string',
+        valueHint: '<login>',
+        description: 'Admin username (defaults to current OS user)',
+      },
+      port: {
+        type: 'string',
+        valueHint: '<port>',
+        description: 'Hub HTTP port (default: 8787)',
+      },
+      dir: {
+        type: 'string',
+        valueHint: '<dir>',
+        description: 'Hub data directory (default: ~/.superagent)',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        description:
+          'Back up existing configs and regenerate hub.yaml, workers.yaml, and admin token',
+      },
+      'no-start': {
+        type: 'boolean',
+        default: false,
+        description: 'Skip starting the background Hub daemon',
+      },
+      'no-project': {
+        type: 'boolean',
+        default: false,
+        description: 'Skip auto-registering the current git repository as a project',
+      },
+    },
+    examples: [
+      'superagent init',
+      'superagent init --port 8787 --dir ~/.superagent',
+      'superagent init --json --no-start --no-project',
+    ],
+  },
+  serve: {
+    summary: 'Run the Hub in the foreground',
+    group: 'getting_started',
+    options: {
+      dir: {
+        type: 'string',
+        valueHint: '<dir>',
+        description: 'Hub data directory (default: ~/.superagent)',
+      },
+      port: {
+        type: 'string',
+        valueHint: '<port>',
+        description: 'Override the HTTP listen port',
+      },
+    },
+    examples: ['superagent serve', 'superagent serve --dir ~/.superagent --port 8787'],
+  },
+  daemon: {
+    summary: 'Manage the Hub process in the background',
+    group: 'getting_started',
+    args: '<start|stop|restart|status>',
+    options: {
+      dir: {
+        type: 'string',
+        valueHint: '<dir>',
+        description: 'Hub data directory (default: ~/.superagent)',
+      },
+      port: {
+        type: 'string',
+        valueHint: '<port>',
+        description: 'Override the Hub HTTP port',
+      },
+    },
+    subcommands: {
+      start: {
+        summary: 'Start the Hub daemon in the background',
+        optionNames: ['dir', 'port'],
+        examples: ['superagent daemon start', 'superagent daemon start --port 8787'],
+      },
+      stop: {
+        summary: 'Stop the running Hub daemon',
+        optionNames: ['dir'],
+        examples: ['superagent daemon stop'],
+      },
+      restart: {
+        summary: 'Restart the Hub daemon',
+        optionNames: ['dir', 'port'],
+        examples: ['superagent daemon restart'],
+      },
+      status: {
+        summary: 'Check whether the Hub daemon is running and healthy',
+        optionNames: ['dir', 'port'],
+        examples: ['superagent daemon status --json'],
+      },
+    },
+    examples: ['superagent daemon status', 'superagent daemon restart --dir ~/.superagent'],
+  },
+  login: {
+    summary: 'Remember Hub URL and bearer token for CLI commands',
+    group: 'getting_started',
+    options: {
+      'token-stdin': {
+        type: 'boolean',
+        default: false,
+        description: 'Read the bearer token from stdin instead of prompting or passing --token',
+      },
+    },
+    examples: [
+      'superagent login --hub http://localhost:8787 --token <token>',
+      'printf "%s" "$SA_TOKEN" | superagent login --hub http://localhost:8787 --token-stdin',
+    ],
+  },
+  whoami: {
+    summary: 'Show the authenticated user and Hub URL',
+    group: 'getting_started',
+    options: {},
+    examples: ['superagent whoami', 'superagent whoami --json'],
+  },
+  logout: {
+    summary: 'Remove saved CLI credentials',
+    group: 'getting_started',
+    options: {},
+    examples: ['superagent logout'],
+  },
+
+  ask: {
+    summary: 'Give the agents a task and optionally wait for completion',
+    group: 'agents',
+    args: '<task...>',
+    options: {
+      wait: {
+        type: 'boolean',
+        default: false,
+        description: 'Stream replies and wait until the ticket finishes or asks a question',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        description: 'Maximum wait duration when --wait is set (e.g. 5m, 3600; default: 3600)',
+      },
+      scope: {
+        type: 'string',
+        valueHint: '<project>',
+        description: 'Target project scope for the task',
+      },
+    },
+    examples: [
+      'superagent ask "fix the failing tests" --wait',
+      'superagent ask "add health endpoint" --scope backend --wait --timeout 10m',
+    ],
+  },
+  instruct: {
+    summary: 'Send an instruction to the main session',
+    group: 'agents',
+    args: '<text...>',
+    options: {
+      wait: {
+        type: 'boolean',
+        default: false,
+        description: 'Wait for the main session response',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        description: 'Maximum wait duration when --wait is set (default: 3600)',
+      },
+      scope: {
+        type: 'string',
+        valueHint: '<project>',
+        description: 'Associate the instruction with a project scope',
+      },
+    },
+    examples: ['superagent instruct "prioritize release blockers" --wait'],
+  },
+  reply: {
+    summary: 'Answer a question or follow up on an existing ticket',
+    group: 'agents',
+    args: '<ticket> <text...>',
+    options: {
+      wait: {
+        type: 'boolean',
+        default: false,
+        description: 'Stream subsequent replies until the ticket pauses or ends',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        description: 'Maximum wait duration when --wait is set (default: 3600)',
+      },
+    },
+    examples: ['superagent reply T-1234abcd "use Python 3 and add unit tests" --wait'],
+  },
+  retry: {
+    summary: 'Retry a failed, stopped, or unplaced ticket',
+    group: 'agents',
+    args: '<ticket>',
+    options: {},
+    examples: ['superagent retry T-1234abcd'],
+  },
+  stop: {
+    summary: 'Stop active work on a ticket without closing it',
+    group: 'agents',
+    args: '<ticket>',
+    options: {
+      reason: {
+        type: 'string',
+        valueHint: '<why>',
+        description: 'Optional reason recorded when stopping work',
+      },
+    },
+    examples: ['superagent stop T-1234abcd --reason "changing approach"'],
+  },
+  close: {
+    summary: 'End a ticket and stop its active work',
+    group: 'agents',
+    args: '<ticket>',
+    options: {
+      reason: {
+        type: 'string',
+        valueHint: '<why>',
+        description: 'Optional reason recorded when closing the ticket',
+      },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        description: 'Skip interactive confirmation prompt',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        description: 'Force close without interactive confirmation',
+      },
+    },
+    examples: ['superagent close T-1234abcd --reason "superseded" --yes'],
+  },
+  archive: {
+    summary: 'Archive a ticket',
+    group: 'agents',
+    args: '<ticket>',
+    options: {
+      reason: {
+        type: 'string',
+        valueHint: '<why>',
+        description: 'Optional reason recorded when archiving the ticket',
+      },
+    },
+    examples: ['superagent archive T-1234abcd'],
+  },
+  unarchive: {
+    summary: 'Restore an archived ticket',
+    group: 'agents',
+    args: '<ticket>',
+    options: {},
+    examples: ['superagent unarchive T-1234abcd'],
+  },
+  reopen: {
+    summary: 'Reopen an ended or archived ticket with a new message',
+    group: 'agents',
+    args: '<ticket> <text...>',
+    options: {
+      wait: {
+        type: 'boolean',
+        default: false,
+        description: 'Wait for replies after reopening the ticket',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        description: 'Maximum wait duration when --wait is set (default: 3600)',
+      },
+    },
+    examples: ['superagent reopen T-1234abcd "also handle empty input" --wait'],
+  },
+  messages: {
+    summary: 'Show or follow messages on a ticket',
+    group: 'agents',
+    args: '<ticket>',
+    options: {
+      follow: {
+        type: 'boolean',
+        default: false,
+        description: 'Keep streaming new messages until interrupted or timed out',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        description: 'Maximum follow duration when --follow is set (default: 3600)',
+      },
+    },
+    examples: ['superagent messages T-1234abcd', 'superagent messages T-1234abcd --follow'],
+  },
+  conversation: {
+    summary: 'Show or stream the main session conversation',
+    group: 'agents',
+    options: {
+      follow: {
+        type: 'boolean',
+        default: false,
+        description: 'Keep streaming new main-session messages',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        description: 'Maximum follow duration when --follow is set (default: 3600)',
+      },
+    },
+    examples: ['superagent conversation', 'superagent conversation --follow'],
+  },
+
+  tickets: {
+    summary: 'List tickets on the Hub',
+    group: 'inspect',
+    options: {},
+    examples: ['superagent tickets', 'superagent tickets --json'],
+  },
+  status: {
+    summary: 'Check Hub health and component status',
+    group: 'inspect',
+    options: {},
+    examples: ['superagent status', 'superagent status --json'],
+  },
+  projects: {
+    summary: 'List, add, or remove configured projects',
+    group: 'inspect',
+    args: '[list|add|remove]',
+    options: {
+      name: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Project name (defaults to directory or repository basename)',
+      },
+      kind: {
+        type: 'string',
+        valueHint: '<local|git>',
+        description: 'Project kind (inferred from path or URL when omitted)',
+      },
+      'git-url': {
+        type: 'string',
+        valueHint: '<url>',
+        description: 'Git remote URL for a git project',
+      },
+      branch: {
+        type: 'string',
+        valueHint: '<branch>',
+        description: 'Default branch for a git project',
+      },
+      'owner-role': {
+        type: 'string',
+        valueHint: '<role>',
+        description: 'Role that owns this project by default',
+      },
+      description: {
+        type: 'string',
+        valueHint: '<text>',
+        description: 'Short description of the project',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List configured projects (default when no subcommand is given)',
+        optionNames: [],
+        examples: ['superagent projects', 'superagent projects list --json'],
+      },
+      add: {
+        summary: 'Register or replace a local or git project on the live Hub (admin)',
+        args: '[<path|git-url>]',
+        optionNames: ['name', 'kind', 'git-url', 'branch', 'owner-role', 'description'],
+        examples: [
+          'superagent projects add /path/to/repo',
+          'superagent projects add . --name backend --owner-role eng',
+          'superagent projects add --git-url https://github.com/org/repo.git --branch main',
+        ],
+      },
+      remove: {
+        summary: 'Remove a configured project by name or ID (admin)',
+        args: '<name|id>',
+        optionNames: [],
+        examples: ['superagent projects remove backend'],
+      },
+    },
+    examples: [
+      'superagent projects',
+      'superagent projects add /path/to/repo',
+      'superagent projects remove backend',
+    ],
+  },
+  roles: {
+    summary: 'List, add, or remove configured roles',
+    group: 'inspect',
+    args: '[list|add|remove]',
+    options: {
+      prompt: {
+        type: 'string',
+        valueHint: '<text>',
+        description: 'System prompt for the role',
+      },
+      'prompt-file': {
+        type: 'string',
+        valueHint: '<path>',
+        description: 'Read the role system prompt from a file',
+      },
+      model: {
+        type: 'string',
+        valueHint: '<provider/model>',
+        description:
+          'Model identifier (e.g. anthropic/claude-sonnet-4-5; uses Hub default if omitted)',
+      },
+      workers: {
+        type: 'string',
+        valueHint: '<id1,id2>',
+        description: 'Comma-separated worker profile IDs assigned to the role',
+      },
+      collaboration: {
+        type: 'string',
+        valueHint: '<solo|delegate|review>',
+        description: 'Collaboration mode (default: solo)',
+      },
+      'thinking-level': {
+        type: 'string',
+        valueHint: '<level>',
+        description: 'Optional thinking level for the role model',
+      },
+      skills: {
+        type: 'string',
+        valueHint: '<s1,s2>',
+        description: 'Comma-separated skill names granted to the role (pass "" to clear)',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        description: 'Force removing a role even if referenced by open tickets',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List configured roles (default when no subcommand is given)',
+        optionNames: [],
+        examples: ['superagent roles', 'superagent roles list --json'],
+      },
+      add: {
+        summary: 'Create or replace a role on the live Hub (admin)',
+        args: '<name>',
+        optionNames: [
+          'prompt',
+          'prompt-file',
+          'model',
+          'workers',
+          'collaboration',
+          'thinking-level',
+          'skills',
+        ],
+        examples: [
+          'superagent roles add reviewer --prompt "Review PRs carefully" --model anthropic/claude-sonnet-4-5',
+          'superagent roles add eng --prompt-file ./eng.md --workers claude --collaboration delegate',
+        ],
+      },
+      remove: {
+        summary: 'Remove a configured role by name (admin)',
+        args: '<name>',
+        optionNames: ['force'],
+        examples: ['superagent roles remove reviewer', 'superagent roles remove reviewer --force'],
+      },
+    },
+    examples: [
+      'superagent roles',
+      'superagent roles add reviewer --prompt "Review PRs carefully" --model anthropic/claude-sonnet-4-5',
+      'superagent roles remove reviewer',
+    ],
+  },
+  usage: {
+    summary: 'Show token and cost usage overall or for a ticket',
+    group: 'inspect',
+    args: '[ticket]',
+    options: {},
+    examples: ['superagent usage', 'superagent usage T-1234abcd --json'],
+  },
+  metrics: {
+    summary: 'Show Hub operational metrics',
+    group: 'inspect',
+    options: {},
+    examples: ['superagent metrics', 'superagent metrics --json'],
+  },
+  trace: {
+    summary: 'Inspect the causal event trace for a ticket, trigger, or link',
+    group: 'inspect',
+    args: '<ticket|trigger|link>',
+    options: {},
+    examples: ['superagent trace T-1234abcd'],
+  },
+  why: {
+    summary: 'Explain why a trigger, ticket, or link was handled or ignored',
+    group: 'inspect',
+    args: '<trigger|ticket|link>',
+    options: {},
+    examples: ['superagent why T-1234abcd'],
+  },
+  run: {
+    summary: 'Inspect a worker assignment run archive',
+    group: 'inspect',
+    args: '<assignment>',
+    options: {},
+    examples: ['superagent run A-1234abcd'],
+  },
+
+  doctor: {
+    summary: 'Run Hub invariant and health checks (online or --offline)',
+    group: 'admin',
+    options: {
+      offline: {
+        type: 'boolean',
+        default: false,
+        description: 'Inspect the local SQLite database read-only without a running Hub',
+      },
+      dir: {
+        type: 'string',
+        valueHint: '<dir>',
+        description: 'Hub data directory when using --offline',
+      },
+      db: {
+        type: 'string',
+        valueHint: '<path>',
+        description: 'Explicit SQLite database path when using --offline',
+      },
+    },
+    examples: ['superagent doctor', 'superagent doctor --offline --dir ~/.superagent --json'],
+  },
+  debug: {
+    summary: 'Read-only diagnostic views (journal, triggers, queues, state, bundles)',
+    group: 'admin',
+    args: '<journal|triggers|queues|ticket|assignment|state|bundle>',
+    options: {
+      offline: {
+        type: 'boolean',
+        default: false,
+        group: 'Connection & offline',
+        description: 'Read local SQLite directly in read-only mode when the Hub is stopped',
+      },
+      dir: {
+        type: 'string',
+        valueHint: '<dir>',
+        group: 'Connection & offline',
+        description: 'Hub data directory when using --offline',
+      },
+      db: {
+        type: 'string',
+        valueHint: '<path>',
+        group: 'Connection & offline',
+        description: 'Explicit SQLite database path when using --offline',
+      },
+      kind: {
+        type: 'string',
+        valueHint: '<kind>',
+        group: 'Filters',
+        description: 'Filter journal or queue entries by exact event/effect kind',
+      },
+      'kind-prefix': {
+        type: 'string',
+        valueHint: '<prefix>',
+        group: 'Filters',
+        description: 'Filter journal entries whose kind starts with this prefix',
+      },
+      ticket: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Filters',
+        description: 'Filter by ticket ID (journal, queues, ticket, or bundle)',
+      },
+      trigger: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Filters',
+        description: 'Filter journal entries by trigger ID',
+      },
+      assignment: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Filters',
+        description: 'Filter by assignment ID (journal or assignment)',
+      },
+      since: {
+        type: 'string',
+        valueHint: '<dur|time>',
+        group: 'Filters',
+        description:
+          'Include entries since duration/time (e.g. 30m, 2h, 1d, ISO timestamp, epoch ms)',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        group: 'Filters',
+        description: 'Maximum number of records to return',
+      },
+      disposition: {
+        type: 'string',
+        valueHint: '<disp>',
+        group: 'Filters',
+        description: 'Filter triggers by disposition (e.g. accepted, dropped, ignored)',
+      },
+      source: {
+        type: 'string',
+        valueHint: '<source>',
+        group: 'Filters',
+        description: 'Filter triggers by source name (e.g. cli, github, cron)',
+      },
+      queue: {
+        type: 'string',
+        valueHint: '<effect|outbox>',
+        group: 'Filters',
+        description: 'Restrict `debug queues` to a specific queue',
+      },
+      state: {
+        type: 'string',
+        valueHint: '<state>',
+        group: 'Filters',
+        description: 'Filter `debug queues` items by state (e.g. pending, retrying, dead)',
+      },
+      status: {
+        type: 'string',
+        valueHint: '<status>',
+        group: 'Filters',
+        description: 'Filter `debug state` items by status',
+      },
+      logs: {
+        type: 'string',
+        valueHint: '<file>',
+        group: 'Archive & bundle',
+        description:
+          'Read a specific archive file in `debug assignment` (e.g. stderr.log, stream.jsonl)',
+      },
+      tail: {
+        type: 'string',
+        valueHint: '<n>',
+        group: 'Archive & bundle',
+        description: 'Show only the last N lines when reading assignment --logs',
+      },
+      scope: {
+        type: 'string',
+        valueHint: '<scope>',
+        group: 'Archive & bundle',
+        description: 'Scope for `debug bundle` (e.g. hub, ticket)',
+      },
+      ref: {
+        type: 'string',
+        valueHint: '<ref>',
+        group: 'Archive & bundle',
+        description: 'Target reference (ticket, trigger, or link) for `debug bundle`',
+      },
+      format: {
+        type: 'string',
+        valueHint: '<markdown|json>',
+        group: 'Archive & bundle',
+        description: 'Output format for `debug bundle`',
+      },
+      out: {
+        type: 'string',
+        valueHint: '<path>',
+        group: 'Archive & bundle',
+        description: 'Write `debug bundle` output to a file path',
+      },
+    },
+    subcommands: {
+      journal: {
+        summary: 'Query Hub journal events with filters',
+        optionNames: [
+          'kind',
+          'kind-prefix',
+          'ticket',
+          'trigger',
+          'assignment',
+          'since',
+          'limit',
+          'offline',
+          'dir',
+          'db',
+        ],
+        examples: [
+          'superagent debug journal --since 1h --limit 50',
+          'superagent debug journal --ticket T-1234abcd --kind-prefix assignment.',
+        ],
+      },
+      triggers: {
+        summary: 'List recent triggers and routing dispositions',
+        optionNames: ['disposition', 'source', 'since', 'limit', 'offline', 'dir', 'db'],
+        examples: ['superagent debug triggers --source github --since 2h --limit 20'],
+      },
+      queues: {
+        summary: 'Inspect pending, retrying, and dead effect/outbox queue items',
+        optionNames: ['queue', 'state', 'kind', 'ticket', 'limit', 'offline', 'dir', 'db'],
+        examples: [
+          'superagent debug queues --state dead',
+          'superagent debug queues --queue outbox',
+        ],
+      },
+      ticket: {
+        summary: 'Inspect full diagnostic snapshot of a ticket',
+        args: '<ticketId>',
+        optionNames: ['ticket', 'offline', 'dir', 'db'],
+        examples: ['superagent debug ticket T-1234abcd --json'],
+      },
+      assignment: {
+        summary: 'Inspect an assignment or read its archive log files',
+        args: '<assignmentId>',
+        optionNames: ['assignment', 'logs', 'tail', 'offline', 'dir', 'db'],
+        examples: [
+          'superagent debug assignment A-1234abcd',
+          'superagent debug assignment A-1234abcd --logs stderr.log --tail 50',
+        ],
+      },
+      state: {
+        summary: 'Inspect Hub state tables (plans, questions, proposals, deps, kv, cron)',
+        args: '<plans|questions|proposals|deps|kv|cron>',
+        optionNames: ['status', 'limit', 'offline', 'dir', 'db'],
+        examples: ['superagent debug state plans --limit 10'],
+      },
+      bundle: {
+        summary: 'Generate a shareable diagnostic bundle in Markdown or JSON',
+        args: '[ref]',
+        optionNames: ['scope', 'ref', 'ticket', 'since', 'format', 'out', 'offline', 'dir', 'db'],
+        examples: [
+          'superagent debug bundle T-1234abcd --since 2h --out /tmp/debug.md',
+          'superagent debug bundle --format json',
+        ],
+      },
+    },
+    examples: [
+      'superagent debug journal --since 1h --limit 50',
+      'superagent debug queues --state retrying',
+      'superagent debug assignment A-1234abcd --logs stderr.log --tail 40',
+    ],
+  },
+  mcp: {
+    summary: 'Start read-only stdio MCP server for external coding agents',
+    group: 'admin',
+    options: {
+      offline: {
+        type: 'boolean',
+        default: false,
+        description: 'Serve diagnostic tools directly from local SQLite in read-only mode',
+      },
+      dir: {
+        type: 'string',
+        valueHint: '<dir>',
+        description: 'Hub data directory when using --offline',
+      },
+      db: {
+        type: 'string',
+        valueHint: '<path>',
+        description: 'Explicit SQLite database path when using --offline',
+      },
+    },
+    examples: ['superagent mcp --hub http://localhost:8787 --token <readonly-token>'],
+  },
+  plugin: {
+    summary: 'Manage, authenticate, and self-check sa-ext/v1 plugins',
+    group: 'admin',
+    args: '<list|install|setup|update|remove|reload|logs|test|auth>',
+    options: {
+      dir: {
+        type: 'string',
+        valueHint: '<dir>',
+        group: 'Paths & installation',
+        description: 'Hub data directory whose plugins/ folder is managed (default: ~/.superagent)',
+      },
+      link: {
+        type: 'boolean',
+        default: false,
+        group: 'Paths & installation',
+        description: 'Install a local directory plugin as a live link pointer instead of copying',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        group: 'Paths & installation',
+        description: 'Overwrite an existing installation or force removal',
+      },
+      ref: {
+        type: 'string',
+        valueHint: '<ref>',
+        group: 'Paths & installation',
+        description: 'Git branch, tag, or version ref when installing or updating',
+      },
+      source: {
+        type: 'string',
+        valueHint: '<src>',
+        group: 'Paths & installation',
+        description: 'Override the package source URL or path during `plugin update`',
+      },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Setup & execution',
+        description: 'Approve and execute declared prerequisite/setup commands without prompting',
+      },
+      'run-prerequisites': {
+        type: 'boolean',
+        default: false,
+        group: 'Setup & execution',
+        description: 'Run declared prerequisite installation commands during install/setup/update',
+      },
+      'skip-setup': {
+        type: 'boolean',
+        default: false,
+        group: 'Setup & execution',
+        description: 'Skip running declared setup steps during install/setup/update',
+      },
+      tail: {
+        type: 'string',
+        valueHint: '<bytes>',
+        group: 'Setup & execution',
+        description: 'Show only the trailing N bytes of install logs in `plugin logs`',
+      },
+      timeout: {
+        type: 'string',
+        valueHint: '<dur>',
+        group: 'Setup & execution',
+        description: 'Timeout duration for `plugin test` or `plugin auth` (e.g. 15s, 5m)',
+      },
+      mode: {
+        type: 'string',
+        valueHint: '<mode>',
+        group: 'Authentication',
+        description: 'Preferred auth mode (device_code, browser_redirect, external_cli)',
+      },
+      session: {
+        type: 'string',
+        valueHint: '<sessionId>',
+        group: 'Authentication',
+        description:
+          'Resume polling an existing authorization session instead of starting a new one (always polls until completion)',
+      },
+      logout: {
+        type: 'boolean',
+        default: false,
+        group: 'Authentication',
+        description: 'Clear stored authentication credentials for the integration',
+      },
+      wait: {
+        type: 'boolean',
+        default: false,
+        group: 'Authentication',
+        description: 'Poll until authorization completes even when --json is set',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List installed plugins and prerequisite status',
+        optionNames: ['dir'],
+        examples: ['superagent plugin list', 'superagent plugin list --json'],
+      },
+      install: {
+        summary: 'Install a plugin from a local directory, .tgz, github:, or npm: source',
+        args: '<src>',
+        optionNames: ['dir', 'link', 'force', 'yes', 'run-prerequisites', 'skip-setup', 'ref'],
+        examples: [
+          'superagent plugin install ./plugins/github --link --yes',
+          'superagent plugin install github:org/repo --ref v1.0.0 --yes',
+        ],
+      },
+      setup: {
+        summary: 'Run declared setup steps and prerequisites for an installed plugin',
+        args: '<id>',
+        optionNames: ['dir', 'yes', 'run-prerequisites', 'skip-setup'],
+        examples: ['superagent plugin setup github --yes'],
+      },
+      update: {
+        summary: 'Update an installed plugin',
+        args: '<id>',
+        optionNames: ['source', 'ref', 'dir', 'yes', 'run-prerequisites', 'skip-setup'],
+        examples: ['superagent plugin update github --ref v1.2.0 --yes'],
+      },
+      remove: {
+        summary: 'Uninstall a plugin',
+        args: '<id>',
+        optionNames: ['dir', 'force'],
+        examples: ['superagent plugin remove github'],
+      },
+      reload: {
+        summary: 'Hot-reload a plugin on the running Hub',
+        args: '<id>',
+        optionNames: [],
+        examples: ['superagent plugin reload github'],
+      },
+      logs: {
+        summary: 'Read install/setup logs for a plugin',
+        args: '<id>',
+        optionNames: ['dir', 'tail'],
+        examples: ['superagent plugin logs github --tail 4096'],
+      },
+      test: {
+        summary: 'Run sa-ext/v1 initialize and health/check conformance test against a plugin',
+        args: '<dirOrId>',
+        optionNames: ['dir', 'timeout'],
+        examples: ['superagent plugin test ./plugins/github --timeout 15s'],
+      },
+      auth: {
+        summary: 'Authenticate or log out a plugin integration on the Hub',
+        args: '<integrationId>',
+        optionNames: ['mode', 'session', 'logout', 'wait', 'timeout'],
+        examples: [
+          'superagent plugin auth github-main',
+          'superagent plugin auth github-main --session <sessionId> --wait',
+          'superagent plugin auth github-main --logout',
+        ],
+      },
+    },
+    examples: [
+      'superagent plugin list',
+      'superagent plugin install ./plugins/github --link --yes',
+      'superagent plugin auth github-main',
+    ],
+  },
+  pause: {
+    summary: 'Pause Hub execution for all users (admin)',
+    group: 'admin',
+    options: {
+      reason: {
+        type: 'string',
+        valueHint: '<why>',
+        description: 'Optional reason recorded for pausing the Hub',
+      },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        description: 'Skip interactive confirmation prompt',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        description: 'Force pause without interactive confirmation',
+      },
+    },
+    examples: ['superagent pause --reason "maintenance" --yes'],
+  },
+  resume: {
+    summary: 'Resume paused Hub execution (admin)',
+    group: 'admin',
+    options: {},
+    examples: ['superagent resume'],
+  },
+  user: {
+    summary: 'Add a Hub user or rotate an existing token (admin)',
+    group: 'admin',
+    args: 'add <login>',
+    options: {
+      admin: {
+        type: 'boolean',
+        default: false,
+        description: 'Grant admin privileges to the user',
+      },
+      'readonly-debug': {
+        type: 'boolean',
+        default: false,
+        description: 'Issue a read-only diagnostic token restricted to debug/status endpoints',
+      },
+      rotate: {
+        type: 'boolean',
+        default: false,
+        description: 'Rotate the token if the user already exists',
+      },
+    },
+    subcommands: {
+      add: {
+        summary: 'Create a user or rotate their bearer token (admin)',
+        args: '<login>',
+        optionNames: ['admin', 'readonly-debug', 'rotate'],
+        examples: [
+          'superagent user add alice --admin',
+          'superagent user add ci-bot --readonly-debug',
+        ],
+      },
+    },
+    examples: ['superagent user add alice --admin', 'superagent user add ci --readonly-debug'],
+  },
+
+  feedback: {
+    summary: 'Label a routing decision for policy evaluation',
+    group: 'advanced',
+    args: '<ref> <correct|false_wake|missed_wake|bad_output>',
+    options: {
+      reason: {
+        type: 'string',
+        valueHint: '<why>',
+        description: 'Optional note explaining the feedback label',
+      },
+    },
+    examples: ['superagent feedback T-1234abcd false_wake --reason "bot comment"'],
+  },
+  replay: {
+    summary: 'Replay past decisions against a policy and check regressions',
+    group: 'advanced',
+    options: {
+      policy: {
+        type: 'string',
+        valueHint: '<rules.yaml>',
+        description: 'Path to a candidate rules.yaml policy file',
+      },
+    },
+    examples: ['superagent replay --policy ./rules.yaml'],
+  },
+  decide: {
+    summary: 'Record a standing human ruling in the decision log',
+    group: 'advanced',
+    args: '<topic> <quote...>',
+    options: {
+      kind: {
+        type: 'string',
+        valueHint: '<decided|wont_do>',
+        description: 'Ruling kind (decided or wont_do)',
+      },
+      scope: {
+        type: 'string',
+        valueHint: '<scope>',
+        description: 'Optional project or scope this ruling applies to',
+      },
+      ticket: {
+        type: 'string',
+        valueHint: '<id>',
+        description: 'Optional ticket ID linked to this ruling',
+      },
+    },
+    examples: ['superagent decide auth "always use short-lived tokens" --kind decided'],
+  },
+  decisions: {
+    summary: 'List recorded standing rulings',
+    group: 'advanced',
+    options: {
+      scope: {
+        type: 'string',
+        valueHint: '<scope>',
+        description: 'Filter rulings by scope',
+      },
+      topic: {
+        type: 'string',
+        valueHint: '<query>',
+        description: 'Filter rulings by topic',
+      },
+    },
+    examples: ['superagent decisions --scope backend'],
+  },
+  help: {
+    summary: 'Show CLI help for all commands or a specific command',
+    group: 'getting_started',
+    args: '[command] [subcommand]',
+    hiddenInUsage: true,
+    options: {
+      all: {
+        type: 'boolean',
+        default: false,
+        description: 'Include advanced and policy commands in the top-level listing',
+      },
+    },
+    examples: ['superagent help', 'superagent help --all', 'superagent help debug journal'],
+  },
+}
+
+function formatOptionLabel(name: string, def: OptionDef): string {
+  const flag = def.short ? `--${name}, -${def.short}` : `--${name}`
+  if (def.type === 'string') return `${flag} ${def.valueHint ?? `<${name}>`}`
+  return flag
+}
+
+function formatAlignedRows(rows: [string, string][], indent = '  ', minPad = 24): string[] {
+  const maxLeft = rows.reduce((m, [l]) => Math.max(m, l.length), 0)
+  const width = Math.min(Math.max(maxLeft + 2, minPad), 36)
+  return rows.flatMap(([left, right]) => {
+    if (left.length + 2 <= width) {
+      return [`${indent}${left.padEnd(width)}${right}`]
+    }
+    return [`${indent}${left}`, `${indent}${' '.repeat(width)}${right}`]
+  })
+}
+
+function buildTopLevelUsage(includeAdvanced: boolean): string {
+  const lines: string[] = ['usage: superagent <command> [options]']
+  for (const group of GROUP_META) {
+    if (group.advancedOnly && !includeAdvanced) continue
+    const entries = Object.entries(COMMAND_REGISTRY).filter(
+      ([, def]) => def.group === group.id && !def.hiddenInUsage,
+    )
+    if (entries.length === 0) continue
+    lines.push('')
+    lines.push(`${group.title}:`)
+    const rows: [string, string][] = entries.map(([name, def]) => [
+      def.args ? `${name} ${def.args}` : name,
+      def.usageSummary ?? def.summary,
+    ])
+    lines.push(...formatAlignedRows(rows, '  ', 26))
+  }
+  lines.push('')
+  if (!includeAdvanced) {
+    lines.push(
+      'Run `superagent help --all` for feedback/replay/decisions, or `superagent <cmd> --help`.',
+    )
+  } else {
+    lines.push('Run `superagent <cmd> [subcommand] --help` for detailed options and examples.')
+  }
+  lines.push('Global flags: --hub <url> --token <token> --json --version --help')
+  return lines.join('\n')
+}
+
+export const USAGE = buildTopLevelUsage(false)
+export const USAGE_ALL = buildTopLevelUsage(true)
+
+function renderOptionSections(optionEntries: [string, OptionDef][]): string[] {
+  if (optionEntries.length === 0) return []
+  const grouped = new Map<string, [string, OptionDef][]>()
+  for (const entry of optionEntries) {
+    const key = entry[1].group ?? 'Options'
+    const bucket = grouped.get(key) ?? []
+    bucket.push(entry)
+    grouped.set(key, bucket)
+  }
+  const lines: string[] = []
+  for (const [title, entries] of grouped) {
+    lines.push('')
+    lines.push(`${title}:`)
+    const rows: [string, string][] = entries.map(([name, def]) => [
+      formatOptionLabel(name, def),
+      def.description,
+    ])
+    lines.push(...formatAlignedRows(rows, '  ', 24))
+  }
+  return lines
+}
+
+function renderGlobalOptions(): string[] {
+  const rows: [string, string][] = Object.entries(GLOBAL_OPTION_DEFS).map(([name, def]) => [
+    formatOptionLabel(name, def),
+    def.description,
+  ])
+  return ['', 'Global options:', ...formatAlignedRows(rows, '  ', 24)]
+}
+
+export function commandUsage(cmd?: string, subcmd?: string): string {
+  if (!cmd || !(cmd in COMMAND_REGISTRY)) return USAGE
+  const def = COMMAND_REGISTRY[cmd]
+  const sub = subcmd && def.subcommands ? def.subcommands[subcmd] : undefined
+
+  if (sub && subcmd) {
+    const synopsisParts = ['usage: superagent', cmd, subcmd]
+    if (sub.args) synopsisParts.push(sub.args)
+    synopsisParts.push('[options]')
+    const lines: string[] = [synopsisParts.join(' '), '', sub.summary]
+    const allowed = sub.optionNames ?? Object.keys(def.options)
+    const optionEntries = allowed
+      .filter((name) => name in def.options)
+      .map((name): [string, OptionDef] => [name, def.options[name]])
+    lines.push(...renderOptionSections(optionEntries))
+    lines.push(...renderGlobalOptions())
+    if (sub.examples?.length) {
+      lines.push('')
+      lines.push('Examples:')
+      for (const ex of sub.examples) lines.push(`  ${ex}`)
+    }
+    return lines.join('\n')
+  }
+
+  const synopsisParts = ['usage: superagent', cmd]
+  if (def.args) synopsisParts.push(def.args)
+  if (Object.keys(def.options).length > 0 || cmd !== 'help') synopsisParts.push('[options]')
+  const lines: string[] = [synopsisParts.join(' '), '', def.summary]
+
+  if (def.subcommands && Object.keys(def.subcommands).length > 0) {
+    lines.push('')
+    lines.push('Subcommands:')
+    const subRows: [string, string][] = Object.entries(def.subcommands).map(([name, s]) => [
+      s.args ? `${name} ${s.args}` : name,
+      s.summary,
+    ])
+    lines.push(...formatAlignedRows(subRows, '  ', 24))
+  }
+
+  lines.push(...renderOptionSections(Object.entries(def.options)))
+  lines.push(...renderGlobalOptions())
+
+  if (def.examples?.length) {
+    lines.push('')
+    lines.push('Examples:')
+    for (const ex of def.examples) lines.push(`  ${ex}`)
+  }
+  return lines.join('\n')
+}
+
+type ParseOptionSpec = { type: 'string' | 'boolean'; short?: string; default?: string | boolean }
+
+function toParseOptions(defs: Record<string, OptionDef>): Record<string, ParseOptionSpec> {
+  const out: Record<string, ParseOptionSpec> = {}
+  for (const [name, def] of Object.entries(defs)) {
+    out[name] = {
+      type: def.type,
+      ...(def.short !== undefined ? { short: def.short } : {}),
+      ...(def.default !== undefined ? { default: def.default } : {}),
+    }
+  }
+  return out
+}
+
+const GLOBAL_PARSE_OPTIONS = toParseOptions(GLOBAL_OPTION_DEFS)
+
+const VALUE_FLAGS_BEFORE_CMD = new Set(['--hub', '--token', '--dir', '--port'])
+
+function normalizeTokenArgs(argv: string[]): string[] {
+  // Tokens are base64url and may start with '-', which parseArgs would refuse as the value of
+  // `--token <value>`; the next argument is always the token.
+  return argv.flatMap((a, i) =>
+    a === '--token' && i + 1 < argv.length
+      ? []
+      : argv[i - 1] === '--token' && i > 0
+        ? [`--token=${a}`]
+        : [a],
+  )
+}
+
+function peekCommandNormalized(args: string[]): { cmd?: string; subcmd?: string } {
+  let cmd: string | undefined
+  let cmdValueFlags = VALUE_FLAGS_BEFORE_CMD
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--') {
+      if (!cmd) return { cmd: args[i + 1], subcmd: args[i + 2] }
+      return { cmd, subcmd: args[i + 1] }
+    }
+    if (a.startsWith('-')) {
+      const eq = a.indexOf('=')
+      const flag = eq >= 0 ? a.slice(0, eq) : a
+      if (eq < 0 && cmdValueFlags.has(flag)) i++
+      continue
+    }
+    if (!cmd) {
+      cmd = a
+      if (cmd in COMMAND_REGISTRY) {
+        const def = COMMAND_REGISTRY[cmd]
+        const flags = new Set<string>(['--hub', '--token'])
+        for (const [optName, optDef] of Object.entries(def.options)) {
+          if (optDef.type === 'string') {
+            flags.add(`--${optName}`)
+            if (optDef.short) flags.add(`-${optDef.short}`)
+          }
+        }
+        cmdValueFlags = flags
+      }
+      continue
+    }
+    return { cmd, subcmd: a }
+  }
+  return { cmd }
+}
+
+export function peekCommand(argv: string[]): { cmd?: string; subcmd?: string } {
+  return peekCommandNormalized(normalizeTokenArgs(argv))
+}
+
+export interface Opts {
+  hub?: string
+  token?: string
+  json: boolean
+  help: boolean
+  version: boolean
+  wait: boolean
+  follow: boolean
+  timeout?: string
+  reason?: string
+  policy?: string
+  kind?: string
+  scope?: string
+  ticket?: string
+  topic?: string
+  admin?: string | boolean
+  rotate: boolean
+  dir?: string
+  port?: string
+  force: boolean
+  'no-start': boolean
+  'no-project': boolean
+  link: boolean
+  yes: boolean
+  'run-prerequisites': boolean
+  'skip-setup': boolean
+  all: boolean
+  'token-stdin': boolean
+  'readonly-debug': boolean
+  'kind-prefix'?: string
+  trigger?: string
+  assignment?: string
+  since?: string
+  limit?: string
+  disposition?: string
+  source?: string
+  queue?: string
+  state?: string
+  status?: string
+  logs?: string
+  tail?: string
+  ref?: string
+  mode?: string
+  session?: string
+  logout: boolean
+  format?: string
+  out?: string
+  offline: boolean
+  db?: string
+  // projects add
+  name?: string
+  'git-url'?: string
+  branch?: string
+  'owner-role'?: string
+  description?: string
+  // roles add
+  prompt?: string
+  'prompt-file'?: string
+  model?: string
+  workers?: string
+  collaboration?: string
+  'thinking-level'?: string
+  skills?: string
+}
+
+export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
+  const args = normalizeTokenArgs(argv)
+  const { cmd, subcmd } = peekCommandNormalized(args)
+  let cmdOpts: Record<string, ParseOptionSpec> = {}
+  if (cmd && cmd in COMMAND_REGISTRY) {
+    const def = COMMAND_REGISTRY[cmd]
+    const sub = subcmd && def.subcommands ? def.subcommands[subcmd] : undefined
+    if (sub?.optionNames) {
+      const allowedDefs: Record<string, OptionDef> = {}
+      for (const name of sub.optionNames) {
+        if (name in def.options) allowedDefs[name] = def.options[name]
+      }
+      cmdOpts = toParseOptions(allowedDefs)
+    } else {
+      cmdOpts = toParseOptions(def.options)
+    }
+  }
+  const options = { ...GLOBAL_PARSE_OPTIONS, ...cmdOpts }
+  try {
+    const parsed = parseArgs({
+      args,
+      options,
+      allowPositionals: true,
+    })
+    const v = parsed.values as Record<string, unknown>
+    return {
+      cmd,
+      positionals: parsed.positionals,
+      values: {
+        hub: typeof v.hub === 'string' ? v.hub : undefined,
+        token: typeof v.token === 'string' ? v.token : undefined,
+        json: Boolean(v.json),
+        help: Boolean(v.help),
+        version: Boolean(v.version),
+        wait: Boolean(v.wait),
+        follow: Boolean(v.follow),
+        timeout: typeof v.timeout === 'string' ? v.timeout : undefined,
+        reason: typeof v.reason === 'string' ? v.reason : undefined,
+        policy: typeof v.policy === 'string' ? v.policy : undefined,
+        kind: typeof v.kind === 'string' ? v.kind : undefined,
+        scope: typeof v.scope === 'string' ? v.scope : undefined,
+        ticket: typeof v.ticket === 'string' ? v.ticket : undefined,
+        topic: typeof v.topic === 'string' ? v.topic : undefined,
+        admin: typeof v.admin === 'string' || typeof v.admin === 'boolean' ? v.admin : undefined,
+        rotate: Boolean(v.rotate),
+        dir: typeof v.dir === 'string' ? v.dir : undefined,
+        port: typeof v.port === 'string' ? v.port : undefined,
+        force: Boolean(v.force),
+        'no-start': Boolean(v['no-start']),
+        'no-project': Boolean(v['no-project']),
+        link: Boolean(v.link),
+        yes: Boolean(v.yes),
+        'run-prerequisites': Boolean(v['run-prerequisites']),
+        'skip-setup': Boolean(v['skip-setup']),
+        all: Boolean(v.all),
+        'token-stdin': Boolean(v['token-stdin']),
+        'readonly-debug': Boolean(v['readonly-debug']),
+        'kind-prefix': typeof v['kind-prefix'] === 'string' ? v['kind-prefix'] : undefined,
+        trigger: typeof v.trigger === 'string' ? v.trigger : undefined,
+        assignment: typeof v.assignment === 'string' ? v.assignment : undefined,
+        since: typeof v.since === 'string' ? v.since : undefined,
+        limit: typeof v.limit === 'string' ? v.limit : undefined,
+        disposition: typeof v.disposition === 'string' ? v.disposition : undefined,
+        source: typeof v.source === 'string' ? v.source : undefined,
+        queue: typeof v.queue === 'string' ? v.queue : undefined,
+        state: typeof v.state === 'string' ? v.state : undefined,
+        status: typeof v.status === 'string' ? v.status : undefined,
+        logs: typeof v.logs === 'string' ? v.logs : undefined,
+        tail: typeof v.tail === 'string' ? v.tail : undefined,
+        ref: typeof v.ref === 'string' ? v.ref : undefined,
+        mode: typeof v.mode === 'string' ? v.mode : undefined,
+        session: typeof v.session === 'string' ? v.session : undefined,
+        logout: Boolean(v.logout),
+        format: typeof v.format === 'string' ? v.format : undefined,
+        out: typeof v.out === 'string' ? v.out : undefined,
+        offline: Boolean(v.offline),
+        db: typeof v.db === 'string' ? v.db : undefined,
+        name: typeof v.name === 'string' ? v.name : undefined,
+        'git-url': typeof v['git-url'] === 'string' ? v['git-url'] : undefined,
+        branch: typeof v.branch === 'string' ? v.branch : undefined,
+        'owner-role': typeof v['owner-role'] === 'string' ? v['owner-role'] : undefined,
+        description: typeof v.description === 'string' ? v.description : undefined,
+        prompt: typeof v.prompt === 'string' ? v.prompt : undefined,
+        'prompt-file': typeof v['prompt-file'] === 'string' ? v['prompt-file'] : undefined,
+        model: typeof v.model === 'string' ? v.model : undefined,
+        workers: typeof v.workers === 'string' ? v.workers : undefined,
+        collaboration: typeof v.collaboration === 'string' ? v.collaboration : undefined,
+        'thinking-level': typeof v['thinking-level'] === 'string' ? v['thinking-level'] : undefined,
+        skills: typeof v.skills === 'string' ? v.skills : undefined,
+      },
+    }
+  } catch (e) {
+    // parseArgs throws TypeError for unknown options / missing values; the caller prints usage.
+    throw new UsageError(e instanceof Error ? e.message : String(e))
+  }
+}

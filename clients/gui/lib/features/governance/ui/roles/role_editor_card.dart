@@ -1,0 +1,919 @@
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/config/model_presets.dart';
+import '../../../../core/models/hub_models.dart';
+import '../../state/governance_bloc.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/role_avatar.dart';
+import 'role_card.dart';
+import '../shared/thinking_level_options.dart';
+
+/// Validates role editor fields and returns a localized error message, or `null` when valid.
+String? validateRoleForm({
+  required String name,
+  required List<String> workers,
+  String collaboration = 'delegate',
+  required String modelId,
+  required Iterable<String> existingRoleNames,
+  String? editingOriginalName,
+}) {
+  final cleanName = name.trim();
+  if (cleanName.isEmpty) {
+    return '请填写角色名称';
+  }
+  if (RegExp(r'[\s@]').hasMatch(cleanName)) {
+    return '角色名称不能包含空格或 @ 符号';
+  }
+  final duplicate = existingRoleNames.any(
+    (r) => r == cleanName && r != editingOriginalName,
+  );
+  if (duplicate) {
+    return '角色名称「$cleanName」已存在';
+  }
+  if (collaboration != 'solo' && workers.isEmpty) {
+    return '请至少选择一个或填写一个执行器';
+  }
+  if (modelId.trim().isEmpty) {
+    return '请选择或填写调度模型标识';
+  }
+  return null;
+}
+
+/// Form card for creating or editing a `roles.yaml` entry.
+class RoleEditorCard extends StatefulWidget {
+  final GovernanceState gov;
+  final RoleView? initialRole;
+  final VoidCallback onCancel;
+  final void Function(RoleView role, String? renameFrom) onSave;
+  final bool embeddedInDialog;
+
+  const RoleEditorCard({
+    super.key,
+    required this.gov,
+    this.initialRole,
+    required this.onCancel,
+    required this.onSave,
+    this.embeddedInDialog = false,
+  });
+
+  @override
+  State<RoleEditorCard> createState() => _RoleEditorCardState();
+}
+
+class _RoleEditorCardState extends State<RoleEditorCard> {
+  static const _customModelSentinel = '__custom_model__';
+
+  static const _collabOptionLabels = <String, String>{
+    '独立完成（直接交付结果）': 'solo',
+    '委派协同（拆分任务分配）': 'delegate',
+    '完成后送审（需经审核）': 'review',
+  };
+
+  static const _defaultModelsByProvider =
+      ModelPresets.defaultRoleModelsByProvider;
+
+  static const _maxReworkOptions = <String, int>{
+    '系统默认（3 次）': -1,
+    '不返工（0 次）': 0,
+    '最多 1 次': 1,
+    '最多 2 次': 2,
+    '最多 3 次': 3,
+    '最多 4 次': 4,
+    '最多 5 次': 5,
+  };
+
+  static const _maxLeadAnswersOptions = <String, int>{
+    '系统默认（2 次）': -1,
+    '不自答（0 次）': 0,
+    '最多 1 次': 1,
+    '最多 2 次': 2,
+    '最多 3 次': 3,
+    '最多 5 次': 5,
+  };
+
+  final _nameController = TextEditingController();
+  final _avatarController = TextEditingController();
+  final _customModelController = TextEditingController();
+  final _workersFallbackController = TextEditingController();
+  final _promptController = TextEditingController();
+
+  bool _advancedOpen = false;
+  bool _advancedModelCustomized = false;
+  String _collaboration = 'solo';
+  String _providerName = 'anthropic';
+  String _providerKind = 'approved_saas';
+  String _modelId = 'claude-opus-5-5';
+  String _thinkingLevel = kDefaultThinkingSentinel;
+  bool _customModelMode = false;
+  Set<String> _selectedWorkers = {};
+  Set<String> _selectedSkills = {};
+  Set<String> _selectedMcpServers = {};
+  int _maxReworkChoice = -1;
+  bool _leadFirstAnswer = false;
+  bool _leadFirstCustomized = false;
+  int _maxLeadAnswersChoice = -1;
+  String? _editingOriginalName;
+  String? _formError;
+
+  @override
+  void initState() {
+    super.initState();
+    final role = widget.initialRole;
+    if (role != null) {
+      _advancedModelCustomized = true;
+      _editingOriginalName = role.name;
+      _nameController.text = role.name;
+      _avatarController.text = role.avatar ?? '';
+      _collaboration = role.collaboration;
+      _providerName = role.providerName.isNotEmpty
+          ? role.providerName
+          : 'anthropic';
+      _providerKind = role.providerKind.isNotEmpty
+          ? role.providerKind
+          : 'approved_saas';
+      _modelId = role.modelId;
+      _thinkingLevel = role.thinkingLevel ?? kDefaultThinkingSentinel;
+      _customModelController.text = role.modelId;
+      _selectedWorkers = role.workers.toSet();
+      _selectedSkills = role.skills.toSet();
+      _selectedMcpServers = role.mcpServers.toSet();
+      _workersFallbackController.text = role.workers.join(', ');
+      _maxReworkChoice = role.maxRework ?? -1;
+      _leadFirstAnswer = role.leadFirstAnswer ?? (role.collaboration != 'solo');
+      _leadFirstCustomized = role.leadFirstAnswer != null;
+      _maxLeadAnswersChoice = role.maxLeadAnswers ?? -1;
+      _promptController.text = role.prompt;
+      return;
+    }
+
+    final catalog = widget.gov.modelCatalog;
+    final firstProfile = widget.gov.profiles.firstOrNull;
+    final defaultProvider = firstProfile?.providerName.isNotEmpty == true
+        ? firstProfile!.providerName
+        : (catalog?.defaultProvider?.isNotEmpty == true
+              ? catalog!.defaultProvider!
+              : 'anthropic');
+    final defaultKind = firstProfile?.providerKind.isNotEmpty == true
+        ? firstProfile!.providerKind
+        : (defaultProvider == 'ollama' ? 'private' : 'approved_saas');
+    final catalogModels =
+        catalog?.modelIdsForProvider(defaultProvider) ?? const [];
+    final defaultModel = firstProfile?.model?.isNotEmpty == true
+        ? firstProfile!.model!
+        : (defaultProvider == catalog?.defaultProvider &&
+                  catalog?.defaultModelId?.isNotEmpty == true
+              ? catalog!.defaultModelId!
+              : (catalogModels.firstOrNull ??
+                    _defaultModelsByProvider[defaultProvider]?.first ??
+                    'claude-opus-5-5'));
+    _providerName = defaultProvider;
+    _providerKind = defaultKind;
+    _modelId = defaultModel;
+    _customModelController.text = defaultModel;
+    _selectedWorkers = firstProfile != null ? {firstProfile.id} : {};
+    _workersFallbackController.text = firstProfile?.id ?? '';
+  }
+
+  bool get _isDirty {
+    final r = widget.initialRole;
+    final workers = _workerItems().isNotEmpty
+        ? _selectedWorkers.toList()
+        : _workersFallbackController.text
+              .split(',')
+              .map((w) => w.trim())
+              .where((w) => w.isNotEmpty)
+              .toList();
+    if (r == null) {
+      return _nameController.text.trim().isNotEmpty ||
+          _promptController.text.trim().isNotEmpty ||
+          _avatarController.text.trim().isNotEmpty;
+    }
+    return _nameController.text.trim() != r.name ||
+        _promptController.text.trim() != r.prompt ||
+        _avatarController.text.trim() != (r.avatar ?? '') ||
+        _collaboration != r.collaboration ||
+        _thinkingLevel != (r.thinkingLevel ?? kDefaultThinkingSentinel) ||
+        _leadFirstAnswer !=
+            (r.leadFirstAnswer ?? (r.collaboration != 'solo')) ||
+        _maxLeadAnswersChoice != (r.maxLeadAnswers ?? -1) ||
+        !setEquals(workers.toSet(), r.workers.toSet()) ||
+        !setEquals(_selectedSkills, r.skills.toSet());
+  }
+
+  Future<void> _handleCancel() async {
+    if (_isDirty && _editingOriginalName != null) {
+      final discard = await showConfirmActionDialog(
+        context,
+        title: '放弃未保存的角色修改？',
+        description: '当前角色配置有尚未保存的更改，关闭后将丢失。',
+        confirmLabel: '放弃修改',
+        destructive: true,
+      );
+      if (!discard) return;
+    }
+    widget.onCancel();
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _avatarController.dispose();
+    _customModelController.dispose();
+    _workersFallbackController.dispose();
+    _promptController.dispose();
+    super.dispose();
+  }
+
+  Map<String, String> _providerNameItems() {
+    final map = <String, String>{};
+    void addProvider(String raw) {
+      final key = raw.trim();
+      if (key.isEmpty || map.containsValue(key)) return;
+      map[roleProviderLabel(key)] = key;
+    }
+
+    final catalog = widget.gov.modelCatalog;
+    if (catalog != null && catalog.providers.isNotEmpty) {
+      for (final p in catalog.providers) {
+        addProvider(p.id);
+      }
+    }
+    for (final p in widget.gov.profiles) {
+      addProvider(p.providerName);
+    }
+    for (final r in widget.gov.roles) {
+      addProvider(r.providerName);
+    }
+    if (catalog == null || catalog.providers.isEmpty) {
+      for (final key in kRoleProviderLabels.keys) {
+        addProvider(key);
+      }
+    }
+    addProvider(_providerName);
+    return map;
+  }
+
+  Map<String, String> _modelIdItems() {
+    final models = <String>{};
+    final catalog = widget.gov.modelCatalog;
+    if (catalog != null) {
+      models.addAll(catalog.modelIdsForProvider(_providerName));
+    }
+    for (final p in widget.gov.profiles) {
+      final m = p.model?.trim();
+      if (m != null && m.isNotEmpty && p.providerName == _providerName) {
+        models.add(m);
+      }
+    }
+    for (final r in widget.gov.roles) {
+      if (r.providerName == _providerName && r.modelId.trim().isNotEmpty) {
+        models.add(r.modelId.trim());
+      }
+    }
+    if (catalog == null || catalog.modelIdsForProvider(_providerName).isEmpty) {
+      for (final m in _defaultModelsByProvider[_providerName] ?? const []) {
+        models.add(m);
+      }
+    }
+    if (!_customModelMode && _modelId.trim().isNotEmpty) {
+      models.add(_modelId.trim());
+    }
+    return <String, String>{
+      for (final m in models) m: m,
+      '手动输入其他模型…': _customModelSentinel,
+    };
+  }
+
+  Map<String, String> _workerItems() {
+    final map = <String, String>{};
+    for (final p in widget.gov.profiles) {
+      final agentText = p.agent.trim();
+      final label = agentText.isEmpty ? p.id : '${p.id}（$agentText）';
+      map[label] = p.id;
+    }
+    for (final w in _selectedWorkers) {
+      if (w.isNotEmpty && !map.containsValue(w)) {
+        map[w] = w;
+      }
+    }
+    return map;
+  }
+
+  Map<String, String> _skillItems() {
+    final map = <String, String>{};
+    for (final s in widget.gov.skills) {
+      final desc = s.description?.trim();
+      final label = desc != null && desc.isNotEmpty
+          ? '${s.name} — ${desc.length > 36 ? "${desc.substring(0, 36)}…" : desc}'
+          : s.name;
+      map[label] = s.name;
+    }
+    for (final name in _selectedSkills) {
+      if (name.isNotEmpty && !map.containsValue(name)) {
+        map[name] = name;
+      }
+    }
+    return map;
+  }
+
+  void _onWorkersChanged(Set<String> next) {
+    FleetProfileView? firstMatch;
+    for (final p in widget.gov.profiles) {
+      if (next.contains(p.id)) {
+        firstMatch = p;
+        break;
+      }
+    }
+    setState(() {
+      _selectedWorkers = next;
+      if (firstMatch != null) {
+        if (firstMatch.providerKind.isNotEmpty) {
+          _providerKind = firstMatch.providerKind;
+        }
+        if (!_advancedModelCustomized) {
+          if (firstMatch.providerName.isNotEmpty) {
+            _providerName = firstMatch.providerName;
+          }
+          final catalogDefault = widget.gov.modelCatalog
+              ?.modelIdsForProvider(_providerName)
+              .firstOrNull;
+          final matchedModel = firstMatch.model?.trim().isNotEmpty == true
+              ? firstMatch.model!.trim()
+              : (catalogDefault ??
+                    _defaultModelsByProvider[_providerName]?.firstOrNull);
+          if (matchedModel != null && matchedModel.isNotEmpty) {
+            _modelId = matchedModel;
+            _customModelController.text = matchedModel;
+          }
+        }
+      }
+    });
+  }
+
+  void _onProviderChanged(String? next) {
+    if (next == null || next.isEmpty) return;
+    final matchingProfile = widget.gov.profiles
+        .where((p) => p.providerName == next)
+        .firstOrNull;
+    final catalogModels =
+        widget.gov.modelCatalog?.modelIdsForProvider(next) ?? const [];
+    final suggestedModel =
+        matchingProfile?.model ??
+        catalogModels.firstOrNull ??
+        _defaultModelsByProvider[next]?.firstOrNull ??
+        _modelId;
+    setState(() {
+      _advancedModelCustomized = true;
+      _providerName = next;
+      if (matchingProfile != null && matchingProfile.providerKind.isNotEmpty) {
+        _providerKind = matchingProfile.providerKind;
+      } else if (next == 'ollama') {
+        _providerKind = 'private';
+      }
+      if (!_customModelMode && suggestedModel.isNotEmpty) {
+        _modelId = suggestedModel;
+        _customModelController.text = suggestedModel;
+      }
+    });
+  }
+
+  void _save() {
+    final workerMap = _workerItems();
+    final workers = workerMap.isNotEmpty
+        ? _selectedWorkers.toList()
+        : _workersFallbackController.text
+              .split(',')
+              .map((w) => w.trim())
+              .where((w) => w.isNotEmpty)
+              .toList();
+    final effectiveModel = _customModelMode
+        ? _customModelController.text.trim()
+        : _modelId.trim();
+    final error = validateRoleForm(
+      name: _nameController.text,
+      workers: workers,
+      collaboration: _collaboration,
+      modelId: effectiveModel,
+      existingRoleNames: widget.gov.roles.map((r) => r.name),
+      editingOriginalName: _editingOriginalName,
+    );
+    if (error != null) {
+      setState(() => _formError = error);
+      return;
+    }
+    setState(() => _formError = null);
+    final rawAvatar = _avatarController.text.trim();
+    final usesWorkers = _collaboration != 'solo' || workers.isNotEmpty;
+    final role = RoleView(
+      name: _nameController.text.trim(),
+      avatar: rawAvatar.isEmpty ? null : rawAvatar,
+      prompt: _promptController.text.trim(),
+      providerKind: _providerKind.trim(),
+      providerName: _providerName.trim(),
+      modelId: effectiveModel,
+      thinkingLevel: _thinkingLevel == kDefaultThinkingSentinel
+          ? null
+          : _thinkingLevel,
+      workers: workers,
+      skills: _selectedSkills.toList()..sort(),
+      mcpServers: _selectedMcpServers.toList()..sort(),
+      collaboration: _collaboration,
+      maxRework: _collaboration == 'solo'
+          ? null
+          : (_maxReworkChoice >= 0 ? _maxReworkChoice : null),
+      leadFirstAnswer: usesWorkers ? _leadFirstAnswer : null,
+      maxLeadAnswers:
+          usesWorkers && _leadFirstAnswer && _maxLeadAnswersChoice >= 0
+          ? _maxLeadAnswersChoice
+          : null,
+    );
+    widget.onSave(role, _editingOriginalName);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final providerItems = _providerNameItems();
+    final modelItems = _modelIdItems();
+    final workerItems = _workerItems();
+    final skillItems = _skillItems();
+
+    final formContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _editingOriginalName == null
+                    ? '新建角色'
+                    : '编辑角色：$_editingOriginalName',
+                style: theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            if (widget.embeddedInDialog)
+              AppIconButton(
+                key: const Key('shell.roles.closeEditorButton'),
+                semanticLabel: '关闭编辑器',
+                variant: FButtonVariant.ghost,
+                size: FButtonSizeVariant.xs,
+                onPress: widget.gov.isSaving ? null : _handleCancel,
+                child: const Icon(FLucideIcons.x, size: 15),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        FTextField(
+          key: const Key('shell.roles.nameField'),
+          control: FTextFieldControl.managed(
+            controller: _nameController,
+            onChange: (_) => setState(() {}),
+          ),
+          label: const Text('角色名称'),
+          hint: '例如：开发工程师 / 调研助理 / 代码审查员',
+        ),
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: RoleAvatar(
+                roleName: _nameController.text.trim().isEmpty
+                    ? '?'
+                    : _nameController.text.trim(),
+                avatar: _avatarController.text.trim(),
+                size: 36,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: FTextField(
+                key: const Key('shell.roles.avatarField'),
+                control: FTextFieldControl.managed(
+                  controller: _avatarController,
+                  onChange: (_) => setState(() {}),
+                ),
+                label: const Text('角色头像（可选）'),
+                hint: '点击下方表情选择，或粘贴表情 / 图片链接',
+              ),
+            ),
+            if (_avatarController.text.trim().isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: FButton(
+                  key: const Key('shell.roles.avatarClear'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => setState(() {
+                    _avatarController.clear();
+                  }),
+                  child: const Text('清除'),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final emoji in kRoleAvatarPresets)
+              FButton(
+                key: Key('shell.roles.avatarPreset.$emoji'),
+                variant: _avatarController.text.trim() == emoji
+                    ? FButtonVariant.primary
+                    : FButtonVariant.outline,
+                size: FButtonSizeVariant.xs,
+                mainAxisSize: MainAxisSize.min,
+                onPress: () => setState(() {
+                  _avatarController.text = emoji;
+                }),
+                child: Text(emoji),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: FSelect<String>(
+                key: const Key('shell.roles.collabSelect'),
+                label: const Text('协作模式'),
+                hint: '选择协作方式',
+                items: _collabOptionLabels,
+                control: FSelectControl.lifted(
+                  value: _collaboration,
+                  onChange: (v) {
+                    if (v != null) {
+                      setState(() {
+                        _collaboration = v;
+                        if (!_leadFirstCustomized) {
+                          _leadFirstAnswer = v != 'solo';
+                        }
+                      });
+                    }
+                  },
+                ),
+              ),
+            ),
+            if (_collaboration != 'solo') ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: FSelect<int>(
+                  key: const Key('shell.roles.maxReworkSelect'),
+                  label: const Text('最大返工次数'),
+                  hint: '选择返工上限',
+                  items: _maxReworkOptions,
+                  control: FSelectControl.lifted(
+                    value: _maxReworkOptions.containsValue(_maxReworkChoice)
+                        ? _maxReworkChoice
+                        : -1,
+                    onChange: (v) {
+                      if (v != null) {
+                        setState(() => _maxReworkChoice = v);
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (workerItems.isNotEmpty)
+          FMultiSelect<String>(
+            key: const Key('shell.roles.workersSelect'),
+            label: Text(
+              _collaboration == 'solo' ? '可选执行器（留空则由角色直接完成）' : '可用执行器',
+            ),
+            hint: Text(
+              _collaboration == 'solo' ? '可选：不选则由角色亲自完成' : '点击选择可用执行器',
+            ),
+            items: workerItems,
+            control: FMultiValueControl.lifted(
+              value: _selectedWorkers,
+              onChange: _onWorkersChanged,
+            ),
+            contentEmptyBuilder: (_, style) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
+              child: Text(
+                '暂无可用执行器',
+                style: style.emptyTextStyle,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          )
+        else
+          FTextField(
+            key: const Key('shell.roles.workersField'),
+            control: FTextFieldControl.managed(
+              controller: _workersFallbackController,
+            ),
+            label: Text(
+              _collaboration == 'solo'
+                  ? '可选执行器标识（留空则由角色直接完成）'
+                  : '执行器标识（多个请用逗号分隔）',
+            ),
+            hint: '输入已配置的执行器编号',
+          ),
+        if (skillItems.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          FMultiSelect<String>(
+            key: const Key('shell.roles.skillsSelect'),
+            label: const Text('绑定本地技能（可选）'),
+            hint: const Text('选择该角色执行时固定注入的本地 Skill'),
+            items: skillItems,
+            control: FMultiValueControl.lifted(
+              value: _selectedSkills,
+              onChange: (next) => setState(() => _selectedSkills = next),
+            ),
+            contentEmptyBuilder: (_, style) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
+              child: Text(
+                '暂无可用的本地技能',
+                style: style.emptyTextStyle,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ],
+        if (widget.gov.integrations.any((i) => i.isMcp)) ...[
+          const SizedBox(height: 10),
+          Text(
+            '授权 MCP Server（默认不授权，按需勾选）',
+            style: theme.typography.body.xs.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          for (final srv in widget.gov.integrations.where((i) => i.isMcp))
+            FCheckbox(
+              key: Key('shell.roles.mcp.${srv.id}'),
+              label: Text(
+                '${srv.name.isEmpty ? srv.id : srv.name} (${srv.id} · ${srv.accessMode == 'read_write' ? '读写' : '只读'})',
+                style: theme.typography.body.xs,
+              ),
+              value: _selectedMcpServers.contains(srv.id),
+              onChange: (v) => setState(() {
+                if (v) {
+                  _selectedMcpServers.add(srv.id);
+                } else {
+                  _selectedMcpServers.remove(srv.id);
+                }
+              }),
+            ),
+        ],
+        if (_collaboration != 'solo' ||
+            _selectedWorkers.isNotEmpty ||
+            _workersFallbackController.text.trim().isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: FCheckbox(
+                  key: const Key('shell.roles.leadFirstSwitch'),
+                  label: const Text('优先由角色回答执行器提问'),
+                  description: const Text('执行器遇到上下文内可解答的问题时，先由该角色自动解惑，减少打扰'),
+                  value: _leadFirstAnswer,
+                  onChange: (v) => setState(() {
+                    _leadFirstAnswer = v;
+                    _leadFirstCustomized = true;
+                  }),
+                ),
+              ),
+              if (_leadFirstAnswer) ...[
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 170,
+                  child: FSelect<int>(
+                    key: const Key('shell.roles.maxLeadAnswersSelect'),
+                    label: const Text('最大自答次数'),
+                    hint: '选择上限',
+                    items: _maxLeadAnswersOptions,
+                    control: FSelectControl.lifted(
+                      value:
+                          _maxLeadAnswersOptions.containsValue(
+                            _maxLeadAnswersChoice,
+                          )
+                          ? _maxLeadAnswersChoice
+                          : -1,
+                      onChange: (v) {
+                        if (v != null) {
+                          setState(() => _maxLeadAnswersChoice = v);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+        const SizedBox(height: 10),
+        FTextField(
+          key: const Key('shell.roles.promptField'),
+          control: FTextFieldControl.managed(controller: _promptController),
+          label: const Text('角色职责说明'),
+          hint: '描述该角色的职责范围、工作方式与汇报要求…',
+          maxLines: 3,
+        ),
+        const SizedBox(height: 8),
+        FocusableInteractiveControl(
+          key: const Key('shell.roles.advancedToggle'),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+          expanded: _advancedOpen,
+          onTap: () => setState(() => _advancedOpen = !_advancedOpen),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedDisclosureChevron(
+                  expanded: _advancedOpen,
+                  size: 14,
+                  color: theme.colors.mutedForeground,
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    _advancedModelCustomized
+                        ? '高级设置：调度模型（$_providerName / ${_customModelMode ? _customModelController.text.trim() : _modelId}${_thinkingLevel != kDefaultThinkingSentinel ? ' · ${thinkingLevelLabel(_thinkingLevel)}' : ''}）'
+                        : '高级设置：调度模型（跟随执行器：$_providerName / $_modelId${_thinkingLevel != kDefaultThinkingSentinel ? ' · ${thinkingLevelLabel(_thinkingLevel)}' : ''}）',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedDisclosure(
+          expanded: _advancedOpen,
+          builder: (_) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: FSelect<String>(
+                      key: const Key('shell.roles.providerNameSelect'),
+                      label: const Text('模型服务商'),
+                      hint: '选择服务商',
+                      items: providerItems,
+                      control: FSelectControl.lifted(
+                        value: _providerName,
+                        onChange: _onProviderChanged,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FSelect<String>(
+                      key: const Key('shell.roles.modelIdSelect'),
+                      label: const Text('使用模型'),
+                      hint: '选择模型',
+                      items: modelItems,
+                      control: FSelectControl.lifted(
+                        value: _customModelMode
+                            ? _customModelSentinel
+                            : _modelId,
+                        onChange: (v) {
+                          if (v == null) return;
+                          setState(() {
+                            _advancedModelCustomized = true;
+                            if (v == _customModelSentinel) {
+                              _customModelMode = true;
+                              if (_customModelController.text.isEmpty) {
+                                _customModelController.text = _modelId;
+                              }
+                            } else {
+                              _customModelMode = false;
+                              _modelId = v;
+                              _customModelController.text = v;
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_customModelMode) ...[
+                const SizedBox(height: 8),
+                FTextField(
+                  key: const Key('shell.roles.modelIdField'),
+                  control: FTextFieldControl.managed(
+                    controller: _customModelController,
+                    onChange: (_) => _advancedModelCustomized = true,
+                  ),
+                  label: const Text('自定义模型标识'),
+                  hint: '输入完整模型名称',
+                ),
+              ],
+              const SizedBox(height: 8),
+              FSelect<String>(
+                key: const Key('shell.roles.thinkingSelect'),
+                label: const Text('思考强度'),
+                hint: '选择思考强度',
+                items: thinkingLevelSelectItems(
+                  allowedLevels: kAllThinkingLevels,
+                  currentValue: _thinkingLevel == kDefaultThinkingSentinel
+                      ? null
+                      : _thinkingLevel,
+                ),
+                control: FSelectControl.lifted(
+                  value: _thinkingLevel,
+                  onChange: (v) {
+                    if (v != null) {
+                      setState(() => _thinkingLevel = v);
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_formError != null || widget.gov.saveError != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colors.destructive.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: theme.colors.destructive.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Text(
+              _formError ?? widget.gov.saveError!,
+              key: const Key('shell.roles.formError'),
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.destructive,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            FButton(
+              key: const Key('shell.roles.saveButton'),
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              prefix: widget.gov.isSaving
+                  ? const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: FCircularProgress(
+                        size: FCircularProgressSizeVariant.xs,
+                      ),
+                    )
+                  : null,
+              onPress: widget.gov.isSaving ? null : _save,
+              child: Text(widget.gov.isSaving ? '保存中…' : '保存并应用'),
+            ),
+            const SizedBox(width: 8),
+            FButton(
+              key: const Key('shell.roles.cancelButton'),
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: widget.gov.isSaving ? null : _handleCancel,
+              child: const Text('取消'),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    if (widget.embeddedInDialog) {
+      return KeyedSubtree(
+        key: const Key('shell.roles.editorCard'),
+        child: formContent,
+      );
+    }
+    return FCard(
+      key: const Key('shell.roles.editorCard'),
+      child: Padding(padding: const EdgeInsets.all(14), child: formContent),
+    );
+  }
+}

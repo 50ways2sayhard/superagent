@@ -1,0 +1,513 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:superagent_gui/app/app.dart';
+import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/storage/connection_storage.dart';
+import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/tickets/ui/inspector/artifact_search_bar.dart';
+
+import 'support/fake_transport.dart';
+
+void main() {
+  group('DeliverableView source metadata', () {
+    test('fromJson parses project, plan, and sourceSession fields', () {
+      final ticketDeliv = DeliverableView.fromJson(const {
+        'reportId': 12,
+        'ticketId': 'T-12',
+        'ticketTitle': 'Audit Auth',
+        'assignmentId': 'A-12',
+        'role': 'writer',
+        'projectId': 'proj_alpha',
+        'project': 'alpha',
+        'planId': 5,
+        'planSlug': 'auth-hardening',
+        'planTitle': 'Auth Hardening',
+        'sourceSession': {'kind': 'ticket', 'ticketId': 'T-12'},
+        'status': 'ready',
+        'kind': 'report',
+        'title': 'Auth Audit',
+        'at': 1000,
+      });
+      expect(ticketDeliv.projectId, 'proj_alpha');
+      expect(ticketDeliv.project, 'alpha');
+      expect(ticketDeliv.planId, 5);
+      expect(ticketDeliv.planSlug, 'auth-hardening');
+      expect(ticketDeliv.planTitle, 'Auth Hardening');
+      expect(ticketDeliv.sourceSessionKind, 'ticket');
+      expect(ticketDeliv.hasSourceTicket, isTrue);
+      expect(ticketDeliv.hasSourcePlan, isTrue);
+      expect(ticketDeliv.canJumpToSource, isTrue);
+
+      final planDeliv = DeliverableView.fromJson(const {
+        'reportId': -1000001,
+        'ticketId': 'plan:v2-rollout',
+        'assignmentId': 'plan:7:artifact:spec',
+        'sourceSession': {
+          'kind': 'plan',
+          'planId': 7,
+          'planSlug': 'v2-rollout',
+        },
+        'status': 'ready',
+        'kind': 'document',
+        'curated': true,
+        'title': 'Rollout Spec',
+        'at': 2000,
+      });
+      expect(planDeliv.planId, 7);
+      expect(planDeliv.resolvedPlanSlug, 'v2-rollout');
+      expect(planDeliv.hasSourceTicket, isFalse);
+      expect(planDeliv.hasSourcePlan, isTrue);
+      expect(planDeliv.canJumpToSource, isTrue);
+    });
+  });
+
+  testWidgets(
+    'Global Artifacts tab excludes handoffs, searches project/kind, and jumps back to ticket/plan',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = FakeTransport(
+        initialProjects: const [
+          ProjectView(
+            name: 'acme/app',
+            kind: 'git',
+            gitUrl: 'https://github.com/acme/app.git',
+          ),
+          ProjectView(
+            name: 'beta/api',
+            kind: 'git',
+            gitUrl: 'https://github.com/beta/api.git',
+          ),
+        ],
+      );
+      fake.currentDeliverables = const [
+        DeliverableView(
+          reportId: 101,
+          ticketId: 'T-101',
+          ticketTitle: 'Fix cumulative usage',
+          assignmentId: 'A-1',
+          role: 'coder',
+          projectId: 'proj_acme',
+          project: 'acme/app',
+          sourceSessionKind: 'ticket',
+          status: 'ready',
+          kind: 'report',
+          title: 'Auth Audit Report',
+          body: 'Detailed findings.',
+          at: 3000,
+        ),
+        DeliverableView(
+          reportId: -1000001,
+          ticketId: 'plan:v2-rollout',
+          ticketTitle: 'V2 Rollout',
+          assignmentId: 'plan:7:artifact:spec',
+          role: 'writer',
+          projectId: 'proj_beta',
+          project: 'beta/api',
+          planId: 7,
+          planSlug: 'v2-rollout',
+          planTitle: 'V2 Rollout',
+          sourceSessionKind: 'plan',
+          status: 'ready',
+          kind: 'document',
+          curated: true,
+          title: 'Rollout Spec',
+          body: 'Checklist for rollout.',
+          at: 2500,
+        ),
+        DeliverableView(
+          reportId: 102,
+          ticketId: 'T-101',
+          ticketTitle: 'Fix cumulative usage',
+          assignmentId: 'A-2',
+          role: 'coder',
+          project: 'acme/app',
+          status: 'ready',
+          kind: 'handoff',
+          title: 'Internal Handoff Note',
+          body: 'Should never appear.',
+          at: 4000,
+        ),
+      ];
+
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      layoutCubit.openWork(mode: 'artifacts');
+      await tester.pumpAndSettle();
+
+      // Excludes handoff from rows; redundant subheader is gone.
+      expect(
+        find.byKey(const Key('shell.board.view.artifacts')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('全部产物'), findsNothing);
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsMatchCount')),
+        findsNothing,
+      );
+      expect(find.text('Internal Handoff Note'), findsNothing);
+      expect(find.text('Auth Audit Report'), findsOneWidget);
+      expect(find.text('Rollout Spec'), findsOneWidget);
+
+      // Search by project name.
+      final searchField = find.byKey(
+        const Key('shell.rightPanel.artifactsSearch'),
+      );
+      await tester.enterText(searchField, 'beta/api');
+      await tester.pumpAndSettle();
+      expect(find.text('Rollout Spec'), findsOneWidget);
+      expect(find.text('Auth Audit Report'), findsNothing);
+
+      // Search by kind key/label.
+      await tester.enterText(searchField, 'report');
+      await tester.pumpAndSettle();
+      expect(find.text('Auth Audit Report'), findsOneWidget);
+      expect(find.text('Rollout Spec'), findsNothing);
+
+      // Clear search and jump back to originating ticket conversation from dialog.
+      await tester.enterText(searchField, '');
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('shell.inspector.deliverable.101')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.artifactDialog')), findsOneWidget);
+      expect(find.text('查看原会话'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('shell.artifactDialog.jumpToSource')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.artifactDialog')), findsNothing);
+      expect(
+        find.byKey(const Key('shell.rightPanel.taskDetail')),
+        findsOneWidget,
+      );
+
+      // Close task detail back to Work Artifacts library, then jump to plan.
+      await tester.tap(
+        find.byKey(const Key('shell.ticketInspector.closeButton')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('shell.board.view.artifacts')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('shell.inspector.deliverable.-1000001')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.artifactDialog')), findsOneWidget);
+      expect(find.text('查看所属计划'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('shell.artifactDialog.jumpToSource')),
+      );
+      await tester.pumpAndSettle();
+      expect(layoutCubit.state.section, NavSection.work);
+      expect(layoutCubit.state.boardViewMode, 'plans');
+    },
+  );
+
+  testWidgets(
+    'GitHub-style artifact search bar supports autocomplete, keyboard nav, negation, active pills, and clear',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = FakeTransport(
+        initialProjects: const [
+          ProjectView(
+            name: 'acme/app',
+            kind: 'git',
+            gitUrl: 'https://github.com/acme/app.git',
+          ),
+          ProjectView(
+            name: 'beta/api',
+            kind: 'git',
+            gitUrl: 'https://github.com/beta/api.git',
+          ),
+        ],
+      );
+      fake.currentDeliverables = const [
+        DeliverableView(
+          reportId: 101,
+          ticketId: 'T-101',
+          ticketTitle: 'Fix cumulative usage',
+          assignmentId: 'A-1',
+          role: 'coder',
+          projectId: 'proj_acme',
+          project: 'acme/app',
+          sourceSessionKind: 'ticket',
+          status: 'ready',
+          kind: 'report',
+          title: 'Auth Audit Report',
+          body: 'Detailed findings.',
+          at: 3000,
+        ),
+        DeliverableView(
+          reportId: -1000001,
+          ticketId: 'plan:v2-rollout',
+          ticketTitle: 'V2 Rollout',
+          assignmentId: 'plan:7:artifact:spec',
+          role: 'writer',
+          projectId: 'proj_beta',
+          project: 'beta/api',
+          planId: 7,
+          planSlug: 'v2-rollout',
+          planTitle: 'V2 Rollout',
+          sourceSessionKind: 'plan',
+          status: 'ready',
+          kind: 'document',
+          curated: true,
+          title: 'Rollout Spec',
+          body: 'Checklist for rollout.',
+          at: 2500,
+        ),
+      ];
+
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      layoutCubit.openWork(mode: 'artifacts');
+      await tester.pumpAndSettle();
+
+      final searchField = find.byKey(
+        const Key('shell.rightPanel.artifactsSearch'),
+      );
+
+      // 1. Tap search field -> opens autocomplete popover with qualifiers & quick filters.
+      await tester.tap(searchField);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactSuggestions')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const Key('shell.rightPanel.artifactSuggestion.qual.project'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const Key('shell.rightPanel.artifactSuggestion.quick.is.curated'),
+        ),
+        findsOneWidget,
+      );
+
+      // 2. Click project: -> transitions to project values; click beta/api -> filters & closes.
+      await tester.tap(
+        find.byKey(
+          const Key('shell.rightPanel.artifactSuggestion.qual.project'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const Key('shell.rightPanel.artifactSuggestion.val.project.beta/api'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(
+          const Key('shell.rightPanel.artifactSuggestion.val.project.beta/api'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactSuggestions')),
+        findsNothing,
+      );
+      expect(find.text('匹配 1 / 2'), findsOneWidget);
+      expect(find.text('Rollout Spec'), findsOneWidget);
+      expect(find.text('Auth Audit Report'), findsNothing);
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactChip.project:beta/api')),
+        findsOneWidget,
+      );
+
+      // 3. Remove active pill -> restores all artifacts.
+      await tester.tap(
+        find.byKey(
+          const Key('shell.rightPanel.artifactChip.project:beta/api.remove'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsMatchCount')),
+        findsNothing,
+      );
+      expect(find.text('Auth Audit Report'), findsOneWidget);
+      expect(find.text('Rollout Spec'), findsOneWidget);
+
+      // 4. Keyboard completion: type `ro` -> Tab inserts `role:` -> ArrowDown + Enter picks first value.
+      await tester.tap(searchField);
+      await tester.pumpAndSettle();
+      await tester.enterText(searchField, 'ro');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const Key('shell.rightPanel.artifactSuggestion.val.role.coder'),
+        ),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('匹配 1 / 2'), findsOneWidget);
+
+      // 5. Clear button clears query and closes popover.
+      await tester.tap(
+        find.byKey(const Key('shell.rightPanel.artifactsSearch.clear')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsMatchCount')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactSuggestions')),
+        findsNothing,
+      );
+
+      // 6. Negation filters out matching role.
+      await tester.enterText(searchField, '-role:coder');
+      await tester.pumpAndSettle();
+      expect(find.text('匹配 1 / 2'), findsOneWidget);
+      expect(find.text('Rollout Spec'), findsOneWidget);
+      expect(find.text('Auth Audit Report'), findsNothing);
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactChip.-role:coder')),
+        findsOneWidget,
+      );
+
+      // 7. Filtered empty state exposes clear filters button.
+      await tester.enterText(searchField, 'definitely-no-match');
+      await tester.pumpAndSettle();
+      expect(find.text('匹配 0 / 2'), findsOneWidget);
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsClearFilters')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('shell.rightPanel.artifactsClearFilters')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsMatchCount')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'ArtifactQueryEditingController highlights qualifiers, negations, and IME composing underline',
+    (tester) async {
+      late TextSpan builtSpan;
+      final controller = ArtifactQueryEditingController();
+      addTearDown(controller.dispose);
+      controller.value = const TextEditingValue(
+        text: 'project:acme -role:coder inbox',
+        selection: TextSelection.collapsed(offset: 30),
+        composing: TextRange(start: 25, end: 28),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.light().copyWith(
+            extensions: const [AppVisualTokens.light],
+          ),
+          home: FTheme(
+            data: systemCjkLightDesktopTheme,
+            child: Builder(
+              builder: (context) {
+                builtSpan = controller.buildTextSpan(
+                  context: context,
+                  style: const TextStyle(fontSize: 13),
+                  withComposing: true,
+                );
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      final spans = builtSpan.children!.whereType<TextSpan>().toList();
+      final combined = spans.map((s) => s.text ?? '').join();
+      expect(combined, 'project:acme -role:coder inbox');
+
+      final posKey = spans.firstWhere((s) => s.text == 'project:');
+      final posVal = spans.firstWhere((s) => s.text == 'acme');
+      expect(posKey.style?.color, isNot(equals(null)));
+      expect(posVal.style?.color, AppVisualTokens.light.link);
+      expect(posVal.style?.fontWeight, FontWeight.w500);
+      expect(posVal.style?.backgroundColor, isNotNull);
+
+      final negKey = spans.firstWhere((s) => s.text == '-role:');
+      final negVal = spans.firstWhere((s) => s.text == 'coder');
+      expect(
+        negKey.style?.backgroundColor,
+        AppVisualTokens.light.dangerSurface,
+      );
+      expect(negVal.style?.color, AppVisualTokens.light.dangerText);
+      expect(negVal.style?.fontWeight, FontWeight.w500);
+
+      final composingSlice = spans.firstWhere((s) => s.text == 'inb');
+      expect(composingSlice.style?.decoration, TextDecoration.underline);
+    },
+  );
+}

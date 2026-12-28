@@ -1,0 +1,732 @@
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show GlobalCupertinoLocalizations;
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/config/app_defaults.dart';
+import '../core/local_hub/local_hub_models.dart';
+import '../core/theme/app_material_theme.dart';
+import '../core/theme/app_visual_tokens.dart';
+import '../core/platform/image_picker.dart';
+import '../core/platform/macos_window_chrome.dart';
+import '../core/platform/system_fonts.dart';
+import '../core/models/connection_models.dart';
+import '../features/connect/ui/connect_view.dart';
+import '../features/connect/state/connection_bloc.dart';
+import '../features/governance/state/governance_bloc.dart';
+import '../features/insights/state/insights_bloc.dart';
+import '../features/main_session/state/main_session_bloc.dart';
+import '../features/plans/state/plans_bloc.dart';
+import '../features/shell/ui/lobe_shell_view.dart';
+import '../features/shell/state/right_dock_cubit.dart';
+import '../features/terminal/state/terminal_session_registry.dart';
+import '../features/shell/state/shell_layout_cubit.dart';
+import '../core/widgets/app_icon_button.dart';
+import '../core/widgets/live_status_region.dart';
+import '../core/widgets/person_source_avatar.dart';
+import '../features/tickets/state/ticket_board_cubit.dart';
+import '../features/tickets/state/ticket_detail_bloc.dart';
+
+class SuperAgentGuiApp extends StatefulWidget {
+  final ConnectionBloc connectionBloc;
+  final ShellLayoutCubit? layoutCubit;
+
+  /// Defaults to one following [connectionBloc].
+  final GovernanceBloc? governanceBloc;
+
+  /// Defaults to one following [connectionBloc].
+  final InsightsBloc? insightsBloc;
+
+  /// Defaults to one following [connectionBloc].
+  final TicketBoardCubit? ticketBoardCubit;
+
+  /// Defaults to one following [connectionBloc] and the provided board, with
+  /// its poll off.
+  final TicketDetailBloc? ticketDetailBloc;
+
+  /// Defaults to one following [connectionBloc], the provided board and
+  /// detail bloc, with its poll off.
+  final MainSessionBloc? mainSessionBloc;
+
+  /// Defaults to one following [connectionBloc].
+  final PlansBloc? plansBloc;
+
+  /// Poll interval for the default [PlansBloc]; null keeps its catch-up poll
+  /// off (tests, since a periodic timer never lets `pumpAndSettle` return).
+  final Duration? plansPollInterval;
+
+  /// Relaxed catch-up poll interval for the default [PlansBloc] when the
+  /// WebSocket is connected.
+  final Duration? plansConnectedPollInterval;
+
+  /// Defaults to one following [connectionBloc].
+  final RightDockCubit? rightDockCubit;
+  final TerminalSessionRegistry? terminalSessionRegistry;
+  final ImagePickerPort? imagePicker;
+
+  const SuperAgentGuiApp({
+    required this.connectionBloc,
+    this.layoutCubit,
+    this.governanceBloc,
+    this.insightsBloc,
+    this.ticketBoardCubit,
+    this.ticketDetailBloc,
+    this.mainSessionBloc,
+    this.plansBloc,
+    this.plansPollInterval,
+    this.plansConnectedPollInterval,
+    this.rightDockCubit,
+    this.terminalSessionRegistry,
+    this.imagePicker,
+    super.key,
+  });
+
+  @override
+  State<SuperAgentGuiApp> createState() => _SuperAgentGuiAppState();
+}
+
+class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
+  TerminalSessionRegistry? _ownedTerminalRegistry;
+  AppLifecycleListener? _lifecycleListener;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycleListener = AppLifecycleListener(
+      onStateChange: _handleAppLifecycleStateChange,
+    );
+  }
+
+  void _handleAppLifecycleStateChange(AppLifecycleState state) {
+    final bloc = widget.connectionBloc;
+    if (bloc.isClosed) return;
+    switch (state) {
+      case AppLifecycleState.resumed:
+        bloc.add(const ConnectionLifecycleChanged(isForeground: true));
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        bloc.add(const ConnectionLifecycleChanged(isForeground: false));
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  TerminalSessionRegistry _resolveTerminalRegistry() {
+    final injected = widget.terminalSessionRegistry;
+    if (injected != null) return injected;
+    return _ownedTerminalRegistry ??= TerminalSessionRegistry(
+      connection: widget.connectionBloc,
+      reconnectDelay: AppDefaults.defaultTerminalReconnectDelay,
+      reconnectMaxDelay: AppDefaults.defaultTerminalReconnectMaxDelay,
+      reconnectMaxAttempts: AppDefaults.defaultTerminalReconnectMaxAttempts,
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = null;
+    _ownedTerminalRegistry?.dispose();
+    _ownedTerminalRegistry = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final connectionBloc = widget.connectionBloc;
+    final terminalRegistry = _resolveTerminalRegistry();
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider<ConnectionBloc>.value(value: connectionBloc),
+        // Not lazy: they must follow the connection from the first connect,
+        // before any view reads them. Order matters: each default reads the
+        // providers above it.
+        BlocProvider<TicketBoardCubit>(
+          lazy: false,
+          create: (_) =>
+              widget.ticketBoardCubit ??
+              TicketBoardCubit(connection: connectionBloc),
+        ),
+        BlocProvider<TicketDetailBloc>(
+          lazy: false,
+          create: (context) =>
+              widget.ticketDetailBloc ??
+              TicketDetailBloc(
+                connection: connectionBloc,
+                board: context.read<TicketBoardCubit>(),
+              ),
+        ),
+        BlocProvider<MainSessionBloc>(
+          lazy: false,
+          create: (context) =>
+              widget.mainSessionBloc ??
+              MainSessionBloc(
+                connection: connectionBloc,
+                board: context.read<TicketBoardCubit>(),
+                detail: context.read<TicketDetailBloc>(),
+              ),
+        ),
+        BlocProvider<GovernanceBloc>(
+          lazy: false,
+          create: (_) =>
+              widget.governanceBloc ??
+              GovernanceBloc(connection: connectionBloc),
+        ),
+        BlocProvider<InsightsBloc>(
+          lazy: false,
+          create: (_) =>
+              widget.insightsBloc ?? InsightsBloc(connection: connectionBloc),
+        ),
+        BlocProvider<PlansBloc>(
+          lazy: false,
+          create: (_) =>
+              widget.plansBloc ??
+              PlansBloc(
+                connection: connectionBloc,
+                pollInterval: widget.plansPollInterval,
+                connectedPollInterval: widget.plansConnectedPollInterval,
+              ),
+        ),
+        RepositoryProvider<TerminalSessionRegistry>.value(
+          value: terminalRegistry,
+        ),
+        RepositoryProvider<ImagePickerPort>.value(
+          value: widget.imagePicker ?? const FileSelectorImagePickerPort(),
+        ),
+        BlocProvider<RightDockCubit>(
+          lazy: false,
+          create: (context) {
+            final registry = context.read<TerminalSessionRegistry>();
+            return widget.rightDockCubit ??
+                RightDockCubit(
+                  connection: connectionBloc,
+                  onTabClosed: (tab) => registry.disposeTabById(tab.id),
+                  onReset: (tabs) =>
+                      registry.disposeAllByIds(tabs.map((t) => t.id)),
+                );
+          },
+        ),
+        BlocProvider<ShellLayoutCubit>(
+          create: (_) =>
+              widget.layoutCubit ??
+              ShellLayoutCubit(storage: connectionBloc.uiPreferencesStorage),
+        ),
+      ],
+      child: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
+        buildWhen: (prev, curr) =>
+            prev.darkModeOverride != curr.darkModeOverride,
+        builder: (context, layout) {
+          final platformBrightness =
+              MediaQuery.maybePlatformBrightnessOf(context) ??
+              WidgetsBinding.instance.platformDispatcher.platformBrightness;
+          final fTheme = layout.isDarkFor(platformBrightness)
+              ? systemCjkDarkDesktopTheme
+              : systemCjkLightDesktopTheme;
+          return MaterialApp(
+            title: _appTitle,
+            debugShowCheckedModeBanner: false,
+            theme: buildAppMaterialTheme(fTheme),
+            locale: const Locale('zh', 'CN'),
+            localizationsDelegates: const [
+              ...FLocalizations.localizationsDelegates,
+              GlobalMaterialLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+            ],
+            supportedLocales: const [
+              Locale('zh', 'CN'),
+              ...FLocalizations.supportedLocales,
+            ],
+            builder: (context, child) => FTheme(
+              data: fTheme,
+              child:
+                  BlocSelector<
+                    GovernanceBloc,
+                    GovernanceState,
+                    Map<String, SourceDisplayMeta>
+                  >(
+                    selector: (gov) {
+                      final out = <String, SourceDisplayMeta>{};
+                      for (final intg in gov.integrations) {
+                        if (intg.isPlugin) {
+                          final src = intg.pluginSourceName?.toLowerCase();
+                          if (src == null || src.isEmpty) continue;
+                          final display = intg.effectiveDisplay;
+                          out[src] = SourceDisplayMeta(
+                            source: src,
+                            label: display?.label ?? intg.name,
+                            avatar: display?.avatar,
+                            accentColorHex: display?.accentColor,
+                            humanChannel: intg.status.pluginMeta?.humanChannel,
+                            integrationId: intg.id,
+                          );
+                        }
+                      }
+                      return out;
+                    },
+                    builder: (context, sourceMap) => SourceDisplayScope(
+                      sources: sourceMap,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+            ),
+            home: BlocBuilder<ConnectionBloc, HubConnectionState>(
+              builder: (context, conn) {
+                final titleColor = Theme.of(context).colorScheme.primary
+                    .withValues(alpha: 1.0);
+                if (conn.isConnected && !conn.switchingHub) {
+                  return const LobeShellView();
+                }
+                if (conn.localHubSupported &&
+                    (conn.mode == HubConnectionMode.local ||
+                        conn.switchingHub) &&
+                    (conn.isLocalBootstrapping ||
+                        conn.localBootstrapStage ==
+                            LocalHubBootstrapStage.needsInit ||
+                        conn.localBootstrapStage ==
+                            LocalHubBootstrapStage.failed)) {
+                  return Title(
+                    title: _formatPageTitle(
+                      _localHubBootstrapPageTitle(conn.localBootstrapStage),
+                    ),
+                    color: titleColor,
+                    child: _LocalHubBootstrapView(conn: conn),
+                  );
+                }
+                if (!conn.switchingHub &&
+                    conn.phase == HubConnectionPhase.connecting &&
+                    conn.hubUrl.trim().isNotEmpty &&
+                    conn.token.trim().isNotEmpty) {
+                  return Title(
+                    title: _formatPageTitle('正在连接工作台'),
+                    color: titleColor,
+                    child: _AutoConnectingView(hubUrl: conn.hubUrl),
+                  );
+                }
+                return Title(
+                  title: _formatPageTitle('连接工作台'),
+                  color: titleColor,
+                  child: const ConnectView(),
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+const String _appTitle = 'SuperAgent';
+
+String _formatPageTitle(String viewTitle) {
+  final trimmed = viewTitle.trim();
+  if (trimmed.isEmpty) return _appTitle;
+  return '$trimmed - $_appTitle';
+}
+
+String _localHubBootstrapPageTitle(LocalHubBootstrapStage stage) =>
+    switch (stage) {
+      LocalHubBootstrapStage.checking => '正在检测本机服务',
+      LocalHubBootstrapStage.initializing => '正在初始化本机服务',
+      LocalHubBootstrapStage.starting => '正在启动本机服务',
+      LocalHubBootstrapStage.connecting => '正在连接本机工作台',
+      LocalHubBootstrapStage.needsInit => '初始化本机服务',
+      LocalHubBootstrapStage.failed => '本机服务启动失败',
+      LocalHubBootstrapStage.idle => '正在连接本机服务',
+    };
+
+class _AutoConnectingView extends StatelessWidget {
+  final String hubUrl;
+
+  const _AutoConnectingView({required this.hubUrl});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return FScaffold(
+      childPad: false,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: context.visualTokens.canvas),
+        child: Stack(
+          children: [
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: AppVisualTokens.headerHeight,
+              child: MacOsWindowDragArea(child: SizedBox.expand()),
+            ),
+            Center(
+              key: const Key('connect.autoReconnecting'),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: context.visualTokens.elevated,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusXl,
+                    ),
+                    border: Border.all(
+                      color: context.visualTokens.borderSubtle,
+                    ),
+                    boxShadow: context.visualTokens.floatingShadow,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: FCircularProgress(
+                            size: FCircularProgressSizeVariant.sm,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        LiveStatusRegion(
+                          label: '正在连接工作台… $hubUrl',
+                          kind: LiveStatusKind.status,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '正在连接工作台…',
+                                style: theme.typography.body.md.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                hubUrl,
+                                style: theme.typography.body.xs.copyWith(
+                                  color: theme.colors.mutedForeground,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FButton(
+                          key: const Key('connect.cancelAutoReconnect'),
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => context.read<ConnectionBloc>().add(
+                            const ConnectionDisconnected(),
+                          ),
+                          child: const Text('手动切换连接'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LocalHubBootstrapView extends StatefulWidget {
+  final HubConnectionState conn;
+
+  const _LocalHubBootstrapView({required this.conn});
+
+  @override
+  State<_LocalHubBootstrapView> createState() => _LocalHubBootstrapViewState();
+}
+
+class _LocalHubBootstrapViewState extends State<_LocalHubBootstrapView> {
+  final TextEditingController _portController = TextEditingController();
+
+  @override
+  void dispose() {
+    _portController.dispose();
+    super.dispose();
+  }
+
+  int? _parsedOverridePort() {
+    final raw = _portController.text.trim();
+    if (raw.isEmpty) return null;
+    final port = int.tryParse(raw);
+    if (port == null || port < 1 || port > 65535) return null;
+    return port;
+  }
+
+  String _stageTitle(LocalHubBootstrapStage stage) => switch (stage) {
+    LocalHubBootstrapStage.checking => '正在检测本机 SuperAgent 服务…',
+    LocalHubBootstrapStage.initializing => '正在初始化本机配置与执行器…',
+    LocalHubBootstrapStage.starting => '正在启动本机 SuperAgent 服务…',
+    LocalHubBootstrapStage.connecting => '正在验证身份并进入工作台…',
+    LocalHubBootstrapStage.needsInit => '首次使用：初始化本机 SuperAgent',
+    LocalHubBootstrapStage.failed => '无法启动本机 SuperAgent 服务',
+    LocalHubBootstrapStage.idle => '正在连接本机服务…',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final conn = widget.conn;
+    final stage = conn.localBootstrapStage;
+    final isNeedsInit = stage == LocalHubBootstrapStage.needsInit;
+    final isFailed = stage == LocalHubBootstrapStage.failed;
+    final isPortConflict =
+        conn.localFailureKind == LocalHubFailureKind.portConflict;
+
+    return FScaffold(
+      childPad: false,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: context.visualTokens.canvas),
+        child: Stack(
+          children: [
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: AppVisualTokens.headerHeight,
+              child: MacOsWindowDragArea(child: SizedBox.expand()),
+            ),
+            Center(
+              key: const Key('connect.localBootstrap'),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: context.visualTokens.elevated,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXl,
+                      ),
+                      border: Border.all(
+                        color: context.visualTokens.borderSubtle,
+                      ),
+                      boxShadow: context.visualTokens.floatingShadow,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              if (isNeedsInit)
+                                const Icon(FLucideIcons.sparkles, size: 22)
+                              else if (isFailed)
+                                Icon(
+                                  FLucideIcons.triangleAlert,
+                                  size: 22,
+                                  color: theme.colors.destructive,
+                                )
+                              else
+                                const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                  ),
+                                ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: LiveStatusRegion(
+                                  label: _stageTitle(stage),
+                                  kind: isFailed
+                                      ? LiveStatusKind.alert
+                                      : LiveStatusKind.status,
+                                  child: Text(
+                                    _stageTitle(stage),
+                                    style: theme.typography.body.md.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (conn.canCancelSwitch)
+                                AppIconButton(
+                                  key: const Key('connect.cancelSwitchButton'),
+                                  semanticLabel: '取消切换',
+                                  variant: FButtonVariant.ghost,
+                                  size: FButtonSizeVariant.xs,
+                                  onPress: () => context
+                                      .read<ConnectionBloc>()
+                                      .add(const ConnectionSwitchCancelled()),
+                                  child: const Icon(FLucideIcons.x, size: 16),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (isNeedsInit) ...[
+                            Text(
+                              '未在本机检测到配置文件（${conn.localInspection?.dataDir ?? '~/.superagent'}/hub.yaml）。'
+                              '你可以一键初始化本机服务并自动探测已安装的 Agent CLI，或直接连接已有的远程 SuperAgent 服务。',
+                              style: theme.typography.body.sm.copyWith(
+                                color: theme.colors.mutedForeground,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            FButton(
+                              key: const Key('connect.localInitButton'),
+                              onPress: () => context.read<ConnectionBloc>().add(
+                                const LocalHubInitializeAndStartRequested(),
+                              ),
+                              child: const Text('初始化并启动本机服务'),
+                            ),
+                            const SizedBox(height: 10),
+                            FButton(
+                              key: const Key('connect.switchToRemoteButton'),
+                              variant: FButtonVariant.outline,
+                              onPress: () => context.read<ConnectionBloc>().add(
+                                const LocalHubAutoStartCancelled(),
+                              ),
+                              child: const Text('连接其他服务'),
+                            ),
+                          ] else if (isFailed) ...[
+                            if (conn.errorMessage != null)
+                              Container(
+                                key: const Key('connect.localErrorBanner'),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: context.visualTokens.dangerSurface,
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusMd,
+                                  ),
+                                ),
+                                child: LiveStatusRegion(
+                                  label: conn.errorMessage!,
+                                  kind: LiveStatusKind.alert,
+                                  child: Text(
+                                    conn.errorMessage!,
+                                    style: theme.typography.body.sm.copyWith(
+                                      color: context.visualTokens.dangerText,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (conn.localLogTail != null &&
+                                conn.localLogTail!.trim().isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Container(
+                                key: const Key('connect.localLogTail'),
+                                constraints: const BoxConstraints(
+                                  maxHeight: 160,
+                                ),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: context.visualTokens.codeBg,
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusMd,
+                                  ),
+                                  border: Border.all(
+                                    color: context.visualTokens.hairline,
+                                  ),
+                                ),
+                                child: SingleChildScrollView(
+                                  child: SelectableText(
+                                    conn.localLogTail!,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontFamily: 'monospace',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (isPortConflict) ...[
+                              const SizedBox(height: 12),
+                              FTextField(
+                                key: const Key(
+                                  'connect.localPortOverrideField',
+                                ),
+                                control: FTextFieldControl.managed(
+                                  controller: _portController,
+                                ),
+                                label: const Text('改用其他本机端口启动（可选）'),
+                                hint: '例如 8788',
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                FButton(
+                                  key: const Key('connect.localRetryButton'),
+                                  mainAxisSize: MainAxisSize.min,
+                                  onPress: () =>
+                                      context.read<ConnectionBloc>().add(
+                                        LocalHubConnectRequested(
+                                          portOverride: _parsedOverridePort(),
+                                        ),
+                                      ),
+                                  child: const Text('重试启动'),
+                                ),
+                                if (conn.localLogFile != null &&
+                                    conn.localLogFile!.isNotEmpty)
+                                  FButton(
+                                    key: const Key(
+                                      'connect.localOpenLogButton',
+                                    ),
+                                    variant: FButtonVariant.outline,
+                                    mainAxisSize: MainAxisSize.min,
+                                    onPress: () => context
+                                        .read<ConnectionBloc>()
+                                        .revealLocalPath(conn.localLogFile!),
+                                    child: const Text('查看日志'),
+                                  ),
+                                FButton(
+                                  key: const Key(
+                                    'connect.switchToRemoteButton',
+                                  ),
+                                  variant: FButtonVariant.outline,
+                                  mainAxisSize: MainAxisSize.min,
+                                  onPress: () => context
+                                      .read<ConnectionBloc>()
+                                      .add(const LocalHubAutoStartCancelled()),
+                                  child: const Text('连接其他服务'),
+                                ),
+                              ],
+                            ),
+                          ] else ...[
+                            Text(
+                              conn.hubUrl,
+                              style: theme.typography.body.xs.copyWith(
+                                color: theme.colors.mutedForeground,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: FButton(
+                                key: const Key('connect.cancelAutoReconnect'),
+                                variant: FButtonVariant.outline,
+                                size: FButtonSizeVariant.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPress: () => context
+                                    .read<ConnectionBloc>()
+                                    .add(const LocalHubAutoStartCancelled()),
+                                child: const Text('连接其他服务'),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

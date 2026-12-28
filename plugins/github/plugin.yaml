@@ -1,0 +1,124 @@
+id: github
+name: GitHub
+version: 1.0.0
+description: 监听仓库 PR 与 Issue 变更、回复评论，支持 gh 登录态、授权登录与 Webhook。
+sourceName: github
+humanChannel: false
+display:
+  label: GitHub
+  avatar: lucide:git-pull-request
+  accentColor: "#24292F"
+requirements:
+  protocol: sa-ext/v1
+  hub: ">=0.6.0"
+  os:
+    - darwin
+    - linux
+    - win32
+prerequisites:
+  - id: gh
+    label: GitHub CLI (gh)
+    kind: binary
+    command: gh
+    checkArgs:
+      - --version
+    optional: true
+    install:
+      darwin: brew install gh
+      linux: brew install gh
+      win32: winget install GitHub.cli
+      manualUrl: https://cli.github.com
+auth:
+  mode: device_code
+  loginCommand: gh auth login
+  description: 默认复用本机 gh 登录态（gh auth login），也可切换为 GitHub Device Flow（自动存入 Hub Credential Vault）或 PAT。
+entry:
+  command: node
+  args:
+    - ./index.mjs
+capabilities:
+  channel: true
+  notices: true
+  webhookTransform: true
+  auth: true
+configSchema:
+  - key: authMode
+    label: 鉴权方式
+    type: enum
+    defaultValue: gh
+    section: basic
+    options:
+      - value: gh
+        label: 本机 gh CLI 登录态
+      - value: device_code
+        label: GitHub Device Flow (Vault)
+      - value: token
+        label: Personal Access Token
+      - value: webhook_only
+        label: 仅被动 Webhook
+  - key: repos
+    label: 监听仓库（可选）
+    type: string_list
+    placeholder: owner/repo, owner/*（用于范围过滤与轮询）
+    section: basic
+  - key: botLogin
+    label: 机器人 / 本人登录名（可选）
+    type: string
+    placeholder: 用于忽略自身评论与识别 @提及
+    section: basic
+  - key: pollIntervalSec
+    label: 轮询间隔（秒）
+    type: number
+    defaultValue: 60
+    description: 零公网 ETag 轮询间隔（秒）；设为 0 关闭轮询。
+    section: basic
+  - key: oauthClientId
+    label: OAuth App Client ID（可选）
+    type: string
+    placeholder: authMode=device_code 时填写
+    section: advanced
+  - key: oauthScope
+    label: OAuth Scope
+    type: string
+    defaultValue: repo read:user
+    section: advanced
+  - key: oauthBaseUrl
+    label: OAuth Base URL
+    type: string
+    defaultValue: https://github.com
+    placeholder: GitHub Enterprise 可填 https://ghe.example.com
+    section: advanced
+  - key: apiBaseUrl
+    label: API Base URL
+    type: string
+    defaultValue: https://api.github.com
+    placeholder: GitHub Enterprise 可填 https://ghe.example.com/api/v3
+    section: advanced
+  - key: token
+    label: Personal Access Token（可选）
+    type: secret
+    placeholder: authMode=token 时填写
+    section: advanced
+  - key: webhookSecret
+    label: Webhook 验签密钥（可选）
+    type: secret
+    description: 配置后才启用 Webhook 接收并校验 X-Hub-Signature-256（HMAC-SHA256）；留空默认关闭并拒绝未验签请求。
+    placeholder: 校验 X-Hub-Signature-256（HMAC-SHA256）
+    section: advanced
+  - key: allowUnauthenticated
+    label: 允许未验签 Webhook（不推荐）
+    type: boolean
+    defaultValue: false
+    description: 未配置 webhookSecret 时默认拒绝未验签请求（fail-closed）；仅在受信任内网且 authMode=webhook_only 时显式开启。
+    section: advanced
+  - key: ghBinary
+    label: gh 路径
+    type: string
+    defaultValue: gh
+    placeholder: gh 或 /opt/homebrew/bin/gh
+    section: advanced
+  - key: allowedEvents
+    label: 允许的事件类型（可选）
+    type: string_list
+    placeholder: 留空接收全部，如 merged,closed,comment
+    section: advanced

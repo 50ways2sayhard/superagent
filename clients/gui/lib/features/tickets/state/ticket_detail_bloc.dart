@@ -1,0 +1,1267 @@
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../../data/repositories/ticket_repository.dart';
+import '../../../data/sync/connection_session_port.dart';
+import '../../../data/sync/hub_sync_coordinator.dart';
+import 'ticket_board_cubit.dart';
+import 'ticket_merge.dart';
+
+/// Accumulated on-demand raw stream tail state for one worker Assignment.
+class RunStreamState extends Equatable {
+  static const int maxEvents = 1500;
+  static const int maxStderrBytes = 65536;
+
+  final String assignmentId;
+  final List<RunStreamLine> events;
+  final String stderr;
+  final int nextOffset;
+  final int nextStderrOffset;
+  final bool running;
+  final bool restricted;
+  final String? restrictionReason;
+  final bool hasMore;
+  final bool loading;
+  final String? error;
+
+  const RunStreamState({
+    required this.assignmentId,
+    this.events = const [],
+    this.stderr = '',
+    this.nextOffset = 0,
+    this.nextStderrOffset = 0,
+    this.running = false,
+    this.restricted = false,
+    this.restrictionReason,
+    this.hasMore = false,
+    this.loading = false,
+    this.error,
+  });
+
+  RunStreamState copyWith({
+    List<RunStreamLine>? events,
+    String? stderr,
+    int? nextOffset,
+    int? nextStderrOffset,
+    bool? running,
+    bool? restricted,
+    String? restrictionReason,
+    bool clearRestrictionReason = false,
+    bool? hasMore,
+    bool? loading,
+    String? error,
+    bool clearError = false,
+  }) {
+    return RunStreamState(
+      assignmentId: assignmentId,
+      events: events ?? this.events,
+      stderr: stderr ?? this.stderr,
+      nextOffset: nextOffset ?? this.nextOffset,
+      nextStderrOffset: nextStderrOffset ?? this.nextStderrOffset,
+      running: running ?? this.running,
+      restricted: restricted ?? this.restricted,
+      restrictionReason: clearRestrictionReason
+          ? null
+          : (restrictionReason ?? this.restrictionReason),
+      hasMore: hasMore ?? this.hasMore,
+      loading: loading ?? this.loading,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    assignmentId,
+    events,
+    stderr,
+    nextOffset,
+    nextStderrOffset,
+    running,
+    restricted,
+    restrictionReason,
+    hasMore,
+    loading,
+    error,
+  ];
+}
+
+/// The ticket open in the Right Panel, or none.
+class TicketDetailState extends Equatable {
+  final String? openTicketId;
+
+  /// The open ticket's summary from the board; null while it is not listed.
+  final TicketSummary? ticket;
+  final List<TicketMessage> messages;
+  final List<TicketInput> inputs;
+  final List<TicketActivity> activity;
+  final Map<String, dynamic>? assignee;
+  final List<TraceEntryView> trace;
+  final Map<String, TraceEntryView> runDetails;
+  final Set<String> loadingRunIds;
+  final Map<String, RunStreamState> runStreams;
+  final SessionContextView? contextSnapshot;
+  final String contextTarget;
+  final bool loadingContext;
+  final bool compactingContext;
+  final List<DeliverableView> deliverables;
+  final bool loadingDeliverables;
+  final List<DeliverableView> globalDeliverables;
+  final bool loadingGlobalDeliverables;
+  final WhyExplanation? why;
+  final bool isLoading;
+  final bool stopping;
+  final bool retrying;
+  final Set<String> submittedFeedbackLabels;
+  final String? lastFeedbackLabel;
+
+  const TicketDetailState({
+    this.openTicketId,
+    this.ticket,
+    this.messages = const [],
+    this.inputs = const [],
+    this.activity = const [],
+    this.assignee,
+    this.trace = const [],
+    this.runDetails = const {},
+    this.loadingRunIds = const {},
+    this.runStreams = const {},
+    this.contextSnapshot,
+    this.contextTarget = 'ticket',
+    this.loadingContext = false,
+    this.compactingContext = false,
+    this.deliverables = const [],
+    this.loadingDeliverables = false,
+    this.globalDeliverables = const [],
+    this.loadingGlobalDeliverables = false,
+    this.why,
+    this.isLoading = false,
+    this.stopping = false,
+    this.retrying = false,
+    this.submittedFeedbackLabels = const {},
+    this.lastFeedbackLabel,
+  });
+
+  /// Run (`assignment.ended` or `assignment.started`) entries from the trace.
+  List<TraceEntryView> get runEntries => trace
+      .where(
+        (e) =>
+            e.kind == 'assignment.ended' ||
+            e.kind == 'assignment.started' ||
+            (e.kind == 'role.reported' && e.data['direct'] == true),
+      )
+      .toList();
+
+  TicketDetailState copyWith({
+    TicketSummary? ticket,
+    bool clearTicket = false,
+    List<TicketMessage>? messages,
+    List<TicketInput>? inputs,
+    List<TicketActivity>? activity,
+    Map<String, dynamic>? assignee,
+    bool clearAssignee = false,
+    List<TraceEntryView>? trace,
+    Map<String, TraceEntryView>? runDetails,
+    Set<String>? loadingRunIds,
+    Map<String, RunStreamState>? runStreams,
+    SessionContextView? contextSnapshot,
+    bool clearContextSnapshot = false,
+    String? contextTarget,
+    bool? loadingContext,
+    bool? compactingContext,
+    List<DeliverableView>? deliverables,
+    bool? loadingDeliverables,
+    List<DeliverableView>? globalDeliverables,
+    bool? loadingGlobalDeliverables,
+    WhyExplanation? why,
+    bool clearWhy = false,
+    bool? isLoading,
+    bool? stopping,
+    bool? retrying,
+    Set<String>? submittedFeedbackLabels,
+    String? lastFeedbackLabel,
+    bool clearLastFeedback = false,
+  }) {
+    return TicketDetailState(
+      openTicketId: openTicketId,
+      ticket: clearTicket ? null : (ticket ?? this.ticket),
+      messages: messages ?? this.messages,
+      inputs: inputs ?? this.inputs,
+      activity: activity ?? this.activity,
+      assignee: clearAssignee ? null : (assignee ?? this.assignee),
+      trace: trace ?? this.trace,
+      runDetails: runDetails ?? this.runDetails,
+      loadingRunIds: loadingRunIds ?? this.loadingRunIds,
+      runStreams: runStreams ?? this.runStreams,
+      contextSnapshot: clearContextSnapshot
+          ? null
+          : (contextSnapshot ?? this.contextSnapshot),
+      contextTarget: contextTarget ?? this.contextTarget,
+      loadingContext: loadingContext ?? this.loadingContext,
+      compactingContext: compactingContext ?? this.compactingContext,
+      deliverables: deliverables ?? this.deliverables,
+      loadingDeliverables: loadingDeliverables ?? this.loadingDeliverables,
+      globalDeliverables: globalDeliverables ?? this.globalDeliverables,
+      loadingGlobalDeliverables:
+          loadingGlobalDeliverables ?? this.loadingGlobalDeliverables,
+      why: clearWhy ? null : (why ?? this.why),
+      isLoading: isLoading ?? this.isLoading,
+      stopping: stopping ?? this.stopping,
+      retrying: retrying ?? this.retrying,
+      submittedFeedbackLabels:
+          submittedFeedbackLabels ?? this.submittedFeedbackLabels,
+      lastFeedbackLabel: clearLastFeedback
+          ? null
+          : (lastFeedbackLabel ?? this.lastFeedbackLabel),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    openTicketId,
+    ticket,
+    messages,
+    inputs,
+    activity,
+    assignee,
+    trace,
+    runDetails,
+    loadingRunIds,
+    runStreams,
+    contextSnapshot,
+    contextTarget,
+    loadingContext,
+    compactingContext,
+    deliverables,
+    loadingDeliverables,
+    globalDeliverables,
+    loadingGlobalDeliverables,
+    why,
+    isLoading,
+    stopping,
+    retrying,
+    submittedFeedbackLabels,
+    lastFeedbackLabel,
+  ];
+}
+
+sealed class TicketDetailEvent extends Equatable {
+  const TicketDetailEvent();
+
+  @override
+  List<Object?> get props => [];
+}
+
+/// Opens [ticketId] in the Right Panel side drawer without leaving the current section.
+final class TicketPanelOpened extends TicketDetailEvent {
+  final String ticketId;
+
+  const TicketPanelOpened(this.ticketId);
+
+  @override
+  List<Object?> get props => [ticketId];
+}
+
+/// Closes the ticket open in the Right Panel and returns to Workspace Overview.
+final class TicketPanelClosed extends TicketDetailEvent {
+  const TicketPanelClosed();
+}
+
+/// Loads all deliverables across tickets for the Main Session Workspace Overview.
+final class GlobalDeliverablesRequested extends TicketDetailEvent {
+  const GlobalDeliverablesRequested();
+}
+
+final class TicketStopRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String? reason;
+
+  const TicketStopRequested({required this.ticketId, this.reason});
+
+  @override
+  List<Object?> get props => [ticketId, reason];
+}
+
+final class TicketRetryRequested extends TicketDetailEvent {
+  final String ticketId;
+
+  const TicketRetryRequested({required this.ticketId});
+
+  @override
+  List<Object?> get props => [ticketId];
+}
+
+final class TicketRunDetailRequested extends TicketDetailEvent {
+  final String assignmentId;
+
+  const TicketRunDetailRequested(this.assignmentId);
+
+  @override
+  List<Object?> get props => [assignmentId];
+}
+
+/// Incrementally pulls raw `stream.jsonl` and `stderr.log` entries for [assignmentId].
+final class TicketRunStreamRequested extends TicketDetailEvent {
+  final String assignmentId;
+  final bool reset;
+
+  const TicketRunStreamRequested(this.assignmentId, {this.reset = false});
+
+  @override
+  List<Object?> get props => [assignmentId, reset];
+}
+
+final class TicketContextRequested extends TicketDetailEvent {
+  /// `'ticket'` (inspects current open ticket) or `'main'` (inspects Router).
+  final String target;
+
+  const TicketContextRequested({this.target = 'ticket'});
+
+  @override
+  List<Object?> get props => [target];
+}
+
+final class TicketMainContextCompactRequested extends TicketDetailEvent {
+  final String? instructions;
+
+  const TicketMainContextCompactRequested({this.instructions});
+
+  @override
+  List<Object?> get props => [instructions];
+}
+
+final class TicketDeliverablesRequested extends TicketDetailEvent {
+  final String ticketId;
+
+  const TicketDeliverablesRequested(this.ticketId);
+
+  @override
+  List<Object?> get props => [ticketId];
+}
+
+final class TicketCloseRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String? reason;
+
+  const TicketCloseRequested({required this.ticketId, this.reason});
+
+  @override
+  List<Object?> get props => [ticketId, reason];
+}
+
+final class TicketArchiveRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String? reason;
+
+  const TicketArchiveRequested({required this.ticketId, this.reason});
+
+  @override
+  List<Object?> get props => [ticketId, reason];
+}
+
+final class TicketUnarchiveRequested extends TicketDetailEvent {
+  final String ticketId;
+
+  const TicketUnarchiveRequested({required this.ticketId});
+
+  @override
+  List<Object?> get props => [ticketId];
+}
+
+final class TicketFeedbackSubmitted extends TicketDetailEvent {
+  final String ref;
+  final String label;
+  final String? note;
+
+  const TicketFeedbackSubmitted({
+    required this.ref,
+    required this.label,
+    this.note,
+  });
+
+  @override
+  List<Object?> get props => [ref, label, note];
+}
+
+/// Reloads [ticketId]'s messages, activity, trace and why (into the view when
+/// it is open; its activity into the board either way). Sent by
+/// `MainSessionBloc` after a reply. [assigneeHint] comes from the reply's own
+/// `updates` snapshot.
+final class TicketRefreshRequested extends TicketDetailEvent {
+  final String ticketId;
+  final Map<String, dynamic>? assigneeHint;
+
+  const TicketRefreshRequested(this.ticketId, {this.assigneeHint});
+
+  @override
+  List<Object?> get props => [ticketId, assigneeHint];
+}
+
+/// Fired by the poll timer while a ticket is open: pulls new run activity
+/// (interim text, tool calls) and replies without a full reload.
+final class TicketDetailPolled extends TicketDetailEvent {
+  final Completer<void>? _done;
+
+  const TicketDetailPolled([this._done]);
+}
+
+final class _TicketDetailSynced extends TicketDetailEvent {
+  const _TicketDetailSynced();
+}
+
+final class _TicketDetailReset extends TicketDetailEvent {
+  const _TicketDetailReset();
+}
+
+final class _TicketSummaryChanged extends TicketDetailEvent {
+  final String ticketId;
+  final TicketSummary? ticket;
+
+  const _TicketSummaryChanged(this.ticketId, this.ticket);
+
+  @override
+  List<Object?> get props => [ticketId, ticket];
+}
+
+final class _TicketActivitySynced extends TicketDetailEvent {
+  final String ticketId;
+  final List<TicketActivity> incoming;
+
+  const _TicketActivitySynced(this.ticketId, this.incoming);
+
+  @override
+  List<Object?> get props => [ticketId, incoming];
+}
+
+/// Opens, polls and acts on one ticket (close, feedback).
+///
+/// Follows [ConnectionBloc] (reloads the open ticket on every sync, clears on
+/// session end) and mirrors the open ticket's summary from
+/// [TicketBoardCubit]. Failures go to the connection's error banner.
+class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
+  final ConnectionSessionPort _connection;
+  final TicketBoardCubit _board;
+
+  /// Fast fallback interval between incremental pulls for the open ticket when
+  /// the WebSocket is disconnected; null disables polling (tests, since a
+  /// periodic timer never lets `pumpAndSettle` return).
+  final Duration? pollInterval;
+
+  /// Relaxed catch-up interval used when the WebSocket is connected.
+  final Duration? connectedPollInterval;
+  static const int _maxCachedTickets = 30;
+  final LinkedHashMap<String, _TicketDetailSnapshot> _snapshotCache =
+      LinkedHashMap<String, _TicketDetailSnapshot>();
+  late final HubSyncCoordinator _sync;
+  late final StreamSubscription<TicketBoardState> _boardSub;
+
+  TicketDetailBloc({
+    required ConnectionSessionPort connection,
+    required TicketBoardCubit board,
+    this.pollInterval,
+    this.connectedPollInterval,
+  }) : _connection = connection,
+       _board = board,
+       super(const TicketDetailState()) {
+    on<TicketPanelOpened>(_onPanelOpened);
+    on<TicketPanelClosed>(_onPanelClosed);
+    on<GlobalDeliverablesRequested>(_onGlobalDeliverablesRequested);
+    on<TicketStopRequested>(_onStopRequested);
+    on<TicketRetryRequested>(_onRetryRequested);
+    on<TicketRunDetailRequested>(_onRunDetailRequested);
+    on<TicketRunStreamRequested>(_onRunStreamRequested);
+    on<TicketContextRequested>(_onContextRequested);
+    on<TicketMainContextCompactRequested>(_onMainContextCompactRequested);
+    on<TicketDeliverablesRequested>(_onDeliverablesRequested);
+    on<TicketCloseRequested>(_onCloseRequested);
+    on<TicketArchiveRequested>(_onArchiveRequested);
+    on<TicketUnarchiveRequested>(_onUnarchiveRequested);
+    on<TicketFeedbackSubmitted>(_onFeedbackSubmitted);
+    on<TicketRefreshRequested>(_onRefreshRequested);
+    on<TicketDetailPolled>(_onPolled);
+    on<_TicketDetailSynced>(_onSynced);
+    on<_TicketDetailReset>(_onReset);
+    on<_TicketSummaryChanged>((event, emit) {
+      if (state.openTicketId != event.ticketId) return;
+      emit(
+        state.copyWith(ticket: event.ticket, clearTicket: event.ticket == null),
+      );
+    });
+    on<_TicketActivitySynced>((event, emit) {
+      if (state.openTicketId != event.ticketId) return;
+      final merged = upsertActivityList(state.activity, event.incoming);
+      if (identical(merged, state.activity)) return;
+      final nextState = state.copyWith(activity: merged);
+      _cacheSnapshot(
+        event.ticketId,
+        _TicketDetailSnapshot(
+          messages: nextState.messages,
+          inputs: nextState.inputs,
+          activity: nextState.activity,
+          assignee: nextState.assignee,
+          trace: nextState.trace,
+          deliverables: nextState.deliverables,
+          why: nextState.why,
+        ),
+      );
+      emit(nextState);
+    });
+    _boardSub = board.stream.listen((b) {
+      final id = state.openTicketId;
+      if (id == null) return;
+      final summary = b.byId(id);
+      if (summary != state.ticket) add(_TicketSummaryChanged(id, summary));
+      final boardActivities = b.activitiesFor(id);
+      if (boardActivities.isNotEmpty) {
+        final next = upsertActivityList(state.activity, boardActivities);
+        if (!identical(next, state.activity)) {
+          add(_TicketActivitySynced(id, boardActivities));
+        }
+      }
+    });
+    _sync = HubSyncCoordinator(
+      sessionPort: connection,
+      onSync: (session, {required fresh}) => add(const _TicketDetailSynced()),
+      onReset: () => add(const _TicketDetailReset()),
+      pollInterval: pollInterval,
+      connectedPollInterval: connectedPollInterval,
+      onPoll: (_) {
+        if (isClosed) return null;
+        final done = Completer<void>();
+        add(TicketDetailPolled(done));
+        return done.future;
+      },
+    );
+  }
+
+  TicketRepository? get _client =>
+      _connection.currentSession.repositories?.tickets;
+
+  void _reportError(Object e, String fallback) {
+    _connection.reportError(formatHubError(e, fallbackPrefix: fallback));
+  }
+
+  Future<
+    ({
+      List<TicketMessage> msgs,
+      List<TicketInput> inputs,
+      List<TicketActivity> activity,
+      Map<String, dynamic>? assignee,
+      List<TraceEntryView> trace,
+      List<DeliverableView> deliverables,
+      WhyExplanation? why,
+    })
+  >
+  _loadTicket(TicketRepository client, String ticketId) async {
+    final results = await Future.wait<Object?>([
+      client.messages(ticketId),
+      client.updates(ref: ticketId, after: 0, waitMs: 0),
+      client
+          .trace(ticketId)
+          .then<List<TraceEntryView>?>((v) => v, onError: (_, _) => null),
+      client
+          .why(ticketId)
+          .then<WhyExplanation?>((v) => v, onError: (_, _) => null),
+      client
+          .deliverables(ticketId: ticketId)
+          .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null),
+    ]);
+    final conversation = results[0] as TicketConversation;
+    final snap = results[1] as TicketUpdatesSnapshot;
+    final trace = (results[2] as List<TraceEntryView>?) ?? const [];
+    final why = results[3] as WhyExplanation?;
+    final deliverables = (results[4] as List<DeliverableView>?) ?? const [];
+    return (
+      msgs: conversation.messages,
+      inputs: conversation.inputs,
+      activity: conversation.activity,
+      assignee: snap.assignee,
+      trace: trace,
+      deliverables: deliverables,
+      why: why,
+    );
+  }
+
+  void _cacheSnapshot(String ticketId, _TicketDetailSnapshot snapshot) {
+    _snapshotCache.remove(ticketId);
+    _snapshotCache[ticketId] = snapshot;
+    while (_snapshotCache.length > _maxCachedTickets) {
+      _snapshotCache.remove(_snapshotCache.keys.first);
+    }
+  }
+
+  _TicketDetailSnapshot? _readCachedSnapshot(String ticketId) {
+    final hit = _snapshotCache.remove(ticketId);
+    if (hit != null) {
+      _snapshotCache[ticketId] = hit;
+    }
+    return hit;
+  }
+
+  /// Loads [ticketId] fully: its activity replaces the board's cache entry,
+  /// and the rest lands in the view if the ticket is (still) open.
+  Future<void> _reload(
+    TicketRepository client,
+    String ticketId,
+    Emitter<TicketDetailState> emit, {
+    Map<String, dynamic>? assigneeHint,
+  }) async {
+    final loaded = await _loadTicket(client, ticketId);
+    _board.mergeActivities(ticketId, loaded.activity, replace: true);
+    final assignee = assigneeHint ?? loaded.assignee;
+    _cacheSnapshot(
+      ticketId,
+      _TicketDetailSnapshot(
+        messages: loaded.msgs,
+        inputs: loaded.inputs,
+        activity: loaded.activity,
+        assignee: assignee,
+        trace: loaded.trace,
+        deliverables: loaded.deliverables,
+        why: loaded.why,
+      ),
+    );
+    if (state.openTicketId != ticketId) return;
+    final nextRunDetails = Map<String, TraceEntryView>.from(state.runDetails);
+    String? latestAssignmentId;
+    bool latestIsRunning = false;
+    for (final e in loaded.trace.reversed) {
+      if (e.kind == 'assignment.ended' && e.assignmentId != null) {
+        latestAssignmentId = e.assignmentId;
+        latestIsRunning = false;
+        break;
+      }
+      if (e.kind == 'assignment.started' && e.assignmentId != null) {
+        latestAssignmentId = e.assignmentId;
+        latestIsRunning = true;
+        break;
+      }
+    }
+    if (latestAssignmentId != null &&
+        (latestIsRunning || !nextRunDetails.containsKey(latestAssignmentId))) {
+      try {
+        final runDetail = await client.runArchive(latestAssignmentId);
+        if (state.openTicketId == ticketId) {
+          nextRunDetails[latestAssignmentId] = runDetail;
+        }
+      } catch (_) {
+        // Run archive analysis is optional; ignore if unavailable.
+      }
+    }
+    if (state.openTicketId != ticketId) return;
+    emit(
+      state.copyWith(
+        messages: loaded.msgs,
+        inputs: loaded.inputs,
+        activity: loaded.activity,
+        assignee: assignee,
+        clearAssignee: assignee == null,
+        trace: loaded.trace,
+        runDetails: nextRunDetails,
+        deliverables: loaded.deliverables,
+        why: loaded.why,
+        clearWhy: loaded.why == null,
+        isLoading: false,
+      ),
+    );
+  }
+
+  Future<void> _openTicket(
+    String ticketId,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final switching = ticketId != state.openTicketId;
+    final cached = switching ? _readCachedSnapshot(ticketId) : null;
+    emit(
+      TicketDetailState(
+        openTicketId: ticketId,
+        ticket: _board.state.byId(ticketId),
+        messages: switching ? (cached?.messages ?? const []) : state.messages,
+        inputs: switching ? (cached?.inputs ?? const []) : state.inputs,
+        activity: switching ? (cached?.activity ?? const []) : state.activity,
+        assignee: switching ? cached?.assignee : state.assignee,
+        trace: switching ? (cached?.trace ?? const []) : state.trace,
+        runDetails: switching ? const {} : state.runDetails,
+        loadingRunIds: switching ? const {} : state.loadingRunIds,
+        runStreams: switching ? const {} : state.runStreams,
+        contextSnapshot: switching ? null : state.contextSnapshot,
+        contextTarget: switching ? 'ticket' : state.contextTarget,
+        deliverables: switching
+            ? (cached?.deliverables ?? const [])
+            : state.deliverables,
+        globalDeliverables: state.globalDeliverables,
+        loadingGlobalDeliverables: state.loadingGlobalDeliverables,
+        why: switching ? cached?.why : state.why,
+        isLoading: switching ? cached == null : state.messages.isEmpty,
+        submittedFeedbackLabels: switching
+            ? const {}
+            : state.submittedFeedbackLabels,
+        lastFeedbackLabel: switching ? null : state.lastFeedbackLabel,
+      ),
+    );
+    _connection.clearError();
+    final active = _client;
+    if (active == null) {
+      emit(state.copyWith(isLoading: false));
+      return;
+    }
+    try {
+      await _reload(active, ticketId, emit);
+    } catch (e) {
+      if (state.openTicketId == ticketId) {
+        emit(state.copyWith(isLoading: false));
+      }
+      _reportError(e, '加载消息失败');
+    }
+  }
+
+  Future<void> _onPanelOpened(
+    TicketPanelOpened event,
+    Emitter<TicketDetailState> emit,
+  ) => _openTicket(event.ticketId, emit);
+
+  void _onPanelClosed(
+    TicketPanelClosed event,
+    Emitter<TicketDetailState> emit,
+  ) {
+    emit(
+      TicketDetailState(
+        globalDeliverables: state.globalDeliverables,
+        loadingGlobalDeliverables: state.loadingGlobalDeliverables,
+        contextTarget: 'main',
+      ),
+    );
+  }
+
+  Future<void> _onGlobalDeliverablesRequested(
+    GlobalDeliverablesRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(loadingGlobalDeliverables: true));
+    try {
+      final items = await active.deliverables();
+      emit(
+        state.copyWith(
+          globalDeliverables: items,
+          loadingGlobalDeliverables: false,
+        ),
+      );
+    } catch (_) {
+      emit(state.copyWith(loadingGlobalDeliverables: false));
+    }
+  }
+
+  Future<void> _onStopRequested(
+    TicketStopRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(stopping: true));
+    try {
+      await active.stopTicket(ticketId: event.ticketId, reason: event.reason);
+      await _board.refresh(active);
+      if (state.openTicketId == event.ticketId) {
+        await _reload(active, event.ticketId, emit);
+      }
+      emit(state.copyWith(stopping: false));
+      _connection.clearError();
+    } catch (e) {
+      emit(state.copyWith(stopping: false));
+      _reportError(e, '停止工单失败');
+    }
+  }
+
+  Future<void> _onRetryRequested(
+    TicketRetryRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(retrying: true));
+    try {
+      await active.retryTicket(ticketId: event.ticketId);
+      await _board.refresh(active);
+      if (state.openTicketId == event.ticketId) {
+        await _reload(active, event.ticketId, emit);
+      }
+      emit(state.copyWith(retrying: false));
+      _connection.clearError();
+    } catch (e) {
+      emit(state.copyWith(retrying: false));
+      _reportError(e, '重试工单失败');
+    }
+  }
+
+  Future<void> _onRunDetailRequested(
+    TicketRunDetailRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final id = event.assignmentId;
+    if (state.loadingRunIds.contains(id)) return;
+    emit(state.copyWith(loadingRunIds: {...state.loadingRunIds, id}));
+    try {
+      final entry = await active.runArchive(id);
+      final nextLoading = Set<String>.from(state.loadingRunIds)..remove(id);
+      emit(
+        state.copyWith(
+          runDetails: {...state.runDetails, id: entry},
+          loadingRunIds: nextLoading,
+        ),
+      );
+    } catch (e) {
+      final nextLoading = Set<String>.from(state.loadingRunIds)..remove(id);
+      emit(state.copyWith(loadingRunIds: nextLoading));
+      _reportError(e, '加载执行记录详情失败');
+    }
+  }
+
+  Future<void> _onRunStreamRequested(
+    TicketRunStreamRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    final ticketId = state.openTicketId;
+    if (active == null || ticketId == null) return;
+    final id = event.assignmentId;
+    final prev = event.reset ? null : state.runStreams[id];
+    if (prev != null && prev.loading) return;
+    final baseState = prev ?? RunStreamState(assignmentId: id);
+    emit(
+      state.copyWith(
+        runStreams: {
+          ...state.runStreams,
+          id: baseState.copyWith(loading: true, clearError: true),
+        },
+      ),
+    );
+    try {
+      final chunk = await active.runStream(
+        id,
+        offset: baseState.nextOffset,
+        stderrOffset: baseState.nextStderrOffset,
+      );
+      if (state.openTicketId != ticketId) return;
+      final existing = event.reset
+          ? RunStreamState(assignmentId: id)
+          : (state.runStreams[id] ?? RunStreamState(assignmentId: id));
+      final combinedEvents = [...existing.events, ...chunk.events];
+      final trimmedEvents = combinedEvents.length > RunStreamState.maxEvents
+          ? combinedEvents.sublist(
+              combinedEvents.length - RunStreamState.maxEvents,
+            )
+          : combinedEvents;
+      final combinedStderr = existing.stderr + chunk.stderr;
+      final trimmedStderr =
+          combinedStderr.length > RunStreamState.maxStderrBytes
+          ? combinedStderr.substring(
+              combinedStderr.length - RunStreamState.maxStderrBytes,
+            )
+          : combinedStderr;
+      emit(
+        state.copyWith(
+          runStreams: {
+            ...state.runStreams,
+            id: RunStreamState(
+              assignmentId: id,
+              events: List<RunStreamLine>.unmodifiable(trimmedEvents),
+              stderr: trimmedStderr,
+              nextOffset: chunk.nextOffset,
+              nextStderrOffset: chunk.nextStderrOffset,
+              running: chunk.running,
+              restricted: chunk.restricted,
+              restrictionReason: chunk.restrictionReason,
+              hasMore: chunk.hasMore,
+              loading: false,
+            ),
+          },
+        ),
+      );
+    } catch (e) {
+      if (state.openTicketId != ticketId) return;
+      final current = state.runStreams[id] ?? RunStreamState(assignmentId: id);
+      emit(
+        state.copyWith(
+          runStreams: {
+            ...state.runStreams,
+            id: current.copyWith(loading: false, error: formatHubError(e)),
+          },
+        ),
+      );
+    }
+  }
+
+  Future<void> _onCloseRequested(
+    TicketCloseRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.closeTicket(ticketId: event.ticketId, reason: event.reason);
+      await _board.refresh(active);
+      await _reload(active, event.ticketId, emit);
+      _connection.clearError();
+    } catch (e) {
+      _reportError(e, '关闭工单失败');
+    }
+  }
+
+  Future<void> _onArchiveRequested(
+    TicketArchiveRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.archiveTicket(
+        ticketId: event.ticketId,
+        reason: event.reason,
+      );
+      await _board.refresh(active);
+      if (state.openTicketId == event.ticketId) {
+        await _reload(active, event.ticketId, emit);
+      }
+      _connection.clearError();
+    } catch (e) {
+      _reportError(e, '归档工单失败');
+    }
+  }
+
+  Future<void> _onUnarchiveRequested(
+    TicketUnarchiveRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.unarchiveTicket(ticketId: event.ticketId);
+      await _board.refresh(active);
+      if (state.openTicketId == event.ticketId) {
+        await _reload(active, event.ticketId, emit);
+      }
+      _connection.clearError();
+    } catch (e) {
+      _reportError(e, '取消归档失败');
+    }
+  }
+
+  Future<void> _onFeedbackSubmitted(
+    TicketFeedbackSubmitted event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.addFeedback(
+        ref: event.ref,
+        label: event.label,
+        note: event.note,
+      );
+      if (state.openTicketId == event.ref) {
+        emit(
+          state.copyWith(
+            submittedFeedbackLabels: {
+              ...state.submittedFeedbackLabels,
+              event.label,
+            },
+            lastFeedbackLabel: event.label,
+          ),
+        );
+      }
+      _connection.clearError();
+    } catch (e) {
+      _reportError(e, '提交反馈失败');
+    }
+  }
+
+  Future<void> _onRefreshRequested(
+    TicketRefreshRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await _reload(
+        active,
+        event.ticketId,
+        emit,
+        assigneeHint: event.assigneeHint,
+      );
+    } catch (e) {
+      _reportError(e, '加载消息失败');
+    }
+  }
+
+  Future<void> _onSynced(
+    _TicketDetailSynced event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final ticketId = state.openTicketId;
+    try {
+      final globalItems = await active
+          .deliverables()
+          .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null);
+      if (globalItems != null) {
+        emit(state.copyWith(globalDeliverables: globalItems));
+      }
+    } catch (_) {}
+    if (ticketId == null) return;
+    try {
+      await _reload(active, ticketId, emit);
+    } catch (e) {
+      _reportError(e, '刷新工单失败');
+    }
+  }
+
+  void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {
+    _snapshotCache.clear();
+    emit(const TicketDetailState());
+  }
+
+  /// Incremental pull while a ticket is open: appends new replies and run
+  /// activity, and keeps the ticket's phase and assignee honest. A failed
+  /// pull is transient noise — the health probe reports real outages.
+  Future<void> _onPolled(
+    TicketDetailPolled event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    try {
+      final active = _client;
+      final ticketId = state.openTicketId;
+      if (active == null || ticketId == null) return;
+      try {
+        int? firstRunningId;
+        for (final a in state.activity) {
+          if (a.isRunning) {
+            firstRunningId = a.id;
+            break;
+          }
+        }
+        final pollActivityAfter = firstRunningId != null
+            ? (firstRunningId - 1).clamp(0, firstRunningId)
+            : (state.activity.isEmpty ? 0 : state.activity.last.id);
+        final snap = await active.updates(
+          ref: ticketId,
+          after: state.messages.isEmpty ? 0 : state.messages.last.id,
+          activityAfter: pollActivityAfter,
+          waitMs: 0,
+        );
+        if (state.openTicketId != ticketId) return;
+        final seenMsgIds = state.messages.map((m) => m.id).toSet();
+        final messages = [
+          ...state.messages,
+          ...snap.messages.where((m) => !seenMsgIds.contains(m.id)),
+        ];
+        final activity = upsertActivityList(state.activity, snap.activity);
+        final activityChanged = !identical(activity, state.activity);
+        if (activityChanged) {
+          _board.mergeActivities(ticketId, activity);
+        }
+        // The sidebar's phase badge comes from the tickets list; patch the open
+        // ticket so it tracks the run instead of waiting for a full refresh.
+        final phase = snap.phase;
+        if (phase != null) {
+          _board.patchPhase(
+            ticketId,
+            phase,
+            snap.endedReason,
+            archivedReason: snap.archivedReason,
+            statusReason: snap.statusReason,
+            clearStatusReason:
+                phase != TicketPhase.personAnswer && snap.statusReason == null,
+            retryAt: snap.retryAt,
+          );
+        }
+        final phaseChanged =
+            snap.phase != null && snap.phase != state.ticket?.phase;
+        final statusReasonChanged =
+            snap.statusReason != null &&
+            snap.statusReason != state.ticket?.statusReason;
+        var inputs = state.inputs;
+        var trace = state.trace;
+        var nextRunDetails = state.runDetails;
+        if (snap.messages.isNotEmpty ||
+            activityChanged ||
+            phaseChanged ||
+            statusReasonChanged) {
+          try {
+            final refreshResults = await Future.wait<Object?>([
+              active.messages(ticketId),
+              active
+                  .trace(ticketId)
+                  .then<List<TraceEntryView>?>(
+                    (v) => v,
+                    onError: (_, _) => null,
+                  ),
+            ]);
+            if (state.openTicketId != ticketId) return;
+            final conv = refreshResults[0] as TicketConversation;
+            inputs = conv.inputs;
+            final nextTrace = refreshResults[1] as List<TraceEntryView>?;
+            if (nextTrace != null) {
+              trace = nextTrace;
+              String? activeOrLatestId;
+              bool isRunning = false;
+              for (final e in trace.reversed) {
+                if (e.kind == 'assignment.ended' && e.assignmentId != null) {
+                  activeOrLatestId = e.assignmentId;
+                  break;
+                }
+                if (e.kind == 'assignment.started' && e.assignmentId != null) {
+                  activeOrLatestId = e.assignmentId;
+                  isRunning = true;
+                  break;
+                }
+              }
+              if (activeOrLatestId != null &&
+                  (isRunning ||
+                      !nextRunDetails.containsKey(activeOrLatestId))) {
+                try {
+                  final runDetail = await active.runArchive(activeOrLatestId);
+                  if (state.openTicketId == ticketId) {
+                    nextRunDetails = {
+                      ...nextRunDetails,
+                      activeOrLatestId: runDetail,
+                    };
+                  }
+                } catch (_) {}
+              }
+            }
+          } catch (_) {}
+        }
+        final nextState = state.copyWith(
+          messages: messages,
+          inputs: inputs,
+          activity: activity,
+          assignee: snap.assignee,
+          trace: trace,
+          runDetails: nextRunDetails,
+        );
+        _cacheSnapshot(
+          ticketId,
+          _TicketDetailSnapshot(
+            messages: nextState.messages,
+            inputs: nextState.inputs,
+            activity: nextState.activity,
+            assignee: nextState.assignee,
+            trace: nextState.trace,
+            deliverables: nextState.deliverables,
+            why: nextState.why,
+          ),
+        );
+        emit(nextState);
+      } catch (_) {}
+    } finally {
+      final done = event._done;
+      if (done != null && !done.isCompleted) {
+        done.complete();
+      }
+    }
+  }
+
+  Future<void> _onContextRequested(
+    TicketContextRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final mode = event.target == 'main' ? 'main' : 'ticket';
+    final apiTarget = mode == 'main' ? 'main' : (state.openTicketId ?? 'main');
+    emit(state.copyWith(contextTarget: mode, loadingContext: true));
+    try {
+      final snap = await active.fetchContext(target: apiTarget);
+      if (mode == 'ticket' &&
+          state.openTicketId != null &&
+          apiTarget != state.openTicketId) {
+        return;
+      }
+      emit(state.copyWith(contextSnapshot: snap, loadingContext: false));
+    } catch (e) {
+      emit(state.copyWith(loadingContext: false));
+      _reportError(e, '加载上下文失败');
+    }
+  }
+
+  Future<void> _onMainContextCompactRequested(
+    TicketMainContextCompactRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    final gov = _connection.currentSession.repositories?.governance;
+    if (active == null || gov == null || state.compactingContext) return;
+    emit(state.copyWith(compactingContext: true));
+    try {
+      final compacted = await gov.compactMainSession(
+        instructions: event.instructions,
+      );
+      final snap = compacted ?? await active.fetchContext(target: 'main');
+      final stillMain =
+          state.openTicketId == null || state.contextTarget == 'main';
+      emit(
+        state.copyWith(
+          compactingContext: false,
+          contextSnapshot: stillMain ? snap : state.contextSnapshot,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      emit(state.copyWith(compactingContext: false));
+      _reportError(e, '压缩主会话上下文失败');
+    }
+  }
+
+  Future<void> _onDeliverablesRequested(
+    TicketDeliverablesRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(loadingDeliverables: true));
+    try {
+      final items = await active.deliverables(ticketId: event.ticketId);
+      if (state.openTicketId != event.ticketId) return;
+      emit(state.copyWith(deliverables: items, loadingDeliverables: false));
+    } catch (e) {
+      emit(state.copyWith(loadingDeliverables: false));
+      _reportError(e, '加载产物失败');
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    _snapshotCache.clear();
+    await _sync.dispose();
+    await _boardSub.cancel();
+    return super.close();
+  }
+}
+
+class _TicketDetailSnapshot {
+  final List<TicketMessage> messages;
+  final List<TicketInput> inputs;
+  final List<TicketActivity> activity;
+  final Map<String, dynamic>? assignee;
+  final List<TraceEntryView> trace;
+  final List<DeliverableView> deliverables;
+  final WhyExplanation? why;
+
+  const _TicketDetailSnapshot({
+    required this.messages,
+    required this.inputs,
+    required this.activity,
+    required this.assignee,
+    required this.trace,
+    required this.deliverables,
+    required this.why,
+  });
+}

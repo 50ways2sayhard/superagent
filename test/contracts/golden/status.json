@@ -1,0 +1,11 @@
+{
+  "code": 0,
+  "items": [
+    {
+      "kind": "ticket_needs_person",
+      "ticketId": "T-00000001",
+      "phase": "person/answer",
+      "title": "Implement feature X"
+    }
+  ]
+}

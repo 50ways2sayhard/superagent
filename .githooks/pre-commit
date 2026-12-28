@@ -1,0 +1,176 @@
+#!/bin/sh
+set -eu
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+STAGED_FILES="$(git -c core.quotepath=false diff --cached --name-only --diff-filter=ACMR)"
+if [ -z "$STAGED_FILES" ]; then
+  exit 0
+fi
+
+FORMAT_TS_FILES=""
+LINT_TS_FILES=""
+DART_FILES=""
+CHECKOUT_FILES=""
+NL='
+'
+OLD_IFS="$IFS"
+IFS="$NL"
+set -f
+for file in $STAGED_FILES; do
+  case "$file" in
+    .oxfmtrc.json|.oxlintrc.json|.fvmrc|clients/gui/pubspec.yaml)
+      CHECKOUT_FILES="${CHECKOUT_FILES}${CHECKOUT_FILES:+$NL}$file"
+      ;;
+  esac
+  case "$file" in
+    node_modules/*|work/*|inbox-test/*|test/inbox/*)
+      ;;
+    clients/gui/*.dart)
+      DART_FILES="${DART_FILES}${DART_FILES:+$NL}$file"
+      CHECKOUT_FILES="${CHECKOUT_FILES}${CHECKOUT_FILES:+$NL}$file"
+      ;;
+    clients/gui/*)
+      ;;
+    test/contracts/golden/*)
+      ;;
+    src/*.ts|src/*.tsx|src/*.js|src/*.mjs|src/*.cjs|clients/cli/*.ts|clients/cli/*.tsx|clients/cli/*.js|clients/cli/*.mjs|clients/cli/*.cjs|plugins/*.ts|plugins/*.tsx|plugins/*.js|plugins/*.mjs|plugins/*.cjs|scripts/*.ts|scripts/*.tsx|scripts/*.js|scripts/*.mjs|scripts/*.cjs|test/*.ts|test/*.tsx|test/*.js|test/*.mjs|test/*.cjs)
+      FORMAT_TS_FILES="${FORMAT_TS_FILES}${FORMAT_TS_FILES:+$NL}$file"
+      LINT_TS_FILES="${LINT_TS_FILES}${LINT_TS_FILES:+$NL}$file"
+      CHECKOUT_FILES="${CHECKOUT_FILES}${CHECKOUT_FILES:+$NL}$file"
+      ;;
+    src/*.json|clients/cli/*.json|plugins/*.json|scripts/*.json|test/*.json)
+      FORMAT_TS_FILES="${FORMAT_TS_FILES}${FORMAT_TS_FILES:+$NL}$file"
+      CHECKOUT_FILES="${CHECKOUT_FILES}${CHECKOUT_FILES:+$NL}$file"
+      ;;
+    *.dart)
+      DART_FILES="${DART_FILES}${DART_FILES:+$NL}$file"
+      CHECKOUT_FILES="${CHECKOUT_FILES}${CHECKOUT_FILES:+$NL}$file"
+      ;;
+  esac
+done
+
+if [ -z "$FORMAT_TS_FILES" ] && [ -z "$LINT_TS_FILES" ] && [ -z "$DART_FILES" ]; then
+  set +f
+  IFS="$OLD_IFS"
+  exit 0
+fi
+
+TMPDIR_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/superagent-pre-commit.XXXXXX")"
+trap 'rm -rf "$TMPDIR_STAGE"' EXIT HUP INT TERM
+
+# Seed formatter/linter/fvm/pubspec configs from the git index (falling back to working tree if untracked);
+# staged edits also materialize via checkout-index below.
+for cfg in .oxfmtrc.json .oxlintrc.json .fvmrc clients/gui/pubspec.yaml; do
+  if ! git checkout-index --prefix="$TMPDIR_STAGE/" -f -- "$cfg" 2>/dev/null; then
+    if [ -f "$REPO_ROOT/$cfg" ]; then
+      mkdir -p "$TMPDIR_STAGE/$(dirname "$cfg")"
+      cp "$REPO_ROOT/$cfg" "$TMPDIR_STAGE/$cfg"
+    fi
+  fi
+done
+
+# Materialize only the staged index blobs so unstaged working-tree edits cannot cause false passes/failures.
+# shellcheck disable=SC2086
+git checkout-index --prefix="$TMPDIR_STAGE/" -f -- $CHECKOUT_FILES
+
+if [ -n "$FORMAT_TS_FILES" ]; then
+  if [ -x "$REPO_ROOT/node_modules/.bin/oxfmt" ]; then
+    OXFMT_BIN="$REPO_ROOT/node_modules/.bin/oxfmt"
+  elif command -v oxfmt >/dev/null 2>&1; then
+    OXFMT_BIN="oxfmt"
+  else
+    printf '%s\n' 'Error: oxfmt not found. Run `npm install` to install devDependencies.' >&2
+    exit 1
+  fi
+
+  # shellcheck disable=SC2086
+  if ! (cd "$TMPDIR_STAGE" && "$OXFMT_BIN" --check --no-error-on-unmatched-pattern -- $FORMAT_TS_FILES); then
+    printf '%s\n' 'Pre-commit failed: unformatted TypeScript files detected. Run: npm run format:ts' >&2
+    exit 1
+  fi
+fi
+
+if [ -n "$LINT_TS_FILES" ]; then
+  if [ -x "$REPO_ROOT/node_modules/.bin/oxlint" ]; then
+    OXLINT_BIN="$REPO_ROOT/node_modules/.bin/oxlint"
+  elif command -v oxlint >/dev/null 2>&1; then
+    OXLINT_BIN="oxlint"
+  else
+    printf '%s\n' 'Error: oxlint not found. Run `npm install` to install devDependencies.' >&2
+    exit 1
+  fi
+
+  # shellcheck disable=SC2086
+  if ! (cd "$TMPDIR_STAGE" && "$OXLINT_BIN" -- $LINT_TS_FILES); then
+    printf '%s\n' 'Pre-commit failed: oxlint violations detected. Run: npm run lint' >&2
+    exit 1
+  fi
+fi
+
+if [ -n "$DART_FILES" ]; then
+  if [ -f "$REPO_ROOT/scripts/run-dart.mjs" ] && command -v node >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    if ! RUN_DART_CWD="$TMPDIR_STAGE" node "$REPO_ROOT/scripts/run-dart.mjs" format --output=none --set-exit-if-changed -- $DART_FILES; then
+      printf '%s\n' 'Pre-commit failed: unformatted Dart files detected. Run: npm run gui:format' >&2
+      exit 1
+    fi
+  else
+    FVM_VERSION=""
+    if [ -f "$TMPDIR_STAGE/.fvmrc" ]; then
+      FVM_VERSION="$(sed -n 's/.*"flutter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMPDIR_STAGE/.fvmrc" | head -n 1)"
+    elif [ -f "$REPO_ROOT/.fvmrc" ]; then
+      FVM_VERSION="$(sed -n 's/.*"flutter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/.fvmrc" | head -n 1)"
+    fi
+
+    DART_MODE=""
+    DART_CMD=""
+    if [ -n "${DART_BIN:-}" ]; then
+      if [ -x "$DART_BIN" ]; then
+        DART_MODE="direct"
+        DART_CMD="$DART_BIN"
+      else
+        printf '%s\n' "Error: DART_BIN is set to \"$DART_BIN\", which was not found or is not executable." >&2
+        exit 1
+      fi
+    elif [ -n "${FLUTTER_BIN:-}" ] && [ -x "$(dirname "$FLUTTER_BIN")/dart" ]; then
+      DART_MODE="direct"
+      DART_CMD="$(dirname "$FLUTTER_BIN")/dart"
+    elif command -v fvm >/dev/null 2>&1; then
+      DART_MODE="fvm"
+      DART_CMD="fvm"
+    elif [ -n "$FVM_VERSION" ] && [ -x "${HOME:-}/fvm/versions/$FVM_VERSION/bin/dart" ]; then
+      DART_MODE="direct"
+      DART_CMD="$HOME/fvm/versions/$FVM_VERSION/bin/dart"
+    elif command -v dart >/dev/null 2>&1; then
+      DART_MODE="direct"
+      DART_CMD="dart"
+    else
+      if [ -n "$FVM_VERSION" ]; then
+        printf '%s\n' "Error: Could not find \`fvm\` or \`dart\` on PATH (Flutter $FVM_VERSION pinned in .fvmrc). Install via \`fvm install $FVM_VERSION\`, add \`dart\` to PATH, or set DART_BIN." >&2
+      else
+        printf '%s\n' 'Error: Could not find `fvm` or `dart` on PATH. Install Flutter/Dart or set DART_BIN.' >&2
+      fi
+      exit 1
+    fi
+
+    if [ "$DART_MODE" = "fvm" ]; then
+      # shellcheck disable=SC2086
+      if ! (cd "$TMPDIR_STAGE" && "$DART_CMD" dart format --output=none --set-exit-if-changed -- $DART_FILES); then
+        printf '%s\n' 'Pre-commit failed: unformatted Dart files detected. Run: npm run gui:format' >&2
+        exit 1
+      fi
+    else
+      # shellcheck disable=SC2086
+      if ! (cd "$TMPDIR_STAGE" && "$DART_CMD" format --output=none --set-exit-if-changed -- $DART_FILES); then
+        printf '%s\n' 'Pre-commit failed: unformatted Dart files detected. Run: npm run gui:format' >&2
+        exit 1
+      fi
+    fi
+  fi
+fi
+
+set +f
+IFS="$OLD_IFS"
+exit 0

@@ -1,0 +1,1120 @@
+import assert from 'node:assert/strict'
+import { performance } from 'node:perf_hooks'
+import { test } from 'node:test'
+import { openStore, tx, type Db } from '../../src/hub/store/db.ts'
+import { phaseOf, phasesOf, type Phase } from '../../src/hub/store/ticket-phase.ts'
+import { ticket, ticketPollState, tickets } from '../../src/hub/inspect/views.ts'
+import { inspector } from '../../src/hub/inspect/index.ts'
+import { status } from '../../src/hub/inspect/status.ts'
+import { usage, usageSummaryByTicket } from '../../src/hub/inspect/usage.ts'
+import { buildL0Brief } from '../../src/hub/inspect/brief.ts'
+import { listAssignmentSessionMap } from '../../src/hub/repos/assignments.ts'
+import { listTicketInspectRows } from '../../src/hub/repos/tickets.ts'
+import { setState } from '../../src/hub/repos/kv.ts'
+import { createClientApiQueries } from '../../src/hub/store/client-queries.ts'
+import { conversationRoutes } from '../../src/api/routes/conversation.ts'
+import type { ClientApiDeps } from '../../src/api/routes/types.ts'
+
+function countPrepares<T>(db: Db, fn: () => T): { result: T; queries: number; sqls: string[] } {
+  let queries = 0
+  const sqls: string[] = []
+  const orig = db.prepare.bind(db)
+  const wrapped = ((...args: Parameters<Db['prepare']>) => {
+    queries++
+    sqls.push(String(args[0]))
+    return orig(...args)
+  }) as Db['prepare']
+  db.prepare = wrapped
+  try {
+    const result = fn()
+    return { result, queries, sqls }
+  } finally {
+    db.prepare = orig
+  }
+}
+
+function insertTicketRow(
+  db: Db,
+  opts: {
+    id: string
+    shortName?: string
+    mandate?: Record<string, unknown>
+    placement?: Record<string, unknown> | null
+    follows?: { threadId: string; url: string; closed: boolean }[]
+    ended?: { reason: string } | null
+    archived?: { by: string; at: number; reason?: string } | null
+    createdAt?: number
+  },
+): void {
+  db.prepare(
+    'INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    opts.id,
+    opts.shortName ?? opts.id,
+    JSON.stringify(opts.mandate ?? { triggerId: `tr-${opts.id}` }),
+    JSON.stringify({ source: 'cli', thread: `cli:${opts.id}` }),
+    JSON.stringify(opts.follows ?? []),
+    opts.ended ? JSON.stringify(opts.ended) : null,
+    opts.archived ? JSON.stringify(opts.archived) : null,
+    opts.placement === undefined
+      ? JSON.stringify({
+          capability: 'default',
+          dataClass: 'internal',
+          initiator: 'alice',
+          source: 'cli',
+        })
+      : opts.placement
+        ? JSON.stringify(opts.placement)
+        : null,
+    opts.createdAt ?? 1_000,
+  )
+}
+
+function insertAssignmentRow(
+  db: Db,
+  opts: {
+    id: string
+    ticketId: string
+    status: 'pending' | 'running' | 'ended'
+    role?: 'work' | 'review'
+    sessionRef?: string | null
+    attempt?: number
+    endedReason?: string | null
+    failure?: string | null
+    createdAt?: number
+  },
+): void {
+  db.prepare(
+    'INSERT INTO assignment (id, ticket_id, status, role, prompt, context, session_ref, accepted, attempt, failure, ended_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
+  ).run(
+    opts.id,
+    opts.ticketId,
+    opts.status,
+    opts.role ?? 'work',
+    'do work',
+    '[]',
+    opts.sessionRef ?? null,
+    opts.attempt ?? 1,
+    opts.failure ?? null,
+    opts.endedReason ?? null,
+    opts.createdAt ?? 2_000,
+  )
+}
+
+function insertReportRow(
+  db: Db,
+  opts: {
+    ticketId: string
+    assignmentId: string
+    status: string
+    data?: Record<string, unknown>
+    at?: number
+  },
+): number {
+  return Number(
+    db
+      .prepare(
+        'INSERT INTO report (ticket_id, assignment_id, status, data, at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(
+        opts.ticketId,
+        opts.assignmentId,
+        opts.status,
+        JSON.stringify(opts.data ?? {}),
+        opts.at ?? 3_000,
+      ).lastInsertRowid,
+  )
+}
+
+function seedDiverseTickets(db: Db, count: number, now: number): void {
+  for (let i = 0; i < count; i++) {
+    const id = `T-${String(i + 1).padStart(4, '0')}`
+    const bucket = i % 10
+    const createdAt = 10_000 + i * 10
+    const isRole = bucket >= 5
+    const placement: Record<string, unknown> = {
+      capability: 'default',
+      dataClass: 'internal',
+      initiator: i % 2 === 0 ? 'alice' : 'bob',
+      source: 'cli',
+      project: 'demo',
+      ...(isRole ? { role: 'coder' } : {}),
+    }
+
+    insertTicketRow(db, {
+      id,
+      shortName: `task-${i + 1}`,
+      placement,
+      ended: bucket === 0 ? { reason: 'done' } : null,
+      archived: bucket === 1 ? { by: 'alice', at: createdAt + 50 } : null,
+      createdAt,
+    })
+
+    if (i % 3 === 0) {
+      setState(db, `ticket_title:${id}`, `Titled ${id}`)
+    } else {
+      db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+        id,
+        `tr-${id}`,
+        JSON.stringify({ title: `Input title ${id}`, text: `Body for ${id}` }),
+      )
+    }
+
+    const assignId = `A-${id}`
+    if (bucket === 2) {
+      insertAssignmentRow(db, {
+        id: assignId,
+        ticketId: id,
+        status: 'running',
+        createdAt: createdAt + 5,
+      })
+    } else if (bucket === 3) {
+      insertAssignmentRow(db, {
+        id: assignId,
+        ticketId: id,
+        status: 'pending',
+        createdAt: createdAt + 5,
+      })
+    } else if (bucket === 4) {
+      insertAssignmentRow(db, {
+        id: assignId,
+        ticketId: id,
+        status: 'ended',
+        endedReason: 'unplaced',
+        createdAt: createdAt + 5,
+      })
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        createdAt + 6,
+        'placement.waiting',
+        id,
+        assignId,
+        JSON.stringify({
+          reasons: ['no-cap'],
+          rejected: [{ profileId: 'local-claude', reason: 'no-cap' }],
+        }),
+      )
+    } else if (bucket === 5) {
+      insertAssignmentRow(db, {
+        id: assignId,
+        ticketId: id,
+        status: 'ended',
+        sessionRef: `sess-${id}`,
+        createdAt: createdAt + 5,
+      })
+      const repId = insertReportRow(db, {
+        ticketId: id,
+        assignmentId: assignId,
+        status: 'ready',
+        data: { summary: 'done' },
+        at: createdAt + 10,
+      })
+      setState(db, `role_final_report:${id}`, String(repId))
+    } else if (bucket === 6) {
+      insertAssignmentRow(db, {
+        id: assignId,
+        ticketId: id,
+        status: 'ended',
+        failure: JSON.stringify({ error: 'boom' }),
+        createdAt: createdAt + 5,
+      })
+      insertReportRow(db, {
+        ticketId: id,
+        assignmentId: assignId,
+        status: 'failed',
+        data: { summary: 'failed' },
+        at: createdAt + 10,
+      })
+      setState(db, `role_session_failed:${id}`, JSON.stringify({ detail: 'role crash' }))
+      db.prepare('INSERT INTO effect (kind, payload, next_at, done) VALUES (?, ?, ?, 0)').run(
+        'retry',
+        JSON.stringify({ ticketId: id, after: assignId }),
+        now + 5_000,
+      )
+    } else if (bucket === 7) {
+      db.prepare(
+        `INSERT INTO control_proposal (id, trigger_id, actor, domain, action, risk_level, summary, diff_json, payload_json, status, created_at, expires_at)
+         VALUES (?, ?, 'alice', 'roles', 'update', 'L1', ?, ?, '{}', 'pending', ?, ?)`,
+      ).run(
+        `P-${id}`,
+        `tr-${id}`,
+        `Approve ${id}`,
+        JSON.stringify({ items: [], sourceTicketId: id }),
+        createdAt + 2,
+        now + 60_000,
+      )
+    } else if (bucket === 8) {
+      db.prepare(
+        `INSERT INTO user_question (id, caller_kind, ticket_id, initiator, title, questions_json, status, created_at)
+         VALUES (?, 'role', ?, 'alice', ?, ?, 'pending', ?)`,
+      ).run(
+        `Q-${id}`,
+        id,
+        `Question ${id}`,
+        JSON.stringify([{ id: 'q1', prompt: 'Pick one' }]),
+        createdAt + 2,
+      )
+    } else if (bucket === 9) {
+      setState(db, `ticket_backlog:${id}`, '1')
+    }
+
+    if (bucket !== 9 && bucket !== 7 && bucket !== 8 && bucket !== 0 && bucket !== 1) {
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        createdAt + 7,
+        'assignment.started',
+        id,
+        assignId,
+        JSON.stringify({ assignee: { profile: 'local-claude', agent: 'claude-code' } }),
+      )
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        createdAt + 12,
+        'assignment.ended',
+        id,
+        assignId,
+        JSON.stringify({
+          durationMs: 1200,
+          usage: { inputTokens: 100 + i, outputTokens: 50, costUsd: 0.01, cumulative: true },
+        }),
+      )
+    }
+
+    if (i > 0 && i % 7 === 0) {
+      const depId = `T-${String(i).padStart(4, '0')}`
+      db.prepare('INSERT INTO ticket_dep (ticket_id, depends_on, created_at) VALUES (?, ?, ?)').run(
+        id,
+        depId,
+        createdAt,
+      )
+    }
+
+    if (i % 11 === 0) {
+      db.prepare(
+        'INSERT INTO attention_snooze (target_kind, target_id, snoozed_until, snoozed_by, created_at) VALUES (0, ?, ?, ?, ?)',
+      ).run(id, now + 60_000, 'alice', createdAt)
+    }
+
+    if (i % 5 === 0) {
+      db.prepare(
+        'INSERT INTO activity (ticket_id, assignment_id, kind, text, at) VALUES (?, ?, ?, ?, ?)',
+      ).run(id, assignId, 'text', `step for ${id}`, createdAt + 8)
+    }
+  }
+}
+
+test('tickets(), status(), usage(), usageSummaryByTicket(), and buildL0Brief() run constant O(1) SQLite queries between 20 and 200 tickets', () => {
+  const now = 1_000_000
+
+  const measure = (count: number) => {
+    const db = openStore(':memory:')
+    try {
+      seedDiverseTickets(db, count, now)
+      const c = { db, now: () => now, roles: [], projects: [] }
+      const ticketsRun = countPrepares(db, () => tickets(c))
+      const statusRun = countPrepares(db, () => status(c))
+      const usageRun = countPrepares(db, () => usage(c))
+      const usageSummaryRun = countPrepares(db, () => usageSummaryByTicket(c))
+      const briefRun = countPrepares(db, () => buildL0Brief(c))
+      return {
+        ticketsCount: ticketsRun.result.length,
+        ticketsQueries: ticketsRun.queries,
+        statusQueries: statusRun.queries,
+        usageQueries: usageRun.queries,
+        usageSummaryQueries: usageSummaryRun.queries,
+        briefQueries: briefRun.queries,
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  const m20 = measure(20)
+  const m200 = measure(200)
+
+  assert.equal(m20.ticketsCount, 20)
+  assert.equal(m200.ticketsCount, 200)
+
+  // Constant query count: does not grow from 20 to 200 tickets.
+  assert.equal(m200.ticketsQueries, m20.ticketsQueries)
+  assert.ok(
+    m200.ticketsQueries <= 25,
+    `Expected tickets() <= 25 queries, got ${m200.ticketsQueries}`,
+  )
+
+  assert.equal(m200.statusQueries, m20.statusQueries)
+  assert.ok(m200.statusQueries <= 20, `Expected status() <= 20 queries, got ${m200.statusQueries}`)
+
+  assert.equal(m200.usageQueries, m20.usageQueries)
+  assert.ok(m200.usageQueries <= 4, `Expected usage() <= 4 queries, got ${m200.usageQueries}`)
+
+  assert.equal(m200.usageSummaryQueries, 2)
+  assert.equal(m20.usageSummaryQueries, 2)
+
+  assert.equal(m200.briefQueries, m20.briefQueries)
+})
+
+test('phasesOf() matches phaseOf() across every Phase branch and evaluates time-dependent expiry against c.now()', () => {
+  const db = openStore(':memory:')
+  try {
+    let currentNow = 50_000
+    const ctx = { db, now: () => currentNow }
+
+    const expected = new Map<string, Phase>()
+
+    // 1. archived
+    insertTicketRow(db, { id: 'p-archived', archived: { by: 'u', at: 1000 } })
+    expected.set('p-archived', 'archived')
+
+    // 2. ended
+    insertTicketRow(db, { id: 'p-ended', ended: { reason: 'done' } })
+    expected.set('p-ended', 'ended')
+
+    // 3. working via pending role_card effect
+    insertTicketRow(db, { id: 'p-role-card' })
+    db.prepare('INSERT INTO effect (kind, payload, next_at, done) VALUES (?, ?, ?, 0)').run(
+      'role_card',
+      JSON.stringify({ ticketId: 'p-role-card' }),
+      1000,
+    )
+    expected.set('p-role-card', 'working')
+
+    // 4. working via review_cycle
+    insertTicketRow(db, { id: 'p-review-cycle' })
+    setState(db, 'review_cycle:p-review-cycle', JSON.stringify({ status: 'reworking' }))
+    expected.set('p-review-cycle', 'working')
+
+    // 5. working via review running assignment
+    insertTicketRow(db, { id: 'p-review-running' })
+    insertAssignmentRow(db, {
+      id: 'a-rev-run',
+      ticketId: 'p-review-running',
+      status: 'running',
+      role: 'review',
+    })
+    expected.set('p-review-running', 'working')
+
+    // 6. working via running work assignment
+    insertTicketRow(db, { id: 'p-work-running' })
+    insertAssignmentRow(db, { id: 'a-work-run', ticketId: 'p-work-running', status: 'running' })
+    expected.set('p-work-running', 'working')
+
+    // 7. working/queued via pending assignment
+    insertTicketRow(db, { id: 'p-work-pending' })
+    insertAssignmentRow(db, { id: 'a-work-pend', ticketId: 'p-work-pending', status: 'pending' })
+    expected.set('p-work-pending', 'working/queued')
+
+    // 8. person/answer via ticket_stopped
+    insertTicketRow(db, { id: 'p-stopped' })
+    setState(db, 'ticket_stopped:p-stopped', JSON.stringify({ reason: 'user paused' }))
+    expected.set('p-stopped', 'person/answer')
+
+    // 9. person/review via unplaced review assignment
+    insertTicketRow(db, { id: 'p-unplaced-rev' })
+    insertAssignmentRow(db, {
+      id: 'a-unplaced-rev',
+      ticketId: 'p-unplaced-rev',
+      status: 'ended',
+      role: 'review',
+      endedReason: 'unplaced',
+    })
+    expected.set('p-unplaced-rev', 'person/review')
+
+    // 10. person/answer via unplaced work assignment
+    insertTicketRow(db, { id: 'p-unplaced-work' })
+    insertAssignmentRow(db, {
+      id: 'a-unplaced-work',
+      ticketId: 'p-unplaced-work',
+      status: 'ended',
+      role: 'work',
+      endedReason: 'unplaced',
+    })
+    expected.set('p-unplaced-work', 'person/answer')
+
+    // 11. person/answer via placement.roleUnplaced
+    insertTicketRow(db, { id: 'p-role-unplaced', placement: { roleUnplaced: 'no role worker' } })
+    expected.set('p-role-unplaced', 'person/answer')
+
+    // 12. Role: working via role_session_active
+    insertTicketRow(db, { id: 'p-role-active', placement: { role: 'coder' } })
+    setState(db, 'role_session_active:p-role-active', '1')
+    expected.set('p-role-active', 'working')
+
+    // 13. Role: working via queued handback trigger
+    insertTicketRow(db, { id: 'p-role-handback', placement: { role: 'coder' } })
+    db.prepare(
+      'INSERT INTO trigger (id, thread_id, data, disposition, received_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(
+      'tr-hb',
+      'th-hb',
+      JSON.stringify({ meta: { handbackFrom: 'p-role-handback' } }),
+      'queued',
+      1000,
+    )
+    expected.set('p-role-handback', 'working')
+
+    // 14. Role: person/review via active pending proposal (expires at 60_000)
+    insertTicketRow(db, { id: 'p-role-prop', placement: { role: 'coder' } })
+    db.prepare(
+      `INSERT INTO control_proposal (id, trigger_id, actor, domain, action, risk_level, summary, diff_json, payload_json, status, created_at, expires_at)
+       VALUES ('prop-1', 'tr-1', 'alice', 'roles', 'update', 'L1', 'Update role', ?, '{}', 'pending', 1000, 60000)`,
+    ).run(JSON.stringify({ items: [], sourceTicketId: 'p-role-prop' }))
+    expected.set('p-role-prop', 'person/review')
+
+    // 15. Role: person/answer via pending question
+    insertTicketRow(db, { id: 'p-role-q', placement: { role: 'coder' } })
+    db.prepare(
+      `INSERT INTO user_question (id, caller_kind, ticket_id, initiator, title, questions_json, status, created_at)
+       VALUES ('q-1', 'role', 'p-role-q', 'alice', 'Need input', ?, 'pending', 1000)`,
+    ).run(JSON.stringify([{ id: 'i1', prompt: 'What next?' }]))
+    expected.set('p-role-q', 'person/answer')
+
+    // 16. Role: final report -> ready (non-longLived = person/review, longLived = idle), blocked, failed, waiting(later=false/true)
+    const roleReportCases: {
+      id: string
+      status: string
+      data?: Record<string, unknown>
+      longLived?: boolean
+      phase: Phase
+    }[] = [
+      { id: 'p-role-rep-ready', status: 'ready', phase: 'person/review' },
+      { id: 'p-role-rep-ready-ll', status: 'ready', longLived: true, phase: 'idle' },
+      { id: 'p-role-rep-blocked', status: 'blocked', phase: 'person/blocked' },
+      { id: 'p-role-rep-failed', status: 'failed', phase: 'person/failed' },
+      { id: 'p-role-rep-wait', status: 'waiting', data: {}, phase: 'person/answer' },
+      {
+        id: 'p-role-rep-wait-later',
+        status: 'waiting',
+        data: { later: { afterSec: 60 } },
+        phase: 'idle',
+      },
+    ]
+    for (const rc of roleReportCases) {
+      insertTicketRow(db, {
+        id: rc.id,
+        placement: { role: 'coder' },
+        mandate: rc.longLived ? { longLived: 'rule-1' } : {},
+      })
+      insertAssignmentRow(db, { id: `a-${rc.id}`, ticketId: rc.id, status: 'ended' })
+      const repId = insertReportRow(db, {
+        ticketId: rc.id,
+        assignmentId: `a-${rc.id}`,
+        status: rc.status,
+        data: rc.data,
+      })
+      setState(db, `role_final_report:${rc.id}`, String(repId))
+      expected.set(rc.id, rc.phase)
+    }
+
+    // 17. Role: person/failed via role_session_failed
+    insertTicketRow(db, { id: 'p-role-failed', placement: { role: 'coder' } })
+    setState(db, 'role_session_failed:p-role-failed', JSON.stringify({ reason: 'err' }))
+    expected.set('p-role-failed', 'person/failed')
+
+    // 18. Role: idle via backlog, unmet deps, ended assignment; working/queued via no assignment
+    insertTicketRow(db, { id: 'p-role-backlog', placement: { role: 'coder' } })
+    setState(db, 'ticket_backlog:p-role-backlog', '1')
+    expected.set('p-role-backlog', 'idle')
+
+    insertTicketRow(db, { id: 'p-role-unmet', placement: { role: 'coder' } })
+    db.prepare(
+      'INSERT INTO ticket_dep (ticket_id, depends_on, created_at) VALUES (?, ?, 1000)',
+    ).run('p-role-unmet', 'p-work-running')
+    expected.set('p-role-unmet', 'idle')
+
+    insertTicketRow(db, { id: 'p-role-ended-a', placement: { role: 'coder' } })
+    insertAssignmentRow(db, { id: 'a-role-ended', ticketId: 'p-role-ended-a', status: 'ended' })
+    expected.set('p-role-ended-a', 'idle')
+
+    insertTicketRow(db, { id: 'p-role-queued', placement: { role: 'coder' } })
+    expected.set('p-role-queued', 'working/queued')
+
+    // 19. Non-role report cases
+    const nonRoleReportCases: {
+      id: string
+      status: string
+      data?: Record<string, unknown>
+      longLived?: boolean
+      phase: Phase
+    }[] = [
+      { id: 'p-nr-ready', status: 'ready', phase: 'person/review' },
+      { id: 'p-nr-ready-ll', status: 'ready', longLived: true, phase: 'idle' },
+      { id: 'p-nr-blocked', status: 'blocked', phase: 'person/blocked' },
+      { id: 'p-nr-failed', status: 'failed', phase: 'person/failed' },
+      { id: 'p-nr-wait', status: 'waiting', data: {}, phase: 'person/answer' },
+      {
+        id: 'p-nr-wait-later',
+        status: 'waiting',
+        data: { later: { afterSec: 60 } },
+        phase: 'idle',
+      },
+    ]
+    for (const nc of nonRoleReportCases) {
+      insertTicketRow(db, {
+        id: nc.id,
+        placement: { source: 'cli' },
+        mandate: nc.longLived ? { longLived: 'rule-2' } : {},
+      })
+      insertAssignmentRow(db, { id: `a-${nc.id}`, ticketId: nc.id, status: 'ended' })
+      insertReportRow(db, {
+        ticketId: nc.id,
+        assignmentId: `a-${nc.id}`,
+        status: nc.status,
+        data: nc.data,
+      })
+      expected.set(nc.id, nc.phase)
+    }
+
+    // 20. Non-role idle via backlog, unmet deps, ended without report; working/queued via no assignment
+    insertTicketRow(db, { id: 'p-nr-backlog', placement: { source: 'cli' } })
+    setState(db, 'ticket_backlog:p-nr-backlog', '1')
+    expected.set('p-nr-backlog', 'idle')
+
+    insertTicketRow(db, { id: 'p-nr-unmet', placement: { source: 'cli' } })
+    db.prepare(
+      'INSERT INTO ticket_dep (ticket_id, depends_on, created_at) VALUES (?, ?, 1000)',
+    ).run('p-nr-unmet', 'p-work-running')
+    expected.set('p-nr-unmet', 'idle')
+
+    insertTicketRow(db, { id: 'p-nr-ended-no-rep', placement: { source: 'cli' } })
+    insertAssignmentRow(db, {
+      id: 'a-nr-ended-no-rep',
+      ticketId: 'p-nr-ended-no-rep',
+      status: 'ended',
+    })
+    expected.set('p-nr-ended-no-rep', 'idle')
+
+    insertTicketRow(db, { id: 'p-nr-queued', placement: { source: 'cli' } })
+    expected.set('p-nr-queued', 'working/queued')
+
+    const rows = listTicketInspectRows(db)
+    const bulkPhases = phasesOf(ctx, rows)
+    const fallbackPhases = phasesOf(
+      ctx,
+      rows.map((r) => ({ id: r.id, ended: r.ended, archived: r.archived })),
+    )
+
+    for (const r of rows) {
+      const single = phaseOf(ctx, r.id, r.ended, r.archived)
+      const bulk = bulkPhases.get(r.id)
+      const fallback = fallbackPhases.get(r.id)
+      assert.equal(bulk, single, `phasesOf mismatch for ${r.id}: bulk=${bulk} single=${single}`)
+      assert.equal(
+        fallback,
+        single,
+        `phasesOf fallback mismatch for ${r.id}: fallback=${fallback} single=${single}`,
+      )
+      if (expected.has(r.id)) {
+        assert.equal(
+          bulk,
+          expected.get(r.id),
+          `Expected ${expected.get(r.id)} for ${r.id}, got ${bulk}`,
+        )
+      }
+    }
+
+    // Time-dependent proposal expiration check: advancing now past 60_000 expires prop-1.
+    currentNow = 65_000
+    const afterExpiry = phasesOf(ctx, rows)
+    assert.equal(afterExpiry.get('p-role-prop'), phaseOf(ctx, 'p-role-prop', null, null))
+    assert.equal(afterExpiry.get('p-role-prop'), 'working/queued')
+  } finally {
+    db.close()
+  }
+})
+
+test('tickets(), usage(), usageSummaryByTicket(), status(), and buildL0Brief() produce exact parity with single-ticket lookups', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 2_000_000
+    seedDiverseTickets(db, 40, now)
+
+    // Add a resolved proposal case on a person/review ticket without a pending proposal.
+    db.prepare(
+      `INSERT INTO control_proposal (id, trigger_id, actor, domain, action, risk_level, summary, diff_json, payload_json, status, created_at, expires_at, resolved_at)
+       VALUES ('prop-rej', 'tr-rej', 'alice', 'roles', 'update', 'L1', 'Old prop', ?, '{}', 'rejected', 1000, 2000, 1500)`,
+    ).run(JSON.stringify({ items: [], sourceTicketId: 'T-0006' }))
+
+    const c = { db, now: () => now, roles: [], projects: [] }
+
+    // 1. tickets() === per-ticket ticket(c, id) byte-for-byte
+    const allViews = tickets(c)
+    const rows = listTicketInspectRows(db)
+    assert.equal(allViews.length, rows.length)
+    const singleViews = rows.map((r) => ticket(c, r.id)!)
+    assert.deepStrictEqual(allViews, singleViews)
+
+    // 2. usage() === single-ticket usage(c, id) for every ticket, and usageSummaryByTicket matches usage()
+    const allUsage = usage(c)
+    const summaryMap = usageSummaryByTicket(c)
+    for (const u of allUsage.tickets) {
+      const single = usage(c, u.ticketId)
+      assert.equal(single.tickets.length, 1)
+      assert.deepStrictEqual(u, single.tickets[0])
+      const sum = summaryMap.get(u.ticketId)
+      const totalTokens = u.inputTokens + u.outputTokens
+      if (totalTokens > 0 || u.costUsd > 0) {
+        assert.deepStrictEqual(sum, {
+          totalTokens,
+          ...(u.costUsd > 0 ? { costUsd: u.costUsd } : {}),
+        })
+      } else {
+        assert.equal(sum, undefined)
+      }
+    }
+
+    // 3. status() ticket_needs_person items match tickets(c) filtered to person/* in exact order
+    const st = status(c)
+    const needsPerson = st.items.filter((i) => i.kind === 'ticket_needs_person')
+    const expectedNeedsPerson = allViews
+      .filter((t) => t.phase.startsWith('person/'))
+      .map((t) => ({
+        kind: 'ticket_needs_person' as const,
+        ticketId: t.id,
+        phase: t.phase,
+        ...(t.title ? { title: t.title } : {}),
+      }))
+    assert.deepStrictEqual(needsPerson, expectedNeedsPerson)
+
+    // 4. buildL0Brief() succeeds deterministically with initiator filter and without
+    const fullBrief = buildL0Brief(c)
+    const aliceBrief = buildL0Brief(c, { initiator: 'alice' })
+    assert.ok(fullBrief.includes('PERSON ('))
+    assert.ok(fullBrief.includes('ACTIVE ('))
+    assert.ok(fullBrief.includes('RECENT ('))
+    assert.ok(aliceBrief.includes('PERSON ('))
+  } finally {
+    db.close()
+  }
+})
+
+test('listAssignmentSessionMap(db, ticketId) uses assignment_ticket_created index and usage(c, ticketId) short-circuits on empty journal', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 3_000_000
+    tx(db, () => {
+      insertTicketRow(db, { id: 'T-1', createdAt: 1_000 })
+      insertTicketRow(db, { id: 'T-2', createdAt: 1_100 })
+      insertTicketRow(db, { id: 'T-empty', createdAt: 1_200 })
+      insertAssignmentRow(db, {
+        id: 'A-1a',
+        ticketId: 'T-1',
+        status: 'ended',
+        sessionRef: 'sess-1a',
+        createdAt: 2_000,
+      })
+      insertAssignmentRow(db, {
+        id: 'A-1b',
+        ticketId: 'T-1',
+        status: 'ended',
+        sessionRef: null,
+        createdAt: 2_100,
+      })
+      insertAssignmentRow(db, {
+        id: 'A-2a',
+        ticketId: 'T-2',
+        status: 'ended',
+        sessionRef: 'sess-2a',
+        createdAt: 2_200,
+      })
+    })
+
+    // Verify EXPLAIN QUERY PLAN for scoped query uses assignment_ticket_created
+    const scopedPlan = db
+      .prepare('EXPLAIN QUERY PLAN SELECT id, session_ref FROM assignment WHERE ticket_id = ?')
+      .all('T-1') as unknown as { detail: string }[]
+    const planDetails = scopedPlan.map((r) => r.detail).join(' | ')
+    assert.ok(
+      planDetails.includes('SEARCH assignment USING INDEX assignment_ticket_created (ticket_id=?)'),
+      `Expected index search on assignment_ticket_created, got: ${planDetails}`,
+    )
+
+    // Scoped vs unscoped results
+    const scoped = listAssignmentSessionMap(db, 'T-1')
+    assert.deepStrictEqual(
+      [...scoped.entries()],
+      [
+        ['A-1a', 'sess-1a'],
+        ['A-1b', null],
+      ],
+    )
+    const unscoped = listAssignmentSessionMap(db)
+    assert.equal(unscoped.size, 3)
+    assert.equal(unscoped.get('A-2a'), 'sess-2a')
+
+    // Empty journal short-circuit: usage(c, 'T-empty') must not query the assignment table
+    const c = { db, now: () => now }
+    const emptyRun = countPrepares(db, () => usage(c, 'T-empty'))
+    assert.deepStrictEqual(emptyRun.result, {
+      runs: 0,
+      durationMs: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      tickets: [],
+    })
+    assert.equal(emptyRun.queries, 1)
+    assert.ok(
+      emptyRun.sqls.every((sql) => !/\bFROM\s+assignment\b/i.test(sql)),
+      `Expected no assignment query on empty journal, got: ${emptyRun.sqls.join(' ; ')}`,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('ticketPollState() matches ticket() poll fields across all phases and skips retry/dep queries on ended/archived tickets', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 4_000_000
+    const c = { db, now: () => now, projects: [] }
+
+    tx(db, () => {
+      // 1. ended (with leftover retry/dep rows to ensure they are ignored and not queried)
+      insertTicketRow(db, { id: 'ps-ended', ended: { reason: 'done' } })
+      db.prepare('INSERT INTO effect (kind, payload, next_at, done) VALUES (?, ?, ?, 0)').run(
+        'retry',
+        JSON.stringify({ ticketId: 'ps-ended', after: 'a-none' }),
+        now + 5_000,
+      )
+
+      // 2. archived
+      insertTicketRow(db, {
+        id: 'ps-archived',
+        ended: { reason: 'done' },
+        archived: { by: 'alice', at: 1234, reason: 'old' },
+      })
+
+      // 3. working (normal running assignment)
+      insertTicketRow(db, { id: 'ps-working' })
+      insertAssignmentRow(db, { id: 'a-ps-working', ticketId: 'ps-working', status: 'running' })
+
+      // 4. working with statusReason = handback_routing
+      insertTicketRow(db, { id: 'ps-handback', placement: { role: 'coder' } })
+      db.prepare(
+        'INSERT INTO trigger (id, thread_id, data, disposition, received_at) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        'tr-ps-hb',
+        'th-ps-hb',
+        JSON.stringify({ meta: { handbackFrom: 'ps-handback' } }),
+        'queued',
+        1_000,
+      )
+
+      // 5. working/queued
+      insertTicketRow(db, { id: 'ps-queued' })
+      insertAssignmentRow(db, { id: 'a-ps-queued', ticketId: 'ps-queued', status: 'pending' })
+
+      // 6. person/answer with statusReason = stopped
+      insertTicketRow(db, { id: 'ps-stopped' })
+      setState(db, 'ticket_stopped:ps-stopped', JSON.stringify({ reason: 'paused' }))
+
+      // 7. person/answer with statusReason = pending_question
+      insertTicketRow(db, { id: 'ps-question', placement: { role: 'coder' } })
+      db.prepare(
+        `INSERT INTO user_question (id, caller_kind, ticket_id, initiator, title, questions_json, status, created_at)
+         VALUES ('q-ps-1', 'role', 'ps-question', 'alice', 'Need input', ?, 'pending', 1000)`,
+      ).run(JSON.stringify([{ id: 'i1', prompt: 'Pick one' }]))
+
+      // 8. person/answer without statusReason (waiting report)
+      insertTicketRow(db, { id: 'ps-answer-plain' })
+      insertAssignmentRow(db, { id: 'a-ps-ans', ticketId: 'ps-answer-plain', status: 'ended' })
+      insertReportRow(db, {
+        ticketId: 'ps-answer-plain',
+        assignmentId: 'a-ps-ans',
+        status: 'waiting',
+        data: {},
+      })
+
+      // 9. person/review with statusReason = pending_approval
+      insertTicketRow(db, { id: 'ps-approval', placement: { role: 'coder' } })
+      db.prepare(
+        `INSERT INTO control_proposal (id, trigger_id, actor, domain, action, risk_level, summary, diff_json, payload_json, status, created_at, expires_at)
+         VALUES ('prop-ps-1', 'tr-ps-1', 'alice', 'roles', 'update', 'L1', 'Approve change', ?, '{}', 'pending', 1000, ?)`,
+      ).run(JSON.stringify({ items: [], sourceTicketId: 'ps-approval' }), now + 60_000)
+
+      // 10. person/review without statusReason (ready report + rejected proposal)
+      insertTicketRow(db, { id: 'ps-review-plain' })
+      insertAssignmentRow(db, { id: 'a-ps-rev', ticketId: 'ps-review-plain', status: 'ended' })
+      insertReportRow(db, {
+        ticketId: 'ps-review-plain',
+        assignmentId: 'a-ps-rev',
+        status: 'ready',
+        data: { summary: 'done' },
+      })
+      db.prepare(
+        `INSERT INTO control_proposal (id, trigger_id, actor, domain, action, risk_level, summary, diff_json, payload_json, status, created_at, expires_at, resolved_at)
+         VALUES ('prop-ps-rej', 'tr-ps-rej', 'alice', 'roles', 'update', 'L1', 'Old prop', ?, '{}', 'rejected', 1000, 2000, 1500)`,
+      ).run(JSON.stringify({ items: [], sourceTicketId: 'ps-review-plain' }))
+
+      // 11. person/blocked
+      insertTicketRow(db, { id: 'ps-blocked' })
+      insertAssignmentRow(db, { id: 'a-ps-blk', ticketId: 'ps-blocked', status: 'ended' })
+      insertReportRow(db, {
+        ticketId: 'ps-blocked',
+        assignmentId: 'a-ps-blk',
+        status: 'blocked',
+        data: { summary: 'blocked' },
+      })
+
+      // 12. person/failed with retryAt
+      insertTicketRow(db, { id: 'ps-failed' })
+      insertAssignmentRow(db, { id: 'a-ps-fail', ticketId: 'ps-failed', status: 'ended' })
+      insertReportRow(db, {
+        ticketId: 'ps-failed',
+        assignmentId: 'a-ps-fail',
+        status: 'failed',
+        data: { summary: 'boom' },
+      })
+      db.prepare('INSERT INTO effect (kind, payload, next_at, done) VALUES (?, ?, ?, 0)').run(
+        'retry',
+        JSON.stringify({ ticketId: 'ps-failed', after: 'a-ps-fail' }),
+        now + 10_000,
+      )
+
+      // 13. idle with statusReason = backlog
+      insertTicketRow(db, { id: 'ps-backlog' })
+      setState(db, 'ticket_backlog:ps-backlog', '1')
+
+      // 14. idle with statusReason = waiting_deps
+      insertTicketRow(db, { id: 'ps-waiting-deps' })
+      db.prepare(
+        'INSERT INTO ticket_dep (ticket_id, depends_on, created_at) VALUES (?, ?, 1000)',
+      ).run('ps-waiting-deps', 'ps-working')
+
+      // 15. idle plain with retryAt = 0 (edge case: falsy numeric timestamp)
+      insertTicketRow(db, { id: 'ps-idle-retry-zero' })
+      insertAssignmentRow(db, {
+        id: 'a-ps-idle-retry-zero',
+        ticketId: 'ps-idle-retry-zero',
+        status: 'ended',
+      })
+      db.prepare('INSERT INTO effect (kind, payload, next_at, done) VALUES (?, ?, ?, 0)').run(
+        'retry',
+        JSON.stringify({ ticketId: 'ps-idle-retry-zero', after: 'a-ps-idle-retry-zero' }),
+        0,
+      )
+
+      // 16. idle plain without retry
+      insertTicketRow(db, { id: 'ps-idle-plain' })
+      insertAssignmentRow(db, {
+        id: 'a-ps-idle-plain',
+        ticketId: 'ps-idle-plain',
+        status: 'ended',
+      })
+    })
+
+    // Nonexistent ticket returns undefined
+    assert.equal(ticketPollState(c, 'no-such-ticket'), undefined)
+    assert.equal(ticket(c, 'no-such-ticket'), undefined)
+
+    // Exact field parity across every seeded ticket
+    const ids = listTicketInspectRows(db).map((r) => r.id)
+    assert.equal(ids.length, 16)
+    for (const id of ids) {
+      const full = ticket(c, id)!
+      const poll = ticketPollState(c, id)!
+      assert.deepStrictEqual(poll, {
+        id: full.id,
+        phase: full.phase,
+        ...(full.statusReason !== undefined ? { statusReason: full.statusReason } : {}),
+        ...(full.retryAt !== undefined ? { retryAt: full.retryAt } : {}),
+        ended: full.ended,
+        archived: full.archived,
+      })
+    }
+
+    // Spot-check expected statusReason values
+    assert.equal(ticketPollState(c, 'ps-handback')?.statusReason, 'handback_routing')
+    assert.equal(ticketPollState(c, 'ps-stopped')?.statusReason, 'stopped')
+    assert.equal(ticketPollState(c, 'ps-question')?.statusReason, 'pending_question')
+    assert.equal(ticketPollState(c, 'ps-approval')?.statusReason, 'pending_approval')
+    assert.equal(ticketPollState(c, 'ps-backlog')?.statusReason, 'backlog')
+    assert.equal(ticketPollState(c, 'ps-waiting-deps')?.statusReason, 'waiting_deps')
+    assert.equal(ticketPollState(c, 'ps-ended')?.statusReason, undefined)
+    assert.equal(ticketPollState(c, 'ps-ended')?.retryAt, undefined)
+    assert.equal(ticketPollState(c, 'ps-archived')?.statusReason, undefined)
+    assert.equal(ticketPollState(c, 'ps-archived')?.retryAt, undefined)
+
+    // Ended/archived tickets must not query effect or ticket_dep tables
+    for (const terminalId of ['ps-ended', 'ps-archived']) {
+      const run = countPrepares(db, () => ticketPollState(c, terminalId))
+      assert.equal(run.queries, 1, `Expected 1 query for ${terminalId}, got ${run.queries}`)
+      for (const sql of run.sqls) {
+        assert.doesNotMatch(sql, /\beffect\b/i)
+        assert.doesNotMatch(sql, /\bticket_dep\b/i)
+      }
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('ticketPollState() and /api/v1/updates stay bounded and faster than full ticket() at 5,000 assignments', async () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 5_000_000
+    const ticketCount = 100
+    const assignmentsPerTicket = 50 // 5,000 assignments total
+
+    tx(db, () => {
+      for (let t = 0; t < ticketCount; t++) {
+        const ticketId = `T-${String(t + 1).padStart(4, '0')}`
+        insertTicketRow(db, { id: ticketId, createdAt: 10_000 + t * 100 })
+        for (let a = 0; a < assignmentsPerTicket; a++) {
+          const assignId = `A-${ticketId}-${a}`
+          const isTargetRunning = t === 0 && a === assignmentsPerTicket - 1
+          insertAssignmentRow(db, {
+            id: assignId,
+            ticketId,
+            status: isTargetRunning ? 'running' : 'ended',
+            sessionRef: `sess-${ticketId}-${a % 5}`,
+            createdAt: 20_000 + t * 100 + a,
+          })
+        }
+        db.prepare(
+          'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+        ).run(
+          30_000 + t,
+          'assignment.ended',
+          ticketId,
+          `A-${ticketId}-0`,
+          JSON.stringify({
+            durationMs: 1_000,
+            usage: { inputTokens: 100, outputTokens: 50, costUsd: 0.01, cumulative: true },
+          }),
+        )
+      }
+
+      // Add a trigger decision pointing to T-0002 (idle, no pending retry) and a retry on T-0003 (idle, pending retry)
+      db.prepare(
+        'INSERT INTO trigger (id, thread_id, data, disposition, received_at) VALUES (?, ?, ?, ?, ?)',
+      ).run('tr-to-t2', 'cli:T-0002', '{}', 'accepted', 10_000)
+      db.prepare(
+        `INSERT INTO decision (trigger_id, thread_id, strength, basis, decision, ticket_id, policy_version, candidate, at)
+         VALUES ('tr-to-t2', 'cli:T-0002', 'explicit', 'rule', 'accept', 'T-0002', 'v1', '{}', 10001)`,
+      ).run()
+      db.prepare('INSERT INTO effect (kind, payload, next_at, done) VALUES (?, ?, ?, 0)').run(
+        'retry',
+        JSON.stringify({ ticketId: 'T-0003', after: 'A-T-0003-49' }),
+        now + 15_000,
+      )
+    })
+
+    const c = { db, now: () => now, projects: [] }
+    const targetId = 'T-0001'
+
+    // Compare query counts for ticketPollState vs full ticket()
+    const fullCount = countPrepares(db, () => ticket(c, targetId))
+    const pollCount = countPrepares(db, () => ticketPollState(c, targetId))
+
+    assert.ok(
+      pollCount.queries < fullCount.queries,
+      `Expected ticketPollState queries (${pollCount.queries}) < ticket queries (${fullCount.queries})`,
+    )
+    assert.ok(
+      pollCount.queries <= 12,
+      `Expected bounded ticketPollState queries <= 12, got ${pollCount.queries}`,
+    )
+    for (const sql of pollCount.sqls) {
+      assert.doesNotMatch(sql, /\bactivity\b/i, `unexpected activity query: ${sql}`)
+      assert.doesNotMatch(sql, /\battention_snooze\b/i, `unexpected snooze query: ${sql}`)
+      assert.doesNotMatch(sql, /assignment\.ended/i, `unexpected usage query: ${sql}`)
+      assert.doesNotMatch(sql, /ticket_title/i, `unexpected title query: ${sql}`)
+    }
+
+    // Warm up and measure before-and-after latency at 5,000 assignments:
+    // 1. Unscoped vs scoped listAssignmentSessionMap
+    for (let i = 0; i < 3; i++) {
+      listAssignmentSessionMap(db)
+      listAssignmentSessionMap(db, targetId)
+      ticket(c, targetId)
+      ticketPollState(c, targetId)
+    }
+
+    const iterations = 15
+    const t0Unscoped = performance.now()
+    for (let i = 0; i < iterations; i++) listAssignmentSessionMap(db)
+    const unscopedMs = (performance.now() - t0Unscoped) / iterations
+
+    const t0Scoped = performance.now()
+    for (let i = 0; i < iterations; i++) listAssignmentSessionMap(db, targetId)
+    const scopedMs = (performance.now() - t0Scoped) / iterations
+
+    assert.ok(
+      scopedMs < unscopedMs,
+      `Expected scoped listAssignmentSessionMap (${scopedMs.toFixed(3)} ms) < unscoped (${unscopedMs.toFixed(3)} ms)`,
+    )
+
+    // 2. Full ticket() vs lightweight ticketPollState()
+    const t0Full = performance.now()
+    for (let i = 0; i < iterations; i++) ticket(c, targetId)
+    const fullMs = (performance.now() - t0Full) / iterations
+
+    const t0Poll = performance.now()
+    for (let i = 0; i < iterations; i++) ticketPollState(c, targetId)
+    const pollMs = (performance.now() - t0Poll) / iterations
+
+    assert.ok(
+      pollMs < fullMs,
+      `Expected ticketPollState (${pollMs.toFixed(3)} ms) < ticket (${fullMs.toFixed(3)} ms)`,
+    )
+
+    // Verify conversationRoutes.updates uses ticketPollState (never inspect.ticket), preserves settled semantics, and keeps why(ref) fallback
+    const insp = inspector(c)
+    let fullTicketCalls = 0
+    const deps = {
+      queries: createClientApiQueries(
+        db,
+        () => [],
+        () => now,
+      ),
+      inspect: {
+        ...insp,
+        ticket: (id: string) => {
+          fullTicketCalls++
+          return insp.ticket(id)
+        },
+      },
+    } as unknown as ClientApiDeps
+    const user = { login: 'alice', admin: true, scope: 'full' as const }
+
+    // Direct ticket ID (working -> settled: false)
+    const workingRes = (await conversationRoutes.updates.run(deps, user, {
+      ref: 'T-0001',
+      after: 0,
+      waitMs: 0,
+    })) as Record<string, unknown>
+    assert.equal(workingRes.ticketId, 'T-0001')
+    assert.equal(workingRes.phase, 'working')
+    assert.equal(workingRes.settled, false)
+
+    // Trigger ID fallback via why(ref) (idle without retry -> settled: true)
+    const fallbackRes = (await conversationRoutes.updates.run(deps, user, {
+      ref: 'tr-to-t2',
+      after: 0,
+      waitMs: 0,
+    })) as Record<string, unknown>
+    assert.equal(fallbackRes.ticketId, 'T-0002')
+    assert.equal(fallbackRes.phase, 'idle')
+    assert.equal(fallbackRes.settled, true)
+
+    // Idle ticket WITH pending retry -> settled: false, retryAt present
+    const retryRes = (await conversationRoutes.updates.run(deps, user, {
+      ref: 'T-0003',
+      after: 0,
+      waitMs: 0,
+    })) as Record<string, unknown>
+    assert.equal(retryRes.ticketId, 'T-0003')
+    assert.equal(retryRes.phase, 'idle')
+    assert.equal(retryRes.retryAt, now + 15_000)
+    assert.equal(retryRes.settled, false)
+
+    assert.equal(fullTicketCalls, 0, 'updates route must not call inspect.ticket()')
+  } finally {
+    db.close()
+  }
+})

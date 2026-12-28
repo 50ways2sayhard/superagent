@@ -1,0 +1,1457 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+
+import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/models/hub_models.dart';
+import '../../connect/state/connection_bloc.dart';
+import '../../governance/state/governance_bloc.dart';
+import '../../main_session/state/main_session_bloc.dart';
+import '../../plans/state/plans_bloc.dart';
+import '../../tickets/state/artifact_search_query.dart';
+import '../../tickets/state/ticket_board_cubit.dart';
+import '../../tickets/state/ticket_detail_bloc.dart';
+import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
+import '../../tickets/ui/shared/ticket_actions.dart';
+import '../state/attention_summary.dart';
+import 'center/project_mention.dart';
+import '../state/right_dock_cubit.dart';
+import '../state/shell_layout_cubit.dart';
+import 'ui_action_coordinator.dart';
+import 'center/center_stage_pane.dart';
+import 'center/workbench_composer.dart';
+import 'chrome/banners.dart';
+import 'dialogs/quick_search_overlay.dart';
+import '../../../core/widgets/action_feedback.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
+import 'dock/right_dock_pane.dart';
+import 'sidebar/divided_sidebar_slot.dart';
+import 'sidebar/left_sidebar_pane.dart';
+
+/// LobeHub-style multi-column responsive shell supporting Desktop, Web, and Mobile.
+class LobeShellView extends StatefulWidget {
+  const LobeShellView({super.key});
+
+  @override
+  State<LobeShellView> createState() => _LobeShellViewState();
+}
+
+class _LobeShellViewState extends State<LobeShellView> {
+  bool _terminalFocused = false;
+  bool _sidebarAnimating = false;
+  bool _quickSearchOpen = false;
+  FocusNode? _previousFocusBeforeQuickSearch;
+  final FocusNode _searchFocusNode = FocusNode();
+  final FocusNode _foldButtonFocusNode = FocusNode(
+    debugLabel: 'shell.foldSidebar',
+  );
+  final FocusNode _mobileDrawerButtonFocusNode = FocusNode(
+    debugLabel: 'shell.mobileDrawerTrigger',
+  );
+  final WorkbenchComposerController _composerController =
+      WorkbenchComposerController();
+  final ValueNotifier<double> _centerComposerHeight = ValueNotifier<double>(0);
+  Stream<UiActionEvent>? _subscribedUiActions;
+  StreamSubscription<UiActionEvent>? _uiActionsSub;
+  final Set<String> _handledUiActionIds = <String>{};
+  WindowSizeClass _lastSizeClass = WindowSizeClass.expanded;
+  bool _lastSidebarVisuallyOpen = true;
+  bool _lastShowSidebar = true;
+
+  void _syncUiActionSubscription(Stream<UiActionEvent>? stream) {
+    if (identical(stream, _subscribedUiActions)) return;
+    unawaited(_uiActionsSub?.cancel());
+    _uiActionsSub = null;
+    _subscribedUiActions = stream;
+    if (stream == null) return;
+    _uiActionsSub = stream.listen((action) {
+      if (!mounted) return;
+      if (action.actionId.isNotEmpty &&
+          !_handledUiActionIds.add(action.actionId)) {
+        return;
+      }
+      if (_handledUiActionIds.length > 200) {
+        _handledUiActionIds.remove(_handledUiActionIds.first);
+      }
+      UiActionCoordinator.dispatch(context, action, sizeClass: _lastSizeClass);
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final connBloc = context.read<ConnectionBloc>();
+    _syncUiActionSubscription(
+      connBloc.state.isConnected ? connBloc.uiActions : null,
+    );
+    if (connBloc.state.isConnected) {
+      context.read<ShellLayoutCubit>().setActiveUser(
+        connBloc.state.user?.login,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _uiActionsSub?.cancel();
+    _searchFocusNode.dispose();
+    _foldButtonFocusNode.dispose();
+    _mobileDrawerButtonFocusNode.dispose();
+    _composerController.dispose();
+    _centerComposerHeight.dispose();
+    super.dispose();
+  }
+
+  /// Formats a file mention, preferring a project-relative path when [path]
+  /// belongs to the named local project. The project token is what lets the
+  /// Hub resolve that relative path unambiguously.
+  String _fileMentionLine(
+    String path, {
+    String? projectName,
+    bool includeProject = true,
+  }) {
+    return fileMentionLine(
+      path,
+      projectName: projectName,
+      includeProject: includeProject,
+      projects: context.read<GovernanceBloc>().state.projects,
+    );
+  }
+
+  void _insertFileMention(String path, {String? projectName}) {
+    final alreadyHasProject =
+        projectName != null &&
+        projectName.isNotEmpty &&
+        _composerController.textController.text.contains('@$projectName');
+    final token = _fileMentionLine(
+      path,
+      projectName: projectName,
+      includeProject: !alreadyHasProject,
+    );
+    if (token.isEmpty) return;
+    _composerController.insertToken('$token ');
+  }
+
+  void _quoteFromFile(
+    String selectedText, {
+    required String filePath,
+    String? projectName,
+  }) {
+    final mentionLine = _fileMentionLine(filePath, projectName: projectName);
+    if (mentionLine.isEmpty) return;
+    // Keep the mention line outside the Markdown quote block. The Hub parser
+    // would technically still see `@file:` after `> `, but the draft should
+    // present the attachment as an instruction and only the excerpt as quoted
+    // evidence.
+    _composerController.insertFileQuote(
+      mentionLine: mentionLine,
+      quoteText: selectedText,
+    );
+  }
+
+  void _openQuickSearch(BuildContext context) {
+    if (!_quickSearchOpen) {
+      _previousFocusBeforeQuickSearch = FocusManager.instance.primaryFocus;
+    }
+    final detailBloc = context.read<TicketDetailBloc?>();
+    if (detailBloc != null &&
+        detailBloc.state.globalDeliverables.isEmpty &&
+        !detailBloc.state.loadingGlobalDeliverables) {
+      detailBloc.add(const GlobalDeliverablesRequested());
+    }
+    if (!_quickSearchOpen) {
+      setState(() => _quickSearchOpen = true);
+    }
+  }
+
+  void _closeQuickSearch({bool restoreFocus = true}) {
+    if (!_quickSearchOpen) return;
+    final previousFocus = _previousFocusBeforeQuickSearch;
+    _previousFocusBeforeQuickSearch = null;
+    setState(() => _quickSearchOpen = false);
+    if (restoreFocus && previousFocus != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            previousFocus.context != null &&
+            previousFocus.canRequestFocus) {
+          previousFocus.requestFocus();
+        }
+      });
+    }
+  }
+
+  void _handleQuickSearchSelectTicket(
+    BuildContext context,
+    TicketSummary ticket,
+  ) {
+    _closeQuickSearch(restoreFocus: false);
+    openTicketInRightPanel(context, ticket.id);
+  }
+
+  void _handleQuickSearchSelectPlan(BuildContext context, PlanSummary plan) {
+    _closeQuickSearch(restoreFocus: false);
+    context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
+    context.read<ShellLayoutCubit>().openWork(mode: 'plans');
+    context.read<PlansBloc?>()?.add(PlanSelected(plan.id));
+  }
+
+  void _handleQuickSearchSelectDeliverable(
+    BuildContext context,
+    DeliverableView deliverable,
+  ) {
+    _closeQuickSearch(restoreFocus: false);
+    context.read<PlansBloc?>()?.add(const PlanCleared());
+    context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
+    context.read<ShellLayoutCubit>().openWork(mode: 'artifacts');
+    final board = context.read<TicketBoardCubit?>()?.state;
+    final resolvedProject = resolveDeliverableProject(
+      deliverable,
+      tickets: board?.tickets,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showArtifactDetailDialog(
+        this.context,
+        deliverable,
+        onOpenFilePath: (p) => openArtifactFileInDock(
+          this.context,
+          deliverable,
+          p,
+          project: resolvedProject,
+        ),
+        onJumpToSource: deliverable.canJumpToSource
+            ? () => jumpToArtifactSource(this.context, deliverable)
+            : null,
+        onJumpToPlan: (deliverable.hasSourceTicket && deliverable.hasSourcePlan)
+            ? () => jumpToArtifactPlan(this.context, deliverable)
+            : null,
+      );
+    });
+  }
+
+  void _handleQuickSearchApplyToWork(BuildContext context, String query) {
+    _closeQuickSearch(restoreFocus: false);
+    final cubit = context.read<ShellLayoutCubit>();
+    final layout = cubit.state;
+    if (layout.boardViewMode == 'artifacts') {
+      context.read<TicketBoardCubit?>()?.artifactsSearchChanged(query);
+      context.read<PlansBloc?>()?.add(const PlanCleared());
+      context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
+      cubit.openWork(mode: 'artifacts');
+    } else if (layout.boardViewMode == 'plans') {
+      context.read<PlansBloc?>()?.add(PlanFilterChanged(searchQuery: query));
+      context.read<PlansBloc?>()?.add(const PlanCleared());
+      context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
+      cubit.openWork(mode: 'plans');
+    } else {
+      context.read<TicketBoardCubit?>()?.searchChanged(query);
+      context.read<PlansBloc?>()?.add(const PlanCleared());
+      context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
+      cubit.openWork();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _searchFocusNode.canRequestFocus) {
+        _searchFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _closeMobileDrawerAndRestoreFocus(BuildContext context) {
+    final cubit = context.read<ShellLayoutCubit>();
+    if (!cubit.state.mobileDrawerOpen) return;
+    cubit.closeMobileDrawer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _mobileDrawerButtonFocusNode.canRequestFocus) {
+        _mobileDrawerButtonFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _openMobileDrawer(BuildContext context) {
+    context.read<ShellLayoutCubit>().openMobileDrawer();
+  }
+
+  void _handleFoldShortcut(BuildContext context) {
+    if (_lastSizeClass == WindowSizeClass.compact) {
+      final cubit = context.read<ShellLayoutCubit>();
+      if (cubit.state.mobileDrawerOpen) {
+        _closeMobileDrawerAndRestoreFocus(context);
+      } else {
+        _openMobileDrawer(context);
+      }
+      return;
+    }
+    if (!_lastShowSidebar) return;
+    context.read<ShellLayoutCubit>().toggleLeftSidebar(
+      currentlyVisuallyOpen: _lastSidebarVisuallyOpen,
+    );
+  }
+
+  void _handleSidebarAnimatingChanged(bool animating) {
+    if (_sidebarAnimating != animating && mounted) {
+      setState(() => _sidebarAnimating = animating);
+    }
+  }
+
+  void _handleCenterComposerHeightChanged(double height) {
+    if (!mounted) return;
+    if ((height - _centerComposerHeight.value).abs() > 0.5) {
+      _centerComposerHeight.value = height;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocListener<ConnectionBloc, HubConnectionState>(
+      listener: (context, conn) {
+        _syncUiActionSubscription(
+          conn.isConnected ? context.read<ConnectionBloc>().uiActions : null,
+        );
+        if (conn.isConnected) {
+          context.read<ShellLayoutCubit>().setActiveUser(conn.user?.login);
+        }
+      },
+      child: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
+        builder: (context, layout) {
+          final sectionLabel = layout.section.label.trim();
+          final pageTitle = sectionLabel.isEmpty
+              ? 'SuperAgent'
+              : '$sectionLabel - SuperAgent';
+          return Title(
+            title: pageTitle,
+            color: Theme.of(context).colorScheme.primary.withValues(alpha: 1.0),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final showLeftList = primaryNavSections.contains(
+                  layout.section,
+                );
+                final viewport = ShellViewportLayout.resolve(
+                  layout: layout,
+                  maxWidth: constraints.maxWidth,
+                  showLeftList: showLeftList,
+                );
+                final sizeClass = viewport.sizeClass;
+                if (_lastSizeClass != sizeClass) {
+                  _lastSizeClass = sizeClass;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) {
+                      context
+                          .read<ShellLayoutCubit>()
+                          .clearSidebarAutoFoldOverride();
+                    }
+                  });
+                }
+                _lastShowSidebar = viewport.showSidebar;
+                _lastSidebarVisuallyOpen = viewport.sidebarOpen;
+                final toastStartInset =
+                    sizeClass != WindowSizeClass.compact && viewport.showSidebar
+                    ? viewport.sidebarWidth + 1.0
+                    : 0.0;
+                final toastEndInset =
+                    sizeClass != WindowSizeClass.compact &&
+                        viewport.rightDockVisible &&
+                        !viewport.rightDockAsOverlay
+                    ? viewport.rightDockWidth + 1.0
+                    : 0.0;
+                final compactNavInset = sizeClass == WindowSizeClass.compact
+                    ? 64.0
+                    : 0.0;
+                final hasCenterComposer =
+                    layout.section == NavSection.workbench;
+                return _ShellShortcutsScope(
+                  terminalFocused: _terminalFocused,
+                  rightInspectorOpen: viewport.rightDockVisible,
+                  sizeClass: sizeClass,
+                  onFocusSearch: () => _openQuickSearch(context),
+                  onToggleSidebar: () => _handleFoldShortcut(context),
+                  child: Focus(
+                    autofocus: true,
+                    canRequestFocus: true,
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: _centerComposerHeight,
+                      builder: (context, composerHeight, child) {
+                        final composerInset = hasCenterComposer
+                            ? math.max(composerHeight, 108.0)
+                            : 0.0;
+                        return ActionToastHost(
+                          bottomInset: compactNavInset + composerInset,
+                          startInset: toastStartInset,
+                          endInset: toastEndInset,
+                          child: child!,
+                        );
+                      },
+                      child: Stack(
+                        children: [
+                          ExcludeSemantics(
+                            excluding: _quickSearchOpen,
+                            child: IgnorePointer(
+                              ignoring: _quickSearchOpen,
+                              child: Focus(
+                                canRequestFocus: false,
+                                descendantsAreFocusable: !_quickSearchOpen,
+                                child:
+                                    BlocSelector<
+                                      ConnectionBloc,
+                                      HubConnectionState,
+                                      bool
+                                    >(
+                                      selector: (s) => s.isPaused,
+                                      builder: (context, isPaused) => FScaffold(
+                                        childPad: false,
+                                        header: isPaused
+                                            ? const _ScopedPauseBanner()
+                                            : null,
+                                        footer:
+                                            sizeClass == WindowSizeClass.compact
+                                            ? _CompactBottomNav(
+                                                section: layout.section,
+                                              )
+                                            : null,
+                                        child: Column(
+                                          children: [
+                                            const _ScopedConnectionBanners(),
+                                            Expanded(
+                                              child: ColoredBox(
+                                                color:
+                                                    context.visualTokens.canvas,
+                                                child: switch (sizeClass) {
+                                                  WindowSizeClass.expanded ||
+                                                  WindowSizeClass.medium =>
+                                                    _buildDesktopOrMediumLayout(
+                                                      context,
+                                                      layout,
+                                                      viewport: viewport,
+                                                      maxWidth:
+                                                          constraints.maxWidth,
+                                                    ),
+                                                  WindowSizeClass.compact =>
+                                                    _buildCompactLayout(
+                                                      context,
+                                                      layout,
+                                                      maxWidth:
+                                                          constraints.maxWidth,
+                                                    ),
+                                                },
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                              ),
+                            ),
+                          ),
+                          if (_quickSearchOpen) ...[
+                            Positioned.fill(
+                              child: FocusableInteractiveControl(
+                                key: const Key('shell.quickSearch.scrim'),
+                                onTap: _closeQuickSearch,
+                                borderRadius: BorderRadius.zero,
+                                semanticLabel: '关闭快速搜索',
+                                child: ColoredBox(
+                                  color: Colors.black.withValues(
+                                    alpha:
+                                        Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? 0.56
+                                        : 0.34,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned.fill(
+                              child: _ModalOverlayFocusTrap(
+                                active: true,
+                                debugLabel: 'shell.quickSearch',
+                                onEscape: _closeQuickSearch,
+                                child: QuickSearchOverlay(
+                                  onDismiss: _closeQuickSearch,
+                                  onSelectTicket: (t) =>
+                                      _handleQuickSearchSelectTicket(
+                                        context,
+                                        t,
+                                      ),
+                                  onSelectPlan: (p) =>
+                                      _handleQuickSearchSelectPlan(context, p),
+                                  onSelectDeliverable: (d) =>
+                                      _handleQuickSearchSelectDeliverable(
+                                        context,
+                                        d,
+                                      ),
+                                  onApplyToWorkSearch: (q) =>
+                                      _handleQuickSearchApplyToWork(context, q),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildDesktopOrMediumLayout(
+    BuildContext context,
+    ShellLayoutState layout, {
+    required ShellViewportLayout viewport,
+    required double maxWidth,
+  }) {
+    final tokens = context.visualTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final sizeClass = viewport.sizeClass;
+    final hasOverlay = viewport.rightDockVisible && viewport.rightDockAsOverlay;
+
+    void closeOverlayDock() {
+      final cubit = context.read<ShellLayoutCubit>();
+      if (sizeClass == WindowSizeClass.expanded) {
+        if (cubit.state.rightInspectorOpen) {
+          cubit.toggleRightInspector(sizeClass: WindowSizeClass.expanded);
+        }
+      } else {
+        cubit.closeOverlayInspector();
+      }
+    }
+
+    return Stack(
+      key: sizeClass == WindowSizeClass.expanded
+          ? const Key('shell.expandedLayout')
+          : const Key('shell.mediumLayout'),
+      children: [
+        ExcludeSemantics(
+          excluding: hasOverlay,
+          child: IgnorePointer(
+            ignoring: hasOverlay,
+            child: Focus(
+              canRequestFocus: false,
+              descendantsAreFocusable: !hasOverlay,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (viewport.showSidebar)
+                    DividedSidebarSlot(
+                      open: viewport.sidebarOpen,
+                      expandedWidth: sizeClass == WindowSizeClass.medium
+                          ? viewport.sidebarWidth.clamp(
+                              ShellLayoutState.minLeftSidebarWidth,
+                              260.0,
+                            )
+                          : layout.leftSidebarWidth,
+                      railWidth: ShellLayoutState.foldedLeftSidebarWidth,
+                      onAnimatingChanged: _handleSidebarAnimatingChanged,
+                      builder: (ctx, metrics) => LeftSidebarPane(
+                        sizeClass: sizeClass,
+                        metrics: metrics,
+                        foldButtonFocusNode: _foldButtonFocusNode,
+                        onToggleFold: () =>
+                            ctx.read<ShellLayoutCubit>().toggleLeftSidebar(
+                              currentlyVisuallyOpen: viewport.sidebarOpen,
+                            ),
+                      ),
+                    ),
+                  Expanded(
+                    key: const ValueKey<String>('shell.centerStageExpanded'),
+                    child: CenterStagePane(
+                      sizeClass: sizeClass,
+                      composerController: _composerController,
+                      frozenBodyWidth: _sidebarAnimating
+                          ? viewport.centerWidth
+                          : null,
+                      searchFocusNode: _searchFocusNode,
+                      mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
+                      onBottomComposerHeightChanged:
+                          _handleCenterComposerHeightChanged,
+                    ),
+                  ),
+                  if (viewport.rightDockVisible &&
+                      !viewport.rightDockAsOverlay) ...[
+                    Container(width: 1, color: tokens.hairline),
+                    SizedBox(
+                      width: viewport.rightDockWidth,
+                      child: ColoredBox(
+                        color: tokens.canvas,
+                        child: RightDockPane(
+                          sizeClass: sizeClass,
+                          onInsertFileMention: _insertFileMention,
+                          onQuoteFromFile: _quoteFromFile,
+                          onTerminalFocusChanged: (focused) {
+                            if (_terminalFocused != focused && mounted) {
+                              setState(() => _terminalFocused = focused);
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (sizeClass == WindowSizeClass.expanded &&
+            !hasOverlay &&
+            viewport.showSidebar &&
+            viewport.sidebarOpen &&
+            !_sidebarAnimating)
+          PositionedDirectional(
+            top: 0,
+            bottom: 0,
+            start: viewport.sidebarWidth - 2.5,
+            width: 6,
+            child: _PaneResizeHandle(
+              handleKey: const Key('shell.leftResizeHandle'),
+              menuKeyPrefix: 'shell.leftResizeHandle',
+              semanticLabel: '调整左侧栏宽度',
+              currentWidth: layout.leftSidebarWidth,
+              minWidth: ShellLayoutState.minLeftSidebarWidth,
+              maxWidth: ShellLayoutState.maxLeftSidebarWidth,
+              defaultWidth: ShellLayoutState.defaultLeftSidebarWidth,
+              menuAnchor: AlignmentDirectional.centerStart,
+              childAnchor: AlignmentDirectional.centerEnd,
+              onDragDelta: (dx) {
+                final delta = isRtl ? -dx : dx;
+                final cubit = context.read<ShellLayoutCubit>();
+                cubit.setLeftSidebarWidth(cubit.state.leftSidebarWidth + delta);
+              },
+              onStepWidth: (delta) {
+                final cubit = context.read<ShellLayoutCubit>();
+                cubit.setLeftSidebarWidth(cubit.state.leftSidebarWidth + delta);
+              },
+              onResetWidth: () {
+                context.read<ShellLayoutCubit>().setLeftSidebarWidth(
+                  ShellLayoutState.defaultLeftSidebarWidth,
+                );
+              },
+            ),
+          ),
+        if (sizeClass == WindowSizeClass.expanded &&
+            !hasOverlay &&
+            viewport.rightDockVisible &&
+            !viewport.rightDockAsOverlay)
+          PositionedDirectional(
+            top: 0,
+            bottom: 0,
+            end: viewport.rightDockWidth - 2.5,
+            width: 6,
+            child: _PaneResizeHandle(
+              handleKey: const Key('shell.rightResizeHandle'),
+              menuKeyPrefix: 'shell.rightResizeHandle',
+              semanticLabel: '调整右侧面板宽度',
+              currentWidth: viewport.rightDockWidth,
+              minWidth: ShellLayoutState.minRightInspectorWidth,
+              maxWidth: ShellLayoutState.maxRightInspectorWidth,
+              defaultWidth: ShellLayoutState.defaultRightInspectorWidth,
+              menuAnchor: AlignmentDirectional.centerEnd,
+              childAnchor: AlignmentDirectional.centerStart,
+              onDragDelta: (dx) {
+                final delta = isRtl ? -dx : dx;
+                final cubit = context.read<ShellLayoutCubit>();
+                final current = cubit.state.rightInspectorWide
+                    ? viewport.rightDockWidth
+                    : cubit.state.rightInspectorWidth;
+                cubit.setRightInspectorWidth(current - delta);
+              },
+              onStepWidth: (delta) {
+                final cubit = context.read<ShellLayoutCubit>();
+                final current = cubit.state.rightInspectorWide
+                    ? viewport.rightDockWidth
+                    : cubit.state.rightInspectorWidth;
+                cubit.setRightInspectorWidth(current + delta);
+              },
+              onResetWidth: () {
+                context.read<ShellLayoutCubit>().setRightInspectorWidth(
+                  ShellLayoutState.defaultRightInspectorWidth,
+                );
+              },
+            ),
+          ),
+        if (hasOverlay) ...[
+          Positioned.fill(
+            child: FocusableInteractiveControl(
+              key: const Key('shell.mediumInspectorScrim'),
+              onTap: closeOverlayDock,
+              borderRadius: BorderRadius.zero,
+              semanticLabel: '关闭侧栏',
+              child: ColoredBox(
+                color: Colors.black.withValues(alpha: isDark ? 0.56 : 0.34),
+              ),
+            ),
+          ),
+          PositionedDirectional(
+            top: 0,
+            bottom: 0,
+            end: 0,
+            child: Builder(
+              builder: (context) {
+                final activeKind = context
+                    .select<RightDockCubit?, RightPanelTabKind>(
+                      (c) =>
+                          c?.state.activeTab.kind ?? RightPanelTabKind.context,
+                    );
+                final overlayWidth = sizeClass == WindowSizeClass.medium
+                    ? (activeKind == RightPanelTabKind.context
+                          ? ShellLayoutState.defaultRightInspectorWidth
+                          : (maxWidth * 0.88).clamp(320.0, 680.0))
+                    : viewport.rightDockWidth;
+                return _ModalOverlayFocusTrap(
+                  active: true,
+                  debugLabel: 'shell.overlayDock',
+                  onEscape: closeOverlayDock,
+                  child: SizedBox(
+                    width: overlayWidth,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: tokens.canvas,
+                        border: BorderDirectional(
+                          start: BorderSide(color: tokens.hairline),
+                        ),
+                      ),
+                      child: RightDockPane(
+                        sizeClass: sizeClass,
+                        onInsertFileMention: _insertFileMention,
+                        onQuoteFromFile: _quoteFromFile,
+                        onTerminalFocusChanged: (focused) {
+                          if (_terminalFocused != focused && mounted) {
+                            setState(() => _terminalFocused = focused);
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCompactLayout(
+    BuildContext context,
+    ShellLayoutState layout, {
+    required double maxWidth,
+  }) {
+    final tokens = context.visualTokens;
+    final hasInspector = layout.overlayInspectorOpen;
+    final hasDrawer = layout.mobileDrawerOpen;
+    final backgroundBlocked = hasInspector || hasDrawer;
+
+    return PopScope(
+      canPop: !hasInspector && !hasDrawer,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (hasInspector) {
+          context.read<ShellLayoutCubit>().closeOverlayInspector();
+        } else if (hasDrawer) {
+          _closeMobileDrawerAndRestoreFocus(context);
+        }
+      },
+      child: Stack(
+        key: const Key('shell.compactLayout'),
+        children: [
+          ExcludeSemantics(
+            excluding: backgroundBlocked,
+            child: IgnorePointer(
+              ignoring: backgroundBlocked,
+              child: Focus(
+                canRequestFocus: false,
+                descendantsAreFocusable: !backgroundBlocked,
+                child: CenterStagePane(
+                  sizeClass: WindowSizeClass.compact,
+                  composerController: _composerController,
+                  searchFocusNode: _searchFocusNode,
+                  mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
+                  onOpenMobileDrawer: () => _openMobileDrawer(context),
+                  onBottomComposerHeightChanged:
+                      _handleCenterComposerHeightChanged,
+                ),
+              ),
+            ),
+          ),
+          _CompactMobileDrawer(
+            open: hasDrawer && !hasInspector,
+            maxWidth: maxWidth,
+            onClose: () => _closeMobileDrawerAndRestoreFocus(context),
+          ),
+          if (hasInspector)
+            Positioned.fill(
+              child: _ModalOverlayFocusTrap(
+                active: true,
+                debugLabel: 'shell.compactInspector',
+                onEscape: () =>
+                    context.read<ShellLayoutCubit>().closeOverlayInspector(),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: tokens.canvas),
+                  child: RightDockPane(
+                    sizeClass: WindowSizeClass.compact,
+                    onInsertFileMention: _insertFileMention,
+                    onQuoteFromFile: _quoteFromFile,
+                    onTerminalFocusChanged: (focused) {
+                      if (_terminalFocused != focused && mounted) {
+                        setState(() => _terminalFocused = focused);
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompactMobileDrawer extends StatefulWidget {
+  final bool open;
+  final double maxWidth;
+  final VoidCallback onClose;
+
+  const _CompactMobileDrawer({
+    required this.open,
+    required this.maxWidth,
+    required this.onClose,
+  });
+
+  @override
+  State<_CompactMobileDrawer> createState() => _CompactMobileDrawerState();
+}
+
+class _CompactMobileDrawerState extends State<_CompactMobileDrawer>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  bool _mounted = false;
+  bool _reduceMotionActive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _mounted = widget.open;
+    _controller =
+        AnimationController(
+          vsync: this,
+          duration: DividedSidebarSlot.foldDuration,
+          value: widget.open ? 1.0 : 0.0,
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.dismissed && mounted && !widget.open) {
+            setState(() => _mounted = false);
+          }
+        });
+  }
+
+  @override
+  void didUpdateWidget(covariant _CompactMobileDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.open != oldWidget.open) {
+      _reduceMotionActive =
+          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      _controller.duration = _reduceMotionActive
+          ? DividedSidebarSlot.reducedMotionDuration
+          : DividedSidebarSlot.foldDuration;
+      if (widget.open) {
+        setState(() => _mounted = true);
+        _controller.forward();
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_mounted) return const SizedBox.shrink();
+    final tokens = context.visualTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final drawerWidth = math.min(widget.maxWidth * 0.84, 360.0);
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = _controller.value;
+        final curved = _reduceMotionActive
+            ? t
+            : DividedSidebarSlot.foldCurve.transform(t);
+        final scrimAlpha = (isDark ? 0.56 : 0.34) * curved;
+        final slideDx = _reduceMotionActive
+            ? 0.0
+            : (isRtl ? 1.0 - curved : -(1.0 - curved));
+
+        return Positioned.fill(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: FocusableInteractiveControl(
+                  key: const Key('shell.mobileDrawerScrim'),
+                  onTap: widget.onClose,
+                  borderRadius: BorderRadius.zero,
+                  semanticLabel: '关闭导航抽屉',
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: scrimAlpha),
+                  ),
+                ),
+              ),
+              PositionedDirectional(
+                top: 0,
+                bottom: 0,
+                start: 0,
+                width: drawerWidth,
+                child: FractionalTranslation(
+                  translation: Offset(slideDx, 0.0),
+                  child: Opacity(
+                    opacity: _reduceMotionActive ? curved : 1.0,
+                    child: _ModalOverlayFocusTrap(
+                      active: widget.open,
+                      debugLabel: 'shell.mobileDrawer',
+                      onEscape: widget.onClose,
+                      child: DecoratedBox(
+                        key: const Key('shell.mobileDrawer'),
+                        decoration: BoxDecoration(
+                          color: tokens.canvas,
+                          border: BorderDirectional(
+                            end: BorderSide(color: tokens.hairline),
+                          ),
+                        ),
+                        child: LeftSidebarPane(
+                          sizeClass: WindowSizeClass.compact,
+                          onSelectItem: widget.onClose,
+                          onToggleFold: widget.onClose,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ModalOverlayFocusTrap extends StatefulWidget {
+  final bool active;
+  final String debugLabel;
+  final VoidCallback onEscape;
+  final Widget child;
+
+  const _ModalOverlayFocusTrap({
+    required this.active,
+    required this.debugLabel,
+    required this.onEscape,
+    required this.child,
+  });
+
+  @override
+  State<_ModalOverlayFocusTrap> createState() => _ModalOverlayFocusTrapState();
+}
+
+class _ModalOverlayFocusTrapState extends State<_ModalOverlayFocusTrap> {
+  late final FocusScopeNode _scopeNode = FocusScopeNode(
+    debugLabel: widget.debugLabel,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) {
+      _requestScopeFocus();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _ModalOverlayFocusTrap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      _requestScopeFocus();
+    }
+  }
+
+  void _requestScopeFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.active) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary == null || !primary.ancestors.contains(_scopeNode)) {
+        _scopeNode.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scopeNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): widget.onEscape,
+      },
+      child: FocusScope(
+        node: _scopeNode,
+        autofocus: widget.active,
+        child: Focus(
+          onKeyEvent: (_, event) {
+            if (event is KeyDownEvent &&
+                event.logicalKey == LogicalKeyboardKey.escape) {
+              widget.onEscape();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _ShellShortcutsScope extends StatelessWidget {
+  final bool terminalFocused;
+  final bool rightInspectorOpen;
+  final WindowSizeClass sizeClass;
+  final VoidCallback onFocusSearch;
+  final VoidCallback onToggleSidebar;
+  final Widget child;
+
+  const _ShellShortcutsScope({
+    required this.terminalFocused,
+    required this.rightInspectorOpen,
+    required this.sizeClass,
+    required this.onFocusSearch,
+    required this.onToggleSidebar,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isTerminalTab = context.select<RightDockCubit?, bool>(
+      (c) => c?.state.activeTab.kind == RightPanelTabKind.terminal,
+    );
+    // When a terminal tab is active in the right dock, single-modifier Ctrl+*
+    // keystrokes must reach the shell (Ctrl+C/Ctrl+K/etc.), so those bindings
+    // are dropped while Cmd and non-conflicting Ctrl+Shift escape chords stay.
+    final terminalActive =
+        terminalFocused || (rightInspectorOpen && isTerminalTab);
+    final cubit = context.read<ShellLayoutCubit>();
+    final bindings = <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.keyK, meta: true): onFocusSearch,
+      const SingleActivator(
+        LogicalKeyboardKey.keyK,
+        control: true,
+        shift: true,
+      ): onFocusSearch,
+      const SingleActivator(LogicalKeyboardKey.comma, meta: true):
+          cubit.toggleSettings,
+      const SingleActivator(LogicalKeyboardKey.backslash, meta: true):
+          onToggleSidebar,
+      const SingleActivator(
+        LogicalKeyboardKey.backslash,
+        control: true,
+        shift: true,
+      ): onToggleSidebar,
+      for (var i = 0; i < primaryNavSections.length; i++)
+        SingleActivator(
+          LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
+          meta: true,
+        ): () =>
+            cubit.selectSection(primaryNavSections[i]),
+    };
+    if (!terminalActive) {
+      bindings[const SingleActivator(LogicalKeyboardKey.keyK, control: true)] =
+          onFocusSearch;
+      bindings[const SingleActivator(LogicalKeyboardKey.comma, control: true)] =
+          cubit.toggleSettings;
+      bindings[const SingleActivator(
+            LogicalKeyboardKey.backslash,
+            control: true,
+          )] =
+          onToggleSidebar;
+      for (var i = 0; i < primaryNavSections.length; i++) {
+        bindings[SingleActivator(
+          LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
+          control: true,
+        )] = () =>
+            cubit.selectSection(primaryNavSections[i]);
+      }
+    }
+    return CallbackShortcuts(bindings: bindings, child: child);
+  }
+}
+
+class _ScopedPauseBanner extends StatelessWidget {
+  const _ScopedPauseBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    final conn = context.watch<ConnectionBloc>().state;
+    if (!conn.isPaused) return const SizedBox.shrink();
+    return PauseBanner(conn: conn);
+  }
+}
+
+class _ScopedConnectionBanners extends StatelessWidget {
+  const _ScopedConnectionBanners();
+
+  @override
+  Widget build(BuildContext context) {
+    final isMainSessionSection = context.select(
+      (ShellLayoutCubit c) => c.state.section == NavSection.mainSession,
+    );
+    return BlocBuilder<ConnectionBloc, HubConnectionState>(
+      buildWhen: (prev, next) =>
+          prev.hubReachable != next.hubReachable ||
+          prev.webSocketState != next.webSocketState ||
+          prev.phase != next.phase ||
+          prev.hubUrl != next.hubUrl ||
+          prev.checkingHealth != next.checkingHealth ||
+          prev.localHubSupported != next.localHubSupported ||
+          prev.isLocalMode != next.isLocalMode ||
+          prev.errorMessage != next.errorMessage ||
+          prev.isConnected != next.isConnected ||
+          prev.isMainSessionDegraded != next.isMainSessionDegraded ||
+          prev.degradedReasons != next.degradedReasons,
+      builder: (context, conn) {
+        final showRealtimeDegraded = conn.isRealtimeDegraded;
+        final showMainSessionDegraded =
+            conn.isConnected &&
+            conn.isMainSessionDegraded &&
+            !isMainSessionSection;
+        if (conn.hubReachable &&
+            !showRealtimeDegraded &&
+            !showMainSessionDegraded &&
+            conn.errorMessage == null) {
+          return const SizedBox.shrink();
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!conn.hubReachable) HubUnreachableBanner(conn: conn),
+            if (showRealtimeDegraded) RealtimeDegradedBanner(conn: conn),
+            if (showMainSessionDegraded) MainSessionDegradedBanner(conn: conn),
+            if (conn.errorMessage != null)
+              ErrorNotificationBanner(message: conn.errorMessage!),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _CompactBottomNav extends StatelessWidget {
+  final NavSection section;
+
+  const _CompactBottomNav({required this.section});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tickets = context.select((TicketBoardCubit c) => c.state.tickets);
+    final plans = context.watch<PlansBloc>().state;
+    final conversationItems = context.select(
+      (MainSessionBloc b) => b.state.conversationItems,
+    );
+    final needsPersonCount = computeAttentionSummary(
+      tickets: tickets,
+      plans: plans.plans,
+      conversationItems: conversationItems,
+      deletedPlanIds: plans.deletedPlanIds,
+      pendingPlanHumanQuestionCounts: plans.pendingHumanQuestionCounts,
+    ).totalCount;
+    final currentIndex = switch (section) {
+      NavSection.workbench => 0,
+      NavSection.work => 1,
+      _ when section.isSettings => 2,
+      _ => -1,
+    };
+    return FBottomNavigationBar(
+      key: const Key('shell.bottomNavigationBar'),
+      index: currentIndex,
+      onChange: (idx) {
+        final cubit = context.read<ShellLayoutCubit>();
+        switch (idx) {
+          case 0:
+            cubit.selectSection(NavSection.workbench);
+          case 1:
+            cubit.openWork();
+          case 2:
+            cubit.openSettings();
+        }
+      },
+      children: [
+        FBottomNavigationBarItem(
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Icon(FLucideIcons.bot),
+              if (needsPersonCount > 0)
+                Positioned(
+                  right: -6,
+                  top: -4,
+                  child: Container(
+                    key: const Key('shell.nav.workbenchBadge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colors.destructive,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    constraints: const BoxConstraints(minWidth: 14),
+                    child: Text(
+                      needsPersonCount > 99 ? '99+' : '$needsPersonCount',
+                      style: TextStyle(
+                        color: theme.colors.destructiveForeground,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                        height: 1.1,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          label: Text(NavSection.workbench.label),
+        ),
+        FBottomNavigationBarItem(
+          icon: const Icon(FLucideIcons.kanban),
+          label: Text(NavSection.work.label),
+        ),
+        const FBottomNavigationBarItem(
+          icon: Icon(FLucideIcons.settings),
+          label: Text('设置'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ResizePaneIntent extends Intent {
+  final double dx;
+
+  const _ResizePaneIntent(this.dx);
+}
+
+class _PaneResizeHandle extends StatefulWidget {
+  static const double _kArrowStep = 24.0;
+  static const double _kShiftArrowStep = 48.0;
+
+  final Key handleKey;
+  final String menuKeyPrefix;
+  final String semanticLabel;
+  final double currentWidth;
+  final double minWidth;
+  final double maxWidth;
+  final double defaultWidth;
+  final AlignmentGeometry menuAnchor;
+  final AlignmentGeometry childAnchor;
+  final ValueChanged<double> onDragDelta;
+  final ValueChanged<double> onStepWidth;
+  final VoidCallback onResetWidth;
+
+  const _PaneResizeHandle({
+    required this.handleKey,
+    required this.menuKeyPrefix,
+    required this.semanticLabel,
+    required this.currentWidth,
+    required this.minWidth,
+    required this.maxWidth,
+    required this.defaultWidth,
+    required this.menuAnchor,
+    required this.childAnchor,
+    required this.onDragDelta,
+    required this.onStepWidth,
+    required this.onResetWidth,
+  });
+
+  @override
+  State<_PaneResizeHandle> createState() => _PaneResizeHandleState();
+}
+
+class _PaneResizeHandleState extends State<_PaneResizeHandle> {
+  late final FocusNode _focusNode;
+  bool _hovered = false;
+  bool _focused = false;
+  bool _dragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode = FocusNode(debugLabel: widget.menuKeyPrefix);
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _hovered || _dragging || _focused;
+    final tokens = context.visualTokens;
+    final step = _PaneResizeHandle._kArrowStep;
+    final shiftStep = _PaneResizeHandle._kShiftArrowStep;
+    final canNarrow = widget.currentWidth > widget.minWidth + 0.5;
+    final canWiden = widget.currentWidth < widget.maxWidth - 0.5;
+    final canReset = (widget.currentWidth - widget.defaultWidth).abs() >= 0.5;
+    final increasedWidth = (widget.currentWidth + step).clamp(
+      widget.minWidth,
+      widget.maxWidth,
+    );
+    final decreasedWidth = (widget.currentWidth - step).clamp(
+      widget.minWidth,
+      widget.maxWidth,
+    );
+
+    return Semantics(
+      key: widget.handleKey,
+      container: true,
+      slider: true,
+      label: widget.semanticLabel,
+      value: '${widget.currentWidth.round()}px',
+      increasedValue: '${increasedWidth.round()}px',
+      decreasedValue: '${decreasedWidth.round()}px',
+      onIncrease: () => widget.onStepWidth(step),
+      onDecrease: () => widget.onStepWidth(-step),
+      child: FPopoverMenu(
+        menuAnchor: widget.menuAnchor,
+        childAnchor: widget.childAnchor,
+        spacing: const FPortalSpacing(6),
+        menuBuilder: (menuContext, controller, _) => [
+          FItemGroup(
+            divider: FItemDivider.none,
+            children: [
+              FItem(
+                key: Key('${widget.menuKeyPrefix}.narrower'),
+                enabled: canNarrow,
+                prefix: const Icon(FLucideIcons.minus, size: 14),
+                title: Text('收窄 (-${step.round()}px)'),
+                onPress: canNarrow
+                    ? () {
+                        controller.hide();
+                        widget.onStepWidth(-step);
+                      }
+                    : null,
+              ),
+              FItem(
+                key: Key('${widget.menuKeyPrefix}.wider'),
+                enabled: canWiden,
+                prefix: const Icon(FLucideIcons.plus, size: 14),
+                title: Text('加宽 (+${step.round()}px)'),
+                onPress: canWiden
+                    ? () {
+                        controller.hide();
+                        widget.onStepWidth(step);
+                      }
+                    : null,
+              ),
+              FItem(
+                key: Key('${widget.menuKeyPrefix}.reset'),
+                enabled: canReset,
+                prefix: const Icon(FLucideIcons.rotateCcw, size: 14),
+                title: Text('恢复默认 (${widget.defaultWidth.round()}px)'),
+                onPress: canReset
+                    ? () {
+                        controller.hide();
+                        widget.onResetWidth();
+                      }
+                    : null,
+              ),
+            ],
+          ),
+        ],
+        builder: (context, controller, _) => FocusableActionDetector(
+          focusNode: _focusNode,
+          mouseCursor: SystemMouseCursors.resizeColumn,
+          onShowHoverHighlight: (v) {
+            if (_hovered != v && mounted) setState(() => _hovered = v);
+          },
+          onShowFocusHighlight: (v) {
+            if (_focused != v && mounted) setState(() => _focused = v);
+          },
+          shortcuts: <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.arrowLeft): _ResizePaneIntent(
+              -step,
+            ),
+            SingleActivator(LogicalKeyboardKey.arrowRight): _ResizePaneIntent(
+              step,
+            ),
+            SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true):
+                _ResizePaneIntent(-shiftStep),
+            SingleActivator(LogicalKeyboardKey.arrowRight, shift: true):
+                _ResizePaneIntent(shiftStep),
+          },
+          actions: <Type, Action<Intent>>{
+            _ResizePaneIntent: CallbackAction<_ResizePaneIntent>(
+              onInvoke: (intent) {
+                widget.onDragDelta(intent.dx);
+                return null;
+              },
+            ),
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                controller.toggle();
+                return null;
+              },
+            ),
+            ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+              onInvoke: (_) {
+                controller.toggle();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: controller.toggle,
+            onHorizontalDragStart: (_) {
+              controller.hide();
+              setState(() => _dragging = true);
+            },
+            onHorizontalDragUpdate: (d) => widget.onDragDelta(d.delta.dx),
+            onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+            onHorizontalDragCancel: () => setState(() => _dragging = false),
+            child: SizedBox(
+              width: 6,
+              child: Center(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  width: _focused ? 3 : (active ? 2 : 0),
+                  decoration: BoxDecoration(
+                    color: active ? tokens.borderFocus : Colors.transparent,
+                    borderRadius: _focused
+                        ? BorderRadius.circular(1.5)
+                        : BorderRadius.zero,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

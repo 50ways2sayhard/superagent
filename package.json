@@ -1,0 +1,49 @@
+{
+  "name": "superagent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "prepare": "node scripts/setup-githooks.mjs",
+    "test": "node --test --test-timeout=10000 --test-reporter=spec 'test/**/*.test.ts'",
+    "typecheck": "tsc",
+    "lint": "oxlint src clients/cli plugins scripts test",
+    "format:ts": "oxfmt src clients/cli plugins scripts test",
+    "format:ts:check": "oxfmt --check src clients/cli plugins scripts test",
+    "gui:format": "node scripts/run-dart.mjs format lib test",
+    "gui:format:check": "node scripts/run-dart.mjs format --output=none --set-exit-if-changed lib test",
+    "format": "npm run format:ts && npm run gui:format",
+    "format:check": "npm run format:ts:check && npm run gui:format:check",
+    "gui:pub-get": "node scripts/run-flutter.mjs pub get",
+    "gui:analyze": "node scripts/run-flutter.mjs analyze --no-pub",
+    "gui:test": "node scripts/run-flutter.mjs test --no-pub",
+    "gui:build:macos": "node scripts/run-flutter.mjs build macos --release --dart-define=SA_COMMIT=$(git rev-parse HEAD) --dart-define=SA_DIRTY=$(git diff --quiet HEAD -- && echo clean || echo dirty)",
+    "gui:build:web": "node scripts/run-flutter.mjs build web --release --dart-define=SA_COMMIT=$(git rev-parse HEAD) --dart-define=SA_DIRTY=$(git diff --quiet HEAD -- && echo clean || echo dirty)",
+    "verify": "npm run format:check && npm run typecheck && npm run lint && npm test && npm run gui:analyze && npm run gui:test",
+    "start": "node --no-warnings src/server/main.ts",
+    "superagent": "node --no-warnings clients/cli/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.98.0",
+    "typescript": "^7.0.2"
+  },
+  "bin": {
+    "superagent": "clients/cli/main.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.5.1",
+    "@earendil-works/pi-ai": "1.5.1",
+    "@earendil-works/pi-codemode": "1.5.1",
+    "@earendil-works/pi-durable": "1.5.1",
+    "@earendil-works/pi-schema": "1.5.1",
+    "yaml": "^2.9.1"
+  },
+  "optionalDependencies": {
+    "node-pty": "^1.1.0"
+  }
+}

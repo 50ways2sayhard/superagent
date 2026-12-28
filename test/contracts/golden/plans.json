@@ -1,0 +1,30 @@
+{
+  "plans": [
+    {
+      "id": 1,
+      "sessionId": "plan_sess_00000000-001",
+      "sessionActive": false,
+      "slug": "contract-demo-plan",
+      "title": "Contract Demo Plan",
+      "summary": "Seed plan for cross-stack contract verification",
+      "status": "pending_review",
+      "projectId": "proj_00000001",
+      "project": "demo-app",
+      "initiator": "alice",
+      "version": 1,
+      "syncToProjectFile": false,
+      "stepCount": 1,
+      "expandedStepCount": 0,
+      "completedTaskCount": 0,
+      "totalTaskCount": 0,
+      "backlogTaskCount": 0,
+      "needsAttentionCount": 0,
+      "artifactCount": 1,
+      "roles": [
+        "coder"
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+    }
+  ]
+}

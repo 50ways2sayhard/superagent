@@ -1,0 +1,262 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../core/models/hub_models.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/layout_primitives.dart';
+import '../../state/governance_bloc.dart';
+
+Future<void> showPluginLogsDialog(
+  BuildContext context, {
+  required String pluginId,
+}) async {
+  final govBloc = context.read<GovernanceBloc>();
+  await showFDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogCtx, style, animation) => BlocProvider.value(
+      value: govBloc,
+      child: FDialog(
+        style: style,
+        animation: animation,
+        constraints: responsiveDialogConstraints(
+          dialogCtx,
+          minWidth: 460,
+          maxWidth: 680,
+        ),
+        builder: (_, _) => _PluginLogsDialogBody(pluginId: pluginId),
+      ),
+    ),
+  );
+}
+
+class _PluginLogsDialogBody extends StatefulWidget {
+  final String pluginId;
+
+  const _PluginLogsDialogBody({required this.pluginId});
+
+  @override
+  State<_PluginLogsDialogBody> createState() => _PluginLogsDialogBodyState();
+}
+
+class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
+  bool _loading = true;
+  PluginLogsView? _logs;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await context.read<GovernanceBloc>().readPluginInstallLog(
+        id: widget.pluginId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _logs = res;
+        _error = res.ok ? null : (res.error ?? '无法读取安装日志');
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = formatHubError(e, fallbackPrefix: '读取安装日志失败');
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final maxHeight = responsiveDialogMaxHeight(
+      context,
+      maxHeight: 620,
+      viewportFraction: 0.82,
+    );
+    final logs = _logs;
+    final content = logs?.content ?? '';
+
+    return ConstrainedBox(
+      key: const Key('shell.plugins.logsDialog'),
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  FLucideIcons.scrollText,
+                  size: 16,
+                  color: tokens.textPrimary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '安装日志 · ${widget.pluginId}',
+                    style: theme.typography.body.md.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                ),
+                if (logs?.truncated == true)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.statusWarning.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusSm,
+                      ),
+                    ),
+                    child: Text(
+                      '已截断末尾',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 10.5,
+                        color: tokens.statusWarning,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (logs?.logPath != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                logs!.logPath!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.typography.body.xs.copyWith(
+                  fontFamily: 'monospace',
+                  color: tokens.textTertiary,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Flexible(
+              child: _loading
+                  ? const Padding(
+                      padding: EdgeInsets.all(28),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : _error != null
+                  ? Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: tokens.dangerSurface,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusMd,
+                        ),
+                      ),
+                      child: Text(
+                        _error!,
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.dangerText,
+                        ),
+                      ),
+                    )
+                  : content.trim().isEmpty
+                  ? Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: tokens.softCard,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusMd,
+                        ),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
+                      child: Text(
+                        '暂无安装日志',
+                        textAlign: TextAlign.center,
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    )
+                  : Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: tokens.softCard,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusMd,
+                        ),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          content,
+                          style: theme.typography.body.xs.copyWith(
+                            fontFamily: 'monospace',
+                            height: 1.45,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                FButton(
+                  key: const Key('shell.plugins.logs.refresh'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: _loading ? null : _load,
+                  prefix: const Icon(FLucideIcons.refreshCw, size: 12),
+                  child: const Text('刷新'),
+                ),
+                const SizedBox(width: 8),
+                FButton(
+                  key: const Key('shell.plugins.logs.copy'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: content.isEmpty
+                      ? null
+                      : () {
+                          Clipboard.setData(ClipboardData(text: content));
+                          ActionToastScope.maybeOf(context)
+                              ?.showInfo('已复制安装日志');
+                        },
+                  prefix: const Icon(FLucideIcons.copy, size: 12),
+                  child: const Text('复制'),
+                ),
+                const SizedBox(width: 8),
+                FButton(
+                  variant: FButtonVariant.primary,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

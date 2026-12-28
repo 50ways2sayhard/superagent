@@ -1,0 +1,319 @@
+import 'dart:async';
+
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/storage/router_history_storage.dart';
+import 'package:superagent_gui/data/repositories/hub_repositories.dart';
+import 'package:superagent_gui/data/sync/connection_session_port.dart';
+
+/// Lightweight fake [WorkspaceFsRepository] for focused unit tests without
+/// pulling in the full `FakeTransport`.
+class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
+  final Map<String, DirectoryListingView> directoryListings = {};
+  final Map<String, FsListingView> fsListings = {};
+  final Map<String, FsFilePreviewView> filePreviews = {};
+  List<FileSearchMatchView> searchMatches = const [];
+  Object? nextError;
+
+  final List<({String? path, bool showHidden})> listFsEntriesCalls = [];
+  final List<({String path, int? maxBytes})> readFileCalls = [];
+  final List<({String? project, String? path, String? query, int limit})>
+  searchFilesCalls = [];
+
+  @override
+  Future<DirectoryListingView> listDirectories({
+    String? path,
+    bool showHidden = false,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return directoryListings[path ?? ''] ??
+        DirectoryListingView(
+          path: path ?? '/',
+          home: '/',
+          parent: null,
+          entries: const [],
+        );
+  }
+
+  @override
+  Future<FsListingView> listFsEntries({
+    String? path,
+    bool showHidden = false,
+  }) async {
+    listFsEntriesCalls.add((path: path, showHidden: showHidden));
+    if (nextError != null) throw nextError!;
+    return fsListings[path ?? ''] ??
+        FsListingView(
+          path: path ?? '/',
+          home: '/',
+          parent: null,
+          entries: const [],
+        );
+  }
+
+  @override
+  Future<List<FileSearchMatchView>> searchFiles({
+    String? project,
+    String? path,
+    String? query,
+    int limit = 20,
+  }) async {
+    searchFilesCalls.add((
+      project: project,
+      path: path,
+      query: query,
+      limit: limit,
+    ));
+    if (nextError != null) throw nextError!;
+    final q = (query ?? '').trim().toLowerCase();
+    if (q.isEmpty) return searchMatches.take(limit).toList();
+    return searchMatches
+        .where(
+          (m) =>
+              m.relativePath.toLowerCase().contains(q) ||
+              m.path.toLowerCase().contains(q),
+        )
+        .take(limit)
+        .toList();
+  }
+
+  @override
+  Future<FsFilePreviewView> readFile({
+    required String path,
+    int? maxBytes,
+  }) async {
+    readFileCalls.add((path: path, maxBytes: maxBytes));
+    if (nextError != null) throw nextError!;
+    final found = filePreviews[path];
+    if (found == null) {
+      throw const SuperAgentApiException(404, 'file not found');
+    }
+    return found;
+  }
+}
+
+/// Lightweight fake [TerminalRepository] for isolated terminal registry tests.
+class FakeTerminalRepository implements TerminalRepository {
+  int createCount = 0;
+  final List<String> deletedSessionIds = [];
+  WebSocketChannel Function(String sessionId)? wsBuilder;
+
+  @override
+  Future<TerminalSessionView> createTerminalSession({
+    String? cwd,
+    int cols = 80,
+    int rows = 24,
+    String? shell,
+  }) async {
+    createCount += 1;
+    return TerminalSessionView(
+      sessionId: 'term-$createCount',
+      cwd: cwd ?? '~',
+      cols: cols,
+      rows: rows,
+      shell: shell ?? '/bin/zsh',
+    );
+  }
+
+  @override
+  Future<List<TerminalSessionView>> listTerminalSessions() async => const [];
+
+  @override
+  Future<void> deleteTerminalSession(String sessionId) async {
+    deletedSessionIds.add(sessionId);
+  }
+
+  @override
+  WebSocketChannel connectTerminalWs(String sessionId) {
+    if (wsBuilder != null) return wsBuilder!(sessionId);
+    throw UnimplementedError('No wsBuilder configured');
+  }
+}
+
+/// Lightweight fake [ConnectionSessionPort] for testing [HubSyncCoordinator]
+/// and domain cubits without constructing [ConnectionBloc].
+class FakeConnectionSessionPort implements ConnectionSessionPort {
+  HubConnectionSession _session;
+  final StreamController<HubConnectionSession> _sessionController =
+      StreamController<HubConnectionSession>.broadcast();
+  final StreamController<HubChangeEvent> _remoteChangesController =
+      StreamController<HubChangeEvent>.broadcast();
+  final StreamController<HubChangeEvent> _localChangesController =
+      StreamController<HubChangeEvent>.broadcast();
+  final StreamController<UiActionEvent> _uiActionsController =
+      StreamController<UiActionEvent>.broadcast();
+
+  final List<String> reportedErrors = [];
+  int clearErrorCount = 0;
+  int healthRefreshCount = 0;
+
+  FakeConnectionSessionPort({
+    bool connected = false,
+    bool isWebSocketConnected = false,
+    bool isForeground = true,
+    int syncGeneration = 0,
+    String hubUrl = 'http://127.0.0.1:8787',
+    bool isAdmin = true,
+    String? userLogin = 'alice',
+    HubRepositories? repositories,
+    RouterHistoryStorage? routerHistoryStorage,
+  }) : _session = HubConnectionSession(
+         isConnected: connected,
+         isWebSocketConnected: connected && isWebSocketConnected,
+         isForeground: isForeground,
+         syncGeneration: syncGeneration,
+         hubUrl: hubUrl,
+         isAdmin: isAdmin,
+         userLogin: userLogin,
+         repositories: repositories,
+         routerHistoryStorage: routerHistoryStorage,
+       ) {
+    if (connected) {
+      _session = HubConnectionSession(
+        isConnected: true,
+        isWebSocketConnected: isWebSocketConnected,
+        isForeground: isForeground,
+        syncGeneration: syncGeneration,
+        hubUrl: hubUrl,
+        isAdmin: isAdmin,
+        userLogin: userLogin,
+        repositories: repositories,
+        hubChanges: _remoteChangesController.stream,
+        uiActions: _uiActionsController.stream,
+        routerHistoryStorage: routerHistoryStorage,
+      );
+    }
+  }
+
+  @override
+  HubConnectionSession get currentSession => _session;
+
+  @override
+  Stream<HubConnectionSession> get sessionStream => _sessionController.stream;
+
+  @override
+  Stream<HubChangeEvent> get localChanges => _localChangesController.stream;
+
+  void emitSession(HubConnectionSession next) {
+    _session = next;
+    if (!_sessionController.isClosed) {
+      _sessionController.add(next);
+    }
+  }
+
+  void connect({
+    int? syncGeneration,
+    bool? isWebSocketConnected,
+    bool? isForeground,
+    String hubUrl = 'http://127.0.0.1:8787',
+    HubRepositories? repositories,
+  }) {
+    emitSession(
+      HubConnectionSession(
+        isConnected: true,
+        isWebSocketConnected:
+            isWebSocketConnected ?? _session.isWebSocketConnected,
+        isForeground: isForeground ?? _session.isForeground,
+        syncGeneration: syncGeneration ?? (_session.syncGeneration + 1),
+        hubUrl: hubUrl,
+        isAdmin: true,
+        userLogin: 'alice',
+        repositories: repositories ?? _session.repositories,
+        hubChanges: _remoteChangesController.stream,
+        uiActions: _uiActionsController.stream,
+        routerHistoryStorage: _session.routerHistoryStorage,
+      ),
+    );
+  }
+
+  void setWebSocketConnected(bool connected) {
+    if (!_session.isConnected) return;
+    emitSession(
+      HubConnectionSession(
+        isConnected: true,
+        isWebSocketConnected: connected,
+        isForeground: _session.isForeground,
+        syncGeneration: _session.syncGeneration,
+        hubUrl: _session.hubUrl,
+        isAdmin: _session.isAdmin,
+        userLogin: _session.userLogin,
+        clientSessionId: _session.clientSessionId,
+        repositories: _session.repositories,
+        hubChanges: _session.hubChanges,
+        uiActions: _session.uiActions,
+        routerHistoryStorage: _session.routerHistoryStorage,
+      ),
+    );
+  }
+
+  void setForeground(bool foreground) {
+    if (_session.isConnected) {
+      emitSession(
+        HubConnectionSession(
+          isConnected: true,
+          isWebSocketConnected: _session.isWebSocketConnected,
+          isForeground: foreground,
+          syncGeneration: _session.syncGeneration,
+          hubUrl: _session.hubUrl,
+          isAdmin: _session.isAdmin,
+          userLogin: _session.userLogin,
+          clientSessionId: _session.clientSessionId,
+          repositories: _session.repositories,
+          hubChanges: _session.hubChanges,
+          uiActions: _session.uiActions,
+          routerHistoryStorage: _session.routerHistoryStorage,
+        ),
+      );
+    } else {
+      emitSession(
+        HubConnectionSession.disconnected(
+          hubUrl: _session.hubUrl,
+          syncGeneration: _session.syncGeneration,
+          isForeground: foreground,
+          routerHistoryStorage: _session.routerHistoryStorage,
+        ),
+      );
+    }
+  }
+
+  void disconnect() {
+    emitSession(
+      HubConnectionSession.disconnected(
+        hubUrl: _session.hubUrl,
+        syncGeneration: _session.syncGeneration,
+        isForeground: _session.isForeground,
+        routerHistoryStorage: _session.routerHistoryStorage,
+      ),
+    );
+  }
+
+  void emitRemoteChange(HubChangeEvent event) {
+    if (!_remoteChangesController.isClosed) {
+      _remoteChangesController.add(event);
+    }
+  }
+
+  @override
+  void emitLocalChange(HubChangeEvent event) {
+    if (!_localChangesController.isClosed) {
+      _localChangesController.add(event);
+    }
+  }
+
+  @override
+  void reportError(String message) => reportedErrors.add(message);
+
+  @override
+  void clearError() => clearErrorCount += 1;
+
+  @override
+  void requestHealthRefresh() => healthRefreshCount += 1;
+
+  Future<void> dispose() async {
+    await _sessionController.close();
+    await _remoteChangesController.close();
+    await _localChangesController.close();
+    await _uiActionsController.close();
+  }
+}

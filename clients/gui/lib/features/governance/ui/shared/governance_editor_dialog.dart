@@ -1,0 +1,234 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../core/widgets/layout_primitives.dart';
+import '../../../connect/state/connection_bloc.dart';
+import '../../state/governance_bloc.dart';
+
+/// Callback passed to governance editor dialog builders to arm the dialog's
+/// save listener for a specific BLoC action and optional target ID. Returns
+/// `false` if a save is already in flight (preventing rapid double-submits).
+typedef MarkAwaitingGovernanceSave = bool Function({
+  required String action,
+  String? targetId,
+});
+
+/// Opens a padded, scrollable modal dialog hosting a governance create/edit form
+/// (Projects, Roles, Executors, Hooks, or Integrations). Automatically dismisses
+/// when `GovernanceState.saveSuccessNonce` advances for the expected action and
+/// target, and stays open on validation or server errors so user edits are
+/// preserved.
+Future<void> showGovernanceEditorDialog(
+  BuildContext context, {
+  required Key dialogKey,
+  double minWidth = 460,
+  double maxWidth = 640,
+  bool scrollable = true,
+  required Widget Function(
+    BuildContext dialogContext,
+    HubConnectionState conn,
+    GovernanceState gov,
+    VoidCallback onCancel,
+    MarkAwaitingGovernanceSave markAwaitingSave,
+  )
+  builder,
+}) async {
+  final connBloc = context.read<ConnectionBloc>();
+  final govBloc = context.read<GovernanceBloc>();
+  govBloc.add(const GovernanceSaveErrorCleared());
+
+  await showFDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogCtx, style, animation) => MultiBlocProvider(
+      providers: [
+        BlocProvider.value(value: connBloc),
+        BlocProvider.value(value: govBloc),
+      ],
+      child: FDialog(
+        style: style,
+        animation: animation,
+        constraints: responsiveDialogConstraints(
+          dialogCtx,
+          minWidth: minWidth,
+          maxWidth: maxWidth,
+        ),
+        builder: (_, _) => _GovernanceEditorDialogShell(
+          dialogKey: dialogKey,
+          scrollable: scrollable,
+          builder: builder,
+        ),
+      ),
+    ),
+  );
+}
+
+class _GovernanceEditorDialogShell extends StatefulWidget {
+  final Key dialogKey;
+  final bool scrollable;
+  final Widget Function(
+    BuildContext dialogContext,
+    HubConnectionState conn,
+    GovernanceState gov,
+    VoidCallback onCancel,
+    MarkAwaitingGovernanceSave markAwaitingSave,
+  )
+  builder;
+
+  const _GovernanceEditorDialogShell({
+    required this.dialogKey,
+    required this.scrollable,
+    required this.builder,
+  });
+
+  @override
+  State<_GovernanceEditorDialogShell> createState() =>
+      _GovernanceEditorDialogShellState();
+}
+
+class _GovernanceEditorDialogShellState
+    extends State<_GovernanceEditorDialogShell> {
+  bool _awaitingSave = false;
+  int? _saveStartNonce;
+  int? _saveErrorStartNonce;
+  String? _expectedAction;
+  String? _expectedTargetId;
+  String? _scopedSaveError;
+
+  bool _markAwaitingSave({required String action, String? targetId}) {
+    final govState = context.read<GovernanceBloc>().state;
+    if (_awaitingSave || govState.isSaving) {
+      return false;
+    }
+    setState(() {
+      _awaitingSave = true;
+      _saveStartNonce = govState.saveSuccessNonce;
+      _saveErrorStartNonce = govState.saveErrorNonce;
+      _expectedAction = action;
+      _expectedTargetId = targetId;
+      _scopedSaveError = null;
+    });
+    return true;
+  }
+
+  bool _matchesExpectedMutation(GovernanceState gov) {
+    if (_expectedAction != null && gov.lastSaveAction != _expectedAction) {
+      return false;
+    }
+    if (_expectedTargetId != null &&
+        gov.lastSaveTargetId != _expectedTargetId) {
+      return false;
+    }
+    return true;
+  }
+
+  void _close() {
+    if (mounted &&
+        !_awaitingSave &&
+        !context.read<GovernanceBloc>().state.isSaving) {
+      context.read<GovernanceBloc>().add(const GovernanceSaveErrorCleared());
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxHeight = responsiveDialogMaxHeight(
+      context,
+      maxHeight: 760,
+      viewportFraction: 0.88,
+    );
+
+    return BlocListener<GovernanceBloc, GovernanceState>(
+      listener: (ctx, gov) {
+        if (_scopedSaveError != null && gov.saveError == null) {
+          setState(() => _scopedSaveError = null);
+        }
+        if (!_awaitingSave) {
+          return;
+        }
+        final successAdvanced =
+            _saveStartNonce != null && gov.saveSuccessNonce != _saveStartNonce;
+        if (successAdvanced) {
+          if (_matchesExpectedMutation(gov)) {
+            _awaitingSave = false;
+            _saveStartNonce = null;
+            _saveErrorStartNonce = null;
+            _expectedAction = null;
+            _expectedTargetId = null;
+            _scopedSaveError = null;
+            Navigator.of(ctx).pop();
+            return;
+          }
+          _saveStartNonce = gov.saveSuccessNonce;
+        }
+        final errorAdvanced =
+            _saveErrorStartNonce != null &&
+            gov.saveErrorNonce != _saveErrorStartNonce;
+        if (errorAdvanced) {
+          if (_matchesExpectedMutation(gov) && gov.saveError != null) {
+            setState(() {
+              _awaitingSave = false;
+              _saveStartNonce = null;
+              _saveErrorStartNonce = null;
+              _expectedAction = null;
+              _expectedTargetId = null;
+              _scopedSaveError = gov.saveError;
+            });
+          } else {
+            _saveErrorStartNonce = gov.saveErrorNonce;
+          }
+        }
+      },
+      child: BlocBuilder<ConnectionBloc, HubConnectionState>(
+        builder: (ctx, conn) => BlocBuilder<GovernanceBloc, GovernanceState>(
+          builder: (ctx, gov) {
+            final isBusy = gov.isSaving || _awaitingSave;
+            final effectiveGov = gov.copyWith(
+              isSaving: isBusy,
+              saveError: _scopedSaveError,
+              clearSaveError: _scopedSaveError == null,
+            );
+            final child = widget.scrollable
+                ? SingleChildScrollView(
+                    key: widget.dialogKey,
+                    padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
+                    child: widget.builder(
+                      ctx,
+                      conn,
+                      effectiveGov,
+                      _close,
+                      _markAwaitingSave,
+                    ),
+                  )
+                : KeyedSubtree(
+                    key: widget.dialogKey,
+                    child: widget.builder(
+                      ctx,
+                      conn,
+                      effectiveGov,
+                      _close,
+                      _markAwaitingSave,
+                    ),
+                  );
+            return PopScope(
+              canPop: !isBusy,
+              onPopInvokedWithResult: (didPop, _) {
+                if (didPop) {
+                  ctx.read<GovernanceBloc>().add(
+                    const GovernanceSaveErrorCleared(),
+                  );
+                }
+              },
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxHeight),
+                child: child,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

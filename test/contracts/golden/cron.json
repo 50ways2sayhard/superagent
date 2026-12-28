@@ -1,0 +1,21 @@
+{
+  "jobs": [
+    {
+      "job": "nightly-check",
+      "enabled": true,
+      "prompt": "Run nightly check",
+      "role": "coder",
+      "project": "demo-app",
+      "every_ms": 86400000,
+      "projectId": "proj_00000001",
+      "nextRuns": [
+        1700006400000,
+        1700092800000,
+        1700179200000,
+        1700265600000,
+        1700352000000
+      ]
+    }
+  ],
+  "configurable": true
+}

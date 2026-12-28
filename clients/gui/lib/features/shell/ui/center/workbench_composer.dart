@@ -1,0 +1,2251 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/directory_picker.dart';
+import '../../../../core/platform/image_picker.dart';
+import '../../../../core/platform/pasteboard_images.dart';
+import '../../../connect/state/connection_bloc.dart';
+import '../../../governance/state/governance_bloc.dart';
+import '../../../main_session/state/main_session_bloc.dart';
+import '../../../plans/state/plans_bloc.dart';
+import '../../../tickets/state/ticket_board_cubit.dart';
+import '../../../tickets/state/ticket_detail_bloc.dart';
+import 'project_mention.dart';
+import '../../../../core/models/composer_reply_target.dart';
+import '../../../../core/models/failed_composer_draft.dart';
+import '../../../conversation/ui/telegram_widgets.dart';
+import 'composer_mentions.dart';
+import 'composer_routing_bar.dart';
+import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/completion_popup.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/message_image_thumbnails.dart';
+
+/// Holds composer draft state across section switches (so prefill/focus from
+/// `ProjectsStage` survives mounting `WorkbenchComposer`) and exposes the
+/// current Telegram-style reply target.
+class WorkbenchComposerController extends ChangeNotifier {
+  final Map<String, TextEditingController> _textControllers = {
+    'router': TextEditingController(),
+  };
+  final Map<String, List<ImageAttachmentView>> _stagedImagesBySession = {};
+  final Map<String, ComposerReplyTarget?> _replyTargetsBySession = {};
+  final Map<String, int> _consumedFailedDraftNonceBySession = {};
+  String _currentSessionId = 'router';
+  List<ImageAttachmentView> _stagedImages = <ImageAttachmentView>[];
+  ComposerReplyTarget? _replyTarget;
+  bool _pendingFocusRequest = false;
+  bool _pendingPrefillReset = false;
+
+  TextEditingController get textController => _textControllers.putIfAbsent(
+    _currentSessionId,
+    () => TextEditingController(),
+  );
+  ComposerReplyTarget? get replyTarget => _replyTarget;
+  String get currentSessionId => _currentSessionId;
+  List<ImageAttachmentView> get stagedImages =>
+      List<ImageAttachmentView>.unmodifiable(_stagedImages);
+  String draftFor(String sessionId) => _textControllers[sessionId]?.text ?? '';
+  List<ImageAttachmentView> stagedImagesFor(String sessionId) =>
+      List<ImageAttachmentView>.unmodifiable(
+        sessionId == _currentSessionId
+            ? _stagedImages
+            : (_stagedImagesBySession[sessionId] ?? const []),
+      );
+  ComposerReplyTarget? replyTargetFor(String sessionId) =>
+      sessionId == _currentSessionId
+      ? _replyTarget
+      : _replyTargetsBySession[sessionId];
+
+  /// Switches the active session slot, saving the outgoing staged images and
+  /// reply target and activating the per-session [TextEditingController] for
+  /// [nextSessionId] without mutating the outgoing session's controller.
+  void switchSession(String nextSessionId, {bool notify = true}) {
+    if (nextSessionId == _currentSessionId) return;
+    if (_stagedImages.isNotEmpty) {
+      _stagedImagesBySession[_currentSessionId] =
+          List<ImageAttachmentView>.from(_stagedImages);
+    } else {
+      _stagedImagesBySession.remove(_currentSessionId);
+    }
+    if (_replyTarget != null) {
+      _replyTargetsBySession[_currentSessionId] = _replyTarget;
+    } else {
+      _replyTargetsBySession.remove(_currentSessionId);
+    }
+    _currentSessionId = nextSessionId;
+    _textControllers.putIfAbsent(nextSessionId, () => TextEditingController());
+    _stagedImages = List<ImageAttachmentView>.from(
+      _stagedImagesBySession[nextSessionId] ?? const [],
+    );
+    _replyTarget = _replyTargetsBySession[nextSessionId];
+    _pendingPrefillReset = true;
+    if (notify) notifyListeners();
+  }
+
+  void addStagedImages(
+    Iterable<ImageAttachmentView> images, {
+    bool notify = true,
+  }) {
+    final incoming = images.toList();
+    if (incoming.isEmpty) return;
+    _stagedImages.addAll(incoming);
+    _stagedImagesBySession[_currentSessionId] = List<ImageAttachmentView>.from(
+      _stagedImages,
+    );
+    if (notify) notifyListeners();
+  }
+
+  void removeStagedImageAt(int index, {bool notify = true}) {
+    if (index < 0 || index >= _stagedImages.length) return;
+    _stagedImages.removeAt(index);
+    if (_stagedImages.isEmpty) {
+      _stagedImagesBySession.remove(_currentSessionId);
+    } else {
+      _stagedImagesBySession[_currentSessionId] =
+          List<ImageAttachmentView>.from(_stagedImages);
+    }
+    if (notify) notifyListeners();
+  }
+
+  /// Clears staged images for [sessionId] (defaults to the active session) and
+  /// removes its cached base64 payloads from memory.
+  void clearStagedImages({String? sessionId, bool notify = true}) {
+    final slot = sessionId ?? _currentSessionId;
+    final hadCached = _stagedImagesBySession.remove(slot) != null;
+    var changed = hadCached;
+    if (slot == _currentSessionId && _stagedImages.isNotEmpty) {
+      _stagedImages.clear();
+      changed = true;
+    }
+    if (changed && notify) notifyListeners();
+  }
+
+  void selectReplyTarget(ComposerReplyTarget target, {bool notify = true}) {
+    _replyTarget = target;
+    _replyTargetsBySession[_currentSessionId] = target;
+    _pendingFocusRequest = true;
+    if (notify) notifyListeners();
+  }
+
+  bool hasConsumedFailedDraft(String sessionId, int nonce) =>
+      nonce > 0 && _consumedFailedDraftNonceBySession[sessionId] == nonce;
+
+  void markFailedDraftConsumed(String sessionId, int nonce) {
+    if (nonce > 0) {
+      _consumedFailedDraftNonceBySession[sessionId] = nonce;
+    }
+  }
+
+  void toggleReplyMode() {
+    final current = _replyTarget;
+    if (current == null || current.ticketId == null) return;
+    _replyTarget = current.copyWith(isFork: !current.isFork);
+    _replyTargetsBySession[_currentSessionId] = _replyTarget;
+    notifyListeners();
+  }
+
+  void clearReplyTarget({bool notify = true}) {
+    final hadCached = _replyTargetsBySession.remove(_currentSessionId) != null;
+    if (_replyTarget == null && !hadCached) return;
+    _replyTarget = null;
+    if (notify) notifyListeners();
+  }
+
+  /// Prepends [text] to any existing non-empty draft rather than overwriting it.
+  void prefillAndFocus(String text) {
+    final existing = textController.text;
+    final trimmedPrefix = text.trim();
+    final String next;
+    if (existing.trim().isEmpty) {
+      next = text;
+    } else if (trimmedPrefix.isNotEmpty &&
+        existing.trimLeft().startsWith(trimmedPrefix)) {
+      next = existing;
+    } else {
+      next = '$text$existing';
+    }
+    textController.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    _pendingPrefillReset = true;
+    _pendingFocusRequest = true;
+    notifyListeners();
+  }
+
+  void insertToken(String token) {
+    final value = textController.value;
+    final text = value.text;
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(start, text.length) : start;
+    final needsLeadingSpace =
+        start > 0 && !RegExp(r'\s').hasMatch(text.substring(start - 1, start));
+    final insertion = needsLeadingSpace ? ' $token' : token;
+    final nextText =
+        '${text.substring(0, start)}$insertion${text.substring(end)}';
+    final nextCaret = start + insertion.length;
+    textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCaret),
+    );
+    _pendingFocusRequest = true;
+    notifyListeners();
+  }
+
+  /// Shared caret insertion for structured multi-line blocks. Unlike
+  /// [insertToken], this treats the block as a paragraph: it gets blank-line
+  /// separation from surrounding prose and the caret lands after its trailing
+  /// blank line.
+  void _insertBlockAtCaret(String block, {required String emptySuffix}) {
+    final value = textController.value;
+    final text = value.text;
+    if (text.isEmpty) {
+      final nextText = '$block$emptySuffix';
+      textController.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: nextText.length),
+      );
+      _pendingFocusRequest = true;
+      notifyListeners();
+      return;
+    }
+    final sel = value.selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(start, text.length) : start;
+    var insertion = block;
+    var caretAfter = start + insertion.length + 2; // block + trailing "\n\n"
+    final needsLeadingBreak =
+        start > 0 &&
+        !(text.substring(start - 1, start) == '\n') &&
+        !(start >= 2 && text.substring(start - 2, start) == '\n\n');
+    if (needsLeadingBreak) {
+      insertion = '\n\n$insertion';
+      caretAfter += 2;
+    }
+    insertion = '$insertion\n\n';
+    final nextText =
+        '${text.substring(0, start)}$insertion${text.substring(end)}';
+    final nextCaret = caretAfter.clamp(0, nextText.length);
+    textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCaret),
+    );
+    _pendingFocusRequest = true;
+    notifyListeners();
+  }
+
+  /// Formats [selectedText] as a Markdown quote block (`> ` per line) and
+  /// inserts it at the current caret position without overwriting the draft.
+  /// The caret is moved right after the inserted block and a focus request is
+  /// queued so the composer field gains focus.
+  void insertQuoteAtCaret(String selectedText) {
+    final quote = formatQuoteBlock(selectedText);
+    if (quote.isEmpty) return;
+    _insertBlockAtCaret(quote, emptySuffix: '\n');
+  }
+
+  /// Inserts a file attachment line followed by a quoted excerpt. The mention
+  /// line deliberately stays outside the `> ` quote block: it is an
+  /// instruction/context token for the Hub, while only the excerpt is quoted
+  /// evidence.
+  void insertFileQuote({
+    required String mentionLine,
+    required String quoteText,
+  }) {
+    final quote = formatQuoteBlock(quoteText);
+    if (quote.isEmpty) return;
+    final mention = mentionLine.trim();
+    final block = mention.isEmpty ? quote : '$mention\n\n$quote';
+    _insertBlockAtCaret(block, emptySuffix: '\n');
+  }
+
+  /// Normalizes [selectedText] into a Markdown quote block: trims outer
+  /// whitespace, collapses runs of 3+ newlines to 2, prefixes each line with
+  /// `> ` (bare `>` for blank lines). Returns empty string for blank input.
+  static String formatQuoteBlock(String selectedText) {
+    final trimmed = selectedText.trim();
+    if (trimmed.isEmpty) return '';
+    final collapsed = trimmed.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+    final lines = collapsed.split('\n');
+    final buffer = StringBuffer();
+    for (var i = 0; i < lines.length; i++) {
+      if (i > 0) buffer.write('\n');
+      final line = lines[i].trim();
+      buffer.write(line.isEmpty ? '>' : '> $line');
+    }
+    return buffer.toString();
+  }
+
+  bool consumeFocusRequest() {
+    final value = _pendingFocusRequest;
+    _pendingFocusRequest = false;
+    return value;
+  }
+
+  bool consumePrefillReset() {
+    final value = _pendingPrefillReset;
+    _pendingPrefillReset = false;
+    return value;
+  }
+
+  @override
+  void dispose() {
+    for (final c in _textControllers.values) {
+      c.dispose();
+    }
+    _textControllers.clear();
+    super.dispose();
+  }
+}
+
+/// Result of validating and staging a batch of picked or pasted images.
+class ComposerImageStagingResult {
+  final List<ImageAttachmentView> staged;
+  final String? error;
+
+  const ComposerImageStagingResult({required this.staged, this.error});
+}
+
+/// Validates [incoming] images against format, readability, count, and byte
+/// limits relative to [existing] staged attachments.
+ComposerImageStagingResult stageComposerImages({
+  required List<ImageAttachmentView> existing,
+  required List<PickedImageFile> incoming,
+  int maxImages = 6,
+  int maxImageBytes = 4 << 20,
+  int maxTotalBytes = 12 << 20,
+}) {
+  final staged = <ImageAttachmentView>[];
+  var hasUnreadable = false;
+  var hasUnsupported = false;
+  var hasLimitExceeded = false;
+  var totalBytes = existing.fold<int>(0, (sum, img) => sum + img.bytes);
+  for (final img in incoming) {
+    if (img.tooLarge) {
+      hasLimitExceeded = true;
+      continue;
+    }
+    if (img.unreadable || img.bytes.isEmpty) {
+      hasUnreadable = true;
+      continue;
+    }
+    final mimeType = normalizeSupportedImageMimeType(
+      mimeType: img.mimeType,
+      fileName: img.name,
+      bytes: img.bytes,
+    );
+    if (mimeType == null) {
+      hasUnsupported = true;
+      continue;
+    }
+    if (existing.length + staged.length >= maxImages) {
+      hasLimitExceeded = true;
+      continue;
+    }
+    if (img.bytes.length > maxImageBytes ||
+        totalBytes + img.bytes.length > maxTotalBytes) {
+      hasLimitExceeded = true;
+      continue;
+    }
+    totalBytes += img.bytes.length;
+    staged.add(ImageAttachmentView.fromBytes(img.bytes, mimeType));
+  }
+  final reasons = <String>[
+    if (hasUnreadable) '无法读取所选图片文件，请重试',
+    if (hasUnsupported) '仅支持 PNG、JPEG、GIF、WebP 格式图片',
+    if (hasLimitExceeded) '最多 $maxImages 张图片，每张不超过 4 MiB，合计不超过 12 MiB',
+  ];
+  return ComposerImageStagingResult(
+    staged: staged,
+    error: reasons.isEmpty ? null : reasons.join('；'),
+  );
+}
+
+/// Provides a persistent [WorkbenchComposerController] to nested surfaces
+/// (such as `PlanConversationTab`) so per-session drafts, staged images, and
+/// reply targets survive unmounting across plan and section switches.
+class WorkbenchComposerScope extends InheritedWidget {
+  final WorkbenchComposerController controller;
+
+  const WorkbenchComposerScope({
+    super.key,
+    required this.controller,
+    required super.child,
+  });
+
+  static WorkbenchComposerController? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<WorkbenchComposerScope>()
+      ?.controller;
+
+  @override
+  bool updateShouldNotify(WorkbenchComposerScope oldWidget) =>
+      oldWidget.controller != controller;
+}
+
+/// Bottom workbench composer: text input, `@project`/`@role`/`@file`
+/// autocomplete, file search & path browsing, reply-target quote bar,
+/// and send action.
+typedef WorkbenchComposerSubmit = bool Function({
+  required String text,
+  required List<ImageAttachmentView> images,
+  required ComposerReplyTarget? replyTarget,
+});
+
+class WorkbenchComposer extends StatefulWidget {
+  final WorkbenchComposerController controller;
+  final HubConnectionState conn;
+  final GovernanceState gov;
+  final TicketBoardState board;
+  final TicketDetailState detail;
+  final MainSessionState session;
+  final PlansState plans;
+  final ValueChanged<String> onJumpToMessage;
+  final VoidCallback onMessageSent;
+
+  /// When set, replaces the default ask/reply routing. Return `true` if the
+  /// override handled the send (composer still clears draft / fires
+  /// [onMessageSent]); return `false` to fall back to default routing.
+  final WorkbenchComposerSubmit? onSubmitOverride;
+
+  /// Optional hint when [onSubmitOverride] owns the send path (plan channel,
+  /// compact dialog composer, etc.).
+  final String? hintOverride;
+
+  /// When true, treat [session.sending] as idle so standalone channels that
+  /// track their own sending flag can still type while main session is busy.
+  final bool ignoreSessionSending;
+
+  /// External sending latch for standalone channels (plan / dialog).
+  final bool sendingOverride;
+
+  /// Optional channel-agnostic failed-draft value object. When
+  /// [useExternalFailedDraft] is true (e.g. from `PlansState`), failed-draft
+  /// restoration reads [failedDraft] instead of
+  /// [session.failedDraftNonce]/[session.failedDraftText].
+  final FailedComposerDraft? failedDraft;
+  final bool useExternalFailedDraft;
+
+  /// Optional session ID that [controller.currentSessionId] must match before
+  /// restoring a failed draft, preventing cross-session restoration races.
+  final String? expectedSessionId;
+
+  /// Optional destination chrome shown above the composer card (badge + note).
+  /// Used by plan / ticket-bound surfaces so send routing is visible before typing.
+  final String? destinationBadge;
+
+  /// Secondary label after [destinationBadge] (project / role).
+  final String? destinationMeta;
+
+  /// Trailing note, e.g. "仅发送至本计划频道" / "回复将发送到此任务".
+  final String? destinationNote;
+
+  /// Caps the composer column. Defaults to [AppVisualTokens.readingMaxWidth].
+  /// Pass a larger value (or [double.infinity]) in wide nested panes so the
+  /// input is not stranded as a narrow island inside a much wider frame.
+  final double? maxWidth;
+
+  /// Optional override for cross-platform image picking. Defaults to reading
+  /// [ImagePickerPort] from the widget tree or [FileSelectorImagePickerPort].
+  final ImagePickerPort? imagePicker;
+
+  const WorkbenchComposer({
+    super.key,
+    required this.controller,
+    required this.conn,
+    required this.gov,
+    required this.board,
+    required this.detail,
+    required this.session,
+    this.plans = const PlansState(),
+    required this.onJumpToMessage,
+    required this.onMessageSent,
+    this.onSubmitOverride,
+    this.hintOverride,
+    this.ignoreSessionSending = false,
+    this.sendingOverride = false,
+    this.failedDraft,
+    this.useExternalFailedDraft = false,
+    this.expectedSessionId,
+    this.destinationBadge,
+    this.destinationMeta,
+    this.destinationNote,
+    this.maxWidth,
+    this.imagePicker,
+  });
+
+  @override
+  State<WorkbenchComposer> createState() => _WorkbenchComposerState();
+}
+
+class _WorkbenchComposerState extends State<WorkbenchComposer>
+    with TickerProviderStateMixin {
+  final FocusNode _composerFocus = FocusNode();
+  late final FPopoverController _attachPopoverController;
+  final ScrollController _mentionScrollController = ScrollController();
+  final Map<String, GlobalKey> _mentionItemKeys = {};
+  ProjectMentionQuery? _activeMention;
+  int _mentionSelectedIndex = 0;
+  bool _mentionDismissed = false;
+  bool _pendingMentionScroll = false;
+  ComposerContextMentions _contextMentions = const ComposerContextMentions();
+  List<FileSearchMatchView> _mentionFileResults = const [];
+  List<FsEntryView> _mentionFsEntries = const [];
+  bool _searchingMentionFiles = false;
+  int _fileSearchEpoch = 0;
+  String? _lastFileSearchKey;
+  bool _hasNonEmptyText = false;
+  bool _isFocused = false;
+  ComposerReplyTarget? _lastSentReplyTarget;
+  int _lastSeenFailedDraftNonce = 0;
+  List<ImageAttachmentView>? _lastSentImages;
+  String? _pasteError;
+  TextEditingController? _attachedTextController;
+
+  TextEditingController get _textController => widget.controller.textController;
+
+  void _syncTextControllerListener() {
+    final current = widget.controller.textController;
+    if (identical(_attachedTextController, current)) return;
+    _attachedTextController?.removeListener(_onComposerChanged);
+    _attachedTextController = current;
+    current.addListener(_onComposerChanged);
+    _hasNonEmptyText = current.text.trim().isNotEmpty;
+  }
+
+  List<ImageAttachmentView> get _stagedImages => widget.controller.stagedImages;
+  int get _effectiveFailedDraftNonce => widget.useExternalFailedDraft
+      ? (widget.failedDraft?.nonce ?? 0)
+      : widget.session.failedDraftNonce;
+  String? get _effectiveFailedDraftText => widget.useExternalFailedDraft
+      ? widget.failedDraft?.text
+      : widget.session.failedDraftText;
+  List<ImageAttachmentView>? get _effectiveFailedDraftImages =>
+      widget.useExternalFailedDraft
+      ? widget.failedDraft?.images
+      : _lastSentImages;
+  ComposerReplyTarget? get _effectiveFailedDraftReplyTarget =>
+      widget.useExternalFailedDraft
+      ? widget.failedDraft?.replyTarget
+      : _lastSentReplyTarget;
+
+  void _resetMentionStateForSessionChange() {
+    _activeMention = null;
+    _mentionSelectedIndex = 0;
+    _mentionDismissed = false;
+    _contextMentions = extractComposerContextMentions(
+      text: _textController.text,
+      projects: widget.gov.projects,
+      roles: widget.gov.roles,
+    );
+    _fileSearchEpoch++;
+    _lastFileSearchKey = null;
+    _mentionFileResults = const [];
+    _mentionFsEntries = const [];
+    _searchingMentionFiles = false;
+  }
+
+  void _maybeRestoreFailedDraft() {
+    final expected = widget.expectedSessionId;
+    final slot = widget.controller.currentSessionId;
+    if (expected != null && slot != expected) return;
+
+    final currentFailedNonce = _effectiveFailedDraftNonce;
+    if (currentFailedNonce <= 0) {
+      _lastSeenFailedDraftNonce = 0;
+      return;
+    }
+    if (widget.controller.hasConsumedFailedDraft(slot, currentFailedNonce)) {
+      _lastSeenFailedDraftNonce = currentFailedNonce;
+      return;
+    }
+    if (currentFailedNonce == _lastSeenFailedDraftNonce) return;
+
+    _lastSeenFailedDraftNonce = currentFailedNonce;
+    widget.controller.markFailedDraftConsumed(slot, currentFailedNonce);
+
+    final restoreText = _effectiveFailedDraftText;
+    final sentImages = _effectiveFailedDraftImages;
+    final restoreReplyTarget = _effectiveFailedDraftReplyTarget;
+    final hasImagesToRestore = sentImages != null && sentImages.isNotEmpty;
+    final hasTextToRestore = restoreText != null && restoreText.isNotEmpty;
+    // A failed send restores whatever the user had typed and pasted — including
+    // image-only messages, whose empty text must not drop the staged images.
+    // Never overwrite if the user already started typing or pasting a new draft.
+    if ((hasTextToRestore ||
+            hasImagesToRestore ||
+            restoreReplyTarget != null) &&
+        _textController.text.trim().isEmpty &&
+        _stagedImages.isEmpty) {
+      if (hasTextToRestore) {
+        _textController.value = TextEditingValue(
+          text: restoreText,
+          selection: TextSelection.collapsed(offset: restoreText.length),
+        );
+        _hasNonEmptyText = _textController.text.trim().isNotEmpty;
+      }
+      if (restoreReplyTarget != null && widget.controller.replyTarget == null) {
+        widget.controller.selectReplyTarget(restoreReplyTarget, notify: false);
+        widget.controller.consumeFocusRequest();
+      }
+      if (hasImagesToRestore) {
+        widget.controller.addStagedImages(sentImages, notify: false);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _composerFocus.requestFocus();
+      });
+    }
+    _lastSentReplyTarget = null;
+    _lastSentImages = null;
+  }
+
+  void _onFocusChanged() {
+    final focused = _composerFocus.hasFocus;
+    if (focused == _isFocused || !mounted) return;
+    setState(() => _isFocused = focused);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _attachPopoverController = FPopoverController(vsync: this);
+    _maybeRestoreFailedDraft();
+    _syncTextControllerListener();
+    widget.controller.addListener(_onControllerChanged);
+    _composerFocus.addListener(_onFocusChanged);
+    _composerFocus.onKeyEvent = _handleComposerKeyEvent;
+    _contextMentions = extractComposerContextMentions(
+      text: _textController.text,
+      projects: widget.gov.projects,
+      roles: widget.gov.roles,
+    );
+    widget.controller.consumePrefillReset();
+    if (widget.controller.consumeFocusRequest()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _composerFocus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant WorkbenchComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _syncTextControllerListener();
+      widget.controller.consumePrefillReset();
+      _resetMentionStateForSessionChange();
+      if (widget.controller.consumeFocusRequest()) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _composerFocus.requestFocus();
+        });
+      }
+    } else {
+      _syncTextControllerListener();
+      if (widget.controller.consumePrefillReset()) {
+        _resetMentionStateForSessionChange();
+      } else if (!listEquals(oldWidget.gov.projects, widget.gov.projects) ||
+          !listEquals(oldWidget.gov.roles, widget.gov.roles)) {
+        _contextMentions = extractComposerContextMentions(
+          text: _textController.text,
+          projects: widget.gov.projects,
+          roles: widget.gov.roles,
+        );
+      }
+    }
+    _maybeRestoreFailedDraft();
+    final currentFailedNonce = _effectiveFailedDraftNonce;
+    final oldSending =
+        oldWidget.sendingOverride ||
+        (!oldWidget.ignoreSessionSending && oldWidget.session.sending);
+    if (!_isSending &&
+        oldSending &&
+        currentFailedNonce == _lastSeenFailedDraftNonce) {
+      _lastSentReplyTarget = null;
+      _lastSentImages = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _attachedTextController?.removeListener(_onComposerChanged);
+    _attachedTextController = null;
+    widget.controller.removeListener(_onControllerChanged);
+    _composerFocus.removeListener(_onFocusChanged);
+    _composerFocus.onKeyEvent = null;
+    _mentionItemKeys.clear();
+    _mentionScrollController.dispose();
+    _attachPopoverController.dispose();
+    _composerFocus.dispose();
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    final resetPrefill = widget.controller.consumePrefillReset();
+    final needsFocus = widget.controller.consumeFocusRequest();
+    _syncTextControllerListener();
+    setState(() {
+      if (resetPrefill) {
+        _resetMentionStateForSessionChange();
+      }
+    });
+    if (needsFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _composerFocus.requestFocus();
+      });
+    }
+  }
+
+  String? _resolveMentionProjectName() {
+    if (_contextMentions.projects.isNotEmpty) {
+      return _contextMentions.projects.first;
+    }
+    final scope = widget.board.selectedProjectScope?.trim();
+    if (scope != null &&
+        scope.isNotEmpty &&
+        widget.gov.projects.any((p) => p.name == scope)) {
+      return scope;
+    }
+    final ticketProj = widget.onSubmitOverride != null
+        ? widget.detail.ticket?.project?.trim()
+        : null;
+    if (ticketProj != null &&
+        ticketProj.isNotEmpty &&
+        widget.gov.projects.any((p) => p.name == ticketProj)) {
+      return ticketProj;
+    }
+    return null;
+  }
+
+  List<ComposerMentionItem> _visibleMentionCandidates(HubConnectionState conn) {
+    final mention = _activeMention;
+    if (mention == null || _mentionDismissed) {
+      return const [];
+    }
+    final fileMode = isFileMentionQuery(mention.query);
+    return buildComposerMentionCandidates(
+      query: mention.query,
+      projects: widget.gov.projects,
+      roles: widget.gov.roles,
+      files: fileMode ? _mentionFileResults : const [],
+      fsEntries: fileMode ? _mentionFsEntries : const [],
+      plans: widget.plans.plans,
+    );
+  }
+
+  ProjectView? _findProjectByName(String? name) {
+    if (name == null || name.isEmpty) return null;
+    for (final p in widget.gov.projects) {
+      if (p.name == name) return p;
+    }
+    return null;
+  }
+
+  void _maybeTriggerFileSearch(
+    ProjectMentionQuery? mention,
+    ComposerContextMentions mentions,
+  ) {
+    if (mention == null || !isFileMentionQuery(mention.query)) {
+      _fileSearchEpoch++;
+      _lastFileSearchKey = null;
+      _mentionFileResults = const [];
+      _mentionFsEntries = const [];
+      _searchingMentionFiles = false;
+      return;
+    }
+    final conn = context.read<ConnectionBloc>().state;
+    if (!conn.isConnected) return;
+    final mainSessionBloc = context.read<MainSessionBloc>();
+    final term = extractFileMentionSearchTerm(mention.query);
+    final projName = mentions.projects.isNotEmpty
+        ? mentions.projects.first
+        : _resolveMentionProjectName();
+    final project = _findProjectByName(projName);
+    final projectPath = project != null && project.isLocal
+        ? project.path
+        : null;
+    final browse = splitFileBrowseTerm(term, projectPath: projectPath);
+    final key = browse != null
+        ? 'browse::${browse.dir}::${browse.fragment}'
+        : 'search::${projName ?? ''}::$term';
+    if (key == _lastFileSearchKey) return;
+    _lastFileSearchKey = key;
+    final epoch = ++_fileSearchEpoch;
+    _searchingMentionFiles = true;
+    _mentionFileResults = const [];
+    _mentionFsEntries = const [];
+    unawaited(() async {
+      try {
+        if (browse != null) {
+          final listing = await mainSessionBloc.listFsEntries(path: browse.dir);
+          if (!mounted || epoch != _fileSearchEpoch || listing == null) return;
+          setState(() {
+            _mentionFsEntries = filterFsEntriesForMention(
+              listing.entries,
+              browse.fragment,
+            );
+            _mentionFileResults = const [];
+            _searchingMentionFiles = false;
+            _mentionSelectedIndex = 0;
+          });
+        } else {
+          final results = await mainSessionBloc.searchFiles(
+            project: projName,
+            query: term,
+            limit: 20,
+          );
+          if (!mounted || epoch != _fileSearchEpoch) return;
+          setState(() {
+            _mentionFileResults = results;
+            _mentionFsEntries = const [];
+            _searchingMentionFiles = false;
+            _mentionSelectedIndex = 0;
+          });
+        }
+        _scheduleScrollSelectedMentionIntoView();
+      } catch (_) {
+        if (!mounted || epoch != _fileSearchEpoch) return;
+        setState(() {
+          _mentionFileResults = const [];
+          _mentionFsEntries = const [];
+          _searchingMentionFiles = false;
+        });
+      }
+    }());
+  }
+
+  /// Rewrites the active mention's query text (keeping the caret inside the
+  /// mention so the dropdown stays open) — used to descend into directories.
+  void _rewriteMentionQuery(ProjectMentionQuery mention, String newQuery) {
+    final value = _textController.value;
+    final text = value.text;
+    final start = mention.start.clamp(0, text.length);
+    final end = mention.end.clamp(start, text.length);
+    final nextText =
+        '${text.substring(0, start)}@$newQuery${text.substring(end)}';
+    final caret = start + 1 + newQuery.length;
+    _textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: caret),
+    );
+  }
+
+  String _browseQueryForDir(String dirPath) {
+    final path = dirPath.endsWith('/') ? dirPath : '$dirPath/';
+    if (RegExp(r'''[\s'"]''').hasMatch(path)) {
+      final quote = path.contains('"') ? "'" : '"';
+      return 'file:$quote$path$quote';
+    }
+    return 'file:$path';
+  }
+
+  void _scheduleScrollSelectedMentionIntoView() {
+    if (_pendingMentionScroll) return;
+    _pendingMentionScroll = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pendingMentionScroll = false;
+      if (!mounted) return;
+      final candidates = _visibleMentionCandidates(widget.conn);
+      if (candidates.isEmpty) return;
+      final safeIdx = _mentionSelectedIndex.clamp(0, candidates.length - 1);
+      final ctx = _mentionItemKeys['${candidates[safeIdx].keySuffix}:$safeIdx']
+          ?.currentContext;
+      scrollCompletionItemIntoView(
+        scrollController: _mentionScrollController,
+        selectedIndex: safeIdx,
+        itemCount: candidates.length,
+        itemContext: ctx,
+      );
+    });
+  }
+
+  void _onComposerChanged() {
+    final value = _textController.value;
+    final cursor = value.selection.isValid && value.selection.isCollapsed
+        ? value.selection.extentOffset
+        : value.text.length;
+    final nextMention = findActiveProjectMention(value.text, cursor);
+    final nextContext = extractComposerContextMentions(
+      text: value.text,
+      projects: widget.gov.projects,
+      roles: widget.gov.roles,
+      plans: widget.plans.plans,
+    );
+    final nextNonEmpty = value.text.trim().isNotEmpty;
+    final mentionChanged = nextMention != _activeMention;
+    final contextChanged = nextContext != _contextMentions;
+    final nonEmptyChanged = nextNonEmpty != _hasNonEmptyText;
+    if (!mentionChanged && !contextChanged && !nonEmptyChanged) return;
+    setState(() {
+      _hasNonEmptyText = nextNonEmpty;
+      _activeMention = nextMention;
+      _contextMentions = nextContext;
+      if (nextMention == null) {
+        _mentionItemKeys.clear();
+      }
+      if (mentionChanged) {
+        _mentionSelectedIndex = 0;
+        _mentionDismissed = false;
+      }
+      _maybeTriggerFileSearch(nextMention, nextContext);
+    });
+    if (mentionChanged && nextMention != null) {
+      _scheduleScrollSelectedMentionIntoView();
+    }
+  }
+
+  void _selectComposerMention(ComposerMentionItem item) {
+    final mention = _activeMention;
+    if (mention == null) return;
+    if (item.isFileTrigger) {
+      _rewriteMentionQuery(mention, 'file:');
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _composerFocus.requestFocus();
+      });
+      return;
+    }
+    final fsEntry = item.fsEntry;
+    if (item.kind == ComposerMentionKind.fsEntry &&
+        fsEntry != null &&
+        fsEntry.isDir) {
+      _rewriteMentionQuery(mention, _browseQueryForDir(fsEntry.path));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _composerFocus.requestFocus();
+      });
+      return;
+    }
+    final token = item.tokenToInsert(allProjects: widget.gov.projects);
+    if (token.isEmpty) return;
+    final updated = applyMentionToken(_textController.value, mention, token);
+    _textController.value = updated;
+    final nextContext = extractComposerContextMentions(
+      text: updated.text,
+      projects: widget.gov.projects,
+      roles: widget.gov.roles,
+    );
+    setState(() {
+      _activeMention = null;
+      _mentionSelectedIndex = 0;
+      _mentionDismissed = false;
+      _contextMentions = nextContext;
+      _fileSearchEpoch++;
+      _lastFileSearchKey = null;
+      _mentionFileResults = const [];
+      _mentionFsEntries = const [];
+      _searchingMentionFiles = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _composerFocus.requestFocus();
+    });
+  }
+
+  void _removeContextMention(ComposerMentionKind kind, String target) {
+    final cleaned = removeMentionTokenFromText(
+      _textController.text,
+      kind: kind,
+      target: target,
+    );
+    final nextText = cleaned.isEmpty ? '' : '$cleaned ';
+    _textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    setState(() {
+      _activeMention = null;
+      _mentionSelectedIndex = 0;
+      _mentionDismissed = false;
+      _fileSearchEpoch++;
+      _lastFileSearchKey = null;
+      _mentionFileResults = const [];
+      _mentionFsEntries = const [];
+      _searchingMentionFiles = false;
+      _contextMentions = extractComposerContextMentions(
+        text: nextText,
+        projects: widget.gov.projects,
+        roles: widget.gov.roles,
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _composerFocus.requestFocus();
+    });
+  }
+
+  /// Intercepts Cmd/Ctrl+V: Flutter's Clipboard API exposes text only on
+  /// desktop, so pasted images are read through the native pasteboard channel
+  /// and staged as thumbnails; clipboard text is inserted manually at the caret.
+  KeyEventResult _handlePasteKey({required bool isRepeat}) {
+    if (_isSending) return KeyEventResult.ignored;
+    // Always claim the key — even repeats — so the default paste action never
+    // duplicates text under our async paste; act only once per gesture.
+    if (!isRepeat) unawaited(_handlePaste());
+    return KeyEventResult.handled;
+  }
+
+  static const int maxStagedImages = 6;
+  static const int maxStagedImageBytes = 4 << 20;
+  static const int maxStagedTotalBytes = 12 << 20;
+
+  ImagePickerPort get _imagePicker {
+    final direct = widget.imagePicker;
+    if (direct != null) return direct;
+    try {
+      return context.read<ImagePickerPort>();
+    } catch (_) {
+      return const FileSelectorImagePickerPort();
+    }
+  }
+
+  void _stagePickedImages(List<PickedImageFile> images) {
+    final result = stageComposerImages(
+      existing: _stagedImages,
+      incoming: images,
+      maxImages: maxStagedImages,
+      maxImageBytes: maxStagedImageBytes,
+      maxTotalBytes: maxStagedTotalBytes,
+    );
+    if (result.staged.isNotEmpty || result.error != null) {
+      widget.controller.addStagedImages(result.staged, notify: false);
+      setState(() {
+        _pasteError = result.error;
+      });
+    }
+  }
+
+  Future<void> _handlePaste() async {
+    final images = await NativePasteboardImages.readImages();
+    if (!mounted) return;
+    if (images.isEmpty) {
+      // An image copied as a file carries its name as clipboard text too — pasting
+      // both would litter the message with a filename, so text only pastes when the
+      // clipboard had no image.
+      await _pasteClipboardText();
+      return;
+    }
+    _stagePickedImages([
+      for (final img in images)
+        PickedImageFile(name: '', bytes: img.bytes, mimeType: img.mimeType),
+    ]);
+  }
+
+  Future<void> _pasteClipboardText() async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = clip?.text;
+    if (!mounted || text == null || text.isEmpty) return;
+    final value = _textController.value;
+    final sel = value.selection;
+    final start = sel.isValid
+        ? sel.start.clamp(0, value.text.length)
+        : value.text.length;
+    final end = sel.isValid ? sel.end.clamp(start, value.text.length) : start;
+    final nextText = value.text.replaceRange(start, end, text);
+    _textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: start + text.length),
+    );
+  }
+
+  KeyEventResult _handleComposerEnterKey({required bool isRepeat}) {
+    if (isRepeat) {
+      return KeyEventResult.handled;
+    }
+    // Never intercept Enter while a CJK/dead-key IME composition is active.
+    final composing = _textController.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    _sendMessage();
+    return KeyEventResult.handled;
+  }
+
+  KeyEventResult _handleComposerKeyEvent(FocusNode node, KeyEvent event) {
+    final isRepeat = event is KeyRepeatEvent;
+    if (event is! KeyDownEvent && !isRepeat) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.keyV &&
+        (HardwareKeyboard.instance.isMetaPressed ||
+            HardwareKeyboard.instance.isControlPressed)) {
+      return _handlePasteKey(isRepeat: isRepeat);
+    }
+    final candidates = _visibleMentionCandidates(widget.conn);
+    final mentionOpen =
+        candidates.isNotEmpty ||
+        (_activeMention != null &&
+            isFileMentionQuery(_activeMention!.query) &&
+            !_mentionDismissed);
+    if (!mentionOpen) {
+      if (key == LogicalKeyboardKey.escape &&
+          widget.controller.replyTarget != null) {
+        widget.controller.clearReplyTarget();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        return _handleComposerEnterKey(isRepeat: isRepeat);
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      setState(() => _mentionDismissed = true);
+      return KeyEventResult.handled;
+    }
+    if (candidates.isEmpty) {
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        return _handleComposerEnterKey(isRepeat: isRepeat);
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      setState(() {
+        _mentionSelectedIndex = (_mentionSelectedIndex + 1) % candidates.length;
+      });
+      _scheduleScrollSelectedMentionIntoView();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      setState(() {
+        _mentionSelectedIndex =
+            (_mentionSelectedIndex - 1 + candidates.length) % candidates.length;
+      });
+      _scheduleScrollSelectedMentionIntoView();
+      return KeyEventResult.handled;
+    }
+    if (isRepeat) {
+      if (key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.tab ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      final safeIdx = _mentionSelectedIndex.clamp(0, candidates.length - 1);
+      _selectComposerMention(candidates[safeIdx]);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _handleComposerSubmit(String _) {
+    final candidates = _visibleMentionCandidates(widget.conn);
+    if (candidates.isNotEmpty) {
+      final safeIdx = _mentionSelectedIndex.clamp(0, candidates.length - 1);
+      _selectComposerMention(candidates[safeIdx]);
+      return;
+    }
+    _sendMessage();
+  }
+
+  bool get _isSending =>
+      widget.sendingOverride ||
+      (!widget.ignoreSessionSending && widget.session.sending);
+
+  void _sendMessage() {
+    final text = _textController.text.trim();
+    final images = List<ImageAttachmentView>.unmodifiable(_stagedImages);
+    if ((text.isEmpty && images.isEmpty) || _isSending) return;
+    final target = widget.controller.replyTarget;
+    _lastSentReplyTarget = target;
+    _lastSentImages = images.isNotEmpty ? images : null;
+    final override = widget.onSubmitOverride;
+    if (override != null) {
+      final handled = override(text: text, images: images, replyTarget: target);
+      if (handled) {
+        if (target != null) widget.controller.clearReplyTarget(notify: false);
+        widget.controller.clearStagedImages(notify: false);
+        _textController.clear();
+        setState(() {
+          _hasNonEmptyText = false;
+          _activeMention = null;
+          _mentionSelectedIndex = 0;
+          _mentionDismissed = false;
+          _pasteError = null;
+        });
+        widget.onMessageSent();
+        return;
+      }
+    }
+    final board = widget.board;
+    if (target != null) {
+      final targetTicket = board.byId(target.ticketId);
+      if (target.isPlanTarget) {
+        context.read<MainSessionBloc>().add(
+          MainSessionAskSubmitted(
+            text: text,
+            scope: board.selectedProjectScope,
+            replyToId: target.conversationId,
+            fork: false,
+            images: images,
+          ),
+        );
+      } else if (!target.isFork && target.ticketId != null) {
+        context.read<MainSessionBloc>().add(
+          MainSessionReplySubmitted(
+            ticketId: target.ticketId!,
+            text: text,
+            reopen: targetTicket?.phase.isInactive == true,
+            replyToId: target.conversationId,
+            to: 'main',
+            images: images,
+          ),
+        );
+      } else {
+        context.read<MainSessionBloc>().add(
+          MainSessionAskSubmitted(
+            text: text,
+            scope: board.selectedProjectScope,
+            replyToId: target.conversationId,
+            fork: true,
+            images: images,
+          ),
+        );
+      }
+      widget.controller.clearReplyTarget();
+    } else {
+      context.read<MainSessionBloc>().add(
+        MainSessionAskSubmitted(
+          text: text,
+          scope: board.selectedProjectScope,
+          images: images,
+        ),
+      );
+    }
+    widget.controller.clearStagedImages(notify: false);
+    _textController.clear();
+    setState(() {
+      _hasNonEmptyText = false;
+      _activeMention = null;
+      _mentionSelectedIndex = 0;
+      _mentionDismissed = false;
+      _pasteError = null;
+    });
+    widget.onMessageSent();
+  }
+
+  Future<void> _pickImageAttachments() async {
+    try {
+      final picked = await _imagePicker.pickImages(
+        maxImageBytes: maxStagedImageBytes,
+      );
+      if (!mounted) return;
+      if (picked.isEmpty) {
+        _composerFocus.requestFocus();
+        return;
+      }
+      _stagePickedImages(picked);
+      _composerFocus.requestFocus();
+    } on MissingPluginException {
+      if (!mounted) return;
+      setState(() {
+        _pasteError = '当前环境无法打开图片选择器';
+      });
+      _composerFocus.requestFocus();
+    } on PlatformException {
+      if (!mounted) return;
+      setState(() {
+        _pasteError = '打开图片选择器失败，请重试';
+      });
+      _composerFocus.requestFocus();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _pasteError = '读取所选图片失败，请重试';
+      });
+      _composerFocus.requestFocus();
+    }
+  }
+
+  Future<void> _pickLocalAttachment() async {
+    if (!NativeDirectoryPicker.shouldPreferNative(hubUrl: widget.conn.hubUrl)) {
+      setState(() {
+        _pasteError = '当前会话不支持选择本地文件，请使用 @file: 搜索工作区文件';
+      });
+      _composerFocus.requestFocus();
+      return;
+    }
+    try {
+      final path = await NativeDirectoryPicker.pickFile(prompt: '选择文件');
+      if (!mounted) return;
+      if (path == null || path.trim().isEmpty) {
+        _composerFocus.requestFocus();
+        return;
+      }
+      final token = formatFileMentionToken(path);
+      if (token.isNotEmpty) {
+        widget.controller.insertToken('$token ');
+      }
+    } on MissingPluginException {
+      if (!mounted) return;
+      setState(() {
+        _pasteError = '无法打开本地文件选择器，请重试或使用 @file: 搜索工作区文件';
+      });
+      _composerFocus.requestFocus();
+    } on PlatformException {
+      if (!mounted) return;
+      setState(() {
+        _pasteError = '无法打开本地文件选择器，请重试或使用 @file: 搜索工作区文件';
+      });
+      _composerFocus.requestFocus();
+    }
+  }
+
+  void _handleAttachMenuSelected(String action) {
+    switch (action) {
+      case 'image':
+        unawaited(_pickImageAttachments());
+      case 'file':
+        unawaited(_pickLocalAttachment());
+      case 'workspace_file':
+        widget.controller.insertToken('@file:');
+      case 'mention':
+        widget.controller.insertToken('@');
+    }
+  }
+
+  void _applySelectedRole(String? roleName) {
+    var text = _textController.text;
+    for (final role in widget.gov.roles) {
+      final token = '@${role.name}';
+      text = text.replaceAll(
+        RegExp('(^|\\s)${RegExp.escape(token)}(?=\\s|\$)'),
+        r'$1',
+      );
+    }
+    text = text.replaceAll(RegExp(r' {2,}'), ' ').trimLeft();
+    final nextText = roleName == null
+        ? text
+        : (text.isEmpty ? '@$roleName ' : '@$roleName $text');
+    _textController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    _composerFocus.requestFocus();
+  }
+
+  List<FItemGroupMixin> _attachMenuItems(FPopoverController controller) {
+    final canAttachLocalFile = NativeDirectoryPicker.shouldPreferNative(
+      hubUrl: widget.conn.hubUrl,
+    );
+    return [
+      FItemGroup(
+        children: [
+          FItem(
+            key: const Key('shell.composer.attachImage'),
+            prefix: const Icon(FLucideIcons.image, size: 15),
+            title: const Text('插入图片'),
+            onPress: () {
+              unawaited(controller.hide());
+              _handleAttachMenuSelected('image');
+            },
+          ),
+          if (canAttachLocalFile)
+            FItem(
+              key: const Key('shell.composer.attachLocalFile'),
+              prefix: const Icon(FLucideIcons.paperclip, size: 15),
+              title: const Text('添加本地文件'),
+              onPress: () {
+                unawaited(controller.hide());
+                _handleAttachMenuSelected('file');
+              },
+            ),
+          FItem(
+            key: const Key('shell.composer.attachWorkspaceFile'),
+            prefix: const Icon(FLucideIcons.fileText, size: 15),
+            title: const Text('搜索工作区文件 (@file:)'),
+            onPress: () {
+              unawaited(controller.hide());
+              _handleAttachMenuSelected('workspace_file');
+            },
+          ),
+          FItem(
+            key: const Key('shell.composer.mentionAction'),
+            prefix: const Icon(FLucideIcons.atSign, size: 15),
+            title: const Text('提及项目或角色 (@)'),
+            onPress: () {
+              unawaited(controller.hide());
+              _handleAttachMenuSelected('mention');
+            },
+          ),
+        ],
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final conn = widget.conn;
+    final target = widget.controller.replyTarget;
+    final targetTicket = widget.board.byId(target?.ticketId);
+    final targetTicketInactive = targetTicket?.phase.isInactive == true;
+    final targetTicketArchived = targetTicket?.phase.isArchived == true;
+    final sending = _isSending;
+    final hasText =
+        _hasNonEmptyText ||
+        _textController.text.trim().isNotEmpty ||
+        _stagedImages.isNotEmpty;
+    final mentionCandidates = _visibleMentionCandidates(conn);
+    final showEmptyFileMention =
+        !_searchingMentionFiles &&
+        mentionCandidates.isEmpty &&
+        _activeMention != null &&
+        !_mentionDismissed &&
+        isFileMentionQuery(_activeMention!.query);
+    final projectScopes = widget.gov.projects.map((p) => p.name).toList();
+    final selectedScope = widget.board.selectedProjectScope;
+    final hint =
+        widget.hintOverride ??
+        (target != null
+            ? (target.isFork
+                  ? '输入新任务内容（Enter 发送 · Shift+Enter 换行）…'
+                  : targetTicketArchived
+                  ? '输入回复，发送后将自动取消归档并继续…'
+                  : targetTicketInactive
+                  ? '输入回复，发送后将重新打开原工单并继续…'
+                  : '输入回复内容（Enter 发送 · Shift+Enter 换行）…')
+            : (widget.gov.projects.isNotEmpty || widget.gov.roles.isNotEmpty
+                  ? '说说你想做什么（Enter 发送 · Shift+Enter 换行 · @ 指定项目或角色）…'
+                  : '说说你想做什么（Enter 发送 · Shift+Enter 换行）…'));
+
+    final tokens = context.visualTokens;
+    final borderColor = _isFocused ? tokens.borderFocus : tokens.borderSubtle;
+
+    final horizontalPadding = MediaQuery.sizeOf(context).width < 600
+        ? 14.0
+        : 24.0;
+    final composerMaxWidth = widget.maxWidth ?? AppVisualTokens.readingMaxWidth;
+    final destinationBadge = widget.destinationBadge?.trim();
+    final destinationMeta = widget.destinationMeta?.trim();
+    final destinationNote = widget.destinationNote?.trim();
+    final showDestinationChrome =
+        (destinationBadge != null && destinationBadge.isNotEmpty) ||
+        (destinationNote != null && destinationNote.isNotEmpty);
+    return Container(
+      padding: EdgeInsets.fromLTRB(horizontalPadding, 4, horizontalPadding, 14),
+      child: Align(
+        alignment: Alignment.center,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: composerMaxWidth),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showDestinationChrome)
+                Padding(
+                  key: const Key('shell.composerDestinationBar'),
+                  // Keep flush with the composer card edges so the trailing note
+                  // right-aligns with the input box.
+                  padding: const EdgeInsets.fromLTRB(0, 6, 0, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            if (destinationBadge != null &&
+                                destinationBadge.isNotEmpty) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: context.theme.colors.secondary,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  destinationBadge,
+                                  style: context.theme.typography.body.xs
+                                      .copyWith(
+                                        fontFamily: 'monospace',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                ),
+                              ),
+                              if (destinationMeta != null &&
+                                  destinationMeta.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    '· $destinationMeta',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.theme.typography.body.xs
+                                        .copyWith(
+                                          fontSize: 11,
+                                          color: context
+                                              .theme
+                                              .colors
+                                              .mutedForeground,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ],
+                        ),
+                      ),
+                      if (destinationNote != null && destinationNote.isNotEmpty)
+                        Text(
+                          destinationNote,
+                          textAlign: TextAlign.right,
+                          style: context.theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textTertiary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              if (mentionCandidates.isNotEmpty ||
+                  _searchingMentionFiles ||
+                  showEmptyFileMention)
+                ComposerMentionPopup(
+                  conn: conn,
+                  gov: widget.gov,
+                  candidates: mentionCandidates,
+                  query: _activeMention?.query ?? '',
+                  selectedIndex: _mentionSelectedIndex,
+                  searchingFiles: _searchingMentionFiles,
+                  scrollController: _mentionScrollController,
+                  itemKeyFor: (suffix) => _mentionItemKeys.putIfAbsent(
+                    suffix,
+                    () => GlobalKey(debugLabel: 'mention:$suffix'),
+                  ),
+                  onSelect: _selectComposerMention,
+                ),
+              FPopoverMenu(
+                control: FPopoverControl.managed(
+                  controller: _attachPopoverController,
+                ),
+                menuAnchor: Alignment.bottomLeft,
+                childAnchor: Alignment.topLeft,
+                spacing: const FPortalSpacing(8),
+                divider: FItemDivider.none,
+                hideRegion: FPopoverHideRegion.excludeChild,
+                menuBuilder: (context, controller, _) =>
+                    _attachMenuItems(controller),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AnimatedContainer(
+                      key: const Key('shell.composerCard'),
+                      duration: const Duration(milliseconds: 140),
+                      decoration: BoxDecoration(
+                        color: tokens.elevated,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xl,
+                        ),
+                        border: Border.all(color: borderColor),
+                        boxShadow: tokens.floatingShadow,
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (target != null)
+                              _ComposerReplyHeader(
+                                target: target,
+                                targetTicketInactive: targetTicketInactive,
+                                onJumpToMessage: target.jumpTargetId != null
+                                    ? () => widget.onJumpToMessage(
+                                        target.jumpTargetId!,
+                                      )
+                                    : null,
+                                onToggleReplyMode:
+                                    widget.controller.toggleReplyMode,
+                                onClearReplyTarget:
+                                    widget.controller.clearReplyTarget,
+                              ),
+                            if (!_contextMentions.isEmpty)
+                              ComposerContextChips(
+                                mentions: _contextMentions,
+                                onRemove: _removeContextMention,
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  10,
+                                  12,
+                                  0,
+                                ),
+                              ),
+                            if (_stagedImages.isNotEmpty || _pasteError != null)
+                              _ComposerImageStaging(
+                                images: _stagedImages,
+                                error: _pasteError,
+                                onRemove: (index) {
+                                  widget.controller.removeStagedImageAt(
+                                    index,
+                                    notify: false,
+                                  );
+                                  setState(() {
+                                    if (_stagedImages.isEmpty) {
+                                      _pasteError = null;
+                                    }
+                                  });
+                                  // Tapping the remove button costs the field its focus;
+                                  // hand it back so the user can keep typing and pasting.
+                                  _composerFocus.requestFocus();
+                                },
+                                onDismissError: () {
+                                  setState(() => _pasteError = null);
+                                  _composerFocus.requestFocus();
+                                },
+                              ),
+                            Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: sending
+                                  ? null
+                                  : (_) {
+                                      unawaited(
+                                        _attachPopoverController.hide(),
+                                      );
+                                      _composerFocus.requestFocus();
+                                    },
+                              child: FTextField.multiline(
+                                key: const Key('shell.composerField'),
+                                control: FTextFieldControl.managed(
+                                  controller: _textController,
+                                ),
+                                focusNode: _composerFocus,
+                                enabled: !sending,
+                                minLines: 1,
+                                maxLines: 6,
+                                keyboardType: TextInputType.multiline,
+                                textInputAction: TextInputAction.newline,
+                                onTapOutside: (_) => _composerFocus.unfocus(),
+                                onSubmit: _handleComposerSubmit,
+                                hint: hint,
+                                style: .delta(
+                                  color: .delta([.base(null), .removeAll()]),
+                                  border: .delta([.all(InputBorder.none)]),
+                                  constraints: const BoxConstraints(),
+                                  contentPadding: const .value(
+                                    EdgeInsets.fromLTRB(18, 14, 18, 8),
+                                  ),
+                                  contentTextStyle: .delta([
+                                    .all(.delta(fontSize: 14.5, height: 1.5)),
+                                  ]),
+                                  hintTextStyle: .delta([
+                                    .all(.delta(fontSize: 14.5, height: 1.5)),
+                                  ]),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          AppTooltip(
+                                            message: '插入图片、文件或 @提及',
+                                            child: MouseRegion(
+                                              cursor: sending
+                                                  ? SystemMouseCursors.basic
+                                                  : SystemMouseCursors.click,
+                                              child: InkWell(
+                                                key: const Key(
+                                                  'shell.composer.attachMenuButton',
+                                                ),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                onTap: sending
+                                                    ? null
+                                                    : () => unawaited(
+                                                        _attachPopoverController
+                                                            .toggle(),
+                                                      ),
+                                                child: SizedBox(
+                                                  width: 32,
+                                                  height: 32,
+                                                  child: Center(
+                                                    child: Icon(
+                                                      FLucideIcons.plus,
+                                                      size: 18,
+                                                      color: sending
+                                                          ? tokens.textTertiary
+                                                          : tokens
+                                                                .textSecondary,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          if (widget.onSubmitOverride ==
+                                              null) ...[
+                                            const SizedBox(width: 4),
+                                            ComposerRoutingBar(
+                                              isTicketMode: false,
+                                              openTicket: null,
+                                              draftText: _textController.text,
+                                              roles: widget.gov.roles,
+                                              projects: widget.gov.projects,
+                                              defaultRole:
+                                                  widget.gov.defaultRole,
+                                              activeProjectScope: widget
+                                                  .board
+                                                  .selectedProjectScope,
+                                              onSelectRole: _applySelectedRole,
+                                            ),
+                                            if (selectedScope != null) ...[
+                                              const SizedBox(width: 6),
+                                              _ComposerScopePill(
+                                                scope: selectedScope,
+                                                onTap: () {
+                                                  if (projectScopes.isEmpty) {
+                                                    context
+                                                        .read<
+                                                          TicketBoardCubit
+                                                        >()
+                                                        .projectScopeChanged(
+                                                          null,
+                                                        );
+                                                    return;
+                                                  }
+                                                  final idx = projectScopes
+                                                      .indexOf(selectedScope);
+                                                  final next =
+                                                      idx + 1 >=
+                                                          projectScopes.length
+                                                      ? null
+                                                      : projectScopes[idx + 1];
+                                                  context
+                                                      .read<TicketBoardCubit>()
+                                                      .projectScopeChanged(
+                                                        next,
+                                                      );
+                                                },
+                                                onClear: () => context
+                                                    .read<TicketBoardCubit>()
+                                                    .projectScopeChanged(null),
+                                              ),
+                                            ],
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  AppTooltip(
+                                    message: sending
+                                        ? '正在发送…'
+                                        : (hasText
+                                              ? '发送消息 (Enter)'
+                                              : '请输入消息内容'),
+                                    child: MouseRegion(
+                                      cursor: sending
+                                          ? SystemMouseCursors.basic
+                                          : SystemMouseCursors.click,
+                                      child: Material(
+                                        color: (sending || hasText)
+                                            ? tokens.actionBg
+                                            : tokens.actionDisabledBg,
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                        child: InkWell(
+                                          key: const Key(
+                                            'shell.composerSendButton',
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                          onTap: sending ? null : _sendMessage,
+                                          child: SizedBox(
+                                            width: 32,
+                                            height: 32,
+                                            child: Center(
+                                              child: sending
+                                                  ? SizedBox(
+                                                      width: 14,
+                                                      height: 14,
+                                                      child: FCircularProgress(
+                                                        size:
+                                                            FCircularProgressSizeVariant
+                                                                .xs,
+                                                        style: .delta(
+                                                          iconStyle: .delta(
+                                                            color:
+                                                                tokens.actionFg,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    )
+                                                  : Icon(
+                                                      FLucideIcons.arrowUp,
+                                                      size: 16,
+                                                      color: hasText
+                                                          ? tokens.actionFg
+                                                          : tokens
+                                                                .actionDisabledFg,
+                                                    ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact scope filter pill inside the composer toolbar: cycles the project
+/// scope filter on tap and clears it via the inline close button.
+class _ComposerScopePill extends StatefulWidget {
+  final String scope;
+  final VoidCallback onTap;
+  final VoidCallback onClear;
+
+  const _ComposerScopePill({
+    required this.scope,
+    required this.onTap,
+    required this.onClear,
+  });
+
+  @override
+  State<_ComposerScopePill> createState() => _ComposerScopePillState();
+}
+
+class _ComposerScopePillState extends State<_ComposerScopePill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: FocusableInteractiveControl.transitionDuration(context),
+        height: 28,
+        padding: const EdgeInsets.only(left: 9, right: 2),
+        decoration: BoxDecoration(
+          color: _hovered ? tokens.active : tokens.hover,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            FocusableInteractiveControl(
+              key: const Key('shell.composer.projectScopePill'),
+              onTap: widget.onTap,
+              semanticLabel: '切换项目范围：${widget.scope}',
+              borderRadius: BorderRadius.circular(999),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      FLucideIcons.folderGit2,
+                      size: 12,
+                      color: tokens.textSecondary,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      widget.scope,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.0,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
+            FocusableInteractiveControl(
+              key: const Key('shell.composer.clearScopePill'),
+              onTap: widget.onClear,
+              semanticLabel: '清除项目范围 ${widget.scope}',
+              shape: BoxShape.circle,
+              child: MinTargetBox(
+                child: Icon(
+                  FLucideIcons.x,
+                  size: 11,
+                  color: tokens.textTertiary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposerReplyHeader extends StatefulWidget {
+  final ComposerReplyTarget target;
+  final bool targetTicketInactive;
+  final VoidCallback? onJumpToMessage;
+  final VoidCallback onToggleReplyMode;
+  final VoidCallback onClearReplyTarget;
+
+  const _ComposerReplyHeader({
+    required this.target,
+    required this.targetTicketInactive,
+    required this.onJumpToMessage,
+    required this.onToggleReplyMode,
+    required this.onClearReplyTarget,
+  });
+
+  @override
+  State<_ComposerReplyHeader> createState() => _ComposerReplyHeaderState();
+}
+
+class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
+  bool _hovered = false;
+
+  void _setHovered(bool next) {
+    if (_hovered == next || !mounted) return;
+    setState(() => _hovered = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final isDark = theme.colors.brightness == Brightness.dark;
+    final target = widget.target;
+    final clickable = widget.onJumpToMessage != null;
+    final activeHover = clickable && _hovered;
+    final preview = stripMarkdownForPreview(target.preview);
+
+    final quoteLabel = FocusableInteractiveControl(
+      key: const Key('shell.composerReplyQuote'),
+      enabled: clickable,
+      onTap: widget.onJumpToMessage,
+      onHoverChanged: _setHovered,
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+      semanticLabel: preview.isNotEmpty
+          ? '跳转到回复 ${target.author}：$preview'
+          : '跳转到回复 ${target.author}',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            Icon(
+              FLucideIcons.cornerUpLeft,
+              size: 13,
+              color: activeHover
+                  ? theme.colors.primary
+                  : theme.colors.mutedForeground,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: '回复 ${target.author}',
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: activeHover
+                            ? theme.colors.foreground
+                            : theme.colors.foreground.withValues(alpha: 0.88),
+                      ),
+                    ),
+                    if (preview.isNotEmpty) ...[
+                      TextSpan(
+                        text: '  ·  ',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground.withValues(
+                            alpha: 0.55,
+                          ),
+                        ),
+                      ),
+                      TextSpan(
+                        text: preview,
+                        style: theme.typography.body.xs.copyWith(
+                          color: activeHover
+                              ? theme.colors.foreground.withValues(alpha: 0.78)
+                              : theme.colors.mutedForeground,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return AnimatedContainer(
+      key: const Key('shell.composerReplyBar'),
+      duration: const Duration(milliseconds: 130),
+      curve: Curves.easeOut,
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+      decoration: BoxDecoration(
+        color: theme.colors.foreground.withValues(
+          alpha: activeHover
+              ? (isDark ? 0.065 : 0.045)
+              : (isDark ? 0.04 : 0.025),
+        ),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(13)),
+        border: Border(
+          bottom: BorderSide(color: context.visualTokens.hairline),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(
+            child: clickable
+                ? AppTooltip(message: '点击定位原消息', child: quoteLabel)
+                : quoteLabel,
+          ),
+          if (target.isPlanTarget) ...[
+            const SizedBox(width: 8),
+            Container(
+              key: const Key('shell.composerReplyPlanBadge'),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: theme.colors.foreground.withValues(
+                  alpha: isDark ? 0.08 : 0.05,
+                ),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: context.visualTokens.hairline),
+              ),
+              child: Text(
+                target.planSlug != null && target.planSlug!.isNotEmpty
+                    ? '处理计划 · @plan:${target.planSlug}'
+                    : '处理计划',
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            ),
+          ] else if (target.ticketId != null) ...[
+            const SizedBox(width: 8),
+            AppTooltip(
+              message: target.isFork ? '点击切换为在原工单继续' : '点击切换为引用发起新任务 (Fork)',
+              child: FButton(
+                key: const Key('shell.composerReplyModeToggle'),
+                variant: target.isFork
+                    ? FButtonVariant.secondary
+                    : FButtonVariant.outline,
+                size: FButtonSizeVariant.xs,
+                mainAxisSize: MainAxisSize.min,
+                prefix: Icon(
+                  target.isFork
+                      ? FLucideIcons.gitFork
+                      : (widget.targetTicketInactive
+                            ? FLucideIcons.rotateCcw
+                            : FLucideIcons.cornerDownRight),
+                  size: 12,
+                ),
+                onPress: widget.onToggleReplyMode,
+                child: Text(
+                  target.isFork
+                      ? '新建任务 (Fork)'
+                      : widget.targetTicketInactive
+                      ? '重开并继续'
+                      : '同工单继续',
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 4),
+          AppIconButton(
+            key: const Key('shell.composerReplyCancel'),
+            semanticLabel: '取消引用回复',
+            tooltip: '取消引用回复 (Esc)',
+            variant: FButtonVariant.ghost,
+            size: FButtonSizeVariant.xs,
+            onPress: widget.onClearReplyTarget,
+            child: const Icon(FLucideIcons.x, size: 13),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Temporary staging area inside the composer card: pasted images waiting to be
+/// sent, each as a small thumbnail with a delete button, plus an optional
+/// inline note when pasting hit a size or count limit.
+class _ComposerImageStaging extends StatelessWidget {
+  final List<ImageAttachmentView> images;
+  final String? error;
+  final ValueChanged<int> onRemove;
+  final VoidCallback onDismissError;
+
+  const _ComposerImageStaging({
+    required this.images,
+    required this.error,
+    required this.onRemove,
+    required this.onDismissError,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return Padding(
+      key: const Key('shell.composerImageStaging'),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    FLucideIcons.triangleAlert,
+                    size: 12,
+                    color: theme.colors.destructive,
+                  ),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      error!,
+                      style: theme.typography.body.xs.copyWith(
+                        color: theme.colors.destructive,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  AppIconButton(
+                    key: const Key('shell.composerPasteErrorDismiss'),
+                    semanticLabel: '关闭附件错误提示',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: onDismissError,
+                    child: const Icon(FLucideIcons.x, size: 11),
+                  ),
+                ],
+              ),
+            ),
+          if (images.isNotEmpty)
+            SizedBox(
+              height: 72,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: images.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final image = images[index];
+                  return SizedBox(
+                    width: 72,
+                    height: 72,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Container(
+                              color: theme.colors.secondary,
+                              child: Image.memory(
+                                image.decodeBytes(),
+                                fit: BoxFit.cover,
+                                semanticLabel: imageAttachmentSemanticLabel(
+                                  image,
+                                  index: index,
+                                  total: images.length,
+                                  prefix: '待发送图片附件',
+                                ),
+                                gaplessPlayback: true,
+                                errorBuilder: (_, _, _) => Center(
+                                  child: Icon(
+                                    FLucideIcons.image,
+                                    size: 20,
+                                    color: theme.colors.mutedForeground,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          child: FocusableInteractiveControl(
+                            key: Key('shell.composerImageRemove.$index'),
+                            onTap: () => onRemove(index),
+                            shape: BoxShape.circle,
+                            semanticLabel: '移除第 ${index + 1} 张图片附件',
+                            child: MinTargetBox(
+                              child: Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: theme.colors.background.withValues(
+                                    alpha: 0.82,
+                                  ),
+                                  border: Border.all(
+                                    color: context.visualTokens.borderSubtle,
+                                  ),
+                                ),
+                                child: Center(
+                                  child: Icon(
+                                    FLucideIcons.x,
+                                    size: 11,
+                                    color: theme.colors.foreground,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

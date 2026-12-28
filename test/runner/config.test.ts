@@ -1,0 +1,99 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parse } from 'yaml'
+import {
+  loadRunnerConfig,
+  saveRunnerProfiles,
+  toProfileInfo,
+} from '../../src/adapters/runner/runtime.ts'
+import { tempDbPath } from '../support/fakes.ts'
+
+const workersYaml = (profile: string) => {
+  const path = join(dirname(tempDbPath()), 'workers.yaml')
+  writeFileSync(path, `workspace: { root: work }\nprofiles:\n  - ${profile}\n`)
+  return path
+}
+
+test('every profile in workers.yaml names the Capability Classes Placement may give it', () => {
+  const base = 'id: claude, agent: claude_code, provider: { name: anthropic, kind: approved_saas }'
+
+  assert.throws(
+    () => loadRunnerConfig(workersYaml(`{ ${base} }`)),
+    /profile claude: satisfies must list at least one Capability Class/,
+  )
+  assert.deepEqual(
+    loadRunnerConfig(workersYaml(`{ ${base}, satisfies: [coder.high] }`)).config.profiles[0]
+      .satisfies,
+    ['coder.high'],
+  )
+})
+
+test('saveRunnerProfiles persists profiles and preserves workspace and skills.local', () => {
+  const path = join(dirname(tempDbPath()), 'workers.yaml')
+  writeFileSync(
+    path,
+    [
+      'skills:',
+      '  local:',
+      '    - path: ~/my-skills',
+      '      bind: match',
+      '      when: { capability: researcher.browser }',
+      'workspace:',
+      '  root: custom-work',
+      '  prepare: echo prep',
+      'profiles:',
+      '  - id: old',
+      '    agent: claude_code',
+      '    provider: { name: anthropic, kind: approved_saas }',
+      '    satisfies: [coder.high]',
+    ].join('\n'),
+  )
+
+  const profiles = [
+    {
+      id: 'claude-opus',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      model: 'opus',
+      effort: 'high',
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write', 'network:git'],
+      bin: '/usr/local/bin/claude',
+      args: ['--permission-mode', 'bypassPermissions'],
+    },
+    {
+      id: 'private-coder',
+      agent: 'pi',
+      piProvider: 'corp-llm',
+      provider: { name: 'corp-llm', kind: 'private' },
+      model: 'corp-coder-70b',
+      effort: 'minimal',
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+
+  saveRunnerProfiles(path, profiles)
+  const loaded = loadRunnerConfig(path, { allowEmpty: true })
+  assert.deepEqual(loaded.config.workspace, { root: 'custom-work', prepare: 'echo prep' })
+  assert.deepEqual(loaded.config.skills, {
+    local: [{ path: '~/my-skills', bind: 'match', when: { capability: 'researcher.browser' } }],
+  })
+  assert.deepEqual(loaded.config.profiles.map(toProfileInfo), profiles)
+
+  // Invalid effort for claude_code (`off`) must be rejected on load.
+  saveRunnerProfiles(path, [
+    {
+      ...profiles[0],
+      effort: 'off',
+    },
+  ])
+  assert.throws(() => loadRunnerConfig(path, { allowEmpty: true }), /effort must be one of/)
+
+  saveRunnerProfiles(path, [])
+  const rawAfterClear = parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+  assert.deepEqual(rawAfterClear.workspace, { root: 'custom-work', prepare: 'echo prep' })
+  assert.deepEqual(rawAfterClear.profiles, [])
+})

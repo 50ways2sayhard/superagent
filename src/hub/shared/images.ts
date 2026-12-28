@@ -1,0 +1,211 @@
+// Pasted image attachments: the client API validates them at the boundary and stores one copy
+// on disk (`<hub data dir>/attachments/`). They travel in `trigger.meta.images` with base64 data
+// (so any client can render them from conversation messages), and workers get the on-disk paths
+// through `context.json` like `@file` attachments (see `files.ts`).
+import { randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, sep } from 'node:path'
+
+export interface ImageAttachment {
+  /** Base64 of the original image bytes — carried in triggers and conversation messages. */
+  data: string
+  mimeType: string
+  bytes: number
+  /** Absolute path of the stored copy on the hub host; workers read this. */
+  path?: string
+}
+
+export const MAX_IMAGES_PER_MESSAGE = 6
+export const MAX_IMAGE_BYTES = 4 << 20 // 4 MiB decoded per image
+export const MAX_IMAGE_TOTAL_BYTES = 12 << 20 // 12 MiB decoded across one message
+
+const MIME_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+}
+
+export function imageExtension(mimeType: string): string {
+  return MIME_EXT[mimeType] ?? 'bin'
+}
+
+function sniffImageMime(buf: Buffer): string | undefined {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47)
+    return 'image/png'
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  if (buf.length >= 6 && /^GIF8[79]a/.test(buf.toString('ascii', 0, 6))) return 'image/gif'
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  )
+    return 'image/webp'
+  return undefined
+}
+
+// Validate one client-supplied image ({data: base64, mimeType}); the sniffed magic bytes are
+// authoritative — the claimed mime type must agree. Throws with a user-facing message.
+export function parseImageInput(raw: unknown, index: number): ImageAttachment {
+  if (!raw || typeof raw !== 'object') throw new Error(`image ${index + 1}: must be an object`)
+  const obj = raw as { data?: unknown }
+  if (typeof obj.data !== 'string' || obj.data.length === 0)
+    throw new Error(`image ${index + 1}: data must be base64`)
+  const data = obj.data
+  if (data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data))
+    throw new Error(`image ${index + 1}: data is not valid base64`)
+  const buf = Buffer.from(data, 'base64')
+  if (buf.length === 0) throw new Error(`image ${index + 1}: empty`)
+  if (buf.length > MAX_IMAGE_BYTES)
+    throw new Error(`image ${index + 1}: too large (max ${MAX_IMAGE_BYTES >> 20} MiB)`)
+  const sniffed = sniffImageMime(buf)
+  if (!sniffed)
+    throw new Error(`image ${index + 1}: unsupported image type (png, jpeg, gif, webp only)`)
+  const claimed =
+    typeof (raw as { mimeType?: unknown }).mimeType === 'string'
+      ? (raw as { mimeType?: string }).mimeType
+      : undefined
+  if (claimed && claimed !== sniffed)
+    throw new Error(`image ${index + 1}: mime type does not match the image bytes`)
+  return { data, mimeType: sniffed, bytes: buf.length }
+}
+
+export function parseImagesInput(raw: unknown): ImageAttachment[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) throw new Error('images must be an array')
+  if (raw.length > MAX_IMAGES_PER_MESSAGE)
+    throw new Error(`at most ${MAX_IMAGES_PER_MESSAGE} images per message`)
+  const images = raw.map((item, i) => parseImageInput(item, i))
+  const total = images.reduce((sum, img) => sum + img.bytes, 0)
+  if (total > MAX_IMAGE_TOTAL_BYTES)
+    throw new Error(`images together are too large (max ${MAX_IMAGE_TOTAL_BYTES >> 20} MiB)`)
+  return images
+}
+
+// Persist the decoded bytes once; the returned attachments carry the absolute `path` workers read.
+export function saveImageAttachments(
+  images: ImageAttachment[],
+  dir: string,
+  baseName: string,
+): ImageAttachment[] {
+  if (!images.length) return images
+  mkdirSync(dir, { recursive: true })
+  const safeBase = /^[A-Za-z0-9._-]{1,100}$/.test(baseName) ? baseName : randomUUID()
+  return images.map((img, i) => {
+    const file = join(dir, `${safeBase}-${i}.${imageExtension(img.mimeType)}`)
+    writeFileSync(file, Buffer.from(img.data, 'base64'))
+    return { ...img, path: file }
+  })
+}
+
+// Validate and ingest images reported by an external `sa-ext/v1` plugin channel event.
+// Confines file paths strictly inside `pluginDataDir`, enforces size and magic-byte limits,
+// copies accepted images into `attachmentsDir`, and cleans up consumed staging files under
+// `<pluginDataDir>/inbox-media/`. Bad images are skipped with a warning log so one malformed
+// attachment never drops the person's message.
+export function resolvePluginEventImages(
+  rawImages: readonly { data?: string; path?: string; mimeType?: string }[] | undefined,
+  opts: {
+    pluginDataDir?: string
+    attachmentsDir?: string
+    requestId: string
+    log?: (entry: Record<string, unknown>) => void
+  },
+): ImageAttachment[] {
+  if (!rawImages || rawImages.length === 0) return []
+  const accepted: ImageAttachment[] = []
+  const stagingToClean: { file: string; parentDir: string; inboxRoot: string }[] = []
+  let totalBytes = 0
+  let resolvedRoot: string | undefined
+  let inboxRoot: string | undefined
+  if (opts.pluginDataDir && existsSync(opts.pluginDataDir)) {
+    try {
+      resolvedRoot = realpathSync(opts.pluginDataDir)
+      inboxRoot = join(resolvedRoot, 'inbox-media')
+    } catch {
+      resolvedRoot = undefined
+      inboxRoot = undefined
+    }
+  }
+
+  for (let i = 0; i < Math.min(rawImages.length, MAX_IMAGES_PER_MESSAGE); i += 1) {
+    const raw = rawImages[i]
+    try {
+      let validated: ImageAttachment
+      let cleanupEntry: { file: string; parentDir: string; inboxRoot: string } | undefined
+      if (raw?.path) {
+        if (!resolvedRoot) throw new Error('plugin data directory unavailable')
+        const target = realpathSync(raw.path)
+        if (target === resolvedRoot || !target.startsWith(resolvedRoot + sep)) {
+          throw new Error('image path escapes plugin data directory')
+        }
+        const st = statSync(target)
+        if (!st.isFile() || st.size <= 0) throw new Error('image path is not a non-empty file')
+        if (st.size > MAX_IMAGE_BYTES)
+          throw new Error(`image too large (max ${MAX_IMAGE_BYTES >> 20} MiB)`)
+        const data = readFileSync(target).toString('base64')
+        validated = parseImageInput(
+          { data, ...(raw.mimeType ? { mimeType: raw.mimeType } : {}) },
+          i,
+        )
+        if (inboxRoot && target.startsWith(inboxRoot + sep)) {
+          cleanupEntry = { file: target, parentDir: dirname(target), inboxRoot }
+        }
+      } else if (raw?.data) {
+        validated = parseImageInput(
+          { data: raw.data, ...(raw.mimeType ? { mimeType: raw.mimeType } : {}) },
+          i,
+        )
+      } else {
+        throw new Error('image requires data or path')
+      }
+      if (totalBytes + validated.bytes > MAX_IMAGE_TOTAL_BYTES) {
+        throw new Error(`images together exceed ${MAX_IMAGE_TOTAL_BYTES >> 20} MiB`)
+      }
+      accepted.push(validated)
+      totalBytes += validated.bytes
+      if (cleanupEntry) stagingToClean.push(cleanupEntry)
+    } catch (err) {
+      opts.log?.({
+        kind: 'plugin.image_skipped',
+        requestId: opts.requestId,
+        index: i,
+        reason: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
+  if (accepted.length === 0) return []
+  let result = accepted
+  if (opts.attachmentsDir) {
+    const safeId =
+      opts.requestId
+        .replace(/[^A-Za-z0-9._-]/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 80) || randomUUID()
+    result = saveImageAttachments(accepted, join(opts.attachmentsDir, safeId), safeId)
+  }
+
+  for (const entry of stagingToClean) {
+    try {
+      rmSync(entry.file, { force: true })
+      if (
+        entry.parentDir !== entry.inboxRoot &&
+        entry.parentDir.startsWith(entry.inboxRoot + sep)
+      ) {
+        rmSync(entry.parentDir, { recursive: true, force: true })
+      }
+    } catch {
+      // Best-effort cleanup; plugin also prunes expired staging directories.
+    }
+  }
+  return result
+}

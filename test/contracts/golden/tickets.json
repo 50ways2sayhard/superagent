@@ -1,0 +1,33 @@
+{
+  "tickets": [
+    {
+      "id": "T-00000001",
+      "shortName": "2023-11-14-implement-feature-x",
+      "title": "Implement feature X",
+      "source": "gui",
+      "role": "coder",
+      "worker": {
+        "profile": "default",
+        "agent": "fake",
+        "kind": "work"
+      },
+      "phase": "person/answer",
+      "latestActivity": {
+        "id": 1,
+        "assignmentId": "A-00000001",
+        "kind": "text",
+        "text": "working",
+        "meta": {
+          "actor": "worker"
+        },
+        "at": 1700000000000
+      },
+      "activityCount": 1,
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000,
+      "follows": [],
+      "ended": null,
+      "archived": null
+    }
+  ]
+}

@@ -1,0 +1,346 @@
+// Giving the agents work and talking to them: ask, reply, messages, stop, close.
+import { randomUUID } from 'node:crypto'
+import { createInterface } from 'node:readline/promises'
+import { type Client, UsageError } from '../client.ts'
+import { formatTimestamp, line, parseTimeoutSeconds, print, printMessage } from '../format.ts'
+import type { Opts } from '../options.ts'
+import { runWatchLoop } from '../watch.ts'
+
+export async function ask(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length === 0) throw new UsageError('superagent ask <task...>')
+  const text = rest.join(' ').trim()
+  if (!text) throw new Error('text is empty')
+  return submit(
+    api,
+    o,
+    await api.call('ask', {
+      text,
+      requestId: randomUUID(),
+      ...(o.scope ? { scope: o.scope } : {}),
+    }),
+  )
+}
+
+export async function instruct(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length === 0) throw new UsageError('superagent instruct <text...>')
+  const text = rest.join(' ').trim()
+  if (!text) throw new Error('text is empty')
+  return submit(
+    api,
+    o,
+    await api.call('instruct', {
+      text,
+      requestId: randomUUID(),
+      ...(o.scope ? { scope: o.scope } : {}),
+    }),
+  )
+}
+
+export async function conversation(api: Client, o: Opts): Promise<number> {
+  if (!o.follow) {
+    const r = await api.call('conversation', { after: 0 })
+    if (o.json) return print(r.items)
+    const items = r.items as {
+      id: number
+      speaker: string
+      author: string
+      ticketId?: string
+      text: string
+      at: number
+    }[]
+    for (const item of items) {
+      console.log(
+        `[${formatTimestamp(item.at)}] ${item.author}${item.ticketId ? ` (${item.ticketId})` : ''}: ${item.text}`,
+      )
+    }
+    if (items.length === 0 && process.stdout.isTTY) console.log('No conversation messages yet.')
+    return 0
+  }
+
+  const rawTimeout = o.timeout ?? '3600'
+  const timeoutSec = parseTimeoutSeconds(rawTimeout)
+  let cursor = 0
+  return runWatchLoop({
+    timeoutMs: timeoutSec * 1000,
+    onInterrupt: () =>
+      '\nDetached from conversation. Follow again with: superagent conversation --follow',
+    onTimeout: () => `timed out after ${rawTimeout}; resume with: superagent conversation --follow`,
+    step: async (ctx) => {
+      const r = await api.call(
+        'conversation',
+        { after: cursor, waitMs: Math.min(20_000, ctx.remainingMs()) },
+        { signal: ctx.signal },
+      )
+      for (const item of r.items as {
+        id: number
+        speaker: string
+        author: string
+        ticketId?: string
+        text: string
+        at: number
+      }[]) {
+        if (o.json) console.log(JSON.stringify(item))
+        else
+          console.log(
+            `[${formatTimestamp(item.at)}] ${item.author}${item.ticketId ? ` (${item.ticketId})` : ''}: ${item.text}`,
+          )
+      }
+      cursor = r.cursor
+      return { done: false }
+    },
+  })
+}
+
+export async function reply(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length < 2) throw new UsageError('superagent reply <ticket> <text...>')
+  const [ticketId, ...words] = rest
+  const text = words.join(' ').trim()
+  if (!text) throw new Error('text is empty')
+  return submit(api, o, await api.call('reply', { ticketId, text, requestId: randomUUID() }))
+}
+
+export async function reopen(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length < 2) throw new UsageError('superagent reopen <ticket> <text...>')
+  const [ticketId, ...words] = rest
+  const text = words.join(' ').trim()
+  if (!text) throw new Error('say what to do next')
+  return submit(api, o, await api.call('reopen', { ticketId, text, requestId: randomUUID() }))
+}
+
+export async function messages(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent messages <ticket> [--follow]')
+  const ticketId = rest[0]
+  const rawTimeout = o.timeout ?? '3600'
+  const timeoutSec = o.follow ? parseTimeoutSeconds(rawTimeout) : 0
+  const initial = await api.call('messages', { ticketId })
+  const initialMsgs = initial.messages as { id: number; body: string; at: number }[]
+  if (!o.follow) {
+    if (o.json) return print(initialMsgs)
+    if (initialMsgs.length === 0) {
+      if (process.stdout.isTTY) console.log(`No messages yet for ${ticketId}.`)
+      return 0
+    }
+    for (const m of initialMsgs) printMessage(ticketId, m)
+    return 0
+  }
+
+  for (const m of initialMsgs) {
+    if (o.json) console.log(JSON.stringify(m))
+    else printMessage(ticketId, m)
+  }
+  let cursor = initialMsgs.at(-1)?.id ?? 0
+  let lastPhase: string | undefined
+  return runWatchLoop({
+    timeoutMs: timeoutSec * 1000,
+    onInterrupt: () =>
+      `\nDetached from ${ticketId}. Follow again with: superagent messages ${ticketId} --follow`,
+    onTimeout: () =>
+      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent messages ${ticketId} --follow`,
+    step: async (ctx) => {
+      const u = await api.call(
+        'updates',
+        {
+          ref: ticketId,
+          after: cursor,
+          waitMs: Math.min(20_000, ctx.remainingMs()),
+        },
+        { signal: ctx.signal },
+      )
+      if (u.phase) lastPhase = u.phase
+      for (const m of u.messages as { id: number; body: string; at: number }[]) {
+        if (o.json) console.log(JSON.stringify(m))
+        else printMessage(ticketId, m)
+      }
+      cursor = u.cursor
+      if (u.settled) {
+        if (!o.json) console.log(`${ticketId}  ${u.phase}`)
+        return {
+          done: true,
+          exitCode: ['person/failed', 'person/blocked'].includes(u.phase) ? 1 : 0,
+        }
+      }
+      return { done: false }
+    },
+  })
+}
+
+export async function stop(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent stop <ticket> [--reason "<why>"]')
+  const ticketId = rest[0]
+  const res = await api.call('stop', { ticketId, ...(o.reason ? { reason: o.reason } : {}) })
+  if (o.json) return print(res)
+  console.log(`${ticketId}  stopped (ticket stays open; reply anytime to continue)`)
+  return 0
+}
+
+export async function retry(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent retry <ticket>')
+  const ticketId = rest[0]
+  const res = await api.call('retry', { ticketId })
+  if (o.json) return print(res)
+  console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
+  return 0
+}
+
+export async function close(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1)
+    throw new UsageError('superagent close <ticket> [--reason "<why>"] [--yes]')
+  const ticketId = rest[0]
+  if (process.stdin.isTTY && !o.yes && !o.force) {
+    try {
+      const { tickets } = await api.call('tickets')
+      const target = (tickets as { id: string; phase: string }[]).find((t) => t.id === ticketId)
+      if (target && (target.phase === 'working' || target.phase === 'working/queued')) {
+        const ok = await confirmPrompt(
+          `${ticketId} is currently ${target.phase}. Stop active work and close it? [y/N] `,
+        )
+        if (!ok) {
+          console.log('cancelled')
+          return 1
+        }
+      }
+    } catch {
+      // Fall through to close if ticket check fails.
+    }
+  }
+  await api.call('close', { ticketId, reason: o.reason })
+  if (o.json) return print({ ticketId, status: 'closed' })
+  console.log(`${ticketId}  closed (reopen anytime: superagent reopen ${ticketId} "<next>")`)
+  return 0
+}
+
+export async function archive(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent archive <ticket> [--reason "<why>"]')
+  const ticketId = rest[0]
+  await api.call('archive', { ticketId, reason: o.reason })
+  if (o.json) return print({ ticketId, status: 'archived' })
+  console.log(`${ticketId}  archived`)
+  return 0
+}
+
+export async function unarchive(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent unarchive <ticket>')
+  const ticketId = rest[0]
+  await api.call('unarchive', { ticketId })
+  if (o.json) return print({ ticketId, status: 'unarchived' })
+  console.log(`${ticketId}  unarchived`)
+  return 0
+}
+
+async function confirmPrompt(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr })
+  try {
+    const answer = await rl.question(question)
+    return /^y(es)?$/i.test(answer.trim())
+  } finally {
+    rl.close()
+  }
+}
+
+// After ask / reply: say what happened, and with --wait follow the ticket until it settles.
+async function submit(
+  api: Client,
+  o: Opts,
+  r: {
+    disposition: string
+    triggerId: string
+    ticketId?: string
+    cursor?: number
+    fileWarnings?: string[]
+  },
+): Promise<number> {
+  const rawTimeout = o.timeout ?? '3600'
+  const timeoutSec = o.wait ? parseTimeoutSeconds(rawTimeout) : 0
+  if (r.fileWarnings?.length) {
+    for (const w of r.fileWarnings) console.error(`warning: ${w}`)
+  }
+  if (['not_admitted', 'filtered'].includes(r.disposition)) {
+    const w = await api.call('why', { ref: r.triggerId })
+    if (o.json) {
+      print({ ...r, ...w })
+      return 1
+    }
+    // The trigger id is how an admin finds this later (`superagent why` / `trace`).
+    console.error(
+      line([`turned away: ${w.outcome}`], {
+        reason: w.reason,
+        detail: w.detail,
+        trigger: r.triggerId,
+      }),
+    )
+    return 1
+  }
+  if (!o.wait) {
+    if (o.json) return print(r)
+    console.log(line([r.ticketId ?? r.triggerId, r.disposition], {}))
+    return 0
+  }
+
+  const ref = r.ticketId ?? r.triggerId
+  let cursor = r.cursor ?? 0
+  let announced = false
+  let assignee = ''
+  let lastTicketId = r.ticketId
+  let lastPhase: string | undefined
+  return runWatchLoop({
+    timeoutMs: timeoutSec * 1000,
+    onInterrupt: () => {
+      const id = lastTicketId ?? ref
+      return `\nDetached — ${id} is still running. Follow with 'superagent messages ${id} --follow' or stop with 'superagent stop ${id}'.`
+    },
+    onTimeout: () =>
+      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; follow it with: superagent messages ${lastTicketId ?? ref} --follow`,
+    step: async (ctx) => {
+      const u = await api.call(
+        'updates',
+        { ref, after: cursor, waitMs: Math.min(20_000, ctx.remainingMs()) },
+        { signal: ctx.signal },
+      )
+      if (u.ticketId) lastTicketId = u.ticketId
+      if (u.phase) lastPhase = u.phase
+      if (u.ticketId && !announced && !r.ticketId) {
+        if (!o.json) console.log(`ticket ${u.ticketId}`)
+        announced = true
+      }
+      const who = u.assignee ? describeAssignee(u.assignee) : ''
+      if (who && who !== assignee) {
+        if (!o.json) console.log(`${u.ticketId}  taken by ${who}`)
+        assignee = who
+      }
+      if (!o.json) {
+        for (const m of u.messages) printMessage(u.ticketId, m)
+      }
+      cursor = u.cursor
+      if (u.settled) {
+        if (!u.ticketId) {
+          if (o.json) {
+            print(u)
+            return { done: true, exitCode: 1 }
+          }
+          console.error(
+            line([`turned away: ${u.outcome}`], {
+              reason: u.reason,
+              ...(u.detail ? { detail: u.detail } : {}),
+              trigger: r.triggerId,
+            }),
+          )
+          return { done: true, exitCode: 1 }
+        }
+        if (o.json) {
+          print(u)
+        } else {
+          console.log(`${u.ticketId}  ${u.phase}`)
+        }
+        return {
+          done: true,
+          exitCode: ['person/failed', 'person/blocked'].includes(u.phase) ? 1 : 0,
+        }
+      }
+      return { done: false }
+    },
+  })
+}
+
+function describeAssignee(a: { agent: string; profile?: string }): string {
+  return `${a.agent}${a.profile ? ` (profile ${a.profile})` : ''} on the hub`
+}

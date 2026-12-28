@@ -1,0 +1,469 @@
+// Frontend directory boundary & zero-cycle guard (ADR-0002):
+// - `lib/core/` never imports `data/`, `features/`, or `app/`
+// - `lib/data/` never imports `features/` or `app/`
+// - Every file under `features/<domain>/` lives in `state/`, `ui/`, or `adapter/`
+// - `features/*/ui/` files never import `core/network/`, `core/protocol/`, or `core/storage/`
+// - `features/*/state/` files never import `features/*/ui/` or Flutter UI libraries
+// - No feature file outside `features/connect/state/connection_bloc.dart` imports
+//   `core/protocol/` or `core/network/`
+// - `features/terminal/` never imports `features/shell/`
+// - `features/connect/` never imports `features/shell/`
+// - `features/conversation/ui/chat_scroll_coordinator.dart` never imports feature state BLoCs
+// - Zero circular imports across `lib/` (excluding Dart conditional-import
+//   stub pairs)
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+final Directory _libDir = Directory('lib');
+final Directory _testDir = Directory('test');
+
+List<File> _dartFiles(Directory dir) {
+  final out = <File>[];
+  for (final entity in dir.listSync(recursive: true)) {
+    if (entity is File && entity.path.endsWith('.dart')) {
+      out.add(entity);
+    }
+  }
+  out.sort((a, b) => a.path.compareTo(b.path));
+  return out;
+}
+
+String _relToLib(String filePath) {
+  final norm = filePath.replaceAll('\\', '/');
+  final idx = norm.indexOf('/lib/');
+  if (idx >= 0) return norm.substring(idx + 5);
+  if (norm.startsWith('lib/')) return norm.substring(4);
+  return norm;
+}
+
+String _resolveImport(String fromRel, String spec) {
+  if (spec.startsWith('package:superagent_gui/')) {
+    return spec.substring('package:superagent_gui/'.length);
+  }
+  final fromParts = fromRel.split('/')..removeLast();
+  final specParts = spec.split('/');
+  final resolved = List<String>.from(fromParts);
+  for (final seg in specParts) {
+    if (seg.isEmpty || seg == '.') continue;
+    if (seg == '..') {
+      if (resolved.isNotEmpty) resolved.removeLast();
+    } else {
+      resolved.add(seg);
+    }
+  }
+  return resolved.join('/');
+}
+
+/// Extracts internal `lib/` targets imported or exported by [source].
+/// Skips `dart:*`, external `package:*`, and (when [skipConditional] is true)
+/// Dart conditional imports (`if (dart.library.*)`).
+List<String> _extractInternalDeps(
+  String fromRel,
+  String source, {
+  bool skipConditional = false,
+}) {
+  final out = <String>[];
+  final re = RegExp(
+    r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]([^;]*);''',
+    multiLine: true,
+  );
+  for (final m in re.allMatches(source)) {
+    final spec = m.group(1)!;
+    final tail = m.group(2) ?? '';
+    if (spec.startsWith('dart:')) continue;
+    if (spec.startsWith('package:') &&
+        !spec.startsWith('package:superagent_gui/')) {
+      continue;
+    }
+    if (skipConditional && tail.contains('dart.library.')) continue;
+    out.add(_resolveImport(fromRel, spec));
+  }
+  return out;
+}
+
+List<String> _extractAllSpecs(String source) {
+  final out = <String>[];
+  final re = RegExp(
+    r'''^\s*(?:import|export)\s+['"]([^'"]+)['"][^;]*;''',
+    multiLine: true,
+  );
+  for (final m in re.allMatches(source)) {
+    out.add(m.group(1)!);
+  }
+  return out;
+}
+
+String? _featureLayer(String rel) {
+  final parts = rel.split('/');
+  if (parts.length < 4 || parts[0] != 'features') return null;
+  return parts[2];
+}
+
+void main() {
+  test('lib/core/ never imports data/, features/, or app/', () {
+    final violations = <String>[];
+    for (final file in _dartFiles(Directory('${_libDir.path}/core'))) {
+      final rel = _relToLib(file.path);
+      for (final dep in _extractInternalDeps(rel, file.readAsStringSync())) {
+        if (dep.startsWith('data/') ||
+            dep.startsWith('features/') ||
+            dep.startsWith('app/')) {
+          violations.add('$rel -> $dep');
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
+
+  test('lib/data/ never imports features/ or app/', () {
+    final violations = <String>[];
+    for (final file in _dartFiles(Directory('${_libDir.path}/data'))) {
+      final rel = _relToLib(file.path);
+      for (final dep in _extractInternalDeps(rel, file.readAsStringSync())) {
+        if (dep.startsWith('features/') || dep.startsWith('app/')) {
+          violations.add('$rel -> $dep');
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
+
+  test(
+    'every file under features/<domain>/ lives in state/, ui/, or adapter/',
+    () {
+      const allowedLayers = {'state', 'ui', 'adapter'};
+      final violations = <String>[];
+      for (final file in _dartFiles(Directory('${_libDir.path}/features'))) {
+        final rel = _relToLib(file.path);
+        final layer = _featureLayer(rel);
+        if (layer == null || !allowedLayers.contains(layer)) {
+          violations.add(rel);
+        }
+      }
+      expect(violations, isEmpty);
+    },
+  );
+
+  test('features/*/ui/ files never import core/network/, core/protocol/, or core/storage/', () {
+    final violations = <String>[];
+    for (final file in _dartFiles(Directory('${_libDir.path}/features'))) {
+      final rel = _relToLib(file.path);
+      if (_featureLayer(rel) != 'ui') continue;
+      for (final dep in _extractInternalDeps(rel, file.readAsStringSync())) {
+        if (dep.startsWith('core/network/') ||
+            dep.startsWith('core/protocol/') ||
+            dep.startsWith('core/storage/')) {
+          violations.add('$rel -> $dep');
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
+
+  test('features/*/state/ files never import features/*/ui/ or Flutter UI libraries', () {
+    const forbiddenUiPackages = {
+      'package:flutter/material.dart',
+      'package:flutter/widgets.dart',
+      'package:flutter/cupertino.dart',
+      'package:forui/forui.dart',
+      'package:material_ui/material_ui.dart',
+      'package:cupertino_ui/cupertino_ui.dart',
+    };
+    final violations = <String>[];
+    for (final file in _dartFiles(Directory('${_libDir.path}/features'))) {
+      final rel = _relToLib(file.path);
+      if (_featureLayer(rel) != 'state') continue;
+      final source = file.readAsStringSync();
+      for (final spec in _extractAllSpecs(source)) {
+        if (forbiddenUiPackages.contains(spec)) {
+          violations.add('$rel -> $spec');
+        }
+      }
+      for (final dep in _extractInternalDeps(rel, source)) {
+        if (_featureLayer(dep) == 'ui') {
+          violations.add('$rel -> $dep');
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
+
+  test('lib/ and test/ never import deprecated package:flutter/material.dart or package:flutter/cupertino.dart', () {
+    const forbiddenDeprecatedPackages = {
+      'package:flutter/material.dart',
+      'package:flutter/cupertino.dart',
+    };
+    final violations = <String>[];
+    for (final dir in [_libDir, _testDir]) {
+      for (final file in _dartFiles(dir)) {
+        final rel = file.path.replaceAll('\\', '/');
+        final source = file.readAsStringSync();
+        for (final spec in _extractAllSpecs(source)) {
+          if (forbiddenDeprecatedPackages.contains(spec)) {
+            violations.add('$rel -> $spec');
+          }
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
+
+  test('features/ never imports core/protocol/ or core/network/ (except connection_bloc.dart)', () {
+    final violations = <String>[];
+    for (final file in _dartFiles(Directory('${_libDir.path}/features'))) {
+      final rel = _relToLib(file.path);
+      if (rel == 'features/connect/state/connection_bloc.dart') continue;
+      for (final dep in _extractInternalDeps(rel, file.readAsStringSync())) {
+        if (dep.startsWith('core/protocol/') ||
+            dep.startsWith('core/network/')) {
+          violations.add('$rel -> $dep');
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
+
+  test('features/terminal/ never imports features/shell/', () {
+    final violations = <String>[];
+    for (final file in _dartFiles(
+      Directory('${_libDir.path}/features/terminal'),
+    )) {
+      final rel = _relToLib(file.path);
+      for (final dep in _extractInternalDeps(rel, file.readAsStringSync())) {
+        if (dep.startsWith('features/shell/')) {
+          violations.add('$rel -> $dep');
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
+
+  test('features/connect/ never imports features/shell/', () {
+    final violations = <String>[];
+    for (final file in _dartFiles(
+      Directory('${_libDir.path}/features/connect'),
+    )) {
+      final rel = _relToLib(file.path);
+      for (final dep in _extractInternalDeps(rel, file.readAsStringSync())) {
+        if (dep.startsWith('features/shell/')) {
+          violations.add('$rel -> $dep');
+        }
+      }
+    }
+    expect(violations, isEmpty);
+  });
+
+  test('features/conversation/ui/chat_scroll_coordinator.dart never imports feature state BLoCs', () {
+    const target = 'features/conversation/ui/chat_scroll_coordinator.dart';
+    final file = File('${_libDir.path}/$target');
+    final violations = <String>[
+      for (final dep in _extractInternalDeps(target, file.readAsStringSync()))
+        if (_featureLayer(dep) == 'state') '$target -> $dep',
+    ];
+    expect(violations, isEmpty);
+  });
+
+  test('lib/ has zero circular imports', () {
+    final adj = <String, List<String>>{};
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      adj[rel] = _extractInternalDeps(
+        rel,
+        file.readAsStringSync(),
+        skipConditional: true,
+      );
+    }
+
+    // Tarjan SCC
+    var nextIndex = 0;
+    final indices = <String, int>{};
+    final lowlink = <String, int>{};
+    final onStack = <String>{};
+    final stack = <String>[];
+    final cycles = <List<String>>[];
+
+    void strongConnect(String v) {
+      indices[v] = nextIndex;
+      lowlink[v] = nextIndex;
+      nextIndex++;
+      stack.add(v);
+      onStack.add(v);
+
+      for (final w in adj[v] ?? const <String>[]) {
+        if (!adj.containsKey(w)) continue;
+        if (!indices.containsKey(w)) {
+          strongConnect(w);
+          if (lowlink[w]! < lowlink[v]!) lowlink[v] = lowlink[w]!;
+        } else if (onStack.contains(w)) {
+          if (indices[w]! < lowlink[v]!) lowlink[v] = indices[w]!;
+        }
+      }
+
+      if (lowlink[v] == indices[v]) {
+        final comp = <String>[];
+        while (true) {
+          final w = stack.removeLast();
+          onStack.remove(w);
+          comp.add(w);
+          if (w == v) break;
+        }
+        if (comp.length > 1) {
+          comp.sort();
+          cycles.add(comp);
+        }
+      }
+    }
+
+    for (final v in adj.keys) {
+      if (!indices.containsKey(v)) strongConnect(v);
+    }
+
+    expect(cycles, isEmpty);
+  });
+
+  test('loops never guard an invariant nullable variable with != null before a chained/delayed field dereference (Dart 3.13.7 AOT LICM guard)', () {
+    const ignoredIds = {
+      'null',
+      'this',
+      'widget',
+      'state',
+      'context',
+      'theme',
+      'tokens',
+    };
+    final forHeaderRe = RegExp(r'\bfor\s*\(([^)]*)\)');
+    final loopVarRe = RegExp(
+      r'(?:final|var|const|[A-Z]\w*(?:<[^>]+>)?\??)\s+([a-z_]\w*)',
+    );
+    final localDeclRe = RegExp(
+      r'\b(?:final|var|const)\s+(?:[A-Za-z_]\w*(?:<[^>]+>)?\??\s+)?([a-z_]\w*)\s*=',
+    );
+    final closureParamRe = RegExp(r'\(([^)]*)\)\s*(?:=>|\{)');
+    final identRe = RegExp(r'\b([a-z_]\w*)\b');
+    final nullCheckRe = RegExp(r'\b([a-z_]\w*)\s*!=\s*null\b');
+
+    int countChar(String s, String ch) {
+      var count = 0;
+      for (var i = 0; i < s.length; i++) {
+        if (s[i] == ch) count++;
+      }
+      return count;
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      final lines = file.readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        final headerMatch = forHeaderRe.firstMatch(line);
+        if (headerMatch == null) continue;
+        final trimmedLine = line.trimLeft();
+        if (trimmedLine.startsWith('//')) continue;
+
+        final header = headerMatch.group(1)!;
+        final loopLocals = <String>{
+          for (final m in loopVarRe.allMatches(header)) m.group(1)!,
+        };
+
+        final tail = line.substring(headerMatch.end);
+        final hasBlock = tail.contains('{');
+        final baseIndent = line.length - trimmedLine.length;
+        var braceDepth = countChar(tail, '{') - countChar(tail, '}');
+        var parenDepth = countChar(tail, '(') - countChar(tail, ')');
+        var bracketDepth = countChar(tail, '[') - countChar(tail, ']');
+
+        final bodyBuf = StringBuffer();
+        final limit = (i + 80 < lines.length) ? i + 80 : lines.length;
+        for (var j = i + 1; j < limit; j++) {
+          final l = lines[j];
+          final lTrim = l.trimLeft();
+          if (lTrim.isEmpty) {
+            bodyBuf.writeln();
+            continue;
+          }
+          if (lTrim.startsWith('//')) {
+            bodyBuf.writeln();
+            continue;
+          }
+          if (hasBlock) {
+            braceDepth += countChar(l, '{') - countChar(l, '}');
+            bodyBuf.writeln(l);
+            if (braceDepth <= 0) break;
+          } else {
+            final curIndent = l.length - lTrim.length;
+            if (curIndent <= baseIndent &&
+                parenDepth <= 0 &&
+                bracketDepth <= 0) {
+              break;
+            }
+            parenDepth += countChar(l, '(') - countChar(l, ')');
+            bracketDepth += countChar(l, '[') - countChar(l, ']');
+            bodyBuf.writeln(l);
+          }
+        }
+
+        final body = bodyBuf.toString();
+        if (!body.contains('!= null')) continue;
+
+        for (final dm in localDeclRe.allMatches(body)) {
+          loopLocals.add(dm.group(1)!);
+        }
+        for (final cm in closureParamRe.allMatches(body)) {
+          for (final pm in identRe.allMatches(cm.group(1)!)) {
+            loopLocals.add(pm.group(1)!);
+          }
+        }
+
+        final checkedVars = <String>{
+          for (final nm in nullCheckRe.allMatches(body)) nm.group(1)!,
+        };
+        for (final v in checkedVars) {
+          if (ignoredIds.contains(v) || loopLocals.contains(v)) continue;
+          final esc = RegExp.escape(v);
+          final delayedRe = RegExp(
+            '\\b$esc\\s*!=\\s*null\\s*&&\\s*(?:(?!\\b$esc\\.)[^;{},])*?&&[!(\\s]*\\b$esc\\.[a-zA-Z_]\\w*',
+            dotAll: true,
+          );
+          final chainedRe = RegExp(
+            '\\b$esc\\s*!=\\s*null\\s*&&[!(\\s]*\\b$esc\\.[a-zA-Z_]\\w*\\.[a-zA-Z_]\\w*',
+            dotAll: true,
+          );
+          if (delayedRe.hasMatch(body) || chainedRe.hasMatch(body)) {
+            violations.add('$rel:${i + 1} (var=$v)');
+          }
+        }
+      }
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Hoist loop-invariant nullable field reads to non-nullable locals before the loop to avoid Dart 3.13.7 AOT LICM speculative null dereference.',
+    );
+  });
+
+  test('direct FButton.icon( calls are forbidden outside lib/core/widgets/app_icon_button.dart', () {
+    const allowedFile = 'core/widgets/app_icon_button.dart';
+    final pattern = RegExp(r'\bFButton\.icon\s*\(');
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      if (rel == allowedFile) continue;
+      final lines = file.readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        final trimmed = lines[i].trimLeft();
+        if (trimmed.startsWith('//')) continue;
+        if (pattern.hasMatch(lines[i])) {
+          violations.add('$rel:${i + 1}');
+        }
+      }
+    }
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use AppIconButton (lib/core/widgets/app_icon_button.dart) instead of direct FButton.icon( so every icon-only button exposes an accessible semanticLabel.',
+    );
+  });
+}

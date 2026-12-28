@@ -1,0 +1,236 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../../core/models/hub_models.dart';
+import '../../../../core/widgets/app_icon_button.dart';
+import '../../state/artifact_search_query.dart';
+import '../../state/ticket_board_cubit.dart';
+import '../../state/ticket_detail_bloc.dart';
+import '../inspector/artifact_detail_dialog.dart';
+import '../inspector/artifact_search_bar.dart';
+
+/// Cross-ticket Deliverables Library (`P8b`) hosted inside the unified Work
+/// stage (`boardViewMode == 'artifacts'`).
+///
+/// Aggregates formal deliverables across tickets and plans (excluding internal
+/// `handoff` records), supports GitHub-style structured query search & faceted
+/// autocomplete via [ArtifactSearchBar], previews files in Right Dock, and
+/// jumps back to originating tickets or plans.
+class DeliverablesLibraryView extends StatefulWidget {
+  final TicketBoardState board;
+  final TicketDetailState detail;
+  final String? Function(String roleName)? avatarForRole;
+  final FocusNode? searchFocusNode;
+
+  const DeliverablesLibraryView({
+    super.key,
+    required this.board,
+    required this.detail,
+    this.avatarForRole,
+    this.searchFocusNode,
+  });
+
+  @override
+  State<DeliverablesLibraryView> createState() =>
+      _DeliverablesLibraryViewState();
+}
+
+class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
+  String _searchQuery = '';
+  bool _autoRequested = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeRequestGlobalDeliverables();
+  }
+
+  void _maybeRequestGlobalDeliverables() {
+    if (_autoRequested ||
+        widget.detail.loadingGlobalDeliverables ||
+        widget.detail.globalDeliverables.isNotEmpty) {
+      return;
+    }
+    _autoRequested = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<TicketDetailBloc?>()?.add(
+        const GlobalDeliverablesRequested(),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final ticketProjectById = buildTicketProjectMap(widget.board.tickets);
+    String? resolveProject(DeliverableView d) =>
+        resolveDeliverableProject(d, ticketProjectById: ticketProjectById);
+
+    final scope = widget.board.selectedProjectScope?.trim();
+    final nonHandoff = widget.detail.globalDeliverables
+        .where((d) => d.kind != 'handoff')
+        .toList();
+    final libraryArtifacts = (scope == null || scope.isEmpty)
+        ? nonHandoff
+        : nonHandoff
+              .where(
+                (d) =>
+                    (resolveProject(d) ?? '').toLowerCase() ==
+                    scope.toLowerCase(),
+              )
+              .toList();
+
+    final boardCubit = context.read<TicketBoardCubit?>();
+    final cubitArtifactsQuery = context.select(
+      (TicketBoardCubit? c) => c?.state.artifactsSearchQuery,
+    );
+    final activeQuery = cubitArtifactsQuery ?? _searchQuery;
+    void updateQuery(String q) {
+      if (boardCubit != null) {
+        boardCubit.artifactsSearchChanged(q);
+      } else {
+        setState(() => _searchQuery = q);
+      }
+    }
+
+    final parsedQuery = ArtifactSearchQuery.parse(activeQuery);
+    final filtered = libraryArtifacts
+        .where(
+          (d) => parsedQuery.matches(d, resolvedProject: resolveProject(d)),
+        )
+        .toList();
+
+    return Column(
+      key: const Key('shell.rightPanel.artifactsTab'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: ArtifactSearchBar(
+                      query: activeQuery,
+                      artifacts: libraryArtifacts,
+                      resolveProject: resolveProject,
+                      avatarForRole: widget.avatarForRole,
+                      focusNode: widget.searchFocusNode,
+                      onQueryChanged: updateQuery,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AppIconButton(
+                    key: const Key('shell.rightPanel.artifactsRefresh'),
+                    semanticLabel: '刷新交付物库',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: widget.detail.loadingGlobalDeliverables
+                        ? null
+                        : () => context.read<TicketDetailBloc?>()?.add(
+                            const GlobalDeliverablesRequested(),
+                          ),
+                    child: const Icon(FLucideIcons.refreshCw, size: 13),
+                  ),
+                ],
+              ),
+              if (parsedQuery.hasActiveFilters) ...[
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Text(
+                    '匹配 ${filtered.length} / ${libraryArtifacts.length}',
+                    key: const Key('shell.rightPanel.artifactsMatchCount'),
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11,
+                      color: theme.colors.mutedForeground,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              if (widget.detail.loadingGlobalDeliverables &&
+                  libraryArtifacts.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 28),
+                  child: Center(child: FCircularProgress()),
+                )
+              else if (filtered.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        libraryArtifacts.isEmpty ? '还没有产物' : '没有匹配当前筛选条件的产物',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                      if (libraryArtifacts.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        FButton(
+                          key: const Key(
+                            'shell.rightPanel.artifactsClearFilters',
+                          ),
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => updateQuery(''),
+                          child: const Text('清除筛选'),
+                        ),
+                      ],
+                    ],
+                  ),
+                )
+              else
+                for (final d in filtered)
+                  ArtifactListRow(
+                    deliverable: d,
+                    showTicketId: true,
+                    onOpenFilePath: (p) => openArtifactFileInDock(
+                      context,
+                      d,
+                      p,
+                      project: resolveProject(d),
+                    ),
+                    onJumpToSource: d.canJumpToSource
+                        ? () => jumpToArtifactSource(context, d)
+                        : null,
+                    onTap: () => showArtifactDetailDialog(
+                      context,
+                      d,
+                      onOpenFilePath: (p) => openArtifactFileInDock(
+                        context,
+                        d,
+                        p,
+                        project: resolveProject(d),
+                      ),
+                      onJumpToSource: d.canJumpToSource
+                          ? () => jumpToArtifactSource(context, d)
+                          : null,
+                      onJumpToPlan: (d.hasSourceTicket && d.hasSourcePlan)
+                          ? () => jumpToArtifactPlan(context, d)
+                          : null,
+                    ),
+                  ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

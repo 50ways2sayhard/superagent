@@ -1,0 +1,531 @@
+// Local plugin manifest discovery (`<hubDir>/plugins/<id>/plugin.yaml`) with
+// cross-platform `install.json` pointer support (`mode: 'link' | 'managed'`),
+// `sa-plugin` v1 optional blocks (`requirements`, `prerequisites`, `setup`, `auth`),
+// compatibility checking, and non-spawning prerequisite PATH probing.
+// Malformed manifests are skipped with a structured log entry so a broken plugin
+// package never breaks the Integrations page or Hub startup.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { parse } from 'yaml'
+import { expandHome } from '../../../config/path.ts'
+import type {
+  InstalledPluginManifest,
+  PluginAuthManifestSpec,
+  PluginConfigFieldOption,
+  PluginConfigFieldSchema,
+  PluginConfigFieldType,
+  PluginDisplayMeta,
+  PluginInstallMetadata,
+  PluginPrerequisiteInstallSpec,
+  PluginPrerequisiteSpec,
+  PluginRequirements,
+  PluginSetupSpec,
+  PluginSetupStepSpec,
+} from '../../../domain/integration.ts'
+import { checkPluginCompatibility, probePrerequisitesSync } from './prerequisites.ts'
+
+export const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/
+
+function isPathContained(rootDir: string, targetPath: string): boolean {
+  const rel = relative(rootDir, targetPath)
+  return (
+    Boolean(rel) &&
+    !isAbsolute(rel) &&
+    rel !== '..' &&
+    !rel.startsWith(`..${sep}`) &&
+    !rel.startsWith('../')
+  )
+}
+
+export function validatePluginId(rawId: string): string {
+  const id = rawId.trim().toLowerCase()
+  if (!PLUGIN_ID_RE.test(id) || id.includes('..')) {
+    throw new Error(`invalid plugin id "${rawId}"`)
+  }
+  return id
+}
+
+export function resolvePluginEntryDir(
+  pluginsDir: string,
+  rawId: string,
+): { id: string; entryDir: string } {
+  const id = validatePluginId(rawId)
+  const root = resolve(pluginsDir)
+  const entryDir = resolve(root, id)
+  if (!isPathContained(root, entryDir)) {
+    throw new Error(`invalid plugin id "${rawId}"`)
+  }
+  return { id, entryDir }
+}
+const VALID_FIELD_TYPES = new Set<PluginConfigFieldType>([
+  'string',
+  'number',
+  'boolean',
+  'enum',
+  'string_list',
+  'secret',
+  'kv',
+])
+const VALID_AUTH_MANIFEST_MODES = new Set<PluginAuthManifestSpec['mode']>([
+  'external_cli',
+  'device_code',
+  'browser_redirect',
+  'none',
+])
+
+function isPlainObject(raw: unknown): raw is Record<string, unknown> {
+  return Boolean(raw && typeof raw === 'object' && !Array.isArray(raw))
+}
+
+function optStr(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const s = raw.trim()
+  return s || undefined
+}
+
+function expandPathArg(raw: string, pluginDir: string): string {
+  const rawTrimmed = raw.trim()
+  const trimmed = expandHome(rawTrimmed)
+  if (trimmed.startsWith('./') || trimmed.startsWith('../')) return resolve(pluginDir, trimmed)
+  if (trimmed !== rawTrimmed) return trimmed
+  return raw
+}
+
+function expandCommand(raw: string, pluginDir: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === 'node') return process.execPath
+  return expandPathArg(trimmed, pluginDir)
+}
+
+function parseDisplay(raw: unknown): PluginDisplayMeta | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const label = optStr(raw.label)
+  const avatar = optStr(raw.avatar)
+  const accentColor = optStr(raw.accentColor)
+  if (!label && !avatar && !accentColor) return undefined
+  return {
+    ...(label ? { label } : {}),
+    ...(avatar ? { avatar } : {}),
+    ...(accentColor ? { accentColor } : {}),
+  }
+}
+
+function parseStringMap(raw: unknown): Record<string, string> | undefined {
+  if (!isPlainObject(raw)) return undefined
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    const key = k.trim()
+    if (!key || typeof v !== 'string') continue
+    out[key] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function parseOptions(raw: unknown): PluginConfigFieldOption[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: PluginConfigFieldOption[] = []
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const value = item.trim()
+      if (value) out.push({ value })
+    } else if (isPlainObject(item)) {
+      const value = optStr(item.value)
+      if (!value) continue
+      const label = optStr(item.label)
+      out.push({ value, ...(label ? { label } : {}) })
+    }
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function parseConfigSchema(raw: unknown, id: string): PluginConfigFieldSchema[] | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error(`plugin "${id}": configSchema must be a list`)
+  const out: PluginConfigFieldSchema[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i]
+    if (!isPlainObject(item))
+      throw new Error(`plugin "${id}": configSchema[${i}] must be an object`)
+    const key = optStr(item.key)
+    if (!key) throw new Error(`plugin "${id}": configSchema[${i}].key is required`)
+    if (seen.has(key)) throw new Error(`plugin "${id}": duplicate configSchema key "${key}"`)
+    seen.add(key)
+    const label = optStr(item.label) ?? key
+    const typeRaw = optStr(item.type) as PluginConfigFieldType | undefined
+    if (!typeRaw || !VALID_FIELD_TYPES.has(typeRaw)) {
+      throw new Error(`plugin "${id}": configSchema.${key}.type "${String(item.type)}" is invalid`)
+    }
+    const description = optStr(item.description)
+    const placeholder = optStr(item.placeholder)
+    const options = parseOptions(item.options)
+    const section =
+      item.section === 'advanced' ? 'advanced' : item.section === 'basic' ? 'basic' : undefined
+    out.push({
+      key,
+      label,
+      type: typeRaw,
+      ...(item.required === true ? { required: true } : {}),
+      ...(description ? { description } : {}),
+      ...(placeholder ? { placeholder } : {}),
+      ...(item.defaultValue !== undefined ? { defaultValue: item.defaultValue } : {}),
+      ...(options ? { options } : {}),
+      ...(section ? { section } : {}),
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function parseRequirements(raw: unknown, id: string): PluginRequirements | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainObject(raw)) throw new Error(`plugin "${id}": requirements must be an object`)
+  const protocol = optStr(raw.protocol)
+  const hub = optStr(raw.hub)
+  let os: string[] | undefined
+  if (raw.os !== undefined && raw.os !== null) {
+    if (!Array.isArray(raw.os) || !raw.os.every((x) => typeof x === 'string')) {
+      throw new Error(`plugin "${id}": requirements.os must be a list of strings`)
+    }
+    const cleaned = (raw.os as string[]).map((x) => x.trim().toLowerCase()).filter(Boolean)
+    if (cleaned.length > 0) os = cleaned
+  }
+  if (!protocol && !hub && !os) return undefined
+  return {
+    ...(protocol ? { protocol } : {}),
+    ...(hub ? { hub } : {}),
+    ...(os ? { os } : {}),
+  }
+}
+
+function parsePrerequisiteInstall(
+  raw: unknown,
+  label: string,
+): PluginPrerequisiteInstallSpec | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainObject(raw)) throw new Error(`${label} must be an object`)
+  const darwin = optStr(raw.darwin)
+  const linux = optStr(raw.linux)
+  const win32 = optStr(raw.win32)
+  const fallback = optStr(raw.default)
+  const manualUrl = optStr(raw.manualUrl)
+  if (!darwin && !linux && !win32 && !fallback && !manualUrl) return undefined
+  return {
+    ...(darwin ? { darwin } : {}),
+    ...(linux ? { linux } : {}),
+    ...(win32 ? { win32 } : {}),
+    ...(fallback ? { default: fallback } : {}),
+    ...(manualUrl ? { manualUrl } : {}),
+  }
+}
+
+function parsePrerequisites(raw: unknown, id: string): PluginPrerequisiteSpec[] | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new Error(`plugin "${id}": prerequisites must be a list`)
+  const out: PluginPrerequisiteSpec[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i]
+    if (!isPlainObject(item))
+      throw new Error(`plugin "${id}": prerequisites[${i}] must be an object`)
+    const pid = optStr(item.id)
+    if (!pid) throw new Error(`plugin "${id}": prerequisites[${i}].id is required`)
+    if (seen.has(pid)) throw new Error(`plugin "${id}": duplicate prerequisite id "${pid}"`)
+    seen.add(pid)
+    const command = optStr(item.command)
+    if (!command) throw new Error(`plugin "${id}": prerequisites.${pid}.command is required`)
+    const label = optStr(item.label) ?? command
+    const kindRaw = optStr(item.kind) ?? 'binary'
+    if (kindRaw !== 'binary' && kindRaw !== 'runtime') {
+      throw new Error(
+        `plugin "${id}": prerequisites.${pid}.kind "${kindRaw}" must be "binary" or "runtime"`,
+      )
+    }
+    let checkArgs: string[] | undefined
+    if (item.checkArgs !== undefined && item.checkArgs !== null) {
+      if (!Array.isArray(item.checkArgs) || !item.checkArgs.every((x) => typeof x === 'string')) {
+        throw new Error(`plugin "${id}": prerequisites.${pid}.checkArgs must be a list of strings`)
+      }
+      checkArgs = (item.checkArgs as string[]).map((x) => x.trim()).filter(Boolean)
+    }
+    const versionRegex = optStr(item.versionRegex)
+    const minVersion = optStr(item.minVersion)
+    const install = parsePrerequisiteInstall(
+      item.install,
+      `plugin "${id}": prerequisites.${pid}.install`,
+    )
+    out.push({
+      id: pid,
+      label,
+      kind: kindRaw,
+      command,
+      ...(checkArgs?.length ? { checkArgs } : {}),
+      ...(versionRegex ? { versionRegex } : {}),
+      ...(minVersion ? { minVersion } : {}),
+      ...(item.optional === true ? { optional: true } : {}),
+      ...(install ? { install } : {}),
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
+function parseSetup(raw: unknown, id: string): PluginSetupSpec | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainObject(raw)) throw new Error(`plugin "${id}": setup must be an object`)
+  if (raw.steps === undefined || raw.steps === null) return undefined
+  if (!Array.isArray(raw.steps)) throw new Error(`plugin "${id}": setup.steps must be a list`)
+  const steps: PluginSetupStepSpec[] = []
+  for (let i = 0; i < raw.steps.length; i++) {
+    const item = raw.steps[i]
+    if (!isPlainObject(item)) throw new Error(`plugin "${id}": setup.steps[${i}] must be an object`)
+    const command = optStr(item.command)
+    if (!command) throw new Error(`plugin "${id}": setup.steps[${i}].command is required`)
+    const label = optStr(item.label) ?? command
+    let args: string[] | undefined
+    if (item.args !== undefined && item.args !== null) {
+      if (!Array.isArray(item.args) || !item.args.every((x) => typeof x === 'string')) {
+        throw new Error(`plugin "${id}": setup.steps[${i}].args must be a list of strings`)
+      }
+      args = (item.args as string[]).filter((x) => x.length > 0)
+    }
+    let timeoutSec: number | undefined
+    if (item.timeoutSec !== undefined && item.timeoutSec !== null) {
+      const n = Number(item.timeoutSec)
+      if (!Number.isFinite(n) || n < 1 || n > 1800) {
+        throw new Error(`plugin "${id}": setup.steps[${i}].timeoutSec must be between 1 and 1800`)
+      }
+      timeoutSec = Math.floor(n)
+    }
+    steps.push({
+      label,
+      command,
+      ...(args?.length ? { args } : {}),
+      ...(timeoutSec !== undefined ? { timeoutSec } : {}),
+    })
+  }
+  return steps.length > 0 ? { steps } : undefined
+}
+
+function parseAuthManifest(raw: unknown, id: string): PluginAuthManifestSpec | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainObject(raw)) throw new Error(`plugin "${id}": auth must be an object`)
+  const modeRaw = optStr(raw.mode)
+  if (!modeRaw || !VALID_AUTH_MANIFEST_MODES.has(modeRaw as PluginAuthManifestSpec['mode'])) {
+    throw new Error(`plugin "${id}": auth.mode "${String(raw.mode ?? '')}" is invalid`)
+  }
+  const loginCommand = optStr(raw.loginCommand)
+  const description = optStr(raw.description)
+  return {
+    mode: modeRaw as PluginAuthManifestSpec['mode'],
+    ...(loginCommand ? { loginCommand } : {}),
+    ...(description ? { description } : {}),
+  }
+}
+
+export function readPluginInstallMetadata(entryDir: string): PluginInstallMetadata | undefined {
+  const metaPath = join(entryDir, 'install.json')
+  if (!existsSync(metaPath)) return undefined
+  const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as unknown
+  if (!isPlainObject(raw)) {
+    throw new Error(`invalid install.json in ${entryDir}: must be a JSON object`)
+  }
+  const mode = raw.mode === 'link' ? 'link' : raw.mode === 'managed' ? 'managed' : undefined
+  if (!mode) {
+    throw new Error(`invalid install.json in ${entryDir}: mode must be "managed" or "link"`)
+  }
+  const sourceDir = optStr(raw.sourceDir)
+  if (mode === 'link' && !sourceDir) {
+    throw new Error(`invalid install.json in ${entryDir}: link mode requires sourceDir`)
+  }
+  const source = optStr(raw.source)
+  const version = optStr(raw.version)
+  const checksum = optStr(raw.checksum)
+  const installedAt =
+    typeof raw.installedAt === 'number' && Number.isFinite(raw.installedAt)
+      ? raw.installedAt
+      : undefined
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : undefined
+  return {
+    mode,
+    ...(sourceDir ? { sourceDir } : {}),
+    ...(source ? { source } : {}),
+    ...(version ? { version } : {}),
+    ...(checksum ? { checksum } : {}),
+    ...(installedAt !== undefined ? { installedAt } : {}),
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+  }
+}
+
+export interface LoadPluginManifestOptions {
+  hubVersion?: string
+  platform?: NodeJS.Platform
+  env?: NodeJS.ProcessEnv
+  checkBinaries?: boolean
+}
+
+function parseManifest(
+  raw: unknown,
+  pluginDir: string,
+  entryDir: string,
+  installMeta: PluginInstallMetadata | undefined,
+  opts?: LoadPluginManifestOptions,
+): InstalledPluginManifest {
+  if (!isPlainObject(raw)) throw new Error('manifest must be a YAML object')
+  const id = (optStr(raw.id) ?? '').toLowerCase()
+  if (!PLUGIN_ID_RE.test(id) || id.includes('..')) {
+    throw new Error(`invalid plugin id "${String(raw.id ?? '')}"`)
+  }
+  const name = optStr(raw.name) ?? id
+  const version = optStr(raw.version)
+  const description = optStr(raw.description)
+  const sourceName = optStr(raw.sourceName)?.toLowerCase()
+  const humanChannel = typeof raw.humanChannel === 'boolean' ? raw.humanChannel : undefined
+  const display = parseDisplay(raw.display)
+  const requirements = parseRequirements(raw.requirements, id)
+  const prerequisites = parsePrerequisites(raw.prerequisites, id)
+  const setup = parseSetup(raw.setup, id)
+  const auth = parseAuthManifest(raw.auth, id)
+
+  if (!isPlainObject(raw.entry)) throw new Error(`plugin "${id}": entry must be an object`)
+  const rawCommand = optStr(raw.entry.command)
+  if (!rawCommand) throw new Error(`plugin "${id}": entry.command is required`)
+  const command = expandCommand(rawCommand, pluginDir)
+  let args: string[] | undefined
+  if (raw.entry.args !== undefined && raw.entry.args !== null) {
+    if (!Array.isArray(raw.entry.args) || !raw.entry.args.every((x) => typeof x === 'string')) {
+      throw new Error(`plugin "${id}": entry.args must be a list of strings`)
+    }
+    const expanded = (raw.entry.args as string[])
+      .map((a) => expandPathArg(a, pluginDir))
+      .filter((a) => a.length > 0)
+    if (expanded.length > 0) args = expanded
+  }
+  const env = parseStringMap(raw.entry.env)
+
+  let capabilities: InstalledPluginManifest['capabilities']
+  if (isPlainObject(raw.capabilities)) {
+    capabilities = {
+      ...(typeof raw.capabilities.channel === 'boolean'
+        ? { channel: raw.capabilities.channel }
+        : {}),
+      ...(typeof raw.capabilities.notices === 'boolean'
+        ? { notices: raw.capabilities.notices }
+        : {}),
+      ...(typeof raw.capabilities.webhookTransform === 'boolean'
+        ? { webhookTransform: raw.capabilities.webhookTransform }
+        : {}),
+      ...(typeof raw.capabilities.auth === 'boolean' ? { auth: raw.capabilities.auth } : {}),
+    }
+  }
+
+  const configSchema = parseConfigSchema(raw.configSchema, id)
+  const compat = checkPluginCompatibility(requirements, {
+    hubVersion: opts?.hubVersion,
+    platform: opts?.platform,
+  })
+  const prerequisiteStatus =
+    opts?.checkBinaries === false || !prerequisites?.length
+      ? undefined
+      : probePrerequisitesSync(prerequisites, { env: opts?.env, platform: opts?.platform })
+  const overviewCandidate = join(pluginDir, 'OVERVIEW.md')
+  const overviewPath = existsSync(overviewCandidate) ? overviewCandidate : undefined
+  const logCandidate = join(entryDir, 'install.log')
+  const installLogPath = existsSync(logCandidate) ? logCandidate : undefined
+
+  return {
+    id,
+    name,
+    ...(version ? { version } : {}),
+    ...(description ? { description } : {}),
+    ...(sourceName ? { sourceName } : {}),
+    ...(humanChannel !== undefined ? { humanChannel } : {}),
+    ...(display ? { display } : {}),
+    ...(requirements ? { requirements } : {}),
+    ...(prerequisites ? { prerequisites } : {}),
+    ...(setup ? { setup } : {}),
+    ...(auth ? { auth } : {}),
+    entry: {
+      command,
+      ...(args ? { args } : {}),
+      ...(env ? { env } : {}),
+    },
+    ...(capabilities && Object.keys(capabilities).length > 0 ? { capabilities } : {}),
+    ...(configSchema ? { configSchema } : {}),
+    ...(installMeta ? { installMeta } : {}),
+    ...(!compat.ok ? { compatibilityError: compat.error } : {}),
+    ...(prerequisiteStatus ? { prerequisiteStatus } : {}),
+    ...(overviewPath ? { overviewPath } : {}),
+    ...(installLogPath ? { installLogPath } : {}),
+    dir: pluginDir,
+  }
+}
+
+export function loadPluginManifest(
+  pluginOrEntryDir: string,
+  opts?: LoadPluginManifestOptions,
+): InstalledPluginManifest {
+  const entryDir = resolve(pluginOrEntryDir)
+  const installMeta = readPluginInstallMetadata(entryDir)
+  const effectiveDir =
+    installMeta?.mode === 'link' && installMeta.sourceDir
+      ? resolve(expandHome(installMeta.sourceDir.trim()))
+      : entryDir
+  const yamlPath = existsSync(join(effectiveDir, 'plugin.yaml'))
+    ? join(effectiveDir, 'plugin.yaml')
+    : existsSync(join(effectiveDir, 'plugin.yml'))
+      ? join(effectiveDir, 'plugin.yml')
+      : undefined
+  if (!yamlPath) {
+    throw new Error(`no plugin.yaml (or plugin.yml) found in ${effectiveDir}`)
+  }
+  const doc = parse(readFileSync(yamlPath, 'utf8'))
+  return parseManifest(doc, effectiveDir, entryDir, installMeta, opts)
+}
+
+export function discoverInstalledPlugins(
+  pluginsDir: string | undefined,
+  log?: (entry: Record<string, unknown>) => void,
+  opts?: LoadPluginManifestOptions,
+): InstalledPluginManifest[] {
+  if (!pluginsDir || !existsSync(pluginsDir)) return []
+  let entries: string[]
+  try {
+    entries = readdirSync(pluginsDir)
+  } catch (err) {
+    log?.({
+      kind: 'plugin.manifest_error',
+      dir: pluginsDir,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return []
+  }
+
+  const byId = new Map<string, InstalledPluginManifest>()
+  for (const name of entries) {
+    if (name.startsWith('.')) continue
+    const dir = join(pluginsDir, name)
+    let isDir = false
+    try {
+      isDir = statSync(dir).isDirectory()
+    } catch {
+      continue
+    }
+    if (!isDir) continue
+    const hasManifestOrPointer =
+      existsSync(join(dir, 'plugin.yaml')) ||
+      existsSync(join(dir, 'plugin.yml')) ||
+      existsSync(join(dir, 'install.json'))
+    if (!hasManifestOrPointer) continue
+    try {
+      const manifest = loadPluginManifest(dir, opts)
+      byId.set(manifest.id, manifest)
+    } catch (err) {
+      log?.({
+        kind: 'plugin.manifest_error',
+        dir,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
+}

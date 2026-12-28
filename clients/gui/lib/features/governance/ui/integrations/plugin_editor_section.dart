@@ -1,0 +1,158 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/models/hub_models.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
+
+/// Renders a single schema-driven plugin config/secret field.
+class PluginSchemaFieldInput extends StatelessWidget {
+  final PluginConfigFieldView field;
+  final TextEditingController? textCtrl;
+  final bool boolValue;
+  final String? enumValue;
+  final IntegrationSecretStatusView? secretStatus;
+  final bool secretCleared;
+  final ValueChanged<bool> onBoolChanged;
+  final ValueChanged<String> onEnumChanged;
+  final ValueChanged<bool> onSecretClearChanged;
+  final Widget? kvEditor;
+
+  const PluginSchemaFieldInput({
+    super.key,
+    required this.field,
+    this.textCtrl,
+    this.boolValue = false,
+    this.enumValue,
+    this.secretStatus,
+    this.secretCleared = false,
+    required this.onBoolChanged,
+    required this.onEnumChanged,
+    required this.onSecretClearChanged,
+    this.kvEditor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final labelText = field.requiredField ? '${field.label} *' : field.label;
+
+    if (field.type == 'boolean') {
+      return FCheckbox(
+        key: Key('shell.integrations.editor.schema.${field.key}'),
+        value: boolValue,
+        onChange: onBoolChanged,
+        label: Text(labelText),
+        description: field.description != null
+            ? Text(field.description!)
+            : null,
+      );
+    }
+
+    if (field.type == 'enum') {
+      final options = field.options;
+      final items = <String, String>{
+        for (final opt in options) (opt.label ?? opt.value): opt.value,
+      };
+      if (enumValue != null &&
+          enumValue!.isNotEmpty &&
+          !items.containsValue(enumValue)) {
+        items[enumValue!] = enumValue!;
+      }
+      final selectedValue =
+          enumValue != null &&
+              enumValue!.isNotEmpty &&
+              items.containsValue(enumValue)
+          ? enumValue
+          : null;
+      return FSelect<String>(
+        key: Key('shell.integrations.editor.schema.${field.key}'),
+        label: Text(labelText),
+        description: field.description != null
+            ? Text(field.description!)
+            : null,
+        hint: field.placeholder ?? '请选择',
+        items: items,
+        control: FSelectControl.lifted(
+          value: selectedValue,
+          onChange: (v) {
+            if (v != null) onEnumChanged(v);
+          },
+        ),
+      );
+    }
+
+    if (field.type == 'kv') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            labelText,
+            style: theme.typography.body.sm.copyWith(
+              fontWeight: FontWeight.w500,
+              color: tokens.textPrimary,
+            ),
+          ),
+          if (field.description != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              field.description!,
+              style: theme.typography.body.xs.copyWith(
+                color: tokens.textTertiary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          ?kvEditor,
+        ],
+      );
+    }
+
+    final ctrl = textCtrl;
+    if (ctrl == null) return const SizedBox.shrink();
+
+    if (field.type == 'secret') {
+      final configured = secretStatus?.configured == true;
+      final hint = configured
+          ? '已保存（${secretStatus?.hint ?? '留空保持不变'}）'
+          : (field.placeholder ?? '输入密钥');
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FTextField(
+            key: Key('shell.integrations.editor.schema.${field.key}'),
+            control: FTextFieldControl.managed(controller: ctrl),
+            obscureText: true,
+            label: Text(labelText),
+            description: field.description != null
+                ? Text(field.description!)
+                : null,
+            hint: hint,
+          ),
+          if (configured) ...[
+            const SizedBox(height: 4),
+            FCheckbox(
+              value: secretCleared,
+              onChange: onSecretClearChanged,
+              label: Text(
+                '清除已保存的 ${field.label}',
+                style: theme.typography.body.xs.copyWith(
+                  color: tokens.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+
+    return FTextField(
+      key: Key('shell.integrations.editor.schema.${field.key}'),
+      control: FTextFieldControl.managed(controller: ctrl),
+      label: Text(labelText),
+      description: field.description != null ? Text(field.description!) : null,
+      hint: field.placeholder ?? (field.type == 'string_list' ? '逗号分隔' : null),
+      maxLines: field.type == 'string_list' ? 2 : 1,
+    );
+  }
+}

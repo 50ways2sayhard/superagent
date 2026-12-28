@@ -1,0 +1,42 @@
+# Local worker configuration (this machine). See ARCHITECTURE.md §8.3.
+# Written by `superagent init` to ~/.superagent/workers.yaml.
+skills:
+  local:
+    - path: ~/my-skills
+      bind: match
+      when: { capability: researcher.browser }
+workspace:
+  root: ~/.superagent/work
+  # prepare: |
+  #   git -C ~/src/app worktree add -b "agent/$SA_NAME" "$SA_DIR" origin/main
+profiles:                     # what this machine can run; Placement picks one per run (§8.4)
+  # Asymmetric pairing (arXiv:2612.13801 §4.4): keep strong models on Router/Roles
+  # (~10% of tokens) and route bounded subtasks (~90% of tokens) to fast workers.
+  - id: claude-opus
+    agent: claude_code
+    provider: { name: anthropic, kind: approved_saas }
+    model: opus
+    satisfies: [coder.high]
+    capabilities: [tools:write, network:git]
+    # max_concurrent: 2   # optional per-profile worker slot cap (omit for unlimited)
+    # bin: claude
+    # args: []
+  - id: claude-fast
+    agent: claude_code
+    provider: { name: anthropic, kind: approved_saas }
+    model: sonnet
+    satisfies: [coder.fast]
+    capabilities: [tools:write, network:git]
+  - id: codex-review
+    agent: codex
+    provider: { name: openai, kind: approved_saas }
+    model: gpt-5.5
+    satisfies: [reviewer.readonly]
+    capabilities: [tools:readonly]
+  - id: private-coder
+    agent: pi
+    pi_provider: corp-llm          # defined in ~/.pi/agent/models.json (baseUrl, api, apiKey)
+    provider: { name: corp-llm, kind: private }
+    model: corp-coder-70b
+    satisfies: [coder.high]
+    capabilities: [tools:write, network:git]

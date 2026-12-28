@@ -1,0 +1,70 @@
+id: webhook
+name: 通用 Webhook
+version: 1.0.0
+description: 接收任意外部系统的 HTTP 推送并转为会话通知，支持签名校验与字段映射。
+sourceName: webhook
+humanChannel: false
+display:
+  label: Webhook
+  avatar: lucide:webhook
+  accentColor: "#6366F1"
+requirements:
+  protocol: sa-ext/v1
+  hub: ">=0.6.0"
+  os:
+    - darwin
+    - linux
+    - win32
+entry:
+  command: node
+  args:
+    - ./index.mjs
+capabilities:
+  channel: false
+  notices: true
+  webhookTransform: true
+  auth: false
+configSchema:
+  - key: signatureHeader
+    label: 验签请求头
+    type: string
+    defaultValue: x-webhook-secret
+    placeholder: x-webhook-secret
+    section: basic
+  - key: secret
+    label: 验签密钥
+    type: secret
+    description: 支持明文 Token 或 sha256=<HMAC-SHA256> 验签；留空时默认以 HTTP 401 拒绝请求（fail-closed）。
+    placeholder: 必填（除非显式开启 allowUnauthenticated）
+    section: basic
+  - key: allowUnauthenticated
+    label: 允许未验签请求（不推荐）
+    type: boolean
+    defaultValue: false
+    description: 未配置 secret 时默认拒绝请求（HTTP 401）；仅在受信任内网对接无法发送密钥头的旧系统时显式开启。
+    section: advanced
+  - key: allowedEvents
+    label: 允许的事件类型（可选）
+    type: string_list
+    placeholder: 留空接收全部事件，如 deploy,alert
+    section: basic
+  - key: eventField
+    label: 事件类型字段路径（可选）
+    type: string
+    placeholder: 自定义 JSON 字段路径，如 event.type
+    section: advanced
+  - key: titleField
+    label: 标题字段路径（可选）
+    type: string
+    placeholder: 默认读 title
+    section: advanced
+  - key: summaryField
+    label: 摘要字段路径（可选）
+    type: string
+    placeholder: 默认读 summary / message
+    section: advanced
+  - key: artifactField
+    label: 关联对象字段路径（可选）
+    type: string
+    placeholder: 默认读 artifactRef / ref
+    section: advanced

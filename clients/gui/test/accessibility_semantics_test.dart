@@ -1,0 +1,677 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_gui/app/app.dart';
+import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/widgets/markdown_message_body.dart';
+import 'package:superagent_gui/core/widgets/mermaid_code_block.dart';
+import 'package:superagent_gui/core/widgets/message_image_thumbnails.dart';
+import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
+import 'package:superagent_gui/core/widgets/role_avatar.dart';
+import 'package:superagent_gui/core/widgets/semantic_heading.dart';
+import 'package:superagent_gui/core/widgets/stage_scaffold.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/connect/ui/connect_view.dart';
+import 'package:superagent_gui/features/file_browser/ui/file_type_icon.dart';
+import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
+
+import 'support/fake_terminal_adapter.dart';
+import 'support/fake_transport.dart';
+
+// 1x1 transparent PNG.
+final Uint8List _kSamplePngBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+);
+final String _kSamplePngBase64 = base64Encode(_kSamplePngBytes);
+final String _kSamplePngDataUri = 'data:image/png;base64,$_kSamplePngBase64';
+
+Widget _wrapWithTheme(Widget child) {
+  return MaterialApp(
+    home: FTheme(
+      data: systemCjkLightDesktopTheme,
+      child: Scaffold(body: SingleChildScrollView(child: child)),
+    ),
+  );
+}
+
+void main() {
+  setUp(clearMermaidSceneCache);
+
+  group('SemanticHeading', () {
+    testWidgets('sets isHeader flag and clamps headingLevel to 1..6', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            const Column(
+              children: [
+                SemanticHeading(level: 2, child: Text('Section Title')),
+                SemanticHeading(level: 9, child: Text('Clamped Title')),
+              ],
+            ),
+          ),
+        );
+        final sectionNode = tester.getSemantics(find.text('Section Title'));
+        expect(sectionNode.flagsCollection.isHeader, isTrue);
+        expect(sectionNode.headingLevel, 2);
+
+        final clampedNode = tester.getSemantics(find.text('Clamped Title'));
+        expect(clampedNode.flagsCollection.isHeader, isTrue);
+        expect(clampedNode.headingLevel, 6);
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('MarkdownMessageBody headings expose header semantics', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            const SizedBox(
+              width: 600,
+              child: MarkdownMessageBody(data: '# 主标题\n\n## 次级标题\n\n正文段落。'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final h1Semantics = tester.getSemantics(
+          find.byWidgetPredicate((w) => w is SemanticHeading && w.level == 1),
+        );
+        expect(h1Semantics.flagsCollection.isHeader, isTrue);
+        expect(h1Semantics.headingLevel, 1);
+
+        final h2Semantics = tester.getSemantics(
+          find.byWidgetPredicate((w) => w is SemanticHeading && w.level == 2),
+        );
+        expect(h2Semantics.flagsCollection.isHeader, isTrue);
+        expect(h2Semantics.headingLevel, 2);
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('ConnectView title exposes header semantics', (tester) async {
+      final handle = tester.ensureSemantics();
+      final fake = FakeTransport();
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      addTearDown(bloc.close);
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: BlocProvider<ConnectionBloc>.value(
+                value: bloc,
+                child: const ConnectView(guiCommit: 'aaaaaaa1111'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final headingNode = tester.getSemantics(find.text('连接 SuperAgent 工作台'));
+        expect(headingNode.flagsCollection.isHeader, isTrue);
+        expect(headingNode.headingLevel, 1);
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('StageEmptyCard title exposes header semantics', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            const StageEmptyCard(
+              icon: FLucideIcons.inbox,
+              title: '暂无记录',
+              description: '创建一个新条目开始使用',
+            ),
+          ),
+        );
+        final node = tester.getSemantics(find.text('暂无记录'));
+        expect(node.flagsCollection.isHeader, isTrue);
+        expect(node.headingLevel, 3);
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('SettingsStage section headers expose header semantics', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final fake = FakeTransport();
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      final layout = ShellLayoutCubit();
+      late RightDockCubit dock;
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layout.close();
+        dock.close();
+      });
+      final terminalRegistry = TerminalSessionRegistry(
+        connection: bloc,
+        adapterFactory: FakeTerminalEmulatorAdapter.new,
+      );
+      addTearDown(terminalRegistry.dispose);
+      dock = RightDockCubit(
+        connection: bloc,
+        onTabClosed: (tab) => terminalRegistry.disposeTabById(tab.id),
+        onReset: (tabs) =>
+            terminalRegistry.disposeAllByIds(tabs.map((t) => t.id)),
+      );
+      try {
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: bloc,
+            layoutCubit: layout,
+            rightDockCubit: dock,
+            terminalSessionRegistry: terminalRegistry,
+          ),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        layout.selectSection(NavSection.general);
+        await tester.pumpAndSettle();
+
+        final headerNode = tester.getSemantics(find.text('账号与 Hub 连接'));
+        expect(headerNode.flagsCollection.isHeader, isTrue);
+        expect(headerNode.headingLevel, 2);
+      } finally {
+        handle.dispose();
+      }
+    });
+  });
+
+  group('Image semantic labels', () {
+    testWidgets(
+      'MessageImageThumbnails labels thumbnails, marks buttons, and labels fullscreen dialog',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final images = [
+          ImageAttachmentView.fromBytes(_kSamplePngBytes, 'image/png'),
+          ImageAttachmentView.fromBytes(_kSamplePngBytes, 'image/jpeg'),
+        ];
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(MessageImageThumbnails(images: images)),
+          );
+          await tester.pumpAndSettle();
+
+          final thumbImages = tester
+              .widgetList<Image>(find.byType(Image))
+              .toList();
+          expect(thumbImages, hasLength(2));
+          expect(thumbImages[0].semanticLabel, '图片附件 1/2 (PNG)');
+          expect(thumbImages[1].semanticLabel, '图片附件 2/2 (JPEG)');
+
+          final firstThumbKey = Key(
+            'shell.messageImage.${images[0].hashCode}.0',
+          );
+          final thumbSemantics = tester.getSemantics(find.byKey(firstThumbKey));
+          expect(thumbSemantics.flagsCollection.isButton, isTrue);
+          expect(thumbSemantics.label, contains('图片附件 1/2 (PNG)'));
+
+          await tester.tap(find.byKey(firstThumbKey));
+          await tester.pumpAndSettle();
+
+          final dialogImage = tester.widget<Image>(
+            find.descendant(
+              of: find.byType(InteractiveViewer),
+              matching: find.byType(Image),
+            ),
+          );
+          expect(dialogImage.semanticLabel, '图片附件 1/2 (PNG)');
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets('MarkdownMessageBody labels data URI and network images', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            SizedBox(
+              width: 600,
+              child: MarkdownMessageBody(
+                data:
+                    '![inline]($_kSamplePngDataUri)\n\n![arch](https://example.com/assets/architecture.png)',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final images = tester.widgetList<Image>(find.byType(Image)).toList();
+        expect(images, hasLength(2));
+        expect(images[0].semanticLabel, '内嵌图片 (PNG)');
+        expect(images[1].semanticLabel, '图片：architecture.png');
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets(
+      'FileBrowserTab image preview labels Image.memory with FsFilePreviewView.name',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        const projPath = '/Users/alice/Documents/projects/superagent';
+        final fake = _ImagePreviewFakeTransport(
+          projPath: projPath,
+          imageBase64: _kSamplePngBase64,
+          imageBytesLen: _kSamplePngBytes.length,
+        );
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layout = ShellLayoutCubit();
+        late RightDockCubit dock;
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layout.close();
+          dock.close();
+        });
+        final terminalRegistry = TerminalSessionRegistry(
+          connection: bloc,
+          adapterFactory: FakeTerminalEmulatorAdapter.new,
+        );
+        addTearDown(terminalRegistry.dispose);
+        dock = RightDockCubit(
+          connection: bloc,
+          onTabClosed: (tab) => terminalRegistry.disposeTabById(tab.id),
+          onReset: (tabs) =>
+              terminalRegistry.disposeAllByIds(tabs.map((t) => t.id)),
+        );
+        try {
+          await tester.pumpWidget(
+            SuperAgentGuiApp(
+              connectionBloc: bloc,
+              layoutCubit: layout,
+              rightDockCubit: dock,
+              terminalSessionRegistry: terminalRegistry,
+            ),
+          );
+          await tester.pumpAndSettle();
+          bloc.add(
+            const ConnectionRequested(
+              hubUrl: 'http://127.0.0.1:7788',
+              token: 'alice-token',
+            ),
+          );
+          await tester.pumpAndSettle();
+          layout.openInspector();
+          await tester.pumpAndSettle();
+
+          await tester.tap(
+            find.byKey(const Key('shell.rightDock.addTabButton')),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('shell.rightDock.add.files')));
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.text('diagram.png'));
+          await tester.pumpAndSettle();
+
+          final previewImage = tester.widget<Image>(
+            find.descendant(
+              of: find.byKey(const Key('shell.fileBrowser.imagePreview')),
+              matching: find.byType(Image),
+            ),
+          );
+          expect(previewImage.semanticLabel, '图片预览：diagram.png');
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+  });
+
+  group('Mermaid diagram semantics', () {
+    test(
+      'detectMermaidDiagramType identifies common Mermaid diagram types',
+      () {
+        expect(detectMermaidDiagramType('graph TD\nA --> B'), '流程图');
+        expect(detectMermaidDiagramType('flowchart LR\nA --> B'), '流程图');
+        expect(
+          detectMermaidDiagramType('%% comment\nsequenceDiagram\nA->>B: hi'),
+          '时序图',
+        );
+        expect(detectMermaidDiagramType('classDiagram\nclass A'), '类图');
+        expect(detectMermaidDiagramType('stateDiagram-v2\n[*] --> A'), '状态图');
+        expect(
+          detectMermaidDiagramType('erDiagram\nA ||--o{ B : has'),
+          '实体关系图',
+        );
+        expect(detectMermaidDiagramType('unknownSyntax\nfoo'), '图表');
+      },
+    );
+
+    testWidgets(
+      'inline and fullscreen Mermaid canvases expose image semantics referencing diagram type and source toggle',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        const source = '''
+graph TD
+  A[开始] --> B[结束]
+''';
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              const SizedBox(
+                width: 600,
+                child: MermaidCodeBlock(source: source, closed: true),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final inlineCanvas = find.byKey(const Key('markdown.mermaid.canvas'));
+          expect(inlineCanvas, findsOneWidget);
+          final inlineSemantics = tester.getSemantics(inlineCanvas);
+          expect(inlineSemantics.flagsCollection.isImage, isTrue);
+          expect(inlineSemantics.label, contains('流程图'));
+          expect(inlineSemantics.label, contains('查看源码'));
+
+          await tester.tap(find.byKey(const Key('markdown.mermaid.expand')));
+          await tester.pumpAndSettle();
+
+          final fullscreenCanvas = find.byKey(
+            const Key('markdown.mermaid.fullscreen.canvas'),
+          );
+          expect(fullscreenCanvas, findsOneWidget);
+          final fullscreenSemantics = tester.getSemantics(fullscreenCanvas);
+          expect(fullscreenSemantics.flagsCollection.isImage, isTrue);
+          expect(fullscreenSemantics.label, contains('流程图'));
+          expect(fullscreenSemantics.label, contains('查看源码'));
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+  });
+
+  group('Decorative avatars and file icons', () {
+    testWidgets(
+      'RoleAvatar excludes decorative semantics by default and exposes label when provided',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              Column(
+                children: [
+                  RoleAvatar(roleName: 'coder', avatar: _kSamplePngDataUri),
+                  RoleAvatar(
+                    roleName: 'reviewer',
+                    avatar: '🔍',
+                    semanticLabel: '审查员头像',
+                  ),
+                ],
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final decorative = find.byKey(const Key('shell.roleAvatar.coder'));
+          expect(
+            find.ancestor(
+              of: decorative,
+              matching: find.byType(ExcludeSemantics),
+            ),
+            findsOneWidget,
+          );
+          final img = tester.widget<Image>(
+            find.descendant(of: decorative, matching: find.byType(Image)),
+          );
+          expect(img.excludeFromSemantics, isTrue);
+
+          final labeled = find.byWidgetPredicate(
+            (w) => w is RoleAvatar && w.semanticLabel == '审查员头像',
+          );
+          final labeledSemantics = tester.getSemantics(labeled);
+          expect(labeledSemantics.flagsCollection.isImage, isTrue);
+          expect(labeledSemantics.label, '审查员头像');
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'DefaultAgentAvatar excludes decorative semantics by default and exposes label when provided',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              const Column(
+                children: [
+                  DefaultAgentAvatar(key: Key('test.defaultAvatar.decorative')),
+                  DefaultAgentAvatar(
+                    key: Key('test.defaultAvatar.labeled'),
+                    semanticLabel: '默认助手头像',
+                  ),
+                ],
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('test.defaultAvatar.decorative')),
+              matching: find.byType(ExcludeSemantics),
+            ),
+            findsAtLeastNWidgets(1),
+          );
+
+          final labeledSemantics = tester.getSemantics(
+            find.byKey(const Key('test.defaultAvatar.labeled')),
+          );
+          expect(labeledSemantics.flagsCollection.isImage, isTrue);
+          expect(labeledSemantics.label, '默认助手头像');
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'PersonSourceAvatar excludes decorative semantics by default and exposes label when provided',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              SourceDisplayScope(
+                sources: {
+                  'slack': SourceDisplayMeta(
+                    source: 'slack',
+                    label: 'Slack',
+                    avatar: _kSamplePngDataUri,
+                    humanChannel: true,
+                  ),
+                },
+                child: const Column(
+                  children: [
+                    PersonSourceAvatar(
+                      key: Key('test.personAvatar.decorative'),
+                      source: 'slack',
+                    ),
+                    PersonSourceAvatar(
+                      key: Key('test.personAvatar.labeled'),
+                      source: 'slack',
+                      semanticLabel: 'Slack 来源头像',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final decorative = find.byKey(
+            const Key('test.personAvatar.decorative'),
+          );
+          expect(
+            find.descendant(
+              of: decorative,
+              matching: find.byType(ExcludeSemantics),
+            ),
+            findsOneWidget,
+          );
+          final decorativeTooltip = tester.widget<Tooltip>(
+            find.descendant(of: decorative, matching: find.byType(Tooltip)),
+          );
+          expect(decorativeTooltip.excludeFromSemantics, isTrue);
+          final decorativeImg = tester.widget<Image>(
+            find.descendant(of: decorative, matching: find.byType(Image)),
+          );
+          expect(decorativeImg.excludeFromSemantics, isTrue);
+
+          final labeledSemantics = tester.getSemantics(
+            find.descendant(
+              of: find.byKey(const Key('test.personAvatar.labeled')),
+              matching: find.byType(SourceAvatarBadge),
+            ),
+          );
+          expect(labeledSemantics.flagsCollection.isImage, isTrue);
+          expect(labeledSemantics.label, 'Slack 来源头像');
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'FileTypeIcon excludes decorative semantics by default and exposes label when provided',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              const Column(
+                children: [
+                  FileTypeIcon(
+                    key: Key('test.fileIcon.decorative'),
+                    fileName: 'main.dart',
+                    size: 16,
+                    fallbackColor: Colors.grey,
+                  ),
+                  FileTypeIcon(
+                    key: Key('test.fileIcon.labeled'),
+                    fileName: 'schema.proto',
+                    size: 16,
+                    fallbackColor: Colors.grey,
+                    semanticLabel: 'Protobuf 文件图标',
+                  ),
+                ],
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('test.fileIcon.decorative')),
+              matching: find.byType(ExcludeSemantics),
+            ),
+            findsOneWidget,
+          );
+
+          final labeledSemantics = tester.getSemantics(
+            find.byKey(const Key('test.fileIcon.labeled')),
+          );
+          expect(labeledSemantics.flagsCollection.isImage, isTrue);
+          expect(labeledSemantics.label, 'Protobuf 文件图标');
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+  });
+}
+
+class _ImagePreviewFakeTransport extends FakeTransport {
+  final String projPath;
+
+  _ImagePreviewFakeTransport({
+    required this.projPath,
+    required String imageBase64,
+    required int imageBytesLen,
+  }) : super(
+         initialProjects: [
+           ProjectView(name: 'superagent', kind: 'local', path: projPath),
+         ],
+       ) {
+    filePreviews['$projPath/diagram.png'] = FsFilePreviewView(
+      path: '$projPath/diagram.png',
+      name: 'diagram.png',
+      kind: 'image',
+      encoding: 'base64',
+      mime: 'image/png',
+      content: imageBase64,
+      sizeBytes: imageBytesLen,
+    );
+  }
+
+  @override
+  Future<FsListingView> listFsEntries({
+    String? path,
+    bool showHidden = false,
+  }) async {
+    return FsListingView(
+      path: projPath,
+      home: '/Users/alice',
+      parent: '/Users/alice/Documents/projects',
+      isGit: true,
+      entries: [
+        FsEntryView(
+          name: 'diagram.png',
+          path: '$projPath/diagram.png',
+          kind: 'file',
+          sizeBytes: 68,
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "projects": [
+    {
+      "id": "proj_00000001",
+      "name": "demo-app",
+      "kind": "local",
+      "path": "/tmp/demo-app",
+      "ownerRole": "coder",
+      "description": "Contract test project"
+    }
+  ]
+}

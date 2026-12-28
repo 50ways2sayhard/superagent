@@ -1,0 +1,615 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/models/hub_models.dart';
+import '../../../shell/state/shell_layout_cubit.dart';
+import '../../../shell/ui/ui_action_coordinator.dart';
+import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/formatting.dart';
+import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/markdown_message_body.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
+
+String artifactFileBasename(String path) {
+  final trimmed = path.trim();
+  final idx = trimmed.lastIndexOf('/');
+  if (idx >= 0 && idx < trimmed.length - 1) {
+    return trimmed.substring(idx + 1);
+  }
+  return trimmed;
+}
+
+void openArtifactFileInDock(
+  BuildContext context,
+  DeliverableView deliverable,
+  String filePath, {
+  String? project,
+}) {
+  final width = MediaQuery.sizeOf(context).width;
+  UiActionCoordinator.dispatch(
+    context,
+    UiActionEvent(
+      actionId: 'artifact-file-${deliverable.reportId}-${filePath.hashCode}',
+      kind: 'open_file',
+      label: artifactFileBasename(filePath),
+      at: deliverable.at,
+      payload: {
+        'path': filePath,
+        if (project != null && project.trim().isNotEmpty)
+          'project': project.trim(),
+      },
+    ),
+    sizeClass: WindowSizeClass.fromWidth(width),
+  );
+}
+
+void jumpToArtifactSource(BuildContext context, DeliverableView deliverable) {
+  final width = MediaQuery.sizeOf(context).width;
+  if (deliverable.hasSourceTicket) {
+    UiActionCoordinator.dispatch(
+      context,
+      UiActionEvent(
+        actionId: 'artifact-jump-ticket-${deliverable.reportId}',
+        kind: 'open_ticket',
+        label: deliverable.ticketTitle ?? deliverable.ticketId,
+        at: deliverable.at,
+        payload: {'ticketId': deliverable.ticketId, 'inspectorTab': 'tasks'},
+      ),
+      sizeClass: WindowSizeClass.fromWidth(width),
+    );
+    return;
+  }
+  if (deliverable.hasSourcePlan) {
+    jumpToArtifactPlan(context, deliverable);
+  }
+}
+
+void jumpToArtifactPlan(BuildContext context, DeliverableView deliverable) {
+  if (!deliverable.hasSourcePlan) return;
+  final width = MediaQuery.sizeOf(context).width;
+  final slug = deliverable.resolvedPlanSlug;
+  UiActionCoordinator.dispatch(
+    context,
+    UiActionEvent(
+      actionId: 'artifact-jump-plan-${deliverable.reportId}',
+      kind: 'open_plan',
+      label: deliverable.planTitle ?? slug ?? 'Plan #${deliverable.planId}',
+      at: deliverable.at,
+      payload: {
+        if (deliverable.planId != null) 'planId': deliverable.planId,
+        if (slug != null && slug.isNotEmpty) 'slug': slug,
+      },
+    ),
+    sizeClass: WindowSizeClass.fromWidth(width),
+  );
+}
+
+IconData _deliverableIcon(DeliverableView d) {
+  if (d.pr != null || d.kind == 'pr') return FLucideIcons.gitPullRequest;
+  if (d.kind == 'summary') return FLucideIcons.sparkles;
+  if (d.kind == 'file' ||
+      (d.allFilePaths.isNotEmpty &&
+          d.kind != 'document' &&
+          d.kind != 'report' &&
+          d.kind != 'plan_doc')) {
+    return FLucideIcons.fileCode;
+  }
+  if (d.kind == 'link') return FLucideIcons.externalLink;
+  return FLucideIcons.fileText;
+}
+
+String? _deliverableKindLabel(String? kind) => switch (kind) {
+  'summary' => '结项总结',
+  'plan_doc' => '计划文档',
+  'document' => '文档',
+  'report' => '报告',
+  'handoff' => '过程交接',
+  'file' => '文件',
+  'link' => '链接',
+  'pr' => 'PR',
+  _ => null,
+};
+
+(String, FBadgeVariant)? _statusBadgeInfo(String status) => switch (status) {
+  'waiting' => ('等待确认', FBadgeVariant.outline),
+  'blocked' => ('阻塞', FBadgeVariant.outline),
+  'failed' => ('失败', FBadgeVariant.destructive),
+  'dropped' => ('已丢弃', FBadgeVariant.outline),
+  _ => null,
+};
+
+/// Compact clickable list item representing a deliverable/artifact.
+/// Clicking opens [showArtifactDetailDialog] instead of expanding inline.
+class ArtifactListRow extends StatelessWidget {
+  final DeliverableView deliverable;
+  final bool showTicketId;
+  final bool muted;
+  final ValueChanged<String>? onOpenFilePath;
+  final VoidCallback? onJumpToSource;
+  final VoidCallback onTap;
+
+  const ArtifactListRow({
+    super.key,
+    required this.deliverable,
+    this.showTicketId = false,
+    this.muted = false,
+    this.onOpenFilePath,
+    this.onJumpToSource,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final d = deliverable;
+    final files = d.allFilePaths;
+    final statusBadge = d.status != 'ready' ? _statusBadgeInfo(d.status) : null;
+    final kindLabel = !muted && d.pr == null
+        ? _deliverableKindLabel(d.kind)
+        : null;
+    final subtitleParts = <String>[
+      if (showTicketId && d.project != null && d.project!.isNotEmpty)
+        d.project!,
+      if (d.role != null && d.role!.isNotEmpty) d.role!,
+      if (showTicketId) d.ticketTitle ?? d.ticketId,
+      ?formatMessageTime(d.at),
+    ];
+
+    String? trailLabelText;
+    Widget? trailBadge;
+    if (d.pr != null) {
+      trailLabelText = 'PR';
+    } else if (files.isNotEmpty) {
+      trailLabelText = '${files.length} 文件';
+    } else if (d.curated) {
+      trailBadge = FBadge(
+        variant: FBadgeVariant.secondary,
+        child: const Text('精选'),
+      );
+    } else if (kindLabel != null &&
+        (d.kind == 'summary' ||
+            d.kind == 'plan_doc' ||
+            d.kind == 'document' ||
+            d.kind == 'report')) {
+      trailBadge = FBadge(
+        variant: FBadgeVariant.outline,
+        child: Text(kindLabel),
+      );
+    }
+    final showFolderButton = files.isNotEmpty && onOpenFilePath != null;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: FocusableInteractiveControl(
+        key: Key('shell.inspector.deliverable.${d.reportId}'),
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            color: muted
+                ? context.visualTokens.elevated.withValues(alpha: 0.55)
+                : context.visualTokens.elevated,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: context.visualTokens.borderSubtle),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(
+                _deliverableIcon(d),
+                size: 15,
+                color: theme.colors.mutedForeground,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      d.title ?? '产物 #${d.reportId}',
+                      style: theme.typography.body.sm.copyWith(
+                        fontWeight: muted ? FontWeight.w500 : FontWeight.w600,
+                        color: muted ? theme.colors.mutedForeground : null,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (subtitleParts.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitleParts.join(' · '),
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11.5,
+                          color: theme.colors.mutedForeground,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (statusBadge != null) ...[
+                const SizedBox(width: 6),
+                FBadge(variant: statusBadge.$2, child: Text(statusBadge.$1)),
+              ],
+              if (trailLabelText != null) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: context.visualTokens.active,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        trailLabelText,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                      if (showFolderButton) ...[
+                        const SizedBox(width: 2),
+                        AppIconButton(
+                          key: Key(
+                            'shell.inspector.deliverable.${d.reportId}.openFile',
+                          ),
+                          semanticLabel: '打开关联文件',
+                          tooltip:
+                              '在右侧面板打开 ${artifactFileBasename(files.first)}',
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          onPress: () => onOpenFilePath!(files.first),
+                          child: const Icon(FLucideIcons.folderOpen, size: 13),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ] else if (trailBadge != null) ...[
+                const SizedBox(width: 8),
+                trailBadge,
+              ],
+              if (onJumpToSource != null) ...[
+                const SizedBox(width: 4),
+                AppIconButton(
+                  key: Key(
+                    'shell.inspector.deliverable.${d.reportId}.jumpToSource',
+                  ),
+                  semanticLabel: d.hasSourceTicket ? '跳转到原任务会话' : '跳转到所属计划',
+                  variant: FButtonVariant.ghost,
+                  size: FButtonSizeVariant.xs,
+                  onPress: onJumpToSource,
+                  child: const Icon(FLucideIcons.arrowUpRight, size: 13),
+                ),
+              ],
+              const SizedBox(width: 6),
+              Icon(
+                FLucideIcons.chevronRight,
+                size: 13,
+                color: theme.colors.mutedForeground,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens a padded modal dialog showing the full Markdown body, PR, files, and links of [deliverable].
+Future<void> showArtifactDetailDialog(
+  BuildContext context,
+  DeliverableView deliverable, {
+  ValueChanged<String>? onOpenFilePath,
+  VoidCallback? onJumpToSource,
+  VoidCallback? onJumpToPlan,
+}) async {
+  final toast = ActionToastScope.maybeOf(context);
+  await showFDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogCtx, style, animation) => FDialog(
+      style: style,
+      animation: animation,
+      constraints: responsiveDialogConstraints(
+        dialogCtx,
+        minWidth: 480,
+        maxWidth: 680,
+      ),
+      builder: (_, _) => _ArtifactDetailDialogBody(
+        deliverable: deliverable,
+        toast: toast,
+        onOpenFilePath: onOpenFilePath,
+        onJumpToSource: onJumpToSource,
+        onJumpToPlan: onJumpToPlan,
+      ),
+    ),
+  );
+}
+
+class _ArtifactDetailDialogBody extends StatelessWidget {
+  final DeliverableView deliverable;
+  final ActionToastController? toast;
+  final ValueChanged<String>? onOpenFilePath;
+  final VoidCallback? onJumpToSource;
+  final VoidCallback? onJumpToPlan;
+
+  const _ArtifactDetailDialogBody({
+    required this.deliverable,
+    required this.toast,
+    this.onOpenFilePath,
+    this.onJumpToSource,
+    this.onJumpToPlan,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final d = deliverable;
+    final files = d.allFilePaths;
+    final kindLabel = _deliverableKindLabel(d.kind);
+    final statusBadge = d.status != 'ready' ? _statusBadgeInfo(d.status) : null;
+    final copyable = (d.body != null && d.body!.trim().isNotEmpty)
+        ? d.body!.trim()
+        : (d.pr ?? (files.isNotEmpty ? files.join('\n') : d.links.join('\n')));
+
+    return Padding(
+      key: const Key('shell.artifactDialog'),
+      padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: responsiveDialogMaxHeight(
+            context,
+            maxHeight: 620,
+            reservedHeight: 38,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: context.visualTokens.hairline),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          d.title ?? '产物 #${d.reportId}',
+                          style: theme.typography.body.md.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (d.curated)
+                              FBadge(
+                                variant: FBadgeVariant.secondary,
+                                child: const Text('精选产物'),
+                              ),
+                            if (kindLabel != null)
+                              FBadge(
+                                variant: FBadgeVariant.outline,
+                                child: Text(kindLabel),
+                              ),
+                            if (statusBadge != null)
+                              FBadge(
+                                variant: statusBadge.$2,
+                                child: Text(statusBadge.$1),
+                              ),
+                            if (d.role != null && d.role!.isNotEmpty)
+                              FBadge(
+                                variant: FBadgeVariant.secondary,
+                                child: Text(d.role!),
+                              ),
+                            if (d.project != null && d.project!.isNotEmpty)
+                              FBadge(
+                                variant: FBadgeVariant.outline,
+                                child: Text(d.project!),
+                              ),
+                            FBadge(
+                              variant: FBadgeVariant.outline,
+                              child: Text(d.ticketTitle ?? d.ticketId),
+                            ),
+                            if (formatMessageTime(d.at) case final time?)
+                              Text(
+                                time,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  color: theme.colors.mutedForeground,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AppIconButton(
+                    semanticLabel: '关闭',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: () => Navigator.of(context).pop(),
+                    child: const Icon(FLucideIcons.x, size: 15),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (d.body != null && d.body!.trim().isNotEmpty)
+                      MarkdownMessageBody(
+                        data: d.body!,
+                        style: theme.typography.body.sm.copyWith(height: 1.55),
+                      )
+                    else
+                      Text(
+                        '该条目仅包含关联文件、链接或 PR。',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                    if (d.pr != null ||
+                        files.isNotEmpty ||
+                        d.links.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (d.pr != null)
+                            FButton(
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              prefix: const Icon(
+                                FLucideIcons.gitPullRequest,
+                                size: 12,
+                              ),
+                              onPress: () {
+                                Clipboard.setData(ClipboardData(text: d.pr!));
+                                toast?.showInfo('已复制 PR 链接');
+                              },
+                              child: Text(d.pr!),
+                            ),
+                          for (var i = 0; i < files.length; i++)
+                            FButton(
+                              key: Key('shell.artifactDialog.openFile.$i'),
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              prefix: const Icon(
+                                FLucideIcons.folderOpen,
+                                size: 12,
+                              ),
+                              onPress: () {
+                                final path = files[i];
+                                if (onOpenFilePath != null) {
+                                  Navigator.of(context).pop();
+                                  onOpenFilePath!(path);
+                                } else {
+                                  Clipboard.setData(ClipboardData(text: path));
+                                  toast?.showInfo('已复制文件路径');
+                                }
+                              },
+                              child: Text(artifactFileBasename(files[i])),
+                            ),
+                          for (final link in d.links)
+                            FButton(
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              prefix: const Icon(
+                                FLucideIcons.externalLink,
+                                size: 12,
+                              ),
+                              onPress: () {
+                                Clipboard.setData(ClipboardData(text: link));
+                                toast?.showInfo('已复制链接');
+                              },
+                              child: Text(link),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.only(top: 12),
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: context.visualTokens.hairline),
+                ),
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (onJumpToSource != null)
+                    FButton(
+                      key: const Key('shell.artifactDialog.jumpToSource'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.sm,
+                      mainAxisSize: MainAxisSize.min,
+                      prefix: const Icon(FLucideIcons.arrowUpRight, size: 13),
+                      onPress: () {
+                        Navigator.of(context).pop();
+                        onJumpToSource!();
+                      },
+                      child: Text(d.hasSourceTicket ? '查看原会话' : '查看所属计划'),
+                    ),
+                  if (onJumpToPlan != null &&
+                      d.hasSourceTicket &&
+                      d.hasSourcePlan)
+                    FButton(
+                      key: const Key('shell.artifactDialog.jumpToPlan'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.sm,
+                      mainAxisSize: MainAxisSize.min,
+                      prefix: const Icon(FLucideIcons.layers, size: 13),
+                      onPress: () {
+                        Navigator.of(context).pop();
+                        onJumpToPlan!();
+                      },
+                      child: const Text('查看所属计划'),
+                    ),
+                  if (copyable.isNotEmpty)
+                    FButton(
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.sm,
+                      mainAxisSize: MainAxisSize.min,
+                      prefix: const Icon(FLucideIcons.copy, size: 13),
+                      onPress: () {
+                        Clipboard.setData(ClipboardData(text: copyable));
+                        toast?.showInfo('已复制产物内容');
+                      },
+                      child: const Text('复制内容'),
+                    ),
+                  FButton(
+                    key: const Key('shell.artifactDialog.close'),
+                    size: FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => Navigator.of(context).pop(),
+                    child: const Text('关闭'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

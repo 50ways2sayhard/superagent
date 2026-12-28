@@ -1,0 +1,495 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/models/hub_models.dart';
+import '../../../connect/state/connection_bloc.dart';
+import '../../state/governance_bloc.dart';
+import '../../state/governance_search_query.dart';
+import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/markdown_message_body.dart';
+import '../../../../core/widgets/structured_search_bar.dart';
+
+/// Visual browser for machine-local Skills (`workers.yaml` `skills.local`, E8).
+class SkillsStage extends StatefulWidget {
+  final HubConnectionState conn;
+  final GovernanceState gov;
+  final ScrollController scrollController;
+
+  const SkillsStage({
+    super.key,
+    required this.conn,
+    required this.gov,
+    required this.scrollController,
+  });
+
+  @override
+  State<SkillsStage> createState() => _SkillsStageState();
+}
+
+class _SkillsStageState extends State<SkillsStage> {
+  String _query = '';
+  String? _selectedSkillName;
+  String _selectedFilePath = 'SKILL.md';
+  SkillFileView? _loadedFile;
+  bool _loadingFile = false;
+  String? _fileError;
+  bool _frontmatterExpanded = false;
+  int _loadSeq = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.gov.skills.isNotEmpty) {
+      _selectSkill(widget.gov.skills.first, notify: false);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SkillsStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.gov.skills.isEmpty) {
+      _selectedSkillName = null;
+      _loadedFile = null;
+      return;
+    }
+    if (_selectedSkillName == null ||
+        !widget.gov.skills.any((s) => s.name == _selectedSkillName)) {
+      _selectSkill(widget.gov.skills.first, notify: false);
+    }
+  }
+
+  void _selectSkill(LocalSkillSummaryView skill, {bool notify = true}) {
+    final defaultPath = skill.files.contains('SKILL.md')
+        ? 'SKILL.md'
+        : (skill.files.isNotEmpty ? skill.files.first : 'SKILL.md');
+    void apply() {
+      _selectedSkillName = skill.name;
+      _selectedFilePath = defaultPath;
+      _loadedFile = null;
+      _fileError = null;
+      _frontmatterExpanded = false;
+    }
+
+    if (notify) {
+      setState(apply);
+    } else {
+      apply();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_loadFile(skill.name, defaultPath));
+    });
+  }
+
+  Future<void> _loadFile(String skillName, String path) async {
+    final seq = ++_loadSeq;
+    final connBloc = context.read<ConnectionBloc>();
+    final govBloc = context.read<GovernanceBloc>();
+    if (!connBloc.state.isConnected) return;
+    setState(() {
+      _selectedSkillName = skillName;
+      _selectedFilePath = path;
+      _loadingFile = true;
+      _fileError = null;
+    });
+    try {
+      final file = await govBloc.readSkillFile(name: skillName, path: path);
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _loadedFile = file;
+        _loadingFile = false;
+      });
+    } catch (e) {
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _loadingFile = false;
+        _fileError = formatHubError(e);
+      });
+    }
+  }
+
+  List<LocalSkillSummaryView> _filteredSkills() {
+    final parsed = parseSkillSearchQuery(_query);
+    return widget.gov.skills
+        .where((s) => matchesSkillSearchQuery(parsed, s))
+        .toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final isAdmin = widget.conn.user?.admin == true;
+    final filtered = _filteredSkills();
+    final selectedSkill = widget.gov.skills
+        .where((s) => s.name == _selectedSkillName)
+        .firstOrNull;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 780;
+        final toolbar = _buildToolbar(context, theme, isAdmin);
+        final listPane = _buildListPane(theme, filtered);
+        final viewerPane = _buildViewerPane(context, theme, selectedSkill);
+
+        return SingleChildScrollView(
+          key: const Key('shell.skillsStage'),
+          controller: widget.scrollController,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              toolbar,
+              const SizedBox(height: 12),
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 280, child: listPane),
+                    const SizedBox(width: 14),
+                    Expanded(child: viewerPane),
+                  ],
+                )
+              else ...[
+                listPane,
+                const SizedBox(height: 12),
+                viewerPane,
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildToolbar(BuildContext context, FThemeData theme, bool isAdmin) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: StructuredSearchBar(
+            query: _query,
+            schema: kSkillSearchSchema,
+            facets: buildSkillSearchFacets(widget.gov.skills),
+            fieldKey: const Key('shell.skills.searchField'),
+            clearButtonKey: const Key('shell.skills.searchField.clear'),
+            filterToggleKey: const Key('shell.skills.filterToggle'),
+            suggestionsKey: const Key('shell.skills.suggestions'),
+            activeFiltersKey: const Key('shell.skills.activeFilters'),
+            suggestionKeyPrefix: 'shell.skills.suggestion',
+            chipKeyPrefix: 'shell.skills.chip',
+            hint: '搜索技能，或输入 bind: capability:…',
+            onQueryChanged: (q) => setState(() => _query = q),
+          ),
+        ),
+        if (isAdmin && widget.gov.skillsReloadable) ...[
+          const SizedBox(width: 8),
+          FButton(
+            key: const Key('shell.skills.reloadButton'),
+            variant: FButtonVariant.outline,
+            size: FButtonSizeVariant.xs,
+            mainAxisSize: MainAxisSize.min,
+            prefix: const Icon(FLucideIcons.refreshCw, size: 12),
+            onPress: widget.gov.isLoading
+                ? null
+                : () => context.read<GovernanceBloc>().add(
+                    const GovernanceSkillsReloadRequested(),
+                  ),
+            child: const Text('刷新'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildListPane(FThemeData theme, List<LocalSkillSummaryView> skills) {
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '已加载技能 (${skills.length})',
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (skills.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Text(
+                  widget.gov.skills.isEmpty
+                      ? '当前未配置本地 Skills。\n可在 workers.yaml 的 skills.local 中添加技能目录。'
+                      : '没有匹配当前筛选条件的技能。',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+              )
+            else
+              for (final s in skills) _buildSkillTile(theme, s),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSkillTile(FThemeData theme, LocalSkillSummaryView s) {
+    final tokens = context.visualTokens;
+    final selected = s.name == _selectedSkillName;
+    final shortHash = s.version.length > 12
+        ? s.version.substring(0, 12)
+        : s.version;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: FocusableInteractiveControl(
+        key: Key('shell.skills.item.${s.name}'),
+        borderRadius: BorderRadius.circular(10),
+        selected: selected,
+        onTap: () => _selectSkill(s),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: selected ? tokens.active : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      s.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  FBadge(
+                    variant: s.bind == 'always'
+                        ? FBadgeVariant.secondary
+                        : FBadgeVariant.outline,
+                    child: Text(s.bind == 'always' ? '始终' : '匹配'),
+                  ),
+                ],
+              ),
+              if (s.description != null && s.description!.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  s.description!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 11,
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 4),
+              Text(
+                '${s.files.length} 个文件 · $shortHash',
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 10,
+                  fontFamily: 'monospace',
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildViewerPane(
+    BuildContext context,
+    FThemeData theme,
+    LocalSkillSummaryView? skill,
+  ) {
+    final tokens = context.visualTokens;
+    if (skill == null) {
+      return FCard(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            '从左侧选择一个本地技能以浏览 SKILL.md 与关联文件。',
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final file = _loadedFile;
+    final isMarkdown = _selectedFilePath.toLowerCase().endsWith('.md');
+    final split = (file != null && isMarkdown)
+        ? SkillFileView.splitFrontmatter(file.content)
+        : null;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(FLucideIcons.fileText, size: 14),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${skill.name} / $_selectedFilePath',
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.sm.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                ),
+                if (skill.whenCapability != null)
+                  FBadge(
+                    variant: FBadgeVariant.outline,
+                    child: Text(skill.whenCapability!),
+                  ),
+              ],
+            ),
+            if (skill.files.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final rel in skill.files)
+                    FButton(
+                      key: Key('shell.skills.file.$rel'),
+                      variant: rel == _selectedFilePath
+                          ? FButtonVariant.primary
+                          : FButtonVariant.outline,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () => unawaited(_loadFile(skill.name, rel)),
+                      child: Text(rel),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 12),
+            if (_loadingFile)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 20),
+                child: Center(
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: FCircularProgress(
+                      size: FCircularProgressSizeVariant.xs,
+                    ),
+                  ),
+                ),
+              )
+            else if (_fileError != null)
+              AsyncErrorCard(
+                key: const Key('shell.skills.fileErrorCard'),
+                title: '读取文件失败',
+                message: _fileError!,
+                retryButtonKey: const Key('shell.skills.fileRetry'),
+                onRetry: () =>
+                    unawaited(_loadFile(skill.name, _selectedFilePath)),
+              )
+            else if (file != null) ...[
+              if (split != null && split.frontmatter.isNotEmpty) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.card,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      FocusableInteractiveControl(
+                        key: const Key('shell.skills.frontmatterToggle'),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
+                        expanded: _frontmatterExpanded,
+                        onTap: () => setState(
+                          () => _frontmatterExpanded = !_frontmatterExpanded,
+                        ),
+                        child: Row(
+                          children: [
+                            AnimatedDisclosureChevron(
+                              expanded: _frontmatterExpanded,
+                              size: 13,
+                              color: theme.colors.mutedForeground,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '元数据 Frontmatter (${split.frontmatter.length})',
+                              style: theme.typography.body.xs.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      AnimatedDisclosure(
+                        expanded: _frontmatterExpanded,
+                        builder: (_) => Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final e in split.frontmatter.entries)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 2),
+                                  child: Text(
+                                    '${e.key}: ${e.value}',
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontFamily: 'monospace',
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (isMarkdown && split != null)
+                MarkdownMessageBody(data: split.body)
+              else
+                SelectableText(
+                  file.content,
+                  style: theme.typography.body.xs.copyWith(
+                    fontFamily: 'monospace',
+                    height: 1.45,
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

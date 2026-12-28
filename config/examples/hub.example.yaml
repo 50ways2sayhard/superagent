@@ -1,0 +1,42 @@
+# Hub configuration (~/.superagent/hub.yaml).
+# Most settings are optional; sibling files (`workers.yaml`, `roles.yaml`, `projects.yaml`,
+# `capabilities.yaml`, `rules.yaml`) placed next to `hub.db` are auto-discovered automatically.
+port: 8787
+public_url: http://localhost:8787
+db: hub.db
+
+admin:
+  login: alice
+  # token_sha256 is written automatically by `superagent init`.
+
+# Logins allowed to start tasks from GitHub / external sources (admin is always allowed).
+allowlist: []
+
+# Optional explicit paths (relative to this file) if not using sibling auto-discovery:
+# runner_config: workers.yaml
+# roles: roles.yaml
+# projects: projects.yaml
+# settings: capabilities.yaml
+# rules: rules.yaml
+
+# Optional durable Main Session (Router) powered by pi-durable (`~/.pi/agent/models.json`):
+# main_session:
+#   model: anthropic/claude-sonnet-4-6
+#   agent_dir: ~/.pi/agent
+
+# Optional GitHub webhook & reply integration (requires both token and webhook_secret):
+# github:
+#   token: ghp_xxx
+#   webhook_secret: your-webhook-secret
+#   bot_login: superagent
+#   repos:
+#     - your-org/*
+
+# Optional scheduled triggers:
+# cron:
+#   - job: daily-digest
+#     at: ["09:00"]
+
+# Optional engine timing overrides (positive milliseconds with _ms suffix):
+# timing:
+#   retry_base_ms: 300000

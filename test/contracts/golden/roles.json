@@ -1,0 +1,55 @@
+{
+  "roles": [
+    {
+      "id": "role_00000001",
+      "name": "coder",
+      "prompt": "Write clean code",
+      "model": {
+        "provider": {
+          "name": "anthropic",
+          "kind": "approved_saas"
+        },
+        "modelId": "claude-sonnet-4-6"
+      },
+      "workers": [
+        "claude-high"
+      ],
+      "collaboration": "solo"
+    },
+    {
+      "id": "role_00000002",
+      "name": "researcher",
+      "prompt": "Research thoroughly",
+      "model": {
+        "provider": {
+          "name": "anthropic",
+          "kind": "approved_saas"
+        },
+        "modelId": "claude-sonnet-4-6"
+      },
+      "workers": [
+        "claude-high"
+      ],
+      "collaboration": "solo"
+    }
+  ],
+  "profiles": [
+    {
+      "id": "claude-high",
+      "agent": "claude_code",
+      "provider": {
+        "name": "anthropic",
+        "kind": "approved_saas"
+      },
+      "satisfies": [
+        "coder.high"
+      ],
+      "capabilities": [
+        "tools:write"
+      ]
+    }
+  ],
+  "capabilityClasses": [
+    "coder.high"
+  ]
+}

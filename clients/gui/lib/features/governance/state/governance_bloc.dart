@@ -1,0 +1,2141 @@
+import 'dart:async';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../../data/repositories/governance_repository.dart';
+import '../../../data/repositories/workspace_fs_repository.dart';
+import '../../../data/sync/connection_session_port.dart';
+import '../../../data/sync/hub_sync_coordinator.dart';
+
+/// Roles, projects, and worker profiles of the connected Hub.
+class GovernanceState extends Equatable {
+  final List<RoleView> roles;
+  final String? defaultRole;
+  final List<ProjectView> projects;
+  final List<CronJobView> cronJobs;
+  final bool cronConfigurable;
+  final List<HookConfigView> hooks;
+  final bool hooksConfigurable;
+  final List<HookRunView> hookRuns;
+  final List<IntegrationView> integrations;
+  final List<IntegrationDriverView> integrationDrivers;
+  final List<InstalledPluginView> installedPlugins;
+  final bool integrationsConfigurable;
+  final List<ExternalWatchView> watches;
+  final List<ScheduledWakeupView> wakeups;
+  final String? testingIntegrationId;
+  final IntegrationTestResultView? lastIntegrationTestResult;
+  final List<LocalSkillSummaryView> skills;
+  final bool skillsReloadable;
+  final List<RuntimeProbeView> runtimeProbes;
+  final bool probingRuntimes;
+  final List<FleetProfileView> profiles;
+  final ModelCatalogView? modelCatalog;
+  final MainSessionModelView? mainSessionModel;
+  final bool mainSessionConfigurable;
+  final bool isLoading;
+  final bool hasLoaded;
+  final bool isSaving;
+  final int saveSuccessNonce;
+  final int integrationSyncSuccessNonce;
+  final int saveErrorNonce;
+  final String? lastSaveAction;
+  final String? lastSaveTargetId;
+  final String? saveError;
+  final ({String roleName, List<String> activeTickets})? pendingForceDeleteRole;
+  final List<String> lastClearedProjectOwners;
+
+  const GovernanceState({
+    this.roles = const [],
+    this.defaultRole,
+    this.projects = const [],
+    this.cronJobs = const [],
+    this.cronConfigurable = false,
+    this.hooks = const [],
+    this.hooksConfigurable = false,
+    this.hookRuns = const [],
+    this.integrations = const [],
+    this.integrationDrivers = const [],
+    this.installedPlugins = const [],
+    this.integrationsConfigurable = false,
+    this.watches = const [],
+    this.wakeups = const [],
+    this.testingIntegrationId,
+    this.lastIntegrationTestResult,
+    this.skills = const [],
+    this.skillsReloadable = false,
+    this.runtimeProbes = const [],
+    this.probingRuntimes = false,
+    this.profiles = const [],
+    this.modelCatalog,
+    this.mainSessionModel,
+    this.mainSessionConfigurable = false,
+    this.isLoading = false,
+    this.hasLoaded = false,
+    this.isSaving = false,
+    this.saveSuccessNonce = 0,
+    this.integrationSyncSuccessNonce = 0,
+    this.saveErrorNonce = 0,
+    this.lastSaveAction,
+    this.lastSaveTargetId,
+    this.saveError,
+    this.pendingForceDeleteRole,
+    this.lastClearedProjectOwners = const [],
+  });
+
+  /// Looks up the configured avatar string (emoji or image URL) for [roleName].
+  String? avatarForRole(String? roleName) {
+    final name = roleName?.trim();
+    if (name == null || name.isEmpty) return null;
+    for (final role in roles) {
+      if (role.name == name) return role.avatar;
+    }
+    return null;
+  }
+
+  ProjectView? projectById(String? id) {
+    final target = id?.trim();
+    if (target == null || target.isEmpty) return null;
+    for (final p in projects) {
+      if (p.id == target) return p;
+    }
+    return null;
+  }
+
+  ProjectView? projectByName(String? name) {
+    final n = name?.trim();
+    if (n == null || n.isEmpty) return null;
+    for (final p in projects) {
+      if (p.name == n) return p;
+    }
+    return null;
+  }
+
+  List<HookConfigView> hooksForProject(ProjectView project) {
+    final pid = project.id?.trim();
+    return hooks.where((h) {
+      if (h.scope != 'project') return false;
+      if (pid != null && pid.isNotEmpty && h.projectId == pid) return true;
+      return h.project == project.name;
+    }).toList();
+  }
+
+  /// Distinct project scopes across all configured projects and [tickets],
+  /// for filtering in the Board and Sidebar.
+  List<String> projectScopesWith(Iterable<TicketSummary> tickets) {
+    final seen = <String>{
+      for (final p in projects) p.name,
+      for (final t in tickets) t.projectLabel,
+    };
+    return seen.toList()..sort();
+  }
+
+  GovernanceState copyWith({
+    List<RoleView>? roles,
+    String? defaultRole,
+    bool clearDefaultRole = false,
+    List<ProjectView>? projects,
+    List<CronJobView>? cronJobs,
+    bool? cronConfigurable,
+    List<HookConfigView>? hooks,
+    bool? hooksConfigurable,
+    List<HookRunView>? hookRuns,
+    List<IntegrationView>? integrations,
+    List<IntegrationDriverView>? integrationDrivers,
+    List<InstalledPluginView>? installedPlugins,
+    bool? integrationsConfigurable,
+    List<ExternalWatchView>? watches,
+    List<ScheduledWakeupView>? wakeups,
+    String? testingIntegrationId,
+    bool clearTestingIntegrationId = false,
+    IntegrationTestResultView? lastIntegrationTestResult,
+    bool clearLastIntegrationTestResult = false,
+    List<LocalSkillSummaryView>? skills,
+    bool? skillsReloadable,
+    List<RuntimeProbeView>? runtimeProbes,
+    bool? probingRuntimes,
+    List<FleetProfileView>? profiles,
+    ModelCatalogView? modelCatalog,
+    MainSessionModelView? mainSessionModel,
+    bool clearMainSessionModel = false,
+    bool? mainSessionConfigurable,
+    bool? isLoading,
+    bool? hasLoaded,
+    bool? isSaving,
+    int? saveSuccessNonce,
+    int? integrationSyncSuccessNonce,
+    int? saveErrorNonce,
+    String? lastSaveAction,
+    bool clearLastSaveAction = false,
+    String? lastSaveTargetId,
+    bool clearLastSaveTargetId = false,
+    String? saveError,
+    bool clearSaveError = false,
+    ({String roleName, List<String> activeTickets})? pendingForceDeleteRole,
+    bool clearPendingForceDeleteRole = false,
+    List<String>? lastClearedProjectOwners,
+  }) {
+    return GovernanceState(
+      roles: roles ?? this.roles,
+      defaultRole: clearDefaultRole ? null : (defaultRole ?? this.defaultRole),
+      projects: projects ?? this.projects,
+      cronJobs: cronJobs ?? this.cronJobs,
+      cronConfigurable: cronConfigurable ?? this.cronConfigurable,
+      hooks: hooks ?? this.hooks,
+      hooksConfigurable: hooksConfigurable ?? this.hooksConfigurable,
+      hookRuns: hookRuns ?? this.hookRuns,
+      integrations: integrations ?? this.integrations,
+      integrationDrivers: integrationDrivers ?? this.integrationDrivers,
+      installedPlugins: installedPlugins ?? this.installedPlugins,
+      integrationsConfigurable:
+          integrationsConfigurable ?? this.integrationsConfigurable,
+      watches: watches ?? this.watches,
+      wakeups: wakeups ?? this.wakeups,
+      testingIntegrationId: clearTestingIntegrationId
+          ? null
+          : (testingIntegrationId ?? this.testingIntegrationId),
+      lastIntegrationTestResult: clearLastIntegrationTestResult
+          ? null
+          : (lastIntegrationTestResult ?? this.lastIntegrationTestResult),
+      skills: skills ?? this.skills,
+      skillsReloadable: skillsReloadable ?? this.skillsReloadable,
+      runtimeProbes: runtimeProbes ?? this.runtimeProbes,
+      probingRuntimes: probingRuntimes ?? this.probingRuntimes,
+      profiles: profiles ?? this.profiles,
+      modelCatalog: modelCatalog ?? this.modelCatalog,
+      mainSessionModel: clearMainSessionModel
+          ? null
+          : (mainSessionModel ?? this.mainSessionModel),
+      mainSessionConfigurable:
+          mainSessionConfigurable ?? this.mainSessionConfigurable,
+      isLoading: isLoading ?? this.isLoading,
+      hasLoaded: hasLoaded ?? this.hasLoaded,
+      isSaving: isSaving ?? this.isSaving,
+      saveSuccessNonce: saveSuccessNonce ?? this.saveSuccessNonce,
+      integrationSyncSuccessNonce:
+          integrationSyncSuccessNonce ?? this.integrationSyncSuccessNonce,
+      saveErrorNonce: saveErrorNonce ?? this.saveErrorNonce,
+      lastSaveAction: clearLastSaveAction
+          ? null
+          : (lastSaveAction ?? this.lastSaveAction),
+      lastSaveTargetId: clearLastSaveTargetId
+          ? null
+          : (lastSaveTargetId ?? this.lastSaveTargetId),
+      saveError: clearSaveError ? null : (saveError ?? this.saveError),
+      pendingForceDeleteRole: clearPendingForceDeleteRole
+          ? null
+          : (pendingForceDeleteRole ?? this.pendingForceDeleteRole),
+      lastClearedProjectOwners:
+          lastClearedProjectOwners ?? this.lastClearedProjectOwners,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    roles,
+    defaultRole,
+    projects,
+    cronJobs,
+    cronConfigurable,
+    hooks,
+    hooksConfigurable,
+    hookRuns,
+    integrations,
+    integrationDrivers,
+    installedPlugins,
+    integrationsConfigurable,
+    watches,
+    wakeups,
+    testingIntegrationId,
+    lastIntegrationTestResult,
+    skills,
+    skillsReloadable,
+    runtimeProbes,
+    probingRuntimes,
+    profiles,
+    modelCatalog,
+    mainSessionModel,
+    mainSessionConfigurable,
+    isLoading,
+    hasLoaded,
+    isSaving,
+    saveSuccessNonce,
+    integrationSyncSuccessNonce,
+    saveErrorNonce,
+    lastSaveAction,
+    lastSaveTargetId,
+    saveError,
+    pendingForceDeleteRole,
+    lastClearedProjectOwners,
+  ];
+}
+
+sealed class GovernanceEvent extends Equatable {
+  const GovernanceEvent();
+
+  @override
+  List<Object?> get props => [];
+}
+
+final class GovernanceRoleSaved extends GovernanceEvent {
+  final RoleView role;
+  final String? renameFrom;
+
+  const GovernanceRoleSaved({required this.role, this.renameFrom});
+
+  @override
+  List<Object?> get props => [role, renameFrom];
+}
+
+final class GovernanceRoleDeleted extends GovernanceEvent {
+  final String name;
+  final bool force;
+
+  const GovernanceRoleDeleted(this.name, {this.force = false});
+
+  @override
+  List<Object?> get props => [name, force];
+}
+
+final class GovernanceSaveErrorCleared extends GovernanceEvent {
+  const GovernanceSaveErrorCleared();
+}
+
+final class GovernanceForceDeleteDismissed extends GovernanceEvent {
+  const GovernanceForceDeleteDismissed();
+}
+
+final class GovernanceProjectSaved extends GovernanceEvent {
+  final ProjectView project;
+  final String? renameFrom;
+
+  const GovernanceProjectSaved({required this.project, this.renameFrom});
+
+  @override
+  List<Object?> get props => [project, renameFrom];
+}
+
+final class GovernanceProjectDeleted extends GovernanceEvent {
+  final String name;
+  final String? projectId;
+
+  const GovernanceProjectDeleted(this.name, {this.projectId});
+
+  @override
+  List<Object?> get props => [name, projectId];
+}
+
+final class GovernanceProfileSaved extends GovernanceEvent {
+  final FleetProfileView profile;
+  final String? renameFrom;
+
+  const GovernanceProfileSaved({required this.profile, this.renameFrom});
+
+  @override
+  List<Object?> get props => [profile, renameFrom];
+}
+
+final class GovernanceProfileDeleted extends GovernanceEvent {
+  final String id;
+
+  const GovernanceProfileDeleted(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}
+
+final class GovernanceMainSessionModelSaved extends GovernanceEvent {
+  final MainSessionModelView model;
+
+  const GovernanceMainSessionModelSaved(this.model);
+
+  @override
+  List<Object?> get props => [model];
+}
+
+final class GovernanceMainSessionActivated extends GovernanceEvent {
+  final String provider;
+  final String modelId;
+  final String? apiKey;
+  final String? baseUrl;
+  final String? api;
+  final String? thinkingLevel;
+
+  const GovernanceMainSessionActivated({
+    required this.provider,
+    required this.modelId,
+    this.apiKey,
+    this.baseUrl,
+    this.api,
+    this.thinkingLevel,
+  });
+
+  // Intentionally omit `apiKey` from props/stringification so raw credentials
+  // never appear in BLoC observer logs or state snapshots.
+  @override
+  List<Object?> get props => [provider, modelId, baseUrl, api, thinkingLevel];
+}
+
+final class GovernanceCronJobSaved extends GovernanceEvent {
+  final CronJobView job;
+  final String? renameFrom;
+
+  const GovernanceCronJobSaved({required this.job, this.renameFrom});
+
+  @override
+  List<Object?> get props => [job, renameFrom];
+}
+
+final class GovernanceCronJobDeleted extends GovernanceEvent {
+  final String job;
+
+  const GovernanceCronJobDeleted(this.job);
+
+  @override
+  List<Object?> get props => [job];
+}
+
+final class GovernanceCronJobRunNow extends GovernanceEvent {
+  final String job;
+
+  const GovernanceCronJobRunNow(this.job);
+
+  @override
+  List<Object?> get props => [job];
+}
+
+final class GovernanceHookSaved extends GovernanceEvent {
+  final HookConfigView hook;
+  final String? renameFrom;
+
+  const GovernanceHookSaved({required this.hook, this.renameFrom});
+
+  @override
+  List<Object?> get props => [hook, renameFrom];
+}
+
+final class GovernanceHookDeleted extends GovernanceEvent {
+  final String id;
+
+  const GovernanceHookDeleted(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}
+
+final class GovernanceHookRunsRequested extends GovernanceEvent {
+  final int? planId;
+  final String? hookId;
+  final String? projectId;
+  final String? status;
+
+  const GovernanceHookRunsRequested({
+    this.planId,
+    this.hookId,
+    this.projectId,
+    this.status,
+  });
+
+  @override
+  List<Object?> get props => [planId, hookId, projectId, status];
+}
+
+final class GovernanceHookRunRetried extends GovernanceEvent {
+  final String runId;
+
+  const GovernanceHookRunRetried(this.runId);
+
+  @override
+  List<Object?> get props => [runId];
+}
+
+final class GovernanceIntegrationSaved extends GovernanceEvent {
+  final IntegrationView integration;
+  final String? renameFrom;
+  final List<String>? clearSecrets;
+
+  const GovernanceIntegrationSaved({
+    required this.integration,
+    this.renameFrom,
+    this.clearSecrets,
+  });
+
+  @override
+  List<Object?> get props => [integration, renameFrom, clearSecrets];
+}
+
+final class GovernanceIntegrationDeleted extends GovernanceEvent {
+  final String id;
+  final bool force;
+
+  const GovernanceIntegrationDeleted(this.id, {this.force = false});
+
+  @override
+  List<Object?> get props => [id, force];
+}
+
+final class GovernanceIntegrationTested extends GovernanceEvent {
+  final String? id;
+  final IntegrationView? integration;
+  final List<String>? clearSecrets;
+
+  const GovernanceIntegrationTested({
+    this.id,
+    this.integration,
+    this.clearSecrets,
+  });
+
+  @override
+  List<Object?> get props => [id, integration, clearSecrets];
+}
+
+final class GovernanceIntegrationsSynced extends GovernanceEvent {
+  final String? id;
+
+  const GovernanceIntegrationsSynced({this.id});
+
+  @override
+  List<Object?> get props => [id];
+}
+
+final class GovernanceIntegrationsReloadRequested extends GovernanceEvent {
+  const GovernanceIntegrationsReloadRequested();
+}
+
+final class GovernanceWatchCancelled extends GovernanceEvent {
+  final String id;
+  final String kind; // 'watch' | 'wakeup'
+
+  const GovernanceWatchCancelled({required this.id, this.kind = 'watch'});
+
+  @override
+  List<Object?> get props => [id, kind];
+}
+
+final class GovernanceSkillsReloadRequested extends GovernanceEvent {
+  const GovernanceSkillsReloadRequested();
+}
+
+final class GovernanceRuntimesProbeRequested extends GovernanceEvent {
+  const GovernanceRuntimesProbeRequested();
+}
+
+/// The connection finished a connect/refresh; reload everything.
+final class _GovernanceSynced extends GovernanceEvent {
+  const _GovernanceSynced();
+}
+
+/// The Hub pushed one or more `hub.changed` invalidations for governance data
+/// (a role, project, profile, cron job, skill, hook, integration, watch, or the
+/// main-session model mutated server-side — e.g. by the Router's own `sa_*`
+/// tools or another client).
+final class _GovernanceRemoteChanged extends GovernanceEvent {
+  final Set<String> kinds;
+
+  const _GovernanceRemoteChanged(this.kinds);
+
+  @override
+  List<Object?> get props => [kinds];
+}
+
+/// The connection was dropped; forget the previous Hub's data.
+final class _GovernanceReset extends GovernanceEvent {
+  const _GovernanceReset();
+}
+
+/// `hub.changed` kinds whose data [GovernanceBloc] holds.
+const _governanceChangeKinds = {
+  'roles',
+  'projects',
+  'profiles',
+  'cron',
+  'hooks',
+  'hook_run',
+  'skills',
+  'main_session',
+  'integrations',
+  'watches',
+};
+
+/// Loads and edits roles, projects and fleet data for the session owned by
+/// [ConnectionBloc].
+///
+/// Reloads whenever the connection completes a connect or refresh
+/// ([HubConnectionState.syncGeneration] changes) and resets when the session ends.
+/// Failures are reported to the connection's error banner through
+/// [ConnectionErrorReported]; a successful action clears it, matching the
+/// connection's own actions.
+class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
+  final ConnectionSessionPort _connection;
+  final Duration remoteChangeDebounce;
+  late final HubSyncCoordinator _sync;
+  final Set<String> _pendingRemoteKinds = <String>{};
+  Timer? _remoteChangeDebounceTimer;
+  bool _remoteReloadActive = false;
+
+  GovernanceBloc({
+    required ConnectionSessionPort connection,
+    this.remoteChangeDebounce = const Duration(milliseconds: 200),
+  }) : _connection = connection,
+       super(const GovernanceState()) {
+    on<_GovernanceSynced>(_onSynced);
+    on<_GovernanceRemoteChanged>(_onRemoteChanged);
+    on<_GovernanceReset>(_onReset);
+    on<GovernanceRoleSaved>(_onRoleSaved);
+    on<GovernanceRoleDeleted>(_onRoleDeleted);
+    on<GovernanceSaveErrorCleared>(
+      (event, emit) => emit(
+        state.copyWith(
+          clearSaveError: true,
+          clearLastSaveAction: true,
+          clearLastSaveTargetId: true,
+        ),
+      ),
+    );
+    on<GovernanceForceDeleteDismissed>(
+      (event, emit) => emit(state.copyWith(clearPendingForceDeleteRole: true)),
+    );
+    on<GovernanceProjectSaved>(_onProjectSaved);
+    on<GovernanceProjectDeleted>(_onProjectDeleted);
+    on<GovernanceProfileSaved>(_onProfileSaved);
+    on<GovernanceProfileDeleted>(_onProfileDeleted);
+    on<GovernanceMainSessionModelSaved>(_onMainSessionModelSaved);
+    on<GovernanceMainSessionActivated>(_onMainSessionActivated);
+    on<GovernanceCronJobSaved>(_onCronJobSaved);
+    on<GovernanceCronJobDeleted>(_onCronJobDeleted);
+    on<GovernanceCronJobRunNow>(_onCronJobRunNow);
+    on<GovernanceHookSaved>(_onHookSaved);
+    on<GovernanceHookDeleted>(_onHookDeleted);
+    on<GovernanceHookRunsRequested>(_onHookRunsRequested);
+    on<GovernanceHookRunRetried>(_onHookRunRetried);
+    on<GovernanceIntegrationSaved>(_onIntegrationSaved);
+    on<GovernanceIntegrationDeleted>(_onIntegrationDeleted);
+    on<GovernanceIntegrationTested>(_onIntegrationTested);
+    on<GovernanceIntegrationsSynced>(_onIntegrationsSynced);
+    on<GovernanceIntegrationsReloadRequested>(_onIntegrationsReloadRequested);
+    on<GovernanceWatchCancelled>(_onWatchCancelled);
+    on<GovernanceSkillsReloadRequested>(_onSkillsReloadRequested);
+    on<GovernanceRuntimesProbeRequested>(_onRuntimesProbeRequested);
+    _sync = HubSyncCoordinator(
+      sessionPort: connection,
+      onSync: (session, {required fresh}) => add(const _GovernanceSynced()),
+      onReset: () => add(const _GovernanceReset()),
+      changeFilter: (event) => _governanceChangeKinds.contains(event.kind),
+      onChange: (event, session) {
+        if (!isClosed) {
+          _scheduleRemoteChange(event.kind);
+        }
+      },
+    );
+  }
+
+  /// The narrow governance repository, or null when disconnected.
+  GovernanceRepository? get _client =>
+      _connection.currentSession.repositories?.governance;
+
+  WorkspaceFsRepository? get _fsRepo =>
+      _connection.currentSession.repositories?.workspaceFs;
+
+  /// Loads Hub-level settings (`autoArchiveDays`, `controlConfirmMode`).
+  Future<({int autoArchiveDays, String controlConfirmMode, bool configurable})?>
+  fetchHubSettings() async {
+    final active = _client;
+    if (active == null) return null;
+    return active.hubSettings();
+  }
+
+  /// Saves Hub-level settings (`autoArchiveDays` and/or `controlConfirmMode`).
+  Future<({int autoArchiveDays, String controlConfirmMode})?> saveHubSettings({
+    int? autoArchiveDays,
+    String? controlConfirmMode,
+  }) async {
+    final active = _client;
+    if (active == null) return null;
+    return active.saveHubSettings(
+      autoArchiveDays: autoArchiveDays,
+      controlConfirmMode: controlConfirmMode,
+    );
+  }
+
+  /// Reads a file from a local skill directory.
+  Future<SkillFileView?> readSkillFile({
+    required String name,
+    required String path,
+  }) async {
+    final active = _client;
+    if (active == null) return null;
+    return active.readSkillFile(name: name, path: path);
+  }
+
+  /// Reads the log tail of a lifecycle Hook execution run.
+  Future<HookRunLogView?> readHookRunLog(String runId, {int? tailBytes}) async {
+    final active = _client;
+    if (active == null) return null;
+    return active.hookRunLog(runId, tailBytes: tailBytes);
+  }
+
+  Future<PluginInstallPreviewView> previewPluginInstall({
+    required String source,
+    String? mode,
+    String? ref,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return active.previewPluginInstall(source: source, mode: mode, ref: ref);
+  }
+
+  Future<PluginInstallResultView> installPlugin({
+    required String source,
+    String? mode,
+    String? ref,
+    bool force = false,
+    bool runPrerequisites = false,
+    bool runSetup = true,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final res = await active.installPlugin(
+      source: source,
+      mode: mode,
+      ref: ref,
+      force: force,
+      runPrerequisites: runPrerequisites,
+      runSetup: runSetup,
+    );
+    if (res.ok && !isClosed) {
+      add(const GovernanceIntegrationsReloadRequested());
+    }
+    return res;
+  }
+
+  Future<PluginInstallResultView> setupPlugin({
+    required String id,
+    bool runPrerequisites = false,
+    bool runSetup = true,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final res = await active.setupPlugin(
+      id: id,
+      runPrerequisites: runPrerequisites,
+      runSetup: runSetup,
+    );
+    if (!isClosed) {
+      add(const GovernanceIntegrationsReloadRequested());
+    }
+    return res;
+  }
+
+  Future<PluginInstallResultView> updatePlugin({
+    required String id,
+    String? source,
+    String? ref,
+    bool runPrerequisites = false,
+    bool runSetup = true,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final res = await active.updatePlugin(
+      id: id,
+      source: source,
+      ref: ref,
+      runPrerequisites: runPrerequisites,
+      runSetup: runSetup,
+    );
+    if (!isClosed) {
+      add(const GovernanceIntegrationsReloadRequested());
+    }
+    return res;
+  }
+
+  Future<
+    ({
+      bool ok,
+      String id,
+      List<InstalledPluginView> plugins,
+      List<String> activeIntegrations,
+      String? error,
+    })
+  >
+  removePlugin({required String id, bool force = false}) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final res = await active.removePlugin(id: id, force: force);
+    if (res.ok && !isClosed) {
+      add(const GovernanceIntegrationsReloadRequested());
+    }
+    return res;
+  }
+
+  Future<({bool ok, String id, int reloadedCount, List<String> integrations})>
+  reloadPlugin({required String id}) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final res = await active.reloadPlugin(id: id);
+    if (!isClosed) {
+      add(const GovernanceIntegrationsReloadRequested());
+    }
+    return res;
+  }
+
+  Future<PluginLogsView> readPluginInstallLog({
+    required String id,
+    int? tailBytes,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return active.pluginLogs(id: id, tailBytes: tailBytes);
+  }
+
+  Future<IntegrationAuthBeginView> beginIntegrationAuth({
+    required String id,
+    String? mode,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return active.beginIntegrationAuth(id: id, mode: mode);
+  }
+
+  Future<IntegrationAuthPollView> pollIntegrationAuth({
+    required String id,
+    required String sessionId,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final res = await active.pollIntegrationAuth(id: id, sessionId: sessionId);
+    if (res.status == 'completed' && !isClosed) {
+      add(const GovernanceIntegrationsReloadRequested());
+    }
+    return res;
+  }
+
+  Future<({bool ok, String? message, VaultCredentialSummaryView? vault})>
+  completeIntegrationAuth({
+    required String id,
+    required String sessionId,
+    String? code,
+    String? state,
+    Map<String, String>? params,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final res = await active.completeIntegrationAuth(
+      id: id,
+      sessionId: sessionId,
+      code: code,
+      state: state,
+      params: params,
+    );
+    if (res.ok && !isClosed) {
+      add(const GovernanceIntegrationsReloadRequested());
+    }
+    return res;
+  }
+
+  Future<({bool ok, bool cleared, String? message})> logoutIntegrationAuth({
+    required String id,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final res = await active.logoutIntegrationAuth(id: id);
+    if (res.ok && !isClosed) {
+      add(const GovernanceIntegrationsReloadRequested());
+    }
+    return res;
+  }
+
+  /// Lists remote directories on the Hub host for the directory picker dialog.
+  Future<DirectoryListingView> listDirectories({
+    String? path,
+    bool showHidden = false,
+  }) async {
+    final fs = _fsRepo;
+    if (fs == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return fs.listDirectories(path: path, showHidden: showHidden);
+  }
+
+  void _reportError(Object e, String fallback) {
+    _connection.reportError(formatHubError(e, fallbackPrefix: fallback));
+  }
+
+  void _scheduleRemoteChange(String kind) {
+    if (kind == 'main_session') {
+      _connection.requestHealthRefresh();
+    }
+    _pendingRemoteKinds.add(kind);
+    if (_remoteReloadActive) return;
+    _remoteChangeDebounceTimer?.cancel();
+    _remoteChangeDebounceTimer = Timer(
+      remoteChangeDebounce,
+      _flushPendingRemoteChanges,
+    );
+  }
+
+  void _flushPendingRemoteChanges() {
+    _remoteChangeDebounceTimer = null;
+    if (isClosed || _pendingRemoteKinds.isEmpty || _remoteReloadActive) return;
+    final kinds = Set<String>.unmodifiable(_pendingRemoteKinds);
+    _pendingRemoteKinds.clear();
+    add(_GovernanceRemoteChanged(kinds));
+  }
+
+  void _cancelPendingRemoteChanges() {
+    _remoteChangeDebounceTimer?.cancel();
+    _remoteChangeDebounceTimer = null;
+    _pendingRemoteKinds.clear();
+  }
+
+  Future<void> _onSynced(
+    _GovernanceSynced event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    _cancelPendingRemoteChanges();
+    final active = _client;
+    if (active == null) return;
+    await _loadAll(active, emit, showLoading: true);
+  }
+
+  /// Reloads only the governance slices affected by server-pushed
+  /// invalidations. Mutations are committed before their change event is
+  /// pushed, so a fetch triggered by any event already sees the post-mutation
+  /// state; kinds arriving mid-reload accumulate in [_pendingRemoteKinds] and
+  /// run one coalesced follow-up pass for only those new kinds.
+  Future<void> _onRemoteChanged(
+    _GovernanceRemoteChanged event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    if (_remoteReloadActive) {
+      _pendingRemoteKinds.addAll(event.kinds);
+      return;
+    }
+    _remoteReloadActive = true;
+    var batch = event.kinds;
+    try {
+      while (!isClosed) {
+        await _loadKinds(active, emit, batch);
+        if (isClosed || _pendingRemoteKinds.isEmpty || _client != active) {
+          break;
+        }
+        batch = Set<String>.unmodifiable(_pendingRemoteKinds);
+        _pendingRemoteKinds.clear();
+      }
+    } finally {
+      _remoteReloadActive = false;
+    }
+  }
+
+  void _onReset(_GovernanceReset event, Emitter<GovernanceState> emit) {
+    _cancelPendingRemoteChanges();
+    emit(const GovernanceState());
+  }
+
+  Future<void> _loadKinds(
+    GovernanceRepository active,
+    Emitter<GovernanceState> emit,
+    Set<String> kinds,
+  ) async {
+    if (kinds.isEmpty) return;
+
+    var needRoles = false;
+    var needProjects = false;
+    var needMainSession = false;
+    var needCron = false;
+    var needHooks = false;
+    var needHookRuns = false;
+    var needSkills = false;
+    var needIntegrations = false;
+    var needWatches = false;
+
+    for (final kind in kinds) {
+      switch (kind) {
+        case 'hook_run':
+          needHookRuns = true;
+        case 'watches':
+          needWatches = true;
+        case 'cron':
+          needCron = true;
+        case 'hooks':
+          needHooks = true;
+        case 'skills':
+          needSkills = true;
+        case 'projects':
+          needProjects = true;
+        case 'main_session':
+          needMainSession = true;
+        case 'profiles':
+          needRoles = true;
+        case 'roles':
+          needRoles = true;
+          needProjects = true;
+        case 'integrations':
+          needIntegrations = true;
+          needWatches = true;
+        default:
+          await _loadAll(active, emit, showLoading: false);
+          return;
+      }
+    }
+
+    ({
+      List<RoleView> roles,
+      String? defaultRole,
+      List<FleetProfileView> profiles,
+      ModelCatalogView? models,
+    })?
+    rolesRes;
+    List<ProjectView>? projects;
+    ({
+      MainSessionModelView? model,
+      bool configurable,
+      ModelCatalogView? models,
+    })?
+    mainRes;
+    ({List<CronJobView> jobs, bool configurable})? cronRes;
+    ({List<HookConfigView> hooks, bool configurable})? hooksRes;
+    List<HookRunView>? hookRuns;
+    ({List<LocalSkillSummaryView> skills, bool reloadable})? skillsRes;
+    ({
+      List<IntegrationView> integrations,
+      List<IntegrationDriverView> drivers,
+      List<InstalledPluginView> plugins,
+      bool configurable,
+    })?
+    integrationsRes;
+    ({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})?
+    watchesRes;
+
+    try {
+      final tasks = <Future<void>>[
+        if (needRoles) _fetchRolesSafe(active).then((v) => rolesRes = v),
+        if (needProjects) _fetchProjectsSafe(active).then((v) => projects = v),
+        if (needMainSession)
+          _fetchMainSessionSafe(active).then((v) => mainRes = v),
+        if (needCron) _fetchCronJobsSafe(active).then((v) => cronRes = v),
+        if (needHooks) _fetchHooksSafe(active).then((v) => hooksRes = v),
+        if (needHookRuns) _fetchHookRunsSafe(active).then((v) => hookRuns = v),
+        if (needSkills) _fetchSkillsSafe(active).then((v) => skillsRes = v),
+        if (needIntegrations)
+          _fetchIntegrationsSafe(active).then((v) => integrationsRes = v),
+        if (needWatches) _fetchWatchesSafe(active).then((v) => watchesRes = v),
+      ];
+      await Future.wait(tasks);
+      if (isClosed || _client != active) return;
+      emit(
+        state.copyWith(
+          profiles: rolesRes?.profiles,
+          roles: rolesRes?.roles,
+          defaultRole: rolesRes?.defaultRole,
+          clearDefaultRole: rolesRes != null && rolesRes!.defaultRole == null,
+          modelCatalog: rolesRes?.models ?? mainRes?.models,
+          mainSessionModel: mainRes?.model,
+          clearMainSessionModel: mainRes != null && mainRes!.model == null,
+          mainSessionConfigurable: mainRes?.configurable,
+          projects: projects,
+          cronJobs: cronRes?.jobs,
+          cronConfigurable: cronRes?.configurable,
+          hooks: hooksRes?.hooks,
+          hooksConfigurable: hooksRes?.configurable,
+          hookRuns: hookRuns,
+          integrations: integrationsRes?.integrations,
+          integrationDrivers: integrationsRes?.drivers,
+          installedPlugins: integrationsRes?.plugins,
+          integrationsConfigurable: integrationsRes?.configurable,
+          watches: watchesRes?.watches,
+          wakeups: watchesRes?.wakeups,
+          skills: skillsRes?.skills,
+          skillsReloadable: skillsRes?.reloadable,
+          hasLoaded: true,
+        ),
+      );
+    } catch (e) {
+      if (isClosed || _client != active) return;
+      _connection.reportError(
+        formatHubError(e, fallbackPrefix: _loadKindsErrorPrefix(kinds)),
+      );
+    }
+  }
+
+  String _loadKindsErrorPrefix(Set<String> kinds) {
+    if (kinds.length == 1) {
+      return switch (kinds.first) {
+        'hook_run' => '加载 Hook 执行记录失败',
+        'watches' => '加载监听与唤醒失败',
+        'cron' => '加载定时任务失败',
+        'hooks' => '加载 Hook 失败',
+        'skills' => '加载技能失败',
+        'projects' => '加载项目失败',
+        'main_session' => '加载主会话配置失败',
+        'profiles' => '加载执行器失败',
+        'roles' => '加载角色失败',
+        'integrations' => '加载外部接入失败',
+        _ => '刷新配置数据失败',
+      };
+    }
+    return '刷新配置数据失败';
+  }
+
+  Future<void> _loadAll(
+    GovernanceRepository active,
+    Emitter<GovernanceState> emit, {
+    required bool showLoading,
+  }) async {
+    if (showLoading) emit(state.copyWith(isLoading: true));
+    try {
+      final rolesFuture = _fetchRolesSafe(active);
+      final projectsFuture = _fetchProjectsSafe(active);
+      final mainSessionFuture = _fetchMainSessionSafe(active);
+      final cronFuture = _fetchCronJobsSafe(active);
+      final hooksFuture = _fetchHooksSafe(active);
+      final hookRunsFuture = _fetchHookRunsSafe(active);
+      final skillsFuture = _fetchSkillsSafe(active);
+      final integrationsFuture = _fetchIntegrationsSafe(active);
+      final watchesFuture = _fetchWatchesSafe(active);
+      final results = await Future.wait([
+        rolesFuture,
+        projectsFuture,
+        mainSessionFuture,
+        cronFuture,
+        skillsFuture,
+        integrationsFuture,
+        watchesFuture,
+        hooksFuture,
+        hookRunsFuture,
+      ]);
+      final rolesRes =
+          results[0]
+              as ({
+                List<RoleView> roles,
+                String? defaultRole,
+                List<FleetProfileView> profiles,
+                ModelCatalogView? models,
+              });
+      final projects = results[1] as List<ProjectView>;
+      final mainRes =
+          results[2]
+              as ({
+                MainSessionModelView? model,
+                bool configurable,
+                ModelCatalogView? models,
+              });
+      final cronRes =
+          results[3] as ({List<CronJobView> jobs, bool configurable});
+      final skillsRes =
+          results[4] as ({List<LocalSkillSummaryView> skills, bool reloadable});
+      final integrationsRes =
+          results[5]
+              as ({
+                List<IntegrationView> integrations,
+                List<IntegrationDriverView> drivers,
+                List<InstalledPluginView> plugins,
+                bool configurable,
+              });
+      final watchesRes =
+          results[6]
+              as ({
+                List<ExternalWatchView> watches,
+                List<ScheduledWakeupView> wakeups,
+              });
+      final hooksRes =
+          results[7] as ({List<HookConfigView> hooks, bool configurable});
+      final hookRuns = results[8] as List<HookRunView>;
+      emit(
+        state.copyWith(
+          profiles: rolesRes.profiles,
+          roles: rolesRes.roles,
+          defaultRole: rolesRes.defaultRole,
+          clearDefaultRole: rolesRes.defaultRole == null,
+          modelCatalog: rolesRes.models ?? mainRes.models,
+          mainSessionModel: mainRes.model,
+          clearMainSessionModel: mainRes.model == null,
+          mainSessionConfigurable: mainRes.configurable,
+          projects: projects,
+          cronJobs: cronRes.jobs,
+          cronConfigurable: cronRes.configurable,
+          hooks: hooksRes.hooks,
+          hooksConfigurable: hooksRes.configurable,
+          hookRuns: hookRuns,
+          integrations: integrationsRes.integrations,
+          integrationDrivers: integrationsRes.drivers,
+          installedPlugins: integrationsRes.plugins,
+          integrationsConfigurable: integrationsRes.configurable,
+          watches: watchesRes.watches,
+          wakeups: watchesRes.wakeups,
+          skills: skillsRes.skills,
+          skillsReloadable: skillsRes.reloadable,
+          isLoading: false,
+          hasLoaded: true,
+        ),
+      );
+    } catch (e) {
+      emit(state.copyWith(isLoading: false, hasLoaded: true));
+      _connection.reportError(formatHubError(e, fallbackPrefix: '加载角色与项目失败'));
+    }
+  }
+
+  Future<
+    ({
+      List<RoleView> roles,
+      String? defaultRole,
+      List<FleetProfileView> profiles,
+      ModelCatalogView? models,
+    })
+  >
+  _fetchRolesSafe(GovernanceRepository client) async {
+    try {
+      return await client.roles();
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409) rethrow;
+      return (
+        roles: const <RoleView>[],
+        defaultRole: null,
+        profiles: const <FleetProfileView>[],
+        models: null,
+      );
+    }
+  }
+
+  Future<List<ProjectView>> _fetchProjectsSafe(
+    GovernanceRepository client,
+  ) async {
+    try {
+      return await client.projects();
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409) rethrow;
+      return const [];
+    }
+  }
+
+  Future<
+    ({MainSessionModelView? model, bool configurable, ModelCatalogView? models})
+  >
+  _fetchMainSessionSafe(GovernanceRepository client) async {
+    try {
+      return await client.mainSession();
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409) rethrow;
+      return (model: null, configurable: false, models: null);
+    }
+  }
+
+  Future<void> _onRoleSaved(
+    GovernanceRoleSaved event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: '未连接到 Hub，无法保存角色',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'role.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final res = await active.saveRole(
+        event.role,
+        renameFrom: event.renameFrom,
+      );
+      final projects = await _fetchProjectsSafe(active);
+      emit(
+        state.copyWith(
+          roles: res.roles,
+          projects: projects,
+          profiles: res.profiles.isNotEmpty ? res.profiles : state.profiles,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'role.save',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '保存角色失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'role.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      _reportError(e, '保存角色失败');
+    }
+  }
+
+  Future<void> _onRoleDeleted(
+    GovernanceRoleDeleted event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(clearPendingForceDeleteRole: true));
+    try {
+      final res = await active.deleteRole(event.name, force: event.force);
+      final projects = await _fetchProjectsSafe(active);
+      emit(
+        state.copyWith(
+          roles: res.roles,
+          projects: projects,
+          profiles: res.profiles.isNotEmpty ? res.profiles : state.profiles,
+          lastClearedProjectOwners: res.clearedProjectOwners,
+          clearPendingForceDeleteRole: true,
+        ),
+      );
+      _connection.clearError();
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 409 && !event.force) {
+        final rawActive =
+            e.details?['activeTickets'] as List<dynamic>? ?? const [];
+        final activeTickets = rawActive.map((e) => e.toString()).toList();
+        emit(
+          state.copyWith(
+            pendingForceDeleteRole: (
+              roleName: event.name,
+              activeTickets: activeTickets,
+            ),
+          ),
+        );
+        return;
+      }
+      _reportError(e, '删除角色失败');
+    } catch (e) {
+      _reportError(e, '删除角色失败');
+    }
+  }
+
+  Future<void> _onProjectSaved(
+    GovernanceProjectSaved event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: '未连接到 Hub，无法保存项目',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'project.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final projects = await active.saveProject(
+        event.project,
+        renameFrom: event.renameFrom,
+      );
+      emit(
+        state.copyWith(
+          projects: projects,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'project.save',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '保存项目失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'project.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      _reportError(e, '保存项目失败');
+    }
+  }
+
+  Future<void> _onProjectDeleted(
+    GovernanceProjectDeleted event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      final projects = await active.deleteProject(
+        event.name,
+        projectId: event.projectId,
+      );
+      emit(state.copyWith(projects: projects));
+      _connection.clearError();
+    } catch (e) {
+      _reportError(e, '删除项目失败');
+    }
+  }
+
+  Future<void> _onProfileSaved(
+    GovernanceProfileSaved event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: '未连接到 Hub，无法保存执行器',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'profile.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final res = await active.saveProfile(
+        event.profile,
+        renameFrom: event.renameFrom,
+      );
+      emit(
+        state.copyWith(
+          profiles: res.profiles,
+          roles: res.roles ?? state.roles,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'profile.save',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '保存执行器失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'profile.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      _reportError(e, '保存执行器失败');
+    }
+  }
+
+  Future<void> _onProfileDeleted(
+    GovernanceProfileDeleted event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      final res = await active.deleteProfile(event.id);
+      emit(
+        state.copyWith(profiles: res.profiles, roles: res.roles ?? state.roles),
+      );
+      _connection.clearError();
+    } catch (e) {
+      _reportError(e, '删除执行器失败');
+    }
+  }
+
+  Future<void> _onMainSessionModelSaved(
+    GovernanceMainSessionModelSaved event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: '未连接到 Hub，无法保存主会话模型',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'main_session.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final res = await active.saveMainSessionModel(event.model);
+      emit(
+        state.copyWith(
+          mainSessionModel: res.model ?? event.model,
+          mainSessionConfigurable: res.configurable,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'main_session.save',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '保存主会话模型失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'main_session.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      _reportError(e, '保存主会话模型失败');
+    }
+  }
+
+  Future<void> _onMainSessionActivated(
+    GovernanceMainSessionActivated event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: '未连接到 Hub，无法启用主会话',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'main_session.activate',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    final rawKey = event.apiKey?.trim() ?? '';
+    String redact(String text) =>
+        rawKey.length < 4 ? text : text.replaceAll(rawKey, '[REDACTED]');
+    try {
+      final res = await active.activateMainSession(
+        provider: event.provider,
+        modelId: event.modelId,
+        apiKey: event.apiKey,
+        baseUrl: event.baseUrl,
+        api: event.api,
+        thinkingLevel: event.thinkingLevel,
+      );
+      emit(
+        state.copyWith(
+          mainSessionModel:
+              res.model ??
+              MainSessionModelView(
+                provider: event.provider,
+                modelId: event.modelId,
+                thinkingLevel: event.thinkingLevel,
+              ),
+          mainSessionConfigurable: res.configurable,
+          modelCatalog: res.models ?? state.modelCatalog,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'main_session.activate',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+      _connection.requestHealthRefresh();
+    } catch (e) {
+      final msg = redact(formatHubError(e, fallbackPrefix: '启用主会话失败'));
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'main_session.activate',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      _connection.reportError(msg);
+    }
+  }
+
+  Future<({List<CronJobView> jobs, bool configurable})> _fetchCronJobsSafe(
+    GovernanceRepository client,
+  ) async {
+    try {
+      return await client.cronJobs();
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409 && e.status != 501) rethrow;
+      return (jobs: const <CronJobView>[], configurable: false);
+    }
+  }
+
+  Future<({List<HookConfigView> hooks, bool configurable})> _fetchHooksSafe(
+    GovernanceRepository client,
+  ) async {
+    try {
+      return await client.hooks();
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409 && e.status != 501) rethrow;
+      return (hooks: const <HookConfigView>[], configurable: false);
+    }
+  }
+
+  Future<List<HookRunView>> _fetchHookRunsSafe(
+    GovernanceRepository client,
+  ) async {
+    try {
+      return await client.hookRuns(limit: 50);
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409 && e.status != 501) rethrow;
+      return const <HookRunView>[];
+    }
+  }
+
+  Future<void> _onHookSaved(
+    GovernanceHookSaved event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: '未连接到 Hub，无法保存 Hook',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'hook.save',
+          lastSaveTargetId: event.hook.id,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final hooks = await active.saveHook(
+        event.hook,
+        renameFrom: event.renameFrom,
+      );
+      emit(
+        state.copyWith(
+          hooks: hooks,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'hook.save',
+          lastSaveTargetId: event.hook.id,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+      _connection.emitLocalChange(const HubChangeEvent(kind: 'hooks'));
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: formatHubError(e, fallbackPrefix: '保存 Hook 失败'),
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'hook.save',
+          lastSaveTargetId: event.hook.id,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onHookDeleted(
+    GovernanceHookDeleted event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final hooks = await active.deleteHook(event.id);
+      emit(
+        state.copyWith(
+          hooks: hooks,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'hook.delete',
+          lastSaveTargetId: event.id,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+      _connection.emitLocalChange(const HubChangeEvent(kind: 'hooks'));
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: formatHubError(e, fallbackPrefix: '删除 Hook 失败'),
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'hook.delete',
+          lastSaveTargetId: event.id,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onHookRunsRequested(
+    GovernanceHookRunsRequested event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      final runs = await active.hookRuns(
+        planId: event.planId,
+        hookId: event.hookId,
+        projectId: event.projectId,
+        status: event.status,
+        limit: 50,
+      );
+      emit(state.copyWith(hookRuns: runs));
+    } catch (e) {
+      _reportError(e, '加载 Hook 执行记录失败');
+    }
+  }
+
+  Future<void> _onHookRunRetried(
+    GovernanceHookRunRetried event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.retryHookRun(event.runId);
+      final runs = await _fetchHookRunsSafe(active);
+      emit(state.copyWith(hookRuns: runs));
+      _connection.clearError();
+      _connection.emitLocalChange(const HubChangeEvent(kind: 'hook_run'));
+    } catch (e) {
+      _reportError(e, '重试 Hook 失败');
+    }
+  }
+
+  Future<void> _onCronJobSaved(
+    GovernanceCronJobSaved event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final jobs = await active.saveCronJob(
+        event.job,
+        renameFrom: event.renameFrom,
+      );
+      emit(
+        state.copyWith(
+          cronJobs: jobs,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'cron.save',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: formatHubError(e, fallbackPrefix: '保存定时任务失败'),
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'cron.save',
+          clearLastSaveTargetId: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onCronJobDeleted(
+    GovernanceCronJobDeleted event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final jobs = await active.deleteCronJob(event.job);
+      emit(
+        state.copyWith(
+          cronJobs: jobs,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'cron.delete',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: formatHubError(e, fallbackPrefix: '删除定时任务失败'),
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'cron.delete',
+          clearLastSaveTargetId: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onCronJobRunNow(
+    GovernanceCronJobRunNow event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.runCronJobNow(event.job);
+      final refreshed = await _fetchCronJobsSafe(active);
+      emit(
+        state.copyWith(
+          cronJobs: refreshed.jobs,
+          cronConfigurable: refreshed.configurable,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'cron.run',
+          clearLastSaveTargetId: true,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '立即执行定时任务失败');
+      emit(
+        state.copyWith(
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'cron.run',
+          clearLastSaveTargetId: true,
+        ),
+      );
+      _reportError(e, '立即执行定时任务失败');
+    }
+  }
+
+  Future<({List<LocalSkillSummaryView> skills, bool reloadable})>
+  _fetchSkillsSafe(GovernanceRepository client) async {
+    try {
+      return await client.skills();
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409 && e.status != 501) rethrow;
+      return (skills: const <LocalSkillSummaryView>[], reloadable: false);
+    }
+  }
+
+  Future<void> _onSkillsReloadRequested(
+    GovernanceSkillsReloadRequested event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(isLoading: true));
+    try {
+      final skills = await active.reloadSkills();
+      emit(state.copyWith(skills: skills, isLoading: false));
+      _connection.clearError();
+    } catch (e) {
+      emit(state.copyWith(isLoading: false));
+      _reportError(e, '刷新本地 Skills 失败');
+    }
+  }
+
+  Future<
+    ({
+      List<IntegrationView> integrations,
+      List<IntegrationDriverView> drivers,
+      List<InstalledPluginView> plugins,
+      bool configurable,
+    })
+  >
+  _fetchIntegrationsSafe(GovernanceRepository client) async {
+    try {
+      return await client.integrations();
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409 && e.status != 501) rethrow;
+      return (
+        integrations: const <IntegrationView>[],
+        drivers: const <IntegrationDriverView>[],
+        plugins: const <InstalledPluginView>[],
+        configurable: false,
+      );
+    }
+  }
+
+  Future<({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})>
+  _fetchWatchesSafe(GovernanceRepository client) async {
+    try {
+      return await client.watches();
+    } on SuperAgentApiException catch (e) {
+      if (e.status != 404 && e.status != 409 && e.status != 501) rethrow;
+      return (
+        watches: const <ExternalWatchView>[],
+        wakeups: const <ScheduledWakeupView>[],
+      );
+    }
+  }
+
+  Future<void> _onIntegrationSaved(
+    GovernanceIntegrationSaved event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: '未连接到 Hub，无法保存外部接入',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'integration.save',
+          lastSaveTargetId: event.integration.id,
+        ),
+      );
+      return;
+    }
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final res = await active.saveIntegration(
+        event.integration,
+        renameFrom: event.renameFrom,
+        clearSecrets: event.clearSecrets,
+      );
+      emit(
+        state.copyWith(
+          integrations: res.integrations,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'integration.save',
+          lastSaveTargetId: event.integration.id,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: formatHubError(e, fallbackPrefix: '保存外部接入失败'),
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'integration.save',
+          lastSaveTargetId: event.integration.id,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onIntegrationDeleted(
+    GovernanceIntegrationDeleted event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(isSaving: true, clearSaveError: true));
+    try {
+      final next = await active.deleteIntegration(event.id, force: event.force);
+      final watchesRes = await _fetchWatchesSafe(active);
+      emit(
+        state.copyWith(
+          integrations: next,
+          watches: watchesRes.watches,
+          wakeups: watchesRes.wakeups,
+          isSaving: false,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: 'integration.delete',
+          lastSaveTargetId: event.id,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: formatHubError(e, fallbackPrefix: '删除外部接入失败'),
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'integration.delete',
+          lastSaveTargetId: event.id,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onIntegrationTested(
+    GovernanceIntegrationTested event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(
+      state.copyWith(
+        testingIntegrationId: event.id ?? event.integration?.id ?? '__draft__',
+        clearLastIntegrationTestResult: true,
+        clearSaveError: true,
+      ),
+    );
+    try {
+      final res = await active.testIntegration(
+        id: event.id,
+        integration: event.integration,
+        clearSecrets: event.clearSecrets,
+      );
+      final listRes = await _fetchIntegrationsSafe(active);
+      emit(
+        state.copyWith(
+          integrations: listRes.integrations,
+          clearTestingIntegrationId: true,
+          lastIntegrationTestResult: res,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      emit(
+        state.copyWith(
+          clearTestingIntegrationId: true,
+          lastIntegrationTestResult: IntegrationTestResultView(
+            ok: false,
+            summary: formatHubError(e, fallbackPrefix: '测试连接失败'),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _onIntegrationsSynced(
+    GovernanceIntegrationsSynced event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(isLoading: true));
+    try {
+      await active.syncIntegrations(id: event.id);
+      final listRes = await _fetchIntegrationsSafe(active);
+      final watchesRes = await _fetchWatchesSafe(active);
+      emit(
+        state.copyWith(
+          integrations: listRes.integrations,
+          integrationDrivers: listRes.drivers,
+          installedPlugins: listRes.plugins,
+          integrationsConfigurable: listRes.configurable,
+          watches: watchesRes.watches,
+          wakeups: watchesRes.wakeups,
+          isLoading: false,
+          integrationSyncSuccessNonce: state.integrationSyncSuccessNonce + 1,
+          lastSaveAction: 'integration.sync',
+          lastSaveTargetId: event.id,
+          clearLastSaveTargetId: event.id == null,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '同步外部接入失败');
+      emit(
+        state.copyWith(
+          isLoading: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'integration.sync',
+          lastSaveTargetId: event.id,
+          clearLastSaveTargetId: event.id == null,
+        ),
+      );
+      _reportError(e, '同步外部接入失败');
+    }
+  }
+
+  Future<void> _onIntegrationsReloadRequested(
+    GovernanceIntegrationsReloadRequested event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      final listRes = await _fetchIntegrationsSafe(active);
+      final watchesRes = await _fetchWatchesSafe(active);
+      emit(
+        state.copyWith(
+          integrations: listRes.integrations,
+          integrationDrivers: listRes.drivers,
+          installedPlugins: listRes.plugins,
+          integrationsConfigurable: listRes.configurable,
+          watches: watchesRes.watches,
+          wakeups: watchesRes.wakeups,
+        ),
+      );
+    } catch (e) {
+      _reportError(e, '刷新外部接入状态失败');
+    }
+  }
+
+  Future<void> _onWatchCancelled(
+    GovernanceWatchCancelled event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      await active.cancelWatch(id: event.id, kind: event.kind);
+      final watchesRes = await _fetchWatchesSafe(active);
+      emit(
+        state.copyWith(
+          watches: watchesRes.watches,
+          wakeups: watchesRes.wakeups,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      _reportError(e, '取消监听失败');
+    }
+  }
+
+  Future<void> _onRuntimesProbeRequested(
+    GovernanceRuntimesProbeRequested event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(probingRuntimes: true));
+    try {
+      final probes = await active.probeRuntimes();
+      emit(state.copyWith(runtimeProbes: probes, probingRuntimes: false));
+      _connection.clearError();
+    } catch (e) {
+      emit(state.copyWith(probingRuntimes: false));
+      _reportError(e, '检测本机运行环境失败');
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    _cancelPendingRemoteChanges();
+    await _sync.dispose();
+    return super.close();
+  }
+}

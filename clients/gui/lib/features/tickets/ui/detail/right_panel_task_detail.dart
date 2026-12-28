@@ -1,0 +1,1049 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
+import '../../../connect/state/connection_bloc.dart';
+import '../../../governance/state/governance_bloc.dart';
+import '../../../main_session/state/main_session_bloc.dart';
+import '../../../main_session/ui/attention_decision_bar.dart';
+import '../../state/ticket_board_cubit.dart';
+import '../../state/ticket_detail_bloc.dart';
+import '../../../conversation/ui/chat_scroll_coordinator.dart';
+import '../../../shell/state/shell_layout_cubit.dart';
+import '../../../shell/ui/center/workbench_composer.dart';
+import '../shared/ticket_actions.dart';
+import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/formatting.dart';
+import '../../../../core/models/composer_reply_target.dart';
+import '../../../conversation/ui/activity_widgets.dart';
+import '../../../conversation/ui/conversation_bubble.dart';
+import '../../../conversation/ui/conversation_pane.dart';
+import '../../../conversation/state/conversation_timeline.dart';
+import '../../../conversation/state/conversation_timeline_projector.dart';
+import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/status_indicators.dart';
+import '../inspector/execution_log_dialog.dart';
+import 'ticket_session_progress.dart';
+
+/// Right-panel Task Detail view: conclusive conversation, status actions,
+/// live worker preview linking to the `执行过程` tab, and task composer.
+class RightPanelTaskDetail extends StatefulWidget {
+  final TicketSummary ticket;
+  final TicketDetailState detail;
+  final MainSessionState session;
+  final GovernanceState gov;
+  final VoidCallback? onOpenExecutionTab;
+
+  const RightPanelTaskDetail({
+    super.key,
+    required this.ticket,
+    required this.detail,
+    required this.session,
+    required this.gov,
+    this.onOpenExecutionTab,
+  });
+
+  @override
+  State<RightPanelTaskDetail> createState() => _RightPanelTaskDetailState();
+}
+
+class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
+  late final ChatScrollCoordinator _scrollCoordinator;
+  late final WorkbenchComposerController _composerController;
+  late String _slotId;
+  int _lastItemCount = 0;
+  int _lastActivityCount = 0;
+  bool _pendingFollowAfterSend = false;
+
+  /// Timeline replies whose turn summary is expanded into a step replay.
+  final Set<int> _expandedTurns = <int>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCoordinator = ChatScrollCoordinator();
+    _composerController = WorkbenchComposerController();
+    _slotId = 'shell.scroll.panel.${widget.ticket.id}';
+    _composerController.switchSession('panel:${widget.ticket.id}');
+    _lastItemCount = _conclusiveItems().length;
+    _lastActivityCount = widget.detail.activity.length;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scrollCoordinator.bindStandaloneSlot(
+        context,
+        slotId: _slotId,
+        isMounted: () => mounted,
+        dataReady: !_awaitingTicketLoad(widget.detail),
+      );
+    });
+  }
+
+  static bool _awaitingTicketLoad(TicketDetailState detail) =>
+      detail.isLoading &&
+      detail.inputs.isEmpty &&
+      detail.messages.isEmpty &&
+      detail.activity.isEmpty;
+
+  @override
+  void didUpdateWidget(covariant RightPanelTaskDetail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ticket.id != widget.ticket.id) {
+      _slotId = 'shell.scroll.panel.${widget.ticket.id}';
+      _composerController.switchSession('panel:${widget.ticket.id}');
+      _lastItemCount = _conclusiveItems().length;
+      _lastActivityCount = widget.detail.activity.length;
+      _pendingFollowAfterSend = false;
+      _expandedTurns.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _scrollCoordinator.bindStandaloneSlot(
+          context,
+          slotId: _slotId,
+          isMounted: () => mounted,
+          dataReady: !_awaitingTicketLoad(widget.detail),
+        );
+      });
+      return;
+    }
+
+    final nextItems = _conclusiveItems();
+    final nextCount = nextItems.length;
+    final nextActivityCount = widget.detail.activity.length;
+    if (oldWidget.detail.isLoading &&
+        !widget.detail.isLoading &&
+        _lastItemCount == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _scrollCoordinator.bindStandaloneSlot(
+          context,
+          slotId: _slotId,
+          isMounted: () => mounted,
+          dataReady: true,
+        );
+      });
+    }
+    if (nextCount != _lastItemCount ||
+        nextActivityCount != _lastActivityCount) {
+      final forceFollow = _pendingFollowAfterSend;
+      _pendingFollowAfterSend = false;
+      // Treat live activity growth as content growth so near-bottom viewers
+      // keep following interim steps while the ticket is working.
+      final previousCombined = _lastItemCount + _lastActivityCount;
+      final nextCombined = nextCount + nextActivityCount;
+      _scrollCoordinator.noteStandaloneContentChanged(
+        slotId: _slotId,
+        previousCount: previousCombined,
+        nextCount: nextCombined,
+        isMounted: () => mounted,
+        forceFollow: forceFollow,
+      );
+      _lastItemCount = nextCount;
+      _lastActivityCount = nextActivityCount;
+    }
+  }
+
+  @override
+  void dispose() {
+    _composerController.dispose();
+    _scrollCoordinator.dispose();
+    super.dispose();
+  }
+
+  Future<void> _startBacklog() async {
+    final connBloc = context.read<ConnectionBloc>();
+    final boardCubit = context.read<TicketBoardCubit>();
+    final toast = ActionToastScope.maybeOf(context);
+    if (!connBloc.state.isConnected) return;
+    try {
+      await boardCubit.startBacklogTicket(widget.ticket.id);
+      toast?.showInfo('已启动任务「${widget.ticket.displayTitle}」');
+    } catch (e) {
+      toast?.showInfo(formatHubError(e, fallbackPrefix: '启动任务失败'));
+    }
+  }
+
+  List<ConversationItemView> _conclusiveItems() => projectTaskDetailItems(
+    ticket: widget.ticket,
+    inputs: widget.detail.inputs,
+    messages: widget.detail.messages,
+    conversationItems: widget.session.conversationItems,
+  );
+
+  void _toggleTurn(int itemId) => setState(() {
+    if (!_expandedTurns.remove(itemId)) _expandedTurns.add(itemId);
+  });
+
+  void _handleQuote(String selectedText, {ComposerReplyTarget? target}) {
+    _composerController.insertQuoteAtCaret(selectedText);
+    if (target != null) {
+      _composerController.selectReplyTarget(target);
+    }
+  }
+
+  ComposerReplyTarget _replyTargetFor(ConversationItemView item) {
+    return ComposerReplyTarget(
+      conversationId: item.id > 0 ? item.id : null,
+      ticketId: widget.ticket.id,
+      author: item.isPerson ? item.author : (item.role ?? item.author),
+      preview: item.text,
+      defaultFork: false,
+      isFork: false,
+      jumpTargetId: 'panelConv:${item.id}',
+    );
+  }
+
+  String? _roleAvatarFor(String? roleName) {
+    if (roleName == null || roleName.isEmpty) return null;
+    return widget.gov.avatarForRole(roleName);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final t = widget.ticket;
+    final detail = widget.detail;
+    final items = _conclusiveItems();
+    final conn = context.watch<ConnectionBloc>().state;
+    final board = context.watch<TicketBoardCubit>().state;
+    final turns = splitActivitiesByReply(items, detail.activity);
+
+    void openFullExecution() {
+      final cb = widget.onOpenExecutionTab;
+      if (cb != null) {
+        cb();
+      } else {
+        showExecutionLogDialog(context, ticket: t);
+      }
+    }
+
+    return Column(
+      key: const Key('shell.rightPanel.taskDetail'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const Key('shell.rightPanel.taskActions'),
+          padding: const EdgeInsets.fromLTRB(10, 5, 10, 5),
+          decoration: BoxDecoration(
+            color: context.visualTokens.hover,
+            border: Border(
+              bottom: BorderSide(color: context.visualTokens.hairline),
+            ),
+          ),
+          child: Row(
+            children: [
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    key: const Key('shell.rightPanel.executionLogButton'),
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => showExecutionLogDialog(context, ticket: t),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            FLucideIcons.scrollText,
+                            size: 12,
+                            color: theme.colors.mutedForeground,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            detail.runEntries.isNotEmpty
+                                ? '执行日志 (${detail.runEntries.length})'
+                                : '执行日志',
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: theme.colors.foreground.withValues(
+                                alpha: 0.85,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            FLucideIcons.chevronRight,
+                            size: 12,
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      if (t.isBacklog)
+                        FButton(
+                          key: Key('shell.rightPanel.start.${t.id}'),
+                          variant: FButtonVariant.primary,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.play, size: 11),
+                          onPress: _startBacklog,
+                          child: const Text('立即开始'),
+                        ),
+                      if (t.phase.isWorking)
+                        FButton(
+                          key: const Key('shell.rightPanel.stopTicket'),
+                          variant: FButtonVariant.destructive,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.square, size: 11),
+                          onPress: detail.stopping
+                              ? null
+                              : () => context.read<TicketDetailBloc>().add(
+                                  TicketStopRequested(ticketId: t.id),
+                                ),
+                          child: Text(detail.stopping ? '停止中…' : '停止'),
+                        ),
+                      if (t.canRetry)
+                        FButton(
+                          key: const Key('shell.rightPanel.retryTicket'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.rotateCw, size: 11),
+                          onPress: detail.retrying
+                              ? null
+                              : () => context.read<TicketDetailBloc>().add(
+                                  TicketRetryRequested(ticketId: t.id),
+                                ),
+                          child: Text(detail.retrying ? '重试中…' : '重试'),
+                        ),
+                      if (!t.phase.isInactive)
+                        FButton(
+                          key: const Key('shell.rightPanel.closeTicket'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.check, size: 11),
+                          onPress: () => closeTicketWithGuard(
+                            context,
+                            ticket: t,
+                            ticketId: t.id,
+                          ),
+                          child: const Text('结束'),
+                        ),
+                      if (t.phase.canArchive && !t.phase.needsPerson)
+                        FButton(
+                          key: const Key('shell.rightPanel.archiveTicket'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.archive, size: 11),
+                          onPress: () =>
+                              archiveTicketWithUndo(context, ticketId: t.id),
+                          child: const Text('归档'),
+                        ),
+                      if (t.phase.isArchived)
+                        FButton(
+                          key: const Key('shell.rightPanel.unarchiveTicket'),
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(
+                            FLucideIcons.archiveRestore,
+                            size: 11,
+                          ),
+                          onPress: () => context.read<TicketDetailBloc>().add(
+                            TicketUnarchiveRequested(ticketId: t.id),
+                          ),
+                          child: const Text('取消归档'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ConversationPane<ConversationItemView>(
+            coordinator: _scrollCoordinator,
+            slotId: _slotId,
+            listKey: const Key('shell.rightPanel.conclusiveChat'),
+            items: items,
+            sortKeyOf: (item) => item.id,
+            onQuote: _handleQuote,
+            isMounted: () => mounted,
+            isLoadingInitial: _awaitingTicketLoad(detail),
+            emptyPlaceholder: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                t.phase.isWorking
+                    ? '任务执行中，过程步骤会实时出现在下方。'
+                    : '暂无结论性对话，可点击上方「执行日志」查看执行过程。',
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            ),
+            // Every reply carries its own turn summary above it (see
+            // `itemBuilder`); the footer only narrates the still-open turn.
+            bottomFooter: t.phase.isWorking
+                ? _LiveProgressPreviewCard(
+                    key: Key('shell.rightPanel.liveProgress.${t.id}'),
+                    ticket: t,
+                    activities: turns.trailing,
+                    totalSteps: detail.activity.length,
+                    onOpenFull: openFullExecution,
+                  )
+                : (t.canRetry ||
+                      t.isRetrying ||
+                      t.phase == TicketPhase.personFailed ||
+                      t.isStopped)
+                ? _buildStatusActionCard(context, theme, t)
+                : turns.trailing.isNotEmpty
+                ? _SettledProgressSummary(
+                    ticket: t,
+                    steps: turns.trailing,
+                    totalSteps: detail.activity.length,
+                    onOpenFull: openFullExecution,
+                  )
+                : detail.activity.isEmpty
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          height: 1,
+                          color: context.visualTokens.hairline,
+                        ),
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: _OpenFullExecutionLink(
+                            ticket: t,
+                            steps: detail.activity.length,
+                            onTap: openFullExecution,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+            itemBuilder: (itemCtx, item, _) {
+              final replyTarget = _replyTargetFor(item);
+              final bubble = ConversationBubble(
+                item: item,
+                avatar: _roleAvatarFor(item.role),
+                bubbleKey: Key('shell.rightPanel.conversation.${item.id}'),
+                highlighted:
+                    _scrollCoordinator.highlightedMessageKey ==
+                    'panelConv:${item.id}',
+                onReply: () =>
+                    _composerController.selectReplyTarget(replyTarget),
+                quoteTarget: replyTarget,
+                replyButtonKey: Key('shell.rightPanel.reply.${item.id}'),
+              );
+              final turnSteps = turns.byItem[item.id];
+              return _scrollCoordinator.wrapTarget(
+                'panelConv:${item.id}',
+                turnSteps == null
+                    ? bubble
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // 输入 → 摘要 → 输出: the steps this reply took,
+                          // summarized above the result they produced.
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: _ProgressSummaryBlock(
+                              rowKey: Key(
+                                'shell.rightPanel.turnSummary.${item.id}',
+                              ),
+                              steps: turnSteps,
+                              expanded: _expandedTurns.contains(item.id),
+                              onTap: () => _toggleTurn(item.id),
+                            ),
+                          ),
+                          bubble,
+                        ],
+                      ),
+              );
+            },
+            padding: const EdgeInsets.all(12),
+          ),
+        ),
+        if (t.phase.needsPerson) AttentionDecisionBar(ticket: t),
+        Container(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: context.visualTokens.hairline),
+            ),
+          ),
+          child: WorkbenchComposer(
+            controller: _composerController,
+            conn: conn,
+            gov: widget.gov,
+            board: board,
+            detail: detail,
+            session: widget.session,
+            // Compact panel / dialog: fill available width.
+            maxWidth: double.infinity,
+            destinationBadge: t.id,
+            destinationMeta: t.role,
+            destinationNote: '回复将发送到此任务',
+            hintOverride: t.phase.isArchived
+                ? '工单已归档，发送消息即可取消归档并继续…'
+                : t.phase.isInactive
+                ? '输入消息以重开并继续（Enter 发送 · Shift+Enter 换行）…'
+                : '回复此任务（Enter 发送 · Shift+Enter 换行）…',
+            onJumpToMessage: (targetId) => _scrollCoordinator.jumpToMessage(
+              context,
+              targetId,
+              slotId: _slotId,
+              isMounted: () => mounted,
+            ),
+            onMessageSent: () {
+              _pendingFollowAfterSend = true;
+              _scrollCoordinator.onMessageSent(
+                context,
+                isMounted: () => mounted,
+              );
+            },
+            onSubmitOverride:
+                ({required text, required images, required replyTarget}) {
+                  context.read<MainSessionBloc>().add(
+                    MainSessionReplySubmitted(
+                      ticketId: t.id,
+                      text: text,
+                      reopen: t.phase.isInactive,
+                      replyToId: replyTarget?.conversationId,
+                      to: t.id,
+                      images: images,
+                    ),
+                  );
+                  return true;
+                },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatusActionCard(
+    BuildContext context,
+    FThemeData theme,
+    TicketSummary selected,
+  ) {
+    final detailText = selected.statusDetail?.trim();
+    final isUnplaced =
+        (detailText?.toLowerCase().contains('unplaced') ?? false) ||
+        (detailText?.toLowerCase().contains('profile') ?? false) ||
+        (detailText?.contains('执行器') ?? false);
+    final title = selected.isStopped
+        ? '已手动停止'
+        : isUnplaced
+        ? '未找到可用执行器'
+        : selected.isRetrying
+        ? '等待自动重试'
+        : selected.phase == TicketPhase.personBlocked
+        ? '执行受阻，等待处理'
+        : '执行异常';
+    final retryAt = selected.retryAt;
+    final retrying = widget.detail.retrying;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 4),
+      child: FCard(
+        key: const Key('shell.ticket.statusActionCard'),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    FLucideIcons.triangleAlert,
+                    size: 15,
+                    color: selected.isStopped
+                        ? theme.colors.mutedForeground
+                        : theme.colors.destructive,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: theme.typography.body.sm.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (retryAt != null)
+                    Text(
+                      '预计重试：${formatMessageTime(retryAt)}',
+                      style: theme.typography.body.xs.copyWith(
+                        fontFamily: 'monospace',
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ),
+                ],
+              ),
+              if (detailText != null && detailText.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                SelectableText(
+                  detailText,
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (selected.canRetry ||
+                      selected.phase == TicketPhase.personFailed ||
+                      selected.isStopped)
+                    FButton(
+                      key: const Key('shell.ticket.retryButton'),
+                      variant: FButtonVariant.primary,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      prefix: retrying
+                          ? const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: FCircularProgress(
+                                size: FCircularProgressSizeVariant.xs,
+                              ),
+                            )
+                          : const Icon(FLucideIcons.rotateCw, size: 12),
+                      onPress: retrying
+                          ? null
+                          : () => context.read<TicketDetailBloc>().add(
+                              TicketRetryRequested(ticketId: selected.id),
+                            ),
+                      child: Text(retrying ? '正在重试…' : '立即重试'),
+                    ),
+                  if (isUnplaced)
+                    FButton(
+                      key: const Key('shell.ticket.openExecutorsButton'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      prefix: const Icon(FLucideIcons.cpu, size: 12),
+                      onPress: () => context
+                          .read<ShellLayoutCubit>()
+                          .openSettings(NavSection.executors),
+                      child: const Text('查看执行器设置'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The still-open turn: the pinned Todo progress bar (if any), the newest
+/// steps as flat rows, and a direct jump into the `执行过程` tab.
+class _LiveProgressPreviewCard extends StatelessWidget {
+  static const int _maxSteps = 8;
+
+  final TicketSummary ticket;
+
+  /// Steps of the still-open turn, newest last.
+  final List<TicketActivity> activities;
+
+  /// Steps of the whole run, for the link into the `执行过程` tab.
+  final int totalSteps;
+  final VoidCallback onOpenFull;
+
+  const _LiveProgressPreviewCard({
+    super.key,
+    required this.ticket,
+    required this.activities,
+    required this.totalSteps,
+    required this.onOpenFull,
+  });
+
+  List<TodoProgressItem> _latestTodos() {
+    for (var i = activities.length - 1; i >= 0; i--) {
+      final todos = activities[i].meta?.todos;
+      if (todos != null && todos.isNotEmpty) return todos;
+    }
+    return const [];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final todos = _latestTodos();
+    final visible = _visibleSteps(activities);
+    final tail = visible.length <= _maxSteps
+        ? visible
+        : visible.sublist(visible.length - _maxSteps);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 0, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // A hairline, not a box: the open turn reads as the next lines of the
+          // conversation instead of a card pasted under it.
+          Container(height: 1, color: tokens.hairline),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const StatusIcon(
+                tone: StatusTone.live,
+                live: true,
+                size: 12,
+                slotSize: 14,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  liveStatusLabel(ticket.phase),
+                  style: theme.typography.body.xs.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: tokens.textPrimary,
+                  ),
+                ),
+              ),
+              _OpenFullExecutionLink(
+                ticket: ticket,
+                steps: totalSteps,
+                onTap: onOpenFull,
+              ),
+            ],
+          ),
+          if (todos.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            () {
+              final done = todos.where((t) => t.isCompleted).length;
+              final total = todos.length;
+              return Row(
+                children: [
+                  Text(
+                    '进度 $done/$total',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textSecondary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: FDeterminateProgress(
+                        value: total == 0 ? 0.0 : done / total,
+                        style: .delta(
+                          constraints: const .tightFor(height: 3.5),
+                          trackDecoration: .shapeDelta(color: tokens.hairline),
+                          fillDecoration: .shapeDelta(
+                            color: theme.colors.primary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }(),
+          ],
+          if (tail.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (final (idx, act) in tail.indexed)
+              Padding(
+                padding: EdgeInsets.only(top: idx > 0 ? 6 : 0),
+                child: _previewStepRow(context, act, live: true),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Steps worth showing in the preview: an empty `thinking` step carries no
+/// information, so it never takes a row of its own.
+List<TicketActivity> _visibleSteps(List<TicketActivity> activities) => [
+  for (final a in activities)
+    if (!(a.isThinking && a.meta?.hasThinkingText != true)) a,
+];
+
+/// One preview step: narration reads as plain text, a tool call is a single
+/// quiet line (icon · name · target). What a call actually ran stays in the
+/// `执行过程` tab, so this card never grows detail boxes.
+Widget _previewStepRow(
+  BuildContext context,
+  TicketActivity act, {
+  required bool live,
+}) {
+  final theme = context.theme;
+  final tokens = context.visualTokens;
+  final meta = act.meta;
+  final isError = meta?.isError == true;
+  final errorColor = statusToneColors(StatusTone.attention, tokens).color;
+  final dur = formatActivityDuration(meta?.durationMs);
+
+  if (act.isText) {
+    final preview = act.text
+        .replaceAll(r'\n', ' ')
+        .replaceAll('**', '')
+        .replaceAll('`', '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (preview.isEmpty) return const SizedBox.shrink();
+    return Text(
+      preview,
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+      style: theme.typography.body.xs.copyWith(
+        fontSize: 12.5,
+        height: 1.5,
+        color: tokens.textPrimary,
+      ),
+    );
+  }
+
+  final target = (meta?.target ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  final icon = act.isThinking
+      ? FLucideIcons.sparkles
+      : act.isTodo
+      ? FLucideIcons.listChecks
+      : activityToolVisual(act.toolName).icon;
+  final row = Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Icon(
+          icon,
+          size: 13,
+          color: isError ? errorColor : tokens.textTertiary,
+        ),
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: act.isTool
+            ? Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: act.toolName,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: isError ? errorColor : tokens.textSecondary,
+                      ),
+                    ),
+                    if (target.isNotEmpty) ...[
+                      const TextSpan(text: '  '),
+                      TextSpan(
+                        text: target,
+                        style: buildMonoTextStyle(
+                          fontSize: 11,
+                          height: 1.45,
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.typography.body.xs.copyWith(fontSize: 12),
+              )
+            : Text(
+                act.isThinking
+                    ? '思考'
+                    : target.isNotEmpty
+                    ? '进度 $target'
+                    : act.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 12,
+                  fontStyle: act.isThinking
+                      ? FontStyle.italic
+                      : FontStyle.normal,
+                  color: tokens.textTertiary,
+                ),
+              ),
+      ),
+      if (dur != null) ...[
+        const SizedBox(width: 6),
+        Text(
+          dur,
+          style: theme.typography.body.xs.copyWith(
+            fontSize: 10.5,
+            fontFamily: 'monospace',
+            color: tokens.textTertiary,
+          ),
+        ),
+      ],
+      if (isError) ...[
+        const SizedBox(width: 4),
+        Icon(FLucideIcons.circleAlert, size: 12, color: errorColor),
+      ],
+    ],
+  );
+  return live && act.isRunning ? Shimmer(child: row) : row;
+}
+
+/// Summary line for a window of steps, plus the replay it unfolds into. Renders
+/// nothing when the window holds no step worth showing.
+class _ProgressSummaryBlock extends StatelessWidget {
+  final Key rowKey;
+  final List<TicketActivity> steps;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  const _ProgressSummaryBlock({
+    required this.rowKey,
+    required this.steps,
+    required this.expanded,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = _visibleSteps(steps);
+    if (visible.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TicketSessionSummaryRow(
+          rowKey: rowKey,
+          text: ticketSessionSummaryLine(steps),
+          expanded: expanded,
+          onTap: onTap,
+        ),
+        // Same shared reveal as the `执行过程` tab's settled summary: height +
+        // opacity, reversible mid-flight, unmounted while collapsed.
+        AnimatedDisclosure(
+          expanded: expanded,
+          builder: (_) => TicketSessionStepNest(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (idx, act) in visible.indexed)
+                      Padding(
+                        padding: EdgeInsets.only(top: idx > 0 ? 6 : 4),
+                        child: _previewStepRow(context, act, live: false),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Quiet link into the `执行过程` tab, which holds every step of the run.
+class _OpenFullExecutionLink extends StatelessWidget {
+  final TicketSummary ticket;
+  final int steps;
+  final VoidCallback onTap;
+
+  const _OpenFullExecutionLink({
+    required this.ticket,
+    required this.steps,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return FocusableInteractiveControl(
+      key: Key('shell.rightPanel.openFullExecution.${ticket.id}'),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+      onTap: onTap,
+      child: Text(
+        steps > 0 ? '查看完整执行过程 ($steps 步) →' : '查看执行过程 →',
+        style: theme.typography.body.xs.copyWith(
+          fontSize: 11,
+          color: theme.colors.primary,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
+  }
+}
+
+/// Steps that ran after the last reply: no result to sit above yet, so they
+/// stay at the bottom of the conversation as one summary line.
+class _SettledProgressSummary extends StatefulWidget {
+  final TicketSummary ticket;
+  final List<TicketActivity> steps;
+  final int totalSteps;
+  final VoidCallback onOpenFull;
+
+  const _SettledProgressSummary({
+    required this.ticket,
+    required this.steps,
+    required this.totalSteps,
+    required this.onOpenFull,
+  });
+
+  @override
+  State<_SettledProgressSummary> createState() =>
+      _SettledProgressSummaryState();
+}
+
+class _SettledProgressSummaryState extends State<_SettledProgressSummary> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 0, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(height: 1, color: context.visualTokens.hairline),
+          const SizedBox(height: 10),
+          _ProgressSummaryBlock(
+            rowKey: Key('shell.rightPanel.settledSummary.${widget.ticket.id}'),
+            steps: widget.steps,
+            expanded: _expanded,
+            onTap: () => setState(() => _expanded = !_expanded),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _OpenFullExecutionLink(
+              ticket: widget.ticket,
+              steps: widget.totalSteps,
+              onTap: widget.onOpenFull,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

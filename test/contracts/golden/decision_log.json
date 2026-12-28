@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {
+      "id": 1,
+      "kind": "decided",
+      "topic": "API contract",
+      "quote": "Verify real Hub payloads against Dart models",
+      "by": "alice",
+      "scope": "demo-app",
+      "at": 1700000000000
+    }
+  ]
+}

@@ -1,0 +1,544 @@
+import 'dart:async';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/models/hub_models.dart';
+import '../../../core/search/structured_search_query.dart';
+import '../../../data/repositories/ticket_repository.dart';
+import '../../../data/sync/connection_session_port.dart';
+import '../../../data/sync/hub_sync_coordinator.dart';
+import 'ticket_merge.dart';
+import 'ticket_search_query.dart';
+
+/// Per-ticket live activity metadata updated by pushed `ticket.activity` events
+/// without reallocating [TicketBoardState.tickets].
+class TicketLiveActivityMeta extends Equatable {
+  final TicketActivity? latestActivity;
+  final int activityCount;
+
+  const TicketLiveActivityMeta({this.latestActivity, this.activityCount = 0});
+
+  @override
+  List<Object?> get props => [latestActivity, activityCount];
+}
+
+/// The connected Hub's tickets, the per-ticket live activity cache, and the
+/// sidebar/board filters.
+class TicketBoardState extends Equatable {
+  final List<TicketSummary> tickets;
+
+  /// Per-ticket worker activity steps (tool calls, interim progress text)
+  /// echoed in the main session while workers are running and retained for
+  /// inspection once finished.
+  final Map<String, List<TicketActivity>> activities;
+
+  /// Per-ticket live latest-activity and activity-count overrides updated by
+  /// streamed `ticket.activity` events so [tickets] keeps its reference
+  /// identity across activity chunks.
+  final Map<String, TicketLiveActivityMeta> liveActivityMeta;
+  final String searchQuery;
+  final String artifactsSearchQuery;
+  final String? selectedProjectScope;
+
+  const TicketBoardState({
+    this.tickets = const [],
+    this.activities = const {},
+    this.liveActivityMeta = const {},
+    this.searchQuery = '',
+    this.artifactsSearchQuery = '',
+    this.selectedProjectScope,
+  });
+
+  StructuredSearchQuery get parsedSearchQuery =>
+      parseTicketSearchQuery(searchQuery);
+
+  List<TicketSummary> get filteredTickets => filteredTicketsAt();
+
+  /// Returns [tickets] filtered by [selectedProjectScope] and [searchQuery],
+  /// memoized by [tickets] list identity, filter inputs, and earliest snooze
+  /// expiry when the query contains a snooze predicate.
+  List<TicketSummary> filteredTicketsAt({int? nowMs}) {
+    if (tickets.isEmpty) return const [];
+    final scopeFilter = selectedProjectScope?.trim();
+    final hasScope = scopeFilter != null && scopeFilter.isNotEmpty;
+    final parsed = parsedSearchQuery;
+    if (!hasScope && !parsed.hasActiveFilters) {
+      return tickets;
+    }
+    final dependsOnNow = ticketSearchQueryDependsOnNow(parsed);
+    final effectiveNow = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    for (var i = _filteredTicketsCache.length - 1; i >= 0; i--) {
+      final entry = _filteredTicketsCache[i];
+      if (entry.matches(
+        tickets: tickets,
+        searchQuery: searchQuery,
+        selectedProjectScope: selectedProjectScope,
+        effectiveNow: effectiveNow,
+      )) {
+        return entry.result;
+      }
+    }
+
+    debugTicketBoardFilterComputeCount++;
+    int? nextExpiryMs;
+    if (dependsOnNow) {
+      for (final t in tickets) {
+        final until = t.snoozedUntil;
+        if (until != null &&
+            until > effectiveNow &&
+            (nextExpiryMs == null || until < nextExpiryMs)) {
+          nextExpiryMs = until;
+        }
+      }
+    }
+    final result = List<TicketSummary>.unmodifiable(
+      tickets.where((t) {
+        if (hasScope && t.projectLabel != scopeFilter) {
+          return false;
+        }
+        return matchesTicketSearchQuery(parsed, t, nowMs: effectiveNow);
+      }),
+    );
+    if (_filteredTicketsCache.length >= _kFilteredTicketsCacheCapacity) {
+      _filteredTicketsCache.removeAt(0);
+    }
+    _filteredTicketsCache.add(
+      _FilteredTicketsCacheEntry(
+        tickets: tickets,
+        searchQuery: searchQuery,
+        selectedProjectScope: selectedProjectScope,
+        dependsOnNow: dependsOnNow,
+        computedAtMs: effectiveNow,
+        nextExpiryMs: nextExpiryMs,
+        result: result,
+      ),
+    );
+    return result;
+  }
+
+  /// Resolves the effective latest worker activity for [ticket] across
+  /// [TicketSummary.latestActivity], [liveActivityMeta], and cached
+  /// [activities].
+  TicketActivity? latestActivityFor(TicketSummary ticket) {
+    final live = liveActivityMeta[ticket.id]?.latestActivity;
+    final cached = activities[ticket.id];
+    final cachedLast = (cached != null && cached.isNotEmpty)
+        ? cached.last
+        : null;
+    TicketActivity? best = ticket.latestActivity;
+    if (live != null && (best == null || live.id >= best.id)) {
+      best = live;
+    }
+    if (cachedLast != null && (best == null || cachedLast.id >= best.id)) {
+      best = cachedLast;
+    }
+    return best;
+  }
+
+  /// Resolves the effective worker activity count for [ticket] across
+  /// [TicketSummary.activityCount], [liveActivityMeta], and cached
+  /// [activities].
+  int activityCountFor(TicketSummary ticket) {
+    final liveCount = liveActivityMeta[ticket.id]?.activityCount ?? 0;
+    final cachedCount = activities[ticket.id]?.length ?? 0;
+    var best = ticket.activityCount;
+    if (liveCount > best) best = liveCount;
+    if (cachedCount > best) best = cachedCount;
+    return best;
+  }
+
+  TicketSummary? byId(String? id) {
+    if (id == null) return null;
+    for (final t in tickets) {
+      if (t.id == id) {
+        final effLatest = latestActivityFor(t);
+        final effCount = activityCountFor(t);
+        if (effLatest == t.latestActivity && effCount == t.activityCount) {
+          return t;
+        }
+        return t.copyWith(latestActivity: effLatest, activityCount: effCount);
+      }
+    }
+    return null;
+  }
+
+  /// Cached live/recent worker activity steps for [ticketId].
+  List<TicketActivity> activitiesFor(String? ticketId) {
+    if (ticketId == null || ticketId.isEmpty) return const [];
+    return activities[ticketId] ?? const [];
+  }
+
+  TicketBoardState copyWith({
+    List<TicketSummary>? tickets,
+    Map<String, List<TicketActivity>>? activities,
+    Map<String, TicketLiveActivityMeta>? liveActivityMeta,
+    String? searchQuery,
+    String? artifactsSearchQuery,
+    String? selectedProjectScope,
+    bool clearProjectScope = false,
+  }) {
+    return TicketBoardState(
+      tickets: tickets ?? this.tickets,
+      activities: activities ?? this.activities,
+      liveActivityMeta: liveActivityMeta ?? this.liveActivityMeta,
+      searchQuery: searchQuery ?? this.searchQuery,
+      artifactsSearchQuery: artifactsSearchQuery ?? this.artifactsSearchQuery,
+      selectedProjectScope: clearProjectScope
+          ? null
+          : (selectedProjectScope ?? this.selectedProjectScope),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    tickets,
+    activities,
+    liveActivityMeta,
+    searchQuery,
+    artifactsSearchQuery,
+    selectedProjectScope,
+  ];
+}
+
+class _FilteredTicketsCacheEntry {
+  final List<TicketSummary> tickets;
+  final String searchQuery;
+  final String? selectedProjectScope;
+  final bool dependsOnNow;
+  final int computedAtMs;
+  final int? nextExpiryMs;
+  final List<TicketSummary> result;
+
+  const _FilteredTicketsCacheEntry({
+    required this.tickets,
+    required this.searchQuery,
+    required this.selectedProjectScope,
+    required this.dependsOnNow,
+    required this.computedAtMs,
+    required this.nextExpiryMs,
+    required this.result,
+  });
+
+  bool matches({
+    required List<TicketSummary> tickets,
+    required String searchQuery,
+    required String? selectedProjectScope,
+    required int effectiveNow,
+  }) {
+    if (!identical(this.tickets, tickets) ||
+        this.searchQuery != searchQuery ||
+        this.selectedProjectScope != selectedProjectScope) {
+      return false;
+    }
+    if (!dependsOnNow) return true;
+    if (effectiveNow < computedAtMs) return false;
+    final expiry = nextExpiryMs;
+    if (expiry != null && effectiveNow >= expiry) return false;
+    return true;
+  }
+}
+
+const int _kFilteredTicketsCacheCapacity = 8;
+final List<_FilteredTicketsCacheEntry> _filteredTicketsCache =
+    <_FilteredTicketsCacheEntry>[];
+
+/// Counter incremented on each [TicketBoardState.filteredTickets] cache miss.
+/// Intended for test verification of filter memoization.
+int debugTicketBoardFilterComputeCount = 0;
+
+/// Clears the [TicketBoardState.filteredTickets] memoization cache and resets
+/// [debugTicketBoardFilterComputeCount]. Intended for tests.
+void debugResetTicketBoardFilterCache() {
+  _filteredTicketsCache.clear();
+  debugTicketBoardFilterComputeCount = 0;
+}
+
+/// Shared store for tickets and their live activity.
+///
+/// Several blocs write here: `MainSessionBloc` loads the list on every sync
+/// (its router reconcile needs the fresh list first) and after asks/replies,
+/// `TicketDetailBloc` merges the open ticket's activity and phase. Writers
+/// touch only the tickets they fetched ([mergeActivities],
+/// [applyActivityChanges], [patchPhase]), so concurrent polls do not undo
+/// each other. Clears tickets and activity when the session ends; the
+/// filters survive a reconnect.
+class TicketBoardCubit extends Cubit<TicketBoardState> {
+  /// Journal kinds that carry a ticket id without changing anything this list
+  /// renders: streamed worker activity and ticket conversation messages.
+  static const _nonListKinds = {'ticket.activity', 'conversation'};
+
+  final ConnectionSessionPort _connection;
+  late final HubSyncCoordinator _sync;
+  int _listVersion = 0;
+  int _pushEpoch = 0;
+
+  TicketBoardCubit({required ConnectionSessionPort connection})
+    : _connection = connection,
+      super(const TicketBoardState()) {
+    _sync = HubSyncCoordinator(
+      sessionPort: connection,
+      autoRefreshOnChange: false,
+      onSync: (session, {required fresh}) {
+        _pushEpoch++;
+      },
+      onReset: () {
+        _pushEpoch++;
+        emit(
+          TicketBoardState(
+            searchQuery: state.searchQuery,
+            selectedProjectScope: state.selectedProjectScope,
+          ),
+        );
+      },
+      changeFilter: (event) {
+        if (event.kind == 'ticket.activity') {
+          return event.ticketId != null && event.activity != null;
+        }
+        if (event.kind == 'snooze' || event.kind == 'ticket') return true;
+        if (event.ticketId == null) return false;
+        return !_nonListKinds.contains(event.kind);
+      },
+      onChange: (event, session) {
+        if (isClosed) return;
+        if (event.kind == 'ticket.activity') {
+          if (event.ticketId != null && event.activity != null) {
+            _applyPushedActivity(event.ticketId!, event.activity!);
+          }
+          return;
+        }
+        unawaited(_sync.requestCoalescedRefresh());
+      },
+      onRefresh: (session) async {
+        final repo = session.repositories?.tickets;
+        if (repo == null) return;
+        final epoch = _pushEpoch;
+        try {
+          final tickets = await repo.tickets();
+          if (isClosed || epoch != _pushEpoch) return;
+          _storeTickets(tickets);
+        } catch (_) {
+          // Best-effort push refresh; do not hijack the error banner.
+        }
+      },
+    );
+  }
+
+  TicketRepository? get _repo =>
+      _connection.currentSession.repositories?.tickets;
+
+  void _applyPushedActivity(String ticketId, TicketActivity activity) {
+    final prevList = state.activities[ticketId] ?? const <TicketActivity>[];
+    final hadIdBefore = prevList.any((a) => a.id == activity.id);
+    final nextActivities = mergeTicketActivities(state.activities, ticketId, [
+      activity,
+    ]);
+    final nextList = nextActivities[ticketId] ?? const <TicketActivity>[];
+
+    TicketSummary? matchedTicket;
+    for (final t in state.tickets) {
+      if (t.id == ticketId) {
+        matchedTicket = t;
+        break;
+      }
+    }
+
+    var metaChanged = false;
+    Map<String, TicketLiveActivityMeta> nextMeta = state.liveActivityMeta;
+    if (matchedTicket != null) {
+      final prevMeta = state.liveActivityMeta[ticketId];
+      final prevLatest = state.latestActivityFor(matchedTicket);
+      final prevCount = state.activityCountFor(matchedTicket);
+      final isNewId =
+          !hadIdBefore && (prevLatest == null || activity.id > prevLatest.id);
+      final nextCountBase = isNewId ? prevCount + 1 : prevCount;
+      final nextCount = nextList.length > nextCountBase
+          ? nextList.length
+          : nextCountBase;
+      final nextLatest = prevLatest == null || activity.id >= prevLatest.id
+          ? activity
+          : prevLatest;
+      final nextEntry = TicketLiveActivityMeta(
+        latestActivity: nextLatest,
+        activityCount: nextCount,
+      );
+      if (prevMeta != nextEntry &&
+          (nextLatest != matchedTicket.latestActivity ||
+              nextCount != matchedTicket.activityCount)) {
+        metaChanged = true;
+        nextMeta = Map<String, TicketLiveActivityMeta>.unmodifiable({
+          ...state.liveActivityMeta,
+          ticketId: nextEntry,
+        });
+      }
+    }
+
+    if (identical(nextActivities, state.activities) && !metaChanged) {
+      return;
+    }
+    emit(
+      state.copyWith(activities: nextActivities, liveActivityMeta: nextMeta),
+    );
+  }
+
+  void searchChanged(String query) => emit(state.copyWith(searchQuery: query));
+
+  void artifactsSearchChanged(String query) =>
+      emit(state.copyWith(artifactsSearchQuery: query));
+
+  void projectScopeChanged(String? scope) {
+    final s = scope?.trim();
+    emit(
+      state.copyWith(
+        selectedProjectScope: s,
+        clearProjectScope: s == null || s.isEmpty,
+      ),
+    );
+  }
+
+  /// Fetches the ticket list from [repo] (or the active session repository),
+  /// stores and returns it.
+  Future<List<TicketSummary>> refresh([TicketRepository? repo]) async {
+    final active = repo ?? _repo;
+    if (active == null) return state.tickets;
+    final tickets = await active.tickets();
+    if (!isClosed) _storeTickets(tickets);
+    return tickets;
+  }
+
+  /// Starts a backlog ticket and refreshes the board list.
+  Future<TicketSummary?> startBacklogTicket(String ticketId) async {
+    final repo = _repo;
+    if (repo == null) return null;
+    final started = await repo.startTicket(ticketId);
+    if (!isClosed) {
+      await refresh(repo);
+    }
+    return started;
+  }
+
+  /// Sets or clears snooze on a ticket/plan/question and notifies subscribers.
+  Future<void> setSnooze({
+    required String targetKind,
+    required String targetId,
+    int? snoozedUntil,
+  }) async {
+    final repo = _repo;
+    if (repo == null) return;
+    await repo.setSnooze(
+      targetKind: targetKind,
+      targetId: targetId,
+      snoozedUntil: snoozedUntil,
+    );
+    _connection.emitLocalChange(
+      HubChangeEvent(
+        kind: 'snooze',
+        ticketId: targetKind == 'ticket' ? targetId : null,
+        planId: targetKind == 'plan' ? int.tryParse(targetId) : null,
+      ),
+    );
+  }
+
+  /// Count of full-list writes; a poll captures it and hands it to
+  /// [replaceTickets] so a list derived from an older snapshot never
+  /// overwrites one written meanwhile (by a push refresh or another loader).
+  int get listVersion => _listVersion;
+
+  void _storeTickets(List<TicketSummary> tickets) {
+    _listVersion++;
+    emit(state.copyWith(tickets: tickets));
+  }
+
+  /// Applies a full list a poll derived from the [listVersion] snapshot.
+  /// Skipped when a full list was written since that snapshot — the newer one
+  /// is authoritative, and overwriting it could drop a just-created ticket the
+  /// poll never saw.
+  void replaceTickets(List<TicketSummary> tickets, {int? ifVersion}) {
+    if (ifVersion != null && ifVersion != _listVersion) return;
+    if (identical(tickets, state.tickets)) return;
+    _storeTickets(tickets);
+  }
+
+  /// Sets [ticketId]'s phase (and ended/archived metadata) so badges track a run
+  /// without waiting for a full list refresh.
+  void patchPhase(
+    String ticketId,
+    TicketPhase phase,
+    String? endedReason, {
+    String? archivedReason,
+    String? statusReason,
+    bool clearStatusReason = false,
+    int? retryAt,
+  }) {
+    emit(
+      state.copyWith(
+        tickets: [
+          for (final t in state.tickets)
+            t.id == ticketId
+                ? ticketWithPhase(
+                    t,
+                    phase,
+                    endedReason,
+                    archivedReason: archivedReason,
+                    statusReason: statusReason,
+                    clearStatusReason: clearStatusReason,
+                    retryAt: retryAt,
+                  )
+                : t,
+        ],
+      ),
+    );
+  }
+
+  void mergeActivities(
+    String ticketId,
+    List<TicketActivity> incoming, {
+    bool replace = false,
+  }) {
+    final next = mergeTicketActivities(
+      state.activities,
+      ticketId,
+      incoming,
+      replace: replace,
+    );
+    if (!identical(next, state.activities)) {
+      emit(state.copyWith(activities: next));
+    }
+  }
+
+  /// Applies the entries a poll changed between [before] (the snapshot it
+  /// started from) and [after], leaving other tickets' entries — possibly
+  /// written meanwhile by another poll — untouched.
+  void applyActivityChanges(
+    Map<String, List<TicketActivity>> before,
+    Map<String, List<TicketActivity>> after,
+  ) {
+    if (identical(before, after)) return;
+    final next = Map<String, List<TicketActivity>>.of(state.activities);
+    var changed = false;
+    for (final id in {...before.keys, ...after.keys}) {
+      final b = before[id];
+      final a = after[id];
+      if (identical(a, b)) continue;
+      changed = true;
+      if (a == null) {
+        next.remove(id);
+      } else {
+        next[id] = a;
+      }
+    }
+    if (changed) {
+      emit(
+        state.copyWith(
+          activities: Map<String, List<TicketActivity>>.unmodifiable(next),
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    await _sync.dispose();
+    return super.close();
+  }
+}

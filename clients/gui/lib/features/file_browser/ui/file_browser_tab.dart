@@ -1,0 +1,1918 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+
+import '../../../core/models/fs_models.dart';
+import '../../../core/models/governance_models.dart';
+import '../../../core/platform/system_fonts.dart';
+import '../../connect/state/connection_bloc.dart';
+import '../state/file_browser_cubit.dart';
+import '../../governance/state/governance_bloc.dart';
+import '../../shell/state/right_dock_cubit.dart';
+import '../../shell/state/shell_layout_cubit.dart';
+import '../../../core/widgets/action_feedback.dart';
+import '../../../core/widgets/animated_disclosure.dart';
+import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/uniform_selection_area.dart';
+import '../../../core/widgets/markdown_message_body.dart';
+import '../../../core/widgets/quote_intent_scope.dart';
+import 'code_syntax_highlighter.dart';
+import 'file_type_icon.dart';
+import '../../../core/theme/app_visual_tokens.dart';
+
+/// M2 File Browser tab: read-only directory tree + file preview inside the
+/// Right Dock. Delegates all FS RPC calls through [FileBrowserCubit].
+class FileBrowserTab extends StatefulWidget {
+  final RightPanelTab tab;
+  final ShellLayoutState layout;
+  final HubConnectionState conn;
+  final GovernanceState gov;
+  final void Function(String path, {String? projectName})? onInsertFileMention;
+  final void Function(
+    String selectedText, {
+    required String filePath,
+    String? projectName,
+  })?
+  onQuoteFromFile;
+  final void Function(String cwd, String? projectName)? onOpenTerminalAtPath;
+
+  const FileBrowserTab({
+    super.key,
+    required this.tab,
+    required this.layout,
+    required this.conn,
+    required this.gov,
+    this.onInsertFileMention,
+    this.onQuoteFromFile,
+    this.onOpenTerminalAtPath,
+  });
+
+  @override
+  State<FileBrowserTab> createState() => _FileBrowserTabState();
+}
+
+class _FileBrowserTabState extends State<FileBrowserTab> {
+  bool _markdownRendered = true;
+  bool _wrap = true;
+  final ScrollController _codeScrollController = ScrollController();
+  final GlobalKey _highlightedLineKey = GlobalKey();
+  int _scrollRequestSeq = 0;
+  final Map<int, BuildContext> _mountedCodeLines = <int, BuildContext>{};
+  String? _cachedLinesSource;
+  List<String> _cachedLines = const [];
+
+  List<String> _linesFor(String content) {
+    if (!identical(_cachedLinesSource, content) &&
+        _cachedLinesSource != content) {
+      _cachedLinesSource = content;
+      _cachedLines = content.split('\n');
+    }
+    return _cachedLines;
+  }
+
+  final TextEditingController _searchController = TextEditingController();
+  String _lastSearchText = '';
+
+  bool get _hasSearchQuery => _searchController.text.trim().isNotEmpty;
+
+  void _clearSearchField({bool notifyCubit = false}) {
+    _lastSearchText = '';
+    _searchController.clear();
+    if (notifyCubit) {
+      _cubit.setSearchQuery('');
+    }
+  }
+
+  late final FileBrowserCubit _cubit;
+
+  List<ProjectView> get _localProjects => widget.gov.projects
+      .where((p) => p.isLocal && (p.path?.trim().isNotEmpty ?? false))
+      .toList();
+
+  @override
+  void initState() {
+    super.initState();
+    _cubit = FileBrowserCubit(sessionPort: context.read<ConnectionBloc>());
+    final initialPreview = widget.tab.previewFilePath?.trim();
+    if (initialPreview != null &&
+        initialPreview.isNotEmpty &&
+        widget.tab.highlightStartLine != null) {
+      _markdownRendered = false;
+    }
+    _cubit.initialize(
+      initialRoot: widget.tab.rootPath,
+      isAdmin: _isAdmin,
+      localProjects: _localProjects,
+      initialPreviewPath: initialPreview,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncTabMeta());
+  }
+
+  @override
+  void didUpdateWidget(covariant FileBrowserTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextPreview = widget.tab.previewFilePath?.trim();
+    final seqChanged = widget.tab.openSeq != oldWidget.tab.openSeq;
+    final rootChanged =
+        widget.tab.rootPath != oldWidget.tab.rootPath &&
+        (widget.tab.rootPath?.trim().isNotEmpty ?? false) &&
+        widget.tab.rootPath!.trim() != _cubit.state.currentDir;
+    if (rootChanged && nextPreview == null) {
+      final nextDir = widget.tab.rootPath!.trim();
+      _scrollRequestSeq++;
+      _mountedCodeLines.clear();
+      _clearSearchField();
+      _cubit.navigateTo(
+        nextDir,
+        fromRootSelector: true,
+        localProjects: _localProjects,
+      );
+      return;
+    }
+    final currentSelected = _cubit.state.selectedFilePath;
+    if (nextPreview != null &&
+        nextPreview.isNotEmpty &&
+        (nextPreview != currentSelected || seqChanged)) {
+      if (_cubit.state.narrowViewingSearch) {
+        _cubit.exitNarrowSearch();
+      }
+      if (widget.tab.highlightStartLine != null && _markdownRendered) {
+        setState(() => _markdownRendered = false);
+      }
+      if (nextPreview != currentSelected) {
+        _openPreview(nextPreview);
+      } else {
+        _scheduleScrollToHighlight();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollRequestSeq++;
+    _mountedCodeLines.clear();
+    _searchController.dispose();
+    _codeScrollController.dispose();
+    unawaited(_cubit.close());
+    super.dispose();
+  }
+
+  void _scheduleScrollToHighlight() {
+    final start = widget.tab.highlightStartLine;
+    if (start == null || start < 1) return;
+    final seq = ++_scrollRequestSeq;
+    final targetIndex = start - 1;
+    final fallbackHeight = widget.layout.monoFontSize * 1.45;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _runScrollToLineStep(
+        targetIndex: targetIndex,
+        seq: seq,
+        attempt: 0,
+        fallbackLineHeight: fallbackHeight,
+      );
+    });
+  }
+
+  void _runScrollToLineStep({
+    required int targetIndex,
+    required int seq,
+    required int attempt,
+    required double fallbackLineHeight,
+  }) {
+    if (!mounted ||
+        seq != _scrollRequestSeq ||
+        !_codeScrollController.hasClients) {
+      return;
+    }
+    final content = _cubit.state.preview?.content;
+    if (content == null) return;
+    final lineCount = _linesFor(content).length;
+    if (lineCount == 0) return;
+    final clampedTarget = targetIndex.clamp(0, lineCount - 1);
+
+    final targetCtx =
+        _highlightedLineKey.currentContext ?? _mountedCodeLines[clampedTarget];
+    if (targetCtx != null && targetCtx.mounted) {
+      Scrollable.ensureVisible(
+        targetCtx,
+        alignment: 0.25,
+        duration: Duration.zero,
+      );
+      return;
+    }
+
+    const maxAttempts = 12;
+    if (attempt >= maxAttempts) return;
+
+    final pos = _codeScrollController.position;
+    final viewportObj = pos.context.storageContext.findRenderObject();
+    final viewportBox = viewportObj is RenderBox && viewportObj.hasSize
+        ? viewportObj
+        : null;
+    final desiredY = viewportBox != null
+        ? viewportBox.localToGlobal(Offset.zero).dy +
+              viewportBox.size.height * 0.25
+        : 0.0;
+
+    var totalHeight = 0.0;
+    var measuredCount = 0;
+    int? anchorIdx;
+    var bestDist = double.infinity;
+    var maxMountedIdx = -1;
+
+    for (final entry in _mountedCodeLines.entries) {
+      final ctx = entry.value;
+      if (!ctx.mounted) continue;
+      final ro = ctx.findRenderObject();
+      if (ro is! RenderBox || !ro.hasSize || !ro.attached) continue;
+      totalHeight += ro.size.height;
+      measuredCount++;
+      if (entry.key > maxMountedIdx) maxMountedIdx = entry.key;
+      if (viewportBox != null) {
+        final dy = ro.localToGlobal(Offset.zero).dy;
+        final dist = (dy - desiredY).abs();
+        if (dist < bestDist) {
+          bestDist = dist;
+          anchorIdx = entry.key;
+        }
+      } else if (anchorIdx == null || entry.key < anchorIdx) {
+        anchorIdx = entry.key;
+      }
+    }
+
+    final measuredAvgHeight = measuredCount > 0
+        ? (totalHeight / measuredCount).clamp(8.0, 2000.0)
+        : fallbackLineHeight;
+
+    double nextOffset;
+    if (anchorIdx == null) {
+      nextOffset = ((clampedTarget - 3) * measuredAvgHeight).clamp(
+        0.0,
+        pos.maxScrollExtent,
+      );
+    } else {
+      final deltaLines = clampedTarget - anchorIdx;
+      final rawNext = pos.pixels + deltaLines * measuredAvgHeight;
+      nextOffset = rawNext.clamp(0.0, pos.maxScrollExtent);
+      if (deltaLines > 0 &&
+          (nextOffset - pos.pixels).abs() < 1.0 &&
+          maxMountedIdx < clampedTarget) {
+        // Variable-height RenderSliverList estimates maxScrollExtent from
+        // laid-out children; step past the stale estimate so it expands.
+        nextOffset = math.min(
+          rawNext,
+          pos.maxScrollExtent + pos.viewportDimension * 2,
+        );
+      }
+      if ((nextOffset - pos.pixels).abs() < 0.5) return;
+    }
+
+    _codeScrollController.jumpTo(nextOffset);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _runScrollToLineStep(
+        targetIndex: clampedTarget,
+        seq: seq,
+        attempt: attempt + 1,
+        fallbackLineHeight: measuredAvgHeight,
+      );
+    });
+  }
+
+  // ---------- cubit delegation helpers ----------
+
+  void _openPreview(String path, {bool force = false}) {
+    final state = _cubit.state;
+    if (force ||
+        state.selectedFilePath != path ||
+        state.preview?.path != path) {
+      _scrollRequestSeq++;
+      _mountedCodeLines.clear();
+    }
+    unawaited(_cubit.loadPreview(path, force: force));
+  }
+
+  ProjectView? _projectForPath(String path) =>
+      FileBrowserCubit.projectForPath(path, _localProjects);
+
+  void _navigateTo(String dir, {bool fromRootSelector = false}) {
+    if (!fromRootSelector &&
+        !FileBrowserCubit.isPathWithinBoundary(
+          dir,
+          _cubit.state.rootBoundary,
+        )) {
+      return;
+    }
+    _clearSearchField();
+    _cubit.navigateTo(
+      dir,
+      fromRootSelector: fromRootSelector,
+      localProjects: _localProjects,
+    );
+  }
+
+  void _syncTabMeta() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final cubit = context.read<RightDockCubit?>();
+      if (cubit == null) return;
+      final state = _cubit.state;
+      final dir = state.currentDir;
+      final projectName = dir == null ? null : _projectForPath(dir)?.name;
+      cubit.updateTab(
+        widget.tab.id,
+        rootPath: dir,
+        projectName: projectName,
+        previewFilePath: state.selectedFilePath,
+        clearPreviewFilePath: state.selectedFilePath == null,
+      );
+    });
+  }
+
+  // ---------- helpers ----------
+
+  String _basename(String path) {
+    final trimmed = path.endsWith('/') && path.length > 1
+        ? path.substring(0, path.length - 1)
+        : path;
+    final idx = trimmed.lastIndexOf('/');
+    return idx >= 0 ? trimmed.substring(idx + 1) : trimmed;
+  }
+
+  List<String> _breadcrumbSegments(String dir, String? boundary) {
+    final parts = dir.split('/').where((s) => s.isNotEmpty).toList();
+    final segs = <String>['/'];
+    var acc = '';
+    for (final part in parts) {
+      acc = '$acc/$part';
+      segs.add(acc);
+    }
+    // Every user — admin included — gets breadcrumbs rooted at the explicit
+    // boundary. Anything above it is not merely hidden; `_navigateTo` refuses
+    // it as well.
+    if (boundary != null && boundary.isNotEmpty && boundary != '/') {
+      final clamped = segs
+          .where((seg) => seg == boundary || seg.startsWith('$boundary/'))
+          .toList();
+      return clamped.isEmpty ? [dir] : clamped;
+    }
+    return segs;
+  }
+
+  bool get _isAdmin => widget.conn.user?.admin == true;
+
+  // ---------- build ----------
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return BlocConsumer<FileBrowserCubit, FileBrowserState>(
+      bloc: _cubit,
+      listenWhen: (prev, curr) =>
+          prev.currentDir != curr.currentDir ||
+          prev.selectedFilePath != curr.selectedFilePath ||
+          prev.preview != curr.preview ||
+          (prev.previewLoading && !curr.previewLoading),
+      listener: (context, state) {
+        _syncTabMeta();
+        if (!state.previewLoading && state.preview != null) {
+          _scheduleScrollToHighlight();
+        }
+      },
+      builder: (context, state) {
+        if (state.currentDir == null) {
+          return _buildEmptyState(theme);
+        }
+        return Material(
+          type: MaterialType.transparency,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildNavBar(theme, state),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide = constraints.maxWidth >= 540;
+                    if (wide) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            width: 210,
+                            child: _hasSearchQuery
+                                ? _buildSearchResults(theme, state)
+                                : _buildTreePane(theme, state),
+                          ),
+                          VerticalDivider(
+                            width: 1,
+                            thickness: 1,
+                            color: context.visualTokens.hairline,
+                          ),
+                          Expanded(child: _buildPreviewPane(theme, state)),
+                        ],
+                      );
+                    }
+                    // Narrow: drill-down.
+                    if (state.narrowViewingSearch && _hasSearchQuery) {
+                      return _buildSearchResults(theme, state);
+                    }
+                    if (state.selectedFilePath != null) {
+                      return _buildPreviewPane(
+                        theme,
+                        state,
+                        showBackButton: true,
+                      );
+                    }
+                    return _buildDrillDownList(theme, state);
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildEmptyState(FThemeData theme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              FLucideIcons.folderX,
+              size: 32,
+              color: theme.colors.mutedForeground,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _isAdmin
+                  ? '尚未选择目录，请从上方选择项目或主目录。'
+                  : '尚未配置本地项目。请在「设置 → 项目」中添加本地项目后，即可在此浏览项目文件。',
+              textAlign: TextAlign.center,
+              style: theme.typography.body.sm.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavBar(FThemeData theme, FileBrowserState state) {
+    final dir = state.currentDir!;
+    final tokens = context.visualTokens;
+    final effectiveParent = state.effectiveParent;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: tokens.hairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _buildRootSelector(theme, state),
+              const Spacer(),
+              AppTooltip(
+                message: state.showHidden ? '隐藏隐藏文件' : '显示隐藏文件',
+                child: _iconButton(
+                  key: const Key('shell.fileBrowser.toggleHidden'),
+                  icon: state.showHidden
+                      ? FLucideIcons.eye
+                      : FLucideIcons.eyeOff,
+                  onTap: () =>
+                      unawaited(_cubit.setShowHidden(!state.showHidden)),
+                ),
+              ),
+              const SizedBox(width: 2),
+              AppTooltip(
+                message: '刷新',
+                child: _iconButton(
+                  key: const Key('shell.fileBrowser.refresh'),
+                  icon: FLucideIcons.refreshCw,
+                  onTap: () => unawaited(_cubit.reloadAll()),
+                ),
+              ),
+              if (_isAdmin && widget.onOpenTerminalAtPath != null) ...[
+                const SizedBox(width: 2),
+                Builder(
+                  builder: (context) {
+                    final dock = context.watch<RightDockCubit>().state;
+                    final canAdd = dock.canAddTerminalTab;
+                    return AppTooltip(
+                      message: canAdd ? '在此目录打开终端' : '已达终端上限 (4)',
+                      child: _iconButton(
+                        key: const Key('shell.fileBrowser.openTerminal'),
+                        icon: FLucideIcons.terminal,
+                        onTap: canAdd
+                            ? () {
+                                final dirNow = _cubit.state.currentDir;
+                                if (dirNow == null) return;
+                                widget.onOpenTerminalAtPath?.call(
+                                  dirNow,
+                                  _projectForPath(dirNow)?.name,
+                                );
+                              }
+                            : null,
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _searchController,
+            builder: (context, value, _) {
+              return FTextField(
+                key: const Key('shell.fileBrowser.searchField'),
+                control: FTextFieldControl.managed(
+                  controller: _searchController,
+                  onChange: (v) {
+                    if (v.text == _lastSearchText) return;
+                    _lastSearchText = v.text;
+                    _cubit.setSearchQuery(v.text);
+                  },
+                ),
+                hint: '搜索文件名…',
+                prefixBuilder: (_, _, _) => Padding(
+                  padding: const EdgeInsets.only(left: 10, right: 6),
+                  child: Icon(
+                    FLucideIcons.search,
+                    size: 13,
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+                suffixBuilder: value.text.isNotEmpty
+                    ? (_, _, _) => Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: AppTooltip(
+                          message: '清除搜索词',
+                          child: FocusableInteractiveControl(
+                            key: const Key('shell.fileBrowser.clearSearch'),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
+                            semanticLabel: '清除搜索词',
+                            onTap: () {
+                              _clearSearchField(notifyCubit: true);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                FLucideIcons.x,
+                                size: 13,
+                                color: theme.colors.mutedForeground,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : null,
+              );
+            },
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              key: const Key('shell.fileBrowser.breadcrumb'),
+              children: [
+                for (final seg in _breadcrumbSegments(
+                  dir,
+                  state.rootBoundary,
+                )) ...[
+                  if (seg != '/') _separator(theme),
+                  InkWell(
+                    onTap: seg == dir ? null : () => _navigateTo(seg),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 3,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        seg == '/' ? '/' : _basename(seg),
+                        style: theme.typography.body.xs.copyWith(
+                          color: seg == dir
+                              ? theme.colors.foreground
+                              : theme.colors.primary,
+                          fontWeight: seg == dir
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                if (effectiveParent != null) ...[
+                  _separator(theme),
+                  InkWell(
+                    onTap: () => _navigateTo(effectiveParent),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Icon(
+                        FLucideIcons.cornerLeftUp,
+                        size: 12,
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _separator(FThemeData theme) => Text(
+    '/',
+    style: theme.typography.body.xs.copyWith(
+      color: theme.colors.mutedForeground,
+    ),
+  );
+
+  Widget _buildRootSelector(FThemeData theme, FileBrowserState state) {
+    final dir = state.currentDir!;
+    String label = _basename(dir);
+    String? activeRoot;
+    for (final p in _localProjects) {
+      final root = p.path?.trim() ?? '';
+      if (root.isNotEmpty && (dir == root || dir.startsWith('$root/'))) {
+        label = p.name;
+        activeRoot = root;
+        break;
+      }
+    }
+    final trigger = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        border: Border.all(color: context.visualTokens.borderSubtle),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(FLucideIcons.folderGit2, size: 12, color: theme.colors.primary),
+          const SizedBox(width: 4),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 110),
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: theme.typography.body.xs.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Icon(
+            FLucideIcons.chevronsUpDown,
+            size: 11,
+            color: theme.colors.mutedForeground,
+          ),
+        ],
+      ),
+    );
+    return FPopoverMenu(
+      key: const Key('shell.fileBrowser.rootSelector'),
+      // Desktop popovers open downward: the menu's top edge anchors to the
+      // trigger's bottom edge (forui's default geometry), not the reverse.
+      menuAnchor: Alignment.topLeft,
+      childAnchor: Alignment.bottomLeft,
+      spacing: const FPortalSpacing(4),
+      // A static `child` never opens the menu: forui's contract is that the
+      // child itself toggles the popover (FPopoverMenu docs), so the trigger
+      // must be built with the controller and wire `controller.toggle`.
+      builder: (context, controller, _) => InkWell(
+        onTap: controller.toggle,
+        borderRadius: BorderRadius.circular(6),
+        child: trigger,
+      ),
+      menuBuilder: (menuContext, controller, _) {
+        return [
+          FItemGroup(
+            divider: FItemDivider.none,
+            children: [
+              for (final p in _localProjects)
+                FItem(
+                  key: Key('shell.fileBrowser.root.${p.name}'),
+                  prefix: Icon(
+                    activeRoot == p.path!.trim()
+                        ? FLucideIcons.check
+                        : FLucideIcons.folder,
+                    size: 13,
+                  ),
+                  title: Text(p.name),
+                  onPress: () {
+                    controller.hide();
+                    _navigateTo(p.path!.trim(), fromRootSelector: true);
+                  },
+                ),
+              if (_isAdmin)
+                FItem(
+                  key: const Key('shell.fileBrowser.root.home'),
+                  prefix: Icon(
+                    state.browsingHome
+                        ? FLucideIcons.check
+                        : FLucideIcons.house,
+                    size: 13,
+                  ),
+                  title: const Text('~ 主目录'),
+                  onPress: () {
+                    controller.hide();
+                    _navigateTo('~', fromRootSelector: true);
+                  },
+                ),
+            ],
+          ),
+        ];
+      },
+    );
+  }
+
+  Widget _iconButton({Key? key, required IconData icon, VoidCallback? onTap}) {
+    final theme = context.theme;
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Icon(
+          icon,
+          size: 14,
+          color: onTap == null
+              ? theme.colors.mutedForeground.withValues(alpha: 0.4)
+              : theme.colors.mutedForeground,
+        ),
+      ),
+    );
+  }
+
+  // ---------- tree pane (wide) ----------
+
+  Widget _buildTreePane(FThemeData theme, FileBrowserState state) {
+    final dir = state.currentDir!;
+    final children = <Widget>[..._buildDirRows(theme, state, dir, 0)];
+    return ListView(
+      key: const Key('shell.fileBrowser.tree'),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      children: children,
+    );
+  }
+
+  List<Widget> _buildDirRows(
+    FThemeData theme,
+    FileBrowserState state,
+    String dir,
+    int depth,
+  ) {
+    if (depth > 8) return const [];
+    final listing = state.listings[dir];
+    if (listing == null) {
+      if (state.loadingDirs.contains(dir)) {
+        return [
+          Padding(
+            padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 6, bottom: 6),
+            child: SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.5,
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+          ),
+        ];
+      }
+      final err = state.dirErrors[dir];
+      if (err != null) {
+        return [
+          Padding(
+            padding: EdgeInsets.only(
+              left: 8.0 + depth * 12,
+              top: 6,
+              right: 8,
+              bottom: 6,
+            ),
+            child: _FileBrowserInlineError(
+              error: err,
+              compact: true,
+              retryButtonKey: Key('shell.fileBrowser.retryDir.$dir'),
+              onRetry: () => unawaited(_cubit.loadDir(dir, force: true)),
+            ),
+          ),
+        ];
+      }
+      return [
+        Padding(
+          padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 6),
+          child: Text(
+            '加载中…',
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+        ),
+      ];
+    }
+    final rows = <Widget>[];
+    for (final entry in listing.entries) {
+      if (entry.isDir) {
+        final expanded = state.expanded.contains(entry.path);
+        rows.add(
+          Column(
+            key: ValueKey('dir-node:${entry.path}'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                key: Key('shell.fileBrowser.dir.${entry.name}'),
+                onTap: () => _cubit.toggleExpand(entry.path),
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: 6.0 + depth * 12,
+                    top: 4,
+                    bottom: 4,
+                    right: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      AnimatedDisclosureChevron(
+                        expanded: expanded,
+                        size: 11,
+                        color: theme.colors.mutedForeground,
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        expanded
+                            ? FLucideIcons.folderOpen
+                            : FLucideIcons.folder,
+                        size: 13,
+                        color: theme.colors.primary,
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          entry.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs,
+                        ),
+                      ),
+                      if (entry.isGit)
+                        Icon(
+                          FLucideIcons.gitBranch,
+                          size: 10,
+                          color: theme.colors.mutedForeground,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              AnimatedDisclosure(
+                expanded: expanded,
+                builder: (_) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: _buildDirRows(theme, state, entry.path, depth + 1),
+                ),
+              ),
+            ],
+          ),
+        );
+      } else {
+        rows.add(_buildFileRow(theme, state, entry, depth));
+      }
+    }
+    if (listing.entries.isEmpty) {
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 6),
+          child: Text(
+            '空目录',
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+        ),
+      );
+    }
+    if (listing.truncated) {
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(left: 8.0 + depth * 12, top: 4, bottom: 4),
+          child: Text(
+            '条目过多，仅显示前 500 项',
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ),
+      );
+    }
+    return rows;
+  }
+
+  Widget _wrapFileContextMenu(FsEntryView entry, Widget child) {
+    return FContextMenu(
+      menuBuilder: (menuContext, controller, _) => [
+        FItemGroup(
+          divider: FItemDivider.none,
+          children: [
+            FItem(
+              key: Key('shell.fileBrowser.contextMenu.mention.${entry.name}'),
+              enabled: widget.onInsertFileMention != null,
+              prefix: const Icon(FLucideIcons.atSign, size: 14),
+              title: const Text('引用到会话'),
+              onPress: widget.onInsertFileMention == null
+                  ? null
+                  : () {
+                      controller.hide();
+                      widget.onInsertFileMention!.call(
+                        entry.path,
+                        projectName: _projectForPath(entry.path)?.name,
+                      );
+                    },
+            ),
+            FItem(
+              key: Key('shell.fileBrowser.contextMenu.copyPath.${entry.name}'),
+              prefix: const Icon(FLucideIcons.copy, size: 14),
+              title: const Text('复制路径'),
+              onPress: () {
+                controller.hide();
+                Clipboard.setData(ClipboardData(text: entry.path));
+                ActionToastScope.maybeOf(context)?.showInfo('已复制路径');
+              },
+            ),
+            FItem(
+              key: Key('shell.fileBrowser.contextMenu.copyName.${entry.name}'),
+              prefix: const Icon(FLucideIcons.clipboardCopy, size: 14),
+              title: const Text('复制文件名'),
+              onPress: () {
+                controller.hide();
+                Clipboard.setData(ClipboardData(text: entry.name));
+                ActionToastScope.maybeOf(context)?.showInfo('已复制文件名');
+              },
+            ),
+          ],
+        ),
+      ],
+      child: child,
+    );
+  }
+
+  Widget _buildFileRow(
+    FThemeData theme,
+    FileBrowserState state,
+    FsEntryView entry,
+    int depth,
+  ) {
+    final selected = state.selectedFilePath == entry.path;
+    return _wrapFileContextMenu(
+      entry,
+      InkWell(
+        key: Key('shell.fileBrowser.file.${entry.name}'),
+        onTap: () => _openPreview(entry.path),
+        child: Container(
+          color: selected ? theme.colors.secondary : null,
+          padding: EdgeInsets.only(
+            left: 17.0 + depth * 12,
+            top: 4,
+            bottom: 4,
+            right: 6,
+          ),
+          child: Row(
+            children: [
+              FileTypeIcon(
+                fileName: entry.name,
+                size: 13,
+                fallbackColor: theme.colors.mutedForeground,
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  entry.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.xs,
+                ),
+              ),
+              if (entry.sizeBytes != null)
+                Text(
+                  formatFileSize(entry.sizeBytes!),
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                    fontSize: 10,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------- drill-down list (narrow) ----------
+
+  Widget _buildDrillDownList(FThemeData theme, FileBrowserState state) {
+    final dir = state.currentDir!;
+    final listing = state.listings[dir];
+    final effectiveParent = state.effectiveParent;
+    if (_hasSearchQuery) {
+      return _buildSearchResults(theme, state);
+    }
+    if (listing == null) {
+      if (state.loadingDirs.contains(dir)) {
+        return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+      }
+      final err = state.dirErrors[dir];
+      if (err != null) {
+        return _FileBrowserInlineError(
+          error: err,
+          retryButtonKey: Key('shell.fileBrowser.retryDir.$dir'),
+          onRetry: () => unawaited(_cubit.loadDir(dir, force: true)),
+        );
+      }
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            '加载中…',
+            textAlign: TextAlign.center,
+            style: theme.typography.body.sm.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+        ),
+      );
+    }
+    final rows = <Widget>[
+      if (effectiveParent != null)
+        InkWell(
+          key: const Key('shell.fileBrowser.parentRow'),
+          onTap: () => _navigateTo(effectiveParent),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            child: Row(
+              children: [
+                Icon(
+                  FLucideIcons.cornerLeftUp,
+                  size: 13,
+                  color: theme.colors.mutedForeground,
+                ),
+                const SizedBox(width: 6),
+                Text('.. 上一级', style: theme.typography.body.xs),
+              ],
+            ),
+          ),
+        ),
+      for (final entry in listing.entries)
+        if (entry.isDir)
+          InkWell(
+            key: Key('shell.fileBrowser.dir.${entry.name}'),
+            onTap: () => _navigateTo(entry.path),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              child: Row(
+                children: [
+                  Icon(
+                    FLucideIcons.folder,
+                    size: 14,
+                    color: theme.colors.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      entry.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs,
+                    ),
+                  ),
+                  if (entry.isGit)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Icon(
+                        FLucideIcons.gitBranch,
+                        size: 10,
+                        color: theme.colors.mutedForeground,
+                      ),
+                    ),
+                  Icon(
+                    FLucideIcons.chevronRight,
+                    size: 12,
+                    color: theme.colors.mutedForeground,
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          _wrapFileContextMenu(
+            entry,
+            InkWell(
+              key: Key('shell.fileBrowser.file.${entry.name}'),
+              onTap: () => _openPreview(entry.path),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                child: Row(
+                  children: [
+                    FileTypeIcon(
+                      fileName: entry.name,
+                      size: 14,
+                      fallbackColor: theme.colors.mutedForeground,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        entry.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs,
+                      ),
+                    ),
+                    if (entry.sizeBytes != null)
+                      Text(
+                        formatFileSize(entry.sizeBytes!),
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                          fontSize: 10,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      if (listing.entries.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            '空目录',
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+        ),
+      if (listing.truncated)
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(
+            '条目过多，仅显示前 500 项',
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ),
+    ];
+    return ListView(key: const Key('shell.fileBrowser.list'), children: rows);
+  }
+
+  Widget _buildSearchResults(FThemeData theme, FileBrowserState state) {
+    if (state.searching) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    if (state.searchError != null) {
+      return _FileBrowserInlineError(
+        error: state.searchError!,
+        retryButtonKey: const Key('shell.fileBrowser.retrySearch'),
+        onRetry: () => unawaited(_cubit.retrySearch()),
+      );
+    }
+    if (state.searchResults.isEmpty) {
+      return Center(
+        child: Text(
+          '无匹配文件',
+          style: theme.typography.body.sm.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
+        ),
+      );
+    }
+    return ListView(
+      key: const Key('shell.fileBrowser.searchResults'),
+      children: [
+        for (final m in state.searchResults)
+          InkWell(
+            key: Key('shell.fileBrowser.searchHit.${m.relativePath}'),
+            onTap: () => _openPreview(m.path),
+            child: Container(
+              color: state.selectedFilePath == m.path
+                  ? theme.colors.secondary
+                  : null,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: [
+                  FileTypeIcon(
+                    fileName: m.name,
+                    size: 13,
+                    fallbackColor: theme.colors.mutedForeground,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          m.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs,
+                        ),
+                        Text(
+                          m.relativePath,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            color: theme.colors.mutedForeground,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ---------- preview pane ----------
+
+  Widget _buildPreviewPane(
+    FThemeData theme,
+    FileBrowserState state, {
+    bool showBackButton = false,
+  }) {
+    final selectedFilePath = state.selectedFilePath;
+    if (selectedFilePath == null) {
+      return Center(
+        key: const Key('shell.fileBrowser.previewPane'),
+        child: Text(
+          '选择文件以预览',
+          style: theme.typography.body.sm.copyWith(
+            color: theme.colors.mutedForeground,
+          ),
+        ),
+      );
+    }
+
+    final preview = state.preview;
+    final previewPolicyBlocked = state.previewError?.isPolicyBlocked == true;
+    final headerActions = <Widget>[
+      if (preview != null && preview.isMarkdown)
+        AppTooltip(
+          message: _markdownRendered ? '查看源码' : '渲染预览',
+          child: _iconButton(
+            key: const Key('shell.fileBrowser.markdownModeToggle'),
+            icon: _markdownRendered ? FLucideIcons.codeXml : FLucideIcons.eye,
+            onTap: () => setState(() => _markdownRendered = !_markdownRendered),
+          ),
+        ),
+      if (widget.onInsertFileMention != null)
+        AppTooltip(
+          message: previewPolicyBlocked ? '受策略限制的文件不可引用到对话' : '引用到对话',
+          child: _iconButton(
+            key: const Key('shell.fileBrowser.insertMention'),
+            icon: FLucideIcons.messageSquareQuote,
+            onTap: previewPolicyBlocked
+                ? null
+                : () => widget.onInsertFileMention!.call(
+                    selectedFilePath,
+                    projectName: _projectForPath(selectedFilePath)?.name,
+                  ),
+          ),
+        ),
+      _buildOverflowMenu(selectedFilePath, preview),
+    ];
+
+    return Column(
+      key: const Key('shell.fileBrowser.previewPane'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: context.visualTokens.hairline),
+            ),
+          ),
+          child: Row(
+            children: [
+              if (showBackButton)
+                InkWell(
+                  key: const Key('shell.fileBrowser.backToList'),
+                  onTap: _cubit.closePreview,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          FLucideIcons.arrowLeft,
+                          size: 12,
+                          color: theme.colors.primary,
+                        ),
+                        Text(
+                          ' 返回',
+                          style: theme.typography.body.xs.copyWith(
+                            color: theme.colors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FileTypeIcon(
+                      fileName: _basename(selectedFilePath),
+                      size: 13,
+                      fallbackColor: theme.colors.mutedForeground,
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        _basename(selectedFilePath),
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (preview != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        formatFileSize(preview.sizeBytes),
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                          fontSize: 10,
+                        ),
+                      ),
+                      if (preview.truncated) ...[
+                        const SizedBox(width: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colors.secondary,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: Text(
+                            '已截断',
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 9,
+                              color: theme.colors.mutedForeground,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              ...headerActions,
+            ],
+          ),
+        ),
+        Expanded(
+          child: QuoteIntentScope(
+            handleQuote: (selectedText, {target}) {
+              final path = _cubit.state.selectedFilePath;
+              if (path == null) return;
+              widget.onQuoteFromFile?.call(
+                selectedText,
+                filePath: path,
+                projectName: _projectForPath(path)?.name,
+              );
+            },
+            child: _buildPreviewBody(theme, state),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Overflow menu for the low-frequency preview actions (wrap toggle,
+  /// copy path/content) so the header keeps only the primary actions
+  /// visible (DESIGN.md voice: quiet, uncluttered chrome).
+  Widget _buildOverflowMenu(
+    String selectedFilePath,
+    FsFilePreviewView? preview,
+  ) {
+    return FPopoverMenu(
+      key: const Key('shell.fileBrowser.moreActions'),
+      menuAnchor: Alignment.topRight,
+      childAnchor: Alignment.bottomRight,
+      spacing: const FPortalSpacing(4),
+      builder: (context, controller, _) =>
+          _iconButton(icon: FLucideIcons.ellipsis, onTap: controller.toggle),
+      menuBuilder: (menuContext, controller, _) {
+        return [
+          FItemGroup(
+            divider: FItemDivider.none,
+            children: [
+              if (preview != null && preview.isText)
+                FItem(
+                  key: const Key('shell.fileBrowser.wrapToggle'),
+                  prefix: Icon(
+                    _wrap ? FLucideIcons.wrapText : FLucideIcons.alignLeft,
+                    size: 13,
+                  ),
+                  title: Text(_wrap ? '取消自动换行' : '自动换行'),
+                  onPress: () {
+                    controller.hide();
+                    setState(() => _wrap = !_wrap);
+                  },
+                ),
+              FItem(
+                key: const Key('shell.fileBrowser.copyPath'),
+                prefix: const Icon(FLucideIcons.copy, size: 13),
+                title: const Text('复制路径'),
+                onPress: () {
+                  controller.hide();
+                  Clipboard.setData(ClipboardData(text: selectedFilePath));
+                  ActionToastScope.maybeOf(context)?.showInfo('已复制路径');
+                },
+              ),
+              if (preview != null &&
+                  preview.content != null &&
+                  !preview.isImage)
+                FItem(
+                  key: const Key('shell.fileBrowser.copyContent'),
+                  prefix: const Icon(FLucideIcons.clipboardCopy, size: 13),
+                  title: const Text('复制内容'),
+                  onPress: () {
+                    controller.hide();
+                    Clipboard.setData(ClipboardData(text: preview.content!));
+                    ActionToastScope.maybeOf(context)?.showInfo('已复制内容');
+                  },
+                ),
+            ],
+          ),
+        ];
+      },
+    );
+  }
+
+  Widget _buildPreviewBody(FThemeData theme, FileBrowserState state) {
+    if (state.previewLoading) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    if (state.previewError != null) {
+      return _FileBrowserInlineError(
+        error: state.previewError!,
+        retryButtonKey: const Key('shell.fileBrowser.retryPreview'),
+        onRetry: () {
+          final path = _cubit.state.selectedFilePath;
+          if (path != null) {
+            _openPreview(path, force: true);
+          }
+        },
+      );
+    }
+    final preview = state.preview;
+    if (preview == null) {
+      return const SizedBox.shrink();
+    }
+
+    if (preview.isImage) {
+      final content = preview.content;
+      if (content == null) {
+        return _buildBinaryCard(theme, preview);
+      }
+      try {
+        final bytes = base64Decode(content);
+        final imageName = preview.name.trim();
+        final imageLabel = imageName.isNotEmpty ? '图片预览：$imageName' : '图片预览';
+        return InteractiveViewer(
+          key: const Key('shell.fileBrowser.imagePreview'),
+          maxScale: 8,
+          child: Center(
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              semanticLabel: imageLabel,
+            ),
+          ),
+        );
+      } catch (_) {
+        return _buildBinaryCard(theme, preview);
+      }
+    }
+
+    if (preview.isBinary || preview.content == null) {
+      return _buildBinaryCard(theme, preview);
+    }
+
+    if (preview.isMarkdown && _markdownRendered) {
+      return SingleChildScrollView(
+        key: const Key('shell.fileBrowser.markdownRendered'),
+        padding: const EdgeInsets.all(12),
+        child: MarkdownMessageBody(
+          data: preview.content!,
+          style: theme.typography.body.sm.copyWith(height: 1.55),
+        ),
+      );
+    }
+
+    return _buildCodeView(theme, preview);
+  }
+
+  Widget _buildBinaryCard(FThemeData theme, FsFilePreviewView preview) {
+    return Center(
+      child: Container(
+        key: const Key('shell.fileBrowser.binaryNotice'),
+        margin: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          border: Border.all(color: context.visualTokens.borderSubtle),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  FLucideIcons.fileQuestion,
+                  size: 16,
+                  color: theme.colors.mutedForeground,
+                ),
+                const SizedBox(width: 6),
+                Text('二进制文件不支持文本预览', style: theme.typography.body.sm),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _infoRow(theme, '路径', preview.path),
+            _infoRow(theme, '大小', formatFileSize(preview.sizeBytes)),
+            if (preview.mime != null) _infoRow(theme, '类型', preview.mime!),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _infoRow(FThemeData theme, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 40,
+            child: Text(
+              label,
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+          ),
+          Flexible(
+            child: Text(
+              value,
+              style: buildMonoTextStyle(
+                fontFamilyOverride: widget.layout.monoFontFamily,
+                fontSize: widget.layout.monoFontSize - 1,
+                color: theme.colors.foreground,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCodeView(FThemeData theme, FsFilePreviewView preview) {
+    final mono = buildMonoTextStyle(
+      fontFamilyOverride: widget.layout.monoFontFamily,
+      fontSize: widget.layout.monoFontSize,
+      height: 1.45,
+      color: theme.colors.foreground,
+    );
+    final brightness = Theme.of(context).brightness;
+    final palette = CodeHighlightPalette.forBrightness(brightness);
+    final language = detectCodeLanguage(preview.name);
+    final lines = _linesFor(preview.content!);
+    final gutterWidth = (lines.length.toString().length * 8.0 + 16).clamp(
+      34.0,
+      72.0,
+    );
+    final hlStart = widget.tab.highlightStartLine;
+    final hlEnd = widget.tab.highlightEndLine ?? hlStart;
+
+    // Plain Text/Text.rich becomes selectable inside SelectionArea; wrapping
+    // the whole list also gives cross-line selections and the existing 「引用」
+    // bubble/context-menu pipeline through QuoteIntentScope. Markdown rendered
+    // mode intentionally is not wrapped here because MarkdownMessageBody owns
+    // its own UniformSelectionArea.
+    //
+    // Every row re-injects the UniformSelectionArea's own registrar below the
+    // ListView. Without this, the ListView's Scrollable intercepts selection
+    // registration with its own SelectionContainer, collapsing the whole
+    // preview into ONE aggregate leaf whose text is the rows' concatenation
+    // with no line separators — which makes geometry-aware newline joining
+    // (and any per-line treatment of the selection) impossible. Row-level
+    // registration keeps each source line an individual selectable leaf, so
+    // cross-line quotes and copies can be rebuilt with real newlines. The
+    // trade-off is the framework's drag-at-edge auto-scroll inside this
+    // preview, which lives in the bypassed scrollable selection delegate;
+    // wheel scrolling and shift-click range selection still work mid-drag.
+    final selectable = UniformSelectionArea(
+      child: Builder(
+        builder: (context) {
+          final registrar = SelectionContainer.maybeOf(context);
+          return ListView.builder(
+            key: const Key('shell.fileBrowser.codeView'),
+            controller: _codeScrollController,
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            itemCount: lines.length,
+            itemBuilder: (context, i) {
+              final lineNo = i + 1;
+              final isHighlighted =
+                  hlStart != null &&
+                  hlEnd != null &&
+                  lineNo >= hlStart &&
+                  lineNo <= hlEnd;
+              final row = Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // The line-number gutter is presentation chrome, not content:
+                  // excluding it from the selection registrar keeps drag
+                  // selections (and the quotes/copies built from them) free of
+                  // glued-in line numbers. Shared by wrap/nowrap and the markdown
+                  // source view because all of them render through these rows.
+                  SelectionContainer.disabled(
+                    child: SizedBox(
+                      width: gutterWidth,
+                      child: Text(
+                        '$lineNo',
+                        textAlign: TextAlign.right,
+                        style: mono.copyWith(
+                          color: isHighlighted
+                              ? theme.colors.primary
+                              : theme.colors.mutedForeground.withValues(
+                                  alpha: 0.55,
+                                ),
+                          fontWeight: isHighlighted ? FontWeight.w600 : null,
+                          fontSize: widget.layout.monoFontSize - 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        children: highlightCodeLine(
+                          lines[i],
+                          language: language,
+                          baseStyle: mono,
+                          palette: palette,
+                        ),
+                      ),
+                      softWrap: _wrap,
+                      overflow: _wrap
+                          ? TextOverflow.visible
+                          : TextOverflow.clip,
+                      maxLines: _wrap ? null : 1,
+                    ),
+                  ),
+                ],
+              );
+              Widget built = isHighlighted
+                  ? Container(
+                      key: Key('shell.fileBrowser.line.$lineNo'),
+                      decoration: BoxDecoration(
+                        color: theme.colors.primary.withValues(alpha: 0.14),
+                        border: Border(
+                          left: BorderSide(
+                            color: theme.colors.primary,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                      child: row,
+                    )
+                  : row;
+              if (isHighlighted && lineNo == hlStart) {
+                built = KeyedSubtree(key: _highlightedLineKey, child: built);
+              }
+              built = _CodeLineSlot(
+                lineIndex: i,
+                mountedLines: _mountedCodeLines,
+                child: built,
+              );
+              return registrar == null
+                  ? built
+                  : SelectionRegistrarScope(registrar: registrar, child: built);
+            },
+          );
+        },
+      ),
+    );
+    if (_wrap) return selectable;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SizedBox(width: 2000, child: selectable),
+    );
+  }
+}
+
+/// Tracks which line indices are currently mounted by `ListView.builder` so
+/// `_runScrollToLineStep` can measure real wrapped row heights and converge
+/// on the highlighted line without laying out the whole file.
+class _CodeLineSlot extends StatefulWidget {
+  final int lineIndex;
+  final Map<int, BuildContext> mountedLines;
+  final Widget child;
+
+  const _CodeLineSlot({
+    required this.lineIndex,
+    required this.mountedLines,
+    required this.child,
+  });
+
+  @override
+  State<_CodeLineSlot> createState() => _CodeLineSlotState();
+}
+
+class _CodeLineSlotState extends State<_CodeLineSlot> {
+  @override
+  void initState() {
+    super.initState();
+    widget.mountedLines[widget.lineIndex] = context;
+  }
+
+  @override
+  void didUpdateWidget(covariant _CodeLineSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mountedLines != widget.mountedLines ||
+        oldWidget.lineIndex != widget.lineIndex) {
+      if (oldWidget.mountedLines[oldWidget.lineIndex] == context) {
+        oldWidget.mountedLines.remove(oldWidget.lineIndex);
+      }
+      widget.mountedLines[widget.lineIndex] = context;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.mountedLines[widget.lineIndex] == context) {
+      widget.mountedLines.remove(widget.lineIndex);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Shared inline error display with optional retry button for file browser
+/// directory, search, and preview failures.
+class _FileBrowserInlineError extends StatelessWidget {
+  final FileBrowserError error;
+  final VoidCallback? onRetry;
+  final Key? retryButtonKey;
+  final bool compact;
+
+  const _FileBrowserInlineError({
+    required this.error,
+    this.onRetry,
+    this.retryButtonKey,
+    this.compact = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final showRetry = error.retryable && onRetry != null;
+    final retryButton = showRetry
+        ? FButton(
+            key: retryButtonKey,
+            size: FButtonSizeVariant.xs,
+            variant: FButtonVariant.outline,
+            onPress: onRetry,
+            child: const Text('重试'),
+          )
+        : null;
+    if (error.isPolicyBlocked) {
+      if (compact) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(
+                FLucideIcons.lock,
+                size: 12,
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                error.message,
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            ),
+          ],
+        );
+      }
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: theme.colors.secondary,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  FLucideIcons.lock,
+                  size: 18,
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '访问受限',
+                style: theme.typography.body.sm.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                error.message,
+                textAlign: TextAlign.center,
+                style: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            error.message,
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.destructive,
+            ),
+          ),
+          if (retryButton != null) ...[const SizedBox(height: 6), retryButton],
+        ],
+      );
+    }
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              error.message,
+              textAlign: TextAlign.center,
+              style: theme.typography.body.sm.copyWith(
+                color: theme.colors.destructive,
+              ),
+            ),
+            if (retryButton != null) ...[
+              const SizedBox(height: 10),
+              retryButton,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

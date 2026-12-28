@@ -1,0 +1,25 @@
+id: python-notice-example
+name: Python 事件流示例插件
+version: 0.1.0
+description: 使用 Python 3 标准库实现的最小 sa-ext/v1 notices 插件示例。
+sourceName: pyexample
+humanChannel: false
+display:
+  label: PyDemo
+  avatar: lucide:bell
+  accentColor: "#059669"
+entry:
+  command: python3
+  args:
+    - ./plugin.py
+capabilities:
+  channel: false
+  notices: true
+  webhookTransform: false
+  auth: false
+configSchema:
+  - key: sampleTitle
+    label: 示例通知标题
+    type: string
+    defaultValue: Hello from Python plugin
+    section: basic

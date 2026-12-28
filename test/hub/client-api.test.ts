@@ -1,0 +1,4835 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import {
+  AcceptAllMainSession,
+  FakeGitHub,
+  ScriptedAgent,
+  issueComment,
+  pullClosed,
+  tempDbPath,
+} from '../support/fakes.ts'
+import { tempDir } from '../support/tmp.ts'
+import { githubSource } from '../../src/adapters/sources/github/index.ts'
+import { clientHub, type ClientHub } from '../support/client-hub.ts'
+import { DEFAULT_SETTINGS, type ProjectConfig, type RoleConfig } from '../../src/config/defaults.ts'
+import { Runner } from '../../src/adapters/runner/runner.ts'
+import { DatabaseSync } from 'node:sqlite'
+import { appendConversation } from '../../src/hub/store/conversation.ts'
+import type {
+  AssignmentSpec,
+  Executor,
+  ExecutorEvents,
+  ProfileInfo,
+} from '../../src/protocol/assignment.ts'
+import type { MainSession, MainSessionModel } from '../../src/hub/session/main-session.ts'
+
+// Follows a ticket through the updates long-poll until it needs a person or ends.
+async function follow(h: ClientHub, ref: string, token?: string) {
+  let cursor = 0
+  const messages: string[] = []
+  for (let i = 0; i < 100; i++) {
+    const r = await h.call('/api/v1/updates', { ref, after: cursor, waitMs: 2000 }, token)
+    assert.equal(r.status, 200)
+    messages.push(...r.body.messages.map((m: { body: string }) => m.body))
+    cursor = r.body.cursor
+    if (r.body.settled) return { ...r.body, messages }
+  }
+  throw new Error('never settled')
+}
+
+test('a task asked over the API runs, and its ack and result come back as messages', async (t) => {
+  const h = await clientHub(t)
+
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  const done = await follow(h, asked.body.triggerId)
+
+  assert.equal(asked.status, 200)
+  assert.equal(asked.body.disposition, 'queued')
+  assert.match(done.ticketId, /^T-/)
+  assert.equal(done.phase, 'ended')
+  assert.match(done.messages[0], /On it/)
+  assert.match(done.messages.at(-1), /Wrote hello\.py/)
+  assert.match(readFileSync(h.agent.starts[0].contextFile, 'utf8'), /write hello\.py/)
+})
+
+test('asking again with the same request id does not start a second ticket', async (t) => {
+  const h = await clientHub(t)
+
+  const a = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  const b = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  await follow(h, a.body.triggerId)
+
+  assert.equal(b.body.disposition, 'duplicate')
+  assert.equal(b.body.triggerId, a.body.triggerId)
+  assert.equal(h.hub.tickets().length, 1)
+})
+
+test('only known users get in, and only allowlisted ones can start work', async (t) => {
+  const h = await clientHub(t)
+
+  const anonymous = await h.call('/api/v1/ask', { text: 'hi', requestId: 'r-0' }, null)
+  const bob = await h.call('/api/v1/ask', { text: 'rm -rf', requestId: 'r-2' }, h.tokens.bob)
+  const why = await h.call('/api/v1/why', { ref: bob.body.triggerId }, h.tokens.bob)
+
+  assert.equal(anonymous.status, 401)
+  assert.equal(bob.body.disposition, 'not_admitted')
+  assert.deepEqual([why.body.outcome, why.body.reason], ['not_admitted', 'not_allowlisted'])
+})
+
+test('a reply continues the same ticket in the same agent session', async (t) => {
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [
+          { type: 'text', text: 'x' },
+          { type: 'report', status: 'ready', summary: 'Added the test' },
+        ]
+      : [
+          { type: 'text', text: 'x' },
+          { type: 'report', status: 'waiting', summary: 'Python 2 or 3?' },
+        ],
+  )
+  const h = await clientHub(t, { agent })
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  const first = await follow(h, asked.body.triggerId)
+  assert.equal(first.phase, 'person/answer')
+  assert.match(first.messages.at(-1), /Python 2 or 3\?/)
+
+  const replied = await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: '3, and add a test',
+    requestId: 'r-3',
+  })
+  const second = await follow(h, first.ticketId)
+
+  assert.equal(replied.body.disposition, 'fanned_out')
+  assert.equal(agent.starts[1].resumeRef, 'sess-1')
+  assert.match(readFileSync(agent.starts[1].contextFile, 'utf8'), /3, and add a test/)
+  assert.match(second.messages.at(-1), /Added the test/)
+})
+
+test("a ticket's inputs replay the original ask and each reply, oldest first", async (t) => {
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [{ type: 'report', status: 'ready', summary: 'Added the test' }]
+      : [{ type: 'report', status: 'waiting', summary: 'Python 2 or 3?' }],
+  )
+  const h = await clientHub(t, { agent })
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  const first = await follow(h, asked.body.triggerId)
+  await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: '3, and add a test',
+    requestId: 'r-2',
+  })
+  await follow(h, first.ticketId)
+
+  const r = await h.call('/api/v1/messages', { ticketId: first.ticketId })
+
+  assert.equal(r.status, 200)
+  assert.deepEqual(
+    r.body.inputs.map((i: { text: string }) => i.text),
+    ['write hello.py', '3, and add a test'],
+  )
+  assert.deepEqual(
+    r.body.inputs.map((i: { author: string }) => i.author),
+    ['alice', 'alice'],
+  )
+  assert.ok(r.body.inputs[0].at <= r.body.inputs[1].at)
+})
+
+test('views and the status are available to any user; admin actions are not', async (t) => {
+  const h = await clientHub(t)
+
+  const status = await h.call('/api/v1/status', {}, h.tokens.bob)
+  const denied = await h.call('/api/v1/users/add', { login: 'mallory' }, h.tokens.bob)
+  const user = await h.call('/api/v1/users/add', { login: 'carol' })
+
+  assert.deepEqual([status.status, status.body.code], [200, 0])
+  assert.equal(denied.status, 403)
+  assert.match(user.body.token, /^[\w-]{20,}$/)
+  assert.equal((await h.call('/api/v1/tickets', {}, user.body.token)).status, 200)
+})
+
+test('a reply returns the message cursor from before it was sent, so a fast answer is never skipped', async (t) => {
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [{ type: 'report', status: 'ready', summary: 'Added the test' }]
+      : [{ type: 'report', status: 'waiting', summary: 'Python 2 or 3?' }],
+  )
+  const h = await clientHub(t, { agent })
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  const first = await follow(h, asked.body.triggerId)
+
+  const replied = await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: '3',
+    requestId: 'r-2',
+  })
+  await follow(h, first.ticketId)
+  const after = await h.call('/api/v1/updates', {
+    ref: first.ticketId,
+    after: replied.body.cursor,
+    waitMs: 0,
+  })
+
+  assert.equal(typeof replied.body.cursor, 'number')
+  assert.deepEqual(
+    after.body.messages.map((m: { body: string }) => m.body),
+    ['Added the test'],
+  )
+})
+
+test('a task from the command line is worked in place, with no branch or pull request asked for', async (t) => {
+  const h = await clientHub(t)
+
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  await follow(h, asked.body.triggerId)
+
+  const prompt = h.agent.starts[0].prompt
+  assert.doesNotMatch(prompt, /open a pull request when|work on a branch/i)
+  assert.match(prompt, /no branch to push or pull request to open/)
+  assert.doesNotMatch(prompt, /superagent:\/\//)
+  assert.match(prompt, /current directory/i)
+})
+
+test('updates say which agent took the ticket', async (t) => {
+  const h = await clientHub(t)
+
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  const done = await follow(h, asked.body.triggerId)
+
+  assert.deepEqual(done.assignee, { agent: 'fake', profile: 'default' })
+  const listed = await h.call('/api/v1/tickets', {})
+  assert.deepEqual(listed.body.tickets[0].worker, {
+    agent: 'fake',
+    profile: 'default',
+    kind: 'work',
+  })
+})
+
+test('a GitHub ticket closed by its merged PR can be reopened from the CLI; the work resumes and reports on GitHub', async (t) => {
+  const github = new FakeGitHub()
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [
+          { type: 'text', text: 'x' },
+          {
+            type: 'report',
+            status: 'ready',
+            summary: 'Follow-up done',
+            pr: 'https://github.com/acme/app/pull/457',
+          },
+        ]
+      : [
+          { type: 'text', text: 'x' },
+          {
+            type: 'report',
+            status: 'ready',
+            summary: 'Fixed',
+            pr: 'https://github.com/acme/app/pull/456',
+          },
+        ],
+  )
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      sources: [githubSource({ botLogin: 'superagent', repos: ['acme/*'], client: github })],
+    },
+  })
+  h.hub.receive(issueComment({ body: '@superagent please fix this', user: 'alice' }))
+  await h.hub.drain()
+  h.hub.receive(pullClosed({ number: 456, merged: true }))
+  await h.hub.drain()
+  const ticket = h.hub.tickets()[0]
+  assert.equal(ticket.phase, 'ended')
+
+  const r = await h.call('/api/v1/reopen', {
+    ticketId: ticket.id,
+    text: 'the fix missed the Windows path',
+    requestId: 'ro-1',
+  })
+  await h.hub.drain()
+
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(agent.starts.length, 2)
+  assert.equal(agent.starts[1].resumeRef, agent.starts[0].resumeRef ?? 'sess-1')
+  assert.ok(
+    github.comments.some((c) => /pull\/457/.test(c.body)),
+    github.comments.map((c) => c.body).join('\n---\n'),
+  )
+  assert.ok(!github.comments.some((c) => /undefined/.test(c.body)))
+  assert.equal(h.hub.tickets()[0].phase, 'person/review')
+})
+
+test('a reopened GitHub ticket whose follow-up opens no new PR is answered directly without a PR review link', async (t) => {
+  const github = new FakeGitHub()
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [
+          { type: 'text', text: 'x' },
+          { type: 'report', status: 'ready', summary: 'It was a docs question; answered.' },
+        ]
+      : [
+          { type: 'text', text: 'x' },
+          {
+            type: 'report',
+            status: 'ready',
+            summary: 'Fixed',
+            pr: 'https://github.com/acme/app/pull/456',
+          },
+        ],
+  )
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      sources: [githubSource({ botLogin: 'superagent', repos: ['acme/*'], client: github })],
+    },
+  })
+  h.hub.receive(issueComment({ body: '@superagent please fix this', user: 'alice' }))
+  await h.hub.drain()
+  h.hub.receive(pullClosed({ number: 456, merged: true }))
+  await h.hub.drain()
+  const ticket = h.hub.tickets()[0].id
+
+  const bad = await h.call('/api/v1/reopen', {
+    ticketId: ticket,
+    text: 'why?',
+    requestId: 'no spaces allowed',
+  })
+  const r = await h.call('/api/v1/reopen', {
+    ticketId: ticket,
+    text: 'why does the doc say otherwise?',
+    requestId: 'ro-2',
+  })
+  await h.hub.drain()
+
+  assert.equal(bad.status, 400)
+  assert.equal(r.status, 200)
+  const last = github.comments.at(-1)!.body
+  assert.match(last, /answered/)
+  assert.doesNotMatch(last, /Ready for review/)
+  assert.equal(h.hub.tickets()[0].phase, 'ended')
+})
+
+test('client operations work over WebSocket (/api/v1/ws)', async (t) => {
+  const h = await clientHub(t)
+  const ws = new WebSocket(
+    `${h.url.replace(/^http/, 'ws')}/api/v1/ws?token=${encodeURIComponent(h.tokens.alice)}`,
+  )
+  await new Promise<void>((r, j) => {
+    ws.onopen = () => r()
+    ws.onerror = j
+  })
+  t.after(() => ws.close())
+
+  const rpc = (id: string, op: string, body: unknown = {}) =>
+    new Promise<any>((resolve) => {
+      const onMsg = (ev: MessageEvent) => {
+        const msg = JSON.parse(String(ev.data))
+        if (msg.id === id) {
+          ws.removeEventListener('message', onMsg)
+          resolve(msg)
+        }
+      }
+      ws.addEventListener('message', onMsg)
+      ws.send(JSON.stringify({ id, op, body }))
+    })
+
+  const who = await rpc('1', 'whoami')
+  assert.equal(who.ok, true)
+  assert.equal(who.data.login, 'alice')
+
+  const asked = await rpc('2', 'ask', { text: 'write hello.py', requestId: 'ws-req-1' })
+  assert.equal(asked.ok, true)
+  const done = await follow(h, asked.data.triggerId)
+
+  const msgs = await rpc('3', 'messages', { ticketId: done.ticketId })
+  assert.equal(msgs.ok, true)
+  assert.match(
+    msgs.data.messages.map((m: { body: string }) => m.body).join('\n'),
+    /Wrote hello\.py/,
+  )
+})
+
+test('client API answers CORS preflight OPTIONS and includes CORS headers on POST responses', async (t) => {
+  const h = await clientHub(t)
+
+  const preflight = await fetch(h.url + '/api/v1/whoami', {
+    method: 'OPTIONS',
+    headers: {
+      origin: 'http://localhost:8080',
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization, content-type',
+    },
+  })
+  assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers.get('access-control-allow-origin'), '*')
+  assert.match(preflight.headers.get('access-control-allow-methods') ?? '', /POST/)
+  assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /authorization/i)
+
+  const post = await fetch(h.url + '/api/v1/whoami', {
+    method: 'POST',
+    headers: {
+      origin: 'http://localhost:8080',
+      authorization: `Bearer ${h.tokens.alice}`,
+      'content-type': 'application/json',
+    },
+    body: '{}',
+  })
+  assert.equal(post.status, 200)
+  assert.equal(post.headers.get('access-control-allow-origin'), '*')
+
+  const unauthorized = await fetch(h.url + '/api/v1/whoami', {
+    method: 'POST',
+    headers: {
+      origin: 'http://localhost:8080',
+      authorization: 'Bearer bad-token',
+      'content-type': 'application/json',
+    },
+    body: '{}',
+  })
+  assert.equal(unauthorized.status, 401)
+  assert.equal(unauthorized.headers.get('access-control-allow-origin'), '*')
+})
+
+test('naming worker derives a readable ticket title and preserves project scope on tickets', async (t) => {
+  const h = await clientHub(t)
+
+  const asked = await h.call('/api/v1/ask', {
+    text: 'Fix macOS localhost sandbox network entitlement',
+    scope: 'superagent/gui',
+    requestId: 'r-title-1',
+  })
+  await follow(h, asked.body.triggerId)
+
+  const list = await h.call('/api/v1/tickets', {})
+  assert.equal(list.status, 200)
+  assert.equal(list.body.tickets.length, 1)
+  assert.equal(list.body.tickets[0].title, 'Fix macOS localhost sandbox network entitlement')
+  assert.equal(list.body.tickets[0].scope, 'superagent/gui')
+})
+
+test("a run's interim steps are replayed by messages and streamed through updates", async (t) => {
+  const agent = new ScriptedAgent(() => [
+    { type: 'text', text: 'Let me look at the code' },
+    { type: 'tool', name: 'Read' },
+    { type: 'tool', name: 'Bash' },
+    {
+      type: 'text',
+      text: 'All set.\n```superagent-report\n{"status":"ready","summary":"Wrote hello.py"}\n```',
+    },
+    { type: 'report', status: 'ready', summary: 'Wrote hello.py' },
+  ])
+  const h = await clientHub(t, { agent })
+
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  const done = await follow(h, asked.body.triggerId)
+
+  const convo = await h.call('/api/v1/messages', { ticketId: done.ticketId })
+  assert.equal(convo.status, 200)
+  assert.deepEqual(
+    convo.body.activity.map((a: { kind: string }) => a.kind),
+    ['text', 'tool', 'tool', 'text'],
+  )
+  assert.equal(convo.body.activity[0].text, 'Let me look at the code')
+  assert.equal(convo.body.activity[1].text, 'Read')
+  // The report envelope is stripped: only the visible part of the last message stays.
+  assert.equal(convo.body.activity[3].text, 'All set.')
+
+  const inc = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: 0,
+    activityAfter: 0,
+    waitMs: 0,
+  })
+  assert.equal(inc.body.activity.length, 4)
+  assert.equal(inc.body.activityCursor, inc.body.activity.at(-1).id)
+  const next = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: inc.body.cursor,
+    activityAfter: inc.body.activityCursor,
+    waitMs: 0,
+  })
+  assert.equal(next.body.activity.length, 0)
+})
+test('explicit progress reports are recorded as activity and streamed via updates', async (t) => {
+  const agent = new ScriptedAgent(() => [
+    { type: 'tool', name: 'Read' },
+    {
+      type: 'report',
+      status: 'progress',
+      summary: 'Checked TabBar controller; patching animation.',
+    },
+    // Duplicate consecutive progress summary is collapsed; distinct progress appends.
+    {
+      type: 'report',
+      status: 'progress',
+      summary: 'Checked TabBar controller; patching animation.',
+    },
+    { type: 'report', status: 'progress', summary: 'Running widget tests now.' },
+    { type: 'report', status: 'ready', summary: 'Animation updated.' },
+  ])
+  const h = await clientHub(t, { agent })
+
+  const asked = await h.call('/api/v1/ask', { text: 'polish animation', requestId: 'r-prog-1' })
+  const done = await follow(h, asked.body.triggerId)
+
+  const convo = await h.call('/api/v1/messages', { ticketId: done.ticketId })
+  assert.equal(convo.status, 200)
+  assert.deepEqual(
+    convo.body.activity.map((a: { kind: string; text: string }) => [a.kind, a.text]),
+    [
+      ['tool', 'Read'],
+      ['text', 'Checked TabBar controller; patching animation.'],
+      ['text', 'Running widget tests now.'],
+    ],
+  )
+
+  const inc = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: 0,
+    activityAfter: 0,
+    waitMs: 0,
+  })
+  assert.equal(inc.body.activity.length, 3)
+  assert.equal(inc.body.activity[1].text, 'Checked TabBar controller; patching animation.')
+})
+
+test('updates without activityAfter are not woken by run activity', async (t) => {
+  const h = await clientHub(t)
+
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  await follow(h, asked.body.triggerId)
+  const u = await h.call('/api/v1/updates', {
+    ref: (await h.call('/api/v1/tickets', {})).body.tickets[0].id,
+    after: 0,
+    waitMs: 0,
+  })
+
+  assert.deepEqual(u.body.activity, [])
+  assert.equal(u.body.activityCursor, undefined)
+})
+
+test('activity arriving after a run ended is dropped, not shown', async (t) => {
+  // An Executor whose stream is still flushing when the run closes can report late.
+  const ex: Executor = new (class implements Executor {
+    events?: ExecutorEvents
+    attach(e: ExecutorEvents) {
+      this.events = e
+    }
+    launch(spec: AssignmentSpec) {
+      queueMicrotask(() => {
+        this.events!.started(spec.assignmentId, 'sess-1')
+        this.events!.accepted(spec.assignmentId)
+        this.events!.report(spec.assignmentId, { status: 'ready', summary: 'done' })
+        this.events!.ended(spec.assignmentId, { reason: 'turn_end' })
+        this.events!.activity?.(spec.assignmentId, { kind: 'text', text: 'too late' })
+        this.events!.activity?.('A-bogus', { kind: 'tool', text: 'Read' })
+      })
+    }
+    cancel() {}
+    busy() {
+      return false
+    }
+    async idle() {}
+    async close() {}
+  })()
+  const h = await clientHub(t, { overrides: { executor: ex } })
+
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'r-1' })
+  const done = await follow(h, asked.body.triggerId)
+
+  const convo = await h.call('/api/v1/messages', { ticketId: done.ticketId })
+  assert.deepEqual(convo.body.activity, [])
+})
+
+test('instruct, conversation, and roles API stream human, role, and router bubbles in the main session', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+    {
+      id: 'w-rev',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['reviewer.readonly'],
+      capabilities: ['tools:readonly'],
+    },
+  ]
+  const roles: RoleConfig[] = [
+    {
+      name: 'coder',
+      prompt: 'Code it.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      workers: ['w-coder'],
+      collaboration: 'review',
+    },
+    {
+      name: 'reviewer',
+      prompt: 'Review it.',
+      model: { provider: { name: 'openai', kind: 'approved_saas' }, modelId: 'gpt-5.5' },
+      workers: ['w-rev'],
+      collaboration: 'solo',
+    },
+    {
+      name: 'researcher',
+      prompt: 'Research it.',
+      model: {
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        modelId: 'claude-sonnet-5-5',
+      },
+      workers: ['w-coder'],
+      collaboration: 'solo',
+    },
+  ]
+  const wCoder = new ScriptedAgent((ctx) => [
+    { type: 'text', text: 'working' },
+    {
+      type: 'report',
+      status: 'ready',
+      summary: ctx.resumeRef ? 'Committed feature X' : 'Built feature X',
+    },
+    { type: 'turn_end' },
+  ])
+  const wRev = new ScriptedAgent(() => [
+    { type: 'text', text: 'checking' },
+    { type: 'report', status: 'ready', verdict: 'approve', summary: 'Looks clean' },
+    { type: 'turn_end' },
+  ])
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': wCoder, 'w-rev': wRev },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        defaultRole: 'coder',
+        placement: {
+          ...DEFAULT_SETTINGS.placement,
+          classes: {
+            'coder.high': { needs: ['tools:write'] },
+            'reviewer.readonly': { needs: ['tools:readonly'], forbid: ['tools:write'] },
+          },
+        },
+        review: { role: 'reviewer', capability: 'reviewer.readonly', maxRounds: 2 },
+      },
+      roles,
+    },
+  })
+
+  const rolesRes = await h.call('/api/v1/roles', {})
+  assert.equal(rolesRes.status, 200)
+  assert.deepEqual(
+    rolesRes.body.roles.map((r: { name: string }) => r.name),
+    ['coder', 'reviewer', 'researcher'],
+  )
+  assert.deepEqual(
+    rolesRes.body.profiles.map((p: { id: string }) => p.id),
+    ['w-coder', 'w-rev'],
+  )
+
+  const inst = await h.call('/api/v1/instruct', { text: 'ship feature X', requestId: 'inst-1' })
+  assert.equal(inst.status, 200)
+  assert.equal(inst.body.disposition, 'queued')
+  const done = await follow(h, inst.body.triggerId)
+  assert.equal(done.phase, 'ended')
+
+  const convo = await h.call('/api/v1/conversation', { after: 0 })
+  assert.equal(convo.status, 200)
+  const items = convo.body.items as {
+    id: number
+    speaker: string
+    author: string
+    role?: string
+    ticketId?: string
+    replyToId?: number
+    verdict?: string
+    status?: string
+    text: string
+    taskCard?: { event: string; summary: string; phase: string }
+  }[]
+  const personItem = items.find(
+    (i) => i.speaker === 'person' && i.author === 'alice' && i.text === 'ship feature X',
+  )
+  assert.ok(personItem)
+  assert.equal(personItem.ticketId, done.ticketId)
+  const coderItem = items.find(
+    (i) => i.speaker === 'role' && i.role === 'coder' && i.status === 'ready',
+  )
+  assert.ok(coderItem)
+  assert.ok(
+    items.some((i) => i.speaker === 'role' && i.role === 'reviewer' && i.verdict === 'approve'),
+  )
+  // A dispatch announcement card is the only Router row: no Router prose for a solo role.
+  const dispatchCard = items.find((i) => i.speaker === 'router')
+  assert.ok(dispatchCard)
+  assert.equal(dispatchCard.taskCard?.event, 'dispatched')
+  assert.equal(dispatchCard.ticketId, done.ticketId)
+  assert.ok(
+    items.filter((i) => i.speaker === 'router').length === 1,
+    'Router adds no prose, only the dispatch card',
+  )
+  assert.ok(!items.some((i) => /^On it — tracking as T-/.test(i.text)))
+
+  // Reply quoting a specific conversation item stays on the same ticket and injects quote context.
+  const rep = await h.call('/api/v1/reply', {
+    ticketId: done.ticketId,
+    text: 'also update docs',
+    requestId: 'rep-1',
+    replyToId: coderItem.id,
+  })
+  assert.equal(rep.status, 200)
+  await follow(h, rep.body.triggerId)
+  const convo2 = await h.call('/api/v1/conversation', { after: convo.body.cursor })
+  const repPerson = (convo2.body.items as typeof items).find(
+    (i) => i.speaker === 'person' && i.text === 'also update docs',
+  )
+  assert.equal(repPerson?.replyToId, coderItem.id)
+  assert.equal(repPerson?.ticketId, done.ticketId)
+  const msgs = await h.call('/api/v1/messages', { ticketId: done.ticketId })
+  assert.ok(
+    msgs.body.inputs.some((inp: { text: string }) =>
+      inp.text.includes(`[Replying to #${coderItem.id} (coder):`),
+    ),
+  )
+
+  // Instruct with fork + replyToId starts a brand-new ticket linked via replyToId.
+  const forked = await h.call('/api/v1/instruct', {
+    text: 'fork a separate experiment',
+    requestId: 'inst-fork-1',
+    replyToId: coderItem.id,
+    fork: true,
+  })
+  assert.equal(forked.status, 200)
+  const forkedDone = await follow(h, forked.body.triggerId)
+  assert.notEqual(forkedDone.ticketId, done.ticketId)
+  const convo3 = await h.call('/api/v1/conversation', { after: convo2.body.cursor })
+  const forkPerson = (convo3.body.items as typeof items).find(
+    (i) => i.speaker === 'person' && i.text === 'fork a separate experiment',
+  )
+  assert.equal(forkPerson?.replyToId, coderItem.id)
+  assert.equal(forkPerson?.ticketId, forkedDone.ticketId)
+})
+
+test('roles/save creates, updates, validates, and deletes roles with admin check and callback', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+    {
+      id: 'w-rev',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['reviewer.readonly'],
+      capabilities: ['tools:readonly'],
+    },
+  ]
+  const persisted: RoleConfig[][] = []
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': new ScriptedAgent(() => []), 'w-rev': new ScriptedAgent(() => []) },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        placement: {
+          ...DEFAULT_SETTINGS.placement,
+          classes: {
+            'coder.high': { needs: ['tools:write'] },
+            'reviewer.readonly': { needs: ['tools:readonly'], forbid: ['tools:write'] },
+          },
+        },
+        review: { role: 'reviewer', capability: 'reviewer.readonly', maxRounds: 2 },
+      },
+      roles: [
+        {
+          name: 'reviewer',
+          prompt: 'Review it.',
+          model: { provider: { name: 'openai', kind: 'approved_saas' }, modelId: 'gpt-5.5' },
+          workers: ['w-rev'],
+          collaboration: 'solo',
+        },
+      ],
+      onRolesChanged: (next) => persisted.push(next),
+    },
+  })
+
+  // Non-admin cannot edit roles.
+  const denied = await h.call(
+    '/api/v1/roles/save',
+    {
+      role: {
+        name: 'coder',
+        prompt: 'Code.',
+        model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude' },
+        workers: ['w-coder'],
+        collaboration: 'solo',
+      },
+    },
+    h.tokens.bob,
+  )
+  assert.equal(denied.status, 403)
+
+  // Validation errors return 400.
+  const bad = await h.call('/api/v1/roles/save', {
+    role: {
+      name: 'coder',
+      prompt: 'Code.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude' },
+      workers: ['missing-worker'],
+      collaboration: 'solo',
+    },
+  })
+  assert.equal(bad.status, 400)
+  assert.match(bad.body.error, /unknown worker profile missing-worker/)
+
+  // Admin can add a role and update it in place.
+  const added = await h.call('/api/v1/roles/save', {
+    role: {
+      name: 'coder',
+      avatar: '🧑‍💻',
+      prompt: 'Code cleanly.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      workers: ['w-coder'],
+      collaboration: 'review',
+      maxRework: 4,
+    },
+  })
+  assert.equal(added.status, 200)
+  assert.deepEqual(
+    added.body.roles.map((r: { name: string }) => r.name),
+    ['reviewer', 'coder'],
+  )
+  assert.equal(added.body.roles[1].avatar, '🧑‍💻')
+  assert.equal(added.body.roles[1].maxRework, 4)
+
+  const edited = await h.call('/api/v1/roles/save', {
+    renameFrom: 'coder',
+    role: {
+      name: 'builder',
+      avatar: '🔍',
+      prompt: 'Build cleanly.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      workers: ['w-coder'],
+      collaboration: 'solo',
+    },
+  })
+  assert.equal(edited.status, 200)
+  assert.deepEqual(
+    edited.body.roles.map((r: { name: string }) => r.name),
+    ['reviewer', 'builder'],
+  )
+  assert.equal(edited.body.roles[1].avatar, '🔍')
+
+  // Deleting removes it cleanly and calls onRolesChanged.
+  const deleted = await h.call('/api/v1/roles/save', { delete: 'builder' })
+  assert.equal(deleted.status, 200)
+  assert.deepEqual(
+    deleted.body.roles.map((r: { name: string }) => r.name),
+    ['reviewer'],
+  )
+  assert.equal(persisted.length, 3)
+  assert.deepEqual(
+    persisted.at(-1)?.map((r) => r.name),
+    ['reviewer'],
+  )
+})
+
+test('projects and projects/save manage local and git projects, validate ownerRole, and sync on role rename/delete', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const persistedProjects: ProjectConfig[][] = []
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': new ScriptedAgent(() => []) },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      roles: [
+        {
+          name: 'coder',
+          prompt: 'Code.',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-opus-5-5',
+          },
+          workers: ['w-coder'],
+          collaboration: 'solo',
+        },
+      ],
+      projects: [{ name: 'existing', kind: 'local', path: '/tmp/existing', ownerRole: 'coder' }],
+      onProjectsChanged: (next) => persistedProjects.push(next),
+    },
+  })
+
+  // Any authenticated user can list projects.
+  const listed = await h.call('/api/v1/projects', {}, h.tokens.bob)
+  assert.equal(listed.status, 200)
+  assert.match(listed.body.projects[0]?.id ?? '', /^prj_[0-9a-f]{12}$/)
+  assert.deepEqual(
+    (listed.body.projects as Array<Record<string, unknown>>).map(({ id: _id, ...rest }) => rest),
+    [{ name: 'existing', kind: 'local', path: '/tmp/existing', ownerRole: 'coder' }],
+  )
+
+  // Non-admin cannot save/delete projects.
+  const denied = await h.call(
+    '/api/v1/projects/save',
+    { project: { name: 'api', kind: 'local', path: '/tmp/api' } },
+    h.tokens.bob,
+  )
+  assert.equal(denied.status, 403)
+
+  // Validation errors return 400.
+  const bad = await h.call('/api/v1/projects/save', {
+    project: { name: 'api', kind: 'local', path: '/tmp/api', ownerRole: 'missing-role' },
+  })
+  assert.equal(bad.status, 400)
+  assert.match(bad.body.error, /unknown owner role missing-role/)
+
+  // Admin can add a git project and rename/edit it.
+  const added = await h.call('/api/v1/projects/save', {
+    project: {
+      name: 'web',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/web.git',
+      branch: 'main',
+      ownerRole: 'coder',
+      description: 'Web frontend',
+    },
+  })
+  assert.equal(added.status, 200)
+  assert.deepEqual(
+    added.body.projects.map((p: { name: string }) => p.name),
+    ['existing', 'web'],
+  )
+  assert.equal(added.body.projects[1].gitUrl, 'https://github.com/acme/web.git')
+  assert.equal(added.body.projects[1].branch, 'main')
+
+  // Renaming the owner role updates existing projects' ownerRole automatically.
+  const renamedRole = await h.call('/api/v1/roles/save', {
+    renameFrom: 'coder',
+    role: {
+      name: 'engineer',
+      prompt: 'Code.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      workers: ['w-coder'],
+      collaboration: 'solo',
+    },
+  })
+  assert.equal(renamedRole.status, 200)
+  const afterRoleRename = await h.call('/api/v1/projects', {})
+  assert.deepEqual(
+    afterRoleRename.body.projects.map((p: { ownerRole?: string }) => p.ownerRole),
+    ['engineer', 'engineer'],
+  )
+
+  // Deleting the owner role clears ownerRole on referencing projects.
+  const deletedRole = await h.call('/api/v1/roles/save', { delete: 'engineer' })
+  assert.equal(deletedRole.status, 200)
+  const afterRoleDelete = await h.call('/api/v1/projects', {})
+  assert.deepEqual(
+    afterRoleDelete.body.projects.map((p: { ownerRole?: string }) => p.ownerRole),
+    [undefined, undefined],
+  )
+
+  // Admin can delete a project; deleting missing returns 404.
+  const notFound = await h.call('/api/v1/projects/save', { delete: 'ghost' })
+  assert.equal(notFound.status, 404)
+  const deleted = await h.call('/api/v1/projects/save', { delete: 'web' })
+  assert.equal(deleted.status, 200)
+  assert.deepEqual(
+    deleted.body.projects.map((p: { name: string }) => p.name),
+    ['existing'],
+  )
+  assert.ok(persistedProjects.length >= 3)
+})
+
+test('roles/save and projects/save push hub.changed events over /api/v1/ws', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': new ScriptedAgent(() => []) },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      roles: [
+        {
+          name: 'coder',
+          prompt: 'Code.',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-opus-5-5',
+          },
+          workers: ['w-coder'],
+          collaboration: 'solo',
+        },
+      ],
+      projects: [{ name: 'existing', kind: 'local', path: '/tmp/existing', ownerRole: 'coder' }],
+    },
+  })
+  const ws = new WebSocket(
+    `${h.url.replace(/^http/, 'ws')}/api/v1/ws?token=${encodeURIComponent(h.tokens.alice)}`,
+  )
+  await new Promise<void>((r, j) => {
+    ws.onopen = () => r()
+    ws.onerror = j
+  })
+  t.after(() => ws.close())
+  const pushed: { event?: string; kind?: string }[] = []
+  ws.addEventListener('message', (ev) => {
+    const parsed = JSON.parse(String(ev.data))
+    if (parsed.event === 'hub.changed') pushed.push(parsed)
+  })
+  const waitForKinds = async (kinds: string[]) => {
+    const deadline = Date.now() + 2000
+    while (Date.now() < deadline) {
+      if (kinds.every((k) => pushed.some((p) => p.kind === k))) return
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.fail(`missing hub.changed kinds ${kinds.join(', ')} in ${JSON.stringify(pushed)}`)
+  }
+
+  const added = await h.call('/api/v1/projects/save', {
+    project: {
+      name: 'web',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/web.git',
+      ownerRole: 'coder',
+    },
+  })
+  assert.equal(added.status, 200)
+  await waitForKinds(['projects'])
+
+  // Renaming the owner role notifies both roles and the cascaded projects owner update.
+  const renamed = await h.call('/api/v1/roles/save', {
+    renameFrom: 'coder',
+    role: {
+      name: 'engineer',
+      prompt: 'Code.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      workers: ['w-coder'],
+      collaboration: 'solo',
+    },
+  })
+  assert.equal(renamed.status, 200)
+  await waitForKinds(['roles', 'projects'])
+})
+
+test('fs/dirs lists subdirectories read-only for admins and enforces permissions and validation', async (t) => {
+  const h = await clientHub(t)
+  const root = tempDir('sa-fs-browse-')
+  const alphaGit = join(root, 'alpha-repo')
+  const betaDir = join(root, 'BetaDir')
+  const hiddenDir = join(root, '.hidden-dir')
+  const plainFile = join(root, 'README.md')
+  mkdirSync(join(alphaGit, '.git'), { recursive: true })
+  mkdirSync(betaDir, { recursive: true })
+  mkdirSync(hiddenDir, { recursive: true })
+  writeFileSync(plainFile, '# hi\n', 'utf8')
+
+  // Non-admin user is rejected with 403.
+  const denied = await h.call('/api/v1/fs/dirs', { path: root }, h.tokens.bob)
+  assert.equal(denied.status, 403)
+
+  // Admin gets subdirectories sorted case-insensitively, hidden omitted, files omitted, .git flagged.
+  const res = await h.call('/api/v1/fs/dirs', { path: root })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.path, resolve(root))
+  assert.equal(res.body.home, homedir())
+  assert.equal(res.body.parent, dirname(resolve(root)))
+  assert.equal(res.body.isGit, false)
+  assert.equal(res.body.truncated, false)
+  assert.deepEqual(res.body.entries, [
+    { name: 'alpha-repo', path: join(resolve(root), 'alpha-repo'), isGit: true },
+    { name: 'BetaDir', path: join(resolve(root), 'BetaDir'), isGit: false },
+  ])
+
+  // Selecting inside a git directory reports isGit: true on the listing itself.
+  const insideGit = await h.call('/api/v1/fs/dirs', { path: alphaGit })
+  assert.equal(insideGit.status, 200)
+  assert.equal(insideGit.body.isGit, true)
+
+  // showHidden reveals dot-directories.
+  const withHidden = await h.call('/api/v1/fs/dirs', { path: root, showHidden: true })
+  assert.equal(withHidden.status, 200)
+  assert.deepEqual(
+    withHidden.body.entries.map((e: { name: string }) => e.name),
+    ['.hidden-dir', 'alpha-repo', 'BetaDir'],
+  )
+
+  // Empty/omitted path defaults to home directory.
+  const homeRes = await h.call('/api/v1/fs/dirs', {})
+  assert.equal(homeRes.status, 200)
+  assert.equal(homeRes.body.path, homedir())
+
+  // Missing path, unsupported ~user tilde, and non-directory file return 400.
+  const missing = await h.call('/api/v1/fs/dirs', { path: join(root, 'does-not-exist') })
+  assert.equal(missing.status, 400)
+  const badTilde = await h.call('/api/v1/fs/dirs', { path: '~otheruser/docs' })
+  assert.equal(badTilde.status, 400)
+  const notDir = await h.call('/api/v1/fs/dirs', { path: plainFile })
+  assert.equal(notDir.status, 400)
+})
+
+test('fs/entries lists directories and files read-only for admins with permissions and hidden toggle', async (t) => {
+  const h = await clientHub(t)
+  const root = tempDir('sa-fs-entries-')
+  const repoDir = join(root, 'repo-alpha')
+  mkdirSync(join(repoDir, '.git'), { recursive: true })
+  mkdirSync(join(root, '.hidden-folder'), { recursive: true })
+  writeFileSync(join(root, '.secret-dotfile'), 'hidden\n')
+  writeFileSync(join(root, 'alpha.ts'), 'export const a = 1\n')
+  writeFileSync(join(root, 'Zebra.md'), '# Z\n')
+
+  const denied = await h.call('/api/v1/fs/entries', { path: root }, h.tokens.bob)
+  assert.equal(denied.status, 403)
+
+  const res = await h.call('/api/v1/fs/entries', { path: root })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.path, root)
+  assert.deepEqual(
+    res.body.entries.map((e: { name: string; kind: string; isGit?: boolean }) => ({
+      name: e.name,
+      kind: e.kind,
+      isGit: Boolean(e.isGit),
+    })),
+    [
+      { name: 'repo-alpha', kind: 'dir', isGit: true },
+      { name: 'alpha.ts', kind: 'file', isGit: false },
+      { name: 'Zebra.md', kind: 'file', isGit: false },
+    ],
+  )
+  const alphaEntry = res.body.entries.find((e: { name: string }) => e.name === 'alpha.ts')
+  assert.equal(alphaEntry.sizeBytes, 'export const a = 1\n'.length)
+
+  const withHidden = await h.call('/api/v1/fs/entries', { path: root, showHidden: true })
+  assert.equal(withHidden.status, 200)
+  assert.deepEqual(
+    withHidden.body.entries.map((e: { name: string; kind: string }) => `${e.kind}:${e.name}`),
+    [
+      'dir:.hidden-folder',
+      'dir:repo-alpha',
+      'file:.secret-dotfile',
+      'file:alpha.ts',
+      'file:Zebra.md',
+    ],
+  )
+
+  const missing = await h.call('/api/v1/fs/entries', { path: join(root, 'nope') })
+  assert.equal(missing.status, 400)
+  const badTilde = await h.call('/api/v1/fs/entries', { path: '~other/dir' })
+  assert.equal(badTilde.status, 400)
+  const notDir = await h.call('/api/v1/fs/entries', { path: join(root, 'alpha.ts') })
+  assert.equal(notDir.status, 400)
+})
+
+test('fs/search searches local projects, ignores .git and node_modules, and gates custom paths to admins', async (t) => {
+  const projA = tempDir('sa-search-a-')
+  const projB = tempDir('sa-search-b-')
+  const hostOutside = tempDir('sa-search-outside-')
+  mkdirSync(join(projA, 'src', 'hub'), { recursive: true })
+  mkdirSync(join(projA, '.git', 'objects'), { recursive: true })
+  mkdirSync(join(projA, 'node_modules', 'pkg'), { recursive: true })
+  mkdirSync(join(projB, 'lib'), { recursive: true })
+  writeFileSync(join(projA, 'src', 'hub', 'router.ts'), 'export {}\n')
+  writeFileSync(join(projA, '.git', 'objects', 'router.ts'), 'ignored\n')
+  writeFileSync(join(projA, 'node_modules', 'pkg', 'router.ts'), 'ignored\n')
+  writeFileSync(join(projB, 'lib', 'main.dart'), 'void main() {}\n')
+  writeFileSync(join(hostOutside, 'host-notes.txt'), 'outside\n')
+
+  const projects: ProjectConfig[] = [
+    { name: 'backend', kind: 'local', path: projA },
+    { name: 'gui', kind: 'local', path: projB },
+  ]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  // Authenticated non-admin can search inside configured local projects, excluding .git/node_modules.
+  const searchBackend = await h.call(
+    '/api/v1/fs/search',
+    { project: 'backend', query: 'router' },
+    h.tokens.bob,
+  )
+  assert.equal(searchBackend.status, 200)
+  assert.deepEqual(
+    searchBackend.body.matches.map((m: { relativePath: string; project?: string }) => ({
+      relativePath: m.relativePath,
+      project: m.project,
+    })),
+    [{ relativePath: 'src/hub/router.ts', project: 'backend' }],
+  )
+
+  // Search across all configured projects when `project` omitted.
+  const searchAll = await h.call('/api/v1/fs/search', { query: 'main' }, h.tokens.bob)
+  assert.equal(searchAll.status, 200)
+  assert.equal(searchAll.body.matches.length, 1)
+  assert.equal(searchAll.body.matches[0].project, 'gui')
+  assert.equal(searchAll.body.matches[0].name, 'main.dart')
+
+  // Non-admin cannot pass an arbitrary custom host path outside configured projects.
+  const nonAdminCustom = await h.call(
+    '/api/v1/fs/search',
+    { path: hostOutside, query: 'host' },
+    h.tokens.bob,
+  )
+  assert.equal(nonAdminCustom.status, 403)
+
+  // Admin can search an explicit custom host path.
+  const adminCustom = await h.call('/api/v1/fs/search', { path: hostOutside, query: 'host' })
+  assert.equal(adminCustom.status, 200)
+  assert.equal(adminCustom.body.matches[0].name, 'host-notes.txt')
+})
+
+test('fs/entries permits non-admin inside registered local projects but clamps parent and escaping symlinks', async (t) => {
+  const projDir = tempDir('sa-entries-proj-')
+  const outsideDir = tempDir('sa-entries-outside-')
+  mkdirSync(join(projDir, 'sub'), { recursive: true })
+  writeFileSync(join(projDir, 'sub', 'inner.txt'), 'inner\n')
+  writeFileSync(join(outsideDir, 'secret.txt'), 'secret\n')
+  symlinkSync(outsideDir, join(projDir, 'escape-link'))
+  symlinkSync(join(projDir, 'sub'), join(projDir, 'inside-link'))
+
+  const projects: ProjectConfig[] = [{ name: 'proj', kind: 'local', path: projDir }]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  // Non-admin can list inside the project root; escaping symlink filtered out, inside symlink kept.
+  const res = await h.call('/api/v1/fs/entries', { path: projDir }, h.tokens.bob)
+  assert.equal(res.status, 200)
+  const names = res.body.entries.map((e: { name: string }) => e.name).sort()
+  assert.deepEqual(names, ['inside-link', 'sub'])
+  // At the project root itself, parent traversal above the root is clamped.
+  assert.equal(res.body.parent, null)
+
+  // Non-admin can list a subdirectory inside the project and parent points within project.
+  const subRes = await h.call('/api/v1/fs/entries', { path: join(projDir, 'sub') }, h.tokens.bob)
+  assert.equal(subRes.status, 200)
+  assert.ok(subRes.body.parent !== null)
+
+  // Non-admin without a path is rejected.
+  const noPath = await h.call('/api/v1/fs/entries', {}, h.tokens.bob)
+  assert.equal(noPath.status, 403)
+
+  // Non-admin cannot list outside the project.
+  const outside = await h.call('/api/v1/fs/entries', { path: outsideDir }, h.tokens.bob)
+  assert.equal(outside.status, 403)
+
+  // Non-admin cannot browse through an escaping symlink even if it lives inside the project.
+  const viaSymlink = await h.call(
+    '/api/v1/fs/entries',
+    { path: join(projDir, 'escape-link') },
+    h.tokens.bob,
+  )
+  assert.equal(viaSymlink.status, 403)
+
+  // Admin is unaffected: can browse anywhere and sees the symlink entries.
+  const adminRes = await h.call('/api/v1/fs/entries', { path: projDir })
+  assert.equal(adminRes.status, 200)
+  assert.ok(adminRes.body.parent !== null || projDir === '/')
+  const adminNames = adminRes.body.entries.map((e: { name: string }) => e.name).sort()
+  assert.deepEqual(adminNames, ['escape-link', 'inside-link', 'sub'])
+})
+
+test('fs/read previews text, truncation, binary, images and enforces non-admin project boundaries', async (t) => {
+  const projDir = tempDir('sa-read-proj-')
+  const outsideDir = tempDir('sa-read-outside-')
+  mkdirSync(projDir, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  writeFileSync(join(projDir, 'hello.txt'), 'hello 世界\nline2\n')
+  writeFileSync(join(projDir, 'big.txt'), 'x'.repeat(4096))
+  writeFileSync(
+    join(projDir, 'data.bin'),
+    Buffer.concat([Buffer.from('abc'), Buffer.from([0]), Buffer.from('def')]),
+  )
+  // Tiny valid PNG header bytes + padding.
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(64, 7),
+  ])
+  writeFileSync(join(projDir, 'pic.png'), png)
+  mkdirSync(join(projDir, 'adir'), { recursive: true })
+  writeFileSync(join(outsideDir, 'host.txt'), 'host\n')
+  symlinkSync(join(outsideDir, 'host.txt'), join(projDir, 'escape.txt'))
+
+  const projects: ProjectConfig[] = [{ name: 'proj', kind: 'local', path: projDir }]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  // UTF-8 text round-trip.
+  const text = await h.call('/api/v1/fs/read', { path: join(projDir, 'hello.txt') }, h.tokens.bob)
+  assert.equal(text.status, 200)
+  assert.equal(text.body.kind, 'text')
+  assert.equal(text.body.encoding, 'utf8')
+  assert.equal(text.body.content, 'hello 世界\nline2\n')
+  assert.equal(text.body.truncated, false)
+  assert.equal(text.body.name, 'hello.txt')
+
+  // Truncation when the file exceeds maxBytes.
+  const truncated = await h.call(
+    '/api/v1/fs/read',
+    { path: join(projDir, 'big.txt'), maxBytes: 2048 },
+    h.tokens.bob,
+  )
+  assert.equal(truncated.status, 200)
+  assert.equal(truncated.body.kind, 'text')
+  assert.equal(truncated.body.content.length, 2048)
+  assert.equal(truncated.body.truncated, true)
+  assert.equal(truncated.body.sizeBytes, 4096)
+
+  // Binary detection via NUL byte.
+  const bin = await h.call('/api/v1/fs/read', { path: join(projDir, 'data.bin') }, h.tokens.bob)
+  assert.equal(bin.status, 200)
+  assert.equal(bin.body.kind, 'binary')
+  assert.equal(bin.body.content, undefined)
+
+  // Image returns base64.
+  const img = await h.call('/api/v1/fs/read', { path: join(projDir, 'pic.png') }, h.tokens.bob)
+  assert.equal(img.status, 200)
+  assert.equal(img.body.kind, 'image')
+  assert.equal(img.body.mime, 'image/png')
+  assert.equal(img.body.encoding, 'base64')
+  assert.equal(Buffer.from(img.body.content, 'base64').length, png.length)
+
+  // Oversized images become binary+truncated.
+  const bigImg = join(projDir, 'huge.png')
+  writeFileSync(bigImg, Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024, 1)]))
+  const huge = await h.call('/api/v1/fs/read', { path: bigImg }, h.tokens.bob)
+  assert.equal(huge.status, 200)
+  assert.equal(huge.body.kind, 'binary')
+  assert.equal(huge.body.truncated, true)
+  assert.equal(huge.body.content, undefined)
+
+  // Directories and missing files rejected.
+  const dir = await h.call('/api/v1/fs/read', { path: join(projDir, 'adir') }, h.tokens.bob)
+  assert.equal(dir.status, 400)
+  const missing = await h.call('/api/v1/fs/read', { path: join(projDir, 'nope.txt') }, h.tokens.bob)
+  assert.equal(missing.status, 400)
+  const empty = await h.call('/api/v1/fs/read', {}, h.tokens.bob)
+  assert.equal(empty.status, 400)
+
+  // Non-admin cannot read outside projects or through escaping symlinks.
+  const outside = await h.call(
+    '/api/v1/fs/read',
+    { path: join(outsideDir, 'host.txt') },
+    h.tokens.bob,
+  )
+  assert.equal(outside.status, 403)
+  const escape = await h.call(
+    '/api/v1/fs/read',
+    { path: join(projDir, 'escape.txt') },
+    h.tokens.bob,
+  )
+  assert.equal(escape.status, 403)
+
+  // Admin can read host paths.
+  const adminOutside = await h.call('/api/v1/fs/read', { path: join(outsideDir, 'host.txt') })
+  assert.equal(adminOutside.status, 200)
+  assert.equal(adminOutside.body.content, 'host\n')
+})
+
+test('fs/entries and fs/read do not leak host path existence to non-admins', async (t) => {
+  const projDir = tempDir('sa-probe-proj-')
+  mkdirSync(projDir, { recursive: true })
+  const projects: ProjectConfig[] = [{ name: 'proj', kind: 'local', path: projDir }]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  // Probing a path outside the project must be 403 regardless of whether it
+  // exists on the host (no existence oracle via 400 vs 403).
+  for (const probe of ['/definitely-does-not-exist-sa-xyz', join(projDir, '..')]) {
+    const entries = await h.call('/api/v1/fs/entries', { path: probe }, h.tokens.bob)
+    assert.equal(entries.status, 403)
+    const read = await h.call('/api/v1/fs/read', { path: join(probe, 'x.txt') }, h.tokens.bob)
+    assert.equal(read.status, 403)
+  }
+  // Inside-project missing files still yield honest 400s.
+  const missing = await h.call('/api/v1/fs/read', { path: join(projDir, 'nope.txt') }, h.tokens.bob)
+  assert.equal(missing.status, 400)
+})
+
+test('fs/read, fs/entries, and fs/search block sensitive files and symlinks for non-admins', async (t) => {
+  const projDir = tempDir('sa-sensitive-proj-')
+  const outsideDir = tempDir('sa-sensitive-outside-')
+  mkdirSync(join(projDir, 'secrets'), { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  writeFileSync(join(projDir, 'readme.txt'), 'safe project readme\n')
+  writeFileSync(join(projDir, '.env'), 'TEST_MARKER=sensitive-check-value\n')
+  writeFileSync(join(projDir, '.env.local'), 'LOCAL_SECRET=123\n')
+  writeFileSync(join(projDir, 'server.key'), '-----BEGIN PRIVATE KEY-----\n')
+  writeFileSync(join(projDir, 'id_ed25519'), '-----BEGIN OPENSSH PRIVATE KEY-----\n')
+  writeFileSync(join(projDir, 'secrets', 'token.txt'), 'nested-secret\n')
+  symlinkSync(join(projDir, '.env'), join(projDir, 'symlink-to-env.txt'))
+  writeFileSync(join(outsideDir, 'host-file.txt'), 'outside\n')
+
+  const projects: ProjectConfig[] = [{ name: 'proj', kind: 'local', path: projDir }]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  // Control check: non-admin can still read normal project files.
+  const okRead = await h.call(
+    '/api/v1/fs/read',
+    { path: join(projDir, 'readme.txt') },
+    h.tokens.bob,
+  )
+  assert.equal(okRead.status, 200)
+  assert.equal(okRead.body.content, 'safe project readme\n')
+
+  // Non-admin is blocked from reading sensitive files directly or through symlinks.
+  for (const rel of [
+    '.env',
+    '.env.local',
+    'server.key',
+    'id_ed25519',
+    'symlink-to-env.txt',
+    join('secrets', 'token.txt'),
+  ]) {
+    const res = await h.call('/api/v1/fs/read', { path: join(projDir, rel) }, h.tokens.bob)
+    assert.equal(res.status, 403, `expected 403 for ${rel}`)
+    assert.equal(res.body.error, 'access to sensitive or credential files is blocked')
+    assert.equal(res.body.code, 'SENSITIVE_FILE_BLOCKED')
+  }
+
+  // Non-admin fs/entries omits sensitive files, directories, and symlinks to sensitive files.
+  const entries = await h.call(
+    '/api/v1/fs/entries',
+    { path: projDir, showHidden: true },
+    h.tokens.bob,
+  )
+  assert.equal(entries.status, 200)
+  assert.deepEqual(
+    entries.body.entries.map((e: { name: string }) => e.name),
+    ['readme.txt'],
+  )
+
+  // Non-admin fs/search omits sensitive files and symlinks to sensitive files.
+  const searchAll = await h.call('/api/v1/fs/search', { project: 'proj', query: '' }, h.tokens.bob)
+  assert.equal(searchAll.status, 200)
+  assert.deepEqual(
+    searchAll.body.matches.map((m: { relativePath: string }) => m.relativePath),
+    ['readme.txt'],
+  )
+  const searchEnv = await h.call(
+    '/api/v1/fs/search',
+    { project: 'proj', query: '.env' },
+    h.tokens.bob,
+  )
+  assert.equal(searchEnv.status, 200)
+  assert.deepEqual(searchEnv.body.matches, [])
+  const searchLink = await h.call(
+    '/api/v1/fs/search',
+    { project: 'proj', query: 'symlink' },
+    h.tokens.bob,
+  )
+  assert.equal(searchLink.status, 200)
+  assert.deepEqual(searchLink.body.matches, [])
+
+  // Non-admin fs/search does not leak host file existence via 400 vs 403.
+  for (const probe of [
+    join(outsideDir, 'host-file.txt'),
+    outsideDir,
+    '/definitely-does-not-exist-sa-search-xyz',
+  ]) {
+    const res = await h.call('/api/v1/fs/search', { path: probe, query: 'host' }, h.tokens.bob)
+    assert.equal(res.status, 403, `expected 403 for out-of-project search path ${probe}`)
+    assert.equal(res.body.code, 'CUSTOM_PATH_FORBIDDEN')
+  }
+
+  // Admin behavior is preserved for fs/read, fs/entries, and fs/search.
+  const adminRead = await h.call('/api/v1/fs/read', { path: join(projDir, '.env') })
+  assert.equal(adminRead.status, 200)
+  assert.equal(adminRead.body.content, 'TEST_MARKER=sensitive-check-value\n')
+
+  const adminEntries = await h.call('/api/v1/fs/entries', { path: projDir, showHidden: true })
+  assert.equal(adminEntries.status, 200)
+  const adminEntryNames = adminEntries.body.entries.map((e: { name: string }) => e.name)
+  assert.ok(adminEntryNames.includes('.env'))
+  assert.ok(adminEntryNames.includes('symlink-to-env.txt'))
+
+  const adminSearch = await h.call('/api/v1/fs/search', { project: 'proj', query: '.env' })
+  assert.equal(adminSearch.status, 200)
+  assert.ok(
+    adminSearch.body.matches.some((m: { relativePath: string }) => m.relativePath === '.env'),
+  )
+})
+
+test('fs/entries, fs/search, and fs/read allow source files with secret/credential names and secret parent dirs', async (t) => {
+  const parentDir = tempDir('sa-secrets-service-')
+  const projDir = join(parentDir, 'app')
+  const outsideDir = tempDir('sa-outside-403-')
+  mkdirSync(join(projDir, 'src', 'auth'), { recursive: true })
+  mkdirSync(join(projDir, 'lib'), { recursive: true })
+  mkdirSync(join(projDir, 'secrets'), { recursive: true })
+  mkdirSync(join(projDir, 'credentials.ts'), { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+
+  writeFileSync(join(projDir, 'src', 'auth', 'secret_manager.ts'), 'export const mgr = 1\n')
+  writeFileSync(join(projDir, 'lib', 'credential_store.dart'), 'class CredentialStore {}\n')
+  writeFileSync(join(projDir, 'secrets', 'token.txt'), 'secret-token\n')
+  writeFileSync(join(projDir, 'credentials.ts', 'prod.txt'), 'prod-secret\n')
+  writeFileSync(join(projDir, 'secrets.sql'), 'INSERT INTO creds VALUES (1);\n')
+  writeFileSync(join(projDir, '.env'), 'API_KEY=123\n')
+  writeFileSync(join(outsideDir, 'notes.txt'), 'outside\n')
+
+  const projects: ProjectConfig[] = [{ name: 'app', kind: 'local', path: projDir }]
+  const h = await clientHub(t, { overrides: { projects } })
+
+  // Non-admin can list the project root and subdirectories despite parent path containing "secrets".
+  const rootEntries = await h.call('/api/v1/fs/entries', { path: projDir }, h.tokens.bob)
+  assert.equal(rootEntries.status, 200)
+  const rootNames = rootEntries.body.entries.map((e: { name: string }) => e.name)
+  assert.ok(rootNames.includes('src'))
+  assert.ok(rootNames.includes('lib'))
+  assert.ok(!rootNames.includes('secrets'))
+  assert.ok(!rootNames.includes('credentials.ts'))
+  assert.ok(!rootNames.includes('secrets.sql'))
+
+  const authEntries = await h.call(
+    '/api/v1/fs/entries',
+    { path: join(projDir, 'src', 'auth') },
+    h.tokens.bob,
+  )
+  assert.equal(authEntries.status, 200)
+  assert.deepEqual(
+    authEntries.body.entries.map((e: { name: string }) => e.name),
+    ['secret_manager.ts'],
+  )
+
+  // Non-admin can search and read ordinary source files containing "secret" or "credential".
+  const searchRes = await h.call('/api/v1/fs/search', { project: 'app', query: '' }, h.tokens.bob)
+  assert.equal(searchRes.status, 200)
+  const matchedPaths = searchRes.body.matches.map((m: { relativePath: string }) => m.relativePath)
+  assert.ok(matchedPaths.includes('src/auth/secret_manager.ts'))
+  assert.ok(matchedPaths.includes('lib/credential_store.dart'))
+  assert.ok(
+    !matchedPaths.some(
+      (p: string) =>
+        p.includes('token.txt') ||
+        p.includes('.env') ||
+        p.includes('prod.txt') ||
+        p.includes('secrets.sql'),
+    ),
+  )
+
+  const readSecretTs = await h.call(
+    '/api/v1/fs/read',
+    { path: join(projDir, 'src', 'auth', 'secret_manager.ts') },
+    h.tokens.bob,
+  )
+  assert.equal(readSecretTs.status, 200)
+  assert.equal(readSecretTs.body.content, 'export const mgr = 1\n')
+
+  const readCredDart = await h.call(
+    '/api/v1/fs/read',
+    { path: join(projDir, 'lib', 'credential_store.dart') },
+    h.tokens.bob,
+  )
+  assert.equal(readCredDart.status, 200)
+  assert.equal(readCredDart.body.content, 'class CredentialStore {}\n')
+
+  // Real credential files, sensitive directories with source extensions, SQL dumps, and custom paths return structured 403 codes.
+  for (const rel of ['.env', 'credentials.ts/prod.txt', 'secrets.sql']) {
+    const blocked = await h.call('/api/v1/fs/read', { path: join(projDir, rel) }, h.tokens.bob)
+    assert.equal(blocked.status, 403, `expected 403 for ${rel}`)
+    assert.equal(blocked.body.code, 'SENSITIVE_FILE_BLOCKED')
+  }
+
+  const blockedOutsideEntries = await h.call(
+    '/api/v1/fs/entries',
+    { path: outsideDir },
+    h.tokens.bob,
+  )
+  assert.equal(blockedOutsideEntries.status, 403)
+  assert.equal(blockedOutsideEntries.body.code, 'CUSTOM_PATH_FORBIDDEN')
+
+  const blockedOutsideRead = await h.call(
+    '/api/v1/fs/read',
+    { path: join(outsideDir, 'notes.txt') },
+    h.tokens.bob,
+  )
+  assert.equal(blockedOutsideRead.status, 403)
+  assert.equal(blockedOutsideRead.body.code, 'CUSTOM_PATH_FORBIDDEN')
+})
+
+test('HTTP ask and reply resolve @file mentions with admin sandboxing and honor @role priority', async (t) => {
+  const projDir = tempDir('sa-http-mentions-')
+  const outsideDir = tempDir('sa-http-outside-')
+  mkdirSync(join(projDir, 'src'), { recursive: true })
+  mkdirSync(join(projDir, 'docs'), { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  writeFileSync(join(projDir, 'src', 'bug.ts'), 'export const bug = "timeout";\n')
+  writeFileSync(join(projDir, 'docs', 'my spec.md'), '# Spec v1\nRetry 3 times\n')
+  writeFileSync(join(projDir, 'followup.txt'), 'FOLLOWUP_HTTP_ATTACHED_BODY\n')
+  writeFileSync(join(outsideDir, 'host-secret.txt'), 'SECRET_SHOULD_NOT_LEAK\n')
+
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+    {
+      id: 'w-rev',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const roles: RoleConfig[] = [
+    {
+      name: 'coder',
+      prompt: 'Coder',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      workers: ['w-coder'],
+      collaboration: 'solo',
+    },
+    {
+      name: 'reviewer',
+      prompt: 'Reviewer',
+      model: {
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        modelId: 'claude-sonnet-5-5',
+      },
+      workers: ['w-rev'],
+      collaboration: 'solo',
+    },
+  ]
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [{ type: 'report', status: 'ready', summary: 'Follow-up complete' }]
+      : [{ type: 'report', status: 'waiting', summary: 'Initial review ready' }],
+  )
+  const dbPath = tempDbPath()
+  const projects: ProjectConfig[] = [
+    { name: 'api', kind: 'local', path: projDir, ownerRole: 'coder' },
+  ]
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      allowlist: ['alice', 'bob'],
+      roles,
+      projects,
+      settings: { ...DEFAULT_SETTINGS, defaultRole: 'coder' },
+      executor: new Runner({
+        agents: { 'w-coder': agent, 'w-rev': agent },
+        profiles,
+        workRoot: dbPath + '.work',
+      }),
+    },
+  })
+
+  // Admin asks targeting @api @reviewer with @file:src/bug.ts and spaced @file:"docs/my spec.md".
+  const askRes = await h.call('/api/v1/ask', {
+    text: '@api @reviewer 检查 @file:src/bug.ts 和 @file:"docs/my spec.md"',
+    requestId: 'http-m-1',
+  })
+  assert.equal(askRes.status, 200)
+  const done1 = await follow(h, askRes.body.triggerId)
+  assert.equal(h.hub.tickets().find((x) => x.id === done1.ticketId)?.role, 'reviewer')
+  assert.equal(agent.starts.length, 1)
+  const ctx1 = JSON.parse(readFileSync(agent.starts[0].contextFile, 'utf8')) as {
+    items: { source: string; url: string; title?: string; text: string }[]
+  }
+  const realBug = realpathSync(join(projDir, 'src', 'bug.ts'))
+  const realSpec = realpathSync(join(projDir, 'docs', 'my spec.md'))
+  const bugItem = ctx1.items.find((i) => i.source === 'file' && i.title === 'src/bug.ts')
+  const specItem = ctx1.items.find((i) => i.source === 'file' && i.title === 'docs/my spec.md')
+  assert.equal(bugItem?.url, pathToFileURL(realBug).href)
+  assert.match(bugItem?.text ?? '', /Read it directly with your file tools/)
+  assert.equal(bugItem?.text.includes('timeout'), false)
+  assert.equal(specItem?.url, pathToFileURL(realSpec).href)
+  assert.equal(specItem?.text.includes('Retry 3 times'), false)
+  assert.equal(agent.starts[0].extraDirs, undefined)
+
+  // Reply with @file resolves relative to the ticket's project workspace and outside host file grants extraDirs for admin.
+  const replyRes = await h.call('/api/v1/reply', {
+    ticketId: done1.ticketId,
+    text: `再看看 @file:followup.txt 和 @file:${join(outsideDir, 'host-secret.txt')}`,
+    requestId: 'http-m-2',
+  })
+  assert.equal(replyRes.status, 200)
+  await follow(h, done1.ticketId)
+  assert.equal(agent.starts.length, 2)
+  const ctx2 = JSON.parse(readFileSync(agent.starts[1].contextFile, 'utf8')) as {
+    items: { source: string; url: string; title?: string; text: string }[]
+  }
+  const realFollowup = realpathSync(join(projDir, 'followup.txt'))
+  const realOutside = realpathSync(join(outsideDir, 'host-secret.txt'))
+  assert.equal(
+    ctx2.items.find((i) => i.source === 'file' && i.title === 'followup.txt')?.url,
+    pathToFileURL(realFollowup).href,
+  )
+  assert.equal(
+    ctx2.items.find((i) => i.source === 'file' && i.title === join(outsideDir, 'host-secret.txt'))
+      ?.url,
+    pathToFileURL(realOutside).href,
+  )
+  assert.equal(JSON.stringify(ctx2).includes('FOLLOWUP_HTTP_ATTACHED_BODY'), false)
+  assert.equal(JSON.stringify(ctx2).includes('SECRET_SHOULD_NOT_LEAK'), false)
+  assert.deepEqual(agent.starts[1].extraDirs, [dirname(realOutside)])
+
+  // Non-admin (`bob`) referencing a host path outside configured projects is denied without file:// grant.
+  const bobAsk = await h.call(
+    '/api/v1/ask',
+    { text: `@api 请读 @file:${join(outsideDir, 'host-secret.txt')}`, requestId: 'http-m-bob' },
+    h.tokens.bob,
+  )
+  assert.equal(bobAsk.status, 200)
+  await follow(h, bobAsk.body.triggerId)
+  const bobCtx = JSON.parse(readFileSync(agent.starts[2].contextFile, 'utf8')) as {
+    items: { source: string; url: string; title?: string; text: string }[]
+  }
+  const bobFileItem = bobCtx.items.find((i) => i.source === 'file')
+  assert.ok(bobFileItem)
+  assert.equal(bobFileItem?.url.startsWith('file://'), false)
+  assert.match(bobFileItem?.text ?? '', /admin permission required/)
+  assert.equal(JSON.stringify(bobCtx).includes('SECRET_SHOULD_NOT_LEAK'), false)
+  assert.equal(agent.starts[2].extraDirs, undefined)
+})
+
+test('reopening a closed GUI role ticket via /api/v1/reopen with replyToId continues on the same ticket and resumes the worker', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const roles: RoleConfig[] = [
+    {
+      name: 'coder',
+      prompt: 'Code it.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      workers: ['w-coder'],
+      collaboration: 'solo',
+    },
+  ]
+  const wCoder = new ScriptedAgent((ctx) => [
+    { type: 'text', text: 'working' },
+    {
+      type: 'report',
+      status: 'ready',
+      summary: ctx.resumeRef ? 'Extended feature X after reopen' : 'Built feature X',
+    },
+    { type: 'turn_end' },
+  ])
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': wCoder },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        defaultRole: 'coder',
+        placement: {
+          ...DEFAULT_SETTINGS.placement,
+          classes: { 'coder.high': { needs: ['tools:write'] } },
+        },
+      },
+      roles,
+    },
+  })
+
+  const inst = await h.call('/api/v1/instruct', {
+    text: 'build feature X',
+    requestId: 'inst-reopen-1',
+  })
+  assert.equal(inst.status, 200)
+  const done1 = await follow(h, inst.body.triggerId)
+  assert.equal(done1.phase, 'ended')
+
+  const convo1 = await h.call('/api/v1/conversation', { after: 0 })
+  const coderItem1 = (
+    convo1.body.items as {
+      id: number
+      speaker: string
+      role?: string
+      ticketId?: string
+      text: string
+    }[]
+  ).find((i) => i.speaker === 'role' && i.role === 'coder' && i.ticketId === done1.ticketId)
+  assert.ok(coderItem1)
+
+  const reopened = await h.call('/api/v1/reopen', {
+    ticketId: done1.ticketId,
+    text: 'also add edge case handling',
+    requestId: 'ro-gui-1',
+    replyToId: coderItem1.id,
+  })
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.body))
+  const done2 = await follow(h, done1.ticketId)
+
+  assert.equal(done2.ticketId, done1.ticketId)
+  assert.equal(done2.phase, 'ended')
+  assert.equal(h.hub.tickets().length, 1)
+  assert.equal(wCoder.starts.length, 2)
+  assert.equal(wCoder.starts[1].resumeRef, 'sess-1')
+
+  const msgs = await h.call('/api/v1/messages', { ticketId: done1.ticketId })
+  assert.ok(
+    msgs.body.inputs.some((inp: { text: string }) =>
+      inp.text.includes(`[Replying to #${coderItem1.id} (coder):`),
+    ),
+  )
+  assert.ok(
+    msgs.body.inputs.some((inp: { text: string }) =>
+      inp.text.includes('also add edge case handling'),
+    ),
+  )
+
+  const convo2 = await h.call('/api/v1/conversation', { after: convo1.body.cursor })
+  const items2 = convo2.body.items as {
+    id: number
+    speaker: string
+    role?: string
+    ticketId?: string
+    replyToId?: number
+    text: string
+  }[]
+  const roPerson = items2.find(
+    (i) => i.speaker === 'person' && i.text === 'also add edge case handling',
+  )
+  assert.equal(roPerson?.replyToId, coderItem1.id)
+  assert.equal(roPerson?.ticketId, done1.ticketId)
+  const roCoder = items2.find(
+    (i) =>
+      i.speaker === 'role' && i.role === 'coder' && i.text === 'Extended feature X after reopen',
+  )
+  assert.equal(roCoder?.ticketId, done1.ticketId)
+
+  const trace = await h.call('/api/v1/trace', { ref: done1.ticketId })
+  const kinds = (trace.body.entries as { kind: string }[]).map((e) => e.kind)
+  assert.ok(kinds.indexOf('ticket.ended') >= 0)
+  assert.ok(kinds.indexOf('ticket.ended') < kinds.indexOf('ticket.reopened'), kinds.join(' '))
+})
+
+test('reopening a GitHub ticket from GUI with replyToId uses a gui thread and preserves quote context', async (t) => {
+  const github = new FakeGitHub()
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [{ type: 'report', status: 'ready', summary: 'Checked via GUI quote' }]
+      : [
+          {
+            type: 'report',
+            status: 'ready',
+            summary: 'Fixed',
+            pr: 'https://github.com/acme/app/pull/501',
+          },
+        ],
+  )
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      sources: [githubSource({ botLogin: 'superagent', repos: ['acme/*'], client: github })],
+    },
+  })
+  // Seed a GUI conversation bubble so replyToId points at a real conversation row.
+  const seed = await h.call('/api/v1/instruct', { text: 'unrelated gui task', requestId: 'seed-1' })
+  await follow(h, seed.body.triggerId)
+  const seedConvo = await h.call('/api/v1/conversation', { after: 0 })
+  const quoteId = (seedConvo.body.items as { id: number }[])[0].id
+
+  h.hub.receive(issueComment({ body: '@superagent please fix this', user: 'alice' }))
+  await h.hub.drain()
+  h.hub.receive(pullClosed({ number: 501, merged: true }))
+  await h.hub.drain()
+  const ghTicket = h.hub.tickets().find((x) => x.source === 'github')!
+  assert.equal(ghTicket.phase, 'ended')
+
+  const reopened = await h.call('/api/v1/reopen', {
+    ticketId: ghTicket.id,
+    text: 'please re-verify this path',
+    requestId: 'ro-gh-gui-1',
+    replyToId: quoteId,
+  })
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.body))
+  await h.hub.drain()
+
+  const convoAfter = await h.call('/api/v1/conversation', { after: seedConvo.body.cursor })
+  const roPerson = (
+    convoAfter.body.items as {
+      speaker: string
+      ticketId?: string
+      replyToId?: number
+      text: string
+    }[]
+  ).find((i) => i.speaker === 'person' && i.text === 'please re-verify this path')
+  assert.equal(roPerson?.replyToId, quoteId)
+  assert.equal(roPerson?.ticketId, ghTicket.id)
+  const msgs = await h.call('/api/v1/messages', { ticketId: ghTicket.id })
+  assert.ok(
+    msgs.body.inputs.some((inp: { text: string }) => inp.text.includes(`[Replying to #${quoteId}`)),
+  )
+})
+
+test('closing a collaboration=review ticket mid-review clears in-flight review_cycle so reopen completes cleanly', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+    {
+      id: 'w-rev',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['reviewer.readonly'],
+      capabilities: ['tools:readonly'],
+    },
+  ]
+  const roles: RoleConfig[] = [
+    {
+      name: 'coder',
+      prompt: 'Code it.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      workers: ['w-coder'],
+      collaboration: 'review',
+    },
+    {
+      name: 'reviewer',
+      prompt: 'Review it.',
+      model: { provider: { name: 'openai', kind: 'approved_saas' }, modelId: 'gpt-5.5' },
+      workers: ['w-rev'],
+      collaboration: 'solo',
+    },
+  ]
+  const wCoder = new ScriptedAgent((ctx) => [
+    { type: 'text', text: 'working' },
+    {
+      type: 'report',
+      status: 'ready',
+      summary: ctx.resumeRef ? 'Updated and wrapped up' : 'Initial implementation',
+    },
+    { type: 'turn_end' },
+  ])
+  let revCalls = 0
+  let releaseFirstReview!: () => void
+  let markFirstReviewStarted!: () => void
+  const firstReviewStarted = new Promise<void>((r) => {
+    markFirstReviewStarted = r
+  })
+  const firstReviewCancelled = new Promise<void>((r) => {
+    releaseFirstReview = r
+  })
+  const wRev = {
+    kind: 'fake',
+    starts: [] as unknown[],
+    async start(ctx: unknown) {
+      this.starts.push(ctx)
+      revCalls++
+      const n = revCalls
+      return { ref: `rev-sess-${n}`, n }
+    },
+    async *events(h: { n: number }) {
+      if (h.n === 1) {
+        markFirstReviewStarted()
+        await firstReviewCancelled
+        return
+      }
+      yield { type: 'text' as const, text: 'checking' }
+      yield {
+        type: 'report' as const,
+        status: 'ready' as const,
+        verdict: 'approve' as const,
+        summary: 'Looks clean',
+      }
+      yield { type: 'turn_end' as const }
+    },
+    async cancel() {
+      releaseFirstReview()
+    },
+  }
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': wCoder, 'w-rev': wRev as never },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      settings: {
+        ...DEFAULT_SETTINGS,
+        defaultRole: 'coder',
+        placement: {
+          ...DEFAULT_SETTINGS.placement,
+          classes: {
+            'coder.high': { needs: ['tools:write'] },
+            'reviewer.readonly': { needs: ['tools:readonly'], forbid: ['tools:write'] },
+          },
+        },
+        review: { role: 'reviewer', capability: 'reviewer.readonly', maxRounds: 2 },
+      },
+      roles,
+    },
+  })
+
+  const inst = await h.call('/api/v1/instruct', {
+    text: 'ship feature Z',
+    requestId: 'inst-midrev-1',
+  })
+  assert.equal(inst.status, 200)
+  await firstReviewStarted
+  const ticketId = h.hub.tickets()[0].id
+
+  const closed = await h.call('/api/v1/close', { ticketId, reason: 'stop during review' })
+  assert.equal(closed.status, 200)
+  await firstReviewCancelled
+  assert.equal(h.hub.tickets()[0].phase, 'ended')
+
+  const reopened = await h.call('/api/v1/reopen', {
+    ticketId,
+    text: 'please continue and finish',
+    requestId: 'ro-midrev-1',
+  })
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.body))
+  const settled = await follow(h, ticketId)
+  assert.equal(settled.phase, 'ended')
+  assert.equal(revCalls, 2)
+})
+
+test('/api/v1/archive and /api/v1/unarchive enforce phase/auth rules, settle updates, and reply reopens archived tickets', async (t) => {
+  let markStarted!: () => void
+  const started = new Promise<void>((r) => {
+    markStarted = r
+  })
+  let releasePending!: () => void
+  const runningGate = new Promise<void>((r) => {
+    releasePending = r
+  })
+  const agent = new ScriptedAgent((ctx) => {
+    if (ctx.resumeRef) {
+      return [{ type: 'report', status: 'ready', summary: 'Resumed from archive' }]
+    }
+    return [{ type: 'report', status: 'ready', summary: 'Need approval', needsDecision: true }]
+  })
+  const origEvents = agent.events.bind(agent)
+  agent.events = async function* (handle) {
+    const hndl = handle as unknown as { n: number }
+    if (hndl.n === 3) {
+      yield { type: 'text', text: 'working' }
+      markStarted()
+      await runningGate
+      yield { type: 'report', status: 'ready', summary: 'Finished later' }
+      yield { type: 'turn_end' }
+      return
+    }
+    yield* origEvents(handle)
+  }
+
+  const h = await clientHub(t, { agent })
+  const asked = await h.call('/api/v1/ask', { text: 'review this proposal', requestId: 'arch-1' })
+  const first = await follow(h, asked.body.triggerId)
+  assert.equal(first.phase, 'person/review')
+
+  // Non-owner / non-admin cannot archive or unarchive.
+  assert.equal(
+    (await h.call('/api/v1/archive', { ticketId: first.ticketId }, h.tokens.bob)).status,
+    403,
+  )
+  // Archiving from person/review implicitly ends and archives.
+  const archRes = await h.call('/api/v1/archive', {
+    ticketId: first.ticketId,
+    reason: 'looks good',
+  })
+  assert.equal(archRes.status, 200)
+  assert.equal((await h.call('/api/v1/archive', { ticketId: first.ticketId })).status, 409)
+
+  const snap = await h.call('/api/v1/updates', { ref: first.ticketId, after: 0, waitMs: 0 })
+  assert.equal(snap.body.phase, 'archived')
+  assert.equal(snap.body.settled, true)
+  assert.equal(snap.body.archived.reason, 'looks good')
+
+  // Unarchive moves back to ended while preserving ended.reason.
+  assert.equal(
+    (await h.call('/api/v1/unarchive', { ticketId: first.ticketId }, h.tokens.bob)).status,
+    403,
+  )
+  const unarchRes = await h.call('/api/v1/unarchive', { ticketId: first.ticketId })
+  assert.equal(unarchRes.status, 200)
+  assert.equal((await h.call('/api/v1/unarchive', { ticketId: first.ticketId })).status, 409)
+  const afterUnarch = h.hub.tickets().find((x) => x.id === first.ticketId)!
+  assert.equal(afterUnarch.phase, 'ended')
+  assert.deepEqual(afterUnarch.ended, { reason: 'looks good' })
+  assert.equal(afterUnarch.archived, null)
+
+  // Archive again, then reply directly -> auto-reopens and finishes in ended.
+  assert.equal((await h.call('/api/v1/archive', { ticketId: first.ticketId })).status, 200)
+  const repRes = await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: 'follow up after archive',
+    requestId: 'arch-rep-1',
+  })
+  assert.equal(repRes.status, 200)
+  const afterRep = await follow(h, first.ticketId)
+  assert.equal(afterRep.phase, 'ended')
+  assert.match(afterRep.messages.at(-1), /Resumed from archive/)
+  assert.equal(h.hub.tickets().find((x) => x.id === first.ticketId)?.archived, null)
+
+  // Cannot archive an in-progress (working) ticket.
+  const runAsk = await h.call('/api/v1/ask', {
+    text: 'still running task',
+    requestId: 'arch-run-1',
+  })
+  await started
+  const runTicketId = (await h.call('/api/v1/why', { ref: runAsk.body.triggerId })).body.ticketId
+  assert.equal((await h.call('/api/v1/archive', { ticketId: runTicketId })).status, 409)
+  releasePending()
+  await follow(h, runTicketId)
+})
+
+test('/api/v1/updates settles with eval_failed outcome, reason, and detail when mainSession.route fails permanently', async (t) => {
+  const failingMainSession = {
+    async route(): Promise<never> {
+      throw Object.assign(new Error('main session failed (model_error): 429 quota exceeded'), {
+        transient: false,
+        reason: 'model_error',
+        detail: '429 quota exceeded',
+      })
+    },
+  }
+  const h = await clientHub(t, { overrides: { mainSession: failingMainSession } })
+  const asked = await h.call('/api/v1/instruct', { text: 'fix picker', requestId: 'fail-upd-1' })
+  assert.equal(asked.status, 200)
+  assert.equal(asked.body.disposition, 'queued')
+
+  const settled = await follow(h, asked.body.triggerId)
+  assert.equal(settled.settled, true)
+  assert.equal(settled.ticketId, undefined)
+  assert.equal(settled.outcome, 'eval_failed')
+  assert.equal(settled.reason, 'model_error')
+  assert.match(settled.detail ?? '', /429 quota exceeded/)
+})
+
+test('/api/v1/conversation supports limit tail loading and backward before pagination', async (t) => {
+  const h = await clientHub(t)
+  const db = new DatabaseSync(h.dbPath)
+  t.after(() => db.close())
+  for (let i = 1; i <= 12; i++) {
+    appendConversation(db, () => 1000 + i, {
+      speaker: i % 2 === 1 ? 'person' : 'router',
+      author: i % 2 === 1 ? 'alice' : 'router',
+      text: `msg-${i}`,
+    })
+  }
+
+  // Initial tail load (latest n = 5, oldest-first).
+  const tail = await h.call('/api/v1/conversation', { after: 0, limit: 5 })
+  assert.equal(tail.status, 200)
+  assert.equal(tail.body.hasMore, true)
+  assert.equal(tail.body.remainingOlder, 7)
+  assert.equal(tail.body.cursor, 12)
+  assert.deepEqual(
+    tail.body.items.map((x: { id: number; text: string }) => [x.id, x.text]),
+    [
+      [8, 'msg-8'],
+      [9, 'msg-9'],
+      [10, 'msg-10'],
+      [11, 'msg-11'],
+      [12, 'msg-12'],
+    ],
+  )
+
+  // Backward page 1 (before: 8, limit: 4 -> items 4..7).
+  const page1 = await h.call('/api/v1/conversation', { before: 8, limit: 4 })
+  assert.equal(page1.status, 200)
+  assert.equal(page1.body.hasMore, true)
+  assert.equal(page1.body.remainingOlder, 3)
+  assert.deepEqual(
+    page1.body.items.map((x: { id: number; text: string }) => [x.id, x.text]),
+    [
+      [4, 'msg-4'],
+      [5, 'msg-5'],
+      [6, 'msg-6'],
+      [7, 'msg-7'],
+    ],
+  )
+
+  // Backward page 2 via GET query params (before: 4, limit: 4 -> items 1..3, hasMore: false).
+  const getRes = await fetch(`${h.url}/api/v1/conversation?before=4&limit=4`, {
+    headers: { authorization: `Bearer ${h.tokens.alice}` },
+  })
+  assert.equal(getRes.status, 200)
+  const page2 = await getRes.json()
+  assert.equal(page2.hasMore, false)
+  assert.equal(page2.remainingOlder, 0)
+  assert.deepEqual(
+    page2.items.map((x: { id: number; text: string }) => [x.id, x.text]),
+    [
+      [1, 'msg-1'],
+      [2, 'msg-2'],
+      [3, 'msg-3'],
+    ],
+  )
+
+  // Boundary & validation checks.
+  const emptyBefore = await h.call('/api/v1/conversation', { before: 1, limit: 4 })
+  assert.equal(emptyBefore.status, 200)
+  assert.deepEqual(emptyBefore.body.items, [])
+  assert.equal(emptyBefore.body.hasMore, false)
+  assert.equal(emptyBefore.body.remainingOlder, 0)
+
+  assert.equal((await h.call('/api/v1/conversation', { before: -1, limit: 4 })).status, 400)
+  assert.equal((await h.call('/api/v1/conversation', { before: 5, limit: 0 })).status, 400)
+})
+
+test('POST /api/v1/stop halts an active ticket into person/answer without ending it and clears stopped on reply', async (t) => {
+  let releaseRun!: () => void
+  const held = new Promise<void>((r) => (releaseRun = r))
+  let markStarted!: () => void
+  const started = new Promise<void>((r) => (markStarted = r))
+  const cancelledIds: string[] = []
+  let cancelCalls = 0
+  let events!: ExecutorEvents
+  const executor: Executor = {
+    attach(ev) {
+      events = ev
+    },
+    launch(spec: AssignmentSpec) {
+      events.started(spec.assignmentId, `sess-${spec.assignmentId}`)
+      events.accepted(spec.assignmentId)
+      markStarted()
+    },
+    async cancel(assignmentId: string) {
+      cancelledIds.push(assignmentId)
+      cancelCalls++
+      releaseRun()
+    },
+    busy: () => false,
+    async idle() {},
+    async close() {},
+  }
+  const h = await clientHub(t, { overrides: { executor } })
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'Refactor payment processor',
+    requestId: 'stop-1',
+  })
+  assert.equal(asked.status, 200)
+  await started
+  const ticketId = (await h.call('/api/v1/why', { ref: asked.body.triggerId })).body
+    .ticketId as string
+  assert.ok(ticketId)
+
+  // Non-owner non-admin cannot stop someone else's ticket.
+  assert.equal((await h.call('/api/v1/stop', { ticketId }, h.tokens.bob)).status, 403)
+  assert.equal((await h.call('/api/v1/stop', { ticketId: 'T-missing' })).status, 404)
+  assert.equal((await h.call('/api/v1/stop', {})).status, 400)
+
+  const stopped = await h.call('/api/v1/stop', { ticketId, reason: 'wrong direction' })
+  assert.equal(stopped.status, 200)
+  assert.equal(stopped.body.phase, 'person/answer')
+  assert.equal(stopped.body.status, 'stopped')
+  await held
+  await h.hub.drain()
+
+  const view = h.hub.ticket(ticketId)
+  assert.equal(view?.phase, 'person/answer')
+  assert.equal(view?.statusReason, 'stopped')
+  assert.equal(view?.ended, null)
+  assert.ok(cancelCalls >= 1)
+  assert.ok(cancelledIds.length >= 1)
+
+  // Replying resumes work and clears `statusReason: 'stopped'`.
+  let markSecondStarted!: () => void
+  const secondStarted = new Promise<void>((r) => (markSecondStarted = r))
+  executor.launch = (spec: AssignmentSpec) => {
+    events.started(spec.assignmentId, `sess-${spec.assignmentId}`)
+    events.accepted(spec.assignmentId)
+    markSecondStarted()
+    events.report(spec.assignmentId, { status: 'ready', summary: 'Resumed and finished' })
+    events.ended(spec.assignmentId, { reason: 'turn_end' })
+  }
+  const rep = await h.call('/api/v1/reply', {
+    ticketId,
+    text: 'Try approach B instead',
+    requestId: 'stop-reply-1',
+  })
+  assert.equal(rep.status, 200)
+  await secondStarted
+  const done = await follow(h, ticketId)
+  assert.equal(done.phase, 'ended')
+  assert.equal(h.hub.ticket(ticketId)?.statusReason, undefined)
+
+  // Cannot stop an already ended ticket.
+  assert.equal((await h.call('/api/v1/stop', { ticketId })).status, 409)
+})
+
+test('failEval and roleUnplaced surface visible failure/blocked bubbles in conversation, and triggerId prevents mis-attribution', async (t) => {
+  const failingMainSession = {
+    async route(): Promise<never> {
+      throw Object.assign(new Error('rate limited'), {
+        transient: false,
+        reason: 'model_error',
+        detail: '429',
+      })
+    },
+  }
+  const h = await clientHub(t, { overrides: { mainSession: failingMainSession } })
+  // Seed an old ticket whose prompt text matches a later failed prompt ("continue").
+  const db = new DatabaseSync(h.dbPath)
+  t.after(() => db.close())
+  db.prepare(
+    'INSERT INTO ticket (id, short_name, mandate, channel, placement, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(
+    'T-old12345',
+    'old',
+    JSON.stringify({ strength: 'explicit', basis: 'addressed', initiator: 'alice' }),
+    JSON.stringify({ source: 'gui', thread: 'gui:main' }),
+    JSON.stringify({
+      capability: 'general',
+      dataClass: 'public',
+      initiator: 'alice',
+      source: 'gui',
+    }),
+    100,
+  )
+  db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+    'T-old12345',
+    null,
+    JSON.stringify({ source: 'gui', author: 'alice', url: 'superagent://old', text: 'continue' }),
+  )
+
+  const asked = await h.call('/api/v1/instruct', { text: 'continue', requestId: 'fail-conv-1' })
+  assert.equal(asked.status, 200)
+  await follow(h, asked.body.triggerId)
+
+  const convo = await h.call('/api/v1/conversation', { after: 0 })
+  assert.equal(convo.status, 200)
+  const items = convo.body.items as {
+    speaker: string
+    text: string
+    ticketId?: string
+    status?: string
+    triggerId?: string
+  }[]
+  const personContinue = items.find((i) => i.speaker === 'person' && i.text === 'continue')
+  assert.ok(personContinue)
+  assert.equal(personContinue.triggerId, asked.body.triggerId)
+  // Must NOT mis-attribute to T-old12345 just because the text matches!
+  assert.equal(personContinue.ticketId, undefined)
+  const failedBubble = items.find(
+    (i) => i.speaker === 'router' && i.status === 'failed' && i.text.includes('model_error'),
+  )
+  assert.ok(failedBubble)
+  assert.equal(failedBubble.triggerId, asked.body.triggerId)
+})
+
+test('human ignore and stop routing decisions append router dropped bubbles with triggerId in conversation', async (t) => {
+  let nextDecision: { decision: 'ignore' | 'stop'; note: string } = {
+    decision: 'ignore',
+    note: 'not actionable',
+  }
+  const scriptedMainSession = {
+    async route(candidates: { triggerId: string }[]) {
+      return candidates.map((c) => ({ triggerId: c.triggerId, ...nextDecision }))
+    },
+  }
+  const h = await clientHub(t, { overrides: { mainSession: scriptedMainSession } })
+
+  const ignoredAsk = await h.call('/api/v1/instruct', {
+    text: 'just saying hi',
+    requestId: 'drop-conv-ignore',
+  })
+  assert.equal(ignoredAsk.status, 200)
+  await follow(h, ignoredAsk.body.triggerId)
+
+  nextDecision = { decision: 'stop', note: 'superseded by user' }
+  const stoppedAsk = await h.call('/api/v1/instruct', {
+    text: 'never mind',
+    requestId: 'drop-conv-stop',
+  })
+  assert.equal(stoppedAsk.status, 200)
+  await follow(h, stoppedAsk.body.triggerId)
+
+  const convo = await h.call('/api/v1/conversation', { after: 0 })
+  assert.equal(convo.status, 200)
+  const items = convo.body.items as {
+    speaker: string
+    text: string
+    status?: string
+    triggerId?: string
+  }[]
+  const ignoredBubble = items.find(
+    (i) => i.speaker === 'router' && i.triggerId === ignoredAsk.body.triggerId,
+  )
+  assert.ok(ignoredBubble)
+  assert.equal(ignoredBubble.status, 'dropped')
+  assert.match(ignoredBubble.text, /not actionable/)
+
+  const stoppedBubble = items.find(
+    (i) => i.speaker === 'router' && i.triggerId === stoppedAsk.body.triggerId,
+  )
+  assert.ok(stoppedBubble)
+  assert.equal(stoppedBubble.status, 'dropped')
+  assert.match(stoppedBubble.text, /superseded by user/)
+})
+
+test('new ticket gets a synchronous cleaned title before async runTitle and /api/v1/ws pushes hub.changed', async (t) => {
+  const h = await clientHub(t)
+  const ws = new WebSocket(
+    `${h.url.replace(/^http/, 'ws')}/api/v1/ws?token=${encodeURIComponent(h.tokens.alice)}`,
+  )
+  await new Promise<void>((r, j) => {
+    ws.onopen = () => r()
+    ws.onerror = j
+  })
+  t.after(() => ws.close())
+
+  const pushed: { event?: string; kind?: string; ticketId?: string }[] = []
+  ws.addEventListener('message', (ev) => {
+    const parsed = JSON.parse(String(ev.data))
+    if (parsed.event === 'hub.changed') pushed.push(parsed)
+  })
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: '@web fix login redirect bug\nmore details',
+    requestId: 'title-ws-1',
+  })
+  assert.equal(asked.status, 200)
+  await follow(h, asked.body.triggerId)
+
+  const ticketsRes = await h.call('/api/v1/tickets', {})
+  assert.equal(ticketsRes.status, 200)
+  const created = ticketsRes.body.tickets[0]
+  assert.equal(created.title, 'fix login redirect bug')
+  assert.ok(h.hub.ticket(created.id)?.title === 'fix login redirect bug')
+  assert.ok(pushed.some((p) => p.event === 'hub.changed' && p.ticketId === created.id))
+})
+
+test('a role ticket dispatched by the Router pushes ticket-scoped hub.changed while it is still in flight', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  // Hold the dispatch card: the ticket stays in flight (no role report) for the whole assertion.
+  const held: string[] = []
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': new ScriptedAgent(() => []) },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      roles: [
+        {
+          name: 'coder',
+          prompt: 'Code.',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-opus-5-5',
+          },
+          workers: ['w-coder'],
+          collaboration: 'solo',
+        },
+      ],
+      roleSessions: { send: async (card) => void held.push(card.ticketId) },
+    },
+  })
+  const ws = new WebSocket(
+    `${h.url.replace(/^http/, 'ws')}/api/v1/ws?token=${encodeURIComponent(h.tokens.alice)}`,
+  )
+  await new Promise<void>((r, j) => {
+    ws.onopen = () => r()
+    ws.onerror = j
+  })
+  t.after(() => ws.close())
+  const pushed: { event?: string; kind?: string; ticketId?: string; to?: string }[] = []
+  ws.addEventListener('message', (ev) => {
+    const parsed = JSON.parse(String(ev.data))
+    if (parsed.event === 'hub.changed') pushed.push(parsed)
+  })
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: '@coder diagnose the dynamic island',
+    requestId: 'role-ticket-push-1',
+  })
+  assert.equal(asked.status, 200)
+
+  // The Router dispatched a role ticket and the main conversation stays silent until the
+  // role reports: the ticket list is a client cache, so the ticket's own changes must push.
+  let created: { id: string; phase: string } | undefined
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    const res = await h.call('/api/v1/tickets', {})
+    created = (res.body.tickets as { id: string; phase: string }[])[0]
+    if (created && held.length > 0) break
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.ok(created, 'expected a dispatched ticket')
+  assert.match(created.phase, /^working/, 'the held role run keeps the ticket in progress')
+  assert.ok(
+    pushed.some((p) => p.ticketId === created.id),
+    `expected a ticket-scoped hub.changed for ${created.id}, got ${JSON.stringify(pushed)}`,
+  )
+  // The dispatch itself is announced in the main conversation as a card carrying ticketId, so a
+  // client can follow the run (live phase + activity) long before the role reports.
+  const convo = await h.call('/api/v1/conversation', { after: 0, to: 'main' })
+  const card = (
+    convo.body.items as {
+      speaker: string
+      ticketId?: string
+      taskCard?: { event: string; phase: string }
+    }[]
+  ).find((i) => i.ticketId === created!.id && i.taskCard?.event === 'dispatched')
+  assert.ok(card, 'the dispatch must be announced in the main conversation')
+  assert.equal(card!.speaker, 'router')
+  assert.equal(card!.taskCard?.event, 'dispatched')
+  assert.match(card!.taskCard!.phase, /^working/)
+})
+
+test('Phase 2: unified reply across GitHub/idle/ended, auto requestId, GET routes, JSON 405, and 400 validation', async (t) => {
+  const github = new FakeGitHub()
+  const h = await clientHub(t, {
+    overrides: {
+      sources: [githubSource({ botLogin: 'superagent', repos: ['acme/*'], client: github })],
+    },
+  })
+
+  // Auto-generated requestId on ask/instruct when omitted; bad requestId returns 400.
+  const badReq = await h.call('/api/v1/ask', { text: 'hello', requestId: 'bad id with spaces' })
+  assert.equal(badReq.status, 400)
+  const autoAsk = await h.call('/api/v1/instruct', { text: 'auto req id test' })
+  assert.equal(autoAsk.status, 200)
+  assert.equal(autoAsk.body.disposition, 'queued')
+  assert.match(autoAsk.body.triggerId, /^gui:instruct:[0-9a-f-]+$/)
+  const firstDone = await follow(h, autoAsk.body.triggerId)
+
+  // Missing required params return 400 instead of 404 on "undefined".
+  assert.equal((await h.call('/api/v1/close', {})).status, 400)
+  assert.equal((await h.call('/api/v1/why', {})).status, 400)
+  assert.equal((await h.call('/api/v1/run', {})).status, 400)
+
+  // GET routes work across read endpoints and unsupported methods return JSON 405.
+  const getTickets = await fetch(`${h.url}/api/v1/tickets`, {
+    headers: { authorization: `Bearer ${h.tokens.alice}` },
+  })
+  assert.equal(getTickets.status, 200)
+  const getUsage = await fetch(`${h.url}/api/v1/usage`, {
+    headers: { authorization: `Bearer ${h.tokens.alice}` },
+  })
+  assert.equal(getUsage.status, 200)
+  const usageJson = await getUsage.json()
+  assert.equal(usageJson.tickets[0].title, 'auto req id test')
+  const methodNotAllowed = await fetch(`${h.url}/api/v1/close`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${h.tokens.alice}` },
+  })
+  assert.equal(methodNotAllowed.status, 405)
+  assert.equal((await methodNotAllowed.json()).error, 'method not allowed')
+
+  // GitHub ticket: messages falls back to outbox replies, and unified reply works directly on it!
+  h.hub.receive(issueComment({ issue: 901, body: '@superagent fix github bug' }))
+  await h.hub.drain()
+  const ghTicket = h.hub.tickets().find((x) => x.source === 'github')!
+  assert.ok(ghTicket)
+  const ghMsgs = await h.call('/api/v1/messages', { ticketId: ghTicket.id })
+  assert.equal(ghMsgs.status, 200)
+  assert.ok(ghMsgs.body.messages.length >= 1)
+
+  const ghReply = await h.call('/api/v1/reply', {
+    ticketId: ghTicket.id,
+    text: 'follow up from gui',
+  })
+  assert.equal(ghReply.status, 200)
+  await follow(h, ghTicket.id)
+
+  // Archive directly from `idle` is allowed (e.g. a waiting ticket parked or idle).
+  const db = new DatabaseSync(h.dbPath)
+  t.after(() => db.close())
+  db.prepare(
+    'INSERT INTO ticket (id, short_name, mandate, channel, placement, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(
+    'T-idle1234',
+    'idle-one',
+    JSON.stringify({ strength: 'explicit', basis: 'addressed', initiator: 'alice' }),
+    JSON.stringify({ source: 'gui', thread: 'gui:main' }),
+    JSON.stringify({
+      capability: 'general',
+      dataClass: 'public',
+      initiator: 'alice',
+      source: 'gui',
+    }),
+    100,
+  )
+  db.prepare(
+    'INSERT INTO assignment (id, ticket_id, status, role, prompt, context, attempt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run('A-idle1234', 'T-idle1234', 'ended', 'work', 'p', '[]', 1, 100)
+  assert.equal(h.hub.ticket('T-idle1234')?.phase, 'idle')
+  const archIdle = await h.call('/api/v1/archive', { ticketId: 'T-idle1234' })
+  assert.equal(archIdle.status, 200)
+  assert.equal(h.hub.ticket('T-idle1234')?.phase, 'archived')
+  assert.equal(firstDone.phase, 'ended')
+})
+
+test('Phase 2: users/add duplicate guard, decision-log update/delete, role delete open-ticket guard, and health retry/dismiss', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const roles: RoleConfig[] = [
+    {
+      name: 'coder',
+      prompt: 'Code.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'm1' },
+      workers: ['w-coder'],
+      collaboration: 'solo',
+    },
+  ]
+  const catalog = {
+    providers: [
+      {
+        id: 'anthropic',
+        name: 'Anthropic',
+        local: false,
+        models: [{ id: 'm1', name: 'M1', contextWindow: 200_000 }],
+      },
+    ],
+    defaultModel: { provider: 'anthropic', modelId: 'm1' },
+  }
+  const h = await clientHub(t, {
+    overrides: {
+      roles,
+      projects: [
+        { name: 'app', kind: 'local', path: '/tmp/nonexistent-phase2-dir', ownerRole: 'coder' },
+      ],
+      modelCatalog: catalog,
+      executor: new Runner({
+        agents: { 'w-coder': hPlaceholderAgent() },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+    },
+  })
+
+  // users/add refuses duplicate login unless rotate: true.
+  const dup = await h.call('/api/v1/users/add', { login: 'bob' })
+  assert.equal(dup.status, 409)
+  const rotated = await h.call('/api/v1/users/add', { login: 'bob', rotate: true })
+  assert.equal(rotated.status, 200)
+  assert.ok(rotated.body.token)
+
+  // /api/v1/models and /api/v1/roles expose modelCatalog; roles/save defaults missing model/workers/collaboration and rejects unknown models.
+  const modelsRes = await h.call('/api/v1/models', {})
+  assert.equal(modelsRes.status, 200)
+  assert.equal(modelsRes.body.defaultModel.modelId, 'm1')
+  assert.equal(modelsRes.body.providers[0].models[0].contextWindow, 200_000)
+  const roleDefault = await h.call('/api/v1/roles/save', {
+    role: { name: 'helper', prompt: 'Help.' },
+  })
+  assert.equal(roleDefault.status, 200)
+  assert.equal(
+    roleDefault.body.roles.find((r: { name: string }) => r.name === 'helper')?.model.modelId,
+    'm1',
+  )
+  const roleBadModel = await h.call('/api/v1/roles/save', {
+    role: {
+      name: 'bad',
+      prompt: 'Bad.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'nope' },
+    },
+  })
+  assert.equal(roleBadModel.status, 400)
+
+  // projects/save auto-infers kind from gitUrl/path and warns on missing local dir.
+  const projSaved = await h.call('/api/v1/projects/save', {
+    project: { name: 'missing-dir', path: '/tmp/definitely-missing-phase2-xyz' },
+  })
+  assert.equal(projSaved.status, 200)
+  assert.equal(
+    projSaved.body.projects.find((p: { name: string }) => p.name === 'missing-dir')?.kind,
+    'local',
+  )
+  assert.ok(projSaved.body.warnings?.length >= 1)
+
+  // decision-log update & delete.
+  const addedDec = await h.call('/api/v1/decision-log/add', {
+    kind: 'decided',
+    topic: 'cache',
+    quote: 'Use LRU',
+  })
+  assert.equal(addedDec.status, 200)
+  const decId = addedDec.body.entry.id
+  const updatedDec = await h.call('/api/v1/decision-log/update', {
+    id: decId,
+    kind: 'wont_do',
+    quote: 'No global cache',
+    scope: 'app',
+  })
+  assert.equal(updatedDec.status, 200)
+  assert.equal(updatedDec.body.entry.kind, 'wont_do')
+  assert.equal(updatedDec.body.entry.scope, 'app')
+  const deletedDec = await h.call('/api/v1/decision-log/delete', { id: decId })
+  assert.equal(deletedDec.status, 200)
+  assert.equal((await h.call('/api/v1/decision-log', {})).body.entries.length, 0)
+
+  // Role deletion blocked when open ticket references it unless force: true; force returns clearedProjectOwners.
+  const db = new DatabaseSync(h.dbPath)
+  t.after(() => db.close())
+  db.prepare(
+    'INSERT INTO ticket (id, short_name, mandate, channel, placement, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(
+    'T-roleopen1',
+    'open-role',
+    JSON.stringify({ strength: 'explicit', basis: 'addressed', initiator: 'alice' }),
+    JSON.stringify({ source: 'gui', thread: 'gui:main' }),
+    JSON.stringify({
+      capability: 'general',
+      dataClass: 'public',
+      initiator: 'alice',
+      source: 'gui',
+      role: 'coder',
+    }),
+    100,
+  )
+  const blockedRoleDel = await h.call('/api/v1/roles/save', { delete: 'coder' })
+  assert.equal(blockedRoleDel.status, 409)
+  const forcedRoleDel = await h.call('/api/v1/roles/save', { delete: 'coder', force: true })
+  assert.equal(forcedRoleDel.status, 200)
+  assert.deepEqual(forcedRoleDel.body.clearedProjectOwners, ['app'])
+
+  // Health retry & dismiss clear gave-up items.
+  const effId = Number(
+    db
+      .prepare(
+        'INSERT INTO effect (kind, payload, next_at, done, last_error) VALUES (?, ?, ?, -1, ?)',
+      )
+      .run('title', JSON.stringify({ ticketId: 'T-roleopen1' }), 100, 'boom').lastInsertRowid,
+  )
+  const stBefore = await h.call('/api/v1/status', {})
+  assert.equal(stBefore.body.code, 2)
+  assert.equal(
+    stBefore.body.items.find((i: { kind: string }) => i.kind === 'effect_gave_up')?.id,
+    effId,
+  )
+  const dismissed = await h.call('/api/v1/health/dismiss', { kind: 'effect', id: effId })
+  assert.equal(dismissed.status, 200)
+  const stAfter = await h.call('/api/v1/status', {})
+  assert.equal(stAfter.body.code, 0)
+})
+
+function hPlaceholderAgent() {
+  return new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'ok' }])
+}
+
+test('Phase 2: relative @file auto-infers unique project, returns fileWarnings, and fs/search returns 404 for unknown project', async (t) => {
+  const dirA = tempDir('sa-p2-a-')
+  const dirB = tempDir('sa-p2-b-')
+  mkdirSync(join(dirA, 'src'), { recursive: true })
+  writeFileSync(join(dirA, 'src', 'only-in-a.ts'), 'export const a = 1\n')
+  const agent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'done' }])
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      projects: [
+        { name: 'proj-a', kind: 'local', path: dirA },
+        { name: 'proj-b', kind: 'local', path: dirB },
+      ],
+    },
+  })
+
+  // Relative file without @project resolves when unique across local projects.
+  const okAsk = await h.call('/api/v1/instruct', { text: 'check @file:src/only-in-a.ts' })
+  assert.equal(okAsk.status, 200)
+  assert.equal(okAsk.body.fileWarnings, undefined)
+  await follow(h, okAsk.body.triggerId)
+  const ctx = JSON.parse(readFileSync(agent.starts[0].contextFile, 'utf8')) as {
+    items: { source: string; url: string }[]
+  }
+  assert.ok(ctx.items.some((i) => i.source === 'file' && i.url.startsWith('file://')))
+
+  // Missing attached file returns immediate fileWarnings on submit.
+  const warnAsk = await h.call('/api/v1/instruct', { text: '@proj-a check @file:src/missing.ts' })
+  assert.equal(warnAsk.status, 200)
+  assert.ok(warnAsk.body.fileWarnings?.some((w: string) => w.includes('src/missing.ts')))
+  await follow(h, warnAsk.body.triggerId)
+
+  // fs/search with unknown project returns 404.
+  const badSearch = await h.call('/api/v1/fs/search', { project: 'nope', query: 'a' })
+  assert.equal(badSearch.status, 404)
+})
+
+test('profiles and profiles/save create, edit, rename, validate, and delete local profiles and sync roles', async (t) => {
+  const initialProfiles: ProfileInfo[] = [
+    {
+      id: 'w-base',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+    {
+      id: 'w-rev',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['reviewer.readonly'],
+      capabilities: ['tools:readonly'],
+    },
+  ]
+  const runner = new Runner({
+    agents: {
+      'w-base': new ScriptedAgent(() => []),
+      'w-rev': new ScriptedAgent(() => []),
+    },
+    profiles: initialProfiles,
+    workRoot: tempDbPath() + '.work',
+  })
+  const persistedProfiles: ProfileInfo[][] = []
+  const persistedRoles: RoleConfig[][] = []
+  const h = await clientHub(t, {
+    overrides: {
+      executor: runner,
+      settings: {
+        ...DEFAULT_SETTINGS,
+        placement: {
+          ...DEFAULT_SETTINGS.placement,
+          classes: {
+            'coder.high': { needs: ['tools:write'] },
+            'reviewer.readonly': { needs: ['tools:readonly'], forbid: ['tools:write'] },
+          },
+        },
+        review: { role: 'reviewer', capability: 'reviewer.readonly', maxRounds: 2 },
+      },
+      roles: [
+        {
+          name: 'reviewer',
+          prompt: 'Review it.',
+          model: { provider: { name: 'openai', kind: 'approved_saas' }, modelId: 'gpt-5.5' },
+          workers: ['w-rev'],
+          collaboration: 'solo',
+        },
+      ],
+      onProfilesChanged: (next) => persistedProfiles.push(next),
+      onRolesChanged: (next) => persistedRoles.push(next),
+    },
+  })
+
+  // Any authenticated user can list profiles.
+  const listed = await h.call('/api/v1/profiles', {}, h.tokens.bob)
+  assert.equal(listed.status, 200)
+  assert.deepEqual(
+    listed.body.profiles.map((p: { id: string }) => p.id),
+    ['w-base', 'w-rev'],
+  )
+  assert.deepEqual(listed.body.capabilityClasses, ['coder.high', 'reviewer.readonly'])
+
+  // Non-admin cannot modify profiles.
+  const denied = await h.call(
+    '/api/v1/profiles/save',
+    {
+      profile: {
+        id: 'w-coder',
+        agent: 'claude_code',
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+      },
+    },
+    h.tokens.bob,
+  )
+  assert.equal(denied.status, 403)
+
+  // Validation errors return 400.
+  const badAgent = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'bad',
+      agent: 'bogus',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+    },
+  })
+  assert.equal(badAgent.status, 400)
+  assert.match(badAgent.body.error, /agent must be claude_code, codex or pi/)
+
+  const missingCap = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'no-write',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+    },
+  })
+  assert.equal(missingCap.status, 400)
+  assert.match(missingCap.body.error, /does not satisfy coder\.high/)
+
+  const badEffort = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-off',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write', 'network:git'],
+      effort: 'off',
+    },
+  })
+  assert.equal(badEffort.status, 400)
+  assert.match(badEffort.body.error, /effort must be one of/)
+
+  // Admin creates a new profile; Runner and Hub state update immediately.
+  const added = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      model: 'opus',
+      effort: 'high',
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write', 'network:git'],
+      args: ['--permission-mode', 'bypassPermissions'],
+    },
+  })
+  assert.equal(added.status, 200)
+  assert.deepEqual(
+    added.body.profiles.map((p: { id: string }) => p.id),
+    ['w-base', 'w-rev', 'w-coder'],
+  )
+  assert.equal(added.body.profiles[2].model, 'opus')
+  assert.equal(added.body.profiles[2].effort, 'high')
+  assert.deepEqual(added.body.profiles[2].args, ['--permission-mode', 'bypassPermissions'])
+  assert.equal(persistedProfiles.length, 1)
+  assert.ok(runner.agents['w-coder'])
+
+  // A newly added profile is immediately bindable in roles/save without restarting the Hub.
+  const roleCreated = await h.call('/api/v1/roles/save', {
+    role: {
+      name: 'coder',
+      prompt: 'Code cleanly.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+      thinkingLevel: 'xhigh',
+      workers: ['w-coder'],
+      collaboration: 'review',
+    },
+  })
+  assert.equal(roleCreated.status, 200)
+  assert.equal(
+    roleCreated.body.roles.find((r: { name: string }) => r.name === 'coder')?.thinkingLevel,
+    'xhigh',
+  )
+
+  // Renaming a profile automatically updates referencing roles and persists both.
+  const renamed = await h.call('/api/v1/profiles/save', {
+    renameFrom: 'w-coder',
+    profile: {
+      id: 'claude-opus',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      model: 'opus',
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write', 'network:git'],
+    },
+  })
+  assert.equal(renamed.status, 200)
+  assert.deepEqual(
+    renamed.body.profiles.map((p: { id: string }) => p.id),
+    ['w-base', 'w-rev', 'claude-opus'],
+  )
+  assert.deepEqual(renamed.body.roles.find((r: { name: string }) => r.name === 'coder')?.workers, [
+    'claude-opus',
+  ])
+  assert.ok(
+    persistedRoles.at(-1)?.some((r) => r.name === 'coder' && r.workers.includes('claude-opus')),
+  )
+
+  // Deleting a profile still referenced by a role returns 409.
+  const blockedDel = await h.call('/api/v1/profiles/save', { delete: 'claude-opus' })
+  assert.equal(blockedDel.status, 409)
+  assert.match(blockedDel.body.error, /referenced by role\(s\) coder/)
+
+  // After removing the role reference, deleting succeeds; deleting missing returns 404.
+  await h.call('/api/v1/roles/save', { delete: 'coder' })
+  const deleted = await h.call('/api/v1/profiles/save', { delete: 'claude-opus' })
+  assert.equal(deleted.status, 200)
+  assert.deepEqual(
+    deleted.body.profiles.map((p: { id: string }) => p.id),
+    ['w-base', 'w-rev'],
+  )
+  const missingDel = await h.call('/api/v1/profiles/save', { delete: 'ghost' })
+  assert.equal(missingDel.status, 404)
+})
+
+test('main-session and main-session/save read and hot-switch main session model with validation', async (t) => {
+  // ExplicitAcceptSession does not support main-session model switching.
+  const plainHub = await clientHub(t)
+  const plainInfo = await plainHub.call('/api/v1/main-session', {})
+  assert.equal(plainInfo.status, 200)
+  assert.deepEqual(plainInfo.body, { model: null, configurable: false })
+  const plainSave = await plainHub.call('/api/v1/main-session/save', {
+    model: { provider: 'anthropic', modelId: 'claude-sonnet-5-5' },
+  })
+  assert.equal(plainSave.status, 501)
+
+  // Configurable MainSession + modelCatalog validates, hot-switches, and notifies persistence callback.
+  let activeModel: MainSessionModel = { provider: 'local-gateway', modelId: 'claude-sonnet-5-5' }
+  const persisted: MainSessionModel[] = []
+  const mainSession: MainSession = {
+    async route(candidates) {
+      return candidates.map((c) => ({ triggerId: c.triggerId, decision: 'accept' as const }))
+    },
+    getModel() {
+      return { ...activeModel }
+    },
+    async setModel(next) {
+      activeModel = { ...next }
+    },
+  }
+  const h = await clientHub(t, {
+    overrides: {
+      mainSession,
+      onMainSessionModelChanged: (m) => persisted.push(m),
+      modelCatalog: {
+        providers: [
+          {
+            id: 'local-gateway',
+            name: 'local-gateway',
+            local: true,
+            models: [
+              { id: 'claude-sonnet-5-5', name: 'claude-sonnet-5-5' },
+              { id: 'gemini-3-pro', name: 'gemini-3-pro' },
+            ],
+          },
+          {
+            id: 'anthropic',
+            name: 'anthropic',
+            local: false,
+            models: [{ id: 'claude-opus-5-5', name: 'claude-opus-5-5' }],
+          },
+        ],
+        defaultModel: { provider: 'local-gateway', modelId: 'claude-sonnet-5-5' },
+      },
+    },
+  })
+
+  const initial = await h.call('/api/v1/main-session', {}, h.tokens.bob)
+  assert.equal(initial.status, 200)
+  assert.equal(initial.body.configurable, true)
+  assert.deepEqual(initial.body.model, { provider: 'local-gateway', modelId: 'claude-sonnet-5-5' })
+  assert.equal(initial.body.models.providers.length, 2)
+
+  // Non-admin cannot change main session model.
+  const denied = await h.call(
+    '/api/v1/main-session/save',
+    { model: { provider: 'local-gateway', modelId: 'gemini-3-pro' } },
+    h.tokens.bob,
+  )
+  assert.equal(denied.status, 403)
+
+  // Unknown model is rejected with 400.
+  const badModel = await h.call('/api/v1/main-session/save', {
+    model: { provider: 'local-gateway', modelId: 'does-not-exist' },
+  })
+  assert.equal(badModel.status, 400)
+  assert.match(badModel.body.error, /unknown model local-gateway\/does-not-exist/)
+
+  // Admin can switch via object or shorthand string, including thinkingLevel.
+  const badThinking = await h.call('/api/v1/main-session/save', {
+    model: { provider: 'local-gateway', modelId: 'gemini-3-pro' },
+    thinkingLevel: 'ultra',
+  })
+  assert.equal(badThinking.status, 400)
+  assert.match(badThinking.body.error, /thinkingLevel must be one of/)
+
+  const switched = await h.call('/api/v1/main-session/save', {
+    model: { provider: 'local-gateway', modelId: 'gemini-3-pro' },
+    thinkingLevel: 'high',
+  })
+  assert.equal(switched.status, 200)
+  assert.deepEqual(switched.body, {
+    model: { provider: 'local-gateway', modelId: 'gemini-3-pro', thinkingLevel: 'high' },
+    configurable: true,
+  })
+  assert.deepEqual(h.hub.getMainSessionModel(), {
+    provider: 'local-gateway',
+    modelId: 'gemini-3-pro',
+    thinkingLevel: 'high',
+  })
+
+  const shorthand = await h.call('/api/v1/main-session/save', {
+    model: 'anthropic/claude-opus-5-5',
+  })
+  assert.equal(shorthand.status, 200)
+  assert.deepEqual(shorthand.body.model, { provider: 'anthropic', modelId: 'claude-opus-5-5' })
+  assert.deepEqual(persisted, [
+    { provider: 'local-gateway', modelId: 'gemini-3-pro', thinkingLevel: 'high' },
+    { provider: 'anthropic', modelId: 'claude-opus-5-5' },
+  ])
+})
+
+test('conversation records recipient `to` on replies and filters by `to: main` vs `to: ticketId`', async (t) => {
+  const agent = new ScriptedAgent(() => [
+    { type: 'text', text: 'working' },
+    { type: 'report', status: 'waiting', summary: 'Which mode?' },
+    { type: 'turn_end' },
+  ])
+  const h = await clientHub(t, {
+    overrides: { executor: new Runner({ agent, workRoot: tempDbPath() + '.work' }) },
+  })
+
+  const asked = await h.call('/api/v1/instruct', { text: 'start task', requestId: 'echo-ask-1' })
+  assert.equal(asked.status, 200)
+  const first = await follow(h, asked.body.triggerId)
+  assert.equal(first.phase, 'person/answer')
+
+  const convoMain1 = await h.call('/api/v1/conversation', { after: 0, to: 'main' })
+  assert.equal(
+    (convoMain1.body.items as { text: string }[]).some((i) => i.text === 'start task'),
+    true,
+  )
+
+  // Direct reply to ticket records `to: ticketId`, delivered to ticket, filtered out of `to: 'main'`.
+  const quietReply = await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: 'direct worker follow-up',
+    requestId: 'echo-quiet-1',
+    to: first.ticketId,
+  })
+  assert.equal(quietReply.status, 200)
+  await follow(h, first.ticketId)
+
+  const msgsAfterQuiet = await h.call('/api/v1/messages', { ticketId: first.ticketId })
+  assert.ok(
+    msgsAfterQuiet.body.inputs.some((i: { text: string }) => i.text === 'direct worker follow-up'),
+  )
+  const convoMainAfterQuiet = await h.call('/api/v1/conversation', {
+    after: convoMain1.body.cursor,
+    to: 'main',
+  })
+  assert.equal(
+    (convoMainAfterQuiet.body.items as { speaker: string; text: string }[]).filter(
+      (i) => i.speaker === 'person',
+    ).length,
+    0,
+  )
+
+  const convoTicket = await h.call('/api/v1/conversation', { after: 0, to: first.ticketId })
+  assert.deepEqual(
+    (convoTicket.body.items as { text: string; to?: string }[]).map((i) => [i.text, i.to]),
+    [['direct worker follow-up', first.ticketId]],
+  )
+
+  // Close ticket, then reopen omitting `to` without `replyToId` -> defaults to `to: ticketId`.
+  const closed = await h.call('/api/v1/close', { ticketId: first.ticketId })
+  assert.equal(closed.status, 200)
+  const quietReopen = await h.call('/api/v1/reopen', {
+    ticketId: first.ticketId,
+    text: 'direct worker reopen',
+    requestId: 'echo-quiet-2',
+  })
+  assert.equal(quietReopen.status, 200)
+  await follow(h, first.ticketId)
+
+  const msgsAfterReopen = await h.call('/api/v1/messages', { ticketId: first.ticketId })
+  assert.ok(
+    msgsAfterReopen.body.inputs.some((i: { text: string }) => i.text === 'direct worker reopen'),
+  )
+  const convoMainAll = await h.call('/api/v1/conversation', { after: 0, to: 'main' })
+  assert.equal(
+    (convoMainAll.body.items as { text: string }[]).some(
+      (i) => i.text === 'direct worker follow-up' || i.text === 'direct worker reopen',
+    ),
+    false,
+  )
+
+  // Reply from Main Session (`to: 'main'`) is included in `to: 'main'` and advances cursor cleanly.
+  const mainReply = await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: 'main session reply',
+    requestId: 'echo-loud-1',
+    to: 'main',
+  })
+  assert.equal(mainReply.status, 200)
+  const convoMainFinal = await h.call('/api/v1/conversation', {
+    after: convoMain1.body.cursor,
+    to: 'main',
+  })
+  assert.deepEqual(
+    (convoMainFinal.body.items as { speaker: string; text: string; to?: string }[])
+      .filter((i) => i.speaker === 'person')
+      .map((i) => [i.text, i.to]),
+    [['main session reply', 'main']],
+  )
+  assert.equal(convoMainFinal.body.cursor > convoMain1.body.cursor, true)
+
+  // Unfiltered conversation query retains all messages (including direct-to-ticket ones).
+  const convoAll = await h.call('/api/v1/conversation', { after: 0 })
+  assert.equal(
+    (convoAll.body.items as { text: string }[]).some((i) => i.text === 'direct worker follow-up'),
+    true,
+  )
+})
+
+test('Eta Phase 1 (E1–E3): /api/v1/run analysis, /api/v1/roles defaultRole, statusDetail/canRetry, and /api/v1/retry', async (t) => {
+  let runs = 0
+  const agent = new ScriptedAgent(() => {
+    runs++
+    if (runs === 1) {
+      return [
+        { type: 'text', text: 'working before stop' },
+        { type: 'report', status: 'failed', summary: 'synthetic gateway error' },
+      ]
+    }
+    return [
+      { type: 'text', text: 'retried and succeeded' },
+      { type: 'report', status: 'ready', summary: 'All fixed on retry.' },
+    ]
+  })
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const roles: RoleConfig[] = [
+    {
+      name: 'coder',
+      prompt: 'Code.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'm1' },
+      workers: ['w-coder'],
+      collaboration: 'solo',
+    },
+  ]
+  const workRoot = tempDir('sa-eta-p1-')
+  const h = await clientHub(t, {
+    overrides: {
+      settings: {
+        defaultClass: 'coder.high',
+        defaultRole: 'coder',
+        placement: {
+          classes: { 'coder.high': { needs: ['tools:write'] } },
+          dataClasses: {
+            levels: ['personal', 'company'],
+            providers: { personal: ['any'], company: ['approved_saas'] },
+          },
+          approvedSaas: ['anthropic'],
+        },
+        sources: {},
+      },
+      roles,
+      executor: new Runner({ agents: { 'w-coder': agent }, profiles, workRoot }),
+    },
+  })
+
+  // E2: /api/v1/roles exposes defaultRole.
+  const rolesRes = await h.call('/api/v1/roles', {})
+  assert.equal(rolesRes.status, 200)
+  assert.equal(rolesRes.body.defaultRole, 'coder')
+
+  // E1 + E3: submit a ticket whose first run fails -> inspect statusDetail, canRetry, /api/v1/run analysis, and retry.
+  const askRes = await h.call('/api/v1/ask', { text: 'fix flaky build', requestId: 'eta-p1-1' })
+  assert.equal(askRes.status, 200)
+  await h.hub.drain()
+  const ticket = h.hub.tickets()[0]
+  assert.ok(ticket)
+  assert.equal(ticket.phase, 'person/failed')
+  assert.equal(ticket.canRetry, true)
+
+  // E1: /api/v1/run includes `analysis` alongside `files`.
+  const endedEntry = h.hub.trace(ticket.id).entries.find((e) => e.kind === 'assignment.ended')
+  assert.ok(endedEntry?.assignmentId)
+  const runRes = await h.call('/api/v1/run', { assignmentId: endedEntry!.assignmentId })
+  assert.equal(runRes.status, 200)
+  assert.ok(runRes.body.analysis)
+  assert.equal(typeof runRes.body.analysis.timingBreakdown.totalMs, 'number')
+
+  // E3: non-owner non-admin cannot retry (403); unknown ticket returns 404.
+  const forbidden = await h.call('/api/v1/retry', { ticketId: ticket.id }, h.tokens.bob)
+  assert.equal(forbidden.status, 403)
+  const missing = await h.call('/api/v1/retry', { ticketId: 'T-doesnotexist' })
+  assert.equal(missing.status, 404)
+
+  // E3: owner retries -> journal records `ticket.retried`, second run succeeds and ends ticket.
+  const retried = await h.call('/api/v1/retry', { ticketId: ticket.id })
+  assert.equal(retried.status, 200)
+  assert.equal(retried.body.status, 'retried')
+  await h.hub.drain()
+
+  const after = h.hub.ticket(ticket.id)!
+  assert.equal(after.phase, 'ended')
+  assert.equal(after.canRetry, undefined)
+  assert.ok(h.hub.trace(ticket.id).entries.some((e) => e.kind === 'ticket.retried'))
+
+  // Retrying an ended ticket returns 409.
+  const endedRetry = await h.call('/api/v1/retry', { ticketId: ticket.id })
+  assert.equal(endedRetry.status, 409)
+})
+
+test('Eta Phase 2 (E5 & E6): /api/v1/context, /api/v1/deliverables, and /api/v1/settings permissions and payloads', async (t) => {
+  const agent = new ScriptedAgent(() => [
+    { type: 'session', ref: 'sess-e56' },
+    {
+      type: 'report',
+      status: 'ready',
+      summary: 'Built export feature',
+      deliverable: {
+        title: 'CSV Export Guide',
+        body: '## Summary\nAdded streaming CSV export.',
+        links: ['https://example.com/docs/csv'],
+      },
+      pr: 'https://github.com/acme/app/pull/42',
+    },
+    { type: 'turn_end' },
+  ])
+  const mainSession: MainSession = {
+    async route(candidates) {
+      return candidates.map((c) => ({ triggerId: c.triggerId, decision: 'accept' as const }))
+    },
+    getModel() {
+      return { provider: 'local-gateway', modelId: 'deepseek-v4-flash' }
+    },
+  }
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      mainSession,
+      modelCatalog: {
+        providers: [
+          {
+            id: 'local-gateway',
+            name: 'local-gateway',
+            local: true,
+            models: [
+              {
+                id: 'deepseek-v4-flash',
+                name: 'DeepSeek V4.1 Flash',
+                contextWindow: 1_048_576,
+              },
+            ],
+          },
+        ],
+        defaultModel: { provider: 'local-gateway', modelId: 'deepseek-v4-flash' },
+      },
+    },
+  })
+
+  const secretBody = 'UNTRUSTED_USER_SECRET_TEXT_9911'
+  const askRes = await h.call('/api/v1/ask', { text: secretBody, requestId: 'eta-p2-1' })
+  assert.equal(askRes.status, 200)
+  await h.hub.drain()
+  const ticket = h.hub.tickets()[0]
+  assert.ok(ticket)
+
+  // E5: /api/v1/context for main session and ticket (never leaks untrusted text into prompt sections).
+  const mainCtx = await h.call('/api/v1/context', { target: 'main' })
+  assert.equal(mainCtx.status, 200)
+  assert.equal(mainCtx.body.context.target, 'main')
+  assert.equal(mainCtx.body.context.contextWindow, 1_048_576)
+  assert.ok(mainCtx.body.context.stable.sections.length >= 3)
+  assert.ok(!JSON.stringify(mainCtx.body.context).includes(secretBody))
+
+  const ticketCtx = await h.call('/api/v1/context', { target: ticket.id })
+  assert.equal(ticketCtx.status, 200)
+  assert.equal(ticketCtx.body.context.target, ticket.id)
+  assert.ok(ticketCtx.body.context.stable.totalTokens > 0)
+  assert.ok(!JSON.stringify(ticketCtx.body.context).includes(secretBody))
+
+  // Permission & 404 checks for /api/v1/context.
+  const forbiddenCtx = await h.call('/api/v1/context', { target: ticket.id }, h.tokens.bob)
+  assert.equal(forbiddenCtx.status, 403)
+  const missingCtx = await h.call('/api/v1/context', { target: 'T-missing' })
+  assert.equal(missingCtx.status, 404)
+
+  // E6: /api/v1/deliverables aggregates deliverable + PR.
+  const delivRes = await h.call('/api/v1/deliverables', { ticketId: ticket.id })
+  assert.equal(delivRes.status, 200)
+  assert.equal(delivRes.body.deliverables.length, 1)
+  assert.equal(delivRes.body.deliverables[0].title, 'CSV Export Guide')
+  assert.equal(delivRes.body.deliverables[0].pr, 'https://github.com/acme/app/pull/42')
+  assert.deepEqual(delivRes.body.deliverables[0].links, ['https://example.com/docs/csv'])
+
+  // E6: /api/v1/settings & admin-only /api/v1/settings/save.
+  const settingsRes = await h.call('/api/v1/settings', {})
+  assert.equal(settingsRes.status, 200)
+  assert.equal(settingsRes.body.autoArchiveDays, 7)
+
+  const bobSave = await h.call('/api/v1/settings/save', { autoArchiveDays: 14 }, h.tokens.bob)
+  assert.equal(bobSave.status, 403)
+
+  const adminSave = await h.call('/api/v1/settings/save', { autoArchiveDays: 14 })
+  assert.equal(adminSave.status, 200)
+  assert.equal(adminSave.body.autoArchiveDays, 14)
+  assert.equal(h.hub.getAutoArchiveDays(), 14)
+})
+
+// A 1x1 red PNG (magic bytes + content), generated once for image-attachment tests.
+const PNG_1PX =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+test('instruct with pasted images: stored on disk, returned in conversation, and in worker context', async (t) => {
+  const h = await clientHub(t)
+  const inst = await h.call('/api/v1/instruct', {
+    text: 'what does this screenshot show',
+    requestId: 'img-1',
+    images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+  })
+  assert.equal(inst.status, 200)
+  const done = await follow(h, inst.body.triggerId)
+
+  // The conversation stream carries base64 images on the person bubble, without the host path.
+  const convo = await h.call('/api/v1/conversation', { after: 0 })
+  const person = (
+    convo.body.items as {
+      speaker: string
+      images?: { data: string; mimeType: string; bytes: number; path?: string }[]
+    }[]
+  ).find((i) => i.speaker === 'person')
+  assert.ok(person?.images?.length)
+  assert.equal(person!.images![0].mimeType, 'image/png')
+  assert.equal(person!.images![0].data, PNG_1PX)
+  assert.ok(!('path' in person!.images![0]))
+
+  // The ticket view surfaces images on inputs too.
+  const msgs = await h.call('/api/v1/messages', { ticketId: done.ticketId })
+  const withImage = (msgs.body.inputs as { images?: unknown[] }[]).find((inp) => inp.images?.length)
+  assert.ok(withImage)
+
+  // The stored copy exists next to the hub db, and the worker context references its path.
+  const attachmentsDir = join(dirname(h.dbPath), 'attachments')
+  const savedPath = join(attachmentsDir, 'img-1', 'img-1-0.png')
+  assert.equal(readFileSync(savedPath).toString('base64'), PNG_1PX)
+  const trace = await h.call('/api/v1/trace', { ref: done.ticketId })
+  const launchEntry = (trace.body.entries as { kind: string; assignmentId?: string }[]).find(
+    (e) => e.kind === 'assignment.created' && e.assignmentId,
+  )
+  assert.ok(launchEntry)
+  const run = await h.call('/api/v1/run', { assignmentId: launchEntry!.assignmentId })
+  assert.equal(run.status, 200)
+  const archiveDir = run.body.data?.archive as string
+  const ctx = JSON.parse(readFileSync(join(archiveDir, 'context.json'), 'utf8')) as
+    | { items?: { url?: string; text?: string }[] }
+    | { url?: string; text?: string }[]
+  const items = Array.isArray(ctx)
+    ? ctx
+    : ((ctx as { items?: { url?: string; text?: string }[] }).items ?? [])
+  const imageItem = items.find((i) => typeof i.url === 'string' && i.url.endsWith('img-1-0.png'))
+  assert.ok(
+    imageItem,
+    `worker context references the stored image: ${JSON.stringify(items.map((i) => i.url))}`,
+  )
+})
+
+test('image attachments are validated: bad base64, wrong mime, too many, and image-only messages', async (t) => {
+  const h = await clientHub(t)
+  const bad = await h.call('/api/v1/instruct', {
+    text: 'x',
+    requestId: 'img-bad-1',
+    images: [{ data: 'not base64!!!', mimeType: 'image/png' }],
+  })
+  assert.equal(bad.status, 400)
+
+  const html = Buffer.from('<html>hi</html>').toString('base64')
+  const wrongType = await h.call('/api/v1/instruct', {
+    text: 'x',
+    requestId: 'img-bad-2',
+    images: [{ data: html, mimeType: 'image/png' }],
+  })
+  assert.equal(wrongType.status, 400)
+  assert.match(wrongType.body.error, /unsupported image type/)
+
+  const mismatched = await h.call('/api/v1/instruct', {
+    text: 'x',
+    requestId: 'img-bad-3',
+    images: [{ data: PNG_1PX, mimeType: 'image/jpeg' }],
+  })
+  assert.equal(mismatched.status, 400)
+  assert.match(mismatched.body.error, /mime type does not match/)
+
+  const tooMany = await h.call('/api/v1/instruct', {
+    text: 'x',
+    requestId: 'img-bad-4',
+    images: Array.from({ length: 7 }, () => ({ data: PNG_1PX, mimeType: 'image/png' })),
+  })
+  assert.equal(tooMany.status, 400)
+  assert.match(tooMany.body.error, /at most/)
+
+  // An image-only message (empty text) is accepted.
+  const imageOnly = await h.call('/api/v1/instruct', {
+    text: '',
+    requestId: 'img-only-1',
+    images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+  })
+  assert.equal(imageOnly.status, 200)
+  await follow(h, imageOnly.body.triggerId)
+  const convo = await h.call('/api/v1/conversation', { after: 0 })
+  const person = (convo.body.items as { speaker: string; text: string; images?: unknown[] }[]).find(
+    (i) => i.speaker === 'person' && i.text === '' && i.images?.length,
+  )
+  assert.ok(person, 'image-only message appears as a person conversation item')
+})
+
+test('Eta Phase 3 (E7): /api/v1/cron list, save, run-now, delete, and admin guard', async (t) => {
+  const h = await clientHub(t)
+  const bobToken = h.hub.users.add('bob', { admin: false })
+
+  // Initial list is empty and readable by non-admin.
+  const initRes = await h.call('/api/v1/cron', {}, bobToken)
+  assert.equal(initRes.status, 200)
+  assert.deepEqual(initRes.body.jobs, [])
+  assert.equal(initRes.body.configurable, true)
+
+  // Non-admin cannot save, run-now, or delete.
+  const denied = await h.call(
+    '/api/v1/cron/save',
+    { job: { job: 'daily', at: ['09:00'], prompt: 'hi' } },
+    bobToken,
+  )
+  assert.equal(denied.status, 403)
+
+  // Admin saves a cron job with 5-field expression.
+  const saved = await h.call('/api/v1/cron/save', {
+    job: {
+      job: 'weekday-check',
+      enabled: true,
+      prompt: 'Check CI status',
+      cron: '0 9 * * 1-5',
+      timezone: 'UTC',
+    },
+  })
+  assert.equal(saved.status, 200)
+  assert.equal((saved.body.jobs as unknown[]).length, 1)
+  assert.equal((saved.body.jobs as { nextRuns: number[] }[])[0].nextRuns.length, 5)
+
+  // Admin triggers run-now.
+  const runNow = await h.call('/api/v1/cron/run-now', { job: 'weekday-check' })
+  assert.equal(runNow.status, 200)
+  assert.match(String(runNow.body.triggerId), /^cron:weekday-check:manual:/)
+
+  // Admin deletes the job.
+  const deleted = await h.call('/api/v1/cron/delete', { job: 'weekday-check' })
+  assert.equal(deleted.status, 200)
+  assert.deepEqual(deleted.body.jobs, [])
+})
+
+test('Eta Phase 3 (E8): /api/v1/skills, skills/file traversal guard, skills/reload, and runtimes/probe', async (t) => {
+  const { chmodSync, mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const root = mkdtempSync(join(tmpdir(), 'sa-api-e8-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const skillDir = join(root, 'demo-skill')
+  mkdirSync(skillDir, { recursive: true })
+  writeFileSync(
+    join(skillDir, 'SKILL.md'),
+    '---\nname: demo\ndescription: Demo skill\n---\n# Demo\nHello\n',
+  )
+
+  const fakeBin = join(root, 'fake-claude')
+  writeFileSync(fakeBin, '#!/bin/sh\necho "3.0.1 (Claude Code)"\n')
+  chmodSync(fakeBin, 0o755)
+
+  const { discoverLocalSkills } = await import('../../src/adapters/runner/runtime.ts')
+  const runner = new Runner({
+    agent: new ScriptedAgent(() => []),
+    workRoot: join(root, 'work'),
+    localSkills: discoverLocalSkills([{ path: skillDir, bind: 'always' }]),
+    localSkillConfigs: [{ path: skillDir, bind: 'always' }],
+    runtimeBins: {
+      claude_code: fakeBin,
+      codex: join(root, 'missing-codex'),
+      pi: join(root, 'missing-pi'),
+    },
+  })
+  const h = await clientHub(t, { overrides: { executor: runner } })
+  const bobToken = h.hub.users.add('bob', { admin: false })
+
+  // Non-admin can list and read valid skill files.
+  const listRes = await h.call('/api/v1/skills', {}, bobToken)
+  assert.equal(listRes.status, 200)
+  assert.equal((listRes.body.skills as { name: string }[])[0].name, 'local/demo-skill')
+
+  const fileRes = await h.call(
+    '/api/v1/skills/file',
+    { name: 'local/demo-skill', path: 'SKILL.md' },
+    bobToken,
+  )
+  assert.equal(fileRes.status, 200)
+  assert.match(String((fileRes.body.file as { content: string }).content), /# Demo/)
+
+  // Path traversal is rejected with 400.
+  const badPath = await h.call(
+    '/api/v1/skills/file',
+    { name: 'local/demo-skill', path: '../secret.txt' },
+    bobToken,
+  )
+  assert.equal(badPath.status, 400)
+
+  // Non-admin cannot reload skills or probe runtimes.
+  assert.equal((await h.call('/api/v1/skills/reload', {}, bobToken)).status, 403)
+  assert.equal((await h.call('/api/v1/runtimes/probe', {}, bobToken)).status, 403)
+
+  // Admin can reload skills and probe runtimes.
+  const reloadRes = await h.call('/api/v1/skills/reload', {})
+  assert.equal(reloadRes.status, 200)
+  assert.equal((reloadRes.body.skills as unknown[]).length, 1)
+
+  const probeRes = await h.call('/api/v1/runtimes/probe', {})
+  assert.equal(probeRes.status, 200)
+  const runtimes = probeRes.body.runtimes as {
+    agent: string
+    available: boolean
+    version?: string
+  }[]
+  assert.equal(runtimes.find((r) => r.agent === 'claude_code')?.version, '3.0.1')
+})
+
+test('Eta Phase 3 (E9): instruct with startMode/dependsOn, /api/v1/tickets/deps cycle check, and /api/v1/tickets/start', async (t) => {
+  const h = await clientHub(t)
+
+  // Invalid startMode or unknown dependsOn rejected with 400.
+  assert.equal(
+    (
+      await h.call('/api/v1/instruct', {
+        text: 'Bad mode',
+        requestId: 'e9-bad1',
+        startMode: 'later',
+      })
+    ).status,
+    400,
+  )
+  assert.equal(
+    (
+      await h.call('/api/v1/instruct', {
+        text: 'Bad dep',
+        requestId: 'e9-bad2',
+        dependsOn: ['T-missing'],
+      })
+    ).status,
+    400,
+  )
+
+  // Create ticket A in backlog.
+  const resA = await h.call('/api/v1/instruct', {
+    text: 'API Task A',
+    requestId: 'e9-a',
+    startMode: 'backlog',
+  })
+  assert.equal(resA.status, 200)
+  await h.hub.drain()
+  const tA = h.hub.tickets().find((x) => x.title === 'API Task A')!
+  assert.equal(tA.phase, 'idle')
+  assert.equal(tA.statusReason, 'backlog')
+
+  // Create ticket B depending on A.
+  const resB = await h.call('/api/v1/instruct', {
+    text: 'API Task B',
+    requestId: 'e9-b',
+    dependsOn: [tA.id],
+  })
+  assert.equal(resB.status, 200)
+  await h.hub.drain()
+  const tB = h.hub.tickets().find((x) => x.title === 'API Task B')!
+  assert.equal(tB.phase, 'idle')
+  assert.equal(tB.statusReason, 'waiting_deps')
+  assert.deepEqual(tB.dependsOn, [tA.id])
+
+  // Updating A to depend on B is rejected as a cycle (400).
+  const cyc = await h.call('/api/v1/tickets/deps', { ticketId: tA.id, dependsOn: [tB.id] })
+  assert.equal(cyc.status, 400)
+  assert.match(String(cyc.body.error), /circular/i)
+
+  // Starting A via /api/v1/tickets/start runs A and automatically unlocks B.
+  const started = await h.call('/api/v1/tickets/start', { ticketId: tA.id })
+  assert.equal(started.status, 200)
+  assert.equal(started.body.started, true)
+  await h.hub.drain()
+
+  const list = await h.call('/api/v1/tickets', {})
+  assert.equal(list.status, 200)
+  const tickets = list.body.tickets as {
+    id: string
+    phase: string
+    blocks?: string[]
+    dependsOn?: string[]
+  }[]
+  assert.equal(tickets.find((x) => x.id === tA.id)?.phase, 'ended')
+  assert.equal(tickets.find((x) => x.id === tB.id)?.phase, 'ended')
+  assert.deepEqual(tickets.find((x) => x.id === tA.id)?.blocks, [tB.id])
+})
+
+test('GET /api/v1/health returns unauthenticated liveness and identity with CORS headers', async (t) => {
+  const h = await clientHub(t)
+  const res = await fetch(`${h.url}/api/v1/health`)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('access-control-allow-origin'), '*')
+  const body = (await res.json()) as {
+    service: string
+    ok: boolean
+    pid: number
+    commit?: string | null
+  }
+  assert.equal(body.service, 'superagent-hub')
+  assert.equal(body.ok, true)
+  assert.equal(body.pid, process.pid)
+  // A hub that was not given build info reports no version fields at all.
+  assert.equal('commit' in body, false)
+})
+
+test('GET /api/v1/health reports the build the hub process loaded', async (t) => {
+  const buildInfo = {
+    commit: '40603f36b3e987f59fa6519800ededb4c5195239',
+    dirty: true,
+    startedAt: 1_700_000_000_000,
+  }
+  const h = await clientHub(t, { overrides: { buildInfo } })
+  const res = await fetch(`${h.url}/api/v1/health`)
+  assert.equal(res.status, 200)
+  const body = (await res.json()) as { commit: string | null; dirty: boolean; startedAt: number }
+  assert.equal(body.commit, buildInfo.commit)
+  assert.equal(body.dirty, true)
+  assert.equal(body.startedAt, buildInfo.startedAt)
+})
+
+test('Main Session Inbox Phase 1: standalone tickets attach compact taskCard in main, keep short replies inline, retain full body in messages, and live-hydrate phase', async (t) => {
+  const longBody = [
+    '# Root Cause Analysis',
+    '',
+    'Identified the race condition in connection pool cleanup during reconnect.',
+    '',
+    '```ts',
+    'pool.drain().finally(() => pool.reset())',
+    '```',
+    '',
+    'Full reproduction trace and benchmark comparison across 12 runs. '.repeat(6),
+  ].join('\n')
+
+  let runIdx = 0
+  const agent = new ScriptedAgent(() => {
+    runIdx += 1
+    if (runIdx === 1) {
+      return [
+        {
+          type: 'report',
+          status: 'ready',
+          summary: longBody,
+          needsDecision: true,
+          deliverable: {
+            title: 'Pool Cleanup Fix',
+            body: longBody,
+            links: ['https://github.com/acme/repo/pull/42'],
+          },
+        },
+      ]
+    }
+    return [{ type: 'report', status: 'ready', summary: 'All 3 checks passed.' }]
+  })
+
+  const roles: RoleConfig[] = [
+    {
+      name: 'coder',
+      collaboration: 'solo',
+      workers: ['w-coder'],
+      prompt: 'Code.',
+      model: { provider: { name: 'anthropic', kind: 'approved_saas' }, modelId: 'claude-opus-5-5' },
+    },
+  ]
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const h = await clientHub(t, {
+    overrides: {
+      executor: new Runner({
+        agents: { 'w-coder': agent },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      roles,
+      settings: {
+        ...DEFAULT_SETTINGS,
+        defaultRole: 'coder',
+        placement: {
+          ...DEFAULT_SETTINGS.placement,
+          classes: { 'coder.high': { needs: ['tools:write'] } },
+        },
+      },
+    },
+  })
+
+  // 1. Long report with needsDecision -> compact taskCard in main (`hasFullReport: true`), full body in `/api/v1/messages`.
+  const askLong = await h.call('/api/v1/instruct', {
+    text: 'diagnose pool leak',
+    requestId: 'tc-long-1',
+  })
+  assert.equal(askLong.status, 200)
+  const doneLong = await follow(h, askLong.body.triggerId)
+  assert.equal(doneLong.phase, 'person/review')
+
+  const conv1 = await h.call('/api/v1/conversation', { after: 0, to: 'main' })
+  const longItem = (
+    conv1.body.items as Array<{
+      speaker: string
+      ticketId?: string
+      text: string
+      taskCard?: {
+        ticketId: string
+        phase: string
+        event: string
+        summary: string
+        links?: string[]
+        needsPerson?: boolean
+        hasFullReport?: boolean
+      }
+    }>
+  ).find((i) => i.speaker === 'role' && i.ticketId === doneLong.ticketId)
+  assert.ok(longItem?.taskCard, 'long role report must attach taskCard')
+  assert.equal(longItem!.taskCard!.hasFullReport, true)
+  assert.equal(longItem!.taskCard!.needsPerson, true)
+  assert.equal(longItem!.taskCard!.phase, 'person/review')
+  assert.deepEqual(longItem!.taskCard!.links, ['https://github.com/acme/repo/pull/42'])
+  assert.ok(longItem!.text.length <= 280, 'main bubble text must be compact summary')
+  assert.equal(longItem!.text, longItem!.taskCard!.summary)
+
+  const msgs = await h.call('/api/v1/messages', { ticketId: doneLong.ticketId })
+  assert.ok(
+    (msgs.body.messages as Array<{ body: string }>).some((m) =>
+      m.body.includes('pool.drain().finally'),
+    ),
+    'full report must remain intact in ticket messages',
+  )
+
+  // Closing the ticket live-hydrates `taskCard.phase` to `ended` and `needsPerson` to `false`.
+  const closed = await h.call('/api/v1/close', { ticketId: doneLong.ticketId })
+  assert.equal(closed.status, 200)
+  const convHydrated = await h.call('/api/v1/conversation', { after: 0, to: 'main' })
+  const hydratedCard = (
+    convHydrated.body.items as Array<{
+      ticketId?: string
+      taskCard?: { phase: string; needsPerson?: boolean }
+    }>
+  ).find((i) => i.ticketId === doneLong.ticketId && i.taskCard)?.taskCard
+  assert.equal(hydratedCard?.phase, 'ended')
+  assert.equal(hydratedCard?.needsPerson, false)
+
+  // 2. Short inline reply -> `hasFullReport: false` and verbatim text preserved in `taskCard.summary`.
+  const askShort = await h.call('/api/v1/instruct', {
+    text: 'check status',
+    requestId: 'tc-short-1',
+  })
+  assert.equal(askShort.status, 200)
+  const doneShort = await follow(h, askShort.body.triggerId)
+  const convShort = await h.call('/api/v1/conversation', { after: conv1.body.cursor, to: 'main' })
+  const shortItem = (
+    convShort.body.items as Array<{
+      speaker: string
+      ticketId?: string
+      text: string
+      taskCard?: { hasFullReport?: boolean; summary: string }
+    }>
+  ).find((i) => i.speaker === 'role' && i.ticketId === doneShort.ticketId)
+  assert.ok(shortItem?.taskCard)
+  assert.equal(shortItem!.taskCard!.hasFullReport, false)
+  assert.equal(shortItem!.text, 'All 3 checks passed.')
+  assert.equal(shortItem!.taskCard!.summary, 'All 3 checks passed.')
+
+  // Ticket list exposes createdAt/updatedAt timestamps for board elapsed indicators.
+  const ticketsRes = await h.call('/api/v1/tickets', {})
+  assert.equal(ticketsRes.status, 200)
+  const listed = (
+    ticketsRes.body.tickets as Array<{ id: string; createdAt?: number; updatedAt?: number }>
+  ).find((x) => x.id === doneShort.ticketId)
+  assert.ok(listed && typeof listed.createdAt === 'number' && listed.createdAt > 0)
+  assert.ok(typeof listed.updatedAt === 'number' && listed.updatedAt >= listed.createdAt)
+})
+
+test('rich worker progress merges tool start/end by callId, deduplicates status-only thinking, pushes activity via WS, hydrates TicketView, and never wakes MainSession', async (t) => {
+  let step = 0
+  const agent = new ScriptedAgent(() => [
+    { type: 'thinking' },
+    { type: 'thinking' },
+    { type: 'tool', name: 'Bash', callId: 'c-ok', target: 'npm test' },
+    { type: 'tool_result', callId: 'c-ok', name: 'Bash', ok: true, durationMs: 1800 },
+    { type: 'tool', name: 'Read', callId: 'c-err', target: 'src/missing.ts' },
+    {
+      type: 'tool_result',
+      callId: 'c-err',
+      name: 'Read',
+      ok: false,
+      durationMs: 42,
+      detail: 'ENOENT: src/missing.ts',
+    },
+    { type: 'tool', name: 'Edit', callId: 'c-orphan', target: 'src/app.ts' },
+    { type: 'text', text: 'Patched handler cleanly.' },
+    { type: 'report', status: 'ready', summary: 'Done patching.' },
+  ])
+  const mainSession = new AcceptAllMainSession()
+  const h = await clientHub(t, { agent, overrides: { mainSession } })
+
+  const ws = new WebSocket(
+    `${h.url.replace(/^http/, 'ws')}/api/v1/ws?token=${encodeURIComponent(h.tokens.alice)}`,
+  )
+  await new Promise<void>((r, j) => {
+    ws.onopen = () => r()
+    ws.onerror = j
+  })
+  t.after(() => ws.close())
+
+  const activityPushes: Array<{
+    ticketId?: string
+    activity?: { id: number; kind: string; text: string; meta?: any }
+  }> = []
+  ws.addEventListener('message', (ev) => {
+    const parsed = JSON.parse(String(ev.data))
+    if (parsed.event === 'hub.changed' && parsed.kind === 'ticket.activity' && parsed.activity) {
+      activityPushes.push(parsed)
+    }
+  })
+
+  const asked = await h.call('/api/v1/ask', { text: 'fix handler', requestId: 'rich-act-1' })
+  const done = await follow(h, asked.body.triggerId)
+  step++
+  assert.ok(step === 1)
+
+  // Allow microtasks from notifyChange to flush across WS.
+  await new Promise((r) => setTimeout(r, 80))
+
+  const convo = await h.call('/api/v1/messages', { ticketId: done.ticketId })
+  assert.equal(convo.status, 200)
+  const acts = convo.body.activity as Array<{ id: number; kind: string; text: string; meta?: any }>
+
+  // Expect 1 thinking row (deduped), 3 merged tool rows (no duplicate start+end), and 1 text row = 5 rows total.
+  assert.equal(acts.length, 5)
+  assert.equal(acts[0].kind, 'thinking')
+  assert.equal(acts[0].text, '正在思考…')
+  assert.equal(acts[0].meta?.status, 'ok') // Settled when first tool started!
+
+  assert.equal(acts[1].kind, 'tool')
+  assert.equal(acts[1].meta?.callId, 'c-ok')
+  assert.equal(acts[1].meta?.target, 'npm test')
+  assert.equal(acts[1].meta?.status, 'ok')
+  assert.equal(acts[1].meta?.durationMs, 1800)
+
+  assert.equal(acts[2].kind, 'tool')
+  assert.equal(acts[2].meta?.callId, 'c-err')
+  assert.equal(acts[2].meta?.status, 'error')
+  assert.equal(acts[2].meta?.detail, 'ENOENT: src/missing.ts')
+
+  // Orphaned running tool is settled when assignment.ended runs.
+  assert.equal(acts[3].kind, 'tool')
+  assert.equal(acts[3].meta?.callId, 'c-orphan')
+  assert.equal(acts[3].meta?.status, 'ok')
+
+  assert.equal(acts[4].kind, 'text')
+  assert.equal(acts[4].text, 'Patched handler cleanly.')
+
+  // WS pushes carried `activity` payloads including both initial running and updated ok states.
+  const ticketPushes = activityPushes.filter((p) => p.ticketId === done.ticketId)
+  assert.ok(
+    ticketPushes.some(
+      (p) => p.activity?.id === acts[1].id && p.activity?.meta?.status === 'running',
+    ),
+  )
+  assert.ok(
+    ticketPushes.some((p) => p.activity?.id === acts[1].id && p.activity?.meta?.status === 'ok'),
+  )
+
+  // GET /api/v1/tickets hydrates latestActivity and activityCount without N+1 queries.
+  const ticketsRes = await h.call('/api/v1/tickets', {})
+  assert.equal(ticketsRes.status, 200)
+  const listed = (ticketsRes.body.tickets as Array<any>).find((x) => x.id === done.ticketId)
+  assert.equal(listed.activityCount, 5)
+  assert.equal(listed.latestActivity?.id, acts[4].id)
+  assert.equal(listed.latestActivity?.text, 'Patched handler cleanly.')
+
+  // Observation-only boundary: activity NEVER writes into journal and NEVER wakes MainSession again.
+  const db = new DatabaseSync(h.dbPath)
+  const journalActivityRows = db
+    .prepare("SELECT COUNT(*) AS n FROM journal WHERE kind LIKE '%activity%'")
+    .get() as { n: number }
+  assert.equal(journalActivityRows.n, 0)
+  db.close()
+  assert.equal(mainSession.seen.length, 1)
+})
+
+test('roles/save returns 409 with activeTickets when deleting a role referenced by an open ticket', async (t) => {
+  const agent = new ScriptedAgent(() => [
+    { type: 'text', text: 'working' },
+    { type: 'report', status: 'waiting', summary: 'need confirmation before proceeding' },
+  ])
+  const runner = new Runner({
+    agent,
+    workRoot: tempDir('role-del-409-'),
+    profiles: [
+      {
+        id: 'claude-high',
+        agent: 'claude_code',
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+      },
+    ],
+  })
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      executor: runner,
+      roles: [
+        {
+          name: 'coder',
+          prompt: 'Write code',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-sonnet-4-6',
+          },
+          workers: ['claude-high'],
+          collaboration: 'solo',
+        },
+        {
+          name: 'researcher',
+          prompt: 'Research',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-sonnet-4-6',
+          },
+          workers: ['claude-high'],
+          collaboration: 'solo',
+        },
+      ],
+    },
+  })
+
+  const askRes = await h.call('/api/v1/ask', {
+    text: 'hold open for role delete test',
+    requestId: 'role-del-409',
+    role: 'coder',
+  })
+  assert.equal(askRes.status, 200)
+  await h.hub.drain()
+  const ticketsRes = await h.call('/api/v1/tickets', {})
+  assert.equal(ticketsRes.status, 200)
+  const openTicketId = (ticketsRes.body.tickets as Array<{ id: string }>)[0]?.id
+  assert.ok(openTicketId)
+
+  const conflict = await h.call('/api/v1/roles/save', { delete: 'coder' })
+  assert.equal(conflict.status, 409)
+  assert.deepEqual(conflict.body.activeTickets, [openTicketId])
+
+  const forced = await h.call('/api/v1/roles/save', { delete: 'coder', force: true })
+  assert.equal(forced.status, 200)
+  assert.deepEqual(
+    (forced.body.roles as Array<{ name: string }>).map((r) => r.name),
+    ['researcher'],
+  )
+})
+
+test('L1+L2+L3 live run analysis, incremental run/stream, secret redaction, ownership check, and latestActivity slimming', async (t) => {
+  const archiveDir = tempDir('sa-live-stream-')
+  const partialLine =
+    '{"type":"assistant","message":{"content":[{"type":"text","text":"partial tail'
+  const line1 = JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-live' })
+  const line2 = JSON.stringify({
+    type: 'assistant',
+    message: {
+      content: [
+        { type: 'thinking', thinking: 'Investigate TOKEN=sk-secret-value auth bug' },
+        { type: 'tool_use', id: 'tu-1', name: 'Bash', input: { command: 'npm test' } },
+      ],
+    },
+  })
+  writeFileSync(join(archiveDir, 'stream.jsonl'), `${line1}\n${line2}\n${partialLine}`)
+  writeFileSync(join(archiveDir, 'stderr.log'), 'warn: Authorization: Bearer abcdef123456\n')
+
+  let resolveRun!: () => void
+  const runDone = new Promise<void>((r) => {
+    resolveRun = r
+  })
+  let active = false
+  let startedResolve!: (aid: string) => void
+  const startedPromise = new Promise<string>((r) => {
+    startedResolve = r
+  })
+  let eventsRef!: ExecutorEvents
+  let launchedSpec!: AssignmentSpec
+  const liveExecutor: Executor = {
+    profiles: [
+      {
+        id: 'w-live',
+        agent: 'fake',
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+      },
+    ],
+    attach(e) {
+      eventsRef = e
+    },
+    launch(spec) {
+      active = true
+      launchedSpec = spec
+      eventsRef.started(
+        spec.assignmentId,
+        'sess-live',
+        { agent: 'fake', profile: 'w-live' },
+        { archive: archiveDir },
+      )
+      eventsRef.activity?.(spec.assignmentId, {
+        kind: 'thinking',
+        text: '正在思考…',
+        meta: { status: 'running', actor: 'worker' },
+      })
+      eventsRef.activity?.(spec.assignmentId, {
+        kind: 'thinking',
+        text: '正在思考…',
+        meta: { status: 'ok', actor: 'worker', thinkingText: 'FULL_THINKING_BODY' },
+      })
+      eventsRef.activity?.(spec.assignmentId, {
+        kind: 'todo',
+        text: '1/2 · Run tests',
+        meta: {
+          actor: 'worker',
+          target: '1/2 · Run tests',
+          todos: [
+            { content: 'Patch bug', status: 'completed' },
+            { content: 'Run tests', status: 'in_progress' },
+          ],
+        },
+      })
+      eventsRef.activity?.(spec.assignmentId, {
+        kind: 'tool',
+        text: 'Edit',
+        meta: {
+          callId: 'ed-1',
+          tool: 'Edit',
+          target: 'src/auth.ts',
+          status: 'running',
+          actor: 'worker',
+          inputSummary: '- old\n+ new',
+        },
+      })
+      eventsRef.activity?.(spec.assignmentId, {
+        kind: 'tool',
+        text: 'Edit',
+        meta: {
+          callId: 'ed-1',
+          tool: 'Edit',
+          target: 'src/auth.ts',
+          status: 'ok',
+          durationMs: 42,
+          actor: 'worker',
+          output: 'FULL_TOOL_OUTPUT_BODY',
+        },
+      })
+      startedResolve(spec.assignmentId)
+    },
+    busy() {
+      return active
+    },
+    idle() {
+      return runDone
+    },
+    async cancel() {
+      active = false
+      resolveRun()
+    },
+    async close() {
+      active = false
+      resolveRun()
+    },
+  }
+
+  const h = await clientHub(t, { overrides: { executor: liveExecutor } })
+  const asked = await h.call('/api/v1/ask', { text: 'fix live stream', requestId: 'live-stream-1' })
+  assert.equal(asked.status, 200)
+  await h.hub.drain({ untilRunning: true })
+  const assignmentId = await startedPromise
+  const ticketId = launchedSpec.ticketId
+
+  // 1. Live /api/v1/run reports running: true and live archive analysis while still running.
+  const runRes = await h.call('/api/v1/run', { assignmentId })
+  assert.equal(runRes.status, 200)
+  assert.equal(runRes.body.running, true)
+  assert.ok(Array.isArray(runRes.body.files) && runRes.body.files.includes('stream.jsonl'))
+  assert.ok(runRes.body.analysis?.timingBreakdown)
+  assert.ok(typeof runRes.body.analysis.timingBreakdown.totalMs === 'number')
+
+  // 1b. Non-owner is blocked from /api/v1/run with 403, while readonly_debug can inspect non-secret runs.
+  const forbiddenRun = await h.call('/api/v1/run', { assignmentId }, h.tokens.bob)
+  assert.equal(forbiddenRun.status, 403)
+  const dbgUser = await h.call('/api/v1/users/add', { login: 'run-dbg', scope: 'readonly_debug' })
+  assert.equal(dbgUser.status, 200)
+  const dbgToken = dbgUser.body.token as string
+  const dbgRunRes = await h.call('/api/v1/run', { assignmentId }, dbgToken)
+  assert.equal(dbgRunRes.status, 200)
+  assert.equal(dbgRunRes.body.running, true)
+  assert.ok(dbgRunRes.body.analysis?.timingBreakdown)
+
+  // 2. Non-owner is blocked from /api/v1/run/stream with 403.
+  const forbidden = await h.call('/api/v1/run/stream', { assignmentId }, h.tokens.bob)
+  assert.equal(forbidden.status, 403)
+
+  // 3. Incremental /api/v1/run/stream respects line boundary, redacts secrets, and skips trailing partial line.
+  const chunk1 = await h.call('/api/v1/run/stream', { assignmentId, offset: 0, stderrOffset: 0 })
+  assert.equal(chunk1.status, 200)
+  assert.equal(chunk1.body.running, true)
+  assert.equal(chunk1.body.restricted, false)
+  assert.equal(chunk1.body.events.length, 2)
+  assert.equal(JSON.stringify(chunk1.body).includes('sk-secret-value'), false)
+  assert.equal(JSON.stringify(chunk1.body).includes('abcdef123456'), false)
+  assert.equal(JSON.stringify(chunk1.body).includes('partial tail'), false)
+  assert.match(chunk1.body.stderr, /Bearer \[REDACTED\]/)
+
+  // Complete the partial line and read only the new delta from nextOffset.
+  const fullStream = `${line1}\n${line2}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'partial tail finished' }] } })}\n`
+  writeFileSync(join(archiveDir, 'stream.jsonl'), fullStream)
+  const chunk2 = await h.call('/api/v1/run/stream', {
+    assignmentId,
+    offset: chunk1.body.nextOffset,
+    stderrOffset: chunk1.body.nextStderrOffset,
+  })
+  assert.equal(chunk2.status, 200)
+  assert.equal(chunk2.body.events.length, 1)
+  assert.match(chunk2.body.events[0].summary, /partial tail finished/)
+  assert.equal(chunk2.body.stderr, '')
+
+  // 4. Messages endpoint exposes full rich activity (thinking merged in-place, todos, inputSummary, output).
+  const msgs = await h.call('/api/v1/messages', { ticketId })
+  assert.equal(msgs.status, 200)
+  const acts = msgs.body.activity as Array<{
+    kind: string
+    text: string
+    meta?: Record<string, unknown>
+  }>
+  const thinkingRows = acts.filter((a) => a.kind === 'thinking')
+  assert.equal(thinkingRows.length, 1)
+  assert.equal(thinkingRows[0].meta?.status, 'ok')
+  assert.equal(thinkingRows[0].meta?.thinkingText, 'FULL_THINKING_BODY')
+  const editRows = acts.filter((a) => a.kind === 'tool' && a.text === 'Edit')
+  assert.equal(editRows.length, 1)
+  assert.equal(editRows[0].meta?.inputSummary, '- old\n+ new')
+  assert.equal(editRows[0].meta?.output, 'FULL_TOOL_OUTPUT_BODY')
+  assert.ok(acts.some((a) => a.kind === 'todo' && Array.isArray(a.meta?.todos)))
+
+  // 5. /api/v1/tickets latestActivity strips heavy verbose fields (output, inputSummary, thinkingText).
+  const ticketsRes = await h.call('/api/v1/tickets', {})
+  const summary = (
+    ticketsRes.body.tickets as Array<{
+      id: string
+      latestActivity?: { meta?: Record<string, unknown> }
+    }>
+  ).find((x) => x.id === ticketId)
+  assert.ok(summary?.latestActivity)
+  assert.equal(summary!.latestActivity!.meta?.output, undefined)
+  assert.equal(summary!.latestActivity!.meta?.inputSummary, undefined)
+  assert.equal(summary!.latestActivity!.meta?.thinkingText, undefined)
+
+  // 6. Standing Rule #1: journal never contains raw thinkingText or tool output.
+  const db = new DatabaseSync(h.dbPath)
+  const journalHits = db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM journal WHERE data LIKE '%FULL_THINKING_BODY%' OR data LIKE '%FULL_TOOL_OUTPUT_BODY%'",
+    )
+    .get() as { n: number }
+  assert.equal(journalHits.n, 0)
+
+  // 7. Secret data class restricts /api/v1/run and /api/v1/run/stream completely.
+  const pRow = db.prepare('SELECT placement FROM ticket WHERE id = ?').get(ticketId) as {
+    placement: string | null
+  }
+  const nextPlacement = {
+    ...(pRow?.placement ? (JSON.parse(pRow.placement) as Record<string, unknown>) : {}),
+    dataClass: 'secret',
+  }
+  db.prepare('UPDATE ticket SET placement = ? WHERE id = ?').run(
+    JSON.stringify(nextPlacement),
+    ticketId,
+  )
+  db.close()
+  for (const token of [undefined, dbgToken]) {
+    const restrictedRunRes = await h.call('/api/v1/run', { assignmentId }, token)
+    assert.equal(restrictedRunRes.status, 200)
+    assert.equal(restrictedRunRes.body.running, true)
+    assert.equal(restrictedRunRes.body.restricted, true)
+    assert.equal(restrictedRunRes.body.restrictionReason, 'secret_data_class')
+    assert.equal(restrictedRunRes.body.files, undefined)
+    assert.equal(restrictedRunRes.body.analysis, undefined)
+    assert.equal(restrictedRunRes.body.data?.archive, undefined)
+    const serialized = JSON.stringify(restrictedRunRes.body)
+    assert.equal(serialized.includes('npm test'), false)
+    assert.equal(serialized.includes('sk-secret-value'), false)
+    assert.equal(serialized.includes(archiveDir), false)
+  }
+  const restrictedRes = await h.call('/api/v1/run/stream', { assignmentId })
+  assert.equal(restrictedRes.status, 200)
+  assert.equal(restrictedRes.body.restricted, true)
+  assert.equal(restrictedRes.body.restrictionReason, 'secret_data_class')
+  assert.deepEqual(restrictedRes.body.events, [])
+  assert.equal(restrictedRes.body.stderr, '')
+
+  eventsRef.report(assignmentId, { status: 'ready', summary: 'done' })
+  active = false
+  eventsRef.ended(assignmentId, { reason: 'turn_end' })
+  resolveRun()
+  await runDone
+  await h.hub.drain()
+})
+
+test('/api/v1/ws filters hub.changed by user ownership and readonly_debug scope while preserving shared metadata events', async (t) => {
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'w-coder',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const h = await clientHub(t, {
+    overrides: {
+      allowlist: ['alice', 'bob', 'carol'],
+      executor: new Runner({
+        agents: {
+          'w-coder': new ScriptedAgent(() => [
+            { type: 'report', status: 'ready', summary: 'done' },
+          ]),
+        },
+        profiles,
+        workRoot: tempDbPath() + '.work',
+      }),
+      roles: [
+        {
+          name: 'coder',
+          prompt: 'Code.',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-opus-5-5',
+          },
+          workers: ['w-coder'],
+          collaboration: 'solo',
+        },
+      ],
+      projects: [{ name: 'existing', kind: 'local', path: '/tmp/existing', ownerRole: 'coder' }],
+    },
+  })
+  const carolToken = h.hub.users.add('carol', { admin: false })
+  const debugToken = h.hub.users.add('debug-observer', { scope: 'readonly_debug' })
+
+  const connect = async (token: string) => {
+    const events: Array<{
+      event?: string
+      kind?: string
+      ticketId?: string
+      planId?: number
+      proposalId?: string
+      questionId?: string
+    }> = []
+    const ws = new WebSocket(
+      `${h.url.replace(/^http/, 'ws')}/api/v1/ws?token=${encodeURIComponent(token)}`,
+    )
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve()
+      ws.onerror = reject
+    })
+    t.after(() => ws.close())
+    ws.addEventListener('message', (ev) => {
+      const parsed = JSON.parse(String(ev.data)) as {
+        event?: string
+        kind?: string
+        ticketId?: string
+        planId?: number
+        proposalId?: string
+        questionId?: string
+      }
+      if (parsed.event === 'hub.changed') events.push(parsed)
+    })
+    return { ws, events }
+  }
+
+  const aliceWs = await connect(h.tokens.alice) // admin
+  const bobWs = await connect(h.tokens.bob) // non-admin
+  const carolWs = await connect(carolToken) // non-admin owner
+  const debugWs = await connect(debugToken) // readonly_debug
+
+  // 1. Non-admin Carol creates a ticket via /api/v1/ask.
+  const carolAsk = await h.call(
+    '/api/v1/ask',
+    { text: 'carol secret task', requestId: 'ws-filter-carol-1' },
+    carolToken,
+  )
+  assert.equal(carolAsk.status, 200)
+  const done = await follow(h, carolAsk.body.triggerId, carolToken)
+  const carolTicketId = done.ticketId as string
+  assert.match(carolTicketId, /^T-/)
+  await new Promise((r) => setTimeout(r, 50))
+
+  // Carol (owner) and Alice (admin) receive Carol's ticket events; Bob and readonly_debug do not.
+  assert.ok(carolWs.events.some((e) => e.ticketId === carolTicketId))
+  assert.ok(aliceWs.events.some((e) => e.ticketId === carolTicketId))
+  assert.equal(bobWs.events.filter((e) => e.ticketId === carolTicketId).length, 0)
+  assert.equal(debugWs.events.filter((e) => e.ticketId === carolTicketId).length, 0)
+  // readonly_debug never receives conversation or cli_message events.
+  assert.equal(
+    debugWs.events.filter((e) => e.kind === 'conversation' || e.kind === 'cli_message').length,
+    0,
+  )
+
+  // 2. Non-admin Carol creates and then deletes a plan.
+  const planCreate = await h.call(
+    '/api/v1/plans/create',
+    { title: 'Carol Private Plan' },
+    carolToken,
+  )
+  assert.equal(planCreate.status, 200)
+  const carolPlanId = planCreate.body.plan.id as number
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.ok(carolWs.events.some((e) => e.planId === carolPlanId))
+  assert.ok(aliceWs.events.some((e) => e.planId === carolPlanId))
+  assert.equal(bobWs.events.filter((e) => e.planId === carolPlanId).length, 0)
+  assert.equal(debugWs.events.filter((e) => e.planId === carolPlanId).length, 0)
+
+  // Deleting the plan removes its row before the post-commit change fires -> fails closed for non-admins.
+  const carolPlanCountBeforeDelete = carolWs.events.filter((e) => e.planId === carolPlanId).length
+  const alicePlanCountBeforeDelete = aliceWs.events.filter((e) => e.planId === carolPlanId).length
+  const planDelete = await h.call('/api/v1/plans/delete', { planId: carolPlanId }, carolToken)
+  assert.equal(planDelete.status, 200)
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.ok(
+    aliceWs.events.filter((e) => e.planId === carolPlanId).length > alicePlanCountBeforeDelete,
+  )
+  assert.equal(
+    carolWs.events.filter((e) => e.planId === carolPlanId).length,
+    carolPlanCountBeforeDelete,
+  )
+  assert.equal(bobWs.events.filter((e) => e.planId === carolPlanId).length, 0)
+  assert.equal(debugWs.events.filter((e) => e.planId === carolPlanId).length, 0)
+
+  // 3. Shared hub metadata events (projects/save) still notify non-admin and readonly_debug clients.
+  const projSave = await h.call('/api/v1/projects/save', {
+    project: {
+      name: 'shared-web',
+      kind: 'git',
+      gitUrl: 'https://github.com/acme/shared-web.git',
+      ownerRole: 'coder',
+    },
+  })
+  assert.equal(projSave.status, 200)
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.ok(aliceWs.events.some((e) => e.kind === 'projects'))
+  assert.ok(bobWs.events.some((e) => e.kind === 'projects'))
+  assert.ok(carolWs.events.some((e) => e.kind === 'projects'))
+  assert.ok(debugWs.events.some((e) => e.kind === 'projects'))
+})
+
+test('reply rejects non-admin users (both non-allowlisted and allowlisted) on another user open ticket and allows hub admins', async (t) => {
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [
+          { type: 'text', text: 'x' },
+          { type: 'report', status: 'ready', summary: 'Resumed by authorized user' },
+        ]
+      : [
+          { type: 'text', text: 'x' },
+          { type: 'report', status: 'waiting', summary: 'Python 2 or 3?' },
+        ],
+  )
+  const h = await clientHub(t, { agent, overrides: { allowlist: ['alice', 'carol'] } })
+  const carolToken = h.hub.users.add('carol')
+  const daveAdminToken = h.hub.users.add('dave', { admin: true })
+
+  const asked = await h.call('/api/v1/ask', { text: 'write hello.py', requestId: 'own-r-1' })
+  const first = await follow(h, asked.body.triggerId)
+  assert.equal(first.phase, 'person/answer')
+  assert.equal(agent.starts.length, 1)
+
+  // Non-admin, non-allowlisted bob is rejected with 403 and cannot inject input or resume the agent.
+  const bobReply = await h.call(
+    '/api/v1/reply',
+    {
+      ticketId: first.ticketId,
+      text: 'MARKER_UNAUTHORIZED_BOB_FOLLOWUP',
+      requestId: 'bob-reply-1',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobReply.status, 403)
+  assert.match(bobReply.body.error, /only the person who asked or an admin/)
+
+  // Non-admin, allowlisted carol is also rejected with 403 on alice's open ticket.
+  const carolReply = await h.call(
+    '/api/v1/reply',
+    {
+      ticketId: first.ticketId,
+      text: 'MARKER_UNAUTHORIZED_CAROL_FOLLOWUP',
+      requestId: 'carol-reply-1',
+    },
+    carolToken,
+  )
+  assert.equal(carolReply.status, 403)
+  assert.match(carolReply.body.error, /only the person who asked or an admin/)
+
+  // WebSocket reply also rejects bob with 403.
+  const ws = new WebSocket(
+    `${h.url.replace(/^http/, 'ws')}/api/v1/ws?token=${encodeURIComponent(h.tokens.bob)}`,
+  )
+  await new Promise<void>((r, j) => {
+    ws.onopen = () => r()
+    ws.onerror = j
+  })
+  t.after(() => ws.close())
+  const wsReply = await new Promise<any>((resolve) => {
+    const onMsg = (ev: MessageEvent) => {
+      const msg = JSON.parse(String(ev.data))
+      if (msg.id === 'ws-bob-reply') {
+        ws.removeEventListener('message', onMsg)
+        resolve(msg)
+      }
+    }
+    ws.addEventListener('message', onMsg)
+    ws.send(
+      JSON.stringify({
+        id: 'ws-bob-reply',
+        op: 'reply',
+        body: {
+          ticketId: first.ticketId,
+          text: 'MARKER_UNAUTHORIZED_WS_BOB',
+          requestId: 'ws-bob-reply-1',
+        },
+      }),
+    )
+  })
+  assert.equal(wsReply.ok, false)
+  assert.equal(wsReply.status, 403)
+
+  await h.hub.drain()
+  assert.equal(agent.starts.length, 1)
+  const msgsAfterDenied = await h.call('/api/v1/messages', { ticketId: first.ticketId })
+  assert.equal(msgsAfterDenied.status, 200)
+  const inputTexts = (msgsAfterDenied.body.inputs as Array<{ text: string }>).map((i) => i.text)
+  assert.equal(
+    inputTexts.some((txt) => txt.includes('MARKER_UNAUTHORIZED_')),
+    false,
+  )
+
+  // A hub admin (even when not in allowlist) can reply and resume the ticket.
+  const adminReply = await h.call(
+    '/api/v1/reply',
+    { ticketId: first.ticketId, text: 'Use Python 3', requestId: 'dave-reply-1' },
+    daveAdminToken,
+  )
+  assert.equal(adminReply.status, 200)
+  assert.equal(adminReply.body.disposition, 'fanned_out')
+  const second = await follow(h, first.ticketId, daveAdminToken)
+  assert.equal(second.phase, 'ended')
+  assert.equal(agent.starts.length, 2)
+  assert.match(readFileSync(agent.starts[1].contextFile, 'utf8'), /Use Python 3/)
+})
+
+test('sessions/notify enforces target authorization and forces sourceKind to external_api', async (t) => {
+  const agent = new ScriptedAgent(() => [
+    { type: 'text', text: 'working' },
+    { type: 'report', status: 'waiting', summary: 'Waiting for input' },
+  ])
+  const h = await clientHub(t, { agent, overrides: { allowlist: ['alice', 'bob'] } })
+
+  // Create active tickets for alice (admin) and bob (non-admin).
+  const aliceAsk = await h.call(
+    '/api/v1/ask',
+    { text: 'alice task', requestId: 'notify-a1' },
+    h.tokens.alice,
+  )
+  assert.equal(aliceAsk.status, 200)
+  const aliceSettled = await follow(h, aliceAsk.body.triggerId, h.tokens.alice)
+  const aliceTicketId = aliceSettled.ticketId as string
+
+  const bobAsk = await h.call(
+    '/api/v1/ask',
+    { text: 'bob task', requestId: 'notify-b1' },
+    h.tokens.bob,
+  )
+  assert.equal(bobAsk.status, 200)
+  const bobSettled = await follow(h, bobAsk.body.triggerId, h.tokens.bob)
+  const bobTicketId = bobSettled.ticketId as string
+
+  // Create active plans for alice, bob, and an ownerless plan.
+  const alicePlanRes = await h.call(
+    '/api/v1/plans/create',
+    {
+      title: 'Alice Plan',
+      summary: 's',
+      bodyMarkdown: '# A',
+      steps: [{ stepKey: 'S1', title: 'Step', role: 'coder' }],
+    },
+    h.tokens.alice,
+  )
+  assert.equal(alicePlanRes.status, 200)
+  const alicePlanId = alicePlanRes.body.plan.id as number
+
+  const bobPlanRes = await h.call(
+    '/api/v1/plans/create',
+    {
+      title: 'Bob Plan',
+      summary: 's',
+      bodyMarkdown: '# B',
+      steps: [{ stepKey: 'S1', title: 'Step', role: 'coder' }],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobPlanRes.status, 200)
+  const bobPlanId = bobPlanRes.body.plan.id as number
+
+  const ownerlessPlanRes = await h.call(
+    '/api/v1/plans/create',
+    {
+      title: 'Ownerless Plan',
+      summary: 's',
+      bodyMarkdown: '# O',
+      steps: [{ stepKey: 'S1', title: 'Step', role: 'coder' }],
+    },
+    h.tokens.alice,
+  )
+  assert.equal(ownerlessPlanRes.status, 200)
+  const ownerlessPlanId = ownerlessPlanRes.body.plan.id as number
+
+  const ownerlessAsk = await h.call(
+    '/api/v1/ask',
+    { text: 'ownerless task', requestId: 'notify-o1' },
+    h.tokens.alice,
+  )
+  assert.equal(ownerlessAsk.status, 200)
+  const ownerlessTicketId = (await follow(h, ownerlessAsk.body.triggerId, h.tokens.alice))
+    .ticketId as string
+
+  // Clear initiator on ownerless plan and ownerless ticket to verify fail-closed checks.
+  const setupDb = new DatabaseSync(h.dbPath)
+  setupDb.prepare("UPDATE plan SET initiator = '' WHERE id = ?").run(ownerlessPlanId)
+  setupDb.prepare("UPDATE ticket SET placement = '{}' WHERE id = ?").run(ownerlessTicketId)
+  setupDb.close()
+
+  // Non-admin bob is rejected for main, another user's ticket, ownerless ticket, missing ticket,
+  // another user's plan, ownerless plan, and non-existent plan.
+  const bobMain = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'main' },
+      topic: 't',
+      title: 'Main',
+      body: 'IDOR_MAIN',
+      sourceKind: 'scheduled_wakeup',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobMain.status, 403)
+
+  const bobAliceTicket = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'ticket', ticketId: aliceTicketId },
+      topic: 't',
+      title: 'Ticket',
+      body: 'IDOR_TICKET',
+      sourceKind: 'webhook',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobAliceTicket.status, 403)
+
+  const bobOwnerlessTicket = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'ticket', ticketId: ownerlessTicketId },
+      topic: 't',
+      title: 'Ticket',
+      body: 'IDOR_OWNERLESS_TICKET',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobOwnerlessTicket.status, 403)
+
+  const bobMissingTicket = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'ticket', ticketId: 'T-missing-999' },
+      topic: 't',
+      title: 'Ticket',
+      body: 'missing',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobMissingTicket.status, 404)
+
+  const bobAlicePlan = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'plan', planId: alicePlanId },
+      topic: 't',
+      title: 'Plan',
+      body: 'IDOR_PLAN',
+      sourceKind: 'mcp_watch',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobAlicePlan.status, 403)
+
+  const bobOwnerlessPlan = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'plan', planId: ownerlessPlanId },
+      topic: 't',
+      title: 'Plan',
+      body: 'IDOR_OWNERLESS_PLAN',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobOwnerlessPlan.status, 403)
+
+  const bobMissingPlan = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'plan', planId: 999999 },
+      topic: 't',
+      title: 'Plan',
+      body: 'IDOR_MISSING_PLAN',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobMissingPlan.status, 403)
+
+  // Verify no notices or ticket inputs were persisted for any rejected call.
+  const verifyRejectedDb = new DatabaseSync(h.dbPath)
+  const rejectedNotices = verifyRejectedDb
+    .prepare('SELECT COUNT(*) AS n FROM session_notice')
+    .get() as { n: number }
+  const bobInputsOnAliceTicket = verifyRejectedDb
+    .prepare(
+      "SELECT COUNT(*) AS n FROM input WHERE ticket_id = ? AND (json_extract(item, '$.author') = ? OR item LIKE '%IDOR_TICKET%')",
+    )
+    .get(aliceTicketId, 'bob') as { n: number }
+  verifyRejectedDb.close()
+  assert.equal(rejectedNotices.n, 0)
+  assert.equal(bobInputsOnAliceTicket.n, 0)
+
+  // Non-admin bob can notify his own active ticket and plan, with sourceKind forced to 'external_api'.
+  const bobOwnTicket = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'ticket', ticketId: bobTicketId },
+      topic: 'ci',
+      title: 'Own Ticket',
+      body: 'ok',
+      sourceKind: 'webhook',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobOwnTicket.status, 200)
+  assert.equal(bobOwnTicket.body.ok, true)
+
+  const bobOwnPlan = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'plan', planId: bobPlanId },
+      topic: 'ci',
+      title: 'Own Plan',
+      body: 'ok',
+      sourceKind: 'scheduled_wakeup',
+    },
+    h.tokens.bob,
+  )
+  assert.equal(bobOwnPlan.status, 200)
+  assert.equal(bobOwnPlan.body.ok, true)
+
+  // Admin alice can notify main and any active ticket or plan, with sourceKind still forced to 'external_api'.
+  const adminMain = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'main' },
+      topic: 'ops',
+      title: 'Admin Main',
+      body: 'ok',
+      sourceKind: 'scheduled_wakeup',
+    },
+    h.tokens.alice,
+  )
+  assert.equal(adminMain.status, 200)
+
+  const adminBobTicket = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'ticket', ticketId: bobTicketId },
+      topic: 'ops',
+      title: 'Admin Ticket',
+      body: 'ok',
+      sourceKind: 'webhook',
+    },
+    h.tokens.alice,
+  )
+  assert.equal(adminBobTicket.status, 200)
+
+  const adminBobPlan = await h.call(
+    '/api/v1/sessions/notify',
+    {
+      target: { kind: 'plan', planId: bobPlanId },
+      topic: 'ops',
+      title: 'Admin Plan',
+      body: 'ok',
+      sourceKind: 'mcp_watch',
+    },
+    h.tokens.alice,
+  )
+  assert.equal(adminBobPlan.status, 200)
+
+  const checkDb = new DatabaseSync(h.dbPath)
+  const noticeIds = [
+    bobOwnTicket.body.noticeId as string,
+    bobOwnPlan.body.noticeId as string,
+    adminMain.body.noticeId as string,
+    adminBobTicket.body.noticeId as string,
+    adminBobPlan.body.noticeId as string,
+  ]
+  for (const id of noticeIds) {
+    const row = checkDb.prepare('SELECT source_kind FROM session_notice WHERE id = ?').get(id) as
+      | { source_kind: string }
+      | undefined
+    assert.equal(row?.source_kind, 'external_api')
+  }
+  checkDb.close()
+  await h.hub.drain()
+})

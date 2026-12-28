@@ -1,0 +1,74 @@
+id: lark-cli
+name: 飞书
+version: 1.0.0
+description: 接收飞书私聊与群聊 @机器人 消息，并以机器人身份直接回复。
+sourceName: lark
+humanChannel: true
+display:
+  label: 飞书
+  avatar: lucide:send
+  accentColor: "#3370FF"
+requirements:
+  protocol: sa-ext/v1
+  hub: ">=0.6.0"
+  os:
+    - darwin
+    - linux
+prerequisites:
+  - id: lark-cli
+    label: 飞书 CLI (lark-cli)
+    kind: binary
+    command: lark-cli
+    checkArgs:
+      - --version
+    install:
+      darwin: brew install larksuite/tap/lark-cli
+      manualUrl: https://open.feishu.cn
+auth:
+  mode: external_cli
+  loginCommand: lark-cli auth login
+  description: 请在终端完成飞书机器人授权后点击「重新检测」
+entry:
+  command: node
+  args:
+    - ./index.mjs
+capabilities:
+  channel: true
+  notices: false
+  webhookTransform: false
+  auth: true
+configSchema:
+  - key: chatMode
+    label: 触发范围
+    type: enum
+    defaultValue: p2p_and_mention
+    section: basic
+    options:
+      - value: p2p_and_mention
+        label: 私聊 + @机器人
+      - value: p2p_only
+        label: 仅私聊
+      - value: all
+        label: 全部消息
+  - key: replyInThread
+    label: 群聊按话题回复
+    type: boolean
+    defaultValue: true
+    section: basic
+    description: 群聊中默认以话题（thread）形式回复消息。
+  - key: binary
+    label: lark-cli 路径
+    type: string
+    defaultValue: /opt/homebrew/bin/lark-cli
+    placeholder: /opt/homebrew/bin/lark-cli
+    section: advanced
+  - key: profile
+    label: Profile（可选）
+    type: string
+    placeholder: 留空使用默认 profile
+    section: advanced
+  - key: botNames
+    label: 机器人名称过滤（可选）
+    type: string_list
+    placeholder: 群聊仅响应这些 @名称，逗号分隔
+    section: advanced

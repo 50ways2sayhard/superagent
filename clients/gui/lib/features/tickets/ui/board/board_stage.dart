@@ -1,0 +1,2388 @@
+import 'dart:math' as math;
+
+import 'package:equatable/equatable.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:forui/forui.dart';
+
+import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
+import '../../../../core/search/structured_search_query.dart';
+import '../../../connect/state/connection_bloc.dart';
+import '../../../governance/state/governance_bloc.dart';
+import '../../../main_session/state/main_session_bloc.dart';
+import '../../../plans/state/plans_bloc.dart';
+import '../../../plans/ui/dependency_plan_view.dart';
+import '../../../plans/ui/plans_stage.dart';
+import '../../state/ticket_board_cubit.dart';
+import '../../state/ticket_detail_bloc.dart';
+import '../../../shell/state/attention_summary.dart';
+import '../../state/ticket_search_query.dart';
+import '../../../shell/state/shell_layout_cubit.dart';
+import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/editorial_card_primitives.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/formatting.dart';
+import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/motion_preferences.dart';
+import '../../../../core/widgets/role_avatar.dart';
+import '../../../../core/widgets/status_indicators.dart';
+import '../../../../core/widgets/structured_search_bar.dart';
+import '../../../../core/widgets/ticket_worker_chip.dart';
+import '../inspector/ticket_inspector_pane.dart';
+import 'board_create_task_dialog.dart';
+import 'deliverables_library_view.dart';
+import 'work_attention_widgets.dart';
+
+/// Unified Work stage (`看板` / `列表` / `计划` / `依赖拓扑`) with shared project
+/// scope filters, shared search, Token & Cost visibility toggle, `+ 新建任务`
+/// modal, and inline master-detail [TicketInspectorPane].
+class BoardStage extends StatefulWidget {
+  const BoardStage({
+    super.key,
+    required this.board,
+    required this.gov,
+    required this.scrollController,
+    this.plansScrollController,
+    this.plans,
+    this.detail,
+    this.session,
+    this.isAdmin = false,
+    this.searchFocusNode,
+    this.onCitePlanInMainSession,
+    this.onDraftPlanInMainSession,
+  });
+
+  final TicketBoardState board;
+  final GovernanceState gov;
+  final ScrollController scrollController;
+  final ScrollController? plansScrollController;
+  final PlansState? plans;
+  final TicketDetailState? detail;
+  final MainSessionState? session;
+  final bool isAdmin;
+  final FocusNode? searchFocusNode;
+  final ValueChanged<String>? onCitePlanInMainSession;
+  final VoidCallback? onDraftPlanInMainSession;
+
+  @override
+  State<BoardStage> createState() => _BoardStageState();
+}
+
+class _BoardStageState extends State<BoardStage> {
+  ScrollController? _ownedPlansScrollController;
+
+  ScrollController get _plansScrollController =>
+      widget.plansScrollController ??
+      (_ownedPlansScrollController ??= ScrollController());
+
+  @override
+  void dispose() {
+    _ownedPlansScrollController?.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(BuildContext context, String value) {
+    context.read<TicketBoardCubit>().searchChanged(value);
+    context.read<PlansBloc?>()?.add(PlanFilterChanged(searchQuery: value));
+  }
+
+  void _openTicket(BuildContext context, TicketSummary t) {
+    context.read<TicketDetailBloc?>()?.add(TicketPanelOpened(t.id));
+    context.read<ShellLayoutCubit?>()?.selectInspectorTab(InspectorTab.tasks);
+  }
+
+  void _openPlan(BuildContext context, int planId) {
+    context.read<PlansBloc?>()?.add(PlanSelected(planId));
+    context.read<ShellLayoutCubit?>()?.openWork(mode: 'plans');
+  }
+
+  Future<void> _setTicketSnooze(
+    BuildContext context,
+    String ticketId,
+    Duration? duration,
+  ) async {
+    final boardCubit = context.read<TicketBoardCubit>();
+    final toast = ActionToastScope.maybeOf(context);
+    final until = duration == null
+        ? null
+        : DateTime.now().add(duration).millisecondsSinceEpoch;
+    try {
+      await boardCubit.setSnooze(
+        targetKind: 'ticket',
+        targetId: ticketId,
+        snoozedUntil: until,
+      );
+      if (context.mounted) {
+        toast?.showInfo(duration == null ? '已恢复提醒' : '已暂缓提醒');
+      }
+    } catch (e) {
+      if (context.mounted) {
+        toast?.showInfo(formatHubError(e, fallbackPrefix: '更新暂缓状态失败'));
+      }
+    }
+  }
+
+  Future<void> _setPlanSnooze(
+    BuildContext context,
+    int planId,
+    Duration? duration,
+  ) async {
+    final boardCubit = context.read<TicketBoardCubit>();
+    final toast = ActionToastScope.maybeOf(context);
+    final until = duration == null
+        ? null
+        : DateTime.now().add(duration).millisecondsSinceEpoch;
+    try {
+      await boardCubit.setSnooze(
+        targetKind: 'plan',
+        targetId: '$planId',
+        snoozedUntil: until,
+      );
+      if (context.mounted) {
+        toast?.showInfo(duration == null ? '已恢复计划提醒' : '已暂缓计划提醒');
+      }
+    } catch (e) {
+      if (context.mounted) {
+        toast?.showInfo(formatHubError(e, fallbackPrefix: '更新暂缓状态失败'));
+      }
+    }
+  }
+
+  bool _planMatchesWorkFilters(
+    PlanSummary p, {
+    required StructuredSearchQuery parsedQuery,
+    required String? trimmedScope,
+    required int nowMs,
+  }) {
+    if (trimmedScope != null && trimmedScope.isNotEmpty) {
+      if ((p.project?.trim() ?? '') != trimmedScope) return false;
+    }
+    return matchesTicketQueryForPlan(parsedQuery, p, nowMs: nowMs);
+  }
+
+  Future<void> _startBacklogTicket(
+    BuildContext context,
+    TicketSummary t,
+  ) async {
+    final connBloc = context.read<ConnectionBloc?>();
+    final boardCubit = context.read<TicketBoardCubit>();
+    final toast = ActionToastScope.maybeOf(context);
+    if (connBloc == null || !connBloc.state.isConnected) return;
+    try {
+      await boardCubit.startBacklogTicket(t.id);
+      toast?.showInfo('已启动任务「${t.displayTitle}」');
+    } catch (e) {
+      toast?.showInfo(formatHubError(e, fallbackPrefix: '启动任务失败'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    final layoutSlice = context.select(
+      (ShellLayoutCubit c) => (
+        boardViewMode: c.state.boardViewMode,
+        boardShowTokens: c.state.boardShowTokens,
+        snoozedTicketsExpanded: c.state.snoozedTicketsExpanded,
+      ),
+    );
+    final viewMode = switch (layoutSlice.boardViewMode) {
+      'list' => 'list',
+      'plans' => 'plans',
+      'deps' => 'deps',
+      'artifacts' => 'artifacts',
+      _ => 'kanban',
+    };
+    final showTokens = layoutSlice.boardShowTokens;
+    final isPlansOrArtifacts = viewMode == 'plans' || viewMode == 'artifacts';
+    final selectedTicketId = widget.detail != null
+        ? widget.detail!.openTicketId
+        : context.select((TicketDetailBloc? b) => b?.state.openTicketId);
+    final plansDrilldown = widget.plans != null
+        ? (
+            selectedPlanId: widget.plans!.selectedPlanId,
+            hasDetail: widget.plans!.detail != null,
+          )
+        : context.select((PlansBloc? b) {
+            if (viewMode != 'plans' || b == null) return null;
+            return (
+              selectedPlanId: b.state.selectedPlanId,
+              hasDetail: b.state.detail != null,
+            );
+          });
+    final plansAttentionSlice = widget.plans != null
+        ? (
+            plans: widget.plans!.plans,
+            deletedPlanIds: widget.plans!.deletedPlanIds,
+            pendingHumanQuestionCounts:
+                widget.plans!.pendingHumanQuestionCounts,
+          )
+        : context.select((PlansBloc? b) {
+            if (isPlansOrArtifacts || b == null) return null;
+            return (
+              plans: b.state.plans,
+              deletedPlanIds: b.state.deletedPlanIds,
+              pendingHumanQuestionCounts: b.state.pendingHumanQuestionCounts,
+            );
+          });
+    final attentionConversationItems = widget.session != null
+        ? widget.session!.conversationItems
+        : context.select((MainSessionBloc? b) {
+            if (isPlansOrArtifacts || b == null) {
+              return const _BoardAttentionConversationSlice([]);
+            }
+            return _BoardAttentionConversationSlice.from(
+              b.state.conversationItems,
+            );
+          }).items;
+    final board = widget.board;
+    final gov = widget.gov;
+
+    Widget wrapWithInlineInspector(Widget master) {
+      return _InlineInspectorSplit(
+        master: master,
+        dividerColor: tokens.hairline,
+        inspector: selectedTicketId == null
+            ? null
+            : Builder(
+                builder: (inspectorCtx) {
+                  final inspectorLayout = inspectorCtx
+                      .watch<ShellLayoutCubit>()
+                      .state;
+                  final inspectorGov =
+                      inspectorCtx.watch<GovernanceBloc?>()?.state ?? gov;
+                  final inspectorDetail =
+                      widget.detail ??
+                      inspectorCtx.watch<TicketDetailBloc?>()?.state ??
+                      const TicketDetailState();
+                  final inspectorSession =
+                      widget.session ??
+                      inspectorCtx.watch<MainSessionBloc?>()?.state ??
+                      const MainSessionState();
+                  return TicketInspectorPane(
+                    layout: inspectorLayout,
+                    gov: inspectorGov,
+                    detail: inspectorDetail,
+                    session: inspectorSession,
+                    isAdmin: widget.isAdmin,
+                  );
+                },
+              ),
+      );
+    }
+
+    // When drilling into a single structured Plan detail, render PlanDetailPane
+    // full-height directly under CenterStageHeader's plan breadcrumb, while
+    // still allowing inline ticket inspection (e.g. from source/step chips).
+    if (viewMode == 'plans' &&
+        plansDrilldown != null &&
+        plansDrilldown.selectedPlanId != null &&
+        plansDrilldown.hasDetail) {
+      return wrapWithInlineInspector(
+        Builder(
+          builder: (plansCtx) {
+            final fullPlans =
+                widget.plans ??
+                plansCtx.watch<PlansBloc?>()?.state ??
+                const PlansState();
+            final planGov = plansCtx.select(
+              (GovernanceBloc? b) => b == null
+                  ? null
+                  : (watches: b.state.watches, wakeups: b.state.wakeups),
+            );
+            final effectiveGov = planGov == null
+                ? gov
+                : gov.copyWith(
+                    watches: planGov.watches,
+                    wakeups: planGov.wakeups,
+                  );
+            return PlansStage(
+              plans: fullPlans,
+              gov: effectiveGov,
+              board: board,
+              scrollController: _plansScrollController,
+              embeddedInWorkStage: true,
+              onCitePlanInMainSession: widget.onCitePlanInMainSession ?? (_) {},
+              onDraftPlanInMainSession:
+                  widget.onDraftPlanInMainSession ?? () {},
+            );
+          },
+        ),
+      );
+    }
+
+    final filtered = (!isPlansOrArtifacts || board.searchQuery.isNotEmpty)
+        ? board.filteredTickets
+        : const <TicketSummary>[];
+
+    var inProgress = const <TicketSummary>[];
+    var needsPerson = const <TicketSummary>[];
+    var ended = const <TicketSummary>[];
+    var archived = const <TicketSummary>[];
+    var hiddenSearchAttentionCount = 0;
+    var hiddenOtherProjectAttentionCount = 0;
+    var personLeadingItems = const <Widget>[];
+    var personTrailingItems = const <Widget>[];
+    var personColumnCount = 0;
+
+    if (!isPlansOrArtifacts) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final plansList = plansAttentionSlice?.plans ?? const <PlanSummary>[];
+      final deletedPlanIds =
+          plansAttentionSlice?.deletedPlanIds ?? const <int>{};
+      final pendingHumanQuestionCounts =
+          plansAttentionSlice?.pendingHumanQuestionCounts ?? const <int, int>{};
+      final mergedPlanQuestions = effectivePendingPlanQuestionCounts(
+        pendingPlanHumanQuestionCounts: pendingHumanQuestionCounts,
+        conversationItems: attentionConversationItems,
+        nowMs: nowMs,
+      );
+      final coveredPlanningIds = coveredPlanningTicketIds(
+        plans: plansList,
+        deletedPlanIds: deletedPlanIds,
+        pendingPlanHumanQuestionCounts: mergedPlanQuestions,
+      );
+      final parsedQuery = board.parsedSearchQuery;
+      final trimmedScope = board.selectedProjectScope?.trim();
+      final allAttentionPlans = plansList
+          .where(
+            (p) => planNeedsPersonAttention(
+              p,
+              deletedPlanIds: deletedPlanIds,
+              pendingPlanHumanQuestionCounts: mergedPlanQuestions,
+            ),
+          )
+          .toList();
+      final filteredAttentionPlans = allAttentionPlans
+          .where(
+            (p) => _planMatchesWorkFilters(
+              p,
+              parsedQuery: parsedQuery,
+              trimmedScope: trimmedScope,
+              nowMs: nowMs,
+            ),
+          )
+          .toList();
+      final attentionPlans = filteredAttentionPlans
+          .where((p) => !p.isSnoozedAt(nowMs))
+          .toList();
+      final snoozedAttentionPlans = filteredAttentionPlans
+          .where((p) => p.isSnoozedAt(nowMs))
+          .toList();
+
+      inProgress = filtered.where((t) => t.phase.isInProgress).toList();
+      needsPerson = filtered
+          .where(
+            (t) =>
+                !t.phase.isInactive &&
+                t.phase.needsPerson &&
+                !t.isSnoozedAt(nowMs) &&
+                !coveredPlanningIds.contains(t.id),
+          )
+          .toList();
+      final snoozedPersonTickets = filtered
+          .where(
+            (t) =>
+                !t.phase.isInactive &&
+                t.phase.needsPerson &&
+                t.isSnoozedAt(nowMs) &&
+                !coveredPlanningIds.contains(t.id),
+          )
+          .toList();
+      ended = filtered.where((t) => t.phase.isEnded).toList()
+        ..sort((a, b) => (b.updatedAt ?? 0).compareTo(a.updatedAt ?? 0));
+      archived = filtered.where((t) => t.phase.isArchived).toList();
+
+      // Standalone pending human questions & control proposals in main session
+      // not already represented by a ticket or plan.
+      final ticketById = <String, TicketSummary>{
+        for (final t in board.tickets) t.id: t,
+      };
+      final planById = <int, PlanSummary>{for (final p in plansList) p.id: p};
+      final visibleTicketIds = {for (final t in needsPerson) t.id};
+      final visiblePlanIds = {for (final p in attentionPlans) p.id};
+      final seenQuestionIds = <String>{};
+      final seenProposalIds = <String>{};
+      final seenUnloadedPlanIds = <int>{};
+      final standaloneQuestions = <({int itemId, QuestionCardMeta question})>[];
+      final standaloneProposals =
+          <({int itemId, ControlProposalCardMeta proposal})>[];
+      final activeScope = trimmedScope;
+      final activeQuery = board.searchQuery.trim().toLowerCase();
+
+      for (final item in attentionConversationItems) {
+        for (final prop in item.allProposalCards) {
+          if (!prop.isPending) continue;
+          if (prop.expiresAt > 0 && prop.expiresAt <= nowMs) continue;
+          final tid = prop.sourceTicketId?.trim();
+          TicketSummary? srcTicket;
+          if (tid != null && tid.isNotEmpty) {
+            if (coveredPlanningIds.contains(tid) ||
+                visibleTicketIds.contains(tid)) {
+              continue;
+            }
+            srcTicket = ticketById[tid];
+            if (srcTicket case final t?
+                when t.phase.isInactive || t.isSnoozedAt(nowMs)) {
+              continue;
+            }
+          }
+          final propProject = srcTicket?.projectLabel.trim() ?? '';
+          if (activeScope != null &&
+              activeScope.isNotEmpty &&
+              propProject.isNotEmpty &&
+              propProject != activeScope) {
+            continue;
+          }
+          if (activeQuery.isNotEmpty) {
+            final hay = [
+              prop.summary,
+              prop.domain,
+              prop.action,
+              prop.proposalId,
+              propProject,
+            ].join(' ').toLowerCase();
+            if (!hay.contains(activeQuery)) continue;
+          }
+          if (seenProposalIds.add(prop.proposalId)) {
+            standaloneProposals.add((itemId: item.id, proposal: prop));
+          }
+        }
+
+        final q = item.questionCard;
+        if (q == null ||
+            !q.isPending ||
+            q.isAgentTargeted ||
+            q.isSnoozedAt(nowMs)) {
+          continue;
+        }
+        final tid = q.ticketId?.trim();
+        final matchedTicket = (tid != null && tid.isNotEmpty)
+            ? ticketById[tid]
+            : null;
+        if (tid != null && tid.isNotEmpty) {
+          if (coveredPlanningIds.contains(tid) ||
+              visibleTicketIds.contains(tid)) {
+            continue;
+          }
+          if (matchedTicket case final t?
+              when t.phase.isInactive || t.isSnoozedAt(nowMs)) {
+            continue;
+          }
+        }
+        final pid = q.planId;
+        if (pid != null && pid > 0) {
+          if (deletedPlanIds.contains(pid) ||
+              visiblePlanIds.contains(pid) ||
+              planById.containsKey(pid)) {
+            continue;
+          }
+        }
+        final qProject = matchedTicket?.projectLabel.trim() ?? '';
+        if (activeScope != null &&
+            activeScope.isNotEmpty &&
+            qProject.isNotEmpty &&
+            qProject != activeScope) {
+          continue;
+        }
+        if (activeQuery.isNotEmpty) {
+          final hay = [
+            q.title ?? '',
+            q.context ?? '',
+            if (q.questions.isNotEmpty) q.questions.first.prompt,
+            q.questionId,
+            qProject,
+          ].join(' ').toLowerCase();
+          if (!hay.contains(activeQuery)) continue;
+        }
+        if (pid != null && pid > 0 && !seenUnloadedPlanIds.add(pid)) {
+          continue;
+        }
+        if (seenQuestionIds.add(q.questionId)) {
+          standaloneQuestions.add((itemId: item.id, question: q));
+        }
+      }
+
+      // Pass-4 fallback: open plan human questions reported by Hub whose plan
+      // summary has not yet hydrated into `plansList`.
+      final fallbackPlanQuestions = <({int planId, int count})>[];
+      for (final entry in mergedPlanQuestions.entries) {
+        final planId = entry.key;
+        if (entry.value <= 0 ||
+            deletedPlanIds.contains(planId) ||
+            planById.containsKey(planId) ||
+            visiblePlanIds.contains(planId) ||
+            seenUnloadedPlanIds.contains(planId)) {
+          continue;
+        }
+        if (activeQuery.isNotEmpty) {
+          final hay = 'plan #$planId 计划 #$planId 待回答问题'.toLowerCase();
+          if (!hay.contains(activeQuery)) continue;
+        }
+        fallbackPlanQuestions.add((planId: planId, count: entry.value));
+      }
+
+      final attentionSummary = computeAttentionSummary(
+        tickets: board.tickets,
+        plans: plansList,
+        conversationItems: attentionConversationItems,
+        deletedPlanIds: deletedPlanIds,
+        pendingPlanHumanQuestionCounts: mergedPlanQuestions,
+        nowMs: nowMs,
+      );
+      hiddenSearchAttentionCount = board.searchQuery.trim().isNotEmpty
+          ? hiddenAttentionBySearch(
+              board.tickets,
+              filtered,
+              allPlans: plansList,
+              filteredPlans: filteredAttentionPlans,
+              deletedPlanIds: deletedPlanIds,
+              pendingPlanHumanQuestionCounts: mergedPlanQuestions,
+              conversationItems: attentionConversationItems,
+              projectScope: board.selectedProjectScope,
+              nowMs: nowMs,
+            )
+          : 0;
+      hiddenOtherProjectAttentionCount = attentionSummary.hiddenInOtherProjects(
+        board.selectedProjectScope,
+      );
+
+      final hasSnoozedAttention =
+          snoozedAttentionPlans.isNotEmpty || snoozedPersonTickets.isNotEmpty;
+      final showSnoozedExpanded =
+          layoutSlice.snoozedTicketsExpanded ||
+          (board.searchQuery.trim().isNotEmpty && hasSnoozedAttention);
+
+      personLeadingItems = <Widget>[
+        for (final p in attentionPlans)
+          WorkAttentionPlanCard(
+            plan: p,
+            pendingQuestionCount: mergedPlanQuestions[p.id] ?? 0,
+            onTap: () => _openPlan(context, p.id),
+            onSnooze: (duration) => _setPlanSnooze(context, p.id, duration),
+          ),
+        for (final entry in standaloneQuestions)
+          WorkAttentionConversationCard(
+            cardKey: Key(
+              'shell.questionAttentionTile.${entry.question.questionId}',
+            ),
+            statusLabel: '待回答问题',
+            title: (entry.question.title?.trim().isNotEmpty ?? false)
+                ? entry.question.title!.trim()
+                : (entry.question.questions.isNotEmpty &&
+                      entry.question.questions.first.prompt.trim().isNotEmpty)
+                ? entry.question.questions.first.prompt.trim()
+                : '待回答问题',
+            preview: entry.question.context,
+            project: entry.question.ticketId != null
+                ? ticketById[entry.question.ticketId!]?.projectLabel
+                : null,
+            icon: FLucideIcons.messageCircleQuestionMark,
+            onTap: () {
+              final pid = entry.question.planId;
+              if (pid != null && pid > 0) {
+                _openPlan(context, pid);
+              } else {
+                context.read<ShellLayoutCubit>().openMainSessionMessage(
+                  'conv:${entry.itemId}',
+                );
+              }
+            },
+          ),
+        for (final fb in fallbackPlanQuestions)
+          WorkAttentionConversationCard(
+            cardKey: Key('shell.planAttentionTile.${fb.planId}'),
+            statusLabel: fb.count > 1 ? '待回答问题 (${fb.count})' : '待回答问题',
+            title: '计划 #${fb.planId}',
+            icon: FLucideIcons.messageCircleQuestionMark,
+            onTap: () => _openPlan(context, fb.planId),
+          ),
+        for (final entry in standaloneProposals)
+          WorkAttentionConversationCard(
+            cardKey: Key(
+              'shell.proposalAttentionTile.${entry.proposal.proposalId}',
+            ),
+            statusLabel: '待确认提案',
+            title: entry.proposal.summary.trim().isNotEmpty
+                ? entry.proposal.summary.trim()
+                : '${entry.proposal.domain} · ${entry.proposal.action}',
+            preview: entry.proposal.summary.trim().isNotEmpty
+                ? '${entry.proposal.domain} · ${entry.proposal.action}'
+                : null,
+            project: entry.proposal.sourceTicketId != null
+                ? ticketById[entry.proposal.sourceTicketId!]?.projectLabel
+                : null,
+            icon: FLucideIcons.shieldAlert,
+            onTap: () => context
+                .read<ShellLayoutCubit>()
+                .openMainSessionMessage('conv:${entry.itemId}'),
+          ),
+      ];
+
+      personTrailingItems = <Widget>[
+        if (hasSnoozedAttention)
+          _SnoozedAttentionSection(
+            expanded: showSnoozedExpanded,
+            snoozedPlans: snoozedAttentionPlans,
+            snoozedTickets: snoozedPersonTickets,
+            mergedPlanQuestions: mergedPlanQuestions,
+            onToggle: () =>
+                context.read<ShellLayoutCubit>().toggleSnoozedTickets(),
+            onOpenPlan: (id) => _openPlan(context, id),
+            onUnsnoozePlan: (id) => _setPlanSnooze(context, id, null),
+            onOpenTicket: (t) => _openTicket(context, t),
+            onUnsnoozeTicket: (id) => _setTicketSnooze(context, id, null),
+          ),
+      ];
+      personColumnCount =
+          attentionPlans.length +
+          needsPerson.length +
+          standaloneQuestions.length +
+          fallbackPlanQuestions.length +
+          standaloneProposals.length;
+    }
+
+    Widget buildMasterBody() => switch (viewMode) {
+      'list' => _BoardListView(
+        tickets: filtered,
+        board: board,
+        gov: gov,
+        showTokens: showTokens,
+        selectedTicketId: selectedTicketId,
+        onOpenTicket: (t) => _openTicket(context, t),
+        onStartBacklog: (t) => _startBacklogTicket(context, t),
+      ),
+      'plans' => Builder(
+        builder: (plansCtx) {
+          final fullPlans =
+              widget.plans ??
+              plansCtx.watch<PlansBloc?>()?.state ??
+              const PlansState();
+          return PlansStage(
+            plans: fullPlans,
+            gov: gov,
+            board: board,
+            scrollController: _plansScrollController,
+            embeddedInWorkStage: true,
+            searchFocusNode: widget.searchFocusNode,
+            onCitePlanInMainSession: widget.onCitePlanInMainSession ?? (_) {},
+            onDraftPlanInMainSession: widget.onDraftPlanInMainSession ?? () {},
+          );
+        },
+      ),
+      'deps' => BoardDependencyPlanView(
+        tickets: filtered,
+        allTickets: board.tickets,
+        showTokens: showTokens,
+        onOpenTicket: (t) => _openTicket(context, t),
+        onStartBacklog: (t) => _startBacklogTicket(context, t),
+      ),
+      'artifacts' => Builder(
+        builder: (artCtx) {
+          final artDetail =
+              widget.detail ??
+              artCtx.watch<TicketDetailBloc?>()?.state ??
+              const TicketDetailState();
+          return DeliverablesLibraryView(
+            board: board,
+            detail: artDetail,
+            avatarForRole: gov.avatarForRole,
+            searchFocusNode: widget.searchFocusNode,
+          );
+        },
+      ),
+      _ => LayoutBuilder(
+        builder: (context, constraints) {
+          // Four equal-width hairline-divided columns fill wide screens
+          // edge-to-edge, falling back to smooth horizontal scrolling
+          // below 1043px so cards stay legible.
+          const minColumnWidth = 260.0;
+          const minBoardWidth = minColumnWidth * 4 + 3;
+          final boardWidth = math.max(constraints.maxWidth, minBoardWidth);
+          return SingleChildScrollView(
+            controller: widget.scrollController,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: boardWidth,
+              height: constraints.maxHeight,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: _BoardColumn(
+                      columnKey: const Key('shell.board.column.working'),
+                      title: '进行中',
+                      accentColor: tokens.statusInfo,
+                      count: inProgress.length,
+                      tickets: inProgress,
+                      board: board,
+                      gov: gov,
+                      showTokens: showTokens,
+                      selectedTicketId: selectedTicketId,
+                      onOpenTicket: (t) => _openTicket(context, t),
+                      onStartBacklog: (t) => _startBacklogTicket(context, t),
+                    ),
+                  ),
+                  Container(width: 1, color: tokens.hairline),
+                  Expanded(
+                    child: _BoardColumn(
+                      columnKey: const Key('shell.board.column.person'),
+                      title: '待你决定',
+                      accentColor: tokens.dangerText,
+                      count: personColumnCount,
+                      tickets: needsPerson,
+                      leadingItems: personLeadingItems,
+                      trailingItems: personTrailingItems,
+                      highlightAlert: true,
+                      board: board,
+                      gov: gov,
+                      showTokens: showTokens,
+                      selectedTicketId: selectedTicketId,
+                      onOpenTicket: (t) => _openTicket(context, t),
+                      onStartBacklog: (t) => _startBacklogTicket(context, t),
+                      onSnoozeTicket: (t, d) =>
+                          _setTicketSnooze(context, t.id, d),
+                    ),
+                  ),
+                  Container(width: 1, color: tokens.hairline),
+                  Expanded(
+                    child: _BoardColumn(
+                      columnKey: const Key('shell.board.column.ended'),
+                      title: '已结束',
+                      accentColor: tokens.statusSuccess,
+                      count: ended.length,
+                      tickets: ended,
+                      board: board,
+                      gov: gov,
+                      showTokens: showTokens,
+                      selectedTicketId: selectedTicketId,
+                      onOpenTicket: (t) => _openTicket(context, t),
+                      onStartBacklog: (t) => _startBacklogTicket(context, t),
+                    ),
+                  ),
+                  Container(width: 1, color: tokens.hairline),
+                  Expanded(
+                    child: _BoardColumn(
+                      columnKey: const Key('shell.board.column.archived'),
+                      title: '已归档',
+                      accentColor: tokens.textTertiary,
+                      count: archived.length,
+                      tickets: archived,
+                      board: board,
+                      gov: gov,
+                      showTokens: showTokens,
+                      selectedTicketId: selectedTicketId,
+                      onOpenTicket: (t) => _openTicket(context, t),
+                      onStartBacklog: (t) => _startBacklogTicket(context, t),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    };
+
+    return ColoredBox(
+      color: tokens.panel,
+      child: Column(
+        key: const Key('shell.boardStage'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: tokens.panel,
+              border: Border(bottom: BorderSide(color: tokens.hairline)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SegmentedPillControl<String>(
+                      items: const [
+                        SegmentedPillItem<String>(
+                          value: 'kanban',
+                          label: '看板',
+                          key: Key('shell.board.view.kanban'),
+                        ),
+                        SegmentedPillItem<String>(
+                          value: 'list',
+                          label: '列表',
+                          key: Key('shell.board.view.list'),
+                        ),
+                        SegmentedPillItem<String>(
+                          value: 'plans',
+                          label: '计划',
+                          key: Key('shell.board.view.plans'),
+                        ),
+                        SegmentedPillItem<String>(
+                          value: 'deps',
+                          label: '依赖拓扑',
+                          key: Key('shell.board.view.deps'),
+                        ),
+                        SegmentedPillItem<String>(
+                          value: 'artifacts',
+                          label: '产物库',
+                          key: Key('shell.board.view.artifacts'),
+                        ),
+                      ],
+                      selected: viewMode,
+                      onSelected: (mode) => context
+                          .read<ShellLayoutCubit>()
+                          .setBoardViewMode(mode),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (viewMode != 'plans')
+                          Semantics(
+                            container: true,
+                            child: FPopover(
+                              popoverBuilder: (popoverCtx, controller) =>
+                                  Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: SizedBox(
+                                      width: 220,
+                                      child: FCheckbox(
+                                        key: const Key(
+                                          'shell.board.toggleTokens',
+                                        ),
+                                        label: const Text('显示 Token 与成本用量'),
+                                        value: showTokens,
+                                        onChange: (v) {
+                                          context
+                                              .read<ShellLayoutCubit>()
+                                              .setBoardShowTokens(v);
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                              builder: (btnCtx, controller, _) =>
+                                  _BoardActionPill(
+                                    key: const Key(
+                                      'shell.board.viewOptionsButton',
+                                    ),
+                                    icon: FLucideIcons.slidersHorizontal,
+                                    label: '视图',
+                                    active: showTokens,
+                                    onTap: controller.toggle,
+                                  ),
+                            ),
+                          ),
+                        _BoardPrimaryButton(
+                          key: const Key('shell.board.createTaskButton'),
+                          icon: FLucideIcons.plus,
+                          label: '新建任务',
+                          onTap: () => showBoardCreateTaskDialog(
+                            context,
+                            gov: gov,
+                            existingTickets: board.tickets,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                if (viewMode != 'plans' && viewMode != 'artifacts') ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 460),
+                        child: StructuredSearchBar(
+                          query: board.searchQuery,
+                          schema: kTicketSearchSchema,
+                          facets: buildTicketSearchFacets(board.tickets),
+                          fieldKey: const Key('shell.board.searchField'),
+                          clearButtonKey: const Key(
+                            'shell.board.clearSearchButton',
+                          ),
+                          filterToggleKey: const Key(
+                            'shell.board.filterToggle',
+                          ),
+                          suggestionsKey: const Key('shell.board.suggestions'),
+                          activeFiltersKey: const Key(
+                            'shell.board.activeFilters',
+                          ),
+                          suggestionKeyPrefix: 'shell.board.suggestion',
+                          chipKeyPrefix: 'shell.board.chip',
+                          focusNode: widget.searchFocusNode,
+                          hint: '搜索任务，或输入 status: project: role:…',
+                          suggestionLeadingBuilder: (ctx, item, highlighted) {
+                            if (item.kind == StructuredSuggestionKind.value &&
+                                item.qualifierKey == 'role') {
+                              return RoleAvatar(
+                                roleName: item.insertText,
+                                avatar: gov.avatarForRole(item.insertText),
+                                size: 16,
+                              );
+                            }
+                            return Icon(
+                              defaultStructuredQualifierIcon(item.qualifierKey),
+                              size: 13.5,
+                              color: item.negated
+                                  ? ctx.visualTokens.dangerText
+                                  : (highlighted
+                                        ? ctx.theme.colors.primary
+                                        : ctx.visualTokens.textSecondary),
+                            );
+                          },
+                          onQueryChanged: (q) => _onSearchChanged(context, q),
+                        ),
+                      ),
+                      if (board.searchQuery.isNotEmpty)
+                        FBadge(
+                          key: const Key('shell.board.searchChip'),
+                          variant: FBadgeVariant.secondary,
+                          child: Text(
+                            '匹配 ${filtered.length} / ${board.tickets.length}',
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (!isPlansOrArtifacts)
+            WorkAttentionOverflowBanners(
+              hiddenSearchAttentionCount: hiddenSearchAttentionCount,
+              hiddenOtherProjectAttentionCount:
+                  hiddenOtherProjectAttentionCount,
+              onClearSearch: () => _onSearchChanged(context, ''),
+              onClearProjectScope: () =>
+                  context.read<TicketBoardCubit>().projectScopeChanged(null),
+            )
+          else if ((board.selectedProjectScope?.trim().isNotEmpty ?? false) ||
+              board.searchQuery.trim().isNotEmpty)
+            Builder(
+              builder: (overflowCtx) {
+                final overflowPlans = widget.plans != null
+                    ? (
+                        plans: widget.plans!.plans,
+                        deletedPlanIds: widget.plans!.deletedPlanIds,
+                        pendingHumanQuestionCounts:
+                            widget.plans!.pendingHumanQuestionCounts,
+                      )
+                    : overflowCtx.select((PlansBloc? b) {
+                        if (b == null) return null;
+                        return (
+                          plans: b.state.plans,
+                          deletedPlanIds: b.state.deletedPlanIds,
+                          pendingHumanQuestionCounts:
+                              b.state.pendingHumanQuestionCounts,
+                        );
+                      });
+                final overflowConversation = widget.session != null
+                    ? widget.session!.conversationItems
+                    : overflowCtx.select((MainSessionBloc? b) {
+                        if (b == null) {
+                          return const _BoardAttentionConversationSlice([]);
+                        }
+                        return _BoardAttentionConversationSlice.from(
+                          b.state.conversationItems,
+                        );
+                      }).items;
+                final nowMs = DateTime.now().millisecondsSinceEpoch;
+                final plansList = overflowPlans?.plans ?? const <PlanSummary>[];
+                final deletedPlanIds =
+                    overflowPlans?.deletedPlanIds ?? const <int>{};
+                final pendingHumanQuestionCounts =
+                    overflowPlans?.pendingHumanQuestionCounts ??
+                    const <int, int>{};
+                final mergedPlanQuestions = effectivePendingPlanQuestionCounts(
+                  pendingPlanHumanQuestionCounts: pendingHumanQuestionCounts,
+                  conversationItems: overflowConversation,
+                  nowMs: nowMs,
+                );
+                final hasActiveScope =
+                    board.selectedProjectScope?.trim().isNotEmpty ?? false;
+                final hasActiveSearch = board.searchQuery.trim().isNotEmpty;
+                var overflowSearchCount = 0;
+                if (hasActiveSearch) {
+                  final parsedQuery = board.parsedSearchQuery;
+                  final trimmedScope = board.selectedProjectScope?.trim();
+                  final filteredAttentionPlans = plansList
+                      .where(
+                        (p) =>
+                            planNeedsPersonAttention(
+                              p,
+                              deletedPlanIds: deletedPlanIds,
+                              pendingPlanHumanQuestionCounts:
+                                  mergedPlanQuestions,
+                            ) &&
+                            _planMatchesWorkFilters(
+                              p,
+                              parsedQuery: parsedQuery,
+                              trimmedScope: trimmedScope,
+                              nowMs: nowMs,
+                            ),
+                      )
+                      .toList();
+                  overflowSearchCount = hiddenAttentionBySearch(
+                    board.tickets,
+                    filtered,
+                    allPlans: plansList,
+                    filteredPlans: filteredAttentionPlans,
+                    deletedPlanIds: deletedPlanIds,
+                    pendingPlanHumanQuestionCounts: mergedPlanQuestions,
+                    conversationItems: overflowConversation,
+                    projectScope: board.selectedProjectScope,
+                    nowMs: nowMs,
+                  );
+                }
+                final overflowOtherProjectCount = hasActiveScope
+                    ? computeAttentionSummary(
+                        tickets: board.tickets,
+                        plans: plansList,
+                        conversationItems: overflowConversation,
+                        deletedPlanIds: deletedPlanIds,
+                        pendingPlanHumanQuestionCounts: mergedPlanQuestions,
+                        nowMs: nowMs,
+                      ).hiddenInOtherProjects(board.selectedProjectScope)
+                    : 0;
+                return WorkAttentionOverflowBanners(
+                  hiddenSearchAttentionCount: overflowSearchCount,
+                  hiddenOtherProjectAttentionCount: overflowOtherProjectCount,
+                  onClearSearch: () => _onSearchChanged(overflowCtx, ''),
+                  onClearProjectScope: () => overflowCtx
+                      .read<TicketBoardCubit>()
+                      .projectScopeChanged(null),
+                );
+              },
+            ),
+          Expanded(child: wrapWithInlineInspector(buildMasterBody())),
+        ],
+      ),
+    );
+  }
+}
+
+typedef _CardFooterStatus = ({String label, Color color, bool spinning});
+
+_CardFooterStatus _resolveCardFooterStatus(
+  TicketSummary t,
+  List<TicketActivity> activities,
+  AppVisualTokens tokens,
+) {
+  final detail = _compactSingleLine(t.statusDetail);
+  if (t.phase == TicketPhase.working) {
+    final latest = activities.isNotEmpty ? activities.last : null;
+    final activityText = latest != null ? _formatActivityBrief(latest) : null;
+    return (
+      label: activityText ?? detail ?? t.displayPhaseLabel,
+      color: tokens.statusInfo,
+      spinning: true,
+    );
+  }
+  if (t.phase == TicketPhase.personReview) {
+    return (
+      label: detail ?? t.displayPhaseLabel,
+      color: tokens.statusWarning,
+      spinning: false,
+    );
+  }
+  if (t.phase.needsPerson) {
+    return (
+      label: detail ?? t.displayPhaseLabel,
+      color: tokens.dangerText,
+      spinning: false,
+    );
+  }
+  if (t.phase == TicketPhase.workingQueued || t.isWaitingDeps || t.isRetrying) {
+    return (
+      label: detail ?? t.displayPhaseLabel,
+      color: tokens.statusWarning,
+      spinning: false,
+    );
+  }
+  if (t.phase == TicketPhase.ended) {
+    final label = switch (t.endedReason) {
+      'ready' => '已完成',
+      'closed' => '已关闭',
+      _ => '已结束',
+    };
+    return (label: label, color: tokens.statusSuccess, spinning: false);
+  }
+  if (t.phase == TicketPhase.archived) {
+    return (label: '已归档', color: tokens.textTertiary, spinning: false);
+  }
+  return (
+    label: detail ?? t.displayPhaseLabel,
+    color: tokens.textSecondary,
+    spinning: false,
+  );
+}
+
+String? _compactSingleLine(String? raw) {
+  final s = raw?.trim();
+  if (s == null || s.isEmpty) return null;
+  final firstLine = s.split(RegExp(r'[\r\n]+')).first.trim();
+  return firstLine.isEmpty ? null : firstLine;
+}
+
+String? _formatActivityBrief(TicketActivity activity) {
+  final text = _compactSingleLine(activity.text);
+  if (text == null) return null;
+  if (activity.isTool) return '调用 $text';
+  return text;
+}
+
+int? _ticketTimestamp(TicketSummary t, List<TicketActivity> activities) {
+  if (activities.isNotEmpty && activities.last.at > 0) {
+    final actAt = activities.last.at;
+    final upd = t.updatedAt ?? 0;
+    return actAt > upd ? actAt : upd;
+  }
+  return t.updatedAt ?? t.archivedAt ?? t.createdAt;
+}
+
+class _BoardColumn extends StatelessWidget {
+  final Key columnKey;
+  final String title;
+  final Color accentColor;
+  final int count;
+  final List<TicketSummary> tickets;
+  final bool highlightAlert;
+  final TicketBoardState board;
+  final GovernanceState gov;
+  final bool showTokens;
+  final String? selectedTicketId;
+  final List<Widget> leadingItems;
+  final List<Widget> trailingItems;
+  final void Function(TicketSummary ticket) onOpenTicket;
+  final void Function(TicketSummary ticket) onStartBacklog;
+  final void Function(TicketSummary ticket, Duration duration)? onSnoozeTicket;
+
+  const _BoardColumn({
+    required this.columnKey,
+    required this.title,
+    required this.accentColor,
+    required this.count,
+    required this.tickets,
+    this.leadingItems = const [],
+    this.trailingItems = const [],
+    this.highlightAlert = false,
+    required this.board,
+    required this.gov,
+    required this.showTokens,
+    this.selectedTicketId,
+    required this.onOpenTicket,
+    required this.onStartBacklog,
+    this.onSnoozeTicket,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final isEmpty =
+        leadingItems.isEmpty && tickets.isEmpty && trailingItems.isEmpty;
+    final totalItems =
+        leadingItems.length + tickets.length + trailingItems.length;
+    return SizedBox.expand(
+      key: columnKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            child: Row(
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: accentColor,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.typography.body.sm.copyWith(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: accentColor,
+                      letterSpacing: -0.1,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.textTertiary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: isEmpty
+                ? Center(
+                    child: Text(
+                      '暂无工单',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 12,
+                        color: tokens.textTertiary,
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                    itemCount: totalItems,
+                    itemBuilder: (context, idx) {
+                      if (idx < leadingItems.length) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: leadingItems[idx],
+                        );
+                      }
+                      final ticketIdx = idx - leadingItems.length;
+                      if (ticketIdx < tickets.length) {
+                        final t = tickets[ticketIdx];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _KanbanTicketCard(
+                            ticket: t,
+                            board: board,
+                            gov: gov,
+                            highlightAlert: highlightAlert,
+                            selected: t.id == selectedTicketId,
+                            showTokens: showTokens,
+                            onOpen: () => onOpenTicket(t),
+                            onStartBacklog: () => onStartBacklog(t),
+                            onSnooze: onSnoozeTicket == null
+                                ? null
+                                : (d) => onSnoozeTicket!(t, d),
+                          ),
+                        );
+                      }
+                      final trailingIdx = ticketIdx - tickets.length;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: trailingItems[trailingIdx],
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _KanbanTicketCard extends StatelessWidget {
+  final TicketSummary ticket;
+  final TicketBoardState board;
+  final GovernanceState gov;
+  final bool highlightAlert;
+  final bool selected;
+  final bool showTokens;
+  final VoidCallback onOpen;
+  final VoidCallback onStartBacklog;
+  final ValueChanged<Duration>? onSnooze;
+
+  const _KanbanTicketCard({
+    required this.ticket,
+    required this.board,
+    required this.gov,
+    required this.highlightAlert,
+    this.selected = false,
+    required this.showTokens,
+    required this.onOpen,
+    required this.onStartBacklog,
+    this.onSnooze,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final selectedActivities = context.select(
+      (TicketBoardCubit? c) => c?.state.activitiesFor(ticket.id),
+    );
+    final activities =
+        (selectedActivities != null && selectedActivities.isNotEmpty)
+        ? selectedActivities
+        : board.activitiesFor(ticket.id);
+    final status = _resolveCardFooterStatus(ticket, activities, tokens);
+    final elapsed = formatCompactElapsed(_ticketTimestamp(ticket, activities));
+    final scope = realProjectScope(ticket);
+    final slug = ticket.shortName.trim().isNotEmpty
+        ? ticket.shortName.trim()
+        : ticket.id;
+    final showScopeInline =
+        scope != null &&
+        board.selectedProjectScope == null &&
+        scope.toLowerCase() != slug.toLowerCase();
+
+    FollowedLinkRef? prRef;
+    for (final link in ticket.follows) {
+      final parsed = parseFollowedLinkRef(link);
+      if (parsed != null) {
+        prRef = parsed;
+        break;
+      }
+    }
+
+    final monoMeta = buildMonoTextStyle(
+      fontSize: 11.5,
+      height: 1.35,
+      color: tokens.textSecondary,
+    );
+    final monoMuted = monoMeta.copyWith(color: tokens.textTertiary);
+    final hasRole = ticket.role != null && ticket.role!.trim().isNotEmpty;
+
+    return FocusableInteractiveControl(
+      key: Key('shell.board.card.${ticket.id}'),
+      onTap: onOpen,
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+      semanticLabel: '${ticket.title}，${ticket.phase.label}',
+      child: _BoardCardSurface(
+        alertTint: highlightAlert,
+        selected: selected,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: hasRole
+                            ? RoleAvatar(
+                                roleName: ticket.role!,
+                                avatar: gov.avatarForRole(ticket.role),
+                                size: 20,
+                              )
+                            : _FallbackCardIcon(tokens: tokens),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          ticket.displayTitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.sm.copyWith(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.35,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (ticket.worker != null) ...[
+                    const SizedBox(height: 7),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TicketWorkerChip(
+                        key: Key('shell.board.worker.${ticket.id}'),
+                        worker: ticket.worker!,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 9),
+                  Row(
+                    children: [
+                      Icon(
+                        FLucideIcons.gitBranch,
+                        size: 12.5,
+                        color: tokens.textTertiary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: slug, style: monoMeta),
+                              if (showScopeInline) ...[
+                                TextSpan(text: ' · ', style: monoMuted),
+                                TextSpan(text: scope, style: monoMuted),
+                              ],
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (prRef != null) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          prRef.isPr
+                              ? FLucideIcons.gitPullRequest
+                              : FLucideIcons.circleDot,
+                          size: 12.5,
+                          color: tokens.textTertiary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          prRef.ref,
+                          style: monoMeta.copyWith(
+                            color: tokens.textPrimary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(prRef.stateLabel, style: monoMuted),
+                      ],
+                    ),
+                  ],
+                  if (ticket.dependsOn.isNotEmpty ||
+                      ticket.blocks.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Icon(
+                          FLucideIcons.link2,
+                          size: 12.5,
+                          color: tokens.textTertiary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            [
+                              if (ticket.dependsOn.isNotEmpty)
+                                '等待 ${ticket.dependsOn.length}',
+                              if (ticket.blocks.isNotEmpty)
+                                '阻塞 ${ticket.blocks.length}',
+                            ].join(' · '),
+                            style: monoMuted,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (showTokens && ticket.usageSummary != null) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      key: Key('shell.board.tokens.${ticket.id}'),
+                      children: [
+                        Icon(
+                          FLucideIcons.coins,
+                          size: 12,
+                          color: tokens.textTertiary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            formatTicketUsagePill(ticket.usageSummary!),
+                            style: monoMuted,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Container(
+              height: 1,
+              color: highlightAlert ? tokens.alertDivider : tokens.hairline,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
+              child: Row(
+                children: [
+                  if (status.spinning) ...[
+                    _CompactWorkingSpinner(color: status.color),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(
+                    child: Text(
+                      status.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: status.color,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                  if (onSnooze != null) ...[
+                    const SizedBox(width: 6),
+                    EditorialSnoozeMenu(
+                      triggerKey: Key(
+                        'shell.ticketTile.snoozeTrigger.${ticket.id}',
+                      ),
+                      key4h: Key('shell.ticketTile.snooze.4h.${ticket.id}'),
+                      key1d: Key('shell.ticketTile.snooze.1d.${ticket.id}'),
+                      key3d: Key('shell.ticketTile.snooze.3d.${ticket.id}'),
+                      compact: true,
+                      onSnooze: onSnooze!,
+                    ),
+                  ],
+                  if (ticket.isBacklog) ...[
+                    const SizedBox(width: 8),
+                    FButton(
+                      key: Key('shell.board.start.${ticket.id}'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: onStartBacklog,
+                      child: const Text('立即开始'),
+                    ),
+                  ] else if (elapsed != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      elapsed,
+                      style: monoMuted.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SnoozedAttentionSection extends StatelessWidget {
+  final bool expanded;
+  final List<PlanSummary> snoozedPlans;
+  final List<TicketSummary> snoozedTickets;
+  final Map<int, int> mergedPlanQuestions;
+  final VoidCallback onToggle;
+  final ValueChanged<int> onOpenPlan;
+  final ValueChanged<int> onUnsnoozePlan;
+  final ValueChanged<TicketSummary> onOpenTicket;
+  final ValueChanged<String> onUnsnoozeTicket;
+
+  const _SnoozedAttentionSection({
+    required this.expanded,
+    required this.snoozedPlans,
+    required this.snoozedTickets,
+    required this.mergedPlanQuestions,
+    required this.onToggle,
+    required this.onOpenPlan,
+    required this.onUnsnoozePlan,
+    required this.onOpenTicket,
+    required this.onUnsnoozeTicket,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final total = snoozedPlans.length + snoozedTickets.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FocusableInteractiveControl(
+          key: const Key('shell.snoozedTicketsToggle'),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+          semanticLabel: '已暂缓 ($total)',
+          expanded: expanded,
+          onTap: onToggle,
+          builder: (context, hovered, focused) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: hovered ? tokens.hover : tokens.panel,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+              border: Border.all(color: tokens.hairline),
+            ),
+            child: Row(
+              children: [
+                AnimatedDisclosureChevron(
+                  expanded: expanded,
+                  size: 13,
+                  color: tokens.textTertiary,
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  FLucideIcons.bellOff,
+                  size: 12.5,
+                  color: tokens.textTertiary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '已暂缓',
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+                ),
+                Text(
+                  '$total',
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 11.5,
+                    color: tokens.textTertiary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedDisclosure(
+          key: const ValueKey('shell.tier.snoozed'),
+          expanded: expanded,
+          builder: (_) => Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final p in snoozedPlans)
+                  WorkAttentionPlanCard(
+                    plan: p,
+                    compact: true,
+                    pendingQuestionCount: mergedPlanQuestions[p.id] ?? 0,
+                    onTap: () => onOpenPlan(p.id),
+                    onUnsnooze: () => onUnsnoozePlan(p.id),
+                  ),
+                for (final t in snoozedTickets)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: FocusableInteractiveControl(
+                      key: Key('shell.board.card.${t.id}'),
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusSm,
+                      ),
+                      semanticLabel: '已暂缓工单：${t.displayTitle}',
+                      onTap: () => onOpenTicket(t),
+                      builder: (context, hovered, focused) => Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hovered ? tokens.hover : tokens.card,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
+                          border: Border.all(color: tokens.borderSubtle),
+                        ),
+                        child: Row(
+                          children: [
+                            const StatusIcon(
+                              tone: StatusTone.attention,
+                              size: 13,
+                              slotSize: 13,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                t.displayTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 12.5,
+                                  color: tokens.textSecondary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (t.snoozedUntil != null) ...[
+                              Text(
+                                formatRemainingSnoozeShort(t.snoozedUntil),
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.textTertiary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            EditorialGhostAction(
+                              key: Key('shell.ticketTile.unsnooze.${t.id}'),
+                              label: '恢复提醒',
+                              compact: true,
+                              foregroundColor: tokens.textPrimary,
+                              onTap: () => onUnsnoozeTicket(t.id),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _BoardListView extends StatelessWidget {
+  final List<TicketSummary> tickets;
+  final TicketBoardState board;
+  final GovernanceState gov;
+  final bool showTokens;
+  final String? selectedTicketId;
+  final void Function(TicketSummary ticket) onOpenTicket;
+  final void Function(TicketSummary ticket) onStartBacklog;
+
+  const _BoardListView({
+    required this.tickets,
+    required this.board,
+    required this.gov,
+    required this.showTokens,
+    this.selectedTicketId,
+    required this.onOpenTicket,
+    required this.onStartBacklog,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    if (tickets.isEmpty) {
+      return Center(
+        key: const Key('shell.board.listView'),
+        child: Text(
+          '暂无工单',
+          style: theme.typography.body.sm.copyWith(color: tokens.textTertiary),
+        ),
+      );
+    }
+    final monoMuted = buildMonoTextStyle(
+      fontSize: 11.5,
+      height: 1.3,
+      color: tokens.textTertiary,
+    );
+    return ListView.separated(
+      key: const Key('shell.board.listView'),
+      padding: const EdgeInsets.all(16),
+      itemCount: tickets.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, idx) {
+        final t = tickets[idx];
+        return Builder(
+          builder: (rowCtx) {
+            final selectedActivities = rowCtx.select(
+              (TicketBoardCubit? c) => c?.state.activitiesFor(t.id),
+            );
+            final activities =
+                (selectedActivities != null && selectedActivities.isNotEmpty)
+                ? selectedActivities
+                : board.activitiesFor(t.id);
+            final status = _resolveCardFooterStatus(t, activities, tokens);
+            final elapsed = formatCompactElapsed(
+              _ticketTimestamp(t, activities),
+            );
+            final scope = realProjectScope(t);
+            final slug = t.shortName.trim().isNotEmpty
+                ? t.shortName.trim()
+                : t.id;
+            final hasRole = t.role != null && t.role!.trim().isNotEmpty;
+            FollowedLinkRef? prRef;
+            for (final link in t.follows) {
+              final parsed = parseFollowedLinkRef(link);
+              if (parsed != null) {
+                prRef = parsed;
+                break;
+              }
+            }
+            return FocusableInteractiveControl(
+              key: Key('shell.board.list.row.${t.id}'),
+              onTap: () => onOpenTicket(t),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+              semanticLabel: '${t.title}，${t.phase.label}',
+              child: _BoardCardSurface(
+                alertTint: t.phase.needsPerson,
+                selected: t.id == selectedTicketId,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      if (hasRole)
+                        RoleAvatar(
+                          roleName: t.role!,
+                          avatar: gov.avatarForRole(t.role),
+                          size: 20,
+                        )
+                      else
+                        _FallbackCardIcon(tokens: tokens),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              t.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.typography.body.sm.copyWith(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      FLucideIcons.gitBranch,
+                                      size: 12,
+                                      color: tokens.textTertiary,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(slug, style: monoMuted),
+                                  ],
+                                ),
+                                if (scope != null)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        FLucideIcons.folderGit2,
+                                        size: 12,
+                                        color: tokens.textTertiary,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(scope, style: monoMuted),
+                                    ],
+                                  ),
+                                if (t.worker != null)
+                                  TicketWorkerChip(
+                                    key: Key('shell.board.list.worker.${t.id}'),
+                                    worker: t.worker!,
+                                  ),
+                                if (prRef != null)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        prRef.isPr
+                                            ? FLucideIcons.gitPullRequest
+                                            : FLucideIcons.circleDot,
+                                        size: 12,
+                                        color: tokens.textTertiary,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '${prRef.ref} ${prRef.stateLabel}',
+                                        style: monoMuted,
+                                      ),
+                                    ],
+                                  ),
+                                if (t.dependsOn.isNotEmpty)
+                                  Text(
+                                    '依赖 ${t.dependsOn.length}',
+                                    style: monoMuted,
+                                  ),
+                                if (t.blocks.isNotEmpty)
+                                  Text(
+                                    '阻塞 ${t.blocks.length}',
+                                    style: monoMuted,
+                                  ),
+                                if (showTokens && t.usageSummary != null)
+                                  Text(
+                                    formatTicketUsagePill(t.usageSummary!),
+                                    key: Key('shell.board.tokens.${t.id}'),
+                                    style: monoMuted,
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (status.spinning) ...[
+                            _CompactWorkingSpinner(color: status.color),
+                            const SizedBox(width: 6),
+                          ] else ...[
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: status.color,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 160),
+                            child: Text(
+                              status.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: status.color,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (elapsed != null) ...[
+                        const SizedBox(width: 12),
+                        Text(
+                          elapsed,
+                          style: monoMuted.copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                      if (t.isBacklog) ...[
+                        const SizedBox(width: 10),
+                        FButton(
+                          key: Key('shell.board.start.${t.id}'),
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => onStartBacklog(t),
+                          child: const Text('立即开始'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _FallbackCardIcon extends StatelessWidget {
+  final AppVisualTokens tokens;
+
+  const _FallbackCardIcon({required this.tokens});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 20,
+      height: 20,
+      decoration: BoxDecoration(
+        color: tokens.hover,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      alignment: Alignment.center,
+      child: Icon(FLucideIcons.sparkles, size: 12, color: tokens.textSecondary),
+    );
+  }
+}
+
+/// Compact rotating arc icon for actively running cards; stays static in test
+/// bindings and when reduced motion is enabled so `pumpAndSettle` completes.
+class _CompactWorkingSpinner extends StatefulWidget {
+  final Color color;
+
+  const _CompactWorkingSpinner({required this.color});
+
+  @override
+  State<_CompactWorkingSpinner> createState() => _CompactWorkingSpinnerState();
+}
+
+class _CompactWorkingSpinnerState extends State<_CompactWorkingSpinner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  bool _shouldAnimate(BuildContext context) =>
+      shouldRunRepeatingMotion(context);
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_shouldAnimate(context)) {
+      if (!_controller.isAnimating) _controller.repeat();
+    } else if (_controller.isAnimating) {
+      _controller
+        ..stop()
+        ..value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = Icon(FLucideIcons.loaderCircle, size: 12, color: widget.color);
+    if (!_shouldAnimate(context)) return icon;
+    return RotationTransition(turns: _controller, child: icon);
+  }
+}
+
+/// High-contrast monochrome primary CTA button matching the crisp `+ Task`
+/// button in dark/light mode (`tokens.actionBg` / `tokens.actionFg`).
+class _BoardPrimaryButton extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _BoardPrimaryButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  State<_BoardPrimaryButton> createState() => _BoardPrimaryButtonState();
+}
+
+class _BoardPrimaryButtonState extends State<_BoardPrimaryButton> {
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+    return FocusableInteractiveControl(
+      onTap: widget.onTap,
+      semanticLabel: widget.label,
+      borderRadius: radius,
+      builder: (context, hovered, focused) => AnimatedContainer(
+        duration: FocusableInteractiveControl.transitionDuration(context),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: hovered ? tokens.actionBgHover : tokens.actionBg,
+          borderRadius: radius,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(widget.icon, size: 13.5, color: tokens.actionFg),
+            const SizedBox(width: 5),
+            Text(
+              widget.label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: tokens.actionFg,
+                height: 1.2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Subtle bordered secondary pill used for the Board `视图` popover trigger.
+class _BoardActionPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _BoardActionPill({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+    return FocusableInteractiveControl(
+      onTap: onTap,
+      selected: active,
+      semanticLabel: label,
+      borderRadius: radius,
+      builder: (context, hovered, focused) => AnimatedContainer(
+        duration: FocusableInteractiveControl.transitionDuration(context),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: active
+              ? tokens.active
+              : hovered
+              ? tokens.hover
+              : Colors.transparent,
+          borderRadius: radius,
+          border: Border.all(
+            color: active || hovered ? tokens.borderFocus : tokens.borderSubtle,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 13,
+              color: active || hovered
+                  ? tokens.textPrimary
+                  : tokens.textSecondary,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: active || hovered
+                    ? tokens.textPrimary
+                    : tokens.textSecondary,
+                height: 1.2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Kanban card / list row surface: lifted crisp 1px bordered container, with
+/// optional coral-tinted border & wash for `待你决定` cards.
+class _BoardCardSurface extends StatefulWidget {
+  final Widget child;
+  final bool alertTint;
+  final bool selected;
+
+  const _BoardCardSurface({
+    required this.child,
+    this.alertTint = false,
+    this.selected = false,
+  });
+
+  @override
+  State<_BoardCardSurface> createState() => _BoardCardSurfaceState();
+}
+
+class _BoardCardSurfaceState extends State<_BoardCardSurface> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final bg = widget.alertTint
+        ? (_hovered ? tokens.alertSurfaceHover : tokens.alertSurface)
+        : (_hovered ? tokens.cardHover : tokens.elevated);
+    final border = widget.selected
+        ? context.theme.colors.primary
+        : widget.alertTint
+        ? (_hovered ? tokens.alertBorderHover : tokens.alertBorder)
+        : (_hovered ? tokens.borderFocus : tokens.borderSubtle);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 140),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: border),
+        ),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+enum _SplitSlot { master, divider, inspector }
+
+/// Responsive master-detail split backed by [CustomMultiChildLayout] so that:
+/// 1. [master] stays stably mounted at [_SplitSlot.master] when [inspector]
+///    opens or closes (never unmounted/remounted/reparented).
+/// 2. [inspector] is mounted and unmounted during the normal `buildScope`
+///    phase rather than inside `LayoutBuilder.performLayout`, avoiding
+///    `SelectableRegion` / `SemanticsNode` teardown assertions when closing
+///    the inline inspector.
+class _InlineInspectorSplit extends StatelessWidget {
+  const _InlineInspectorSplit({
+    required this.master,
+    required this.inspector,
+    required this.dividerColor,
+  });
+
+  final Widget master;
+  final Widget? inspector;
+  final Color dividerColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final activeInspector = inspector;
+    return CustomMultiChildLayout(
+      delegate: _InlineInspectorSplitDelegate(
+        hasInspector: activeInspector != null,
+      ),
+      children: [
+        LayoutId(
+          id: _SplitSlot.master,
+          child: Semantics(container: true, child: master),
+        ),
+        if (activeInspector != null) ...[
+          LayoutId(
+            id: _SplitSlot.divider,
+            child: ExcludeSemantics(child: ColoredBox(color: dividerColor)),
+          ),
+          LayoutId(
+            id: _SplitSlot.inspector,
+            child: Semantics(container: true, child: activeInspector),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+bool _hasPendingAttentionCard(ConversationItemView item) {
+  if (item.planCard != null || item.planNotice != null) return true;
+  final q = item.questionCard;
+  if (q != null && q.isPending && !q.isAgentTargeted) return true;
+  for (final prop in item.allProposalCards) {
+    if (prop.isPending) return true;
+  }
+  return false;
+}
+
+class _BoardAttentionConversationSlice extends Equatable {
+  final List<ConversationItemView> items;
+
+  const _BoardAttentionConversationSlice(this.items);
+
+  factory _BoardAttentionConversationSlice.from(
+    List<ConversationItemView> all,
+  ) {
+    if (all.isEmpty) {
+      return const _BoardAttentionConversationSlice([]);
+    }
+    List<ConversationItemView>? filtered;
+    for (final item in all) {
+      if (_hasPendingAttentionCard(item)) {
+        (filtered ??= <ConversationItemView>[]).add(item);
+      }
+    }
+    if (filtered == null) {
+      return const _BoardAttentionConversationSlice([]);
+    }
+    return _BoardAttentionConversationSlice(filtered);
+  }
+
+  @override
+  List<Object?> get props => [items];
+}
+
+class _InlineInspectorSplitDelegate extends MultiChildLayoutDelegate {
+  _InlineInspectorSplitDelegate({required this.hasInspector});
+
+  final bool hasInspector;
+
+  @override
+  void performLayout(Size size) {
+    if (!hasInspector || !hasChild(_SplitSlot.inspector)) {
+      if (hasChild(_SplitSlot.master)) {
+        layoutChild(_SplitSlot.master, BoxConstraints.tight(size));
+        positionChild(_SplitSlot.master, Offset.zero);
+      }
+      return;
+    }
+
+    if (size.width < 820) {
+      if (hasChild(_SplitSlot.master)) {
+        layoutChild(_SplitSlot.master, BoxConstraints.tight(size));
+        positionChild(_SplitSlot.master, Offset.zero);
+      }
+      if (hasChild(_SplitSlot.divider)) {
+        layoutChild(_SplitSlot.divider, BoxConstraints.tight(Size.zero));
+        positionChild(_SplitSlot.divider, Offset.zero);
+      }
+      layoutChild(_SplitSlot.inspector, BoxConstraints.tight(size));
+      positionChild(_SplitSlot.inspector, Offset.zero);
+      return;
+    }
+
+    final inspectorWidth = math.min(math.max(size.width * 0.42, 380.0), 520.0);
+    final masterWidth = math.max(0.0, size.width - inspectorWidth - 1.0);
+    if (hasChild(_SplitSlot.master)) {
+      layoutChild(
+        _SplitSlot.master,
+        BoxConstraints.tightFor(width: masterWidth, height: size.height),
+      );
+      positionChild(_SplitSlot.master, Offset.zero);
+    }
+    if (hasChild(_SplitSlot.divider)) {
+      layoutChild(
+        _SplitSlot.divider,
+        BoxConstraints.tightFor(width: 1.0, height: size.height),
+      );
+      positionChild(_SplitSlot.divider, Offset(masterWidth, 0));
+    }
+    layoutChild(
+      _SplitSlot.inspector,
+      BoxConstraints.tightFor(width: inspectorWidth, height: size.height),
+    );
+    positionChild(_SplitSlot.inspector, Offset(masterWidth + 1.0, 0));
+  }
+
+  @override
+  bool shouldRelayout(covariant _InlineInspectorSplitDelegate oldDelegate) =>
+      oldDelegate.hasInspector != hasInspector;
+}
