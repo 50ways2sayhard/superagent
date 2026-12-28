@@ -1119,6 +1119,62 @@ void main() {
       );
       expect(recordedAfter, [0, 2, 2, 3, 0]);
     });
+
+    test('pollHistory and reconcile prune _entryMessageCursors for evicted entries', () async {
+      final recordedAfter = <int>[];
+      final transport = _RecordingUpdatesTransport(
+        onCall:
+            ({
+              required ref,
+              required after,
+              required activityAfter,
+              required includeMessages,
+              required inputsAfter,
+            }) {
+              recordedAfter.add(after);
+            },
+      );
+      transport.currentTickets = [_workingTicket('T-1')];
+      transport.ticketMessages['T-1'] = const [
+        TicketMessage(id: 5, body: 'Progress update', at: 1005),
+      ];
+
+      final sync = RouterSync();
+      final repo = TransportTicketRepository(transport);
+      final entry = _routerEntry(1, ticketId: 'T-1');
+
+      // Seed cursor to 5.
+      await sync.pollHistory(
+        repo,
+        history: [entry],
+        tickets: transport.currentTickets,
+        activities: const {},
+        previousTicketsById: const {},
+        openTicketId: null,
+      );
+      expect(recordedAfter, [0]);
+
+      // Polling with an empty history prunes the evicted entry's cursor.
+      await sync.pollHistory(
+        repo,
+        history: const [],
+        tickets: transport.currentTickets,
+        activities: const {},
+        previousTicketsById: const {},
+        openTicketId: null,
+      );
+
+      // Re-polling the same requestId starts from after: 0, proving eviction.
+      await sync.pollHistory(
+        repo,
+        history: [entry],
+        tickets: transport.currentTickets,
+        activities: const {},
+        previousTicketsById: const {},
+        openTicketId: null,
+      );
+      expect(recordedAfter, [0, 0]);
+    });
   });
 }
 

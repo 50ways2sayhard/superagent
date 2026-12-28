@@ -599,13 +599,15 @@ test('updates supports includeMessages=false, inputsAfter cursoring, and message
     h.hub.apiDeps.queries.listTicketMessages = origListMessages
   }
 
-  // Invalid inputsAfter returns 400.
-  const badCursor = await h.call('/api/v1/updates', {
-    ref: done.ticketId,
-    inputsAfter: -1,
-    waitMs: 0,
-  })
-  assert.equal(badCursor.status, 400)
+  // Invalid inputsAfter (negative, boolean, whitespace, non-integer) returns 400.
+  for (const invalid of [-1, true, false, '   ', 'abc', 1.5, []]) {
+    const badCursor = await h.call('/api/v1/updates', {
+      ref: done.ticketId,
+      inputsAfter: invalid,
+      waitMs: 0,
+    })
+    assert.equal(badCursor.status, 400, `expected 400 for inputsAfter=${JSON.stringify(invalid)}`)
+  }
 
   // inputsAfter: 0 skips the origin trigger and returns empty inputs + inputsCursor: 0 before any follow-up.
   const initialDelta = await h.call('/api/v1/updates', {
@@ -674,6 +676,79 @@ test('updates supports includeMessages=false, inputsAfter cursoring, and message
   assert.equal(afterCursor1.body.inputs[0].text, 'follow-up two')
   const cursor2 = afterCursor1.body.inputsCursor as number
   assert.ok(cursor2 > cursor1)
+
+  // Incremental listTicketInputs(ticketId, after) must preserve chronological `at` for
+  // trigger_id = NULL inputs (e.g. ask_user_question answers / notices) instead of
+  // falling back to ticket.createdAt.
+  const db = new DatabaseSync(h.dbPath)
+  try {
+    const row = db.prepare('SELECT created_at FROM ticket WHERE id = ?').get(done.ticketId) as {
+      created_at: number
+    }
+    const laterAt = row.created_at + 60_000
+    const laterTrigId = 'gui:reply:r-cur-later'
+    db.prepare(
+      'INSERT INTO trigger (id, thread_id, data, disposition, received_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(
+      laterTrigId,
+      'cli:ticket-thread',
+      JSON.stringify({
+        id: laterTrigId,
+        source: 'gui',
+        threadUrl: 'cli:ticket-thread',
+        actor: { login: 'alice' },
+        text: 'later trigger input',
+        meta: {},
+      }),
+      'accepted',
+      laterAt,
+    )
+    const insertedLater = db
+      .prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)')
+      .run(
+        done.ticketId,
+        laterTrigId,
+        JSON.stringify({
+          source: 'gui',
+          author: 'alice',
+          url: 'cli:ticket-thread',
+          text: 'later trigger input',
+        }),
+      )
+    const laterInputId = Number(insertedLater.lastInsertRowid)
+
+    db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, NULL, ?)').run(
+      done.ticketId,
+      JSON.stringify({
+        source: 'superagent',
+        author: 'alice',
+        url: '',
+        text: 'question answer without trigger',
+      }),
+    )
+
+    const deltaNullTrigger = await h.call('/api/v1/updates', {
+      ref: done.ticketId,
+      waitMs: 0,
+      includeMessages: false,
+      inputsAfter: laterInputId,
+    })
+    assert.equal(deltaNullTrigger.status, 200)
+    assert.equal(deltaNullTrigger.body.inputs.length, 1)
+    assert.equal(deltaNullTrigger.body.inputs[0].text, 'question answer without trigger')
+    assert.equal(deltaNullTrigger.body.inputs[0].at, laterAt)
+    assert.ok(deltaNullTrigger.body.inputs[0].at > row.created_at)
+
+    // Must match the full listTicketInputs(ticketId) timestamp for the same row.
+    const fullInputs = h.hub.apiDeps.queries.listTicketInputs(done.ticketId)
+    const fullMatch = fullInputs.find(
+      (i: { id: string; at: number }) => i.id === deltaNullTrigger.body.inputs[0].id,
+    )
+    assert.ok(fullMatch)
+    assert.equal(deltaNullTrigger.body.inputs[0].at, fullMatch.at)
+  } finally {
+    db.close()
+  }
 })
 
 test('idle cursored updates payload stays O(1) for a ticket with 100 messages and 5 image inputs', async (t) => {

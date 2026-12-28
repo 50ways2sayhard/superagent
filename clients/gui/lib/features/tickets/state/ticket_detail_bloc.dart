@@ -667,7 +667,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _snapshotCache.remove(ticketId);
     _snapshotCache[ticketId] = snapshot;
     while (_snapshotCache.length > _maxCachedTickets) {
-      _snapshotCache.remove(_snapshotCache.keys.first);
+      final evictedId = _snapshotCache.keys.first;
+      _snapshotCache.remove(evictedId);
+      if (evictedId != state.openTicketId) {
+        _inputsCursors.remove(evictedId);
+      }
     }
   }
 
@@ -1281,6 +1285,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final pollActivityAfter = firstRunningId != null
             ? (firstRunningId - 1).clamp(0, firstRunningId)
             : (state.activity.isEmpty ? 0 : state.activity.last.id);
+        final needsFullInputs =
+            state.inputs.isEmpty && !_inputsCursors.containsKey(ticketId);
         final stateInputCursor = inputCursorFor(state.inputs);
         final storedInputCursor = _inputsCursors[ticketId] ?? 0;
         final pollInputsAfter = stateInputCursor > storedInputCursor
@@ -1291,7 +1297,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           after: state.messages.isEmpty ? 0 : state.messages.last.id,
           activityAfter: pollActivityAfter,
           waitMs: 0,
-          inputsAfter: pollInputsAfter,
+          includeInputs: needsFullInputs,
+          inputsAfter: needsFullInputs ? null : pollInputsAfter,
         );
         if (state.openTicketId != ticketId) return;
         final seenMsgIds = state.messages.map((m) => m.id).toSet();
@@ -1333,7 +1340,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
               snap.inputsCursor! > nextInputCursor) {
             nextInputCursor = snap.inputsCursor!;
           }
-          if (nextInputCursor > storedInputCursor) {
+          if (nextInputCursor > storedInputCursor ||
+              !_inputsCursors.containsKey(ticketId)) {
             _inputsCursors[ticketId] = nextInputCursor;
           }
         }
@@ -1468,6 +1476,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   @override
   Future<void> close() async {
     _snapshotCache.clear();
+    _inputsCursors.clear();
     await _sync.dispose();
     await _boardSub.cancel();
     return super.close();

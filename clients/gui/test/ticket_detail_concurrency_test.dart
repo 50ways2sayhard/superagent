@@ -48,6 +48,7 @@ class _TicketDetailTestTransport extends FakeTransport {
   Future<TraceEntryView> Function(String assignmentId)? onRunArchive;
   final List<String> runArchiveCalls = [];
   int messagesCallCount = 0;
+  bool failNextMessages = false;
 
   @override
   Future<List<TicketSummary>> tickets() async {
@@ -68,6 +69,10 @@ class _TicketDetailTestTransport extends FakeTransport {
   @override
   Future<TicketConversation> messages(String ticketId) async {
     messagesCallCount++;
+    if (failNextMessages) {
+      failNextMessages = false;
+      throw Exception('transient messages failure');
+    }
     if (syncBarrier != null) {
       await syncBarrier!.arrive('reload_messages');
     }
@@ -292,6 +297,86 @@ void main() {
         detail.state.inputs.any((i) => i.text == 'fallback input'),
         isTrue,
       );
+    });
+
+    test('_onPolled sends includeInputs: true (not inputsAfter: 0) after initial _loadTicket() failure to recover origin prompt, then resumes incremental inputsAfter', () async {
+      final transport = _TicketDetailTestTransport()..failNextMessages = true;
+      transport.ticketInputs['T-101'] = const [
+        TicketInput(
+          id: 'trigger:gui:instruct:r-origin',
+          source: 'gui',
+          author: 'alice',
+          text: 'original user prompt',
+          at: 1000,
+        ),
+      ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+      expect(detail.state.inputs, isEmpty);
+
+      // First poll after failed load must request full inputs (includeInputs: true, inputsAfter: null)
+      // so the origin trigger is not permanently hidden.
+      final firstPoll = Completer<void>();
+      detail.add(TicketDetailPolled(firstPoll));
+      await firstPoll.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isTrue);
+      expect(transport.lastUpdatesInputsAfter, isNull);
+      expect(detail.state.inputs, hasLength(1));
+      expect(detail.state.inputs.single.id, 'trigger:gui:instruct:r-origin');
+      expect(detail.state.inputs.single.text, 'original user prompt');
+
+      // Subsequent poll must resume incremental inputsAfter: 0 instead of includeInputs: true.
+      final secondPoll = Completer<void>();
+      detail.add(TicketDetailPolled(secondPoll));
+      await secondPoll.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isFalse);
+      expect(transport.lastUpdatesInputsAfter, 0);
+    });
+
+    test('evicting cached ticket snapshot also evicts its _inputsCursors entry', () async {
+      final transport = _TicketDetailTestTransport();
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      // Open 31 distinct tickets so T-evict-0 is evicted from the 30-entry LRU cache.
+      for (var i = 0; i <= 30; i++) {
+        final id = 'T-evict-$i';
+        transport.ticketInputs[id] = [
+          TicketInput(
+            id: 'input:${100 + i}',
+            source: 'gui',
+            author: 'alice',
+            text: 'input $i',
+            at: 1000 + i,
+          ),
+        ];
+        detail.add(TicketPanelOpened(id));
+        await detail.stream.firstWhere(
+          (s) => s.openTicketId == id && !s.isLoading,
+        );
+      }
+
+      // Reopen evicted T-evict-0 with a failing initial load; because both its
+      // snapshot and its _inputsCursors entry were evicted, the recovery poll
+      // must request includeInputs: true (inputsAfter: null).
+      transport.failNextMessages = true;
+      detail.add(const TicketPanelOpened('T-evict-0'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-evict-0' && !s.isLoading,
+      );
+      expect(detail.state.inputs, isEmpty);
+
+      final pollDone = Completer<void>();
+      detail.add(TicketDetailPolled(pollDone));
+      await pollDone.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isTrue);
+      expect(transport.lastUpdatesInputsAfter, isNull);
     });
   });
 

@@ -324,6 +324,12 @@ export const conversationRoutes: Record<string, RouteDef> = {
       if (!ref) return Promise.resolve(fail(400, 'ref is required'))
       let inputsAfter: number | undefined
       if (b.inputsAfter !== undefined && b.inputsAfter !== null && b.inputsAfter !== '') {
+        if (
+          (typeof b.inputsAfter !== 'number' && typeof b.inputsAfter !== 'string') ||
+          (typeof b.inputsAfter === 'string' && b.inputsAfter.trim() === '')
+        ) {
+          return Promise.resolve(fail(400, 'invalid inputsAfter'))
+        }
         const parsed = Number(b.inputsAfter)
         if (!Number.isInteger(parsed) || parsed < 0) {
           return Promise.resolve(fail(400, 'invalid inputsAfter'))

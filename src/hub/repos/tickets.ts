@@ -1170,6 +1170,29 @@ export function listTicketInputsWithTriggers(
   }))
 }
 
+export function getMaxTicketInputReceivedAt(
+  db: Db,
+  ticketId: string,
+  upToId: number,
+  originTriggerId?: string,
+): number | null {
+  const inputMax = db
+    .prepare(
+      'SELECT MAX(t.received_at) AS max_at FROM input i JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id <= ?',
+    )
+    .get(ticketId, upToId) as { max_at: number | null } | undefined
+  let maxAt = inputMax?.max_at ?? null
+  if (originTriggerId) {
+    const originRow = db
+      .prepare('SELECT received_at FROM trigger WHERE id = ?')
+      .get(originTriggerId) as { received_at: number | null } | undefined
+    if (originRow?.received_at != null && (maxAt === null || originRow.received_at > maxAt)) {
+      maxAt = originRow.received_at
+    }
+  }
+  return maxAt
+}
+
 export function listRecentTicketInputs(
   db: Db,
   ticketId: string,

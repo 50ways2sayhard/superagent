@@ -15,6 +15,7 @@ import {
 import { getLatestStartedAssignee } from '../repos/journal.ts'
 import {
   addSubscription,
+  getMaxTicketInputReceivedAt,
   getTicketMandateAndCreatedAt,
   getTicketPlacementRaw,
   listClientSubscribedThreads,
@@ -159,6 +160,13 @@ export function createClientApiQueries(
         }
       }
       const rows = listTicketInputsWithTriggers(db, ticketId, after)
+      if (after !== undefined && rows.some((r) => r.receivedAt === null)) {
+        const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
+        const prevMaxAt = getMaxTicketInputReceivedAt(db, ticketId, after, originId)
+        if (prevMaxAt !== null) {
+          lastAt = Math.max(lastAt, prevMaxAt)
+        }
+      }
       for (const r of rows) {
         const images = r.triggerData
           ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)
