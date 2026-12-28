@@ -18,7 +18,7 @@ import { homedir, userInfo } from 'node:os'
 import { basename, delimiter, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 import { tokenHash } from '../../../src/protocol/auth.ts'
-import type { ProfileInfo } from '../../../src/protocol/assignment.ts'
+import type { ProfileInfo, RuntimeProbeResult } from '../../../src/protocol/assignment.ts'
 import type { MainSessionStatus } from '../../../src/protocol/health.ts'
 import { adapterFor, expandHome } from '../../../src/adapters/runner/runtime.ts'
 import { discoverEnvProviders } from '../../../src/adapters/sessions/shared/models.ts'
@@ -83,8 +83,19 @@ export interface AgentProbeResult {
   piCfg?: PiDiscovery
 }
 
-export function discoverPiDefault(): PiDiscovery | undefined {
-  const agentDir = join(homedir(), '.pi', 'agent')
+function expandHomeWithEnv(p: string, env: Record<string, string | undefined>): string {
+  const home = env.HOME?.trim() || homedir()
+  if (p === '~') return home
+  if (p.startsWith('~/') || p.startsWith('~\\')) return join(home, p.slice(2))
+  return p
+}
+
+export function discoverPiDefault(
+  env: Record<string, string | undefined> = process.env,
+): PiDiscovery | undefined {
+  const agentDir = env.SA_PI_AGENT_DIR?.trim()
+    ? expandHomeWithEnv(env.SA_PI_AGENT_DIR.trim(), env)
+    : join(env.HOME?.trim() || homedir(), '.pi', 'agent')
   const modelsPath = join(agentDir, 'models.json')
   if (!existsSync(modelsPath)) return undefined
   try {
@@ -120,11 +131,33 @@ export function discoverPiDefault(): PiDiscovery | undefined {
   }
 }
 
-export async function probeLocalAgents(): Promise<AgentProbeResult> {
+export function detectedAgentFromRuntimeProbe(
+  probe: RuntimeProbeResult,
+): DetectedAgent | undefined {
+  if (!probe.available) return undefined
+  const template = AGENTS.find((a) => a.profile.agent === probe.agent)
+  if (!template) return undefined
+  return {
+    profile: {
+      id: template.profile.id,
+      agent: template.profile.agent,
+      provider: { ...template.profile.provider },
+      satisfies: [...template.profile.satisfies],
+      capabilities: [...template.profile.capabilities],
+      ...('args' in template.profile ? { args: [...template.profile.args] } : {}),
+      bin: probe.bin,
+    },
+    version: probe.version ?? 'unknown',
+  }
+}
+
+export async function probeLocalAgents(
+  env: Record<string, string | undefined> = process.env,
+): Promise<AgentProbeResult> {
   const found: DetectedAgent[] = []
   const failedProbes: FailedAgentProbe[] = []
   for (const a of AGENTS) {
-    const bin = which(a.bin)
+    const bin = which(a.bin, env)
     if (!bin) continue
     const probe = await adapterFor({ agent: a.profile.agent, bin }).probe!()
     if (probe.ok) {
@@ -145,8 +178,8 @@ export async function probeLocalAgents(): Promise<AgentProbeResult> {
     }
   }
 
-  const piCfg = discoverPiDefault()
-  const piBin = which('pi')
+  const piCfg = discoverPiDefault(env)
+  const piBin = which('pi', env)
   if (piBin) {
     const probe = await adapterFor({ agent: 'pi', bin: piBin }).probe!()
     if (!probe.ok) {
@@ -660,8 +693,11 @@ export async function init(o: Opts): Promise<number> {
   return 0
 }
 
-function which(bin: string): string | undefined {
-  for (const d of (process.env.PATH ?? '').split(delimiter)) {
+function which(
+  bin: string,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  for (const d of (env.PATH ?? '').split(delimiter)) {
     if (!d) continue
     const p = join(d, bin)
     try {

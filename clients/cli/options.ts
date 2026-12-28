@@ -1345,14 +1345,23 @@ const VALUE_FLAGS_BEFORE_CMD = new Set(['--hub', '--token', '--dir', '--port'])
 function normalizeTokenArgs(argv: string[]): string[] {
   // Tokens and API keys may start with '-', which parseArgs would refuse as the value of
   // `--token <value>` or `--api-key <value>`; the next argument is always the secret value.
+  // Stop at `--` so positional arguments after the end-of-options marker are never rewritten.
   const secretFlags = new Set(['--token', '--api-key'])
-  return argv.flatMap((a, i) =>
-    secretFlags.has(a) && i + 1 < argv.length
-      ? []
-      : i > 0 && secretFlags.has(argv[i - 1])
-        ? [`${argv[i - 1]}=${a}`]
-        : [a],
-  )
+  const out: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--') {
+      out.push(...argv.slice(i))
+      break
+    }
+    if (secretFlags.has(a) && i + 1 < argv.length) {
+      out.push(`${a}=${argv[i + 1]}`)
+      i++
+      continue
+    }
+    out.push(a)
+  }
+  return out
 }
 
 function peekCommandNormalized(args: string[]): { cmd?: string; subcmd?: string } {

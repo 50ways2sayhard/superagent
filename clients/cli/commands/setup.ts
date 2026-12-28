@@ -6,18 +6,34 @@ import {
   BUILTIN_ENV_PROVIDERS,
   discoverEnvProviders,
 } from '../../../src/adapters/sessions/shared/models.ts'
-import type { ProfileInfo } from '../../../src/protocol/assignment.ts'
+import type { ProfileInfo, RuntimeProbeResult } from '../../../src/protocol/assignment.ts'
 import type { MainSessionStatus } from '../../../src/protocol/health.ts'
-import { UsageError, type Client } from '../client.ts'
+import { ApiError, UsageError, type Client } from '../client.ts'
 import { print } from '../format.ts'
 import type { Opts } from '../options.ts'
 import { readHiddenInput, type HiddenInputStream, type HiddenOutputStream } from './admin.ts'
 import {
+  detectedAgentFromRuntimeProbe,
   discoverPiDefault,
   probeLocalAgents,
   type DetectedAgent,
   type FailedAgentProbe,
 } from './init.ts'
+
+export function isLoopbackHubUrl(hubUrl: string): boolean {
+  try {
+    const { hostname } = new URL(hubUrl)
+    const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    return (
+      host === 'localhost' ||
+      host === '::1' ||
+      host === '127.0.0.1' ||
+      /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+    )
+  } catch {
+    return false
+  }
+}
 
 export interface SetupDeps {
   stdin?: HiddenInputStream
@@ -163,36 +179,53 @@ export async function setup(
   if (agentsOnly && skipAgents) {
     throw new UsageError('--agents-only cannot be combined with --skip-agents')
   }
-  if (o['api-key'] && o['api-key-stdin']) {
+  if (o['api-key'] !== undefined && o['api-key-stdin']) {
     throw new UsageError('--api-key cannot be combined with --api-key-stdin')
   }
 
   const hasExplicitProviderInput = Boolean(
-    o.provider ||
-    o.model ||
-    o['api-key'] ||
+    o.provider !== undefined ||
+    o.model !== undefined ||
+    o['api-key'] !== undefined ||
     o['api-key-stdin'] ||
-    o['base-url'] ||
-    o.api ||
-    o['thinking-level'],
+    o['base-url'] !== undefined ||
+    o.api !== undefined ||
+    o['thinking-level'] !== undefined,
   )
   if (agentsOnly && hasExplicitProviderInput) {
     throw new UsageError('--agents-only cannot be combined with provider credential options')
   }
 
-  // Step 1: Fetch existing profiles and optionally re-probe local agent CLIs.
+  // Step 1: Fetch existing profiles and optionally re-probe agent CLIs.
+  // Only run client-side local probing when targeting a local loopback Hub; for remote Hubs,
+  // probe Hub-side runtimes via POST /api/v1/runtimes/probe so client paths are never pushed.
+  const localHub = isLoopbackHubUrl(api.c.hub)
   const profilesRes = await api.call<{ profiles: ProfileInfo[] }>('profiles')
   let activeProfiles = profilesRes.profiles ?? []
   let addedAgents: DetectedAgent[] = []
   let updatedAgents: DetectedAgent[] = []
   let failedProbes: FailedAgentProbe[] = []
-  let piCfg = discoverPiDefault()
+  let piCfg = localHub ? discoverPiDefault(env) : undefined
 
   if (!skipAgents) {
-    const probed = await probeAgents()
-    failedProbes = probed.failedProbes
-    if (probed.piCfg) piCfg = probed.piCfg
-    const merged = mergeDetectedProfiles(activeProfiles, probed.found)
+    let foundAgents: DetectedAgent[] = []
+    if (localHub) {
+      const probed = await probeAgents(env)
+      foundAgents = probed.found
+      failedProbes = probed.failedProbes
+      if (probed.piCfg) piCfg = probed.piCfg
+    } else {
+      try {
+        const remote = await api.call<{ runtimes: RuntimeProbeResult[] }>('runtimes/probe')
+        for (const rt of remote.runtimes ?? []) {
+          const detected = detectedAgentFromRuntimeProbe(rt)
+          if (detected) foundAgents.push(detected)
+        }
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 501)) throw e
+      }
+    }
+    const merged = mergeDetectedProfiles(activeProfiles, foundAgents)
     addedAgents = merged.added
     updatedAgents = merged.updated
     if (addedAgents.length > 0 || updatedAgents.length > 0) {
@@ -229,12 +262,27 @@ export async function setup(
         apiKey = readStdin().trim()
         if (!apiKey) throw new UsageError('--api-key-stdin was passed, but stdin was empty')
         providerSource = 'stdin'
-      } else if (o['api-key']) {
+      } else if (o['api-key'] !== undefined) {
         apiKey = o['api-key'].trim()
+        if (!apiKey) throw new UsageError('--api-key cannot be empty')
         providerSource = 'flag'
       }
 
-      if (!targetProvider && apiKey) {
+      const thinkingLevelOnly = Boolean(
+        thinkingLevel &&
+        !targetProvider &&
+        !targetModelId &&
+        !apiKey &&
+        !baseUrl &&
+        !apiProtocol &&
+        currentMain.model,
+      )
+      if (thinkingLevelOnly && currentMain.model) {
+        targetProvider = currentMain.model.provider
+        targetModelId = currentMain.model.modelId
+      }
+
+      if (!targetProvider && apiKey && !baseUrl && !apiProtocol) {
         targetProvider = inferProviderFromKey(apiKey)
       }
       if (!targetProvider) {
@@ -252,7 +300,7 @@ export async function setup(
         }
       }
 
-      if (!apiKey && builtin) {
+      if (!thinkingLevelOnly && !apiKey && builtin) {
         const envKey = env[builtin.envVar]?.trim()
         if (envKey) {
           apiKey = envKey
@@ -260,7 +308,7 @@ export async function setup(
         }
       }
 
-      if (!apiKey && !baseUrl && stdin.isTTY && !o.json) {
+      if (!thinkingLevelOnly && !apiKey && !baseUrl && stdin.isTTY && !o.json) {
         const label = builtin?.name ?? targetProvider
         const entered = await readHiddenInput(`${label} API key: `, stdin, stderr)
         if (entered === null) return 130
@@ -320,6 +368,9 @@ export async function setup(
           const rawModel = await promptLine(`Model ID for ${targetProvider}: `)
           if (rawModel === null) return 130
           targetModelId = rawModel.trim()
+          if (!targetModelId) {
+            throw new UsageError(`custom provider "${targetProvider}" requires a model ID`)
+          }
           const rawBaseUrl = await promptLine(`Base URL for ${targetProvider}: `)
           if (rawBaseUrl === null) return 130
           baseUrl = rawBaseUrl.trim() || undefined
@@ -332,10 +383,10 @@ export async function setup(
         )
         if (entered === null) return 130
         apiKey = entered.trim() || undefined
-        if (apiKey || (!builtin && baseUrl && targetModelId)) {
+        if (targetModelId && (apiKey || (!builtin && baseUrl))) {
           const activated = await api.call<ActivateMainSessionResponse>('main-session/activate', {
             provider: targetProvider,
-            modelId: targetModelId!,
+            modelId: targetModelId,
             ...(apiKey ? { apiKey } : {}),
             ...(baseUrl ? { baseUrl } : {}),
           })
