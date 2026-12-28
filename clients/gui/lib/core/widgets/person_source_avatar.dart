@@ -165,7 +165,7 @@ Color _clampAccentForBrightness(Color raw, Brightness brightness) {
   final opaque = raw.withValues(alpha: 1.0);
   final worstSurface = brightness == Brightness.dark
       ? AppVisualTokens.dark.elevated
-      : AppVisualTokens.light.card;
+      : AppVisualTokens.light.softCard;
   const targetRatio = 4.55;
   if (_contrastOnTint(opaque, worstSurface) >= targetRatio) {
     return opaque;

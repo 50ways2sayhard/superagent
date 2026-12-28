@@ -226,7 +226,7 @@ int _lineNumberAt(String source, int offset) {
 
 double _relativeLuminance(Color c) {
   double linearize(double channel) {
-    return channel <= 0.03928
+    return channel <= 0.04045
         ? channel / 12.92
         : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
   }

@@ -317,6 +317,7 @@ void main() {
         final surfaces = <(String, Color)>[
           ('canvas', mode.tokens.canvas),
           ('card', mode.tokens.card),
+          ('softCard', mode.tokens.softCard),
           ('elevated', mode.tokens.elevated),
         ];
         final entries = <(String, Color)>[
@@ -360,6 +361,7 @@ void main() {
         final surfaces = <(String, Color)>[
           ('canvas', mode.tokens.canvas),
           ('card', mode.tokens.card),
+          ('softCard', mode.tokens.softCard),
           ('elevated', mode.tokens.elevated),
         ];
         for (final hex in pluginHexSamples) {
