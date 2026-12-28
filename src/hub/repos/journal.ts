@@ -395,9 +395,65 @@ export function listAssignmentEndedJournalRows(
   return rows.map((r) => ({ ticketId: r.ticket_id, assignmentId: r.assignment_id, data: r.data }))
 }
 
+export interface AssignmentEndedRow {
+  seq: number
+  ticketId: string | null
+  assignmentId: string | null
+  data: string
+  sessionRef: string | null
+}
+
+export function listAssignmentEndedRowsSince(db: Db, afterSeq = 0): AssignmentEndedRow[] {
+  const rows = db
+    .prepare(
+      `SELECT j.seq, j.ticket_id, j.assignment_id, j.data, a.session_ref
+         FROM journal j
+         LEFT JOIN assignment a ON a.id = j.assignment_id
+        WHERE j.kind = 'assignment.ended'
+          AND j.seq > ?
+        ORDER BY j.seq ASC`,
+    )
+    .all(afterSeq) as unknown as {
+    seq: number
+    ticket_id: string | null
+    assignment_id: string | null
+    data: string
+    session_ref: string | null
+  }[]
+  return rows.map((r) => ({
+    seq: r.seq,
+    ticketId: r.ticket_id,
+    assignmentId: r.assignment_id,
+    data: r.data,
+    sessionRef: r.session_ref,
+  }))
+}
+
 export function countJournalByKind(db: Db, kind: string): number {
   return (db.prepare('SELECT COUNT(*) AS n FROM journal WHERE kind = ?').get(kind) as { n: number })
     .n
+}
+
+export function countJournalByKinds(db: Db, kinds: readonly string[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  const uniqueKinds: string[] = []
+  for (const kind of kinds) {
+    if (!(kind in out)) {
+      out[kind] = 0
+      uniqueKinds.push(kind)
+    }
+  }
+  if (uniqueKinds.length === 0) return out
+  const placeholders = uniqueKinds.map(() => '?').join(', ')
+  const rows = db
+    .prepare(
+      `SELECT kind, COUNT(*) AS n FROM journal WHERE kind IN (${placeholders}) GROUP BY kind`,
+    )
+    .all(...uniqueKinds) as unknown as { kind: string; n: number }[]
+  for (const row of rows) {
+    out[row.kind] = row.n
+  }
+  return out
 }
 
 export function countAssignmentEndedErrors(db: Db): number {
@@ -539,14 +595,17 @@ export function listPlanTimelineJournal(
 }
 
 export function getFirstPassReviewStats(db: Db): { total: number; approved: number } {
-  const rows = db
+  const row = db
     .prepare(
-      "SELECT json_extract(data, '$.verdict') AS verdict FROM journal WHERE kind = 'review.verdict' AND CAST(json_extract(data, '$.round') AS INTEGER) = 1",
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(CASE WHEN json_extract(data, '$.verdict') = 'approve' THEN 1 ELSE 0 END), 0) AS approved
+         FROM journal
+        WHERE kind = 'review.verdict'
+          AND CAST(json_extract(data, '$.round') AS INTEGER) = 1`,
     )
-    .all() as unknown as { verdict: string | null }[]
-  let approved = 0
-  for (const row of rows) {
-    if (row.verdict === 'approve') approved++
+    .get() as { total: number; approved: number } | undefined
+  return {
+    total: row?.total ?? 0,
+    approved: row?.approved ?? 0,
   }
-  return { total: rows.length, approved }
 }

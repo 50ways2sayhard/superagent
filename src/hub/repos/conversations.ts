@@ -632,47 +632,65 @@ export function listRecentConversationSummaries(
   return rows.map((r) => ({ id: r.id, at: r.at, body: r.body, imageCount: r.image_count }))
 }
 
-export function listUserFacingMainConversationTexts(db: Db): string[] {
+function extractUserFacingConversationText(body: string): string {
+  try {
+    const entry = JSON.parse(body) as {
+      text?: unknown
+      taskCard?: { summary?: unknown }
+      planNotice?: { summary?: unknown }
+      questionCard?: { title?: unknown; questions?: { prompt?: unknown }[] }
+    }
+    if (entry.questionCard) {
+      const parts: string[] = []
+      if (typeof entry.questionCard.title === 'string' && entry.questionCard.title.trim()) {
+        parts.push(entry.questionCard.title.trim())
+      }
+      if (Array.isArray(entry.questionCard.questions)) {
+        for (const q of entry.questionCard.questions) {
+          if (q && typeof q.prompt === 'string' && q.prompt.trim()) parts.push(q.prompt.trim())
+        }
+      }
+      return parts.join('\n')
+    }
+    if (typeof entry.taskCard?.summary === 'string' && entry.taskCard.summary.trim()) {
+      return entry.taskCard.summary.trim()
+    }
+    if (typeof entry.planNotice?.summary === 'string' && entry.planNotice.summary.trim()) {
+      return entry.planNotice.summary.trim()
+    }
+    if (typeof entry.text === 'string' && entry.text.trim()) {
+      return entry.text.trim()
+    }
+  } catch {
+    // ignore malformed conversation body
+  }
+  return ''
+}
+
+export function listUserFacingMainConversationTextsSince(
+  db: Db,
+  afterId = 0,
+): { lastId: number; texts: string[] } {
   const where = hasConversationIndexColumns(db)
-    ? "target_to = 'main' AND speaker != 'person'"
-    : "json_extract(body, '$.speaker') != 'person' AND (json_extract(body, '$.to') IS NULL OR json_extract(body, '$.to') = 'main')"
+    ? "target_to = 'main' AND id > ? AND speaker != 'person'"
+    : "id > ? AND json_extract(body, '$.speaker') != 'person' AND (json_extract(body, '$.to') IS NULL OR json_extract(body, '$.to') = 'main')"
   const rows = db
-    .prepare(`SELECT body FROM conversation WHERE ${where} ORDER BY id ASC`)
-    .all() as unknown as { body: string }[]
+    .prepare(
+      `SELECT id, json_remove(body, '$.images') AS body FROM conversation WHERE ${where} ORDER BY id ASC`,
+    )
+    .all(afterId) as unknown as { id: number; body: string }[]
+  let lastId = afterId
   const texts: string[] = []
   for (const row of rows) {
-    try {
-      const entry = JSON.parse(row.body) as {
-        text?: unknown
-        taskCard?: { summary?: unknown }
-        planNotice?: { summary?: unknown }
-        questionCard?: { title?: unknown; questions?: { prompt?: unknown }[] }
-      }
-      let extracted = ''
-      if (entry.questionCard) {
-        const parts: string[] = []
-        if (typeof entry.questionCard.title === 'string' && entry.questionCard.title.trim()) {
-          parts.push(entry.questionCard.title.trim())
-        }
-        if (Array.isArray(entry.questionCard.questions)) {
-          for (const q of entry.questionCard.questions) {
-            if (q && typeof q.prompt === 'string' && q.prompt.trim()) parts.push(q.prompt.trim())
-          }
-        }
-        extracted = parts.join('\n')
-      } else if (typeof entry.taskCard?.summary === 'string' && entry.taskCard.summary.trim()) {
-        extracted = entry.taskCard.summary.trim()
-      } else if (typeof entry.planNotice?.summary === 'string' && entry.planNotice.summary.trim()) {
-        extracted = entry.planNotice.summary.trim()
-      } else if (typeof entry.text === 'string' && entry.text.trim()) {
-        extracted = entry.text.trim()
-      }
-      if (extracted) texts.push(extracted)
-    } catch {
-      // ignore malformed conversation body
-    }
+    if (row.id > lastId) lastId = row.id
+    const extracted = extractUserFacingConversationText(row.body)
+    if (extracted) texts.push(extracted)
   }
-  return texts
+  return { lastId, texts }
+}
+
+export function listUserFacingMainConversationTexts(db: Db): string[] {
+  return listUserFacingMainConversationTextsSince(db, 0).texts
 }
 
 export function getLatestConversationAt(db: Db): number {

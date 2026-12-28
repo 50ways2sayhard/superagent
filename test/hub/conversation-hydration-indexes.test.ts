@@ -9,7 +9,9 @@ import {
   countOlderConversationRows,
   insertConversationEntry,
   listUserFacingMainConversationTexts,
+  listUserFacingMainConversationTextsSince,
 } from '../../src/hub/repos/conversations.ts'
+import { metrics } from '../../src/hub/inspect/usage.ts'
 import { appendConversation, readConversationPage } from '../../src/hub/store/conversation.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -462,6 +464,12 @@ test('legacy DB migration backfills materialized columns idempotently, stays rea
     const roTexts = listUserFacingMainConversationTexts(ro)
     assert.deepEqual(roTexts, ['main explicit 2', 'main explicit 10'])
 
+    const roInc1 = listUserFacingMainConversationTextsSince(ro, 0)
+    assert.deepEqual(roInc1.texts, ['main explicit 2', 'main explicit 10'])
+    assert.ok(roInc1.lastId > 0)
+    const roInc2 = listUserFacingMainConversationTextsSince(ro, roInc1.lastId)
+    assert.deepEqual(roInc2, { lastId: roInc1.lastId, texts: [] })
+
     const roMainPage = readConversationPage(ro, { to: 'main', limit: 3 })
     assert.deepEqual(
       roMainPage.items.map((i) => i.id),
@@ -896,5 +904,154 @@ test('hydrateConversationRows executes a bounded batch query count on 500 mixed/
     assert.equal(childReport?.originMeta?.stepTitle, 'Step A')
   } finally {
     db.close()
+  }
+})
+
+test('listUserFacingMainConversationTextsSince uses conversation_by_to index, strips $.images, and advances watermark incrementally', () => {
+  const db = openStore(':memory:')
+  try {
+    const details = explainDetails(
+      db,
+      `SELECT id, json_remove(body, '$.images') AS body
+         FROM conversation
+        WHERE target_to = 'main' AND id > ? AND speaker != 'person'
+        ORDER BY id ASC`,
+      [0],
+    )
+    assert.equal(
+      hasUnindexedTableScan(details, 'conversation'),
+      false,
+      `expected indexed SEARCH via conversation_by_to, got: ${details.join(' | ')}`,
+    )
+    assert.ok(
+      details.some((d) => d.includes('conversation_by_to')),
+      `expected conversation_by_to in EXPLAIN QUERY PLAN, got: ${details.join(' | ')}`,
+    )
+
+    const bigImage = 'I'.repeat(16 * 1024)
+    insertConversationEntry(
+      db,
+      {
+        speaker: 'person',
+        to: 'main',
+        text: 'human prompt',
+        images: [{ data: bigImage }],
+      } as never,
+      1000,
+    )
+    insertConversationEntry(
+      db,
+      { speaker: 'router', to: 'main', text: 'first reply', images: [{ data: bigImage }] } as never,
+      2000,
+    )
+    insertConversationEntry(
+      db,
+      {
+        speaker: 'router',
+        to: 'T-1',
+        text: 'ticket scoped',
+        images: [{ data: bigImage }],
+      } as never,
+      3000,
+    )
+
+    const seenSql: string[] = []
+    const seenBodies: string[] = []
+    const origPrepare = db.prepare.bind(db)
+    ;(db as unknown as { prepare: typeof db.prepare }).prepare = ((sql: string) => {
+      seenSql.push(sql)
+      const stmt = origPrepare(sql)
+      const origAll = stmt.all.bind(stmt)
+      stmt.all = ((...args: unknown[]) => {
+        const rows = origAll(...(args as [])) as { body?: string }[]
+        if (/FROM\s+conversation\b/i.test(sql)) {
+          for (const r of rows) {
+            if (typeof r?.body === 'string') seenBodies.push(r.body)
+          }
+        }
+        return rows
+      }) as typeof stmt.all
+      return stmt
+    }) as typeof db.prepare
+
+    try {
+      const first = listUserFacingMainConversationTextsSince(db, 0)
+      assert.deepEqual(first.texts, ['first reply'])
+      assert.ok(first.lastId > 0)
+      assert.ok(
+        seenSql.some((s) => s.includes("json_remove(body, '$.images')")),
+        'expected json_remove(body, $.images) in conversation query',
+      )
+      assert.equal(seenBodies.length, 1)
+      assert.equal(seenBodies[0].includes(bigImage), false)
+
+      const second = listUserFacingMainConversationTextsSince(db, first.lastId)
+      assert.deepEqual(second, { lastId: first.lastId, texts: [] })
+      assert.equal(seenBodies.length, 1)
+
+      insertConversationEntry(
+        db,
+        {
+          speaker: 'router',
+          to: 'main',
+          taskCard: { summary: 'card summary' },
+          images: [{ data: bigImage }],
+        } as never,
+        4000,
+      )
+      const third = listUserFacingMainConversationTextsSince(db, second.lastId)
+      assert.deepEqual(third.texts, ['card summary'])
+      assert.ok(third.lastId > second.lastId)
+      assert.equal(seenBodies.length, 2)
+      assert.equal(seenBodies[1].includes(bigImage), false)
+    } finally {
+      db.prepare = origPrepare
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('metrics() works on a { readOnly: true } legacy DB without materialized conversation columns', () => {
+  const dir = tempDir('legacy-metrics')
+  const dbPath = join(dir, 'legacy-metrics.db')
+  const seed = openStore(dbPath)
+  try {
+    seed.exec('DROP TABLE conversation')
+    seed.exec(`CREATE TABLE conversation (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      body TEXT NOT NULL,
+      at INTEGER NOT NULL
+    )`)
+    const bigImage = 'L'.repeat(16 * 1024)
+    seed.prepare('INSERT INTO conversation (body, at) VALUES (?, ?), (?, ?)').run(
+      JSON.stringify({ speaker: 'person', to: 'main', text: 'ignored human' }),
+      1000,
+      JSON.stringify({
+        speaker: 'router',
+        to: 'main',
+        text: 'legacy assistant reply',
+        images: [{ data: bigImage }],
+      }),
+      2000,
+    )
+  } finally {
+    seed.close()
+  }
+
+  const ro = openStore(dbPath, { readOnly: true })
+  try {
+    const roCols = (ro.prepare('PRAGMA table_info(conversation)').all() as { name: string }[]).map(
+      (c) => c.name,
+    )
+    assert.equal(roCols.includes('target_to'), false)
+
+    const cold = metrics({ db: ro, now: () => 3000 })
+    const warm = metrics({ db: ro, now: () => 3000 })
+    assert.deepEqual(warm, cold)
+    assert.equal(cold.attention.deliveredMessages, 1)
+    assert.equal(cold.attention.humanReadChars, 'legacy assistant reply'.length)
+  } finally {
+    ro.close()
   }
 })

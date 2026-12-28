@@ -1,13 +1,13 @@
 // Usage and cost report, and metrics derived from `journal` (§17.5).
 import { estimateTokens } from '../../protocol/context.ts'
 import { listAssignmentSessionMap } from '../repos/assignments.ts'
-import { listUserFacingMainConversationTexts } from '../repos/conversations.ts'
+import { listUserFacingMainConversationTextsSince } from '../repos/conversations.ts'
 import { listSentOutboxBodies } from '../repos/effects.ts'
 import {
-  countAssignmentEndedErrors,
-  countJournalByKind,
+  countJournalByKinds,
   getFirstPassReviewStats,
   listAssignmentEndedJournalRows,
+  listAssignmentEndedRowsSince,
 } from '../repos/journal.ts'
 import { getState, listStateByPrefix } from '../repos/kv.ts'
 import { countAnsweredHumanQuestions } from '../repos/questions.ts'
@@ -18,6 +18,7 @@ import {
   listTicketShortNamesByIds,
 } from '../repos/tickets.ts'
 import { countTriggersByDisposition } from '../repos/triggers.ts'
+import type { Db } from '../store/db.ts'
 import type { InspectCtx } from './index.ts'
 
 export interface TicketUsage {
@@ -243,24 +244,165 @@ export function usageSummaryByTicket(
   return out
 }
 
+interface UsageBucket {
+  input: number
+  output: number
+  cost: number
+}
+
+interface ConversationReadMetricsCache {
+  lastId: number
+  deliveredMessages: number
+  humanReadChars: number
+  humanReadTokensEst: number
+}
+
+interface EndedRunMetricsCache {
+  lastSeq: number
+  runs: number
+  durationMs: number
+  errors: number
+  direct: UsageBucket
+  bySession: Map<string, Map<string, UsageBucket>>
+}
+
+const METRICS_JOURNAL_KINDS = [
+  'retry.scheduled',
+  'retry.gave_up',
+  'outbox.sent',
+  'outbox.failed',
+  'outbox.gave_up',
+] as const
+
+const conversationReadMetricsCache = new WeakMap<Db, ConversationReadMetricsCache>()
+const endedRunMetricsCache = new WeakMap<Db, EndedRunMetricsCache>()
+
+function getConversationReadMetrics(db: Db): {
+  deliveredMessages: number
+  humanReadChars: number
+  humanReadTokensEst: number
+} {
+  let state = conversationReadMetricsCache.get(db)
+  if (!state) {
+    state = { lastId: 0, deliveredMessages: 0, humanReadChars: 0, humanReadTokensEst: 0 }
+    conversationReadMetricsCache.set(db, state)
+  }
+  const { lastId, texts } = listUserFacingMainConversationTextsSince(db, state.lastId)
+  state.lastId = lastId
+  for (const text of texts) {
+    state.deliveredMessages++
+    state.humanReadChars += text.length
+    state.humanReadTokensEst += estimateTokens(text)
+  }
+  if (state.deliveredMessages > 0) {
+    return {
+      deliveredMessages: state.deliveredMessages,
+      humanReadChars: state.humanReadChars,
+      humanReadTokensEst: state.humanReadTokensEst,
+    }
+  }
+  const outboxBodies = listSentOutboxBodies(db)
+  let humanReadChars = 0
+  let humanReadTokensEst = 0
+  for (const body of outboxBodies) {
+    humanReadChars += body.length
+    humanReadTokensEst += estimateTokens(body)
+  }
+  return {
+    deliveredMessages: outboxBodies.length,
+    humanReadChars,
+    humanReadTokensEst,
+  }
+}
+
+function getEndedRunMetrics(db: Db): {
+  runs: number
+  durationMs: number
+  errors: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+} {
+  let state = endedRunMetricsCache.get(db)
+  if (!state) {
+    state = {
+      lastSeq: 0,
+      runs: 0,
+      durationMs: 0,
+      errors: 0,
+      direct: { input: 0, output: 0, cost: 0 },
+      bySession: new Map(),
+    }
+    endedRunMetricsCache.set(db, state)
+  }
+  const rows = listAssignmentEndedRowsSince(db, state.lastSeq)
+  for (const r of rows) {
+    if (r.seq > state.lastSeq) state.lastSeq = r.seq
+    const d = JSON.parse(r.data) as {
+      outcome?: string
+      durationMs?: number
+      usage?: {
+        inputTokens?: number
+        outputTokens?: number
+        costUsd?: number
+        cumulative?: boolean
+      }
+    }
+    if (d.outcome === 'error') state.errors++
+    if (!r.ticketId) continue
+    state.runs++
+    state.durationMs += d.durationMs ?? 0
+    if (!d.usage) continue
+    const u: UsageBucket = {
+      input: d.usage.inputTokens ?? 0,
+      output: d.usage.outputTokens ?? 0,
+      cost: d.usage.costUsd ?? 0,
+    }
+    const session = r.assignmentId ? r.sessionRef : null
+    if (d.usage.cumulative && session) {
+      let ticketSessions = state.bySession.get(r.ticketId)
+      if (!ticketSessions) {
+        ticketSessions = new Map()
+        state.bySession.set(r.ticketId, ticketSessions)
+      }
+      ticketSessions.set(session, u)
+    } else {
+      state.direct.input += u.input
+      state.direct.output += u.output
+      state.direct.cost += u.cost
+    }
+  }
+  let inputTokens = state.direct.input
+  let outputTokens = state.direct.output
+  let costUsd = state.direct.cost
+  for (const ticketSessions of state.bySession.values()) {
+    for (const s of ticketSessions.values()) {
+      inputTokens += s.input
+      outputTokens += s.output
+      costUsd += s.cost
+    }
+  }
+  return {
+    runs: state.runs,
+    durationMs: state.durationMs,
+    errors: state.errors,
+    inputTokens,
+    outputTokens,
+    costUsd: Math.round(costUsd * 1e6) / 1e6,
+  }
+}
+
 export function metrics(c: InspectCtx): MetricsView {
   const dispositions = countTriggersByDisposition(c.db)
   const counts = getTicketCounts(c.db)
-
-  const countKind = (kind: string) => countJournalByKind(c.db, kind)
-  const errors = countAssignmentEndedErrors(c.db)
-
-  const u = usage(c)
+  const journalCounts = countJournalByKinds(c.db, METRICS_JOURNAL_KINDS)
+  const ended = getEndedRunMetrics(c.db)
   const humanFollowups = countHumanFollowupInputs(c.db)
   const answeredQuestions = countAnsweredHumanQuestions(c.db)
   const humanInterventions = humanFollowups + answeredQuestions
   const interventionsPerTicket =
     counts.total > 0 ? Number((humanInterventions / counts.total).toFixed(3)) : null
-  const convTexts = listUserFacingMainConversationTexts(c.db)
-  const readTexts = convTexts.length > 0 ? convTexts : listSentOutboxBodies(c.db)
-  const deliveredMessages = readTexts.length
-  const humanReadChars = readTexts.reduce((sum, s) => sum + s.length, 0)
-  const humanReadTokensEst = readTexts.reduce((sum, s) => sum + estimateTokens(s), 0)
+  const { deliveredMessages, humanReadChars, humanReadTokensEst } = getConversationReadMetrics(c.db)
   const firstPassReviews = getFirstPassReviewStats(c.db)
   const firstPassReviewRate =
     firstPassReviews.total > 0
@@ -276,18 +418,22 @@ export function metrics(c: InspectCtx): MetricsView {
       archived: counts.archived,
     },
     assignments: {
-      runs: u.runs,
-      errors,
-      retries: countKind('retry.scheduled'),
-      gaveUp: countKind('retry.gave_up'),
-      durationMs: u.durationMs,
+      runs: ended.runs,
+      errors: ended.errors,
+      retries: journalCounts['retry.scheduled'] ?? 0,
+      gaveUp: journalCounts['retry.gave_up'] ?? 0,
+      durationMs: ended.durationMs,
     },
     outbox: {
-      sent: countKind('outbox.sent'),
-      failed: countKind('outbox.failed'),
-      gaveUp: countKind('outbox.gave_up'),
+      sent: journalCounts['outbox.sent'] ?? 0,
+      failed: journalCounts['outbox.failed'] ?? 0,
+      gaveUp: journalCounts['outbox.gave_up'] ?? 0,
     },
-    usage: { inputTokens: u.inputTokens, outputTokens: u.outputTokens, costUsd: u.costUsd },
+    usage: {
+      inputTokens: ended.inputTokens,
+      outputTokens: ended.outputTokens,
+      costUsd: ended.costUsd,
+    },
     attention: {
       humanInterventions,
       humanFollowups,

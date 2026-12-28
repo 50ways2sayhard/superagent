@@ -922,3 +922,324 @@ test('metrics().attention tracks human interventions, readable volume, and round
   assert.equal(after.firstPassReviewRate, 0.5)
   await hub.close()
 })
+
+test('metrics() preserves exact parity across cold/warm calls, cumulative sessions, null ticket_id errors, and outbox fallback', async () => {
+  const { openStore } = await import('../../src/hub/store/db.ts')
+  const { metrics, usage } = await import('../../src/hub/inspect/usage.ts')
+  const { insertConversationEntry } = await import('../../src/hub/repos/conversations.ts')
+  const { insertOutbox } = await import('../../src/hub/repos/effects.ts')
+  const { insertJournalEntry } = await import('../../src/hub/repos/journal.ts')
+  const { estimateTokens } = await import('../../src/protocol/context.ts')
+
+  const db = openStore(':memory:')
+  try {
+    const ctx = { db, now: () => 10_000 }
+
+    // Seed sent outbox message before any main conversation entry exists.
+    const outboxId = insertOutbox(
+      db,
+      'T-1',
+      { source: 'cli', target: 'main' },
+      'outbox fallback text',
+      1000,
+    )
+    db.prepare('UPDATE outbox SET sent = 1 WHERE id = ?').run(outboxId)
+
+    db.prepare(
+      "INSERT INTO ticket (id, short_name, mandate, channel, created_at) VALUES ('T-1', 't1', 'm1', '{}', 1000), ('T-2', 't2', 'm2', '{}', 1000)",
+    ).run()
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, status, role, prompt, session_ref, created_at)
+       VALUES ('A-1', 'T-1', 'ended', 'work', 'p', 'S-shared', 1000),
+              ('A-2', 'T-1', 'ended', 'work', 'p', 'S-shared', 2000),
+              ('A-3', 'T-2', 'ended', 'work', 'p', 'S-shared', 3000),
+              ('A-4', 'T-2', 'ended', 'work', 'p', NULL, 4000)`,
+    ).run()
+
+    // Cumulative session on T-1 updated twice; same session ID on T-2 must be tracked separately.
+    insertJournalEntry(db, {
+      at: 1000,
+      kind: 'assignment.ended',
+      ticketId: 'T-1',
+      assignmentId: 'A-1',
+      data: {
+        outcome: 'ok',
+        durationMs: 100,
+        usage: { inputTokens: 100, outputTokens: 20, costUsd: 0.1111114, cumulative: true },
+      },
+    })
+    insertJournalEntry(db, {
+      at: 2000,
+      kind: 'assignment.ended',
+      ticketId: 'T-1',
+      assignmentId: 'A-2',
+      data: {
+        outcome: 'error',
+        durationMs: 250,
+        usage: { inputTokens: 300, outputTokens: 60, costUsd: 0.3333336, cumulative: true },
+      },
+    })
+    insertJournalEntry(db, {
+      at: 3000,
+      kind: 'assignment.ended',
+      ticketId: 'T-2',
+      assignmentId: 'A-3',
+      data: {
+        outcome: 'ok',
+        durationMs: 150,
+        usage: { inputTokens: 50, outputTokens: 10, costUsd: 0.0555555, cumulative: true },
+      },
+    })
+    // Cumulative flag with null session_ref falls back to direct accumulation.
+    insertJournalEntry(db, {
+      at: 4000,
+      kind: 'assignment.ended',
+      ticketId: 'T-2',
+      assignmentId: 'A-4',
+      data: {
+        outcome: 'ok',
+        durationMs: 50,
+        usage: { inputTokens: 15, outputTokens: 5, costUsd: 0.01, cumulative: true },
+      },
+    })
+    // Error row with NULL ticket_id must increment assignments.errors without affecting runs/usage.
+    insertJournalEntry(db, {
+      at: 4500,
+      kind: 'assignment.ended',
+      data: {
+        outcome: 'error',
+        durationMs: 999,
+        usage: { inputTokens: 999, outputTokens: 999, costUsd: 9.99 },
+      },
+    })
+    insertJournalEntry(db, { at: 4600, kind: 'retry.scheduled', ticketId: 'T-1', data: {} })
+    insertJournalEntry(db, { at: 4700, kind: 'outbox.sent', ticketId: 'T-1', data: {} })
+    insertJournalEntry(db, { at: 4800, kind: 'outbox.failed', ticketId: 'T-1', data: {} })
+
+    const cold = metrics(ctx)
+    const warm = metrics(ctx)
+    const u = usage(ctx)
+    assert.deepEqual(warm, cold)
+    assert.equal(cold.assignments.runs, u.runs)
+    assert.equal(cold.assignments.durationMs, u.durationMs)
+    assert.equal(cold.assignments.errors, 2)
+    assert.equal(cold.assignments.retries, 1)
+    assert.equal(cold.assignments.gaveUp, 0)
+    assert.equal(cold.outbox.sent, 1)
+    assert.equal(cold.outbox.failed, 1)
+    assert.equal(cold.outbox.gaveUp, 0)
+    assert.deepEqual(cold.usage, {
+      inputTokens: u.inputTokens,
+      outputTokens: u.outputTokens,
+      costUsd: u.costUsd,
+    })
+    assert.equal(cold.usage.inputTokens, 365)
+    assert.equal(cold.usage.outputTokens, 75)
+    assert.equal(cold.usage.costUsd, 0.398889)
+    // Outbox fallback active when deliveredMessages is 0.
+    assert.equal(cold.attention.deliveredMessages, 1)
+    assert.equal(cold.attention.humanReadChars, 'outbox fallback text'.length)
+    assert.equal(cold.attention.humanReadTokensEst, estimateTokens('outbox fallback text'))
+
+    // Once a user-facing main conversation message arrives, switch from outbox fallback to conversation texts.
+    insertConversationEntry(
+      db,
+      { speaker: 'router', to: 'main', text: 'hello human' } as never,
+      5000,
+    )
+    const afterConv = metrics(ctx)
+    assert.equal(afterConv.attention.deliveredMessages, 1)
+    assert.equal(afterConv.attention.humanReadChars, 'hello human'.length)
+    assert.equal(afterConv.attention.humanReadTokensEst, estimateTokens('hello human'))
+  } finally {
+    db.close()
+  }
+})
+
+test('metrics() observes incremental writes from a second SQLite connection', async () => {
+  const { openStore } = await import('../../src/hub/store/db.ts')
+  const { metrics, usage } = await import('../../src/hub/inspect/usage.ts')
+  const { insertConversationEntry } = await import('../../src/hub/repos/conversations.ts')
+  const { insertJournalEntry } = await import('../../src/hub/repos/journal.ts')
+
+  const dbPath = tempDbPath()
+  const db1 = openStore(dbPath)
+  const db2 = openStore(dbPath)
+  try {
+    db1
+      .prepare(
+        "INSERT INTO ticket (id, short_name, mandate, channel, created_at) VALUES ('T-1', 't1', 'm1', '{}', 1000)",
+      )
+      .run()
+    db1
+      .prepare(
+        "INSERT INTO assignment (id, ticket_id, status, role, prompt, session_ref, created_at) VALUES ('A-1', 'T-1', 'ended', 'work', 'p', 'S-1', 1000)",
+      )
+      .run()
+    insertJournalEntry(db1, {
+      at: 1000,
+      kind: 'assignment.ended',
+      ticketId: 'T-1',
+      assignmentId: 'A-1',
+      data: {
+        outcome: 'ok',
+        durationMs: 100,
+        usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.01, cumulative: true },
+      },
+    })
+    insertConversationEntry(db1, { speaker: 'router', to: 'main', text: 'first' } as never, 1000)
+
+    const m1 = metrics({ db: db1, now: () => 2000 })
+    assert.equal(m1.assignments.runs, 1)
+    assert.equal(m1.usage.inputTokens, 100)
+    assert.equal(m1.attention.deliveredMessages, 1)
+    assert.equal(m1.attention.humanReadChars, 'first'.length)
+
+    // Write new rows through the second SQLite connection.
+    db2
+      .prepare(
+        "INSERT INTO assignment (id, ticket_id, status, role, prompt, session_ref, created_at) VALUES ('A-2', 'T-1', 'ended', 'work', 'p', 'S-1', 2000)",
+      )
+      .run()
+    insertJournalEntry(db2, {
+      at: 2000,
+      kind: 'assignment.ended',
+      ticketId: 'T-1',
+      assignmentId: 'A-2',
+      data: {
+        outcome: 'error',
+        durationMs: 200,
+        usage: { inputTokens: 250, outputTokens: 30, costUsd: 0.03, cumulative: true },
+      },
+    })
+    insertConversationEntry(db2, { speaker: 'router', to: 'main', text: 'second' } as never, 2000)
+
+    const m2 = metrics({ db: db1, now: () => 3000 })
+    const u2 = usage({ db: db1, now: () => 3000 })
+    assert.equal(m2.assignments.runs, 2)
+    assert.equal(m2.assignments.errors, 1)
+    assert.equal(m2.assignments.durationMs, 300)
+    assert.deepEqual(m2.usage, {
+      inputTokens: u2.inputTokens,
+      outputTokens: u2.outputTokens,
+      costUsd: u2.costUsd,
+    })
+    assert.equal(m2.usage.inputTokens, 250)
+    assert.equal(m2.attention.deliveredMessages, 2)
+    assert.equal(m2.attention.humanReadChars, 'first'.length + 'second'.length)
+  } finally {
+    db2.close()
+    db1.close()
+  }
+})
+
+test('metrics() strips $.images, runs one grouped journal-kind query, skips hub_state scans, and reads zero old rows on warm calls', async () => {
+  const { openStore } = await import('../../src/hub/store/db.ts')
+  const { metrics } = await import('../../src/hub/inspect/usage.ts')
+  const { insertConversationEntry } = await import('../../src/hub/repos/conversations.ts')
+  const { insertJournalEntry } = await import('../../src/hub/repos/journal.ts')
+  const { setState } = await import('../../src/hub/repos/kv.ts')
+
+  const db = openStore(':memory:')
+  try {
+    const bigImage = 'X'.repeat(32 * 1024)
+    db.prepare(
+      "INSERT INTO ticket (id, short_name, mandate, channel, created_at) VALUES ('T-1', 't1', 'm1', '{}', 1000)",
+    ).run()
+    setState(db, 'ticket_title:T-1', 'Title One')
+    db.prepare(
+      "INSERT INTO assignment (id, ticket_id, status, role, prompt, session_ref, created_at) VALUES ('A-1', 'T-1', 'ended', 'work', 'p', 'S-1', 1000)",
+    ).run()
+    insertJournalEntry(db, {
+      at: 1000,
+      kind: 'assignment.ended',
+      ticketId: 'T-1',
+      assignmentId: 'A-1',
+      data: {
+        outcome: 'ok',
+        durationMs: 50,
+        usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.01 },
+      },
+    })
+    insertJournalEntry(db, { at: 1100, kind: 'retry.scheduled', ticketId: 'T-1', data: {} })
+    insertJournalEntry(db, { at: 1200, kind: 'outbox.sent', ticketId: 'T-1', data: {} })
+    insertConversationEntry(
+      db,
+      {
+        speaker: 'router',
+        to: 'main',
+        text: 'reply with image',
+        images: [{ data: bigImage }],
+      } as never,
+      1300,
+    )
+
+    const recorded: { sql: string; rowCount: number; bodies: string[] }[] = []
+    const origPrepare = db.prepare.bind(db)
+    ;(db as unknown as { prepare: typeof db.prepare }).prepare = ((sql: string) => {
+      const stmt = origPrepare(sql)
+      const origAll = stmt.all.bind(stmt)
+      const origGet = stmt.get.bind(stmt)
+      stmt.all = ((...args: unknown[]) => {
+        const rows = origAll(...(args as [])) as { body?: string }[]
+        const bodies = /FROM\s+conversation\b/i.test(sql)
+          ? rows.map((r) => (typeof r?.body === 'string' ? r.body : ''))
+          : []
+        recorded.push({ sql, rowCount: rows.length, bodies })
+        return rows
+      }) as typeof stmt.all
+      stmt.get = ((...args: unknown[]) => {
+        const row = origGet(...(args as []))
+        recorded.push({ sql, rowCount: row ? 1 : 0, bodies: [] })
+        return row
+      }) as typeof stmt.get
+      return stmt
+    }) as typeof db.prepare
+
+    try {
+      // Cold call
+      metrics({ db, now: () => 2000 })
+      const coldQueries = [...recorded]
+      const convQueriesCold = coldQueries.filter((q) => /FROM\s+conversation\b/i.test(q.sql))
+      assert.equal(convQueriesCold.length, 1)
+      assert.ok(convQueriesCold[0].sql.includes("json_remove(body, '$.images')"))
+      assert.equal(convQueriesCold[0].rowCount, 1)
+      assert.equal(convQueriesCold[0].bodies[0].includes(bigImage), false)
+
+      const groupedJournalQueriesCold = coldQueries.filter(
+        (q) => /FROM\s+journal\b/i.test(q.sql) && /GROUP\s+BY\s+kind/i.test(q.sql),
+      )
+      assert.equal(groupedJournalQueriesCold.length, 1)
+      assert.equal(
+        coldQueries.some((q) => /FROM\s+journal\s+WHERE\s+kind\s*=\s*\?/i.test(q.sql)),
+        false,
+      )
+      assert.equal(
+        coldQueries.some((q) => /FROM\s+hub_state\b/i.test(q.sql)),
+        false,
+      )
+      assert.equal(
+        coldQueries.some((q) => /SELECT\s+id,\s*session_ref\s+FROM\s+assignment\b/i.test(q.sql)),
+        false,
+      )
+
+      // Warm call must read zero old conversation or assignment.ended rows
+      recorded.length = 0
+      metrics({ db, now: () => 2000 })
+      const warmConv = recorded.filter((q) => /FROM\s+conversation\b/i.test(q.sql))
+      const warmEnded = recorded.filter((q) => /assignment\.ended/i.test(q.sql))
+      assert.equal(warmConv.length, 1)
+      assert.equal(warmConv[0].rowCount, 0)
+      assert.equal(warmEnded.length, 1)
+      assert.equal(warmEnded[0].rowCount, 0)
+      assert.equal(
+        recorded.some((q) => /FROM\s+hub_state\b/i.test(q.sql)),
+        false,
+      )
+    } finally {
+      db.prepare = origPrepare
+    }
+  } finally {
+    db.close()
+  }
+})
