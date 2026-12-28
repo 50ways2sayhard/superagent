@@ -1015,9 +1015,19 @@ test('superagent setup supports hidden TTY key entry without echoing the secret 
 
   const api = new Client({ hub: `http://127.0.0.1:${port}`, token: clientCfg.token })
 
-  const makeMockTty = (): HiddenInputStream & EventEmitter => {
+  const makeMockTty = (): HiddenInputStream & EventEmitter & { ready: Promise<void> } => {
     const ee = new EventEmitter()
+    const ready = new Promise<void>((resolve) => {
+      const onNewListener = (event: string | symbol) => {
+        if (event === 'data') {
+          ee.off('newListener', onNewListener)
+          queueMicrotask(resolve)
+        }
+      }
+      ee.on('newListener', onNewListener)
+    })
     return Object.assign(ee, {
+      ready,
       isTTY: true,
       isRaw: false,
       setRawMode(mode: boolean) {
@@ -1025,7 +1035,7 @@ test('superagent setup supports hidden TTY key entry without echoing the secret 
       },
       resume() {},
       pause() {},
-    }) as HiddenInputStream & EventEmitter
+    }) as HiddenInputStream & EventEmitter & { ready: Promise<void> }
   }
 
   // 1. Ctrl+C during hidden prompt cancels cleanly with exit code 130.
@@ -1041,7 +1051,7 @@ test('superagent setup supports hidden TTY key entry without echoing the secret 
       env: {},
     },
   )
-  await new Promise((r) => setTimeout(r, 20))
+  await Promise.race([cancelTty.ready, cancelPromise])
   cancelTty.emit('data', '\u0003')
   assert.equal(await cancelPromise, 130)
   assert.match(cancelOut, /Anthropic API key: /)
@@ -1060,7 +1070,7 @@ test('superagent setup supports hidden TTY key entry without echoing the secret 
       env: {},
     },
   )
-  await new Promise((r) => setTimeout(r, 20))
+  await Promise.race([tty.ready, runPromise])
   tty.emit('data', `${secretKey}\r`)
   assert.equal(await runPromise, 0)
   assert.match(stderrOut, /Anthropic API key: /)
