@@ -622,6 +622,17 @@ class _LobeShellViewState extends State<LobeShellView> {
               onDragDelta: (dx) {
                 final delta = isRtl ? -dx : dx;
                 final cubit = context.read<ShellLayoutCubit>();
+                cubit.setLeftSidebarWidth(
+                  cubit.state.leftSidebarWidth + delta,
+                  persist: false,
+                );
+              },
+              onDragEnd: () {
+                context.read<ShellLayoutCubit>().persistLeftSidebarWidth();
+              },
+              onKeyboardDelta: (dx) {
+                final delta = isRtl ? -dx : dx;
+                final cubit = context.read<ShellLayoutCubit>();
                 cubit.setLeftSidebarWidth(cubit.state.leftSidebarWidth + delta);
               },
               onStepWidth: (delta) {
@@ -655,6 +666,17 @@ class _LobeShellViewState extends State<LobeShellView> {
               menuAnchor: AlignmentDirectional.centerEnd,
               childAnchor: AlignmentDirectional.centerStart,
               onDragDelta: (dx) {
+                final delta = isRtl ? -dx : dx;
+                final cubit = context.read<ShellLayoutCubit>();
+                final current = cubit.state.rightInspectorWide
+                    ? viewport.rightDockWidth
+                    : cubit.state.rightInspectorWidth;
+                cubit.setRightInspectorWidth(current - delta, persist: false);
+              },
+              onDragEnd: () {
+                context.read<ShellLayoutCubit>().persistRightInspectorWidth();
+              },
+              onKeyboardDelta: (dx) {
                 final delta = isRtl ? -dx : dx;
                 final cubit = context.read<ShellLayoutCubit>();
                 final current = cubit.state.rightInspectorWide
@@ -1268,6 +1290,8 @@ class _PaneResizeHandle extends StatefulWidget {
   final AlignmentGeometry menuAnchor;
   final AlignmentGeometry childAnchor;
   final ValueChanged<double> onDragDelta;
+  final VoidCallback onDragEnd;
+  final ValueChanged<double> onKeyboardDelta;
   final ValueChanged<double> onStepWidth;
   final VoidCallback onResetWidth;
 
@@ -1282,6 +1306,8 @@ class _PaneResizeHandle extends StatefulWidget {
     required this.menuAnchor,
     required this.childAnchor,
     required this.onDragDelta,
+    required this.onDragEnd,
+    required this.onKeyboardDelta,
     required this.onStepWidth,
     required this.onResetWidth,
   });
@@ -1295,6 +1321,18 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
   bool _hovered = false;
   bool _focused = false;
   bool _dragging = false;
+  bool _dragUpdated = false;
+
+  void _finishDrag() {
+    final shouldCommit = _dragging && _dragUpdated;
+    if (_dragging) {
+      setState(() => _dragging = false);
+    }
+    _dragUpdated = false;
+    if (shouldCommit) {
+      widget.onDragEnd();
+    }
+  }
 
   @override
   void initState() {
@@ -1407,7 +1445,7 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
           actions: <Type, Action<Intent>>{
             _ResizePaneIntent: CallbackAction<_ResizePaneIntent>(
               onInvoke: (intent) {
-                widget.onDragDelta(intent.dx);
+                widget.onKeyboardDelta(intent.dx);
                 return null;
               },
             ),
@@ -1429,11 +1467,15 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
             onTap: controller.toggle,
             onHorizontalDragStart: (_) {
               controller.hide();
+              _dragUpdated = false;
               setState(() => _dragging = true);
             },
-            onHorizontalDragUpdate: (d) => widget.onDragDelta(d.delta.dx),
-            onHorizontalDragEnd: (_) => setState(() => _dragging = false),
-            onHorizontalDragCancel: () => setState(() => _dragging = false),
+            onHorizontalDragUpdate: (d) {
+              _dragUpdated = true;
+              widget.onDragDelta(d.delta.dx);
+            },
+            onHorizontalDragEnd: (_) => _finishDrag(),
+            onHorizontalDragCancel: _finishDrag,
             child: SizedBox(
               width: 6,
               child: Center(

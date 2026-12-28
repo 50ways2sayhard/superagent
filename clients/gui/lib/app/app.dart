@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
     show GlobalCupertinoLocalizations;
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     show GlobalWidgetsLocalizations;
@@ -247,34 +248,17 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
                   BlocSelector<
                     GovernanceBloc,
                     GovernanceState,
-                    Map<String, SourceDisplayMeta>
+                    _SourceDisplaySnapshot
                   >(
-                    selector: (gov) {
-                      final out = <String, SourceDisplayMeta>{};
-                      for (final intg in gov.integrations) {
-                        if (intg.isPlugin) {
-                          final src = intg.pluginSourceName?.toLowerCase();
-                          if (src == null || src.isEmpty) continue;
-                          final display = intg.effectiveDisplay;
-                          out[src] = SourceDisplayMeta(
-                            source: src,
-                            label: display?.label ?? intg.name,
-                            avatar: display?.avatar,
-                            accentColorHex: display?.accentColor,
-                            humanChannel: intg.status.pluginMeta?.humanChannel,
-                            integrationId: intg.id,
-                          );
-                        }
-                      }
-                      return out;
-                    },
-                    builder: (context, sourceMap) => SourceDisplayScope(
-                      sources: sourceMap,
+                    selector: _selectSourceDisplaySnapshot,
+                    builder: (context, snapshot) => SourceDisplayScope(
+                      sources: snapshot.sources,
                       child: child ?? const SizedBox.shrink(),
                     ),
                   ),
             ),
             home: BlocBuilder<ConnectionBloc, HubConnectionState>(
+              buildWhen: _shouldRebuildRootHome,
               builder: (context, conn) {
                 final titleColor = Theme.of(context).colorScheme.primary
                     .withValues(alpha: 1.0);
@@ -322,6 +306,88 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
 }
 
 const String _appTitle = 'SuperAgent';
+
+class _SourceDisplaySnapshot {
+  final Map<String, SourceDisplayMeta> sources;
+
+  const _SourceDisplaySnapshot(this.sources);
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _SourceDisplaySnapshot) return false;
+    return mapEquals(sources, other.sources);
+  }
+
+  @override
+  int get hashCode => Object.hashAllUnordered(
+    sources.entries.map((e) => Object.hash(e.key, e.value)),
+  );
+}
+
+_SourceDisplaySnapshot _selectSourceDisplaySnapshot(GovernanceState gov) {
+  Map<String, SourceDisplayMeta>? out;
+  for (final intg in gov.integrations) {
+    if (intg.isPlugin) {
+      final src = intg.pluginSourceName?.toLowerCase();
+      if (src == null || src.isEmpty) continue;
+      final display = intg.effectiveDisplay;
+      (out ??= <String, SourceDisplayMeta>{})[src] = SourceDisplayMeta(
+        source: src,
+        label: display?.label ?? intg.name,
+        avatar: display?.avatar,
+        accentColorHex: display?.accentColor,
+        humanChannel: intg.status.pluginMeta?.humanChannel,
+        integrationId: intg.id,
+      );
+    }
+  }
+  if (out == null) {
+    return const _SourceDisplaySnapshot(<String, SourceDisplayMeta>{});
+  }
+  return _SourceDisplaySnapshot(out);
+}
+
+enum _RootHomeRoute { shell, localBootstrap, autoConnecting, connect }
+
+_RootHomeRoute _resolveRootHomeRoute(HubConnectionState conn) {
+  if (conn.isConnected && !conn.switchingHub) {
+    return _RootHomeRoute.shell;
+  }
+  if (conn.localHubSupported &&
+      (conn.mode == HubConnectionMode.local || conn.switchingHub) &&
+      (conn.isLocalBootstrapping ||
+          conn.localBootstrapStage == LocalHubBootstrapStage.needsInit ||
+          conn.localBootstrapStage == LocalHubBootstrapStage.failed)) {
+    return _RootHomeRoute.localBootstrap;
+  }
+  if (!conn.switchingHub &&
+      conn.phase == HubConnectionPhase.connecting &&
+      conn.hubUrl.trim().isNotEmpty &&
+      conn.token.trim().isNotEmpty) {
+    return _RootHomeRoute.autoConnecting;
+  }
+  return _RootHomeRoute.connect;
+}
+
+bool _shouldRebuildRootHome(HubConnectionState prev, HubConnectionState curr) {
+  final prevRoute = _resolveRootHomeRoute(prev);
+  final currRoute = _resolveRootHomeRoute(curr);
+  if (prevRoute != currRoute) return true;
+  return switch (currRoute) {
+    _RootHomeRoute.shell || _RootHomeRoute.connect => false,
+    _RootHomeRoute.autoConnecting => prev.hubUrl != curr.hubUrl,
+    _RootHomeRoute.localBootstrap =>
+      prev.localBootstrapStage != curr.localBootstrapStage ||
+          prev.localFailureKind != curr.localFailureKind ||
+          prev.canCancelSwitch != curr.canCancelSwitch ||
+          prev.localInspection?.dataDir != curr.localInspection?.dataDir ||
+          prev.errorMessage != curr.errorMessage ||
+          prev.localLogTail != curr.localLogTail ||
+          prev.localLogFile != curr.localLogFile ||
+          prev.hubUrl != curr.hubUrl,
+  };
+}
 
 String _formatPageTitle(String viewTitle) {
   final trimmed = viewTitle.trim();

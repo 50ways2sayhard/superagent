@@ -829,30 +829,46 @@ class ShellLayoutCubit extends Cubit<ShellLayoutState> {
     }
   }
 
-  void setLeftSidebarWidth(double width) {
+  void setLeftSidebarWidth(double width, {bool persist = true}) {
     final clamped = width.clamp(
       ShellLayoutState.minLeftSidebarWidth,
       ShellLayoutState.maxLeftSidebarWidth,
     );
     if ((clamped - state.leftSidebarWidth).abs() < 0.5) return;
     emit(state.copyWith(leftSidebarWidth: clamped));
-    final storage = _storage;
-    if (storage != null) {
-      unawaited(storage.saveLeftSidebarWidth(clamped));
+    if (persist) {
+      persistLeftSidebarWidth();
     }
   }
 
-  void setRightInspectorWidth(double width) {
+  void persistLeftSidebarWidth() {
+    final storage = _storage;
+    if (storage != null) {
+      unawaited(storage.saveLeftSidebarWidth(state.leftSidebarWidth));
+    }
+  }
+
+  void setRightInspectorWidth(double width, {bool persist = true}) {
     final clamped = width.clamp(
       ShellLayoutState.minRightInspectorWidth,
       ShellLayoutState.maxRightInspectorWidth,
     );
+    if (!state.rightInspectorWide &&
+        (clamped - state.rightInspectorWidth).abs() < 0.5) {
+      return;
+    }
     emit(
       state.copyWith(rightInspectorWidth: clamped, rightInspectorWide: false),
     );
+    if (persist) {
+      persistRightInspectorWidth();
+    }
+  }
+
+  void persistRightInspectorWidth() {
     final storage = _storage;
     if (storage != null) {
-      unawaited(storage.saveRightInspectorWidth(clamped));
+      unawaited(storage.saveRightInspectorWidth(state.rightInspectorWidth));
     }
   }
 
