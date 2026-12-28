@@ -269,6 +269,363 @@ void main() {
         expect(fake.calls, contains('hooks/save:global-audit'));
       },
     );
+
+    for (final size in const [Size(1280, 900), Size(420, 800)]) {
+      testWidgets(
+        'HookEditorDialog renders clean header/sections on ${size.width.toInt()}x${size.height.toInt()} without overflow',
+        (tester) async {
+          SharedPreferences.setMockInitialValues({});
+          final storage = ConnectionStorage(
+            await SharedPreferences.getInstance(),
+          );
+          final fake = FakeTransport(
+            initialProjects: const [
+              ProjectView(
+                id: 'prj_1',
+                name: 'superagent',
+                kind: 'local',
+                path: '/tmp/superagent',
+              ),
+            ],
+          );
+          final connBloc = ConnectionBloc(
+            clientFactory: ({required baseUrl, required token}) => fake,
+            storage: storage,
+          );
+          final govBloc = GovernanceBloc(connection: connBloc);
+          final scroll = ScrollController();
+
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(() async {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+            scroll.dispose();
+            await govBloc.close();
+            await connBloc.close();
+          });
+
+          await tester.pumpWidget(
+            MaterialApp(
+              home: FTheme(
+                data: systemCjkDarkDesktopTheme,
+                child: ActionToastHost(
+                  child: MultiBlocProvider(
+                    providers: [
+                      BlocProvider.value(value: connBloc),
+                      BlocProvider.value(value: govBloc),
+                    ],
+                    child: Scaffold(
+                      body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                        builder: (_, conn) =>
+                            BlocBuilder<GovernanceBloc, GovernanceState>(
+                              builder: (_, gov) => HooksStage(
+                                conn: conn,
+                                gov: gov,
+                                scrollController: scroll,
+                              ),
+                            ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          connBloc.add(
+            const ConnectionRequested(
+              hubUrl: 'http://127.0.0.1:7788',
+              token: 'admin-token',
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byKey(const Key('shell.hooks.createButton')));
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const Key('hooks.editor.enabled')), findsOneWidget);
+          expect(find.byKey(const Key('hooks.editor.scope')), findsOneWidget);
+          expect(find.byKey(const Key('hooks.editor.project')), findsOneWidget);
+          expect(
+            find.byKey(const Key('hooks.editor.event.completed')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('hooks.editor.event.cancelled')),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('SA_HOOK_CONTEXT_FILE'),
+            findsAtLeastNWidgets(1),
+          );
+          expect(
+            find.byKey(const Key('hooks.editor.advancedToggle')),
+            findsOneWidget,
+          );
+          // Advanced options stay collapsed by default when creating a hook.
+          expect(find.byKey(const Key('hooks.editor.cwd')), findsNothing);
+
+          // Enabled label must stay on a single horizontal line (no vertical wrap).
+          final enabledLabel = tester.getSize(
+            find.descendant(
+              of: find.byKey(const Key('hooks.editor.dialog')),
+              matching: find.text('启用'),
+            ),
+          );
+          expect(enabledLabel.height, lessThan(24));
+
+          await tester.tap(find.byKey(const Key('hooks.editor.cancel')));
+          await tester.pumpAndSettle();
+        },
+      );
+    }
+
+    testWidgets(
+      'HookEditorDialog saves customized trigger events, enabled state, and advanced options',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              id: 'prj_1',
+              name: 'superagent',
+              kind: 'local',
+              path: '/tmp/superagent',
+            ),
+          ],
+        );
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final scroll = ScrollController();
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          scroll.dispose();
+          await govBloc.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkDarkDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                  ],
+                  child: Scaffold(
+                    body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                      builder: (_, conn) =>
+                          BlocBuilder<GovernanceBloc, GovernanceState>(
+                            builder: (_, gov) => HooksStage(
+                              conn: conn,
+                              gov: gov,
+                              scrollController: scroll,
+                            ),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.hooks.createButton')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.name')),
+          '自定义清理',
+        );
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.id')),
+          'custom-cleanup',
+        );
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.command')),
+          './scripts/custom.sh',
+        );
+        // Toggle enabled off, uncheck completed, check cancelled.
+        await tester.tap(find.byKey(const Key('hooks.editor.enabled')));
+        await tester.tap(find.byKey(const Key('hooks.editor.event.completed')));
+        await tester.tap(find.byKey(const Key('hooks.editor.event.cancelled')));
+        await tester.pumpAndSettle();
+
+        // Expand advanced options and customize all four fields.
+        await tester.tap(find.byKey(const Key('hooks.editor.advancedToggle')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('hooks.editor.cwd')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.cwd')),
+          'hub_dir',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('hooks.editor.timeout')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.timeout')),
+          '120',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('hooks.editor.priority')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.priority')),
+          '25',
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('hooks.editor.visibility')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('hooks.editor.visibility')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('仅失败时告警').last);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('hooks.editor.save')));
+        await tester.pumpAndSettle();
+
+        final saved = fake.currentHooks.singleWhere(
+          (h) => h.id == 'custom-cleanup',
+        );
+        expect(saved.name, '自定义清理');
+        expect(saved.enabled, isFalse);
+        expect(saved.scope, 'project');
+        expect(saved.projectId, 'prj_1');
+        expect(saved.on, ['plan.cancelled']);
+        expect(saved.action.command, './scripts/custom.sh');
+        expect(saved.action.cwd, 'hub_dir');
+        expect(saved.action.timeoutMs, 120000);
+        expect(saved.priority, 25);
+        expect(saved.visibility, 'on_failure');
+      },
+    );
+
+    testWidgets(
+      'HookEditorDialog auto-expands advanced options when editing customized hook',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              id: 'prj_1',
+              name: 'superagent',
+              kind: 'local',
+              path: '/tmp/superagent',
+            ),
+          ],
+        );
+        fake.currentHooks = const [
+          HookConfigView(
+            id: 'adv-hook',
+            name: '高级钩子',
+            enabled: true,
+            scope: 'global',
+            on: ['plan.completed'],
+            priority: 42,
+            action: HookCommandActionView(
+              command: 'echo hi',
+              cwd: 'hub_dir',
+              timeoutMs: 90000,
+            ),
+            visibility: 'silent',
+          ),
+        ];
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final scroll = ScrollController();
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          scroll.dispose();
+          await govBloc.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkDarkDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                  ],
+                  child: Scaffold(
+                    body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                      builder: (_, conn) =>
+                          BlocBuilder<GovernanceBloc, GovernanceState>(
+                            builder: (_, gov) => HooksStage(
+                              conn: conn,
+                              gov: gov,
+                              scrollController: scroll,
+                            ),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('编辑'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsOneWidget);
+        expect(find.text('编辑生命周期 Hook'), findsOneWidget);
+        expect(find.byKey(const Key('hooks.editor.cwd')), findsOneWidget);
+        expect(find.byKey(const Key('hooks.editor.timeout')), findsOneWidget);
+        expect(find.byKey(const Key('hooks.editor.priority')), findsOneWidget);
+        expect(
+          find.byKey(const Key('hooks.editor.visibility')),
+          findsOneWidget,
+        );
+      },
+    );
   });
 
   group('PlanHooksPanel', () {
