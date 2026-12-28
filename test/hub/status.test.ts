@@ -682,3 +682,41 @@ test('status() returns identical fallback titles when historical tickets exist w
     `expected filtered input lookup by missingTitleIds, got: ${inputGroupQueries[0]}`,
   )
 })
+
+test('status() excludes deleted ticket IDs referenced by dead effects from first-input lookup', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const now = () => 1_700_000_000_000
+  seedTicket(db, {
+    id: 'T-live-fallback',
+    shortName: 'live-fallback',
+    createdAt: 100,
+    input: { title: 'Live Fallback Title', text: 'Body text' },
+    assignment: { id: 'A-live-1', status: 'ended', reportStatus: 'ready' },
+  })
+  db.prepare(
+    'INSERT INTO effect (kind, payload, next_at, done, last_error) VALUES (?, ?, ?, -1, ?)',
+  ).run('relay', JSON.stringify({ ticketId: 'T-deleted-ghost' }), 100, 'err-deleted')
+
+  const spy = instrumentDb(db)
+  const insp = inspector({ db, now })
+  const st = insp.status()
+
+  assert.equal(st.code, 2)
+  assert.deepEqual(
+    st.items.map((i) => ({ kind: i.kind, ticketId: i.ticketId, title: i.title })),
+    [
+      { kind: 'effect_gave_up', ticketId: 'T-deleted-ghost', title: undefined },
+      { kind: 'ticket_needs_person', ticketId: 'T-live-fallback', title: 'Live Fallback Title' },
+    ],
+  )
+
+  const inputGroupQueries = spy.queries.filter((q) => /FROM input/i.test(q) && /GROUP BY/i.test(q))
+  assert.equal(inputGroupQueries.length, 1)
+  assert.match(
+    inputGroupQueries[0],
+    /WHERE ticket_id IN \(\?\)/i,
+    `expected input lookup to include only the 1 existing ticket ID, got: ${inputGroupQueries[0]}`,
+  )
+})

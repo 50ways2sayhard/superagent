@@ -146,8 +146,11 @@ export function status(c: InspectCtx): StatusView {
       if (missingShortNameIds.length > 0) {
         extraShortNames = listTicketShortNamesByIds(c.db, missingShortNameIds)
       }
-      if (missingTitleIds.some((id) => openShortNames.has(id) || extraShortNames.has(id))) {
-        firstInputs = listFirstTicketInputSummaries(c.db, missingTitleIds)
+      const resolvableMissingTitleIds = missingTitleIds.filter(
+        (id) => openShortNames.has(id) || extraShortNames.has(id),
+      )
+      if (resolvableMissingTitleIds.length > 0) {
+        firstInputs = listFirstTicketInputSummaries(c.db, resolvableMissingTitleIds)
       }
     }
 
