@@ -47,6 +47,7 @@ import { plugin } from './commands/plugin.ts'
 import { login, logout, pause, resume, user, whoami } from './commands/admin.ts'
 import { daemon } from './commands/daemon.ts'
 import { init } from './commands/init.ts'
+import { setup } from './commands/setup.ts'
 
 type Command = (api: Client, o: Opts, rest: string[]) => Promise<number>
 
@@ -81,6 +82,7 @@ const COMMANDS: Record<string, Command> = {
   pause,
   resume,
   whoami,
+  setup,
 }
 
 const rawArgv = process.argv.slice(2)
