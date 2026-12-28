@@ -405,7 +405,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                           bottomInset: compactNavInset + composerInset,
                           startInset: toastStartInset,
                           endInset: toastEndInset,
-                          child: child!,
+                          child: TicketActionOutcomeListener(child: child!),
                         );
                       },
                       child: Stack(
