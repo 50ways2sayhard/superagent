@@ -37,6 +37,16 @@ function appendReply(entry) {
   }
 }
 
+function appendConcurrencyEvent(phase, event) {
+  if (config.concurrencyLogFile) {
+    appendFileSync(
+      config.concurrencyLogFile,
+      `${JSON.stringify({ phase, id: initializedMeta.integrationId || String(process.pid), pid: process.pid, event, at: Date.now() })}\n`,
+      'utf8',
+    )
+  }
+}
+
 function handleModeAfterInit() {
   const mode = config.mode || 'interactive'
   if (mode === 'crash_once' && initializedMeta.dataDir) {
@@ -120,7 +130,8 @@ function handleMessage(raw) {
     }
     failSendCount = config.failFirstSend ? 1 : 0
     const sourceName = typeof config.sourceName === 'string' ? config.sourceName : 'fakeext'
-    const reply = () =>
+    const reply = () => {
+      appendConcurrencyEvent('init', 'exit')
       sendResult(msg.id, {
         protocolVersion: 'sa-ext/v1',
         plugin: {
@@ -152,6 +163,8 @@ function handleMessage(raw) {
           ],
         },
       })
+    }
+    appendConcurrencyEvent('init', 'enter')
     const initDelayMs = Number(config.initDelayMs || 0)
     if (initDelayMs > 0) {
       setTimeout(reply, initDelayMs)
@@ -234,7 +247,9 @@ function handleMessage(raw) {
   if (msg.method === 'shutdown') {
     const delayMs = Number(config.shutdownDelayMs || 0)
     if (cmdTimer) clearInterval(cmdTimer)
+    appendConcurrencyEvent('shutdown', 'enter')
     const finish = () => {
+      appendConcurrencyEvent('shutdown', 'exit')
       sendResult(msg.id, { ok: true })
       stopping = true
       setImmediate(() => process.exit(0))

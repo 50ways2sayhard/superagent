@@ -1,16 +1,26 @@
 // Regression tests for bounded-concurrency integration and plugin lifecycle syncs:
-// - IntegrationRegistry.start() parallel plugin startup (< 1,000ms for 4x500ms at concurrency 4)
-// - Bounded-wave execution when concurrency < plugin count
+// - IntegrationRegistry.start() parallel plugin startup (direct peak concurrency + relaxed wall-clock bound)
+// - Bounded-wave execution when concurrency < plugin count (direct maxConcurrent === 2 assertion)
 // - Hung plugin timeout isolation (healthy peers still reach connected state)
 // - Deduplicated vault.summarize calls during PluginDriverManager.sync
-// - Serialized overlapping PluginDriverManager.sync calls for the same plugin ID
+// - Serialized overlapping PluginDriverManager.sync and logoutAuth calls for the same plugin ID
 // - Parallel stop/reload in PluginDriverManager and parallel MCP + plugin sync in IntegrationRegistry
 // - Concurrent stdio client closes in McpDriverManager.sync
+// - PluginDriverManager.close() / McpDriverManager.close() draining in-flight stops and syncQueue without leaking children
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { McpDriverManager } from '../../src/adapters/sources/mcp/driver.ts'
 import { PluginDriverManager } from '../../src/adapters/sources/plugin/driver.ts'
 import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
@@ -21,6 +31,52 @@ import type { CredentialVault, VaultCredentialSummary } from '../../src/domain/v
 const FAKE_PLUGIN = resolve(import.meta.dirname, '../support/fake-ext-plugin.mjs')
 const FAKE_MCP = resolve(import.meta.dirname, '../support/fake-mcp-server.mjs')
 
+interface ConcurrencyEvent {
+  phase: string
+  id: string
+  pid?: number
+  event: 'enter' | 'exit'
+  at: number
+}
+
+function makeTempLogFile(t: { after: (fn: () => void) => void }, name = 'events.ndjson'): string {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-sync-conc-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return join(dir, name)
+}
+
+function readConcurrencyEvents(logFile: string, phase?: string): ConcurrencyEvent[] {
+  if (!existsSync(logFile)) return []
+  return readFileSync(logFile, 'utf8')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as ConcurrencyEvent)
+    .filter((ev) => (phase ? ev.phase === phase : true))
+}
+
+function measurePeakConcurrency(
+  logFile: string,
+  phase?: string,
+): { maxConcurrent: number; enters: number; exits: number } {
+  const events = readConcurrencyEvents(logFile, phase)
+  let active = 0
+  let maxConcurrent = 0
+  let enters = 0
+  let exits = 0
+  for (const ev of events) {
+    if (ev.event === 'enter') {
+      active += 1
+      enters += 1
+      if (active > maxConcurrent) maxConcurrent = active
+    } else if (ev.event === 'exit') {
+      active -= 1
+      exits += 1
+    }
+  }
+  return { maxConcurrent, enters, exits }
+}
+
 function makePluginConfig(
   id: string,
   opts?: {
@@ -30,6 +86,7 @@ function makePluginConfig(
     hangInit?: boolean
     shutdownDelayMs?: number
     pluginName?: string
+    concurrencyLogFile?: string
   },
 ): IntegrationConfig {
   return {
@@ -47,14 +104,16 @@ function makePluginConfig(
         ...(opts?.initDelayMs !== undefined ? { initDelayMs: opts.initDelayMs } : {}),
         ...(opts?.hangInit ? { hangInit: true } : {}),
         ...(opts?.shutdownDelayMs !== undefined ? { shutdownDelayMs: opts.shutdownDelayMs } : {}),
+        ...(opts?.concurrencyLogFile ? { concurrencyLogFile: opts.concurrencyLogFile } : {}),
       },
     },
   }
 }
 
-test('IntegrationRegistry.start spawns 4 plugins (500ms init each) in under 1,000ms at concurrency 4', async (t) => {
+test('IntegrationRegistry.start spawns 4 plugins concurrently at concurrency 4', async (t) => {
+  const logFile = makeTempLogFile(t)
   const configs = ['p1', 'p2', 'p3', 'p4'].map((id) =>
-    makePluginConfig(id, { initDelayMs: 500, timeoutMs: 5_000 }),
+    makePluginConfig(id, { initDelayMs: 300, timeoutMs: 5_000, concurrencyLogFile: logFile }),
   )
   const registry = new IntegrationRegistry({
     initial: configs,
@@ -67,16 +126,25 @@ test('IntegrationRegistry.start spawns 4 plugins (500ms init each) in under 1,00
   await registry.start()
   const elapsedMs = Date.now() - startedAt
 
-  // Sequential sum is >= 2,000ms; parallel wave at concurrency 4 must complete in under 1,000ms.
-  assert.ok(elapsedMs < 1_000, `expected parallel start < 1000ms, took ${elapsedMs}ms`)
+  const peak = measurePeakConcurrency(logFile, 'init')
+  assert.equal(peak.enters, 4)
+  assert.equal(peak.exits, 4)
+  assert.equal(
+    peak.maxConcurrent,
+    4,
+    `expected peak init concurrency of 4, measured ${peak.maxConcurrent}`,
+  )
+  // Peak concurrency is directly asserted above; generous wall-clock ceiling avoids CI load flakes while catching hangs.
+  assert.ok(elapsedMs < 2_500, `expected parallel start < 2500ms, took ${elapsedMs}ms`)
   for (const id of ['p1', 'p2', 'p3', 'p4']) {
     assert.equal(registry.get(id)?.status.state, 'connected')
   }
 })
 
-test('PluginDriverManager.sync bounds concurrency into waves when concurrency < plugin count', async (t) => {
+test('PluginDriverManager.sync bounds peak concurrency to 2 when concurrency < plugin count', async (t) => {
+  const logFile = makeTempLogFile(t)
   const configs = ['w1', 'w2', 'w3', 'w4'].map((id) =>
-    makePluginConfig(id, { initDelayMs: 250, timeoutMs: 5_000 }),
+    makePluginConfig(id, { initDelayMs: 200, timeoutMs: 5_000, concurrencyLogFile: logFile }),
   )
   const driver = new PluginDriverManager({
     publicUrl: 'http://127.0.0.1:0',
@@ -88,9 +156,15 @@ test('PluginDriverManager.sync bounds concurrency into waves when concurrency < 
   await driver.sync(configs)
   const elapsedMs = Date.now() - startedAt
 
-  // 4 plugins x 250ms at concurrency 2 => 2 waves (~500ms), definitely >= 450ms and < 950ms.
-  assert.ok(elapsedMs >= 450, `expected >= 2 waves (>= 450ms), took ${elapsedMs}ms`)
-  assert.ok(elapsedMs < 950, `expected bounded waves (< 950ms), took ${elapsedMs}ms`)
+  const peak = measurePeakConcurrency(logFile, 'init')
+  assert.equal(peak.enters, 4)
+  assert.equal(peak.exits, 4)
+  assert.equal(
+    peak.maxConcurrent,
+    2,
+    `expected bounded peak concurrency of 2, measured ${peak.maxConcurrent}`,
+  )
+  assert.ok(elapsedMs < 2_500, `expected bounded waves < 2500ms, took ${elapsedMs}ms`)
   for (const id of ['w1', 'w2', 'w3', 'w4']) {
     assert.equal(driver.getStatus(id).state, 'connected')
   }
@@ -98,10 +172,10 @@ test('PluginDriverManager.sync bounds concurrency into waves when concurrency < 
 
 test('PluginDriverManager.sync isolates a hung plugin so healthy peers reach connected state independently', async (t) => {
   const configs = [
-    makePluginConfig('hung', { hangInit: true, timeoutMs: 700 }),
-    makePluginConfig('ok1', { initDelayMs: 30, timeoutMs: 5_000 }),
-    makePluginConfig('ok2', { initDelayMs: 30, timeoutMs: 5_000 }),
-    makePluginConfig('ok3', { initDelayMs: 30, timeoutMs: 5_000 }),
+    makePluginConfig('hung', { hangInit: true, timeoutMs: 450 }),
+    makePluginConfig('ok1', { initDelayMs: 20, timeoutMs: 5_000 }),
+    makePluginConfig('ok2', { initDelayMs: 20, timeoutMs: 5_000 }),
+    makePluginConfig('ok3', { initDelayMs: 20, timeoutMs: 5_000 }),
   ]
   const connectedAt = new Map<string, number>()
   let hungErroredAt: number | undefined
@@ -140,7 +214,7 @@ test('PluginDriverManager.sync isolates a hung plugin so healthy peers reach con
       `expected ${id} to connect (${at - startedAt}ms) before hung timed out (${hungErroredAt - startedAt}ms)`,
     )
   }
-  assert.ok(elapsedMs < 2_500, `expected isolated timeout, took ${elapsedMs}ms`)
+  assert.ok(elapsedMs < 3_000, `expected isolated timeout < 3000ms, took ${elapsedMs}ms`)
 })
 
 test('PluginDriverManager.sync calls vault.summarize at most once per spawned plugin and refreshes non-spawned plugins', async (t) => {
@@ -193,8 +267,8 @@ test('PluginDriverManager serializes overlapping sync calls targeting the same p
   })
   t.after(() => driver.close())
 
-  const v1 = makePluginConfig('same', { initDelayMs: 200, timeoutMs: 5_000, pluginName: 'v1' })
-  const v2 = makePluginConfig('same', { initDelayMs: 50, timeoutMs: 5_000, pluginName: 'v2' })
+  const v1 = makePluginConfig('same', { initDelayMs: 120, timeoutMs: 5_000, pluginName: 'v1' })
+  const v2 = makePluginConfig('same', { initDelayMs: 30, timeoutMs: 5_000, pluginName: 'v2' })
   const disabled = makePluginConfig('same', { enabled: false, timeoutMs: 5_000, pluginName: 'v2' })
 
   // Fire overlapping sync calls without awaiting between them.
@@ -215,8 +289,14 @@ test('PluginDriverManager serializes overlapping sync calls targeting the same p
 })
 
 test('PluginDriverManager stops and reloads multiple plugin instances concurrently', async (t) => {
+  const logFile = makeTempLogFile(t)
   const configs = ['s1', 's2', 's3'].map((id) =>
-    makePluginConfig(id, { shutdownDelayMs: 250, timeoutMs: 5_000, pluginName: 'shared-plugin' }),
+    makePluginConfig(id, {
+      shutdownDelayMs: 200,
+      timeoutMs: 5_000,
+      pluginName: 'shared-plugin',
+      concurrencyLogFile: logFile,
+    }),
   )
   const driver = new PluginDriverManager({
     publicUrl: 'http://127.0.0.1:0',
@@ -225,28 +305,46 @@ test('PluginDriverManager stops and reloads multiple plugin instances concurrent
   t.after(() => driver.close())
 
   await driver.sync(configs)
+  writeFileSync(logFile, '', 'utf8')
 
   const stopStart = Date.now()
   const stopped = await driver.stopPluginInstances('shared-plugin', [])
   const stopElapsed = Date.now() - stopStart
 
   assert.deepEqual(stopped.sort(), ['s1', 's2', 's3'])
-  // Sequential sum is >= 750ms; parallel stop should finish well under 600ms.
+  const stopPeak = measurePeakConcurrency(logFile, 'shutdown')
+  assert.equal(stopPeak.enters, 3)
+  assert.equal(stopPeak.exits, 3)
+  assert.equal(
+    stopPeak.maxConcurrent,
+    3,
+    `expected peak shutdown concurrency of 3 in stopPluginInstances, measured ${stopPeak.maxConcurrent}`,
+  )
   assert.ok(
-    stopElapsed < 600,
-    `expected parallel stopPluginInstances < 600ms, took ${stopElapsed}ms`,
+    stopElapsed < 2_500,
+    `expected parallel stopPluginInstances < 2500ms, took ${stopElapsed}ms`,
   )
 
   // Re-sync and test reloadPluginInstances parallel stop + spawn.
   await driver.sync(configs)
+  writeFileSync(logFile, '', 'utf8')
+
   const reloadStart = Date.now()
   const reloaded = await driver.reloadPluginInstances('shared-plugin', [], configs)
   const reloadElapsed = Date.now() - reloadStart
 
   assert.deepEqual(reloaded.sort(), ['s1', 's2', 's3'])
+  const reloadStopPeak = measurePeakConcurrency(logFile, 'shutdown')
+  assert.equal(reloadStopPeak.enters, 3)
+  assert.equal(reloadStopPeak.exits, 3)
+  assert.equal(
+    reloadStopPeak.maxConcurrent,
+    3,
+    `expected peak shutdown concurrency of 3 in reloadPluginInstances, measured ${reloadStopPeak.maxConcurrent}`,
+  )
   assert.ok(
-    reloadElapsed < 650,
-    `expected parallel reloadPluginInstances < 650ms, took ${reloadElapsed}ms`,
+    reloadElapsed < 2_500,
+    `expected parallel reloadPluginInstances < 2500ms, took ${reloadElapsed}ms`,
   )
   for (const id of ['s1', 's2', 's3']) {
     assert.equal(driver.getStatus(id).state, 'connected')
@@ -254,6 +352,7 @@ test('PluginDriverManager stops and reloads multiple plugin instances concurrent
 })
 
 test('IntegrationRegistry.syncNow runs MCP tool refresh and plugin resetAndSync in parallel', async (t) => {
+  const logFile = makeTempLogFile(t)
   const srv = createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (c) => chunks.push(c as Buffer))
@@ -279,7 +378,17 @@ test('IntegrationRegistry.syncNow runs MCP tool refresh and plugin resetAndSync 
         return
       }
       if (body.method === 'tools/list') {
+        appendFileSync(
+          logFile,
+          `${JSON.stringify({ phase: 'mcp_tools_list', id: 'slow-mcp', event: 'enter', at: Date.now() })}\n`,
+          'utf8',
+        )
         setTimeout(() => {
+          appendFileSync(
+            logFile,
+            `${JSON.stringify({ phase: 'mcp_tools_list', id: 'slow-mcp', event: 'exit', at: Date.now() })}\n`,
+            'utf8',
+          )
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(
             JSON.stringify({
@@ -288,7 +397,7 @@ test('IntegrationRegistry.syncNow runs MCP tool refresh and plugin resetAndSync 
               result: { tools: [{ name: 'ping', inputSchema: { type: 'object' } }] },
             }),
           )
-        }, 300)
+        }, 200)
         return
       }
       res.writeHead(404).end()
@@ -317,7 +426,8 @@ test('IntegrationRegistry.syncNow runs MCP tool refresh and plugin resetAndSync 
       config: {
         sourceName: 'src_slow_plugin',
         pluginName: 'plugin-slow-plugin',
-        initDelayMs: 300,
+        initDelayMs: 200,
+        concurrencyLogFile: logFile,
         emitOnInit: [
           { method: 'status/update', params: { state: 'auth_required', detail: 'reauth' } },
         ],
@@ -344,6 +454,7 @@ test('IntegrationRegistry.syncNow runs MCP tool refresh and plugin resetAndSync 
   }
   assert.equal(registry.get('slow-plugin')?.status.state, 'auth_required')
 
+  writeFileSync(logFile, '', 'utf8')
   const beforeNotifications = notifications
   const startedAt = Date.now()
   const res = await registry.syncNow()
@@ -351,12 +462,18 @@ test('IntegrationRegistry.syncNow runs MCP tool refresh and plugin resetAndSync 
 
   assert.equal(res.ok, true)
   assert.deepEqual(res.refreshed, ['slow-mcp'])
-  // Sequential sum is >= 600ms (300ms MCP listTools + 300ms plugin init); parallel must finish < 550ms.
-  assert.ok(elapsedMs < 550, `expected parallel syncNow < 550ms, took ${elapsedMs}ms`)
+  const overlapPeak = measurePeakConcurrency(logFile)
+  assert.equal(
+    overlapPeak.maxConcurrent,
+    2,
+    `expected MCP tools/list and plugin resetAndSync to overlap (peak 2), measured ${overlapPeak.maxConcurrent}`,
+  )
+  assert.ok(elapsedMs < 2_500, `expected parallel syncNow < 2500ms, took ${elapsedMs}ms`)
   assert.ok(notifications > beforeNotifications, 'syncNow must emit status change notification')
 })
 
 test('McpDriverManager.sync closes multiple removed stdio clients concurrently', async (t) => {
+  const logFile = makeTempLogFile(t)
   const mgr = new McpDriverManager({ syncConcurrency: 4 })
   t.after(() => mgr.close())
 
@@ -369,7 +486,11 @@ test('McpDriverManager.sync closes multiple removed stdio clients concurrently',
       transport: 'stdio',
       command: process.execPath,
       args: [FAKE_MCP],
-      env: { FAKE_MCP_SIGTERM_DELAY_MS: '300' },
+      env: {
+        FAKE_MCP_ID: id,
+        FAKE_MCP_SIGTERM_DELAY_MS: '200',
+        FAKE_MCP_CONCURRENCY_LOG_FILE: logFile,
+      },
       accessMode: 'read_only',
       timeoutMs: 5_000,
     },
@@ -383,9 +504,125 @@ test('McpDriverManager.sync closes multiple removed stdio clients concurrently',
   await mgr.sync([])
   const elapsedMs = Date.now() - startedAt
 
-  // Sequential sum of 3x300ms SIGTERM exit delays is >= 900ms; concurrent close must finish well under 750ms.
-  assert.ok(elapsedMs < 750, `expected concurrent MCP close < 750ms, took ${elapsedMs}ms`)
+  const peak = measurePeakConcurrency(logFile, 'sigterm')
+  assert.equal(peak.enters, 3)
+  assert.equal(peak.exits, 3)
+  assert.equal(
+    peak.maxConcurrent,
+    3,
+    `expected peak concurrent MCP closes of 3, measured ${peak.maxConcurrent}`,
+  )
+  assert.ok(elapsedMs < 2_500, `expected concurrent MCP close < 2500ms, took ${elapsedMs}ms`)
   for (const id of ['m1', 'm2', 'm3']) {
     assert.equal(mgr.getStatus(id).state, 'disabled')
   }
+})
+
+test('PluginDriverManager.close waits for in-flight stopEntry and syncQueue without leaking children or spawning after close', async (t) => {
+  const logFile = makeTempLogFile(t)
+  const configs = [
+    makePluginConfig('c1', {
+      shutdownDelayMs: 200,
+      timeoutMs: 5_000,
+      pluginName: 'close-race-plugin',
+      concurrencyLogFile: logFile,
+    }),
+  ]
+  const driver = new PluginDriverManager({
+    publicUrl: 'http://127.0.0.1:0',
+    syncConcurrency: 4,
+  })
+  t.after(() => driver.close())
+
+  await driver.sync(configs)
+  const initEventsBefore = readConcurrencyEvents(logFile, 'init')
+  assert.equal(initEventsBefore.length, 2)
+  const childPid = initEventsBefore[0]?.pid
+  assert.ok(typeof childPid === 'number' && childPid > 0)
+
+  // Start stopping via sync([]), then enqueue reloadPluginInstances and resetAndSync while stopEntry is mid-flight.
+  const stopSync = driver.sync([])
+  const queuedReload = driver.reloadPluginInstances('close-race-plugin', [], configs)
+  const queuedReset = driver.resetAndSync('c1', configs)
+
+  // Wait briefly so stopEntry has cleared entry.client and sent shutdown to the child.
+  await new Promise((r) => setTimeout(r, 40))
+
+  // close() must wait for the in-flight stopEntry AND unwind queued operations without spawning new children.
+  await driver.close()
+
+  const shutdownPeak = measurePeakConcurrency(logFile, 'shutdown')
+  assert.equal(shutdownPeak.enters, 1, 'shutdown must have started')
+  assert.equal(shutdownPeak.exits, 1, 'close() must not return before child shutdown finishes')
+
+  // Queued reloadPluginInstances and resetAndSync must not have spawned any new plugin after close().
+  const initPeakAfter = measurePeakConcurrency(logFile, 'init')
+  assert.equal(initPeakAfter.enters, 1, 'no new plugin must spawn after close()')
+
+  // Wait for queued promises to settle cleanly.
+  const [, reloaded] = await Promise.all([stopSync, queuedReload, queuedReset])
+  assert.deepEqual(reloaded, [])
+})
+
+test('McpDriverManager.close waits for in-flight and queued clientsToClose from sync', async (t) => {
+  const logFile = makeTempLogFile(t)
+  // syncConcurrency=1 ensures clients m2 and m3 are queued behind m1 when close() is called mid-sync.
+  const mgr = new McpDriverManager({ syncConcurrency: 1 })
+  t.after(() => mgr.close())
+
+  const configs: IntegrationConfig[] = ['m1', 'm2', 'm3'].map((id) => ({
+    id,
+    kind: 'mcp',
+    name: id,
+    enabled: true,
+    settings: {
+      transport: 'stdio',
+      command: process.execPath,
+      args: [FAKE_MCP],
+      env: {
+        FAKE_MCP_ID: id,
+        FAKE_MCP_SIGTERM_DELAY_MS: '200',
+        FAKE_MCP_CONCURRENCY_LOG_FILE: logFile,
+      },
+      accessMode: 'read_only',
+      timeoutMs: 5_000,
+    },
+  }))
+
+  await mgr.sync(configs)
+  await Promise.all(configs.map((c) => mgr.listTools(c.id)))
+
+  const syncRemoval = mgr.sync([])
+  await new Promise((r) => setTimeout(r, 40))
+  await mgr.close()
+
+  const peak = measurePeakConcurrency(logFile, 'sigterm')
+  assert.equal(
+    peak.enters,
+    3,
+    'all 3 MCP clients must have received SIGTERM before close() returns',
+  )
+  assert.equal(peak.exits, 3, 'all 3 MCP clients must have exited before close() returns')
+  await syncRemoval
+})
+
+test('PluginDriverManager.logoutAuth serializes cleanly with overlapping sync calls', async (t) => {
+  const vault = new MemoryCredentialVault()
+  await vault.set('auth1', { accessToken: 'secret-tok', updatedAt: Date.now() })
+  const driver = new PluginDriverManager({
+    publicUrl: 'http://127.0.0.1:0',
+    vault,
+    syncConcurrency: 4,
+  })
+  t.after(() => driver.close())
+
+  const enabled = makePluginConfig('auth1', { initDelayMs: 20, timeoutMs: 250 })
+  const disabled = makePluginConfig('auth1', { enabled: false, timeoutMs: 250 })
+
+  await driver.sync([enabled])
+  const [logoutRes] = await Promise.all([driver.logoutAuth('auth1'), driver.sync([disabled])])
+
+  assert.equal(logoutRes.ok, true)
+  assert.equal(logoutRes.cleared, true)
+  assert.equal(driver.getStatus('auth1').state, 'disabled')
 })
