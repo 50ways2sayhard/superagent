@@ -513,7 +513,7 @@ void main() {
     'Widget rebuild isolation for PlansBloc activity and unchanged polls',
     () {
       testWidgets(
-        'plan_activity and unchanged polls cause zero rebuilds in RouterConversationView, InlinePlanCard, InlinePlanNoticeCard, LeftSidebarPane, _ScopedCenterStageHeader',
+        'plan_activity and unchanged polls cause zero rebuilds in RouterConversationView, InlinePlanCard, InlinePlanNoticeCard, LeftSidebarPane, _CenterHeaderSlot',
         (tester) async {
           final fake = FakeTransport();
           fake.currentPlans = [
@@ -603,6 +603,12 @@ void main() {
 
           expect(find.byKey(const Key('shell.leftSidebar')), findsOneWidget);
           expect(
+            find.byWidgetPredicate(
+              (w) => w.runtimeType.toString() == '_CenterHeaderSlot',
+            ),
+            findsOneWidget,
+          );
+          expect(
             find.byKey(const Key('shell.centerStageHeader')),
             findsOneWidget,
           );
@@ -649,7 +655,7 @@ void main() {
               inlinePlanNoticeRebuilds++;
             }
             if (w is LeftSidebarPane) leftSidebarRebuilds++;
-            if (w.runtimeType.toString() == '_ScopedCenterStageHeader') {
+            if (w.runtimeType.toString() == '_CenterHeaderSlot') {
               scopedHeaderRebuilds++;
             }
           };
