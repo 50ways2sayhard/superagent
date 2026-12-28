@@ -33,6 +33,7 @@ class _ControlledOutcomeTransport extends FakeTransport {
   Future<void> Function(String ticketId, {String? reason})? onCloseTicket;
   Future<void> Function(String ticketId, {String? reason})? onArchiveTicket;
   Future<void> Function(String ticketId)? onUnarchiveTicket;
+  Future<TicketConversation> Function(String ticketId)? onMessages;
   Future<List<CronJobView>> Function(CronJobView job, {String? renameFrom})?
   onSaveCronJob;
   Future<List<CronJobView>> Function(String job)? onDeleteCronJob;
@@ -46,6 +47,15 @@ class _ControlledOutcomeTransport extends FakeTransport {
   onSetSnooze;
   Future<TicketSummary?> Function(String ticketId)? onStartTicket;
   Future<HookRunLogView> Function(String runId, {int? tailBytes})? onHookRunLog;
+
+  @override
+  Future<TicketConversation> messages(String ticketId) {
+    final handler = onMessages;
+    if (handler != null) {
+      return handler(ticketId);
+    }
+    return super.messages(ticketId);
+  }
 
   @override
   Future<void> closeTicket({required String ticketId, String? reason}) {
@@ -253,20 +263,24 @@ void main() {
         await conn.close();
       });
 
+      final connected = conn.stream.firstWhere((s) => s.isConnected);
       conn.add(
         const ConnectionRequested(
           hubUrl: 'http://127.0.0.1:7788',
           token: 'tok-alice',
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await connected;
 
       expect(detail.state.actionOutcomeNonce, 0);
       expect(detail.state.lastActionOutcome, isNull);
 
       // 1) Close succeeds -> nonce 1
+      final closeOk = detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce == 1,
+      );
       detail.add(const TicketCloseRequested(ticketId: 'T-101'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await closeOk;
       expect(detail.state.actionOutcomeNonce, 1);
       expect(
         detail.state.lastActionOutcome,
@@ -278,8 +292,11 @@ void main() {
 
       // 2) Close fails -> nonce 2
       failClose = true;
+      final closeErr = detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce == 2,
+      );
       detail.add(const TicketCloseRequested(ticketId: 'T-101'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await closeErr;
       expect(detail.state.actionOutcomeNonce, 2);
       expect(detail.state.lastActionOutcome?.succeeded, isFalse);
       expect(detail.state.lastActionOutcome?.kind, TicketActionKind.close);
@@ -289,8 +306,11 @@ void main() {
       );
 
       // 3) Archive succeeds -> nonce 3
+      final archiveOk = detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce == 3,
+      );
       detail.add(const TicketArchiveRequested(ticketId: 'T-101'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await archiveOk;
       expect(detail.state.actionOutcomeNonce, 3);
       expect(
         detail.state.lastActionOutcome,
@@ -302,8 +322,11 @@ void main() {
 
       // 4) Archive fails -> nonce 4
       failArchive = true;
+      final archiveErr = detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce == 4,
+      );
       detail.add(const TicketArchiveRequested(ticketId: 'T-101'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await archiveErr;
       expect(detail.state.actionOutcomeNonce, 4);
       expect(detail.state.lastActionOutcome?.succeeded, isFalse);
       expect(detail.state.lastActionOutcome?.kind, TicketActionKind.archive);
@@ -313,8 +336,11 @@ void main() {
       );
 
       // 5) Unarchive succeeds -> nonce 5
+      final unarchiveOk = detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce == 5,
+      );
       detail.add(const TicketUnarchiveRequested(ticketId: 'T-101'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await unarchiveOk;
       expect(detail.state.actionOutcomeNonce, 5);
       expect(
         detail.state.lastActionOutcome,
@@ -326,8 +352,11 @@ void main() {
 
       // 6) Unarchive fails -> nonce 6
       failUnarchive = true;
+      final unarchiveErr = detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce == 6,
+      );
       detail.add(const TicketUnarchiveRequested(ticketId: 'T-101'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await unarchiveErr;
       expect(detail.state.actionOutcomeNonce, 6);
       expect(detail.state.lastActionOutcome?.succeeded, isFalse);
       expect(detail.state.lastActionOutcome?.kind, TicketActionKind.unarchive);
@@ -337,9 +366,73 @@ void main() {
       );
 
       // 7) Disconnect reset keeps nonce monotonic and clears stale outcome.
+      final reset = detail.stream.firstWhere(
+        (s) => s.lastActionOutcome == null,
+      );
       conn.add(const ConnectionDisconnected());
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await reset;
       expect(detail.state.actionOutcomeNonce, 6);
+      expect(detail.state.lastActionOutcome, isNull);
+    });
+
+    test('transient reload failure after mutation still emits success and stale client completions are ignored', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = _ControlledOutcomeTransport();
+      fake.onMessages = (_) async {
+        throw const SuperAgentApiException(503, 'transient reload error');
+      };
+      Completer<void>? inFlightArchive;
+      fake.onArchiveTicket = (id, {reason}) => inFlightArchive!.future;
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+
+      addTearDown(() async {
+        await detail.close();
+        await board.close();
+        await conn.close();
+      });
+
+      final connected = conn.stream.firstWhere((s) => s.isConnected);
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await connected;
+
+      // Close succeeds on Hub even though subsequent _reload throws 503.
+      final closeOutcome = detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce == 1,
+      );
+      detail.add(const TicketCloseRequested(ticketId: 'T-101'));
+      await closeOutcome;
+      expect(
+        detail.state.lastActionOutcome,
+        const TicketActionOutcome.success(
+          kind: TicketActionKind.close,
+          ticketId: 'T-101',
+        ),
+      );
+
+      // Disconnect while archive is in-flight -> stale completion is ignored.
+      inFlightArchive = Completer<void>();
+      detail.add(const TicketArchiveRequested(ticketId: 'T-101'));
+      final reset = detail.stream.firstWhere(
+        (s) => s.lastActionOutcome == null,
+      );
+      conn.add(const ConnectionDisconnected());
+      await reset;
+
+      inFlightArchive.complete();
+      await pumpEventQueue();
+      expect(detail.state.actionOutcomeNonce, 1);
       expect(detail.state.lastActionOutcome, isNull);
     });
   });
@@ -513,13 +606,14 @@ void main() {
         await conn.close();
       });
 
+      final connected = conn.stream.firstWhere((s) => s.isConnected);
       conn.add(
         const ConnectionRequested(
           hubUrl: 'http://127.0.0.1:7788',
           token: 'tok-alice',
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await connected;
 
       const job = CronJobView(
         job: 'nightly-audit',
@@ -528,36 +622,42 @@ void main() {
         prompt: 'Run audit',
       );
 
+      final saved = gov.stream.firstWhere((s) => s.saveSuccessNonce == 1);
       gov.add(const GovernanceCronJobSaved(job: job));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await saved;
       expect(gov.state.lastSaveAction, 'cron.save');
       expect(gov.state.lastSaveTargetId, 'nightly-audit');
 
       failSave = true;
+      final saveFailed = gov.stream.firstWhere((s) => s.saveErrorNonce == 1);
       gov.add(const GovernanceCronJobSaved(job: job));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await saveFailed;
       expect(gov.state.lastSaveAction, 'cron.save');
       expect(gov.state.lastSaveTargetId, 'nightly-audit');
 
+      final ran = gov.stream.firstWhere((s) => s.saveSuccessNonce == 2);
       gov.add(const GovernanceCronJobRunNow('nightly-audit'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await ran;
       expect(gov.state.lastSaveAction, 'cron.run');
       expect(gov.state.lastSaveTargetId, 'nightly-audit');
 
       failRun = true;
+      final runFailed = gov.stream.firstWhere((s) => s.saveErrorNonce == 2);
       gov.add(const GovernanceCronJobRunNow('nightly-audit'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await runFailed;
       expect(gov.state.lastSaveAction, 'cron.run');
       expect(gov.state.lastSaveTargetId, 'nightly-audit');
 
+      final deleted = gov.stream.firstWhere((s) => s.saveSuccessNonce == 3);
       gov.add(const GovernanceCronJobDeleted('nightly-audit'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await deleted;
       expect(gov.state.lastSaveAction, 'cron.delete');
       expect(gov.state.lastSaveTargetId, 'nightly-audit');
 
       failDelete = true;
+      final deleteFailed = gov.stream.firstWhere((s) => s.saveErrorNonce == 3);
       gov.add(const GovernanceCronJobDeleted('nightly-audit'));
-      await Future<void>.delayed(const Duration(milliseconds: 25));
+      await deleteFailed;
       expect(gov.state.lastSaveAction, 'cron.delete');
       expect(gov.state.lastSaveTargetId, 'nightly-audit');
     });
@@ -772,6 +872,101 @@ void main() {
         expect(find.text('编辑定时任务 · renamed-digest'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'CronStage clears cron saveError when switching jobs or starting a new job',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = _ControlledOutcomeTransport()
+          ..currentCronJobs = const [
+            CronJobView(
+              job: 'daily-digest',
+              enabled: true,
+              at: ['09:00'],
+              prompt: 'Daily summary',
+            ),
+            CronJobView(
+              job: 'weekly-audit',
+              enabled: true,
+              at: ['10:00'],
+              prompt: 'Weekly audit',
+            ),
+          ];
+        fake.onSaveCronJob = (job, {renameFrom}) async {
+          throw const SuperAgentApiException(409, '任务保存冲突');
+        };
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final scrollCtrl = ScrollController();
+        addTearDown(() async {
+          scrollCtrl.dispose();
+          await gov.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 30));
+
+        await tester.binding.setSurfaceSize(const Size(1280, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: gov),
+            ],
+            child: _wrapWithToastApp(
+              BlocBuilder<GovernanceBloc, GovernanceState>(
+                builder: (context, govState) => CronStage(
+                  conn: conn.state,
+                  gov: govState,
+                  scrollController: scrollCtrl,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Trigger a cron save error.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.cron.saveButton')),
+        );
+        await tester.tap(find.byKey(const Key('shell.cron.saveButton')));
+        await tester.pumpAndSettle();
+        expect(gov.state.saveError, contains('任务保存冲突'));
+
+        // Switching to another job clears saveError.
+        await tester.tap(find.byKey(const Key('shell.cron.item.weekly-audit')));
+        await tester.pumpAndSettle();
+        expect(gov.state.saveError, isNull);
+
+        // Trigger another cron save error, then tap "新建" to clear it.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.cron.saveButton')),
+        );
+        await tester.tap(find.byKey(const Key('shell.cron.saveButton')));
+        await tester.pumpAndSettle();
+        expect(gov.state.saveError, contains('任务保存冲突'));
+
+        await tester.tap(find.byKey(const Key('shell.cron.newButton')));
+        await tester.pumpAndSettle();
+        expect(gov.state.saveError, isNull);
+      },
+    );
   });
 
   group('Work failure handlers render ActionToastSeverity.error', () {
@@ -831,15 +1026,14 @@ void main() {
           await conn.close();
         });
 
+        final connected = conn.stream.firstWhere((s) => s.isConnected);
         conn.add(
           const ConnectionRequested(
             hubUrl: 'http://127.0.0.1:7788',
             token: 'tok-alice',
           ),
         );
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 40)),
-        );
+        await tester.runAsync(() => connected);
         await tester.runAsync(
           () => board.refresh(conn.currentSession.repositories!.tickets),
         );

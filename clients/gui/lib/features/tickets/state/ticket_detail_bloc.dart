@@ -1032,21 +1032,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     try {
       await active.closeTicket(ticketId: event.ticketId, reason: event.reason);
-      await Future.wait([
-        _board.refresh(active),
-        _reload(active, event.ticketId, emit),
-      ]);
-      _connection.clearError();
-      emit(
-        state.copyWith(
-          actionOutcomeNonce: state.actionOutcomeNonce + 1,
-          lastActionOutcome: TicketActionOutcome.success(
-            kind: TicketActionKind.close,
-            ticketId: event.ticketId,
-          ),
-        ),
-      );
     } catch (e) {
+      if (!identical(_client, active)) return;
       final msg = formatHubError(e, fallbackPrefix: '关闭工单失败');
       _connection.reportError(msg);
       emit(
@@ -1059,7 +1046,29 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           ),
         ),
       );
+      return;
     }
+    if (!identical(_client, active)) return;
+    _connection.clearError();
+    try {
+      await Future.wait([
+        _board.refresh(active),
+        _reload(active, event.ticketId, emit),
+      ]);
+    } catch (e) {
+      if (!identical(_client, active)) return;
+      _reportError(e, '刷新工单失败');
+    }
+    if (!identical(_client, active)) return;
+    emit(
+      state.copyWith(
+        actionOutcomeNonce: state.actionOutcomeNonce + 1,
+        lastActionOutcome: TicketActionOutcome.success(
+          kind: TicketActionKind.close,
+          ticketId: event.ticketId,
+        ),
+      ),
+    );
   }
 
   Future<void> _onArchiveRequested(
@@ -1073,22 +1082,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ticketId: event.ticketId,
         reason: event.reason,
       );
-      await Future.wait([
-        _board.refresh(active),
-        if (state.openTicketId == event.ticketId)
-          _reload(active, event.ticketId, emit),
-      ]);
-      _connection.clearError();
-      emit(
-        state.copyWith(
-          actionOutcomeNonce: state.actionOutcomeNonce + 1,
-          lastActionOutcome: TicketActionOutcome.success(
-            kind: TicketActionKind.archive,
-            ticketId: event.ticketId,
-          ),
-        ),
-      );
     } catch (e) {
+      if (!identical(_client, active)) return;
       final msg = formatHubError(e, fallbackPrefix: '归档工单失败');
       _connection.reportError(msg);
       emit(
@@ -1101,7 +1096,30 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           ),
         ),
       );
+      return;
     }
+    if (!identical(_client, active)) return;
+    _connection.clearError();
+    try {
+      await Future.wait([
+        _board.refresh(active),
+        if (state.openTicketId == event.ticketId)
+          _reload(active, event.ticketId, emit),
+      ]);
+    } catch (e) {
+      if (!identical(_client, active)) return;
+      _reportError(e, '刷新工单失败');
+    }
+    if (!identical(_client, active)) return;
+    emit(
+      state.copyWith(
+        actionOutcomeNonce: state.actionOutcomeNonce + 1,
+        lastActionOutcome: TicketActionOutcome.success(
+          kind: TicketActionKind.archive,
+          ticketId: event.ticketId,
+        ),
+      ),
+    );
   }
 
   Future<void> _onUnarchiveRequested(
@@ -1112,22 +1130,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     try {
       await active.unarchiveTicket(ticketId: event.ticketId);
-      await Future.wait([
-        _board.refresh(active),
-        if (state.openTicketId == event.ticketId)
-          _reload(active, event.ticketId, emit),
-      ]);
-      _connection.clearError();
-      emit(
-        state.copyWith(
-          actionOutcomeNonce: state.actionOutcomeNonce + 1,
-          lastActionOutcome: TicketActionOutcome.success(
-            kind: TicketActionKind.unarchive,
-            ticketId: event.ticketId,
-          ),
-        ),
-      );
     } catch (e) {
+      if (!identical(_client, active)) return;
       final msg = formatHubError(e, fallbackPrefix: '取消归档失败');
       _connection.reportError(msg);
       emit(
@@ -1140,7 +1144,30 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           ),
         ),
       );
+      return;
     }
+    if (!identical(_client, active)) return;
+    _connection.clearError();
+    try {
+      await Future.wait([
+        _board.refresh(active),
+        if (state.openTicketId == event.ticketId)
+          _reload(active, event.ticketId, emit),
+      ]);
+    } catch (e) {
+      if (!identical(_client, active)) return;
+      _reportError(e, '刷新工单失败');
+    }
+    if (!identical(_client, active)) return;
+    emit(
+      state.copyWith(
+        actionOutcomeNonce: state.actionOutcomeNonce + 1,
+        lastActionOutcome: TicketActionOutcome.success(
+          kind: TicketActionKind.unarchive,
+          ticketId: event.ticketId,
+        ),
+      ),
+    );
   }
 
   Future<void> _onFeedbackSubmitted(

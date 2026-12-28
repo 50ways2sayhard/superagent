@@ -291,6 +291,13 @@ class _CronStageState extends State<CronStage> {
     }
   }
 
+  void _clearCronSaveError() {
+    if (widget.gov.saveError != null &&
+        CronStageFeedbackTracker.isCronAction(widget.gov.lastSaveAction)) {
+      context.read<GovernanceBloc>().add(const GovernanceSaveErrorCleared());
+    }
+  }
+
   void _startCreateNew({bool notify = true}) {
     void reset() {
       _selectedJobName = null;
@@ -489,7 +496,10 @@ class _CronStageState extends State<CronStage> {
                     size: FButtonSizeVariant.xs,
                     mainAxisSize: MainAxisSize.min,
                     prefix: const Icon(FLucideIcons.plus, size: 12),
-                    onPress: () => _startCreateNew(),
+                    onPress: () {
+                      _clearCronSaveError();
+                      _startCreateNew();
+                    },
                     child: const Text('新建'),
                   ),
               ],
@@ -537,7 +547,10 @@ class _CronStageState extends State<CronStage> {
           key: Key('shell.cron.item.${j.job}'),
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           hoverColor: context.visualTokens.hover,
-          onTap: () => setState(() => _loadJobIntoForm(j)),
+          onTap: () {
+            _clearCronSaveError();
+            setState(() => _loadJobIntoForm(j));
+          },
           child: Container(
             padding: const EdgeInsets.all(10),
             child: Column(
