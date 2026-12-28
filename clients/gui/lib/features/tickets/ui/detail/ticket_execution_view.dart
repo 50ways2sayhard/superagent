@@ -285,7 +285,10 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                     compact: true,
                   ),
                   if (t.worker case final worker?)
-                    TicketWorkerChip(worker: worker)
+                    TicketWorkerChip(
+                      key: Key('shell.execution.worker.${t.id}'),
+                      worker: worker,
+                    )
                   else if (t.role != null && t.role!.isNotEmpty)
                     Row(
                       mainAxisSize: MainAxisSize.min,
