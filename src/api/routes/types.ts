@@ -260,7 +260,7 @@ export interface ClientApiDeps {
   runCronJobNow?(by: string, jobName: string): { triggerId: string; job: string }
   listIntegrations?(): RedactedIntegrationView[]
   integrationDrivers?(): IntegrationDriverDescriptor[]
-  installedPlugins?(): InstalledPluginManifest[]
+  installedPlugins?(): InstalledPluginManifest[] | Promise<InstalledPluginManifest[]>
   previewPluginInstall?(input: {
     source: string
     mode?: 'managed' | 'link'
