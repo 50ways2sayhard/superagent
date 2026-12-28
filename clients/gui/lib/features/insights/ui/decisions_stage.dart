@@ -29,16 +29,12 @@ class DecisionsStage extends StatefulWidget {
     required this.gov,
     required this.insights,
     required this.scrollController,
-    this.topicController,
-    this.quoteController,
   });
 
   final HubConnectionState conn;
   final GovernanceState gov;
   final InsightsState insights;
   final ScrollController scrollController;
-  final TextEditingController? topicController;
-  final TextEditingController? quoteController;
 
   @override
   State<DecisionsStage> createState() => _DecisionsStageState();
@@ -108,7 +104,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
 
     await showFDialog<void>(
       context: context,
-      barrierDismissible: true,
+      barrierDismissible: false,
       builder: (dialogCtx, style, animation) => BlocProvider.value(
         value: insightsBloc,
         child: FDialog(
@@ -1074,12 +1070,36 @@ class _LegacyDecisionEditorDialogShellState
     extends State<_LegacyDecisionEditorDialogShell> {
   bool _awaitingSave = false;
   int? _saveStartNonce;
+  int? _saveErrorStartNonce;
+  String? _expectedAction;
+  String? _expectedTargetId;
+  String? _scopedSaveError;
 
-  void _markAwaitingSave() {
+  bool _markAwaitingSave({required String action, String? targetId}) {
+    final insightsState = context.read<InsightsBloc>().state;
+    if (_awaitingSave || insightsState.isSaving) {
+      return false;
+    }
     setState(() {
       _awaitingSave = true;
-      _saveStartNonce = context.read<InsightsBloc>().state.saveSuccessNonce;
+      _saveStartNonce = insightsState.saveSuccessNonce;
+      _saveErrorStartNonce = insightsState.saveErrorNonce;
+      _expectedAction = action;
+      _expectedTargetId = targetId;
+      _scopedSaveError = null;
     });
+    return true;
+  }
+
+  bool _matchesExpectedMutation(InsightsState insights) {
+    if (_expectedAction != null && insights.lastSaveAction != _expectedAction) {
+      return false;
+    }
+    if (_expectedTargetId != null &&
+        insights.lastSaveTargetId != _expectedTargetId) {
+      return false;
+    }
+    return true;
   }
 
   @override
@@ -1092,36 +1112,93 @@ class _LegacyDecisionEditorDialogShellState
 
     return BlocListener<InsightsBloc, InsightsState>(
       listener: (ctx, insights) {
-        if (!_awaitingSave) return;
-        if (insights.saveSuccessNonce != _saveStartNonce) {
-          _awaitingSave = false;
-          _saveStartNonce = null;
-          Navigator.of(ctx).pop();
-        } else if (!insights.isSaving && insights.saveError != null) {
-          setState(() {
+        if (_scopedSaveError != null && insights.saveError == null) {
+          setState(() => _scopedSaveError = null);
+        }
+        if (!_awaitingSave) {
+          return;
+        }
+        final successAdvanced =
+            _saveStartNonce != null &&
+            insights.saveSuccessNonce != _saveStartNonce;
+        if (successAdvanced) {
+          if (_matchesExpectedMutation(insights)) {
             _awaitingSave = false;
             _saveStartNonce = null;
-          });
+            _saveErrorStartNonce = null;
+            _expectedAction = null;
+            _expectedTargetId = null;
+            _scopedSaveError = null;
+            Navigator.of(ctx).pop();
+            return;
+          }
+          _saveStartNonce = insights.saveSuccessNonce;
+        }
+        final errorAdvanced =
+            _saveErrorStartNonce != null &&
+            insights.saveErrorNonce != _saveErrorStartNonce;
+        if (errorAdvanced) {
+          if (_matchesExpectedMutation(insights) &&
+              insights.saveError != null) {
+            setState(() {
+              _awaitingSave = false;
+              _saveStartNonce = null;
+              _saveErrorStartNonce = null;
+              _expectedAction = null;
+              _expectedTargetId = null;
+              _scopedSaveError = insights.saveError;
+            });
+          } else {
+            _saveErrorStartNonce = insights.saveErrorNonce;
+          }
         }
       },
       child: BlocBuilder<InsightsBloc, InsightsState>(
-        builder: (ctx, insights) => ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: SingleChildScrollView(
-            key: const Key('shell.decisions.legacyEditorDialog'),
-            padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-            child: _LegacyDecisionEditorForm(
-              entry: widget.entry,
-              availableScopes: widget.availableScopes,
-              insights: insights,
-              onCancel: () => Navigator.of(ctx).pop(),
-              onSubmit: (event) {
-                _markAwaitingSave();
-                ctx.read<InsightsBloc>().add(event);
-              },
+        builder: (ctx, insights) {
+          final isBusy = insights.isSaving || _awaitingSave;
+          final effectiveInsights = insights.copyWith(
+            isSaving: isBusy,
+            saveError: _scopedSaveError,
+            clearSaveError: _scopedSaveError == null,
+          );
+          return PopScope(
+            canPop: !isBusy,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) {
+                ctx.read<InsightsBloc>().add(const InsightsSaveErrorCleared());
+              }
+            },
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: SingleChildScrollView(
+                key: const Key('shell.decisions.legacyEditorDialog'),
+                padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
+                child: _LegacyDecisionEditorForm(
+                  entry: widget.entry,
+                  availableScopes: widget.availableScopes,
+                  insights: effectiveInsights,
+                  onCancel: () {
+                    if (!isBusy) {
+                      ctx.read<InsightsBloc>().add(
+                        const InsightsSaveErrorCleared(),
+                      );
+                      Navigator.of(ctx).pop();
+                    }
+                  },
+                  onSubmit: (event) {
+                    if (!_markAwaitingSave(
+                      action: 'decision.update',
+                      targetId: '${event.id}',
+                    )) {
+                      return;
+                    }
+                    ctx.read<InsightsBloc>().add(event);
+                  },
+                ),
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -1194,6 +1271,7 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
     final insights = widget.insights;
     final scopeItems = <String, String>{
       '全局（所有项目适用）': '',
@@ -1247,17 +1325,15 @@ class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
-              color: theme.colors.destructive.withValues(alpha: 0.08),
+              color: tokens.dangerSurface,
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: theme.colors.destructive.withValues(alpha: 0.35),
-              ),
+              border: Border.all(color: tokens.alertBorder),
             ),
             child: Text(
               effectiveError,
               key: const Key('shell.decisions.formError'),
               style: theme.typography.body.xs.copyWith(
-                color: theme.colors.destructive,
+                color: tokens.dangerText,
               ),
             ),
           ),

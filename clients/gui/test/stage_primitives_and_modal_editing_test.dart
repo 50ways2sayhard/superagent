@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -24,6 +26,8 @@ import 'support/fake_transport.dart';
 
 class _DecisionUpdateTransport extends FakeTransport {
   bool failNextDecisionUpdate = false;
+  final Map<int, Completer<void>> pendingDecisionUpdates = {};
+  final Set<int> failNextUpdateForIds = {};
 
   @override
   Future<DecisionLogEntryView> updateDecisionLog({
@@ -33,6 +37,13 @@ class _DecisionUpdateTransport extends FakeTransport {
     String? quote,
     String? scope,
   }) async {
+    final pending = pendingDecisionUpdates.remove(id);
+    if (pending != null) {
+      await pending.future;
+    }
+    if (failNextUpdateForIds.remove(id)) {
+      throw SuperAgentApiException(500, 'decision update failed for #$id');
+    }
     if (failNextDecisionUpdate) {
       failNextDecisionUpdate = false;
       throw const SuperAgentApiException(500, 'legacy decision update failed');
@@ -736,6 +747,139 @@ void main() {
         );
         expect(env.transport.calls, contains('decision-log/update:1'));
         expect(find.text('统一使用 Flutter GUI'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'isolates save results by action/targetId/nonce, blocks pop while busy, clears saveError on dismiss, and uses AppVisualTokens for errors',
+      (tester) async {
+        final env = await _createConnectedBlocs(isAdmin: true);
+        final scroll = ScrollController();
+        addTearDown(() {
+          scroll.dispose();
+          env.insights.close();
+          env.gov.close();
+          env.conn.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: env.conn),
+              BlocProvider.value(value: env.gov),
+              BlocProvider.value(value: env.insights),
+            ],
+            child: _wrapForui(
+              BlocBuilder<ConnectionBloc, HubConnectionState>(
+                builder: (context, connState) =>
+                    BlocBuilder<GovernanceBloc, GovernanceState>(
+                      builder: (context, govState) =>
+                          BlocBuilder<InsightsBloc, InsightsState>(
+                            builder: (context, insightsState) => DecisionsStage(
+                              conn: connState,
+                              gov: govState,
+                              insights: insightsState,
+                              scrollController: scroll,
+                            ),
+                          ),
+                    ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open legacy decision editor for #1.
+        await tester.tap(find.byKey(const Key('shell.decisions.edit.1')));
+        await tester.pumpAndSettle();
+
+        final dialogFinder = find.byKey(
+          const Key('shell.decisions.legacyEditorDialog'),
+        );
+        expect(dialogFinder, findsOneWidget);
+
+        // Hold decision.update for #1 in flight.
+        final pendingUpdate = Completer<void>();
+        env.transport.pendingDecisionUpdates[1] = pendingUpdate;
+        await tester.tap(
+          find.byKey(const Key('shell.decisions.addDecidedButton')),
+        );
+        await tester.pump();
+
+        // PopScope blocks route pop while saving.
+        final popScope = tester.widget<PopScope<Object?>>(
+          find.ancestor(
+            of: dialogFinder,
+            matching: find.byWidgetPredicate((w) => w is PopScope),
+          ),
+        );
+        expect(popScope.canPop, isFalse);
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(dialogFinder, findsOneWidget);
+
+        // 1) Unrelated decision.add succeeds -> dialog stays open.
+        env.insights.add(
+          const InsightsDecisionAdded(
+            kind: 'decided',
+            topic: 'CI',
+            quote: 'Always run tests',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(dialogFinder, findsOneWidget);
+
+        // 2) Unrelated decision.update for #2 fails -> dialog stays open and does NOT leak error.
+        env.transport.failNextUpdateForIds.add(2);
+        env.insights.add(
+          const InsightsDecisionUpdated(
+            id: 2,
+            kind: 'decided',
+            topic: 'Other',
+            quote: 'Other quote',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(dialogFinder, findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.decisions.formError')),
+          findsNothing,
+        );
+
+        // 3) Matching decision.update for #1 fails -> stays open and surfaces AppVisualTokens error callout.
+        env.transport.failNextUpdateForIds.add(1);
+        pendingUpdate.complete();
+        await tester.pumpAndSettle();
+
+        expect(dialogFinder, findsOneWidget);
+        final errorTextFinder = find.byKey(
+          const Key('shell.decisions.formError'),
+        );
+        expect(errorTextFinder, findsOneWidget);
+        final errorText = tester.widget<Text>(errorTextFinder);
+        expect(errorText.style?.color, AppVisualTokens.light.dangerText);
+        final errorContainer = tester.widget<Container>(
+          find
+              .ancestor(of: errorTextFinder, matching: find.byType(Container))
+              .first,
+        );
+        final decoration = errorContainer.decoration! as BoxDecoration;
+        expect(decoration.color, AppVisualTokens.light.dangerSurface);
+        expect(
+          decoration.border,
+          Border.all(color: AppVisualTokens.light.alertBorder),
+        );
+        expect(env.insights.state.saveError, isNotNull);
+
+        // 4) Cancelling after error closes dialog and dispatches InsightsSaveErrorCleared.
+        await tester.tap(
+          find.byKey(const Key('shell.decisions.cancelEditButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(dialogFinder, findsNothing);
+        expect(env.insights.state.saveError, isNull);
       },
     );
   });
