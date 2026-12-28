@@ -205,7 +205,7 @@ export const conversationRoutes: Record<string, RouteDef> = {
       }
       const sched = parseTaskScheduleArgs(d, user, b)
       if (!sched.ok) return fail(400, sched.error)
-      const replyMeta = guiReplyMeta(d, b.replyToId)
+      const replyMeta = guiReplyMeta(d, user, b.replyToId)
       const explicitMode =
         b.mode === 'plan' || parseSlashCommand(String(b.text ?? ''))?.command === 'plan'
           ? 'plan'

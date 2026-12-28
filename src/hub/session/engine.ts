@@ -49,6 +49,7 @@ import {
   listRecentThreadTriggers,
   updateTriggerDisposition,
 } from '../repos/triggers.ts'
+import { isUserAdmin } from '../repos/users.ts'
 import {
   enqueueReply,
   loadTrigger,
@@ -76,6 +77,7 @@ import {
   buildTaskCard,
   conversationImages,
   conversationItemById,
+  conversationItemByIdForOwner,
   type ConversationEntry,
   type TaskCardPayload,
   planConversationScope,
@@ -390,7 +392,7 @@ export function sessionEngine(
         completedTaskCount: p.completedTaskCount,
         totalTaskCount: p.totalTaskCount,
       })
-      const replyTo =
+      const rawReplyTo =
         t.meta.replyTo && typeof t.meta.replyTo === 'object'
           ? (t.meta.replyTo as { id?: number; author?: string; preview?: string })
           : undefined
@@ -404,11 +406,18 @@ export function sessionEngine(
       const replyToId =
         typeof t.meta.replyToId === 'number'
           ? t.meta.replyToId
-          : typeof replyTo?.id === 'number'
-            ? replyTo.id
+          : typeof rawReplyTo?.id === 'number'
+            ? rawReplyTo.id
             : undefined
+      let replyTo = rawReplyTo
       if (replyToId !== undefined) {
-        const repliedItem = conversationItemById(c.db, replyToId)
+        const actorIsAdmin = isUserAdmin(c.db, t.actor.login)
+        const repliedItem = actorIsAdmin
+          ? conversationItemById(c.db, replyToId)
+          : conversationItemByIdForOwner(c.db, replyToId, t.actor.login)
+        if (!actorIsAdmin && !repliedItem) {
+          replyTo = undefined
+        }
         const repliedPlanId =
           repliedItem?.planCard?.planId ??
           repliedItem?.planNotice?.planId ??

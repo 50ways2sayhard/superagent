@@ -1309,6 +1309,19 @@ export function conversationItemById(db: Db, id: number): ConversationItem | und
   return { id: row.id, ...parsed, at: row.at }
 }
 
+export function conversationItemByIdForOwner(
+  db: Db,
+  id: number,
+  ownerLogin: string,
+): ConversationItem | undefined {
+  const login = ownerLogin.trim()
+  if (!login) return undefined
+  const item = conversationItemById(db, id)
+  if (!item) return undefined
+  const isOwned = createConversationOwnerChecker(db, login)
+  return isOwned(conversationItemToOwnerScanRow(item)) ? item : undefined
+}
+
 function conversationItemToOwnerScanRow(item: ConversationItem): ConversationOwnerScanRow {
   return {
     id: item.id,

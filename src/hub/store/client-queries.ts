@@ -25,6 +25,7 @@ import {
 import { getTriggerDataAndReceivedAt, getTriggerRecord } from '../repos/triggers.ts'
 import {
   conversationItemById,
+  conversationItemByIdForOwner,
   readConversationPage,
   type ConversationItem,
   type ConversationPage,
@@ -61,6 +62,7 @@ export interface ClientApiQueries {
   hasUnsentOutput(ticketId: string): boolean
   readConversationPage(opts?: ConversationPageOptions): ConversationPage
   conversationItemById(id: number): ConversationItem | undefined
+  conversationItemByIdForOwner(id: number, ownerLogin: string): ConversationItem | undefined
 }
 
 export function createClientApiQueries(
@@ -182,6 +184,10 @@ export function createClientApiQueries(
 
     conversationItemById(id: number): ConversationItem | undefined {
       return conversationItemById(db, id)
+    },
+
+    conversationItemByIdForOwner(id: number, ownerLogin: string): ConversationItem | undefined {
+      return conversationItemByIdForOwner(db, id, ownerLogin)
     },
   }
 }

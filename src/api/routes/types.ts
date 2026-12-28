@@ -770,12 +770,15 @@ export function parseOptionalReplyToId(
 
 export function guiReplyMeta(
   d: ClientApiDeps,
+  user: User,
   rawId: unknown,
 ): Pick<GuiEvent, 'replyToId' | 'replyTo'> {
   const id = Number(rawId)
   if (!Number.isInteger(id) || id <= 0) return {}
-  const target = d.queries.conversationItemById(id)
-  if (!target) return { replyToId: id }
+  const target = user.admin
+    ? d.queries.conversationItemById(id)
+    : d.queries.conversationItemByIdForOwner(id, user.login)
+  if (!target) return user.admin ? { replyToId: id } : {}
   const clean = target.text.replace(/\s+/g, ' ').trim()
   const preview = clean.length > 200 ? `${clean.slice(0, 199)}…` : clean
   return {
@@ -891,7 +894,7 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
   }
   const cursor = d.queries.listTicketMessages(ticketId, 0).at(-1)?.id ?? 0
   const source = thread.startsWith('gui:') ? 'gui' : 'cli'
-  const replyMeta = source === 'gui' ? guiReplyMeta(d, b.replyToId) : {}
+  const replyMeta = source === 'gui' ? guiReplyMeta(d, user, b.replyToId) : {}
   const projectRoot = placement?.workspace?.kind === 'local' ? placement.workspace.path : undefined
   const gitWorkspace = placement?.workspace?.kind === 'git'
   const to =
