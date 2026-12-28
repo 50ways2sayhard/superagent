@@ -1,11 +1,7 @@
 // Silent stalled-ticket detector: tracks repeated normalized errors and silent running windows,
 // persists `ticket_stalled:<ticketId>` for L0 Brief / State Delta visibility without interrupting
 // humans via popups, and clears automatically once progress resumes.
-import {
-  getAssignmentLastActivityAt,
-  getAssignmentLastReportAt,
-  listRunningAssignments,
-} from '../repos/assignments.ts'
+import { listRunningUnstalledAssignmentProgress } from '../repos/assignments.ts'
 import { deleteState, getStateJson, hasState, setStateJson } from '../repos/kv.ts'
 import { tx } from '../store/db.ts'
 import { journal } from '../store/journal.ts'
@@ -87,18 +83,13 @@ export function clearTicketStalled(c: Pick<Ctx, 'db' | 'now' | 'log'>, ticketId:
 export function sweepStalledTickets(c: Ctx): number {
   const silentAfterMs = c.timing.silentAfterMs ?? 0
   if (silentAfterMs <= 0) return 0
-  const running = listRunningAssignments(c.db)
+  const candidates = listRunningUnstalledAssignmentProgress(c.db, TICKET_STALLED_PREFIX)
   let marked = 0
-  for (const a of running) {
-    if (!liveTicket(c, a.ticketId)) continue
-    const stalledKey = ticketStalledKey(a.ticketId)
-    if (hasState(c.db, stalledKey)) continue
-    const lastActivityAt = getAssignmentLastActivityAt(c.db, a.id) ?? 0
-    const lastReportAt = getAssignmentLastReportAt(c.db, a.id) ?? 0
-    const lastProgressAt = Math.max(a.createdAt ?? 0, lastActivityAt, lastReportAt)
+  for (const a of candidates) {
     const now = c.now()
-    const silentMs = now - lastProgressAt
+    const silentMs = now - a.lastProgressAt
     if (silentMs < silentAfterMs) continue
+    const stalledKey = ticketStalledKey(a.ticketId)
     tx(c.db, () => {
       if (hasState(c.db, stalledKey)) return
       setStateJson(c.db, stalledKey, {

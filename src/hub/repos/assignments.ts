@@ -950,6 +950,40 @@ export function listRunningLiveAssignmentsLastActive(
   return rows.map((r) => ({ id: r.id, ticketId: r.ticket_id, lastAt: r.last_at }))
 }
 
+export function listRunningUnstalledAssignmentProgress(
+  db: Db,
+  stalledKeyPrefix: string,
+): { id: string; ticketId: string; lastProgressAt: number }[] {
+  const rows = db
+    .prepare(
+      `SELECT a.id,
+              a.ticket_id,
+              MAX(
+                COALESCE(a.created_at, 0),
+                COALESCE((SELECT MAX(act.at) FROM activity act WHERE act.assignment_id = a.id), 0),
+                COALESCE((SELECT MAX(rep.at) FROM report rep WHERE rep.assignment_id = a.id), 0)
+              ) AS last_progress_at
+       FROM assignment a
+       JOIN ticket t ON t.id = a.ticket_id
+       WHERE a.status = 'running'
+         AND t.ended IS NULL
+         AND t.archived IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM hub_state s WHERE s.key = ? || a.ticket_id
+         )`,
+    )
+    .all(stalledKeyPrefix) as unknown as {
+    id: string
+    ticket_id: string
+    last_progress_at: number
+  }[]
+  return rows.map((r) => ({
+    id: r.id,
+    ticketId: r.ticket_id,
+    lastProgressAt: r.last_progress_at,
+  }))
+}
+
 export function listUnplacedLiveAssignments(
   db: Db,
 ): { id: string; ticketId: string; waiting: string | null }[] {

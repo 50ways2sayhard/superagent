@@ -34,7 +34,6 @@ import {
   hasPendingRoleFollowupEffect,
   reclaimAllActiveEffectClaims,
 } from '../repos/effects.ts'
-import { getLatestTicketEndedAt } from '../repos/journal.ts'
 import {
   deleteState,
   deleteStateByPrefix,
@@ -54,7 +53,7 @@ import {
   getTicketMandateRaw,
   getTicketPlacementRaw,
   insertTicketInput,
-  listEndedUnarchivedTickets,
+  listAutoArchiveCandidateIds,
   listPendingTicketInputs,
   reopenTicketRow,
   updateTicketPlacement,
@@ -1165,14 +1164,15 @@ export function reconcile(c: Ctx) {
 export function sweepAutoArchive(c: Ctx): number {
   const ttl = c.timing.autoArchiveAfterMs
   if (!(ttl > 0)) return 0
+  const candidateIds = listAutoArchiveCandidateIds(c.db, c.now() - ttl)
+  if (candidateIds.length === 0) return 0
   return tx(c.db, () => {
-    const rows = listEndedUnarchivedTickets(c.db)
     let archived = 0
-    for (const row of rows) {
-      const endedAt = getLatestTicketEndedAt(c.db, row.id) ?? row.createdAt
-      if (endedAt + ttl > c.now()) continue
-      archiveTicketRecord(c, row.id, { by: 'system', at: c.now(), reason: 'auto_archive_ttl' })
-      journal(c, 'ticket.auto_archived', { ticketId: row.id }, { afterMs: ttl })
+    for (const ticketId of candidateIds) {
+      const lifecycle = getTicketLifecycle(c.db, ticketId)
+      if (!lifecycle || lifecycle.ended === null || lifecycle.archived !== null) continue
+      archiveTicketRecord(c, ticketId, { by: 'system', at: c.now(), reason: 'auto_archive_ttl' })
+      journal(c, 'ticket.auto_archived', { ticketId }, { afterMs: ttl })
       archived++
     }
     return archived

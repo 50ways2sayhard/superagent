@@ -1425,8 +1425,15 @@ export function openHub(opts: HubOptions): Hub {
     notifyChange({ kind: 'integrations' })
   })
 
+  const AUTO_ARCHIVE_SWEEP_MAX_INTERVAL_MS = 60_000
+  const STALL_SWEEP_MAX_INTERVAL_MS = 15_000
+  const MEMORY_CONSOLIDATION_SWEEP_MAX_INTERVAL_MS = 60_000
+
   let closing = false
   let lastBackstopAt = now()
+  let lastAutoArchiveAt = now()
+  let lastStallSweepAt = now()
+  let lastMemoryConsolidationAt = now()
 
   interface Lane {
     kick(): void
@@ -1497,23 +1504,45 @@ export function openHub(opts: HubOptions): Hub {
       receive(c, e)
     }
     sweepDueWakeups(c, kick)
-    sweepAutoArchive(c)
-    sweepExpiredSnoozes(c)
-    if (!paused(db)) {
-      sweepStalledTickets(c)
-      try {
-        maybeRunIdleMemoryConsolidation(c)
-      } catch {
-        // Consolidation failures must never block hub control lane.
-      }
+    const sweepNow = now()
+    const autoArchiveIntervalMs =
+      c.timing.autoArchiveAfterMs > 0
+        ? Math.min(AUTO_ARCHIVE_SWEEP_MAX_INTERVAL_MS, c.timing.autoArchiveAfterMs)
+        : 0
+    if (autoArchiveIntervalMs > 0 && sweepNow - lastAutoArchiveAt >= autoArchiveIntervalMs) {
+      lastAutoArchiveAt = sweepNow
+      sweepAutoArchive(c)
     }
-    if (
-      !paused(db) &&
-      c.timing.backstopIntervalMs > 0 &&
-      now() - lastBackstopAt >= c.timing.backstopIntervalMs
-    ) {
-      lastBackstopAt = now()
-      sweepRelayBackstop(c)
+    sweepExpiredSnoozes(c)
+    const stallIntervalMs =
+      c.timing.silentAfterMs > 0 ? Math.min(STALL_SWEEP_MAX_INTERVAL_MS, c.timing.silentAfterMs) : 0
+    const memoryConsolidationIntervalMs =
+      c.timing.memoryConsolidationIdleMs > 0
+        ? Math.min(MEMORY_CONSOLIDATION_SWEEP_MAX_INTERVAL_MS, c.timing.memoryConsolidationIdleMs)
+        : 0
+    const stallDue = stallIntervalMs > 0 && sweepNow - lastStallSweepAt >= stallIntervalMs
+    const consolidationDue =
+      memoryConsolidationIntervalMs > 0 &&
+      sweepNow - lastMemoryConsolidationAt >= memoryConsolidationIntervalMs
+    const backstopDue =
+      c.timing.backstopIntervalMs > 0 && sweepNow - lastBackstopAt >= c.timing.backstopIntervalMs
+    if ((stallDue || consolidationDue || backstopDue) && !paused(db)) {
+      if (stallDue) {
+        lastStallSweepAt = sweepNow
+        sweepStalledTickets(c)
+      }
+      if (consolidationDue) {
+        lastMemoryConsolidationAt = sweepNow
+        try {
+          maybeRunIdleMemoryConsolidation(c)
+        } catch {
+          // Consolidation failures must never block hub control lane.
+        }
+      }
+      if (backstopDue) {
+        lastBackstopAt = sweepNow
+        sweepRelayBackstop(c)
+      }
     }
   }
 

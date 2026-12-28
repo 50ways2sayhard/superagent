@@ -50,8 +50,14 @@ export function snoozeTargetFromCode(code: number): SnoozeTargetKind | undefined
   return CODE_TO_TARGET_KIND[code]
 }
 
+const snoozeTableCache = new WeakMap<Db, boolean>()
+
 export function hasSnoozeTable(db: Db): boolean {
-  return tableExists(db, 'attention_snooze')
+  const cached = snoozeTableCache.get(db)
+  if (cached !== undefined) return cached
+  const exists = tableExists(db, 'attention_snooze')
+  snoozeTableCache.set(db, exists)
+  return exists
 }
 
 export function listActiveSnoozeMap(db: Db, now: number): Map<string, number> {

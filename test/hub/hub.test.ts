@@ -591,8 +591,8 @@ test('E6 Auto-Archive TTL: archives ended tickets after autoArchiveAfterMs, logs
   await hub.drain()
   assert.equal(hub.ticket(t.id)!.phase, 'ended')
 
-  // Once TTL elapses -> auto-archived with system reason and journal event.
-  clock += 2000
+  // Once TTL elapses and the next auto-archive cadence tick arrives -> auto-archived with system reason and journal event.
+  clock += 60_000
   await hub.drain()
   const arch = hub.ticket(t.id)!
   assert.equal(arch.phase, 'archived')

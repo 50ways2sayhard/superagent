@@ -417,6 +417,22 @@ export function listEndedUnarchivedTickets(db: Db): { id: string; createdAt: num
   return rows.map((r) => ({ id: r.id, createdAt: r.created_at }))
 }
 
+export function listAutoArchiveCandidateIds(db: Db, cutoffAt: number): string[] {
+  const rows = db
+    .prepare(
+      `SELECT t.id
+       FROM ticket t
+       WHERE t.ended IS NOT NULL
+         AND t.archived IS NULL
+         AND COALESCE(
+           (SELECT j.at FROM journal j WHERE j.ticket_id = t.id AND j.kind = 'ticket.ended' ORDER BY j.seq DESC LIMIT 1),
+           t.created_at
+         ) <= ?`,
+    )
+    .all(cutoffAt) as unknown as { id: string }[]
+  return rows.map((r) => r.id)
+}
+
 export function listOpenTicketRoles(db: Db): { id: string; role: string | null }[] {
   const rows = db
     .prepare(
