@@ -385,13 +385,12 @@ export class IntegrationRegistry implements IntegrationManagerPort {
   }
 
   async start(): Promise<void> {
-    await this.mcp.sync([...this.configs.values()])
-    await this.plugin.sync([...this.configs.values()])
+    const snapshot = [...this.configs.values()]
+    await Promise.all([this.mcp.sync(snapshot), this.plugin.sync(snapshot)])
   }
 
   async close(): Promise<void> {
-    await this.mcp.close()
-    await this.plugin.close()
+    await Promise.all([this.mcp.close(), this.plugin.close()])
     this.listeners.clear()
   }
 
@@ -409,8 +408,8 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     const nextMap = new Map<string, IntegrationConfig>()
     for (const cfg of validated) nextMap.set(cfg.id, cfg)
     this.configs = nextMap
-    await this.mcp.sync([...this.configs.values()])
-    await this.plugin.sync([...this.configs.values()])
+    const snapshot = [...this.configs.values()]
+    await Promise.all([this.mcp.sync(snapshot), this.plugin.sync(snapshot)])
     this.emitChanged()
     return true
   }
@@ -456,8 +455,8 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     if (renameFrom && renameFrom !== merged.id) {
       await this.plugin.renameVaultCredentials(renameFrom, merged.id)
     }
-    await this.mcp.sync([...this.configs.values()])
-    await this.plugin.sync([...this.configs.values()])
+    const snapshot = [...this.configs.values()]
+    await Promise.all([this.mcp.sync(snapshot), this.plugin.sync(snapshot)])
     this.emitChanged()
     return this.toRedacted(merged)
   }
@@ -469,8 +468,8 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     // Persist immediately before async vault/subprocess work so fs.watch reload sees the deletion.
     this.onChanged?.([...this.configs.values()], by)
     await this.plugin.deleteVaultCredentials(id)
-    await this.mcp.sync([...this.configs.values()])
-    await this.plugin.sync([...this.configs.values()])
+    const snapshot = [...this.configs.values()]
+    await Promise.all([this.mcp.sync(snapshot), this.plugin.sync(snapshot)])
     this.emitChanged()
     return true
   }
@@ -499,28 +498,33 @@ export class IntegrationRegistry implements IntegrationManagerPort {
   async syncNow(
     id?: string,
   ): Promise<{ ok: boolean; refreshed: string[]; errors: Record<string, string> }> {
+    const snapshot = [...this.configs.values()]
     const targets = id
-      ? [...this.configs.values()].filter((c) => c.id === id && c.enabled && c.kind === 'mcp')
-      : [...this.configs.values()].filter((c) => c.enabled && c.kind === 'mcp')
-    const outcomes = await mapWithConcurrency(
-      targets,
-      DEFAULT_MCP_DISCOVERY_CONCURRENCY,
-      async (cfg): Promise<{ id: string; ok: true } | { id: string; ok: false; error: string }> => {
-        try {
-          await this.mcp.listTools(cfg.id, { refresh: true })
-          return { id: cfg.id, ok: true }
-        } catch (e) {
-          return { id: cfg.id, ok: false, error: e instanceof Error ? e.message : String(e) }
-        }
-      },
-    )
+      ? snapshot.filter((c) => c.id === id && c.enabled && c.kind === 'mcp')
+      : snapshot.filter((c) => c.enabled && c.kind === 'mcp')
+    const [outcomes] = await Promise.all([
+      mapWithConcurrency(
+        targets,
+        DEFAULT_MCP_DISCOVERY_CONCURRENCY,
+        async (
+          cfg,
+        ): Promise<{ id: string; ok: true } | { id: string; ok: false; error: string }> => {
+          try {
+            await this.mcp.listTools(cfg.id, { refresh: true })
+            return { id: cfg.id, ok: true }
+          } catch (e) {
+            return { id: cfg.id, ok: false, error: e instanceof Error ? e.message : String(e) }
+          }
+        },
+      ),
+      this.plugin.resetAndSync(id, snapshot),
+    ])
     const refreshed: string[] = []
     const errors: Record<string, string> = {}
     for (const outcome of outcomes) {
       if (outcome.ok) refreshed.push(outcome.id)
       else errors[outcome.id] = outcome.error
     }
-    await this.plugin.resetAndSync(id, [...this.configs.values()])
     this.emitChanged()
     return { ok: Object.keys(errors).length === 0, refreshed, errors }
   }
