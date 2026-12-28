@@ -12,6 +12,7 @@ import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
+import 'integration_stage_feedback.dart';
 import 'plugin_auth_dialog.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import 'plugin_detail_view.dart';
@@ -43,110 +44,34 @@ class _PluginsStageState extends State<PluginsStage> {
   String _searchQuery = '';
   String? _selectedPluginId;
   bool _enableAfterSave = false;
-  String? _pendingToastMessage;
-  String? _pendingAction;
-  int _pendingDisableAllRemaining = 0;
-  int _lastSeenSaveSuccessNonce = 0;
-  int _lastSeenSyncSuccessNonce = 0;
-  int _lastSeenSaveErrorNonce = 0;
+  late final IntegrationStageFeedbackTracker _feedback;
+
+  static bool _isPluginItem(IntegrationView item) => !item.isMcp;
 
   @override
   void initState() {
     super.initState();
-    _lastSeenSaveSuccessNonce = widget.gov.saveSuccessNonce;
-    _lastSeenSyncSuccessNonce = widget.gov.integrationSyncSuccessNonce;
-    _lastSeenSaveErrorNonce = widget.gov.saveErrorNonce;
+    _feedback = IntegrationStageFeedbackTracker.fromState(widget.gov);
   }
 
-  static bool _isIntegrationAction(String? action) =>
-      action == 'integration.save' ||
-      action == 'integration.delete' ||
-      action == 'integration.sync';
-
-  bool _isPluginScopedError(GovernanceState gov) {
-    if (gov.saveError == null || !_isIntegrationAction(gov.lastSaveAction)) {
-      return false;
-    }
-    final targetId = gov.lastSaveTargetId;
-    if (targetId != null) {
-      for (final item in gov.integrations) {
-        if (item.id == targetId) {
-          return !item.isMcp;
-        }
-      }
-    }
-    return true;
-  }
-
-  void _handleGovernanceUpdate(GovernanceState next) {
-    if (next.saveErrorNonce != _lastSeenSaveErrorNonce) {
-      _lastSeenSaveErrorNonce = next.saveErrorNonce;
-      if (_isPluginScopedError(next)) {
-        _pendingAction = null;
-        _pendingToastMessage = null;
-        _pendingDisableAllRemaining = 0;
-        final msg = next.saveError!;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            ActionToastScope.maybeOf(context)?.showError(msg);
-          }
-        });
-      }
-    }
-
-    if (next.saveSuccessNonce != _lastSeenSaveSuccessNonce) {
-      final delta = next.saveSuccessNonce - _lastSeenSaveSuccessNonce;
-      _lastSeenSaveSuccessNonce = next.saveSuccessNonce;
-      final action = next.lastSaveAction;
-      if (_pendingDisableAllRemaining > 0 && action == 'integration.save') {
-        final step = delta > 0 ? delta : 1;
-        _pendingDisableAllRemaining = (_pendingDisableAllRemaining - step)
-            .clamp(0, 1 << 30);
-        if (_pendingDisableAllRemaining == 0) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ActionToastScope.maybeOf(context)?.showInfo('已停用全部插件');
-            }
-          });
-        }
-      } else if (_pendingAction != null && action == _pendingAction) {
-        final msg = _pendingToastMessage;
-        _pendingAction = null;
-        _pendingToastMessage = null;
+  void _reconcileGovernance(GovernanceState next) {
+    final toasts = _feedback.reconcile(
+      next,
+      matchesScope: _isPluginItem,
+      disableAllToast: '已停用全部插件',
+      onPendingSaveSuccess: () {
         if (_enableAfterSave) {
           _enableAfterSave = false;
         }
-        if (msg != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ActionToastScope.maybeOf(context)?.showInfo(msg);
-            }
-          });
-        }
-      }
-    }
-
-    if (next.integrationSyncSuccessNonce != _lastSeenSyncSuccessNonce) {
-      _lastSeenSyncSuccessNonce = next.integrationSyncSuccessNonce;
-      if (_pendingAction == 'integration.sync') {
-        final msg = _pendingToastMessage;
-        _pendingAction = null;
-        _pendingToastMessage = null;
-        if (msg != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ActionToastScope.maybeOf(context)?.showInfo(msg);
-            }
-          });
-        }
-      }
-    }
+      },
+    );
+    dispatchIntegrationStageToasts(context, toasts, isMounted: () => mounted);
   }
 
   @override
   void didUpdateWidget(covariant PluginsStage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _handleGovernanceUpdate(widget.gov);
+    _reconcileGovernance(widget.gov);
   }
 
   void _handleToggle(
@@ -193,9 +118,7 @@ class _PluginsStageState extends State<PluginsStage> {
         );
       }
     }
-    if (count > 0) {
-      _pendingDisableAllRemaining = count;
-    }
+    _feedback.trackDisableAll(count);
   }
 
   Future<void> _handleRunSetup(
@@ -549,11 +472,12 @@ class _PluginsStageState extends State<PluginsStage> {
                 gov.lastSaveTargetId == null &&
                 cfg == null);
         final detailSaveError =
-            _isPluginScopedError(gov) && matchesSelectedTarget
+            IntegrationStageFeedbackTracker.isScopedError(gov, _isPluginItem) &&
+                matchesSelectedTarget
             ? gov.saveError
             : null;
         return BlocListener<GovernanceBloc, GovernanceState>(
-          listener: (_, next) => _handleGovernanceUpdate(next),
+          listener: (_, next) => _reconcileGovernance(next),
           child: PluginDetailView(
             entry: selected,
             isAdmin: isAdmin,
@@ -624,8 +548,7 @@ class _PluginsStageState extends State<PluginsStage> {
               }
             },
             onSave: (integration, clearSecrets) {
-              _pendingAction = 'integration.save';
-              _pendingToastMessage = '已保存设置';
+              _feedback.trackPendingAction('integration.save', '已保存设置');
               context.read<GovernanceBloc>().add(
                 GovernanceIntegrationSaved(
                   integration: integration,
@@ -673,7 +596,7 @@ class _PluginsStageState extends State<PluginsStage> {
         .toList();
 
     return BlocListener<GovernanceBloc, GovernanceState>(
-      listener: (_, next) => _handleGovernanceUpdate(next),
+      listener: (_, next) => _reconcileGovernance(next),
       child: StageScrollBody(
         key: const Key('shell.pluginsStage'),
         controller: widget.scrollController,
@@ -718,8 +641,10 @@ class _PluginsStageState extends State<PluginsStage> {
                           title: const Text('同步全部'),
                           onPress: () {
                             controller.hide();
-                            _pendingAction = 'integration.sync';
-                            _pendingToastMessage = '已同步插件';
+                            _feedback.trackPendingAction(
+                              'integration.sync',
+                              '已同步插件',
+                            );
                             context.read<GovernanceBloc>().add(
                               const GovernanceIntegrationsSynced(),
                             );
@@ -801,7 +726,10 @@ class _PluginsStageState extends State<PluginsStage> {
           ),
           const SizedBox(height: 16),
 
-          if (_isPluginScopedError(gov)) ...[
+          if (IntegrationStageFeedbackTracker.isScopedError(
+            gov,
+            _isPluginItem,
+          )) ...[
             InlineErrorBanner(
               key: const Key('shell.plugins.saveErrorBanner'),
               message: gov.saveError!,

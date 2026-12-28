@@ -4,7 +4,6 @@ import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
-import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/layout_primitives.dart';
@@ -12,6 +11,7 @@ import '../../state/governance_bloc.dart';
 import '../executors/executor_editor_card.dart';
 import '../shared/governance_editor_dialog.dart';
 import 'mcp_form_helpers.dart';
+import 'mcp_form_sections.dart';
 
 /// Opens the modal dialog for creating or editing an MCP integration.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
@@ -234,11 +234,9 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
   }
 
   void _removeKvRow(List<McpKvRow> rows, int index, String prefix) {
-    late final McpKvRow removed;
     setState(() {
-      removed = removeMcpKvRow(rows, index, prefix, _clearSecrets);
+      removeMcpKvRowDeferred(rows, index, prefix, _clearSecrets);
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
   }
 
   @override
@@ -499,213 +497,34 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                           const SizedBox(height: 14),
                           const AppDivider(),
                           const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Text(
-                                kvTitle,
-                                style: theme.typography.body.sm.copyWith(
-                                  fontWeight: FontWeight.w500,
-                                  color: tokens.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '已保存值留空保持不变',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.typography.body.xs.copyWith(
-                                    color: tokens.textTertiary,
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ),
-                              FButton(
-                                key: const Key(
-                                  'shell.integrations.editor.addKv',
-                                ),
-                                variant: FButtonVariant.outline,
-                                size: FButtonSizeVariant.xs,
-                                mainAxisSize: MainAxisSize.min,
-                                onPress: () => _addKvRow(kvRows),
-                                prefix: const Icon(FLucideIcons.plus, size: 11),
-                                child: const Text('添加'),
-                              ),
-                            ],
+                          McpKvEditorSection(
+                            keyPrefix: 'shell.integrations.editor',
+                            title: kvTitle,
+                            isStdio: isStdio,
+                            rows: kvRows,
+                            onAdd: () => _addKvRow(kvRows),
+                            onRemove: (i) => _removeKvRow(kvRows, i, kvPrefix),
+                            subtitleFontSize: 11,
                           ),
-                          const SizedBox(height: 8),
-                          if (kvRows.isEmpty)
-                            Text(
-                              isStdio
-                                  ? '暂无环境变量，按需点击右上角「添加」。'
-                                  : '暂无请求头，按需点击右上角「添加」。',
-                              style: theme.typography.body.xs.copyWith(
-                                color: tokens.textTertiary,
-                              ),
-                            )
-                          else
-                            for (var i = 0; i < kvRows.length; i++) ...[
-                              () {
-                                final row = kvRows[i];
-                                final savedHint = row.originalSavedKey != null
-                                    ? '已保存 (${row.hint ?? '••••'})，留空不变'
-                                    : '值';
-                                return Padding(
-                                  padding: EdgeInsets.only(
-                                    bottom: i == kvRows.length - 1 ? 0 : 8,
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.center,
-                                    children: [
-                                      Expanded(
-                                        flex: 4,
-                                        child: FTextField(
-                                          key: Key(
-                                            'shell.integrations.editor.kvKey.$i',
-                                          ),
-                                          control: FTextFieldControl.managed(
-                                            controller: row.keyCtrl,
-                                          ),
-                                          hint: isStdio
-                                              ? 'GITLAB_HOST'
-                                              : 'Authorization',
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        flex: 5,
-                                        child: FTextField(
-                                          key: Key(
-                                            'shell.integrations.editor.kvVal.$i',
-                                          ),
-                                          control: FTextFieldControl.managed(
-                                            controller: row.valueCtrl,
-                                          ),
-                                          hint: savedHint,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      AppIconButton(
-                                        key: Key(
-                                          'shell.integrations.editor.kvRemove.$i',
-                                        ),
-                                        semanticLabel: '删除键值行',
-                                        variant: FButtonVariant.ghost,
-                                        size: FButtonSizeVariant.xs,
-                                        onPress: () =>
-                                            _removeKvRow(kvRows, i, kvPrefix),
-                                        child: Icon(
-                                          FLucideIcons.trash2,
-                                          size: 13,
-                                          color: tokens.textTertiary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }(),
-                            ],
                         ],
                       ),
                     ),
                     const SizedBox(height: 12),
 
                     // Collapsible advanced settings
-                    Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        key: const Key(
-                          'shell.integrations.editor.advancedToggle',
-                        ),
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusSm,
-                        ),
-                        onTap: () =>
-                            setState(() => _advancedOpen = !_advancedOpen),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 8,
-                          ),
-                          child: Row(
-                            children: [
-                              AnimatedDisclosureChevron(
-                                expanded: _advancedOpen,
-                                size: 14,
-                                color: tokens.textTertiary,
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  formatMcpAdvancedSummary(
-                                    allowedToolsText: _allowedToolsCtrl.text,
-                                    blockedToolsText: _blockedToolsCtrl.text,
-                                    timeoutText: _timeoutCtrl.text,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontWeight: FontWeight.w500,
-                                    color: tokens.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    AnimatedDisclosure(
+                    McpAdvancedSettingsSection(
+                      keyPrefix: 'shell.integrations.editor',
                       expanded: _advancedOpen,
-                      builder: (_) => Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: tokens.softCard,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusMd,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              FTextField(
-                                control: FTextFieldControl.managed(
-                                  controller: _allowedToolsCtrl,
-                                  onChange: (_) => setState(() {}),
-                                ),
-                                label: const Text('允许工具白名单'),
-                                hint: '留空允许全部；逗号分隔，支持 * 通配如 glab_mr_*',
-                                maxLines: 2,
-                              ),
-                              const SizedBox(height: 10),
-                              FTextField(
-                                control: FTextFieldControl.managed(
-                                  controller: _blockedToolsCtrl,
-                                  onChange: (_) => setState(() {}),
-                                ),
-                                label: const Text('禁用工具黑名单'),
-                                hint: '例如：delete_*',
-                                maxLines: 1,
-                              ),
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                width: 180,
-                                child: FTextField(
-                                  control: FTextFieldControl.managed(
-                                    controller: _timeoutCtrl,
-                                    onChange: (_) => setState(() {}),
-                                  ),
-                                  label: const Text('超时时间（毫秒）'),
-                                  hint: '30000',
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                      onToggle: () =>
+                          setState(() => _advancedOpen = !_advancedOpen),
+                      allowedToolsCtrl: _allowedToolsCtrl,
+                      blockedToolsCtrl: _blockedToolsCtrl,
+                      timeoutCtrl: _timeoutCtrl,
+                      onFieldChanged: () => setState(() {}),
+                      wrapInSoftCard: true,
+                      fieldSpacing: 10,
+                      timeoutWidth: 180,
+                      includeFieldKeys: false,
                     ),
                   ],
                 ),

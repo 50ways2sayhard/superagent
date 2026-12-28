@@ -9,6 +9,7 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../executors/executor_editor_card.dart';
 import 'mcp_form_helpers.dart';
+import 'mcp_form_sections.dart';
 import 'watches_summary_card.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 
@@ -184,11 +185,9 @@ class _McpDetailViewState extends State<McpDetailView> {
   }
 
   void _removeKvRow(List<McpKvRow> rows, int index, String prefix) {
-    late final McpKvRow removed;
     setState(() {
-      removed = removeMcpKvRow(rows, index, prefix, _clearSecrets);
+      removeMcpKvRowDeferred(rows, index, prefix, _clearSecrets);
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
   }
 
   void _handleSave() {
@@ -741,175 +740,28 @@ class _McpDetailViewState extends State<McpDetailView> {
               const SizedBox(height: 14),
               const AppDivider(),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Text(
-                    kvTitle,
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '已保存值留空保持不变',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.xs.copyWith(
-                        color: tokens.textTertiary,
-                      ),
-                    ),
-                  ),
-                  FButton(
-                    key: const Key('shell.mcps.detail.addKv'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => _addKvRow(kvRows),
-                    prefix: const Icon(FLucideIcons.plus, size: 11),
-                    child: const Text('添加'),
-                  ),
-                ],
+              McpKvEditorSection(
+                keyPrefix: 'shell.mcps.detail',
+                title: kvTitle,
+                isStdio: isStdio,
+                rows: kvRows,
+                onAdd: () => _addKvRow(kvRows),
+                onRemove: (i) => _removeKvRow(kvRows, i, kvPrefix),
               ),
-              const SizedBox(height: 8),
-              if (kvRows.isEmpty)
-                Text(
-                  isStdio ? '暂无环境变量，按需点击右上角「添加」。' : '暂无请求头，按需点击右上角「添加」。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textTertiary,
-                  ),
-                )
-              else
-                for (var i = 0; i < kvRows.length; i++) ...[
-                  Padding(
-                    padding: EdgeInsets.only(
-                      bottom: i == kvRows.length - 1 ? 0 : 8,
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(
-                          flex: 4,
-                          child: FTextField(
-                            key: Key('shell.mcps.detail.kvKey.$i'),
-                            control: FTextFieldControl.managed(
-                              controller: kvRows[i].keyCtrl,
-                            ),
-                            hint: isStdio ? 'GITLAB_HOST' : 'Authorization',
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          flex: 5,
-                          child: FTextField(
-                            key: Key('shell.mcps.detail.kvVal.$i'),
-                            control: FTextFieldControl.managed(
-                              controller: kvRows[i].valueCtrl,
-                            ),
-                            hint: kvRows[i].originalSavedKey != null
-                                ? '已保存 (${kvRows[i].hint ?? '••••'})，留空不变'
-                                : '值',
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        AppIconButton(
-                          key: Key('shell.mcps.detail.kvRemove.$i'),
-                          semanticLabel: '删除键值行',
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          onPress: () => _removeKvRow(kvRows, i, kvPrefix),
-                          child: Icon(
-                            FLucideIcons.trash2,
-                            size: 13,
-                            color: tokens.textTertiary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
               const SizedBox(height: 12),
               const AppDivider(),
               const SizedBox(height: 4),
-              Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  key: const Key('shell.mcps.detail.advancedToggle'),
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                  onTap: () => setState(() => _advancedOpen = !_advancedOpen),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 2,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        AnimatedDisclosureChevron(
-                          expanded: _advancedOpen,
-                          size: 14,
-                          color: tokens.textTertiary,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            formatMcpAdvancedSummary(
-                              allowedToolsText: _allowedToolsCtrl.text,
-                              blockedToolsText: _blockedToolsCtrl.text,
-                              timeoutText: _timeoutCtrl.text,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.typography.body.xs.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color: tokens.textSecondary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              AnimatedDisclosure(
+              McpAdvancedSettingsSection(
+                keyPrefix: 'shell.mcps.detail',
                 expanded: _advancedOpen,
-                builder: (_) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(height: 8),
-                    FTextField(
-                      key: const Key('shell.mcps.detail.allowedTools'),
-                      control: FTextFieldControl.managed(
-                        controller: _allowedToolsCtrl,
-                        onChange: (_) => setState(() {}),
-                      ),
-                      label: const Text('允许工具白名单'),
-                      hint: '留空允许全部；逗号分隔，支持 * 通配如 glab_mr_*',
-                      maxLines: 2,
-                    ),
-                    const SizedBox(height: 12),
-                    FTextField(
-                      key: const Key('shell.mcps.detail.blockedTools'),
-                      control: FTextFieldControl.managed(
-                        controller: _blockedToolsCtrl,
-                        onChange: (_) => setState(() {}),
-                      ),
-                      label: const Text('禁用工具黑名单'),
-                      hint: '例如：delete_*',
-                    ),
-                    const SizedBox(height: 12),
-                    FTextField(
-                      key: const Key('shell.mcps.detail.timeout'),
-                      control: FTextFieldControl.managed(
-                        controller: _timeoutCtrl,
-                        onChange: (_) => setState(() {}),
-                      ),
-                      label: const Text('超时时间（毫秒）'),
-                      hint: '30000',
-                    ),
-                  ],
-                ),
+                onToggle: () => setState(() => _advancedOpen = !_advancedOpen),
+                allowedToolsCtrl: _allowedToolsCtrl,
+                blockedToolsCtrl: _blockedToolsCtrl,
+                timeoutCtrl: _timeoutCtrl,
+                onFieldChanged: () => setState(() {}),
+                wrapInSoftCard: false,
+                fieldSpacing: 12,
+                includeFieldKeys: true,
               ),
 
               if (testRes != null) ...[

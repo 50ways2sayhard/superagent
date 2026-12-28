@@ -13,6 +13,7 @@ import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../state/governance_search_query.dart';
 import 'integration_editor_dialog.dart';
+import 'integration_stage_feedback.dart';
 import 'mcp_detail_view.dart';
 import 'watches_summary_card.dart';
 
@@ -37,107 +38,29 @@ class McpStage extends StatefulWidget {
 class _McpStageState extends State<McpStage> {
   String _searchQuery = '';
   String? _selectedMcpId;
-  String? _pendingToastMessage;
-  String? _pendingAction;
-  int _pendingDisableAllRemaining = 0;
-  int _lastSeenSaveSuccessNonce = 0;
-  int _lastSeenSyncSuccessNonce = 0;
-  int _lastSeenSaveErrorNonce = 0;
+  late final IntegrationStageFeedbackTracker _feedback;
+
+  static bool _isMcpItem(IntegrationView item) => item.isMcp;
 
   @override
   void initState() {
     super.initState();
-    _lastSeenSaveSuccessNonce = widget.gov.saveSuccessNonce;
-    _lastSeenSyncSuccessNonce = widget.gov.integrationSyncSuccessNonce;
-    _lastSeenSaveErrorNonce = widget.gov.saveErrorNonce;
+    _feedback = IntegrationStageFeedbackTracker.fromState(widget.gov);
   }
 
-  static bool _isIntegrationAction(String? action) =>
-      action == 'integration.save' ||
-      action == 'integration.delete' ||
-      action == 'integration.sync';
-
-  bool _isMcpScopedError(GovernanceState gov) {
-    if (gov.saveError == null || !_isIntegrationAction(gov.lastSaveAction)) {
-      return false;
-    }
-    final targetId = gov.lastSaveTargetId;
-    if (targetId != null) {
-      for (final item in gov.integrations) {
-        if (item.id == targetId) {
-          return item.isMcp;
-        }
-      }
-    }
-    return true;
-  }
-
-  void _handleGovernanceUpdate(GovernanceState next) {
-    if (next.saveErrorNonce != _lastSeenSaveErrorNonce) {
-      _lastSeenSaveErrorNonce = next.saveErrorNonce;
-      if (_isMcpScopedError(next)) {
-        _pendingAction = null;
-        _pendingToastMessage = null;
-        _pendingDisableAllRemaining = 0;
-        final msg = next.saveError!;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            ActionToastScope.maybeOf(context)?.showError(msg);
-          }
-        });
-      }
-    }
-
-    if (next.saveSuccessNonce != _lastSeenSaveSuccessNonce) {
-      final delta = next.saveSuccessNonce - _lastSeenSaveSuccessNonce;
-      _lastSeenSaveSuccessNonce = next.saveSuccessNonce;
-      final action = next.lastSaveAction;
-      if (_pendingDisableAllRemaining > 0 && action == 'integration.save') {
-        final step = delta > 0 ? delta : 1;
-        _pendingDisableAllRemaining = (_pendingDisableAllRemaining - step)
-            .clamp(0, 1 << 30);
-        if (_pendingDisableAllRemaining == 0) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ActionToastScope.maybeOf(context)?.showInfo('已停用全部 MCP 服务');
-            }
-          });
-        }
-      } else if (_pendingAction != null && action == _pendingAction) {
-        final msg = _pendingToastMessage;
-        _pendingAction = null;
-        _pendingToastMessage = null;
-        if (msg != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ActionToastScope.maybeOf(context)?.showInfo(msg);
-            }
-          });
-        }
-      }
-    }
-
-    if (next.integrationSyncSuccessNonce != _lastSeenSyncSuccessNonce) {
-      _lastSeenSyncSuccessNonce = next.integrationSyncSuccessNonce;
-      if (_pendingAction == 'integration.sync') {
-        final msg = _pendingToastMessage;
-        _pendingAction = null;
-        _pendingToastMessage = null;
-        if (msg != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              ActionToastScope.maybeOf(context)?.showInfo(msg);
-            }
-          });
-        }
-      }
-    }
+  void _reconcileGovernance(GovernanceState next) {
+    final toasts = _feedback.reconcile(
+      next,
+      matchesScope: _isMcpItem,
+      disableAllToast: '已停用全部 MCP 服务',
+    );
+    dispatchIntegrationStageToasts(context, toasts, isMounted: () => mounted);
   }
 
   @override
   void didUpdateWidget(covariant McpStage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _handleGovernanceUpdate(widget.gov);
+    _reconcileGovernance(widget.gov);
   }
 
   Future<void> _openAddDialog(BuildContext context) {
@@ -169,9 +92,7 @@ class _McpStageState extends State<McpStage> {
         );
       }
     }
-    if (count > 0) {
-      _pendingDisableAllRemaining = count;
-    }
+    _feedback.trackDisableAll(count);
   }
 
   Future<void> _confirmDelete(
@@ -223,11 +144,12 @@ class _McpStageState extends State<McpStage> {
             .where((w) => w.integrationId == item.id)
             .toList();
         final detailSaveError =
-            _isMcpScopedError(gov) && gov.lastSaveTargetId == item.id
+            IntegrationStageFeedbackTracker.isScopedError(gov, _isMcpItem) &&
+                gov.lastSaveTargetId == item.id
             ? gov.saveError
             : null;
         return BlocListener<GovernanceBloc, GovernanceState>(
-          listener: (_, next) => _handleGovernanceUpdate(next),
+          listener: (_, next) => _reconcileGovernance(next),
           child: McpDetailView(
             integration: item,
             isAdmin: isAdmin,
@@ -256,16 +178,14 @@ class _McpStageState extends State<McpStage> {
               GovernanceIntegrationTested(id: item.id),
             ),
             onRefreshTools: () {
-              _pendingAction = 'integration.sync';
-              _pendingToastMessage = '已刷新工具列表';
+              _feedback.trackPendingAction('integration.sync', '已刷新工具列表');
               context.read<GovernanceBloc>().add(
                 GovernanceIntegrationsSynced(id: item.id),
               );
             },
             onDelete: () => _confirmDelete(context, item),
             onSave: (integration, clearSecrets) {
-              _pendingAction = 'integration.save';
-              _pendingToastMessage = '已保存设置';
+              _feedback.trackPendingAction('integration.save', '已保存设置');
               context.read<GovernanceBloc>().add(
                 GovernanceIntegrationSaved(
                   integration: integration,
@@ -294,7 +214,7 @@ class _McpStageState extends State<McpStage> {
         : '已配置 · ${mcps.length}';
 
     return BlocListener<GovernanceBloc, GovernanceState>(
-      listener: (_, next) => _handleGovernanceUpdate(next),
+      listener: (_, next) => _reconcileGovernance(next),
       child: StageScrollBody(
         key: const Key('shell.mcpsStage'),
         controller: widget.scrollController,
@@ -336,8 +256,10 @@ class _McpStageState extends State<McpStage> {
                           title: const Text('同步全部'),
                           onPress: () {
                             controller.hide();
-                            _pendingAction = 'integration.sync';
-                            _pendingToastMessage = '已同步 MCP 工具';
+                            _feedback.trackPendingAction(
+                              'integration.sync',
+                              '已同步 MCP 工具',
+                            );
                             context.read<GovernanceBloc>().add(
                               const GovernanceIntegrationsSynced(),
                             );
@@ -417,7 +339,10 @@ class _McpStageState extends State<McpStage> {
           ),
           const SizedBox(height: 16),
 
-          if (_isMcpScopedError(gov)) ...[
+          if (IntegrationStageFeedbackTracker.isScopedError(
+            gov,
+            _isMcpItem,
+          )) ...[
             InlineErrorBanner(
               key: const Key('shell.mcps.saveErrorBanner'),
               message: gov.saveError!,
