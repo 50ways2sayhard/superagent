@@ -2571,6 +2571,12 @@ test('Phase 2: unified reply across GitHub/idle/ended, auto requestId, GET route
   assert.equal(autoAsk.body.disposition, 'queued')
   assert.match(autoAsk.body.triggerId, /^gui:instruct:[0-9a-f-]+$/)
   const firstDone = await follow(h, autoAsk.body.triggerId)
+  // Wait for assignment.ended (written on runner exit) to flush before checking usage.
+  for (let i = 0; i < 50; i++) {
+    await h.hub.drain()
+    if (h.hub.usage().tickets.length > 0) break
+    await new Promise((r) => setTimeout(r, 10))
+  }
 
   // Missing required params return 400 instead of 404 on "undefined".
   assert.equal((await h.call('/api/v1/close', {})).status, 400)

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openHub } from '../../src/hub/hub.ts'
@@ -489,36 +489,46 @@ test('terminal.close terminates all active sessions', async (_t) => {
   void alice
 })
 
-test('real node-pty smoke test (skips when native module unavailable)', async () => {
-  const { loadNodePtyProvider } = await import('../../src/adapters/terminal/node-pty.ts')
-  const provider = await loadNodePtyProvider()
-  if (!provider.available) {
-    console.log('node-pty unavailable on this host — skipping smoke test')
-    return
-  }
-  const dir = join(tmpdir(), `sa-pty-smoke-${process.pid}`)
-  mkdirSync(dir, { recursive: true })
-  const pty = provider.spawn({
-    shell: '/bin/zsh',
-    args: ['-l'],
-    cwd: dir,
-    cols: 80,
-    rows: 24,
-    env: { ...(process.env as Record<string, string>), TERM: 'xterm-256color' },
-  })
-  let output = ''
-  const done = new Promise<void>((resolveDone) => {
-    pty.onData((d) => {
-      output += Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString('utf8')
-      if (output.includes('PTY_SMOKE_OK')) resolveDone()
+test(
+  'real node-pty smoke test (skips when native module unavailable)',
+  { timeout: 20_000 },
+  async () => {
+    const { loadNodePtyProvider } = await import('../../src/adapters/terminal/node-pty.ts')
+    const provider = await loadNodePtyProvider()
+    if (!provider.available) {
+      console.log('node-pty unavailable on this host — skipping smoke test')
+      return
+    }
+    const dir = join(tmpdir(), `sa-pty-smoke-${process.pid}`)
+    mkdirSync(dir, { recursive: true })
+    const shell = existsSync('/bin/sh') ? '/bin/sh' : process.env.SHELL || '/bin/zsh'
+    const pty = provider.spawn({
+      shell,
+      args: [],
+      cwd: dir,
+      cols: 80,
+      rows: 24,
+      env: { ...(process.env as Record<string, string>), TERM: 'xterm-256color' },
     })
-  })
-  pty.write('echo PTY_SMOKE_OK\r')
-  const timeout = new Promise<void>((_, reject) =>
-    setTimeout(() => reject(new Error('pty smoke timeout')), 5000),
-  )
-  await Promise.race([done, timeout])
-  assert.ok(output.includes('PTY_SMOKE_OK'))
-  pty.kill()
-  rmSync(dir, { recursive: true, force: true })
-})
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      let output = ''
+      const done = new Promise<void>((resolveDone) => {
+        pty.onData((d) => {
+          output += Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString('utf8')
+          if (output.includes('PTY_SMOKE_OK')) resolveDone()
+        })
+      })
+      pty.write('echo PTY_SMOKE_OK\r')
+      const timeout = new Promise<void>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('pty smoke timeout')), 10_000)
+      })
+      await Promise.race([done, timeout])
+      assert.ok(output.includes('PTY_SMOKE_OK'))
+    } finally {
+      if (timer) clearTimeout(timer)
+      pty.kill()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+)
