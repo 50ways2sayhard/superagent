@@ -37,6 +37,7 @@ class CenterStagePane extends StatefulWidget {
   final FocusNode? searchFocusNode;
   final FocusNode? mobileDrawerButtonFocusNode;
   final VoidCallback? onOpenMobileDrawer;
+  final VoidCallback? onOpenQuickSearch;
   final ValueChanged<double>? onBottomComposerHeightChanged;
 
   const CenterStagePane({
@@ -47,6 +48,7 @@ class CenterStagePane extends StatefulWidget {
     this.searchFocusNode,
     this.mobileDrawerButtonFocusNode,
     this.onOpenMobileDrawer,
+    this.onOpenQuickSearch,
     this.onBottomComposerHeightChanged,
   });
 
@@ -253,6 +255,7 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                 onCitePlanInMainSession: _citePlanInMainSession,
                 mobileDrawerButtonFocusNode: widget.mobileDrawerButtonFocusNode,
                 onOpenMobileDrawer: widget.onOpenMobileDrawer,
+                onOpenQuickSearch: widget.onOpenQuickSearch,
               ),
               const _ScopedWorkspaceReadinessBanner(),
               Expanded(
@@ -710,6 +713,7 @@ class _CenterHeaderSlot extends StatelessWidget {
   final ValueChanged<String>? onCitePlanInMainSession;
   final FocusNode? mobileDrawerButtonFocusNode;
   final VoidCallback? onOpenMobileDrawer;
+  final VoidCallback? onOpenQuickSearch;
 
   const _CenterHeaderSlot({
     required this.sizeClass,
@@ -717,6 +721,7 @@ class _CenterHeaderSlot extends StatelessWidget {
     this.onCitePlanInMainSession,
     this.mobileDrawerButtonFocusNode,
     this.onOpenMobileDrawer,
+    this.onOpenQuickSearch,
   });
 
   @override
@@ -763,6 +768,7 @@ class _CenterHeaderSlot extends StatelessWidget {
         showBottomHairline: showBottomHairline,
         mobileDrawerButtonFocusNode: mobileDrawerButtonFocusNode,
         onOpenMobileDrawer: onOpenMobileDrawer,
+        onOpenQuickSearch: onOpenQuickSearch,
       ),
     );
   }
