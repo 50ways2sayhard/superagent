@@ -861,157 +861,135 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
     deps.proposals?.recordReceipt(triggerId, receipt)
   }
 
+  type TicketControlOp =
+    | 'stop'
+    | 'retry'
+    | 'close'
+    | 'reopen'
+    | 'archive'
+    | 'unarchive'
+    | 'start'
+    | 'set_deps'
+
+  const unsupportedTicketOp = (op: TicketControlOp): ProposalExecOutcome => ({
+    ok: false,
+    status: 501,
+    code: 'UNSUPPORTED',
+    error: `${op} is not supported`,
+  })
+
+  const ticketReceipt = (
+    action: TicketControlOp,
+    ticketId: string,
+    summary: string,
+    proposalId?: string,
+  ): ControlActionReceipt => ({
+    domain: 'tickets',
+    action,
+    target: ticketId,
+    summary,
+    ...(proposalId ? { proposalId } : {}),
+  })
+
+  const mapTicketStatusOutcome = <S extends string>(
+    ticketId: string,
+    op: 'stop' | 'retry' | 'close' | 'reopen' | 'archive' | 'unarchive',
+    status: S,
+    conflicts: Partial<Record<S, string>>,
+    summary: string,
+    proposalId?: string,
+  ): ProposalExecOutcome => {
+    if (status === 'not_found')
+      return { ok: false, status: 404, code: 'NOT_FOUND', error: `ticket not found: ${ticketId}` }
+    if (status === 'forbidden')
+      return { ok: false, status: 403, code: 'FORBIDDEN', error: 'forbidden' }
+    const conflictError = Object.hasOwn(conflicts, status) ? conflicts[status] : undefined
+    if (conflictError) return { ok: false, status: 409, code: 'CONFLICT', error: conflictError }
+    return {
+      ok: true,
+      result: { ticketId, op, status },
+      receipt: ticketReceipt(op, ticketId, summary, proposalId),
+    }
+  }
+
   const executeTicketControl = (
     ticketId: string,
-    op: 'stop' | 'retry' | 'close' | 'reopen' | 'archive' | 'unarchive' | 'start' | 'set_deps',
+    op: TicketControlOp,
     by: { login: string; admin: boolean },
     opts: { reason?: string; dependsOn?: string[]; triggerId: string; proposalId?: string },
   ): ProposalExecOutcome => {
     if (op === 'stop') {
-      if (!deps.stopTicket)
-        return { ok: false, status: 501, code: 'UNSUPPORTED', error: 'stop is not supported' }
-      const r = deps.stopTicket(ticketId, by, opts.reason)
-      if (r === 'not_found')
-        return { ok: false, status: 404, code: 'NOT_FOUND', error: `ticket not found: ${ticketId}` }
-      if (r === 'forbidden')
-        return { ok: false, status: 403, code: 'FORBIDDEN', error: 'forbidden' }
-      if (r === 'ended')
-        return { ok: false, status: 409, code: 'CONFLICT', error: 'ticket has already ended' }
-      return {
-        ok: true,
-        result: { ticketId, op, status: r },
-        receipt: {
-          domain: 'tickets',
-          action: 'stop',
-          target: ticketId,
-          summary: `已停止工单 ${ticketId}`,
-          ...(opts.proposalId ? { proposalId: opts.proposalId } : {}),
-        },
-      }
+      if (!deps.stopTicket) return unsupportedTicketOp(op)
+      return mapTicketStatusOutcome(
+        ticketId,
+        op,
+        deps.stopTicket(ticketId, by, opts.reason),
+        { ended: 'ticket has already ended' },
+        `已停止工单 ${ticketId}`,
+        opts.proposalId,
+      )
     }
     if (op === 'retry') {
-      if (!deps.retryTicket)
-        return { ok: false, status: 501, code: 'UNSUPPORTED', error: 'retry is not supported' }
-      const r = deps.retryTicket(ticketId, by)
-      if (r === 'not_found')
-        return { ok: false, status: 404, code: 'NOT_FOUND', error: `ticket not found: ${ticketId}` }
-      if (r === 'forbidden')
-        return { ok: false, status: 403, code: 'FORBIDDEN', error: 'forbidden' }
-      if (r === 'ended')
-        return { ok: false, status: 409, code: 'CONFLICT', error: 'ticket has already ended' }
-      if (r === 'busy')
-        return { ok: false, status: 409, code: 'CONFLICT', error: 'ticket is already running' }
-      return {
-        ok: true,
-        result: { ticketId, op, status: r },
-        receipt: {
-          domain: 'tickets',
-          action: 'retry',
-          target: ticketId,
-          summary: `已重试工单 ${ticketId}`,
-          ...(opts.proposalId ? { proposalId: opts.proposalId } : {}),
-        },
-      }
+      if (!deps.retryTicket) return unsupportedTicketOp(op)
+      return mapTicketStatusOutcome(
+        ticketId,
+        op,
+        deps.retryTicket(ticketId, by),
+        { ended: 'ticket has already ended', busy: 'ticket is already running' },
+        `已重试工单 ${ticketId}`,
+        opts.proposalId,
+      )
     }
     if (op === 'close') {
-      if (!deps.closeTicket)
-        return { ok: false, status: 501, code: 'UNSUPPORTED', error: 'close is not supported' }
-      const r = deps.closeTicket(ticketId, by, opts.reason)
-      if (r === 'not_found')
-        return { ok: false, status: 404, code: 'NOT_FOUND', error: `ticket not found: ${ticketId}` }
-      if (r === 'forbidden')
-        return { ok: false, status: 403, code: 'FORBIDDEN', error: 'forbidden' }
-      if (r === 'ended')
-        return { ok: false, status: 409, code: 'CONFLICT', error: 'ticket has already ended' }
-      return {
-        ok: true,
-        result: { ticketId, op, status: r },
-        receipt: {
-          domain: 'tickets',
-          action: 'close',
-          target: ticketId,
-          summary: `已关闭工单 ${ticketId}`,
-          ...(opts.proposalId ? { proposalId: opts.proposalId } : {}),
-        },
-      }
+      if (!deps.closeTicket) return unsupportedTicketOp(op)
+      return mapTicketStatusOutcome(
+        ticketId,
+        op,
+        deps.closeTicket(ticketId, by, opts.reason),
+        { ended: 'ticket has already ended' },
+        `已关闭工单 ${ticketId}`,
+        opts.proposalId,
+      )
     }
     if (op === 'reopen') {
-      if (!deps.reopenTicket)
-        return { ok: false, status: 501, code: 'UNSUPPORTED', error: 'reopen is not supported' }
+      if (!deps.reopenTicket) return unsupportedTicketOp(op)
       const thread = listClientSubscribedThreads(c.db, ticketId)[0] ?? `gui:${opts.triggerId}`
-      const r = deps.reopenTicket(ticketId, by, thread)
-      if (r === 'not_found')
-        return { ok: false, status: 404, code: 'NOT_FOUND', error: `ticket not found: ${ticketId}` }
-      if (r === 'forbidden')
-        return { ok: false, status: 403, code: 'FORBIDDEN', error: 'forbidden' }
-      if (r === 'open')
-        return { ok: false, status: 409, code: 'CONFLICT', error: 'ticket is already open' }
-      return {
-        ok: true,
-        result: { ticketId, op, status: r },
-        receipt: {
-          domain: 'tickets',
-          action: 'reopen',
-          target: ticketId,
-          summary: `已重开工单 ${ticketId}`,
-          ...(opts.proposalId ? { proposalId: opts.proposalId } : {}),
-        },
-      }
+      return mapTicketStatusOutcome(
+        ticketId,
+        op,
+        deps.reopenTicket(ticketId, by, thread),
+        { open: 'ticket is already open' },
+        `已重开工单 ${ticketId}`,
+        opts.proposalId,
+      )
     }
     if (op === 'archive') {
-      if (!deps.archiveTicket)
-        return { ok: false, status: 501, code: 'UNSUPPORTED', error: 'archive is not supported' }
-      const r = deps.archiveTicket(ticketId, by, opts.reason)
-      if (r === 'not_found')
-        return { ok: false, status: 404, code: 'NOT_FOUND', error: `ticket not found: ${ticketId}` }
-      if (r === 'forbidden')
-        return { ok: false, status: 403, code: 'FORBIDDEN', error: 'forbidden' }
-      if (r === 'already_archived')
-        return { ok: false, status: 409, code: 'CONFLICT', error: 'ticket is already archived' }
-      if (r === 'in_progress')
-        return {
-          ok: false,
-          status: 409,
-          code: 'CONFLICT',
-          error: 'cannot archive an in-progress ticket',
-        }
-      return {
-        ok: true,
-        result: { ticketId, op, status: r },
-        receipt: {
-          domain: 'tickets',
-          action: 'archive',
-          target: ticketId,
-          summary: `已归档工单 ${ticketId}`,
-          ...(opts.proposalId ? { proposalId: opts.proposalId } : {}),
+      if (!deps.archiveTicket) return unsupportedTicketOp(op)
+      return mapTicketStatusOutcome(
+        ticketId,
+        op,
+        deps.archiveTicket(ticketId, by, opts.reason),
+        {
+          already_archived: 'ticket is already archived',
+          in_progress: 'cannot archive an in-progress ticket',
         },
-      }
+        `已归档工单 ${ticketId}`,
+        opts.proposalId,
+      )
     }
     if (op === 'unarchive') {
-      if (!deps.unarchiveTicket)
-        return { ok: false, status: 501, code: 'UNSUPPORTED', error: 'unarchive is not supported' }
-      const r = deps.unarchiveTicket(ticketId, by)
-      if (r === 'not_found')
-        return { ok: false, status: 404, code: 'NOT_FOUND', error: `ticket not found: ${ticketId}` }
-      if (r === 'forbidden')
-        return { ok: false, status: 403, code: 'FORBIDDEN', error: 'forbidden' }
-      if (r === 'not_archived')
-        return { ok: false, status: 409, code: 'CONFLICT', error: 'ticket is not archived' }
-      return {
-        ok: true,
-        result: { ticketId, op, status: r },
-        receipt: {
-          domain: 'tickets',
-          action: 'unarchive',
-          target: ticketId,
-          summary: `已取消归档工单 ${ticketId}`,
-          ...(opts.proposalId ? { proposalId: opts.proposalId } : {}),
-        },
-      }
+      if (!deps.unarchiveTicket) return unsupportedTicketOp(op)
+      return mapTicketStatusOutcome(
+        ticketId,
+        op,
+        deps.unarchiveTicket(ticketId, by),
+        { not_archived: 'ticket is not archived' },
+        `已取消归档工单 ${ticketId}`,
+        opts.proposalId,
+      )
     }
     if (op === 'start') {
-      if (!deps.startTicket)
-        return { ok: false, status: 501, code: 'UNSUPPORTED', error: 'start is not supported' }
+      if (!deps.startTicket) return unsupportedTicketOp(op)
       const r = deps.startTicket(ticketId, by)
       if (!r.ok)
         return {
@@ -1023,19 +1001,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       return {
         ok: true,
         result: { ticketId, op, started: r.started },
-        receipt: {
-          domain: 'tickets',
-          action: 'start',
-          target: ticketId,
-          summary: `已启动 Backlog 工单 ${ticketId}`,
-          ...(opts.proposalId ? { proposalId: opts.proposalId } : {}),
-        },
+        receipt: ticketReceipt(op, ticketId, `已启动 Backlog 工单 ${ticketId}`, opts.proposalId),
       }
     }
     // set_deps
-    if (!deps.setTicketDeps)
-      return { ok: false, status: 501, code: 'UNSUPPORTED', error: 'set_deps is not supported' }
-    const r = deps.setTicketDeps(ticketId, opts.dependsOn ?? [], by)
+    if (!deps.setTicketDeps) return unsupportedTicketOp(op)
+    const dependsOn = opts.dependsOn ?? []
+    const r = deps.setTicketDeps(ticketId, dependsOn, by)
     if (!r.ok)
       return {
         ok: false,
@@ -1045,14 +1017,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       }
     return {
       ok: true,
-      result: { ticketId, op, unlocked: r.unlocked, dependsOn: opts.dependsOn ?? [] },
-      receipt: {
-        domain: 'tickets',
-        action: 'set_deps',
-        target: ticketId,
-        summary: `已更新工单 ${ticketId} 依赖关系`,
-        ...(opts.proposalId ? { proposalId: opts.proposalId } : {}),
-      },
+      result: { ticketId, op, unlocked: r.unlocked, dependsOn },
+      receipt: ticketReceipt(op, ticketId, `已更新工单 ${ticketId} 依赖关系`, opts.proposalId),
     }
   }
 

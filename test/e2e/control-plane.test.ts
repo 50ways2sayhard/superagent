@@ -340,24 +340,78 @@ test('C4 sa_tickets(control/feedback) & sa_plans(create/update/transition/export
     admin: false,
   })
   assert.equal(bobConfirmStop.ok, true)
+  if (bobConfirmStop.ok) {
+    assert.equal(bobConfirmStop.receipt?.action, 'stop')
+    assert.equal(bobConfirmStop.receipt?.proposalId, String(stopProp.proposalId))
+    assert.equal(bobConfirmStop.receipt?.summary, `已停止工单 ${bobTicketId}`)
+  }
 
-  // Close -> archive -> unarchive -> reopen (all L1)
-  assert.equal(
-    (await ctrl.tickets(bobTid, { action: 'control', ticketId: bobTicketId, op: 'close' })).ok,
-    true,
-  )
-  assert.equal(
-    (await ctrl.tickets(bobTid, { action: 'control', ticketId: bobTicketId, op: 'archive' })).ok,
-    true,
-  )
-  assert.equal(
-    (await ctrl.tickets(bobTid, { action: 'control', ticketId: bobTicketId, op: 'unarchive' })).ok,
-    true,
-  )
-  assert.equal(
-    (await ctrl.tickets(bobTid, { action: 'control', ticketId: bobTicketId, op: 'reopen' })).ok,
-    true,
-  )
+  // Close -> duplicate close 409 -> unarchive 409 -> archive -> unarchive -> reopen -> duplicate reopen 409 (all L1)
+  const closeRes = (await ctrl.tickets(bobTid, {
+    action: 'control',
+    ticketId: bobTicketId,
+    op: 'close',
+  })) as { ok: boolean; receipt?: Record<string, unknown> }
+  assert.equal(closeRes.ok, true)
+  assert.equal(closeRes.receipt?.summary, `已关闭工单 ${bobTicketId}`)
+  assert.equal('proposalId' in (closeRes.receipt ?? {}), false)
+
+  const closeAgain = await ctrl.tickets(bobTid, {
+    action: 'control',
+    ticketId: bobTicketId,
+    op: 'close',
+  })
+  assert.equal(closeAgain.ok, false)
+  assert.equal(closeAgain.status, 409)
+  assert.equal(closeAgain.code, 'CONFLICT')
+  assert.equal(closeAgain.error, 'ticket has already ended')
+
+  const unarchiveBeforeArchive = await ctrl.tickets(bobTid, {
+    action: 'control',
+    ticketId: bobTicketId,
+    op: 'unarchive',
+  })
+  assert.equal(unarchiveBeforeArchive.ok, false)
+  assert.equal(unarchiveBeforeArchive.status, 409)
+  assert.equal(unarchiveBeforeArchive.code, 'CONFLICT')
+  assert.equal(unarchiveBeforeArchive.error, 'ticket is not archived')
+
+  const archiveRes = (await ctrl.tickets(bobTid, {
+    action: 'control',
+    ticketId: bobTicketId,
+    op: 'archive',
+  })) as { ok: boolean; receipt?: Record<string, unknown> }
+  assert.equal(archiveRes.ok, true)
+  assert.equal(archiveRes.receipt?.summary, `已归档工单 ${bobTicketId}`)
+  assert.equal('proposalId' in (archiveRes.receipt ?? {}), false)
+
+  const unarchiveRes = (await ctrl.tickets(bobTid, {
+    action: 'control',
+    ticketId: bobTicketId,
+    op: 'unarchive',
+  })) as { ok: boolean; receipt?: Record<string, unknown> }
+  assert.equal(unarchiveRes.ok, true)
+  assert.equal(unarchiveRes.receipt?.summary, `已取消归档工单 ${bobTicketId}`)
+  assert.equal('proposalId' in (unarchiveRes.receipt ?? {}), false)
+
+  const reopenRes = (await ctrl.tickets(bobTid, {
+    action: 'control',
+    ticketId: bobTicketId,
+    op: 'reopen',
+  })) as { ok: boolean; receipt?: Record<string, unknown> }
+  assert.equal(reopenRes.ok, true)
+  assert.equal(reopenRes.receipt?.summary, `已重开工单 ${bobTicketId}`)
+  assert.equal('proposalId' in (reopenRes.receipt ?? {}), false)
+
+  const reopenAgain = await ctrl.tickets(bobTid, {
+    action: 'control',
+    ticketId: bobTicketId,
+    op: 'reopen',
+  })
+  assert.equal(reopenAgain.ok, false)
+  assert.equal(reopenAgain.status, 409)
+  assert.equal(reopenAgain.code, 'CONFLICT')
+  assert.equal(reopenAgain.error, 'ticket is already open')
 
   // Feedback on own ticket
   const fbRes = await ctrl.tickets(bobTid, {

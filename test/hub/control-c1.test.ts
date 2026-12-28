@@ -15,6 +15,12 @@ import type { Candidate, MainSession, Route } from '../../src/hub/session/main-s
 import type { RouteDecision, SessionEngine } from '../../src/hub/session/types.ts'
 import { orchestratorExtension } from '../../src/adapters/sessions/main/tools.ts'
 import { checkAllowedFilePath, isSensitiveFilePath } from '../../src/hub/control/guard.ts'
+import { createControlEngine, type ControlDeps } from '../../src/hub/control/engine.ts'
+import { createProposalStore } from '../../src/hub/control/proposals.ts'
+import type { Ctx } from '../../src/hub/engine/context.ts'
+import { openStore } from '../../src/hub/store/db.ts'
+import { insertTriggerRow } from '../../src/hub/repos/triggers.ts'
+import { upsertUserToken } from '../../src/hub/repos/users.ts'
 import type { GuiEvent } from '../../src/adapters/sources/gui.ts'
 import type { CronEvent } from '../../src/hub/services/cron.ts'
 import type { ProjectConfig, RoleConfig } from '../../src/config/defaults.ts'
@@ -678,4 +684,308 @@ test('C1 read-only tools: historical/archived ticket search & diagnostics, statu
   assert.equal(cronRes.jobs[0].job, 'daily-check')
 
   await hub.close()
+})
+
+test('ticket control helpers: 501/404/403/409 mapping, reopen DB guard, and receipt proposalId handling', async () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 1_700_000_000_000
+    const triggerId = 'gui:req-ticket-ctrl'
+    const ticketId = 'tk_test_1'
+    upsertUserToken(db, {
+      login: 'alice',
+      tokenHash: 'hash-alice',
+      admin: true,
+      createdAt: now,
+    })
+    insertTriggerRow(db, {
+      id: triggerId,
+      threadId: 'gui:alice',
+      trigger: {
+        id: triggerId,
+        source: 'gui',
+        kind: 'message',
+        threadId: 'gui:alice',
+        threadUrl: 'gui://alice',
+        guidance: '',
+        actor: { login: 'alice', human: true },
+        addressed: 'direct',
+        text: 'manage ticket',
+        channel: { source: 'gui' },
+        meta: {},
+      },
+      disposition: 'queued',
+      reason: null,
+      receivedAt: now,
+    })
+
+    const ctx = {
+      db,
+      now: () => now,
+      projects: [],
+      roles: [],
+      executor: { profiles: [] },
+      onEvent: () => {},
+    } as unknown as Ctx
+    const proposals = createProposalStore(ctx)
+    let phase = 'working'
+
+    const makeCtrl = (overrides: Partial<ControlDeps> = {}) =>
+      createControlEngine(ctx, {
+        inspect: {
+          ticket: (id: string) =>
+            id === ticketId
+              ? ({ id: ticketId, shortName: 'test-1', title: 'Test Ticket', phase } as never)
+              : null,
+        } as never,
+        getMainSessionModel: () => null,
+        getAutoArchiveDays: () => 14,
+        listCronJobs: () => [],
+        listSkills: () => [],
+        readSkillFile: () => null,
+        proposals,
+        ...overrides,
+      })
+
+    const execControl = async (
+      ctrl: ReturnType<typeof makeCtrl>,
+      op: 'stop' | 'retry' | 'close' | 'reopen' | 'archive' | 'unarchive' | 'start' | 'set_deps',
+      extra?: { reason?: string; dependsOn?: string[] },
+    ) => {
+      const res = (await ctrl.tickets(triggerId, {
+        action: 'control',
+        ticketId,
+        op,
+        ...extra,
+      })) as Record<string, unknown>
+      if (res.status === 'proposal_created') {
+        const confirmed = await ctrl.confirmProposal(String(res.proposalId), {
+          login: 'alice',
+          admin: true,
+        })
+        return {
+          proposalId: String(res.proposalId),
+          outcome: confirmed as unknown as Record<string, unknown>,
+        }
+      }
+      return { proposalId: undefined, outcome: res }
+    }
+
+    // 1. Missing deps return 501 UNSUPPORTED for all 8 ops, and reopen skips DB query when unsupported.
+    const unsupportedCtrl = makeCtrl()
+    for (const op of [
+      'stop',
+      'retry',
+      'close',
+      'archive',
+      'unarchive',
+      'start',
+      'set_deps',
+    ] as const) {
+      const { outcome } = await execControl(unsupportedCtrl, op)
+      assert.equal(outcome.ok, false)
+      assert.equal(outcome.status, 501)
+      assert.equal(outcome.code, 'UNSUPPORTED')
+      assert.equal(outcome.error, `${op} is not supported`)
+    }
+    const origPrepare = db.prepare.bind(db)
+    let subscriptionQueries = 0
+    db.prepare = ((sql: string) => {
+      if (sql.includes('FROM subscription')) subscriptionQueries += 1
+      return origPrepare(sql)
+    }) as typeof db.prepare
+    try {
+      const { outcome } = await execControl(unsupportedCtrl, 'reopen')
+      assert.equal(outcome.ok, false)
+      assert.equal(outcome.status, 501)
+      assert.equal(outcome.code, 'UNSUPPORTED')
+      assert.equal(outcome.error, 'reopen is not supported')
+      assert.equal(subscriptionQueries, 0, 'unsupported reopen must skip DB subscription query')
+    } finally {
+      db.prepare = origPrepare
+    }
+
+    // 2. Status-mapping helper covers 404, 403, all 409 conflict messages, and success receipts.
+    const statusCases: {
+      op: 'stop' | 'retry' | 'close' | 'reopen' | 'archive' | 'unarchive'
+      depKey:
+        | 'stopTicket'
+        | 'retryTicket'
+        | 'closeTicket'
+        | 'reopenTicket'
+        | 'archiveTicket'
+        | 'unarchiveTicket'
+      conflicts: [string, string][]
+      successStatus: string
+      expectedSummary: string
+      expectsProposal: boolean
+    }[] = [
+      {
+        op: 'stop',
+        depKey: 'stopTicket',
+        conflicts: [['ended', 'ticket has already ended']],
+        successStatus: 'stopped',
+        expectedSummary: `已停止工单 ${ticketId}`,
+        expectsProposal: true,
+      },
+      {
+        op: 'retry',
+        depKey: 'retryTicket',
+        conflicts: [
+          ['ended', 'ticket has already ended'],
+          ['busy', 'ticket is already running'],
+        ],
+        successStatus: 'retried',
+        expectedSummary: `已重试工单 ${ticketId}`,
+        expectsProposal: true,
+      },
+      {
+        op: 'close',
+        depKey: 'closeTicket',
+        conflicts: [['ended', 'ticket has already ended']],
+        successStatus: 'closed',
+        expectedSummary: `已关闭工单 ${ticketId}`,
+        expectsProposal: false,
+      },
+      {
+        op: 'reopen',
+        depKey: 'reopenTicket',
+        conflicts: [['open', 'ticket is already open']],
+        successStatus: 'reopened',
+        expectedSummary: `已重开工单 ${ticketId}`,
+        expectsProposal: false,
+      },
+      {
+        op: 'archive',
+        depKey: 'archiveTicket',
+        conflicts: [
+          ['already_archived', 'ticket is already archived'],
+          ['in_progress', 'cannot archive an in-progress ticket'],
+        ],
+        successStatus: 'archived',
+        expectedSummary: `已归档工单 ${ticketId}`,
+        expectsProposal: false,
+      },
+      {
+        op: 'unarchive',
+        depKey: 'unarchiveTicket',
+        conflicts: [['not_archived', 'ticket is not archived']],
+        successStatus: 'unarchived',
+        expectedSummary: `已取消归档工单 ${ticketId}`,
+        expectsProposal: false,
+      },
+    ]
+
+    for (const tc of statusCases) {
+      let nextStatus = 'not_found'
+      let capturedThread: string | undefined
+      const ctrl = makeCtrl({
+        [tc.depKey]: (...callArgs: unknown[]) => {
+          if (tc.op === 'reopen') capturedThread = String(callArgs[2])
+          return nextStatus
+        },
+      })
+
+      nextStatus = 'not_found'
+      const nf = (await execControl(ctrl, tc.op)).outcome
+      assert.equal(nf.ok, false)
+      assert.equal(nf.status, 404)
+      assert.equal(nf.code, 'NOT_FOUND')
+      assert.equal(nf.error, `ticket not found: ${ticketId}`)
+
+      nextStatus = 'forbidden'
+      const fb = (await execControl(ctrl, tc.op)).outcome
+      assert.equal(fb.ok, false)
+      assert.equal(fb.status, 403)
+      assert.equal(fb.code, 'FORBIDDEN')
+      assert.equal(fb.error, 'forbidden')
+
+      for (const [conflictStatus, expectedError] of tc.conflicts) {
+        nextStatus = conflictStatus
+        const cf = (await execControl(ctrl, tc.op)).outcome
+        assert.equal(cf.ok, false)
+        assert.equal(cf.status, 409)
+        assert.equal(cf.code, 'CONFLICT')
+        assert.equal(cf.error, expectedError)
+      }
+
+      nextStatus = tc.successStatus
+      const { proposalId, outcome } = await execControl(ctrl, tc.op)
+      assert.equal(outcome.ok, true)
+      const receipt = outcome.receipt as Record<string, unknown>
+      assert.equal(receipt.domain, 'tickets')
+      assert.equal(receipt.action, tc.op)
+      assert.equal(receipt.target, ticketId)
+      assert.equal(receipt.summary, tc.expectedSummary)
+      if (tc.expectsProposal) {
+        assert.ok(proposalId)
+        assert.equal(receipt.proposalId, proposalId)
+      } else {
+        assert.equal('proposalId' in receipt, false)
+      }
+      if (tc.op === 'reopen') {
+        assert.equal(capturedThread, `gui:${triggerId}`)
+      }
+    }
+
+    // 3. start and set_deps preserve distinct error code fallbacks and result shapes.
+    phase = 'backlog'
+    let startResp: { ok: true; started: boolean } | { ok: false; status: number; error: string } = {
+      ok: false,
+      status: 403,
+      error: 'not allowed',
+    }
+    let depsResp: { ok: true; unlocked: boolean } | { ok: false; status: number; error: string } = {
+      ok: false,
+      status: 403,
+      error: 'not allowed',
+    }
+    const customCtrl = makeCtrl({
+      startTicket: () => startResp,
+      setTicketDeps: () => depsResp,
+    })
+
+    const start403 = (await execControl(customCtrl, 'start')).outcome
+    assert.deepEqual(start403, { ok: false, status: 403, code: 'FORBIDDEN', error: 'not allowed' })
+
+    startResp = { ok: false, status: 409, error: 'already started' }
+    const start409 = (await execControl(customCtrl, 'start')).outcome
+    assert.deepEqual(start409, {
+      ok: false,
+      status: 409,
+      code: 'CONFLICT',
+      error: 'already started',
+    })
+
+    startResp = { ok: true, started: true }
+    const startOk = (await execControl(customCtrl, 'start')).outcome
+    assert.equal(startOk.ok, true)
+    assert.equal(startOk.started, true)
+    const startReceipt = startOk.receipt as Record<string, unknown>
+    assert.equal(startReceipt.summary, `已启动 Backlog 工单 ${ticketId}`)
+    assert.equal('proposalId' in startReceipt, false)
+
+    const deps403 = (await execControl(customCtrl, 'set_deps', { dependsOn: ['tk_0'] })).outcome
+    assert.deepEqual(deps403, { ok: false, status: 403, code: 'FORBIDDEN', error: 'not allowed' })
+
+    depsResp = { ok: false, status: 400, error: 'cyclic dependency' }
+    const deps400 = (await execControl(customCtrl, 'set_deps', { dependsOn: ['tk_0'] })).outcome
+    assert.deepEqual(deps400, {
+      ok: false,
+      status: 400,
+      code: 'INVALID_INPUT',
+      error: 'cyclic dependency',
+    })
+
+    depsResp = { ok: true, unlocked: true }
+    const depsOk = (await execControl(customCtrl, 'set_deps', { dependsOn: ['tk_0'] })).outcome
+    assert.equal(depsOk.ok, true)
+    assert.equal(depsOk.unlocked, true)
+    assert.deepEqual(depsOk.dependsOn, ['tk_0'])
+    const depsReceipt = depsOk.receipt as Record<string, unknown>
+    assert.equal(depsReceipt.summary, `已更新工单 ${ticketId} 依赖关系`)
+    assert.equal('proposalId' in depsReceipt, false)
+  } finally {
+    db.close()
+  }
 })
