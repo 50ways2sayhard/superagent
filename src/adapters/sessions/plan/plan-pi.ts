@@ -8,12 +8,9 @@ import type { Models } from '@earendil-works/pi-ai/models'
 import type { Conversation, Harness, HarnessSettings, Registry } from '@earendil-works/pi-durable'
 import { findRoleByRef, type RoleConfig, type ThinkingLevel } from '../../../config/defaults.ts'
 import type { MainSessionModel } from '../../../hub/session/main-session.ts'
-import type {
-  PlanCardEvent,
-  PlanEngine,
-  PlanSessions,
-} from '../../../hub/orchestration/plans/plan-sessions.ts'
+import type { PlanEngine, PlanSessions } from '../../../hub/orchestration/plans/plan-sessions.ts'
 import type { LiveSessionContextMetrics } from '../../../protocol/context.ts'
+import { planCardRequestId, type PlanCardEvent } from '../../../protocol/plans.ts'
 import {
   createMcpCodemodeBundle,
   createMcpToolsRefresher,
@@ -33,26 +30,7 @@ import { planExtension } from './plan-tools.ts'
 
 const ctx = PI_BACKGROUND_CTX
 
-export function planCardRequestId(card: PlanCardEvent): string {
-  switch (card.kind) {
-    case 'start_draft':
-      return `start_draft:${card.planId}:${card.triggerId}`
-    case 'human_message':
-      return `human_message:${card.planId}:${card.messageId}`
-    case 'approval_granted':
-      return `approval:${card.planId}:${card.approvalKind}:${card.version ?? 0}:${card.triggerId ?? card.at ?? 0}`
-    case 'child_report':
-      return `child_report:${card.planId}:${card.reportId}`
-    case 'question_answered':
-      return `question_answered:${card.planId}:${card.questionId}`
-    case 'plan_submitted':
-      return `plan_submitted:${card.planId}:${card.version}`
-    case 'session_notice':
-      return `session_notice:${card.planId}:${card.noticeId}`
-    case 'recovery':
-      return `recovery:${card.planId}:${card.recoveredAt}`
-  }
-}
+export { planCardRequestId }
 
 // The card travels as text; a human message's pasted images also ride as real image content so
 // the orchestrator can read a screenshot, while the card's file paths let it hand them to a worker.

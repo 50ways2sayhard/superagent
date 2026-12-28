@@ -1,6 +1,7 @@
 // Low-level DB state helpers for PlanSession cards, lead-attempt counters, and plan decision
 // log appends via `repos/*` (zero direct SQL).
 import type { ChannelAddress } from '../../domain/trigger.ts'
+import type { PlanCardEvent, PlanCardImage } from '../../protocol/plans.ts'
 import type { Db } from './db.ts'
 import { insertEffect } from '../repos/effects.ts'
 import { deleteState, getState, setState } from '../repos/kv.ts'
@@ -14,72 +15,7 @@ import { PLAN_STATUS_CODE } from '../shared/plan-status.ts'
 
 export const MAX_PLAN_LEAD_CONTINUES = 3
 
-/** An image the person pasted in the plan channel, kept as its stored file for the session. */
-export interface PlanCardImage {
-  path: string
-  mimeType: string
-  bytes: number
-}
-
-export type PlanCardEvent =
-  | {
-      kind: 'start_draft'
-      planId: number
-      triggerId: string
-      initiator: string
-      bootstrap?: boolean
-      images?: PlanCardImage[]
-    }
-  | {
-      kind: 'human_message'
-      planId: number
-      messageId: number
-      triggerId?: string
-      actor: string
-      source: 'plan_channel' | 'main_forward'
-      bootstrap?: boolean
-      images?: PlanCardImage[]
-    }
-  | {
-      kind: 'approval_granted'
-      planId: number
-      actor: string
-      approvalKind: 'execute' | 'reapprove' | 'accept'
-      mode?: 'auto' | 'backlog'
-      stepKeys?: string[]
-      roleOverrides?: Record<string, string>
-      triggerId?: string
-      version?: number
-      at?: number
-    }
-  | {
-      kind: 'child_report'
-      planId: number
-      ticketId: string
-      stepKey?: string
-      reportId: number
-      status: 'ready' | 'waiting' | 'blocked' | 'failed'
-      needsPerson?: boolean
-      waitingAttempt?: number
-      maxWaitingAttempts?: number
-      mustEscalate?: boolean
-    }
-  | { kind: 'question_answered'; planId: number; questionId: string; actor: string; at: number }
-  /**
-   * A Role submitted this Plan from its own ticket and handed the Plan's
-   * follow-ups over to the PlanSession: the ticket ends here, and from now on
-   * the person talks to the PlanSession in `plan:<id>`.
-   */
-  | { kind: 'plan_submitted'; planId: number; ticketId: string; role: string; version: number }
-  | {
-      kind: 'session_notice'
-      planId: number
-      noticeId: string
-      sourceKind: string
-      topic: string
-      title: string
-    }
-  | { kind: 'recovery'; planId: number; recoveredAt: number }
+export type { PlanCardEvent, PlanCardImage }
 
 export function enqueuePlanCard(c: { db: Db; now: () => number }, card: PlanCardEvent): void {
   insertEffect(c.db, 'plan_card', card, c.now())

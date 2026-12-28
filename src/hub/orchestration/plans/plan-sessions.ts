@@ -36,7 +36,7 @@ import type {
   PlanTargetKind,
   PlanTargetRecord,
 } from '../../../protocol/hooks.ts'
-import type { PlanUpdateChangeKind } from '../../../protocol/plans.ts'
+import { planCardRequestId, type PlanUpdateChangeKind } from '../../../protocol/plans.ts'
 import {
   registerPlanTarget as registerPlanTargetService,
   removePlanTarget as removePlanTargetService,
@@ -144,30 +144,10 @@ export {
   enqueuePlanCard,
   getPlanLeadAttempts,
   MAX_PLAN_LEAD_CONTINUES,
+  planCardRequestId,
   setPlanLeadAttempts,
   type PlanCardEvent,
   type PlanCardImage,
-}
-
-export function planCardRequestId(card: PlanCardEvent): string {
-  switch (card.kind) {
-    case 'start_draft':
-      return `start_draft:${card.planId}:${card.triggerId}`
-    case 'human_message':
-      return `human_message:${card.planId}:${card.messageId}`
-    case 'approval_granted':
-      return `approval:${card.planId}:${card.approvalKind}:${card.version ?? 0}:${card.triggerId ?? card.at ?? 0}`
-    case 'child_report':
-      return `child_report:${card.planId}:${card.reportId}`
-    case 'question_answered':
-      return `question_answered:${card.planId}:${card.questionId}`
-    case 'plan_submitted':
-      return `plan_submitted:${card.planId}:${card.version}`
-    case 'session_notice':
-      return `session_notice:${card.planId}:${card.noticeId}`
-    case 'recovery':
-      return `recovery:${card.planId}:${card.recoveredAt}`
-  }
 }
 
 /**
