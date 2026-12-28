@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -7,12 +5,12 @@ import 'package:forui/forui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/ui_labels.dart';
 import '../../state/ticket_detail_bloc.dart';
+import '../shared/ticket_diagnostics_helpers.dart';
+import '../shared/ticket_diagnostics_widgets.dart';
 import '../../../../core/widgets/action_feedback.dart';
-import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
-import '../../../../core/widgets/run_timing_bar.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
@@ -188,34 +186,6 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
     );
   }
 
-  String? _summarizeTraceData(Map<String, dynamic> data) {
-    if (data.isEmpty) return null;
-    final parts = <String>[];
-    if (data['role'] != null) parts.add('角色: ${data['role']}');
-    if (data['profile'] != null) parts.add('执行器: ${data['profile']}');
-    if (data['outcome'] != null) {
-      parts.add('结果: ${data['outcome']}');
-    } else if (data['status'] != null) {
-      parts.add('状态: ${data['status']}');
-    }
-    if (data['failure'] != null) parts.add('失败类型: ${data['failure']}');
-    if (data['verdict'] != null) parts.add('结论: ${data['verdict']}');
-    if (data['reason'] != null) parts.add('原因: ${data['reason']}');
-    if (data['durationMs'] is num) {
-      parts.add(
-        '耗时: ${formatDurationHuman((data['durationMs'] as num).toInt())}',
-      );
-    }
-    if (data['costUsd'] is num) {
-      parts.add('费用: \$${(data['costUsd'] as num).toStringAsFixed(4)}');
-    }
-    if (parts.isNotEmpty) return parts.join(' · ');
-    return null;
-  }
-
-  bool _isSoloDirectRun(TraceEntryView e) =>
-      e.kind == 'role.reported' && e.data['direct'] == true;
-
   int? _soloDirectDurationMs(TraceEntryView run, List<TraceEntryView> trace) {
     if (run.at <= 0) return null;
     final role = run.data['role']?.toString();
@@ -235,20 +205,7 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
 
   Widget _buildRunsTab(BuildContext context, TicketDetailState detail) {
     final theme = context.theme;
-    final endedIds = {
-      for (final e in detail.runEntries)
-        if (e.kind == 'assignment.ended' && e.assignmentId != null)
-          e.assignmentId!,
-    };
-    final seenStartedIds = <String>{};
-    final runs = <TraceEntryView>[];
-    for (final e in detail.runEntries) {
-      final aid = e.assignmentId;
-      if (e.kind == 'assignment.started' && aid != null) {
-        if (endedIds.contains(aid) || !seenStartedIds.add(aid)) continue;
-      }
-      runs.add(e);
-    }
+    final runs = deduplicateRunEntries(detail.runEntries);
 
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 12),
@@ -271,7 +228,7 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
         else
           for (final run in runs)
             () {
-              final isSolo = _isSoloDirectRun(run);
+              final isSolo = isDirectSoloRun(run);
               final roleName = run.data['role']?.toString();
               final title = isSolo
                   ? directExecutionRunTitle(
@@ -279,7 +236,7 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
                       assignmentId: run.assignmentId,
                     )
                   : '${traceEventLabel(run.kind)}${run.assignmentId != null ? " · ${run.assignmentId}" : ""}';
-              final baseSummary = _summarizeTraceData(run.data);
+              final baseSummary = summarizeTraceData(run.data);
               final soloDurationMs = isSolo
                   ? _soloDirectDurationMs(run, detail.trace)
                   : null;
@@ -536,117 +493,24 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
       );
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (tb.totalMs > 0) ...[
-          RunTimingBar(
-            key: Key('shell.inspector.runTiming.$assignmentId'),
-            timing: tb,
-            monospaceLegend: true,
-          ),
-          const SizedBox(height: 6),
-        ],
-        if (analysis.effects.isNotEmpty) ...[
-          Text(
-            '副作用 (${analysis.effects.length})',
-            style: theme.typography.body.xs.copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: theme.colors.mutedForeground,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            key: Key('shell.inspector.runEffects.$assignmentId'),
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final eff in analysis.effects)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: eff.failed
-                        ? context.visualTokens.dangerSurface
-                        : context.visualTokens.hover,
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(
-                      color: eff.failed
-                          ? context.visualTokens.alertBorder
-                          : context.visualTokens.borderSubtle,
-                    ),
-                  ),
-                  child: Text(
-                    '${eff.kind}: ${eff.target}${eff.count > 1 ? " ×${eff.count}" : ""}${eff.failed ? " [失败]" : ""}',
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
-                      fontSize: 10.5,
-                      color: eff.failed
-                          ? context.visualTokens.dangerText
-                          : theme.colors.foreground,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-        ],
-        if (analysis.steps.isNotEmpty) ...[
-          FocusableInteractiveControl(
-            key: Key('shell.inspector.runStepsToggle.$assignmentId'),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            expanded: stepsExpanded,
-            onTap: () {
-              setState(() {
-                if (!_expandedRunSteps.add(assignmentId)) {
-                  _expandedRunSteps.remove(assignmentId);
-                }
-              });
-            },
-            child: Text(
-              stepsExpanded
-                  ? '收起步骤明细 (${analysis.stepCount})'
-                  : '展开步骤明细 (${analysis.stepCount})',
-              style: theme.typography.body.xs.copyWith(
-                fontSize: 11,
-                color: theme.colors.primary,
-              ),
-            ),
-          ),
-          AnimatedDisclosure(
-            key: ValueKey('log-steps-$assignmentId'),
-            expanded: stepsExpanded,
-            builder: (_) => Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final step in analysis.steps)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
-                      child: Text(
-                        '${step.index}. [${step.kind}] ${step.label}${step.failed ? " (失败)" : ""}',
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
-                          fontSize: 10.5,
-                          color: step.failed
-                              ? theme.colors.destructive
-                              : theme.colors.mutedForeground,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ],
+    return TicketRunAnalysisPanel(
+      assignmentId: assignmentId,
+      analysis: analysis,
+      stepsExpanded: stepsExpanded,
+      monospaceLegend: true,
+      showEffectsHeading: true,
+      stepsToggleKey: Key('shell.inspector.runStepsToggle.$assignmentId'),
+      disclosureKeyPrefix: 'log-steps',
+      failedEffectTextColor: context.visualTokens.dangerText,
+      stepTextColor: theme.colors.mutedForeground,
+      stepBottomSpacing: 2,
+      onToggleSteps: () {
+        setState(() {
+          if (!_expandedRunSteps.add(assignmentId)) {
+            _expandedRunSteps.remove(assignmentId);
+          }
+        });
+      },
     );
   }
 
@@ -697,8 +561,7 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
                           ),
                       ],
                     ),
-                    if (_summarizeTraceData(entry.data)
-                        case final summary?) ...[
+                    if (summarizeTraceData(entry.data) case final summary?) ...[
                       const SizedBox(height: 3),
                       Text(
                         summary,
@@ -709,43 +572,19 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
                     ],
                     if (entry.data.isNotEmpty) ...[
                       const SizedBox(height: 4),
-                      FocusableInteractiveControl(
-                        key: Key('shell.inspector.traceRaw.${entry.seq}'),
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radiusXs,
-                        ),
+                      TicketRawJsonDisclosure(
+                        data: entry.data,
                         expanded: _expandedRawSeqs.contains(entry.seq),
-                        onTap: () {
+                        toggleKey: Key('shell.inspector.traceRaw.${entry.seq}'),
+                        disclosureKey: ValueKey('log-raw-${entry.seq}'),
+                        fontSize: 11,
+                        onToggle: () {
                           setState(() {
                             if (!_expandedRawSeqs.add(entry.seq)) {
                               _expandedRawSeqs.remove(entry.seq);
                             }
                           });
                         },
-                        child: Text(
-                          _expandedRawSeqs.contains(entry.seq)
-                              ? '收起原始数据'
-                              : '查看原始数据',
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: theme.colors.primary,
-                          ),
-                        ),
-                      ),
-                      AnimatedDisclosure(
-                        key: ValueKey('log-raw-${entry.seq}'),
-                        expanded: _expandedRawSeqs.contains(entry.seq),
-                        builder: (_) => Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: SelectableText(
-                            const JsonEncoder.withIndent('  ')
-                                .convert(entry.data),
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                            ),
-                          ),
-                        ),
                       ),
                     ],
                   ],
@@ -767,28 +606,9 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
       padding: const EdgeInsets.symmetric(vertical: 12),
       children: [
         if (why != null) ...[
-          FCard(
+          TicketRoutingWhyCard(
             key: const Key('shell.inspector.whyCard'),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '分单结论：${whyOutcomeLabel(why.outcome)}',
-                    style: theme.typography.body.xs.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (why.reason != null && why.reason!.trim().isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text('判断依据：${why.reason}', style: theme.typography.body.xs),
-                  ],
-                  if (why.note != null && why.note!.trim().isNotEmpty)
-                    Text('说明：${why.note}', style: theme.typography.body.xs),
-                ],
-              ),
-            ),
+            why: why,
           ),
           const SizedBox(height: 10),
         ],
@@ -849,54 +669,15 @@ class _ExecutionLogDialogBodyState extends State<_ExecutionLogDialogBody> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final label in const [
-                      'correct',
-                      'false_wake',
-                      'missed_wake',
-                      'bad_output',
-                    ])
-                      () {
-                        final submitted = detail.submittedFeedbackLabels
-                            .contains(label);
-                        final displayLabel = feedbackLabelText(label);
-                        return FButton(
-                          key: Key('shell.feedback.$label'),
-                          variant: submitted
-                              ? FButtonVariant.primary
-                              : FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: submitted
-                              ? const Icon(FLucideIcons.check, size: 12)
-                              : null,
-                          onPress: () {
-                            context.read<TicketDetailBloc>().add(
-                              TicketFeedbackSubmitted(
-                                ref: selected.id,
-                                label: label,
-                              ),
-                            );
-                            widget.toast?.showInfo('已提交反馈：$displayLabel');
-                          },
-                          child: Text(displayLabel),
-                        );
-                      }(),
-                  ],
+                TicketQualityFeedbackBar(
+                  ticketId: selected.id,
+                  submittedLabels: detail.submittedFeedbackLabels,
+                  lastFeedbackLabel: detail.lastFeedbackLabel,
+                  buttonKeyPrefix: 'shell.feedback',
+                  confirmationMode: FeedbackConfirmationMode.lastLabelText,
+                  onFeedbackSubmitted: (_, displayLabel) =>
+                      widget.toast?.showInfo('已提交反馈：$displayLabel'),
                 ),
-                if (detail.lastFeedbackLabel != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    '已记录反馈：${feedbackLabelText(detail.lastFeedbackLabel!)}',
-                    key: const Key('shell.feedback.confirmation'),
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.primary,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
