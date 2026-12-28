@@ -124,6 +124,7 @@ interface ManagedPlugin {
   restartTimer?: NodeJS.Timeout
   healthyTimer?: NodeJS.Timeout
   stopping: boolean
+  stopPromise?: Promise<void>
   circuitOpen: boolean
   authRequired: boolean
   setupRequired: boolean
@@ -179,6 +180,7 @@ export class PluginDriverManager {
   private authSessionByState = new Map<string, string>()
   private closed = false
   private syncQueue: Promise<void> = Promise.resolve()
+  private inflightStops = new Set<Promise<void>>()
   private publicUrl: string
   private readonly hubVersion: string
   private readonly dataRoot?: string
@@ -769,39 +771,54 @@ export class PluginDriverManager {
   }
 
   async logoutAuth(rawId: string): Promise<IntegrationAuthLogoutResult> {
-    const id = rawId.trim().toLowerCase()
-    const entry = this.entries.get(id)
-    if (!entry) {
-      return {
-        ok: false,
-        status: 404,
-        error: `plugin integration "${id}" not found`,
-        integrationId: id,
-        cleared: false,
+    return this.runSerializedSync(async () => {
+      const id = rawId.trim().toLowerCase()
+      if (this.closed) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'plugin driver is closed',
+          integrationId: id,
+          cleared: false,
+        }
       }
-    }
-    let message: string | undefined
-    if (entry.client && entry.initialized && !entry.circuitOpen) {
-      try {
-        const raw = await entry.client.request(
-          'auth/logout',
-          {},
-          Math.min(entry.settings.timeoutMs ?? 10_000, 10_000),
-        )
-        const parsed = parseAuthLogoutResult(raw)
-        message = parsed.message
-      } catch {
-        // Best effort: plugins may omit auth/logout or already be unauthorized.
+      const entry = this.entries.get(id)
+      if (!entry) {
+        return {
+          ok: false,
+          status: 404,
+          error: `plugin integration "${id}" not found`,
+          integrationId: id,
+          cleared: false,
+        }
       }
-    }
-    const cleared = await this.deleteVaultCredentials(id)
-    entry.client?.notify('auth/tokens_updated', { credentials: null })
-    if (entry.cfg.enabled && !entry.circuitOpen) {
-      await this.stopEntry(entry)
-      await this.spawnPlugin(entry)
-    }
-    this.onStatusChanged?.()
-    return { ok: true, integrationId: id, cleared, ...(message ? { message } : {}) }
+      let message: string | undefined
+      if (entry.client && entry.initialized && !entry.circuitOpen) {
+        try {
+          const raw = await entry.client.request(
+            'auth/logout',
+            {},
+            Math.min(entry.settings.timeoutMs ?? 10_000, 10_000),
+          )
+          const parsed = parseAuthLogoutResult(raw)
+          message = parsed.message
+        } catch {
+          // Best effort: plugins may omit auth/logout or already be unauthorized.
+        }
+      }
+      const cleared = await this.deleteVaultCredentials(id)
+      entry.client?.notify('auth/tokens_updated', { credentials: null })
+      if (!this.closed && entry.cfg.enabled && !entry.circuitOpen) {
+        await this.stopEntry(entry)
+        if (!this.closed) {
+          await this.spawnPlugin(entry)
+        }
+      }
+      if (!this.closed) {
+        this.onStatusChanged?.()
+      }
+      return { ok: true, integrationId: id, cleared, ...(message ? { message } : {}) }
+    })
   }
 
   getStatus(id: string): IntegrationRuntimeStatus {
@@ -880,6 +897,10 @@ export class PluginDriverManager {
       ) {
         toStop.push({ id, entry, action: 'replace' })
       }
+    }
+
+    for (const item of toStop) {
+      this.markStoppingSync(item.entry)
     }
 
     await mapWithConcurrency(toStop, this.syncConcurrency, async (item) => {
@@ -1005,6 +1026,7 @@ export class PluginDriverManager {
 
   async resetAndSync(id: string | undefined, configs: readonly IntegrationConfig[]): Promise<void> {
     return this.runSerializedSync(async () => {
+      if (this.closed) return
       if (id) {
         const entry = this.entries.get(id)
         if (entry) {
@@ -1014,6 +1036,7 @@ export class PluginDriverManager {
           entry.guard.reset()
           entry.backoffIndex = 0
           await this.stopEntry(entry)
+          if (this.closed) return
           if (entry.cfg.enabled) {
             await this.spawnPlugin(entry)
           }
@@ -1032,6 +1055,7 @@ export class PluginDriverManager {
             entry.setupRequired = false
             entry.guard.reset()
             entry.backoffIndex = 0
+            this.markStoppingSync(entry)
             toReset.push(entry)
           }
         }
@@ -1047,6 +1071,7 @@ export class PluginDriverManager {
           }
         })
       }
+      if (this.closed) return
       await this.syncInternal(configs)
     })
   }
@@ -1075,9 +1100,11 @@ export class PluginDriverManager {
 
   async stopPluginInstances(pluginId: string, dirs: readonly string[]): Promise<string[]> {
     return this.runSerializedSync(async () => {
+      if (this.closed) return []
       const matched: ManagedPlugin[] = []
       for (const entry of this.entries.values()) {
         if (!this.matchesPlugin(entry, pluginId, dirs)) continue
+        this.markStoppingSync(entry)
         matched.push(entry)
       }
       await mapWithConcurrency(matched, this.syncConcurrency, async (entry) => {
@@ -1091,6 +1118,7 @@ export class PluginDriverManager {
           })
         }
       })
+      if (this.closed) return []
       const stopped = matched.map((e) => e.cfg.id)
       if (stopped.length > 0) this.onStatusChanged?.()
       return stopped
@@ -1103,9 +1131,11 @@ export class PluginDriverManager {
     configs: readonly IntegrationConfig[],
   ): Promise<string[]> {
     return this.runSerializedSync(async () => {
+      if (this.closed) return []
       const matched: ManagedPlugin[] = []
       for (const entry of this.entries.values()) {
         if (!this.matchesPlugin(entry, pluginId, dirs)) continue
+        this.markStoppingSync(entry)
         matched.push(entry)
         entry.circuitOpen = false
         entry.authRequired = false
@@ -1124,7 +1154,9 @@ export class PluginDriverManager {
           })
         }
       })
+      if (this.closed) return []
       await this.syncInternal(configs)
+      if (this.closed) return []
       this.onStatusChanged?.()
       return matched.map((e) => e.cfg.id)
     })
@@ -1348,8 +1380,18 @@ export class PluginDriverManager {
 
   async close(): Promise<void> {
     this.closed = true
-    const stops = [...this.entries.values()].map((entry) => this.stopEntry(entry))
-    await Promise.all(stops)
+    // Immediately stop active entries so hung handshakes/RPCs abort without waiting for timeoutMs.
+    await Promise.all([...this.entries.values()].map((entry) => this.stopEntry(entry)))
+    // Wait for any in-flight serialized lifecycle operations (sync/reset/stop/reload/logout) to unwind.
+    await this.syncQueue.catch(() => {})
+    // Stop any entries touched while unwinding and drain all in-flight child process closes.
+    await Promise.all([
+      ...[...this.entries.values()].map((entry) => this.stopEntry(entry)),
+      ...this.inflightStops,
+    ])
+    while (this.inflightStops.size > 0) {
+      await Promise.all([...this.inflightStops])
+    }
     this.entries.clear()
   }
 
@@ -1385,7 +1427,7 @@ export class PluginDriverManager {
         entry.settings.timeoutMs,
       )
       if (this.closed || entry.stopping || entry.circuitOpen || entry.client !== client) {
-        await client.close('aborted')
+        await this.trackClientClose(client, 'aborted')
         return
       }
       const init = parseInitializeResult(initRaw)
@@ -1418,7 +1460,7 @@ export class PluginDriverManager {
       entry.status = { state: 'error', lastError: msg, lastCheckedAt: Date.now() }
       this.log?.({ kind: 'plugin.init_error', integrationId: entry.cfg.id, error: msg })
       this.onStatusChanged?.()
-      await client.close('init_failed').catch(() => {})
+      await this.trackClientClose(client, 'init_failed')
       if (entry.client === client) {
         entry.client = undefined
         this.scheduleReconnect(entry)
@@ -1656,10 +1698,7 @@ export class PluginDriverManager {
     entry.restartTimer.unref()
   }
 
-  private async stopEntry(
-    entry: ManagedPlugin,
-    opts?: { preserveCircuitOpen?: boolean },
-  ): Promise<void> {
+  private markStoppingSync(entry: ManagedPlugin): void {
     entry.stopping = true
     if (entry.restartTimer) {
       clearTimeout(entry.restartTimer)
@@ -1669,13 +1708,50 @@ export class PluginDriverManager {
       clearTimeout(entry.healthyTimer)
       entry.healthyTimer = undefined
     }
+  }
+
+  private trackClientClose(client: PluginProcessClient, reason: string): Promise<void> {
+    const closing = client.close(reason).catch(() => {})
+    this.inflightStops.add(closing)
+    return closing.finally(() => {
+      this.inflightStops.delete(closing)
+    })
+  }
+
+  private async stopEntry(
+    entry: ManagedPlugin,
+    opts?: { preserveCircuitOpen?: boolean },
+  ): Promise<void> {
+    this.markStoppingSync(entry)
     const client = entry.client
     entry.client = undefined
     entry.initialized = false
-    if (client) {
-      await client.close(opts?.preserveCircuitOpen ? 'circuit_open' : 'stopped')
+
+    const prevStop = entry.stopPromise
+    const stopTask = (async () => {
+      const pending: Promise<void>[] = []
+      if (prevStop) pending.push(prevStop)
+      if (client) {
+        pending.push(
+          this.trackClientClose(client, opts?.preserveCircuitOpen ? 'circuit_open' : 'stopped'),
+        )
+      }
+      pending.push(entry.channelQueue)
+      if (pending.length > 0) {
+        await Promise.all(pending)
+      }
+    })()
+
+    entry.stopPromise = stopTask
+    this.inflightStops.add(stopTask)
+    try {
+      await stopTask
+    } finally {
+      this.inflightStops.delete(stopTask)
+      if (entry.stopPromise === stopTask) {
+        entry.stopPromise = undefined
+        entry.stopping = false
+      }
     }
-    await entry.channelQueue
-    entry.stopping = false
   }
 }
