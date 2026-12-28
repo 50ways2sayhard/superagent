@@ -599,3 +599,86 @@ test('non-admin diagnostics routes and status dead-queue archive checks use chun
   const debugStatus = await diagnosticsRoutes.status.run(deps, readonlyDebug, {})
   assert.equal(debugStatus.items.length, 801)
 })
+
+test('status() returns identical fallback titles when historical tickets exist without cached titles', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const now = () => 1_700_000_000_000
+  // Seed live tickets without cached ticket_title:<id> entries
+  seedTicket(db, {
+    id: 'T-live-input-text',
+    shortName: 'live-input-text',
+    createdAt: 100,
+    input: { text: '@superagent Investigate flaky queue drain' },
+    assignment: {
+      id: 'A-live-1',
+      status: 'ended',
+      reportStatus: 'waiting',
+      reportData: { status: 'waiting' },
+    },
+  })
+  seedTicket(db, {
+    id: 'T-live-input-title',
+    shortName: 'live-input-title',
+    createdAt: 200,
+    input: { title: 'Explicit First Input Title', text: 'Fallback body text' },
+    assignment: { id: 'A-live-2', status: 'ended', reportStatus: 'ready' },
+  })
+  seedTicket(db, {
+    id: 'T-live-shortname',
+    shortName: 'refresh-stale_tokens',
+    createdAt: 300,
+    assignment: { id: 'A-live-3', status: 'ended', reportStatus: 'blocked' },
+  })
+
+  const insp = inspector({ db, now })
+  const beforeStatus = insp.status()
+
+  // Seed many historical ended/archived tickets that also lack cached titles and have inputs
+  tx(db, () => {
+    for (let i = 0; i < 200; i++) {
+      seedTicket(db, {
+        id: `T-hist-nocache-${i}`,
+        shortName: `hist-nocache-${i}`,
+        createdAt: 1_000 + i,
+        ended: JSON.stringify({ reason: 'done' }),
+        archived: i % 2 === 0 ? JSON.stringify({ by: 'alice', at: 2_000 + i }) : null,
+        input: { title: `Historical Title ${i}`, text: `Historical text ${i}` },
+      })
+    }
+  })
+
+  const spy = instrumentDb(db)
+  const afterStatus = insp.status()
+
+  assert.deepEqual(afterStatus, beforeStatus)
+  assert.deepEqual(
+    afterStatus.items.map((i) => ({ ticketId: i.ticketId, phase: i.phase, title: i.title })),
+    [
+      {
+        ticketId: 'T-live-input-text',
+        phase: 'person/answer',
+        title: 'Investigate flaky queue drain',
+      },
+      {
+        ticketId: 'T-live-input-title',
+        phase: 'person/review',
+        title: 'Explicit First Input Title',
+      },
+      {
+        ticketId: 'T-live-shortname',
+        phase: 'person/blocked',
+        title: 'Refresh stale tokens',
+      },
+    ],
+  )
+
+  const inputGroupQueries = spy.queries.filter((q) => /FROM input/i.test(q) && /GROUP BY/i.test(q))
+  assert.equal(inputGroupQueries.length, 1)
+  assert.match(
+    inputGroupQueries[0],
+    /WHERE ticket_id IN \(/i,
+    `expected filtered input lookup by missingTitleIds, got: ${inputGroupQueries[0]}`,
+  )
+})
