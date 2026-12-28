@@ -22,6 +22,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../conversation/ui/activity_widgets.dart';
 import 'project_scope_selector.dart';
@@ -494,7 +495,7 @@ class CenterStageHeader extends StatelessWidget {
                                       child: AppTooltip(
                                         message:
                                             '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
-                                        child: FocusableInteractiveControl(
+                                        child: CompactInteractiveChip(
                                           key: const Key(
                                             'shell.header.hiddenProjectAttentionBadge',
                                           ),
@@ -1059,7 +1060,7 @@ class _FilterPillOption extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final radius = BorderRadius.circular(999);
-    return FocusableInteractiveControl(
+    return CompactInteractiveChip(
       onTap: onTap,
       selected: active,
       semanticLabel: label,
@@ -1095,7 +1096,7 @@ class _MainSessionQuietToggle extends StatelessWidget {
     final radius = BorderRadius.circular(999);
     return AppTooltip(
       message: quietMode ? '安静模式已开启：折叠连续后台回执，点击展开全部' : '安静模式已关闭，点击开启自动折叠',
-      child: FocusableInteractiveControl(
+      child: CompactInteractiveChip(
         key: const Key('shell.header.quietModeToggle'),
         onTap: onTap,
         selected: quietMode,

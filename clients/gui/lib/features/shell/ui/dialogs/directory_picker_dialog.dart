@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_divider.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
 typedef DirectoryListLoader = Future<DirectoryListingView> Function({
@@ -315,15 +316,24 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                                   color: theme.colors.mutedForeground,
                                 ),
                               ),
-                            InkWell(
+                            CompactInteractiveChip(
+                              key: Key('shell.$_keyPrefix.breadcrumb.$i'),
+                              enabled: !_loading,
                               borderRadius: BorderRadius.circular(4),
+                              semanticLabel: breadcrumbs[i].label,
                               onTap: _loading
                                   ? null
                                   : () => _load(breadcrumbs[i].path),
-                              child: Padding(
+                              builder: (context, hovered, _) => Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 4,
                                   vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: hovered
+                                      ? context.visualTokens.hover
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
                                   breadcrumbs[i].label,

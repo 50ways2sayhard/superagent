@@ -6,6 +6,7 @@ import '../search/structured_search_query.dart';
 import '../theme/app_visual_tokens.dart';
 import 'app_tooltip.dart';
 import 'completion_popup.dart';
+import 'layout_primitives.dart';
 
 /// Text controller that renders inline GitHub Issues–style syntax highlighting
 /// for `key:value` qualifiers, `-key:value` negations, and quoted phrases while
@@ -836,13 +837,19 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                 ),
               ),
               if (_controller.text.isNotEmpty)
-                InkWell(
+                CompactInteractiveChip(
+                  key: const Key('structuredSearch.popoverClearAll'),
                   borderRadius: BorderRadius.circular(4),
+                  semanticLabel: '清空',
                   onTap: _handleClearAll,
-                  child: Padding(
+                  builder: (context, hovered, _) => Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 5,
                       vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: hovered ? tokens.hover : Colors.transparent,
+                      borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
                       '清空',
@@ -936,13 +943,21 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            InkWell(
+            CompactInteractiveChip(
+              key: Key('${widget.chipKeyPrefix}.${token.rawText}.edit'),
               borderRadius: const BorderRadius.horizontal(
                 left: Radius.circular(999),
               ),
+              semanticLabel: '编辑筛选 $prefix$keyLabel: $displayValue',
               onTap: () => _editToken(token),
-              child: Padding(
+              builder: (context, hovered, _) => Container(
                 padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
+                decoration: BoxDecoration(
+                  color: hovered ? tokens.hover : Colors.transparent,
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(999),
+                  ),
+                ),
                 child: Text.rich(
                   TextSpan(
                     children: [
@@ -969,14 +984,21 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                 ),
               ),
             ),
-            InkWell(
+            CompactInteractiveChip(
               key: Key('${widget.chipKeyPrefix}.${token.rawText}.remove'),
               borderRadius: const BorderRadius.horizontal(
                 right: Radius.circular(999),
               ),
+              semanticLabel: '移除筛选 $prefix$keyLabel: $displayValue',
               onTap: () => _removeToken(token),
-              child: Padding(
+              builder: (context, hovered, _) => Container(
                 padding: const EdgeInsets.fromLTRB(2, 4, 7, 4),
+                decoration: BoxDecoration(
+                  color: hovered ? tokens.hover : Colors.transparent,
+                  borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(999),
+                  ),
+                ),
                 child: Icon(FLucideIcons.x, size: 10, color: textColor),
               ),
             ),
@@ -1038,20 +1060,24 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                     if (_controller.text.isNotEmpty)
                       AppTooltip(
                         message: '清空搜索与筛选',
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            key: widget.clearButtonKey,
-                            borderRadius: BorderRadius.circular(6),
-                            hoverColor: tokens.hover,
-                            onTap: _handleClearAll,
-                            child: Padding(
-                              padding: const EdgeInsets.all(5),
-                              child: Icon(
-                                FLucideIcons.x,
-                                size: 13,
-                                color: theme.colors.mutedForeground,
-                              ),
+                        excludeFromSemantics: true,
+                        child: CompactInteractiveChip(
+                          key: widget.clearButtonKey,
+                          borderRadius: BorderRadius.circular(6),
+                          semanticLabel: '清空搜索与筛选',
+                          onTap: _handleClearAll,
+                          builder: (context, hovered, _) => Container(
+                            padding: const EdgeInsets.all(5),
+                            decoration: BoxDecoration(
+                              color: hovered
+                                  ? tokens.hover
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Icon(
+                              FLucideIcons.x,
+                              size: 13,
+                              color: theme.colors.mutedForeground,
                             ),
                           ),
                         ),
@@ -1081,42 +1107,44 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                       ),
                     AppTooltip(
                       message: '筛选条件',
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: InkWell(
-                          key: widget.filterToggleKey,
-                          borderRadius: BorderRadius.circular(6),
-                          hoverColor: tokens.hover,
-                          onTap: _handleFilterToggle,
-                          child: Padding(
-                            padding: const EdgeInsets.all(5),
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Icon(
-                                  FLucideIcons.slidersHorizontal,
-                                  size: 13,
-                                  color:
-                                      _portalController.isShowing ||
-                                          activeQualifiers.isNotEmpty
-                                      ? theme.colors.primary
-                                      : theme.colors.mutedForeground,
-                                ),
-                                if (activeQualifiers.isNotEmpty)
-                                  Positioned(
-                                    right: -2,
-                                    top: -2,
-                                    child: Container(
-                                      width: 5,
-                                      height: 5,
-                                      decoration: BoxDecoration(
-                                        color: theme.colors.primary,
-                                        shape: BoxShape.circle,
-                                      ),
+                      excludeFromSemantics: true,
+                      child: CompactInteractiveChip(
+                        key: widget.filterToggleKey,
+                        borderRadius: BorderRadius.circular(6),
+                        semanticLabel: '筛选条件',
+                        onTap: _handleFilterToggle,
+                        builder: (context, hovered, _) => Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: hovered ? tokens.hover : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                FLucideIcons.slidersHorizontal,
+                                size: 13,
+                                color:
+                                    _portalController.isShowing ||
+                                        activeQualifiers.isNotEmpty
+                                    ? theme.colors.primary
+                                    : theme.colors.mutedForeground,
+                              ),
+                              if (activeQualifiers.isNotEmpty)
+                                Positioned(
+                                  right: -2,
+                                  top: -2,
+                                  child: Container(
+                                    width: 5,
+                                    height: 5,
+                                    decoration: BoxDecoration(
+                                      color: theme.colors.primary,
+                                      shape: BoxShape.circle,
                                     ),
                                   ),
-                              ],
-                            ),
+                                ),
+                            ],
                           ),
                         ),
                       ),

@@ -8,6 +8,7 @@ import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/copy_button.dart';
 import '../../../core/widgets/formatting.dart';
+import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/markdown_message_body.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -243,23 +244,28 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
                           message: widget.stepTitle?.isNotEmpty == true
                               ? '打开工单 · ${widget.stepTitle}'
                               : '查看工单详情',
-                          child: Material(
-                            type: MaterialType.transparency,
+                          excludeFromSemantics: true,
+                          child: CompactInteractiveChip(
+                            key: Key(
+                              'plans.detail.conversation.ticketChip.${item.id}',
+                            ),
+                            onTap: widget.onOpenTicket,
                             borderRadius: BorderRadius.circular(5),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              key: Key(
-                                'plans.detail.conversation.ticketChip.${item.id}',
+                            semanticLabel: widget.stepTitle?.isNotEmpty == true
+                                ? '打开工单 · ${widget.stepTitle}'
+                                : '查看工单详情',
+                            builder: (context, hovered, _) => Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: hovered
+                                    ? tokens.hover
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(5),
                               ),
-                              onTap: widget.onOpenTicket,
-                              borderRadius: BorderRadius.circular(5),
-                              child: Padding(
-                                padding: const EdgeInsets.all(3),
-                                child: Icon(
-                                  FLucideIcons.squareArrowOutUpRight,
-                                  size: 12.5,
-                                  color: tokens.textTertiary,
-                                ),
+                              child: Icon(
+                                FLucideIcons.squareArrowOutUpRight,
+                                size: 12.5,
+                                color: tokens.textTertiary,
                               ),
                             ),
                           ),

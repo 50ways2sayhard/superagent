@@ -1928,7 +1928,7 @@ class _ComposerScopePillState extends State<_ComposerScopePill> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            FocusableInteractiveControl(
+            CompactInteractiveChip(
               key: const Key('shell.composer.projectScopePill'),
               onTap: widget.onTap,
               semanticLabel: '切换项目范围：${widget.scope}',
@@ -2014,11 +2014,12 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
     final activeHover = clickable && _hovered;
     final preview = stripMarkdownForPreview(target.preview);
 
-    final quoteLabel = FocusableInteractiveControl(
+    final quoteLabel = CompactInteractiveChip(
       key: const Key('shell.composerReplyQuote'),
       enabled: clickable,
       onTap: widget.onJumpToMessage,
       onHoverChanged: _setHovered,
+      alignment: AlignmentDirectional.centerStart,
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       semanticLabel: preview.isNotEmpty
           ? '跳转到回复 ${target.author}：$preview'

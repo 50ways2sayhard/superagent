@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/formatting.dart';
+import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 
 /// Raw chronological conversation item fed into [buildMinimapTurns].
@@ -477,21 +478,17 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
         setState(() => _activeIndex = index);
         turn.onTap();
       },
-      child: SizedBox(
+      child: MinTargetBox(
         key: _keyForTurn(dotKeyId),
-        width: 18,
-        height: 16,
-        child: Center(
-          child: AnimatedContainer(
-            duration: FocusableInteractiveControl.transitionDuration(
-              context,
-              normal: const Duration(milliseconds: 120),
-            ),
-            curve: Curves.easeOut,
-            width: diameter,
-            height: diameter,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        child: AnimatedContainer(
+          duration: FocusableInteractiveControl.transitionDuration(
+            context,
+            normal: const Duration(milliseconds: 120),
           ),
+          curve: Curves.easeOut,
+          width: diameter,
+          height: diameter,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
       ),
     );

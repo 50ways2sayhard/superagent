@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/widgets/layout_primitives.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
@@ -104,14 +105,14 @@ void main() {
   List<String?> breadcrumbLabels(WidgetTester tester) {
     final breadcrumb = find.byKey(const Key('shell.fileBrowser.breadcrumb'));
     final labels = <String?>[];
-    for (final inkWell in tester.widgetList<InkWell>(
-      find.descendant(of: breadcrumb, matching: find.byType(InkWell)),
+    for (final chip in tester.widgetList<CompactInteractiveChip>(
+      find.descendant(
+        of: breadcrumb,
+        matching: find.byType(CompactInteractiveChip),
+      ),
     )) {
       final texts = tester.widgetList<Text>(
-        find.descendant(
-          of: find.byWidget(inkWell),
-          matching: find.byType(Text),
-        ),
+        find.descendant(of: find.byWidget(chip), matching: find.byType(Text)),
       );
       if (texts.isNotEmpty) labels.add(texts.first.data);
     }
@@ -1283,7 +1284,10 @@ void main() {
           const Key('shell.fileBrowser.insertMention'),
         );
         expect(mentionButton, findsOneWidget);
-        expect(tester.widget<InkWell>(mentionButton).onTap, isNull);
+        expect(
+          tester.widget<CompactInteractiveChip>(mentionButton).onTap,
+          isNull,
+        );
         await tester.tap(mentionButton);
         await tester.pumpAndSettle();
         expect(composerText(tester), isEmpty);
