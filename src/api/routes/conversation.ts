@@ -84,7 +84,11 @@ function snapshot(
   const why = ticket ? null : d.inspect.why(ref)
   const ticketId = ticket?.id ?? why?.ticketId
   const t = ticket ?? (ticketId ? d.inspect.ticketPollState(ticketId) : undefined)
-  const messages = ticketId ? d.queries.listTicketMessages(ticketId, after) : []
+  const messages = ticketId
+    ? d.queries.listTicketMessages(ticketId, after)
+    : why?.outcome === 'handled_direct'
+      ? d.queries.listDirectReplyMessages(why.triggerId ?? ref, after)
+      : []
   const activity =
     ticketId && activityAfter !== undefined
       ? d.queries.listTicketActivity(ticketId, activityAfter)

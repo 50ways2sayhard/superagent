@@ -6,7 +6,11 @@ import type { ProjectConfig } from '../../config/defaults.ts'
 import type { TicketPlacement } from '../engine/context.ts'
 import type { Db } from './db.ts'
 import { listTicketActivityAfter } from '../repos/assignments.ts'
-import { listCliMessagesAfter } from '../repos/conversations.ts'
+import {
+  extractUserFacingConversationText,
+  listCliMessagesAfter,
+  listRouterConversationRowsForTrigger,
+} from '../repos/conversations.ts'
 import {
   hasPendingRetryEffect,
   hasUnsentOutboxOrRelayForTicket,
@@ -57,6 +61,10 @@ export interface ClientApiQueries {
     limit?: number,
   ): ReturnType<typeof listTicketActivityAfter>
   listTicketMessages(ticketId: string, after: number): { id: number; body: string; at: number }[]
+  listDirectReplyMessages(
+    triggerId: string,
+    after: number,
+  ): { id: number; body: string; at: number }[]
   listTicketInputs(ticketId: string): TicketInputEntry[]
   hasPendingRetry(ticketId: string): boolean
   hasUnsentOutput(ticketId: string): boolean
@@ -112,6 +120,17 @@ export function createClientApiQueries(
         return listCliMessagesAfter(db, threads, after)
       }
       return listSentOutboxForTicket(db, ticketId, { afterId: after })
+    },
+
+    listDirectReplyMessages(triggerId: string, after: number) {
+      const rows = listRouterConversationRowsForTrigger(db, triggerId, after)
+      const out: { id: number; body: string; at: number }[] = []
+      for (const row of rows) {
+        const body = extractUserFacingConversationText(row.body)
+        if (!body) continue
+        out.push({ id: row.id, body, at: row.at })
+      }
+      return out
     },
 
     listTicketInputs(ticketId: string): TicketInputEntry[] {
