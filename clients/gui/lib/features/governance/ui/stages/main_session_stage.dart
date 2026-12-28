@@ -8,6 +8,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../roles/role_card.dart';
 import '../shared/main_session_activation_form.dart';
@@ -319,16 +320,10 @@ class _MainSessionSectionState extends State<MainSessionSection> {
           ],
           const SizedBox(height: 10),
           if (showDegradedWarning) ...[
-            Container(
+            ErrorCallout.custom(
               key: const Key('shell.mainSession.degradedWarning'),
               padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: theme.colors.destructive.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: theme.colors.destructive.withValues(alpha: 0.35),
-                ),
-              ),
+              borderRadius: AppVisualTokens.radiusMd,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -337,7 +332,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                       Icon(
                         FLucideIcons.triangleAlert,
                         size: 16,
-                        color: theme.colors.destructive,
+                        color: tokens.dangerText,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -345,7 +340,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                           '主会话未启用：对话路由、角色协作与 /plan 规划已停用',
                           style: theme.typography.body.sm.copyWith(
                             fontWeight: FontWeight.w600,
-                            color: theme.colors.destructive,
+                            color: tokens.dangerText,
                           ),
                         ),
                       ),
@@ -532,30 +527,9 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                               gov.lastSaveAction == 'main_session.save' &&
                               gov.saveError != null)) ...[
                         const SizedBox(height: 10),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colors.destructive.withValues(
-                              alpha: 0.08,
-                            ),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: theme.colors.destructive.withValues(
-                                alpha: 0.35,
-                              ),
-                            ),
-                          ),
-                          child: Text(
-                            _formError ?? gov.saveError!,
-                            key: const Key('shell.mainSession.formError'),
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.destructive,
-                            ),
-                          ),
+                        ErrorCallout(
+                          message: _formError ?? gov.saveError!,
+                          messageKey: const Key('shell.mainSession.formError'),
                         ),
                       ],
                       const SizedBox(height: 12),

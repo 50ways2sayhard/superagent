@@ -574,7 +574,6 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
   }) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final phaseColor = _phaseDotColor(tokens, step.ticketPhase);
     final isWorking = step.ticketPhase == TicketPhase.working;
     final borderColor = isSelected
         ? theme.colors.primary
@@ -679,21 +678,10 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
                   ),
                   if (step.ticketPhase != null) ...[
                     const SizedBox(width: 5),
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: phaseColor,
-                        boxShadow: isWorking
-                            ? [
-                                BoxShadow(
-                                  color: tokens.statusSuccessBorder,
-                                  blurRadius: 6,
-                                ),
-                              ]
-                            : null,
-                      ),
+                    StatusDot(
+                      tone: ticketPhaseStatusTone(step.ticketPhase!),
+                      size: 7,
+                      semanticLabel: step.ticketPhase!.label,
                     ),
                   ],
                   if (step.role != null) ...[
@@ -768,11 +756,6 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
       );
     }
     return TextSpan(style: baseStyle, children: children);
-  }
-
-  Color _phaseDotColor(AppVisualTokens tokens, TicketPhase? phase) {
-    if (phase == null) return tokens.textTertiary;
-    return statusToneColors(ticketPhaseStatusTone(phase), tokens).color;
   }
 }
 

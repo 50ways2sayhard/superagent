@@ -12,6 +12,7 @@ import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/core/widgets/run_timing_bar.dart';
+import 'package:superagent_gui/core/widgets/status_indicators.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/mcp_stage.dart';
@@ -36,8 +37,25 @@ const List<String> _migratedFeatureFiles = [
   'lib/features/tickets/ui/detail/worker_stream_tab.dart',
   'lib/features/connect/ui/connect_view.dart',
   'lib/features/governance/ui/executors/executors_section.dart',
+  'lib/core/widgets/error_callout.dart',
   'lib/core/widgets/markdown_message_body.dart',
   'lib/core/widgets/run_timing_bar.dart',
+  'lib/core/widgets/structured_search_bar.dart',
+  'lib/features/conversation/ui/conversation_minimap.dart',
+  'lib/features/conversation/ui/main_session_progress.dart',
+  'lib/features/governance/ui/executors/executor_editor_card.dart',
+  'lib/features/governance/ui/projects/project_editor_card.dart',
+  'lib/features/governance/ui/roles/role_editor_card.dart',
+  'lib/features/governance/ui/stages/main_session_stage.dart',
+  'lib/features/insights/ui/decisions_stage.dart',
+  'lib/features/insights/ui/memory_editor_dialog.dart',
+  'lib/features/main_session/ui/router_history_card.dart',
+  'lib/features/plans/ui/plan_conversation_tab.dart',
+  'lib/features/plans/ui/plan_editor_dialog.dart',
+  'lib/features/plans/ui/plan_metadata_strip.dart',
+  'lib/features/shell/ui/center/center_stage_header.dart',
+  'lib/features/shell/ui/sidebar/left_sidebar_pane.dart',
+  'lib/features/tickets/ui/detail/ticket_execution_view.dart',
 ];
 
 List<File> _dartFiles(Directory dir) {
@@ -341,6 +359,8 @@ final c = Colors.red;
         statusSuccessBorder: b.statusSuccessBorder,
         statusWarningSurface: b.statusWarningSurface,
         statusWarningBorder: b.statusWarningBorder,
+        dangerBadgeBg: b.dangerBadgeBg,
+        dangerBadgeFg: b.dangerBadgeFg,
         alertSurface: b.alertSurface,
         alertSurfaceHover: b.alertSurfaceHover,
         alertBorder: b.alertBorder,
@@ -367,6 +387,8 @@ final c = Colors.red;
       expect(overridden.statusSuccessBorder, b.statusSuccessBorder);
       expect(overridden.statusWarningSurface, b.statusWarningSurface);
       expect(overridden.statusWarningBorder, b.statusWarningBorder);
+      expect(overridden.dangerBadgeBg, b.dangerBadgeBg);
+      expect(overridden.dangerBadgeFg, b.dangerBadgeFg);
       expect(overridden.alertSurface, b.alertSurface);
       expect(overridden.alertSurfaceHover, b.alertSurfaceHover);
       expect(overridden.alertBorder, b.alertBorder);
@@ -387,6 +409,14 @@ final c = Colors.red;
       final mid = a.lerp(b, 0.5);
       expect(mid.linkHover, Color.lerp(a.linkHover, b.linkHover, 0.5));
       expect(mid.statusInfo, Color.lerp(a.statusInfo, b.statusInfo, 0.5));
+      expect(
+        mid.dangerBadgeBg,
+        Color.lerp(a.dangerBadgeBg, b.dangerBadgeBg, 0.5),
+      );
+      expect(
+        mid.dangerBadgeFg,
+        Color.lerp(a.dangerBadgeFg, b.dangerBadgeFg, 0.5),
+      );
       expect(mid.alertSurface, Color.lerp(a.alertSurface, b.alertSurface, 0.5));
       expect(
         mid.diffAddedSurface,
@@ -466,6 +496,8 @@ final c = Colors.red;
           ('dangerText on panel', t.dangerText, t.panel),
           ('dangerText on elevated', t.dangerText, t.elevated),
           ('dangerText on dangerSurface', t.dangerText, t.dangerSurface),
+          ('dangerBadgeFg on dangerBadgeBg', t.dangerBadgeFg, t.dangerBadgeBg),
+          ('link on statusInfoSurface', t.link, t.statusInfoSurface),
           ('dangerText on alertSurface', t.dangerText, t.alertSurface),
           (
             'diffAddedMarker on diffAddedSurface',
@@ -560,7 +592,7 @@ final c = Colors.red;
     );
 
     testWidgets(
-      'PlanStepsGraph renders TicketPhase.working with tokens.statusLive',
+      'PlanStepsGraph renders StatusDot primitives with distinct shapes per TicketPhase',
       (tester) async {
         final steps = [
           PlanStepView.fromJson({
@@ -569,6 +601,27 @@ final c = Colors.red;
             'order': 0,
             'ticketPhase': 'working',
             'ticketId': 'T-1',
+          }),
+          PlanStepView.fromJson({
+            'stepKey': 's2',
+            'title': 'Approve design',
+            'order': 1,
+            'ticketPhase': 'person/decision',
+            'ticketId': 'T-2',
+          }),
+          PlanStepView.fromJson({
+            'stepKey': 's3',
+            'title': 'Queued step',
+            'order': 2,
+            'ticketPhase': 'working/queued',
+            'ticketId': 'T-3',
+          }),
+          PlanStepView.fromJson({
+            'stepKey': 's4',
+            'title': 'Idle step',
+            'order': 3,
+            'ticketPhase': 'idle',
+            'ticketId': 'T-4',
           }),
         ];
 
@@ -600,18 +653,38 @@ final c = Colors.red;
           );
           await tester.pumpAndSettle();
 
-          final dotContainers = tester
-              .widgetList<Container>(find.byType(Container))
-              .where((c) {
-                final dec = c.decoration;
-                return dec is BoxDecoration &&
-                    dec.shape == BoxShape.circle &&
-                    dec.color == tokens.statusLive;
-              });
+          final statusDots = tester
+              .widgetList<StatusDot>(find.byType(StatusDot))
+              .toList();
           expect(
-            dotContainers,
+            statusDots.map((d) => (d.tone, d.shape)).toSet(),
+            containsAll([
+              (StatusTone.live, StatusDotShape.circle),
+              (StatusTone.attention, StatusDotShape.diamond),
+              (StatusTone.warning, StatusDotShape.roundedSquare),
+              (StatusTone.muted, StatusDotShape.ring),
+            ]),
+            reason: 'Expected PlanStepsGraph nodes to render StatusDot with distinct shapes per TicketPhase',
+          );
+
+          final livePainters = tester
+              .widgetList<CustomPaint>(
+                find.descendant(
+                  of: find.byType(StatusDot),
+                  matching: find.byType(CustomPaint),
+                ),
+              )
+              .map((cp) => cp.painter)
+              .whereType<StatusDotPainter>()
+              .where(
+                (p) =>
+                    p.shape == StatusDotShape.circle &&
+                    p.color == tokens.statusLive,
+              );
+          expect(
+            livePainters,
             isNotEmpty,
-            reason: 'Expected working step dot to use tokens.statusLive',
+            reason: 'Expected working step StatusDot to use tokens.statusLive',
           );
         }
       },

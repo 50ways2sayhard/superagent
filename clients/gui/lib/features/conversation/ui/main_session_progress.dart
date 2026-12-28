@@ -200,10 +200,7 @@ class _MainSessionStepRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final isDark = theme.colors.brightness == Brightness.dark;
-    final errorColor = isDark
-        ? const Color(0xFFF87171)
-        : const Color(0xFFDC2626);
+    final errorColor = tokens.dangerText;
     final trimmedText = activity.text.trim();
     final style = theme.typography.body.xs.copyWith(
       fontSize: 12.5,

@@ -9,6 +9,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import 'executor_card.dart';
 import '../shared/thinking_level_options.dart';
@@ -695,23 +696,9 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         ),
         if (_formError != null || widget.gov.saveError != null) ...[
           const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: theme.colors.destructive.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: theme.colors.destructive.withValues(alpha: 0.35),
-              ),
-            ),
-            child: Text(
-              _formError ?? widget.gov.saveError!,
-              key: const Key('shell.executors.formError'),
-              style: theme.typography.body.xs.copyWith(
-                color: theme.colors.destructive,
-              ),
-            ),
+          ErrorCallout(
+            message: _formError ?? widget.gov.saveError!,
+            messageKey: const Key('shell.executors.formError'),
           ),
         ],
         const SizedBox(height: 10),

@@ -50,6 +50,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   final Color statusLive;
   final Color dangerSurface;
   final Color dangerText;
+  final Color dangerBadgeBg;
+  final Color dangerBadgeFg;
 
   // Alert card surfaces & borders.
   final Color alertSurface;
@@ -135,6 +137,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     required this.statusLive,
     required this.dangerSurface,
     required this.dangerText,
+    required this.dangerBadgeBg,
+    required this.dangerBadgeFg,
     required this.alertSurface,
     required this.alertSurfaceHover,
     required this.alertBorder,
@@ -194,6 +198,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     statusLive: Color(0xFF0B7259),
     dangerSurface: Color(0xFFFEF2F2),
     dangerText: Color(0xFFB91C1C),
+    dangerBadgeBg: Color(0xFFB91C1C),
+    dangerBadgeFg: Color(0xFFFFFFFF),
     alertSurface: Color(0xFFFEF6F6),
     alertSurfaceHover: Color(0xFFFDECEC),
     alertBorder: Color(0xFFF1B8B8),
@@ -261,6 +267,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     statusLive: Color(0xFF19C37D),
     dangerSurface: Color(0xFF3B181A),
     dangerText: Color(0xFFFCA5A5),
+    dangerBadgeBg: Color(0xFFDC2626),
+    dangerBadgeFg: Color(0xFFFFFFFF),
     alertSurface: Color(0xFF322325),
     alertSurfaceHover: Color(0xFF3A272A),
     alertBorder: Color(0xFF7A383A),
@@ -331,6 +339,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     Color? statusLive,
     Color? dangerSurface,
     Color? dangerText,
+    Color? dangerBadgeBg,
+    Color? dangerBadgeFg,
     Color? alertSurface,
     Color? alertSurfaceHover,
     Color? alertBorder,
@@ -389,6 +399,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       statusLive: statusLive ?? this.statusLive,
       dangerSurface: dangerSurface ?? this.dangerSurface,
       dangerText: dangerText ?? this.dangerText,
+      dangerBadgeBg: dangerBadgeBg ?? this.dangerBadgeBg,
+      dangerBadgeFg: dangerBadgeFg ?? this.dangerBadgeFg,
       alertSurface: alertSurface ?? this.alertSurface,
       alertSurfaceHover: alertSurfaceHover ?? this.alertSurfaceHover,
       alertBorder: alertBorder ?? this.alertBorder,
@@ -475,6 +487,8 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       statusLive: lerpColor(statusLive, other.statusLive),
       dangerSurface: lerpColor(dangerSurface, other.dangerSurface),
       dangerText: lerpColor(dangerText, other.dangerText),
+      dangerBadgeBg: lerpColor(dangerBadgeBg, other.dangerBadgeBg),
+      dangerBadgeFg: lerpColor(dangerBadgeFg, other.dangerBadgeFg),
       alertSurface: lerpColor(alertSurface, other.alertSurface),
       alertSurfaceHover: lerpColor(alertSurfaceHover, other.alertSurfaceHover),
       alertBorder: lerpColor(alertBorder, other.alertBorder),
