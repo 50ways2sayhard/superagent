@@ -5918,3 +5918,54 @@ test('sessions/notify enforces target authorization and forces sourceKind to ext
   checkDb.close()
   await h.hub.drain()
 })
+
+test('updates returns router direct replies for handled_direct triggers and respects after cursor', async (t) => {
+  let replyText: string | undefined = 'All systems healthy; no ticket needed.'
+  const directSession: MainSession = {
+    bind(engine) {
+      this._engine = engine
+    },
+    async route(candidates) {
+      for (const c of candidates) {
+        if (replyText) this._engine.reply(c.threadId, replyText)
+      }
+      return candidates.map((c) => ({
+        triggerId: c.triggerId,
+        decision: 'direct' as const,
+        note: 'control_direct',
+      }))
+    },
+  } as MainSession & { _engine: { reply(threadId: string, text: string): unknown } }
+
+  const h = await clientHub(t, { overrides: { mainSession: directSession } })
+
+  const asked = await h.call('/api/v1/ask', { text: 'how are things?', requestId: 'r-direct-1' })
+  assert.equal(asked.status, 200)
+  const done = await follow(h, asked.body.triggerId)
+  assert.equal(done.settled, true)
+  assert.equal(done.outcome, 'handled_direct')
+  assert.equal(done.ticketId, undefined)
+  assert.deepEqual(done.messages, ['All systems healthy; no ticket needed.'])
+  assert.ok(done.cursor > 0)
+
+  // Respects `after` cursor on subsequent polls.
+  const again = await h.call('/api/v1/updates', {
+    ref: asked.body.triggerId,
+    after: done.cursor,
+    waitMs: 0,
+  })
+  assert.equal(again.status, 200)
+  assert.equal(again.body.settled, true)
+  assert.equal(again.body.outcome, 'handled_direct')
+  assert.deepEqual(again.body.messages, [])
+  assert.equal(again.body.cursor, done.cursor)
+
+  // A handled_direct trigger with no router conversation text still settles cleanly with empty messages.
+  replyText = undefined
+  const silent = await h.call('/api/v1/ask', { text: 'silent check', requestId: 'r-direct-2' })
+  assert.equal(silent.status, 200)
+  const silentDone = await follow(h, silent.body.triggerId)
+  assert.equal(silentDone.settled, true)
+  assert.equal(silentDone.outcome, 'handled_direct')
+  assert.deepEqual(silentDone.messages, [])
+})

@@ -102,6 +102,22 @@ export function hasRouterConversationForTrigger(db: Db, triggerId: string): bool
   return !!db.prepare(sql).get(triggerId)
 }
 
+export function listRouterConversationRowsForTrigger(
+  db: Db,
+  triggerId: string,
+  afterId: number,
+): { id: number; body: string; at: number }[] {
+  const sql = hasConversationIndexColumns(db)
+    ? "SELECT id, json_remove(body, '$.images') AS body, at FROM conversation WHERE trigger_id = ? AND speaker = 'router' AND id > ? ORDER BY id ASC"
+    : "SELECT id, json_remove(body, '$.images') AS body, at FROM conversation WHERE json_extract(body, '$.triggerId') = ? AND json_extract(body, '$.speaker') = 'router' AND id > ? ORDER BY id ASC"
+  const rows = db.prepare(sql).all(triggerId, afterId) as unknown as {
+    id: number
+    body: string
+    at: number
+  }[]
+  return rows.map((r) => ({ id: r.id, body: r.body, at: r.at }))
+}
+
 export function insertConversationEntry<T extends ConversationEntryInput>(
   db: Db,
   entry: T,
@@ -632,7 +648,7 @@ export function listRecentConversationSummaries(
   return rows.map((r) => ({ id: r.id, at: r.at, body: r.body, imageCount: r.image_count }))
 }
 
-function extractUserFacingConversationText(body: string): string {
+export function extractUserFacingConversationText(body: string): string {
   try {
     const entry = JSON.parse(body) as {
       text?: unknown
