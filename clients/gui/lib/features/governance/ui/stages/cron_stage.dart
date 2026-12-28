@@ -15,6 +15,109 @@ import '../../../../core/widgets/async_state_widgets.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
 
+/// Toast severity emitted by [CronStageFeedbackTracker.reconcile].
+enum CronStageToastKind { info, error }
+
+/// Value object describing a confirmed toast produced during cron reconciliation.
+class CronStageToast {
+  final CronStageToastKind kind;
+  final String message;
+
+  const CronStageToast.info(this.message) : kind = CronStageToastKind.info;
+
+  const CronStageToast.error(this.message) : kind = CronStageToastKind.error;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CronStageToast && kind == other.kind && message == other.message;
+
+  @override
+  int get hashCode => Object.hash(kind, message);
+
+  @override
+  String toString() => 'CronStageToast($kind, $message)';
+}
+
+/// Pure-Dart helper reconciling [GovernanceState.saveSuccessNonce] and
+/// [GovernanceState.saveErrorNonce] for cron mutations (`cron.save`,
+/// `cron.delete`, `cron.run`).
+class CronStageFeedbackTracker {
+  int _lastSeenSaveSuccessNonce;
+  int _lastSeenSaveErrorNonce;
+
+  CronStageFeedbackTracker({int saveSuccessNonce = 0, int saveErrorNonce = 0})
+    : _lastSeenSaveSuccessNonce = saveSuccessNonce,
+      _lastSeenSaveErrorNonce = saveErrorNonce;
+
+  factory CronStageFeedbackTracker.fromState(GovernanceState gov) {
+    return CronStageFeedbackTracker(
+      saveSuccessNonce: gov.saveSuccessNonce,
+      saveErrorNonce: gov.saveErrorNonce,
+    );
+  }
+
+  static bool isCronAction(String? action) =>
+      action == 'cron.save' || action == 'cron.delete' || action == 'cron.run';
+
+  List<CronStageToast> reconcile(
+    GovernanceState next, {
+    VoidCallback? onCronSaveSuccess,
+    VoidCallback? onCronSaveError,
+    VoidCallback? onCronDeleteSuccess,
+  }) {
+    final toasts = <CronStageToast>[];
+
+    if (next.saveErrorNonce != _lastSeenSaveErrorNonce) {
+      _lastSeenSaveErrorNonce = next.saveErrorNonce;
+      if (isCronAction(next.lastSaveAction)) {
+        if (next.lastSaveAction == 'cron.save') {
+          onCronSaveError?.call();
+        }
+        if (next.saveError != null) {
+          toasts.add(CronStageToast.error(next.saveError!));
+        }
+      }
+    }
+
+    if (next.saveSuccessNonce != _lastSeenSaveSuccessNonce) {
+      _lastSeenSaveSuccessNonce = next.saveSuccessNonce;
+      final action = next.lastSaveAction;
+      final target = next.lastSaveTargetId;
+      switch (action) {
+        case 'cron.save':
+          onCronSaveSuccess?.call();
+          toasts.add(
+            CronStageToast.info(
+              target != null && target.isNotEmpty
+                  ? '已保存定时任务：$target'
+                  : '已保存定时任务',
+            ),
+          );
+        case 'cron.delete':
+          onCronDeleteSuccess?.call();
+          toasts.add(
+            CronStageToast.info(
+              target != null && target.isNotEmpty
+                  ? '已删除定时任务：$target'
+                  : '已删除定时任务',
+            ),
+          );
+        case 'cron.run':
+          toasts.add(
+            CronStageToast.info(
+              target != null && target.isNotEmpty
+                  ? '已触发定时任务：$target'
+                  : '已触发定时任务',
+            ),
+          );
+      }
+    }
+
+    return toasts;
+  }
+}
+
 /// Visual Master-Detail Cron job management & live next-runs preview (E7).
 class CronStage extends StatefulWidget {
   final HubConnectionState conn;
@@ -34,8 +137,9 @@ class CronStage extends StatefulWidget {
 
 class _CronStageState extends State<CronStage> {
   String? _selectedJobName;
+  String? _pendingRenameTarget;
   bool _creatingNew = false;
-  int _lastSaveNonce = 0;
+  late final CronStageFeedbackTracker _feedbackTracker;
 
   final _nameCtrl = TextEditingController();
   final _promptCtrl = TextEditingController();
@@ -59,7 +163,7 @@ class _CronStageState extends State<CronStage> {
   @override
   void initState() {
     super.initState();
-    _lastSaveNonce = widget.gov.saveSuccessNonce;
+    _feedbackTracker = CronStageFeedbackTracker.fromState(widget.gov);
     if (widget.gov.cronJobs.isNotEmpty) {
       _loadJobIntoForm(widget.gov.cronJobs.first);
     } else {
@@ -70,33 +174,79 @@ class _CronStageState extends State<CronStage> {
   @override
   void didUpdateWidget(covariant CronStage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.gov.saveSuccessNonce != _lastSaveNonce) {
-      _lastSaveNonce = widget.gov.saveSuccessNonce;
-      if (_creatingNew) {
-        final createdName = _nameCtrl.text.trim();
-        final match = widget.gov.cronJobs
-            .where((j) => j.job == createdName)
-            .firstOrNull;
-        if (match != null) {
-          _creatingNew = false;
-          _loadJobIntoForm(match);
-        }
-      } else if (_selectedJobName != null) {
-        final updated = widget.gov.cronJobs
-            .where((j) => j.job == _selectedJobName)
-            .firstOrNull;
-        if (updated == null) {
-          if (widget.gov.cronJobs.isNotEmpty) {
-            _loadJobIntoForm(widget.gov.cronJobs.first);
-          } else {
-            _startCreateNew(notify: false);
-          }
-        }
-      }
-    } else if (!_creatingNew &&
+    final toasts = _feedbackTracker.reconcile(
+      widget.gov,
+      onCronSaveSuccess: _handleCronSaveSuccess,
+      onCronSaveError: () => _pendingRenameTarget = null,
+      onCronDeleteSuccess: _handleCronDeleteSuccess,
+    );
+    _dispatchToasts(toasts);
+    if (!_creatingNew &&
         _selectedJobName == null &&
         widget.gov.cronJobs.isNotEmpty) {
       _loadJobIntoForm(widget.gov.cronJobs.first);
+    }
+  }
+
+  void _handleCronSaveSuccess() {
+    if (_pendingRenameTarget != null) {
+      final renamed = _pendingRenameTarget!;
+      _pendingRenameTarget = null;
+      final match = widget.gov.cronJobs
+          .where((j) => j.job == renamed)
+          .firstOrNull;
+      if (match != null) {
+        _loadJobIntoForm(match);
+      } else if (widget.gov.lastSaveTargetId == renamed) {
+        _selectedJobName = renamed;
+      }
+      return;
+    }
+    if (_creatingNew) {
+      final createdName = _nameCtrl.text.trim();
+      final match = widget.gov.cronJobs
+          .where((j) => j.job == createdName)
+          .firstOrNull;
+      if (match != null) {
+        _creatingNew = false;
+        _loadJobIntoForm(match);
+      }
+      return;
+    }
+    _ensureSelectedJobExists();
+  }
+
+  void _handleCronDeleteSuccess() {
+    _pendingRenameTarget = null;
+    _ensureSelectedJobExists();
+  }
+
+  void _ensureSelectedJobExists() {
+    if (_selectedJobName == null) return;
+    final updated = widget.gov.cronJobs
+        .where((j) => j.job == _selectedJobName)
+        .firstOrNull;
+    if (updated == null) {
+      if (widget.gov.cronJobs.isNotEmpty) {
+        _loadJobIntoForm(widget.gov.cronJobs.first);
+      } else {
+        _startCreateNew(notify: false);
+      }
+    }
+  }
+
+  void _dispatchToasts(List<CronStageToast> toasts) {
+    for (final toast in toasts) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final scope = ActionToastScope.maybeOf(context);
+        switch (toast.kind) {
+          case CronStageToastKind.error:
+            scope?.showError(toast.message);
+          case CronStageToastKind.info:
+            scope?.showInfo(toast.message);
+        }
+      });
     }
   }
 
@@ -113,6 +263,7 @@ class _CronStageState extends State<CronStage> {
 
   void _loadJobIntoForm(CronJobView job) {
     _selectedJobName = job.job;
+    _pendingRenameTarget = null;
     _creatingNew = false;
     _localError = null;
     _nameCtrl.text = job.job;
@@ -144,6 +295,7 @@ class _CronStageState extends State<CronStage> {
   void _startCreateNew({bool notify = true}) {
     void reset() {
       _selectedJobName = null;
+      _pendingRenameTarget = null;
       _creatingNew = true;
       _localError = null;
       _nameCtrl.clear();
@@ -235,9 +387,7 @@ class _CronStageState extends State<CronStage> {
             _selectedJobName != draft.job)
         ? _selectedJobName
         : null;
-    if (!_creatingNew) {
-      _selectedJobName = draft.job;
-    }
+    _pendingRenameTarget = renameFrom != null ? draft.job : null;
     context.read<GovernanceBloc>().add(
       GovernanceCronJobSaved(job: draft, renameFrom: renameFrom),
     );
@@ -426,8 +576,6 @@ class _CronStageState extends State<CronStage> {
                           context.read<GovernanceBloc>().add(
                             GovernanceCronJobRunNow(j.job),
                           );
-                          ActionToastScope.maybeOf(context)
-                              ?.showInfo('已触发定时任务：${j.job}');
                         },
                         child: const Icon(FLucideIcons.play, size: 12),
                       ),
@@ -553,7 +701,11 @@ class _CronStageState extends State<CronStage> {
                 ),
               ),
             ],
-            if (_localError != null || widget.gov.saveError != null) ...[
+            if (_localError != null ||
+                (CronStageFeedbackTracker.isCronAction(
+                      widget.gov.lastSaveAction,
+                    ) &&
+                    widget.gov.saveError != null)) ...[
               const SizedBox(height: 8),
               Text(
                 _localError ?? widget.gov.saveError!,
@@ -945,8 +1097,6 @@ class _CronStageState extends State<CronStage> {
                         context.read<GovernanceBloc>().add(
                           GovernanceCronJobRunNow(_selectedJobName!),
                         );
-                        ActionToastScope.maybeOf(context)
-                            ?.showInfo('已触发定时任务：$_selectedJobName');
                       },
                       child: const Text('立即执行'),
                     ),

@@ -5825,7 +5825,8 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.actionToast.undo')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('unarchive:T-101'));
-        expect(find.byKey(const Key('shell.actionToast')), findsNothing);
+        expect(find.byKey(const Key('shell.actionToast.undo')), findsNothing);
+        expect(find.text('已取消归档工单 T-101'), findsOneWidget);
 
         // 6. Role editor inline validation + server saveError keeps editor open; Decisions inline validation + server error keeps text.
         await tester.tap(find.byKey(const Key('shell.openSettingsButton')));
