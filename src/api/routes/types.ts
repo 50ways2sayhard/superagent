@@ -893,6 +893,7 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
     d.queries.ensureTicketSubscription(ticketId, thread)
   }
   const cursor = d.queries.listTicketMessages(ticketId, 0).at(-1)?.id ?? 0
+  const activityCursor = d.queries.listTicketActivity(ticketId, 0, 1).at(-1)?.id ?? 0
   const source = thread.startsWith('gui:') ? 'gui' : 'cli'
   const replyMeta = source === 'gui' ? guiReplyMeta(d, user, b.replyToId) : {}
   const projectRoot = placement?.workspace?.kind === 'local' ? placement.workspace.path : undefined
@@ -917,7 +918,7 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
     { projectRoot, gitWorkspace },
     b.images,
   )
-  return 'error' in r ? r : { ...r, ticketId, cursor }
+  return 'error' in r ? r : { ...r, ticketId, cursor, activityCursor }
 }
 
 export function waitForChange(d: ClientApiDeps, waitMs: number, ticketId?: string): Promise<void> {
