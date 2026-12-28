@@ -493,7 +493,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         ),
       );
     } catch (e) {
-      emit(state.copyWith(isLoading: false, hasLoaded: true));
+      emit(state.copyWith(isLoading: false));
       _connection.reportError(formatHubError(e, fallbackPrefix: '加载记忆与用量失败'));
     }
   }

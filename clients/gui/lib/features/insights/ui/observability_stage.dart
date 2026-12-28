@@ -480,9 +480,29 @@ class _DoctorCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SkeletonBar(width: 240, height: 12, tokens: tokens),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 320),
+                        child: FractionallySizedBox(
+                          widthFactor: 0.75,
+                          child: SkeletonBar(
+                            width: double.infinity,
+                            height: 12,
+                            tokens: tokens,
+                          ),
+                        ),
+                      ),
                       const SizedBox(height: 6),
-                      SkeletonBar(width: 180, height: 12, tokens: tokens),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 320),
+                        child: FractionallySizedBox(
+                          widthFactor: 0.56,
+                          child: SkeletonBar(
+                            width: double.infinity,
+                            height: 12,
+                            tokens: tokens,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),

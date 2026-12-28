@@ -470,34 +470,61 @@ class StageListSkeleton extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    SkeletonBar(
-                      width: dense
-                          ? (i.isEven ? 116 : 92)
-                          : (i.isEven ? 168 : 136),
-                      height: dense ? 12 : 14,
-                      tokens: tokens,
+                    Flexible(
+                      flex: 3,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: dense
+                              ? (i.isEven ? 116 : 92)
+                              : (i.isEven ? 168 : 136),
+                        ),
+                        child: SkeletonBar(
+                          width: double.infinity,
+                          height: dense ? 12 : 14,
+                          tokens: tokens,
+                        ),
+                      ),
                     ),
-                    const Spacer(),
-                    SkeletonBar(
-                      width: dense ? 40 : 54,
-                      height: dense ? 12 : 14,
-                      tokens: tokens,
+                    SizedBox(width: dense ? 8 : 12),
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: dense ? 40 : 54),
+                        child: SkeletonBar(
+                          width: double.infinity,
+                          height: dense ? 12 : 14,
+                          tokens: tokens,
+                        ),
+                      ),
                     ),
                   ],
                 ),
                 SizedBox(height: dense ? 8 : 10),
-                SkeletonBar(
-                  width: dense ? (i.isEven ? 160 : 128) : double.infinity,
-                  height: dense ? 10 : 12,
-                  tokens: tokens,
-                ),
+                if (dense)
+                  FractionallySizedBox(
+                    widthFactor: i.isEven ? 0.78 : 0.62,
+                    child: SkeletonBar(
+                      width: double.infinity,
+                      height: 10,
+                      tokens: tokens,
+                    ),
+                  )
+                else
+                  SkeletonBar(
+                    width: double.infinity,
+                    height: 12,
+                    tokens: tokens,
+                  ),
                 if (!dense) ...[
                   const SizedBox(height: 6),
-                  SkeletonBar(
-                    width: i.isEven ? 220 : 180,
-                    height: 11,
-                    tokens: tokens,
+                  FractionallySizedBox(
+                    widthFactor: i.isEven ? 0.68 : 0.54,
+                    child: SkeletonBar(
+                      width: double.infinity,
+                      height: 11,
+                      tokens: tokens,
+                    ),
                   ),
                 ],
               ],

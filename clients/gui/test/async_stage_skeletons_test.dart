@@ -114,10 +114,15 @@ void main() {
       },
     );
 
-    test('sets hasLoaded to true even when initial sync fails', () async {
+    test('keeps hasLoaded false when initial sync fails and flips to true after retry succeeds', () async {
+      var shouldFail = true;
       final transport = _ControlledInsightsTransport()
-        ..onDecisionLog = () async =>
+        ..onDecisionLog = () async {
+          if (shouldFail) {
             throw const SuperAgentApiException(503, 'hub unavailable');
+          }
+          return const [];
+        };
       final conn = ConnectionBloc(
         clientFactory: ({required baseUrl, required token}) => transport,
       );
@@ -127,15 +132,27 @@ void main() {
         await conn.close();
       });
 
+      final loadingStarted = _until(insights, (s) => s.isLoading);
       conn.add(
         const ConnectionRequested(
           hubUrl: 'http://localhost:7788',
           token: 'tok-alice',
         ),
       );
-      final failed = await _until(insights, (s) => s.hasLoaded && !s.isLoading);
-      expect(failed.hasLoaded, isTrue);
+      await loadingStarted;
+      final failed = await _until(insights, (s) => !s.isLoading);
+      expect(failed.hasLoaded, isFalse);
       expect(failed.isLoading, isFalse);
+
+      // Retry after initial failure: should flip to hasLoaded: true on success.
+      shouldFail = false;
+      conn.add(const ConnectionRefreshed());
+      final recovered = await _until(
+        insights,
+        (s) => s.hasLoaded && !s.isLoading,
+      );
+      expect(recovered.hasLoaded, isTrue);
+      expect(recovered.isLoading, isFalse);
     });
   });
 
@@ -195,6 +212,42 @@ void main() {
         expect(find.byKey(const Key('test.listSkeleton')), findsNothing);
         expect(find.byKey(const Key('test.empty')), findsNothing);
         expect(find.byKey(const Key('test.content')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'StageListSkeleton renders without overflow in ultra-narrow containers',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapThemed(
+            child: const SingleChildScrollView(
+              child: SizedBox(
+                width: 120,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    StageListSkeleton(
+                      key: Key('test.narrowNormal'),
+                      itemCount: 2,
+                      dense: false,
+                    ),
+                    SizedBox(height: 12),
+                    StageListSkeleton(
+                      key: Key('test.narrowDense'),
+                      itemCount: 2,
+                      dense: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('test.narrowNormal')), findsOneWidget);
+        expect(find.byKey(const Key('test.narrowDense')), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });
@@ -909,6 +962,58 @@ void main() {
           ),
           findsOneWidget,
         );
+      },
+    );
+
+    testWidgets(
+      '_DoctorCard loading skeleton renders without overflow in narrow containers',
+      (tester) async {
+        final transport = _ControlledInsightsTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final insightsBloc = InsightsBloc(connection: conn);
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          await insightsBloc.close();
+          await detail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+              BlocProvider.value(value: insightsBloc),
+            ],
+            child: _wrapThemed(
+              child: SizedBox(
+                width: 280,
+                child: ObservabilityStage(
+                  conn: _adminConn,
+                  insights: const InsightsState(
+                    isLoading: true,
+                    hasLoaded: false,
+                  ),
+                  scrollController: scrollController,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.observability.doctorCard.loading')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });
