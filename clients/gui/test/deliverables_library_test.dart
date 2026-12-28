@@ -492,19 +492,25 @@ void main() {
 
       final posKey = spans.firstWhere((s) => s.text == 'project:');
       final posVal = spans.firstWhere((s) => s.text == 'acme');
-      expect(posKey.style?.color, isNot(equals(null)));
+      expect(posKey.style?.color, AppVisualTokens.light.link);
+      expect(posKey.style?.fontWeight, FontWeight.w400);
       expect(posVal.style?.color, AppVisualTokens.light.link);
-      expect(posVal.style?.fontWeight, FontWeight.w500);
-      expect(posVal.style?.backgroundColor, isNotNull);
+      expect(posVal.style?.fontWeight, FontWeight.w600);
+      expect(
+        posVal.style?.backgroundColor,
+        AppVisualTokens.light.statusInfoSurface,
+      );
 
       final negKey = spans.firstWhere((s) => s.text == '-role:');
       final negVal = spans.firstWhere((s) => s.text == 'coder');
+      expect(negKey.style?.color, AppVisualTokens.light.dangerText);
+      expect(negKey.style?.fontWeight, FontWeight.w400);
       expect(
         negKey.style?.backgroundColor,
         AppVisualTokens.light.dangerSurface,
       );
       expect(negVal.style?.color, AppVisualTokens.light.dangerText);
-      expect(negVal.style?.fontWeight, FontWeight.w500);
+      expect(negVal.style?.fontWeight, FontWeight.w600);
 
       final composingSlice = spans.firstWhere((s) => s.text == 'inb');
       expect(composingSlice.style?.decoration, TextDecoration.underline);

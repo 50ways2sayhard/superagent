@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/ui_labels.dart';
+import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../state/insights_bloc.dart';
 
@@ -573,23 +574,9 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
 
         if (_formError != null || insights.memorySaveError != null) ...[
           const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: theme.colors.destructive.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: theme.colors.destructive.withValues(alpha: 0.35),
-              ),
-            ),
-            child: Text(
-              _formError ?? insights.memorySaveError!,
-              key: const Key('shell.memories.formError'),
-              style: theme.typography.body.xs.copyWith(
-                color: theme.colors.destructive,
-              ),
-            ),
+          ErrorCallout(
+            message: _formError ?? insights.memorySaveError!,
+            messageKey: const Key('shell.memories.formError'),
           ),
         ],
 
