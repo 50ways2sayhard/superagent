@@ -1276,16 +1276,22 @@ class _CompactBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tickets = context.select((TicketBoardCubit c) => c.state.tickets);
-    final plans = context.watch<PlansBloc>().state;
+    final plansSlice = context.select(
+      (PlansBloc b) => (
+        plans: b.state.plans,
+        deletedPlanIds: b.state.deletedPlanIds,
+        pendingHumanQuestionCounts: b.state.pendingHumanQuestionCounts,
+      ),
+    );
     final conversationItems = context.select(
       (MainSessionBloc b) => b.state.conversationItems,
     );
     final needsPersonCount = computeAttentionSummary(
       tickets: tickets,
-      plans: plans.plans,
+      plans: plansSlice.plans,
       conversationItems: conversationItems,
-      deletedPlanIds: plans.deletedPlanIds,
-      pendingPlanHumanQuestionCounts: plans.pendingHumanQuestionCounts,
+      deletedPlanIds: plansSlice.deletedPlanIds,
+      pendingPlanHumanQuestionCounts: plansSlice.pendingHumanQuestionCounts,
     ).totalCount;
     final currentIndex = switch (section) {
       NavSection.workbench => 0,

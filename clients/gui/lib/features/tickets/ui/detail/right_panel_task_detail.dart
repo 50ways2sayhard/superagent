@@ -207,7 +207,16 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     final detail = widget.detail;
     final items = _conclusiveItems();
     final conn = context.watch<ConnectionBloc>().state;
-    final board = context.watch<TicketBoardCubit>().state;
+    final boardSlice = context.select(
+      (TicketBoardCubit c) => (
+        tickets: c.state.tickets,
+        selectedProjectScope: c.state.selectedProjectScope,
+      ),
+    );
+    final board = TicketBoardState(
+      tickets: boardSlice.tickets,
+      selectedProjectScope: boardSlice.selectedProjectScope,
+    );
     final turns = splitActivitiesByReply(items, detail.activity);
 
     void openFullExecution() {
