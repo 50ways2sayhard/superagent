@@ -625,7 +625,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
             children: [
               list,
               Positioned(
-                right: 10,
+                right: 14,
                 top: 24,
                 bottom: 64,
                 child: Center(

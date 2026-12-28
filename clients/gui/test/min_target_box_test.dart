@@ -824,6 +824,24 @@ void main() {
           'search.chip.status:open.edit',
           'search.chip.status:open.remove',
         );
+        // Inner hover containers must fill the full >= 24px height of the
+        // outer capsule without leaving empty top/bottom bands.
+        final editInnerContainer = find
+            .descendant(of: chipEditFinder, matching: find.byType(Container))
+            .first;
+        final removeInnerContainer = find
+            .descendant(of: chipRemoveFinder, matching: find.byType(Container))
+            .first;
+        expect(
+          tester.getSize(editInnerContainer).height,
+          greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+          reason: 'StructuredSearchBar chip edit inner Container height < 24',
+        );
+        expect(
+          tester.getSize(removeInnerContainer).height,
+          greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+          reason: 'StructuredSearchBar chip remove inner Container height < 24',
+        );
 
         // Open filter popover and verify popover clear-all link.
         await tester.tap(filterFinder);
@@ -1389,6 +1407,24 @@ void main() {
               updatedAt: 1700000000000,
             ),
           ],
+          initialConversation: [
+            for (var turn = 1; turn <= 4; turn++) ...[
+              ConversationItemView(
+                id: turn * 2 - 1,
+                speaker: 'person',
+                author: 'alice',
+                text: 'Turn $turn prompt for minimap check',
+                at: 1700000000000 + turn * 60000,
+              ),
+              ConversationItemView(
+                id: turn * 2,
+                speaker: 'router',
+                author: 'router',
+                text: 'Turn $turn response',
+                at: 1700000030000 + turn * 60000,
+              ),
+            ],
+          ],
         );
 
         final ctx = await _pumpConnectedShell(
@@ -1396,6 +1432,8 @@ void main() {
           fake: fake,
           selectedProjectScope: 'demo',
         );
+        ctx.layout.setConversationMinimapEnabled(true);
+        await tester.pumpAndSettle();
 
         // 1. Center stage header controls: hiddenProjectAttentionBadge, filterAll, filterNeedsAttention, quietModeToggle.
         final hiddenBadge = find.byKey(
@@ -1424,6 +1462,21 @@ void main() {
           'filterNeedsAttention',
           'quietModeToggle',
         );
+        // Inner pill containers must fill the >= 24px track height without
+        // leaving empty top/bottom bands inside the outer pill track.
+        for (final entry in [
+          ('filterAll', filterAll),
+          ('filterNeedsAttention', filterNeeds),
+        ]) {
+          final innerContainer = find
+              .descendant(of: entry.$2, matching: find.byType(Container))
+              .first;
+          expect(
+            tester.getSize(innerContainer).height,
+            greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+            reason: '${entry.$1} inner Container height < 24',
+          );
+        }
 
         // 2. Composer projectScopePill + clearScopePill non-overlap, and composerReplyQuote.
         final scopePill = find.byKey(
@@ -1463,6 +1516,7 @@ void main() {
         );
 
         // 3. Left & right pane resize handles (>= 24px wide + drag test).
+        ctx.board.projectScopeChanged(null);
         fake.onListFsEntries = (path, showHidden) => FsListingView(
           path: path,
           home: '/Users/alice',
@@ -1477,6 +1531,74 @@ void main() {
         final rightHandle = find.byKey(const Key('shell.rightResizeHandle'));
         _expectMinTarget(tester, leftHandle, 'shell.leftResizeHandle');
         _expectMinTarget(tester, rightHandle, 'shell.rightResizeHandle');
+
+        final rightHandleRect = tester.getRect(rightHandle);
+        final contextTab = find.byKey(const Key('shell.rightDock.tab.context'));
+        expect(contextTab, findsOneWidget);
+        final contextTabRect = tester.getRect(contextTab);
+        _expectNonOverlapping(
+          rightHandleRect,
+          contextTabRect,
+          'shell.rightResizeHandle',
+          'shell.rightDock.tab.context',
+        );
+        // Verify horizontal clearance as well (defends against tall tab bars
+        // under larger text scale factors).
+        expect(
+          contextTabRect.left,
+          greaterThanOrEqualTo(rightHandleRect.right),
+          reason:
+              'shell.rightDock.tab.context left (${contextTabRect.left}) should clear shell.rightResizeHandle right (${rightHandleRect.right})',
+        );
+
+        // ConversationMinimap must not overlap shell.rightResizeHandle.
+        final minimapFinder = find.byKey(
+          const Key('shell.conversation.minimap'),
+        );
+        expect(minimapFinder, findsOneWidget);
+        _expectNonOverlapping(
+          rightHandleRect,
+          tester.getRect(minimapFinder),
+          'shell.rightResizeHandle',
+          'shell.conversation.minimap',
+        );
+
+        // FileBrowserTab leading controls must not overlap shell.rightResizeHandle.
+        _expectNonOverlapping(
+          rightHandleRect,
+          tester.getRect(
+            find.byKey(const Key('shell.fileBrowser.searchField')),
+          ),
+          'shell.rightResizeHandle',
+          'shell.fileBrowser.searchField',
+        );
+        final initialBreadcrumbChip = find
+            .descendant(
+              of: find.byKey(const Key('shell.fileBrowser.breadcrumb')),
+              matching: find.byType(CompactInteractiveChip),
+            )
+            .first;
+        _expectNonOverlapping(
+          rightHandleRect,
+          tester.getRect(initialBreadcrumbChip),
+          'shell.rightResizeHandle',
+          'shell.fileBrowser.breadcrumb[0]',
+        );
+
+        // Tapping the left edge of the pinned Context tab must select the tab
+        // and must NOT open the right resize handle's width menu.
+        await tester.tapAt(contextTabRect.centerLeft + const Offset(3, 0));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.rightResizeHandle.reset')),
+          findsNothing,
+        );
+        // Re-select the files tab so subsequent file-browser assertions run.
+        final filesTab = ctx.dock.state.tabs.firstWhere(
+          (t) => t.kind == RightPanelTabKind.files,
+        );
+        await tester.tap(find.byKey(Key('shell.rightDock.tab.${filesTab.id}')));
+        await tester.pumpAndSettle();
 
         final initialSidebarWidth = ctx.layout.state.leftSidebarWidth;
         final leftRect = tester.getRect(leftHandle);

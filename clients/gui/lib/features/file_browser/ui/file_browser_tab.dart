@@ -472,7 +472,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     final tokens = context.visualTokens;
     final effectiveParent = state.effectiveParent;
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: tokens.hairline)),
       ),
@@ -1359,7 +1359,7 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          padding: const EdgeInsets.fromLTRB(12, 7, 10, 7),
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(color: context.visualTokens.hairline),

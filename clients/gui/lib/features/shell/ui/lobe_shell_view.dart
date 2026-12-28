@@ -616,7 +616,7 @@ class _LobeShellViewState extends State<LobeShellView> {
             viewport.sidebarOpen &&
             !_sidebarAnimating)
           PositionedDirectional(
-            top: 0,
+            top: AppVisualTokens.headerHeight,
             bottom: 0,
             start:
                 viewport.sidebarWidth + 0.5 - AppVisualTokens.minTargetSize / 2,
@@ -663,7 +663,7 @@ class _LobeShellViewState extends State<LobeShellView> {
             viewport.rightDockVisible &&
             !viewport.rightDockAsOverlay)
           PositionedDirectional(
-            top: 0,
+            top: AppVisualTokens.headerHeight,
             bottom: 0,
             end:
                 viewport.rightDockWidth +

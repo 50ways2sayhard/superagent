@@ -1066,7 +1066,12 @@ class _FilterPillOption extends StatelessWidget {
       semanticLabel: label,
       borderRadius: radius,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        constraints: const BoxConstraints(
+          minWidth: AppVisualTokens.minTargetSize,
+          minHeight: AppVisualTokens.minTargetSize,
+        ),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
           color: active ? tokens.card : Colors.transparent,
           borderRadius: radius,

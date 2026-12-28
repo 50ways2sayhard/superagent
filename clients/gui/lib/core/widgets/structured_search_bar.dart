@@ -951,7 +951,12 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
               semanticLabel: '编辑筛选 $prefix$keyLabel: $displayValue',
               onTap: () => _editToken(token),
               builder: (context, hovered, _) => Container(
-                padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
+                constraints: const BoxConstraints(
+                  minWidth: AppVisualTokens.minTargetSize,
+                  minHeight: AppVisualTokens.minTargetSize,
+                ),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.fromLTRB(8, 0, 4, 0),
                 decoration: BoxDecoration(
                   color: hovered ? tokens.hover : Colors.transparent,
                   borderRadius: const BorderRadius.horizontal(
@@ -992,7 +997,12 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
               semanticLabel: '移除筛选 $prefix$keyLabel: $displayValue',
               onTap: () => _removeToken(token),
               builder: (context, hovered, _) => Container(
-                padding: const EdgeInsets.fromLTRB(2, 4, 7, 4),
+                constraints: const BoxConstraints(
+                  minWidth: AppVisualTokens.minTargetSize,
+                  minHeight: AppVisualTokens.minTargetSize,
+                ),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.fromLTRB(2, 0, 7, 0),
                 decoration: BoxDecoration(
                   color: hovered ? tokens.hover : Colors.transparent,
                   borderRadius: const BorderRadius.horizontal(
