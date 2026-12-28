@@ -310,6 +310,10 @@ final class InsightsMemorySaveErrorCleared extends InsightsEvent {
   const InsightsMemorySaveErrorCleared();
 }
 
+final class InsightsSaveErrorCleared extends InsightsEvent {
+  const InsightsSaveErrorCleared();
+}
+
 final class InsightsDebugRefreshed extends InsightsEvent {
   final String? journalKindPrefix;
 
@@ -376,6 +380,9 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     on<InsightsMemoryPromotionDismissed>(_onMemoryPromotionDismissed);
     on<InsightsMemorySaveErrorCleared>(
       (event, emit) => emit(state.copyWith(clearMemorySaveError: true)),
+    );
+    on<InsightsSaveErrorCleared>(
+      (event, emit) => emit(state.copyWith(clearSaveError: true)),
     );
     on<InsightsHealthItemRetried>(_onHealthItemRetried);
     on<InsightsHealthItemDismissed>(_onHealthItemDismissed);

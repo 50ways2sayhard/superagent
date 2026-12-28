@@ -67,8 +67,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
 
   WorkbenchComposerController get _composerController =>
       widget.composerController ?? _ownedComposerController;
-  final TextEditingController _decisionTopicDraft = TextEditingController();
-  final TextEditingController _decisionQuoteDraft = TextEditingController();
 
   late ShellLayoutState _lastLayout;
   late HubConnectionState _lastConn;
@@ -156,8 +154,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
     if (widget.composerController == null) {
       _ownedComposerController.dispose();
     }
-    _decisionTopicDraft.dispose();
-    _decisionQuoteDraft.dispose();
     super.dispose();
   }
 
@@ -488,8 +484,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                           scrollController: _scrollCoordinator.controllerFor(
                             'shell.scroll.decisions',
                           ),
-                          topicController: _decisionTopicDraft,
-                          quoteController: _decisionQuoteDraft,
                         ),
                       ),
                       NavSection.observability => Builder(

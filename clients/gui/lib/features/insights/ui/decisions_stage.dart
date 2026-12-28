@@ -15,7 +15,7 @@ import '../../tickets/ui/shared/ticket_actions.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
-import '../../../core/widgets/error_callout.dart';
+import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/structured_search_bar.dart';
 import 'memory_editor_dialog.dart';
@@ -28,74 +28,21 @@ class DecisionsStage extends StatefulWidget {
     required this.gov,
     required this.insights,
     required this.scrollController,
-    this.topicController,
-    this.quoteController,
   });
 
   final HubConnectionState conn;
   final GovernanceState gov;
   final InsightsState insights;
   final ScrollController scrollController;
-  final TextEditingController? topicController;
-  final TextEditingController? quoteController;
 
   @override
   State<DecisionsStage> createState() => _DecisionsStageState();
 }
 
 class _DecisionsStageState extends State<DecisionsStage> {
-  TextEditingController? _ownedTopicController;
-  TextEditingController? _ownedQuoteController;
-
-  bool _awaitingSave = false;
-
-  // Legacy decision_log edit state
-  int? _editingLegacyId;
-  String _selectedLegacyScope = '';
-  String? _legacyFormError;
-
   // List filter query
   String _searchQuery = '';
   final Set<int> _expandedContentIds = {};
-
-  TextEditingController get _topicController =>
-      widget.topicController ??
-      (_ownedTopicController ??= TextEditingController());
-  TextEditingController get _quoteController =>
-      widget.quoteController ??
-      (_ownedQuoteController ??= TextEditingController());
-
-  @override
-  void didUpdateWidget(covariant DecisionsStage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_awaitingSave &&
-        widget.insights.saveSuccessNonce !=
-            oldWidget.insights.saveSuccessNonce) {
-      _awaitingSave = false;
-      _resetForms();
-    } else if (_awaitingSave &&
-        !widget.insights.isSaving &&
-        (widget.insights.memorySaveError != null ||
-            widget.insights.saveError != null)) {
-      _awaitingSave = false;
-    }
-  }
-
-  void _resetForms() {
-    _editingLegacyId = null;
-    _selectedLegacyScope = '';
-    _topicController.clear();
-    _quoteController.clear();
-    _legacyFormError = null;
-    setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _ownedTopicController?.dispose();
-    _ownedQuoteController?.dispose();
-    super.dispose();
-  }
 
   Future<void> _openMemoryEditor([MemoryEntryView? memory]) {
     return showMemoryEditorDialog(
@@ -143,62 +90,37 @@ class _DecisionsStageState extends State<DecisionsStage> {
     );
   }
 
-  void _startLegacyEdit(DecisionLogEntryView entry) {
-    setState(() {
-      _editingLegacyId = entry.id;
-      _topicController.text = entry.topic;
-      _quoteController.text = entry.quote;
-      _selectedLegacyScope = entry.scope ?? '';
-      _legacyFormError = null;
-    });
-  }
+  Future<void> _openLegacyDecisionEditor(DecisionLogEntryView entry) async {
+    final insightsBloc = context.read<InsightsBloc>();
+    insightsBloc.add(const InsightsSaveErrorCleared());
+    final availableScopes = <String>{
+      for (final p in widget.gov.projects) p.name,
+      for (final d in widget.insights.decisionLog)
+        if (d.scope != null && d.scope!.trim().isNotEmpty) d.scope!.trim(),
+      if (entry.scope != null && entry.scope!.trim().isNotEmpty)
+        entry.scope!.trim(),
+    }.toList()..sort();
 
-  void _cancelLegacyEdit() {
-    setState(() {
-      _editingLegacyId = null;
-      _topicController.clear();
-      _quoteController.clear();
-      _selectedLegacyScope = '';
-      _legacyFormError = null;
-    });
-  }
-
-  void _submitLegacy(String kind) {
-    final topic = _topicController.text.trim();
-    final quote = _quoteController.text.trim();
-    if (topic.isEmpty) {
-      setState(() => _legacyFormError = '请填写定论主题');
-      return;
-    }
-    if (quote.isEmpty) {
-      setState(() => _legacyFormError = '请填写定论内容');
-      return;
-    }
-    setState(() {
-      _legacyFormError = null;
-      _awaitingSave = true;
-    });
-    final scopeVal = _selectedLegacyScope.trim();
-    if (_editingLegacyId != null) {
-      context.read<InsightsBloc>().add(
-        InsightsDecisionUpdated(
-          id: _editingLegacyId!,
-          kind: kind,
-          topic: topic,
-          quote: quote,
-          scope: scopeVal,
+    await showFDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx, style, animation) => BlocProvider.value(
+        value: insightsBloc,
+        child: FDialog(
+          style: style,
+          animation: animation,
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 420,
+            maxWidth: 560,
+          ),
+          builder: (_, _) => _LegacyDecisionEditorDialogShell(
+            entry: entry,
+            availableScopes: availableScopes,
+          ),
         ),
-      );
-    } else {
-      context.read<InsightsBloc>().add(
-        InsightsDecisionAdded(
-          kind: kind,
-          topic: topic,
-          quote: quote,
-          scope: scopeVal.isEmpty ? null : scopeVal,
-        ),
-      );
-    }
+      ),
+    );
   }
 
   Future<void> _confirmDeleteLegacy(DecisionLogEntryView entry) async {
@@ -236,16 +158,6 @@ class _DecisionsStageState extends State<DecisionsStage> {
     final visibleLegacy = insights.decisionLog
         .where((d) => matchesLegacyDecision(parsedQuery, d))
         .toList();
-
-    final availableLegacyScopes = <String>{
-      for (final p in widget.gov.projects) p.name,
-      for (final d in insights.decisionLog)
-        if (d.scope != null && d.scope!.trim().isNotEmpty) d.scope!.trim(),
-    }.toList()..sort();
-    final legacyScopeItems = <String, String>{
-      '全局（所有项目适用）': '',
-      for (final s in availableLegacyScopes) s: s,
-    };
 
     return StageScrollBody(
       scrollKey: const Key('shell.decisionsStage'),
@@ -288,23 +200,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
         const SizedBox(height: 14),
 
         if (!isAdmin)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Container(
-              key: const Key('shell.readOnlyHint'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: tokens.card,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Text(
-                '当前为只读视图（仅管理员可新增、编辑、提炼或删除记忆）',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-            ),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新增、编辑、提炼或删除记忆）'),
           ),
 
         // Pending promotion candidates from Plans / Agent notes
@@ -437,106 +335,6 @@ class _DecisionsStageState extends State<DecisionsStage> {
           const SizedBox(height: 14),
         ],
 
-        // Admin Editor: either Legacy decision_log edit mode OR Structured Memory mode
-        if (isAdmin && _editingLegacyId != null) ...[
-          FCard(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '编辑历史定论 #$_editingLegacyId',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FTextField(
-                    key: const Key('shell.decisions.topicField'),
-                    control: FTextFieldControl.managed(
-                      controller: _topicController,
-                    ),
-                    label: const Text('定论主题'),
-                    hint: '例如：接口鉴权规范 / 错误处理要求',
-                  ),
-                  const SizedBox(height: 8),
-                  FTextField.multiline(
-                    key: const Key('shell.decisions.quoteField'),
-                    control: FTextFieldControl.managed(
-                      controller: _quoteController,
-                    ),
-                    label: const Text('定论内容'),
-                    hint: '输入明确的约定规则或禁止事项…',
-                    minLines: 2,
-                    maxLines: 4,
-                  ),
-                  const SizedBox(height: 8),
-                  FSelect<String>(
-                    key: const Key('shell.decisions.scopeSelect'),
-                    label: const Text('适用项目范围'),
-                    items: legacyScopeItems,
-                    control: FSelectControl.lifted(
-                      value:
-                          legacyScopeItems.containsValue(_selectedLegacyScope)
-                          ? _selectedLegacyScope
-                          : '',
-                      onChange: (v) {
-                        if (v != null) {
-                          setState(() => _selectedLegacyScope = v);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (_legacyFormError != null ||
-                      insights.saveError != null) ...[
-                    ErrorCallout(
-                      message: _legacyFormError ?? insights.saveError!,
-                      messageKey: const Key('shell.decisions.formError'),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  Row(
-                    children: [
-                      FButton(
-                        key: const Key('shell.decisions.addDecidedButton'),
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: insights.isSaving
-                            ? null
-                            : () => _submitLegacy('decided'),
-                        child: Text(insights.isSaving ? '保存中…' : '保存为「已定论」'),
-                      ),
-                      const SizedBox(width: 8),
-                      FButton(
-                        key: const Key('shell.decisions.addWontDoButton'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: insights.isSaving
-                            ? null
-                            : () => _submitLegacy('wont_do'),
-                        child: const Text('保存为「明确不做」'),
-                      ),
-                      const SizedBox(width: 8),
-                      FButton(
-                        key: const Key('shell.decisions.cancelEditButton'),
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: insights.isSaving ? null : _cancelLegacyEdit,
-                        child: const Text('取消编辑'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-
         // Unified GitHub Issues-style search and qualifier filter bar.
         StructuredSearchBar(
           query: _searchQuery,
@@ -565,30 +363,36 @@ class _DecisionsStageState extends State<DecisionsStage> {
             child: Center(child: FCircularProgress()),
           )
         else if (visibleMemories.isEmpty && visibleLegacy.isEmpty)
-          StageEmptyCard(
-            icon: FLucideIcons.brain,
-            title: parsedQuery.hasActiveFilters ? '没有匹配的记忆记录' : '当前暂无记忆或定论',
-            description: '可将跨任务规范、验证设备偏好或工作流约定记录于此；计划执行中的阶段性共识也会在结项时供你提炼留存。',
-            action: parsedQuery.hasActiveFilters
-                ? FButton(
+          parsedQuery.hasActiveFilters
+              ? StageEmptyCard(
+                  icon: FLucideIcons.brain,
+                  title: '没有匹配的记忆记录',
+                  description: '当前筛选条件下未找到匹配的记忆或定论，可清除筛选条件后重试。',
+                  action: FButton(
                     key: const Key('shell.memories.clearFilters'),
                     variant: FButtonVariant.outline,
                     size: FButtonSizeVariant.xs,
                     mainAxisSize: MainAxisSize.min,
                     onPress: () => setState(() => _searchQuery = ''),
                     child: const Text('清除筛选'),
-                  )
-                : (isAdmin
-                      ? FButton(
-                          key: const Key('shell.memories.emptyCreateButton'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: _openMemoryEditor,
-                          child: const Text('+ 新建记忆'),
-                        )
-                      : null),
-          )
+                  ),
+                )
+              : StageEmptyCard.roleAware(
+                  icon: FLucideIcons.brain,
+                  title: '当前暂无记忆或定论',
+                  isAdmin: isAdmin,
+                  adminDescription:
+                      '可将跨任务规范、验证设备偏好或工作流约定记录于此；计划执行中的阶段性共识也会在结项时供你提炼留存。',
+                  readOnlyDescription: '暂未记录记忆或定论；请联系管理员添加跨任务规范或提炼阶段性共识。',
+                  adminAction: FButton(
+                    key: const Key('shell.memories.emptyCreateButton'),
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _openMemoryEditor,
+                    child: const Text('+ 新建记忆'),
+                  ),
+                )
         else ...[
           for (final m in visibleMemories)
             Padding(
@@ -831,7 +635,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                               variant: FButtonVariant.ghost,
                               size: FButtonSizeVariant.xs,
                               mainAxisSize: MainAxisSize.min,
-                              onPress: () => _startLegacyEdit(entry),
+                              onPress: () => _openLegacyDecisionEditor(entry),
                               child: const Text('编辑'),
                             ),
                             FPopoverMenu(
@@ -1243,6 +1047,327 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _LegacyDecisionEditorDialogShell extends StatefulWidget {
+  final DecisionLogEntryView entry;
+  final List<String> availableScopes;
+
+  const _LegacyDecisionEditorDialogShell({
+    required this.entry,
+    required this.availableScopes,
+  });
+
+  @override
+  State<_LegacyDecisionEditorDialogShell> createState() =>
+      _LegacyDecisionEditorDialogShellState();
+}
+
+class _LegacyDecisionEditorDialogShellState
+    extends State<_LegacyDecisionEditorDialogShell> {
+  bool _awaitingSave = false;
+  int? _saveStartNonce;
+  int? _saveErrorStartNonce;
+  String? _expectedAction;
+  String? _expectedTargetId;
+  String? _scopedSaveError;
+
+  bool _markAwaitingSave({required String action, String? targetId}) {
+    final insightsState = context.read<InsightsBloc>().state;
+    if (_awaitingSave || insightsState.isSaving) {
+      return false;
+    }
+    setState(() {
+      _awaitingSave = true;
+      _saveStartNonce = insightsState.saveSuccessNonce;
+      _saveErrorStartNonce = insightsState.saveErrorNonce;
+      _expectedAction = action;
+      _expectedTargetId = targetId;
+      _scopedSaveError = null;
+    });
+    return true;
+  }
+
+  bool _matchesExpectedMutation(InsightsState insights) {
+    if (_expectedAction != null && insights.lastSaveAction != _expectedAction) {
+      return false;
+    }
+    if (_expectedTargetId != null &&
+        insights.lastSaveTargetId != _expectedTargetId) {
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxHeight = responsiveDialogMaxHeight(
+      context,
+      maxHeight: 620,
+      viewportFraction: 0.85,
+    );
+
+    return BlocListener<InsightsBloc, InsightsState>(
+      listener: (ctx, insights) {
+        if (_scopedSaveError != null && insights.saveError == null) {
+          setState(() => _scopedSaveError = null);
+        }
+        if (!_awaitingSave) {
+          return;
+        }
+        final successAdvanced =
+            _saveStartNonce != null &&
+            insights.saveSuccessNonce != _saveStartNonce;
+        if (successAdvanced) {
+          if (_matchesExpectedMutation(insights)) {
+            _awaitingSave = false;
+            _saveStartNonce = null;
+            _saveErrorStartNonce = null;
+            _expectedAction = null;
+            _expectedTargetId = null;
+            _scopedSaveError = null;
+            Navigator.of(ctx).pop();
+            return;
+          }
+          _saveStartNonce = insights.saveSuccessNonce;
+        }
+        final errorAdvanced =
+            _saveErrorStartNonce != null &&
+            insights.saveErrorNonce != _saveErrorStartNonce;
+        if (errorAdvanced) {
+          if (_matchesExpectedMutation(insights) &&
+              insights.saveError != null) {
+            setState(() {
+              _awaitingSave = false;
+              _saveStartNonce = null;
+              _saveErrorStartNonce = null;
+              _expectedAction = null;
+              _expectedTargetId = null;
+              _scopedSaveError = insights.saveError;
+            });
+          } else {
+            _saveErrorStartNonce = insights.saveErrorNonce;
+          }
+        }
+      },
+      child: BlocBuilder<InsightsBloc, InsightsState>(
+        builder: (ctx, insights) {
+          final isBusy = insights.isSaving || _awaitingSave;
+          final effectiveInsights = insights.copyWith(
+            isSaving: isBusy,
+            saveError: _scopedSaveError,
+            clearSaveError: _scopedSaveError == null,
+          );
+          return PopScope(
+            canPop: !isBusy,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) {
+                ctx.read<InsightsBloc>().add(const InsightsSaveErrorCleared());
+              }
+            },
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: SingleChildScrollView(
+                key: const Key('shell.decisions.legacyEditorDialog'),
+                padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
+                child: _LegacyDecisionEditorForm(
+                  entry: widget.entry,
+                  availableScopes: widget.availableScopes,
+                  insights: effectiveInsights,
+                  onCancel: () {
+                    if (!isBusy) {
+                      ctx.read<InsightsBloc>().add(
+                        const InsightsSaveErrorCleared(),
+                      );
+                      Navigator.of(ctx).pop();
+                    }
+                  },
+                  onSubmit: (event) {
+                    if (!_markAwaitingSave(
+                      action: 'decision.update',
+                      targetId: '${event.id}',
+                    )) {
+                      return;
+                    }
+                    ctx.read<InsightsBloc>().add(event);
+                  },
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _LegacyDecisionEditorForm extends StatefulWidget {
+  final DecisionLogEntryView entry;
+  final List<String> availableScopes;
+  final InsightsState insights;
+  final VoidCallback onCancel;
+  final ValueChanged<InsightsDecisionUpdated> onSubmit;
+
+  const _LegacyDecisionEditorForm({
+    required this.entry,
+    required this.availableScopes,
+    required this.insights,
+    required this.onCancel,
+    required this.onSubmit,
+  });
+
+  @override
+  State<_LegacyDecisionEditorForm> createState() =>
+      _LegacyDecisionEditorFormState();
+}
+
+class _LegacyDecisionEditorFormState extends State<_LegacyDecisionEditorForm> {
+  late final TextEditingController _topicCtrl;
+  late final TextEditingController _quoteCtrl;
+  late String _selectedScope;
+  String? _formError;
+
+  @override
+  void initState() {
+    super.initState();
+    _topicCtrl = TextEditingController(text: widget.entry.topic);
+    _quoteCtrl = TextEditingController(text: widget.entry.quote);
+    _selectedScope = widget.entry.scope ?? '';
+  }
+
+  @override
+  void dispose() {
+    _topicCtrl.dispose();
+    _quoteCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit(String kind) {
+    final topic = _topicCtrl.text.trim();
+    final quote = _quoteCtrl.text.trim();
+    if (topic.isEmpty) {
+      setState(() => _formError = '请填写定论主题');
+      return;
+    }
+    if (quote.isEmpty) {
+      setState(() => _formError = '请填写定论内容');
+      return;
+    }
+    setState(() => _formError = null);
+    widget.onSubmit(
+      InsightsDecisionUpdated(
+        id: widget.entry.id,
+        kind: kind,
+        topic: topic,
+        quote: quote,
+        scope: _selectedScope.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final insights = widget.insights;
+    final scopeItems = <String, String>{
+      '全局（所有项目适用）': '',
+      for (final s in widget.availableScopes) s: s,
+    };
+    final effectiveError = _formError ?? insights.saveError;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '编辑历史定论 #${widget.entry.id}',
+          style: theme.typography.body.md.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 12),
+        FTextField(
+          key: const Key('shell.decisions.topicField'),
+          control: FTextFieldControl.managed(controller: _topicCtrl),
+          label: const Text('定论主题'),
+          hint: '例如：接口鉴权规范 / 错误处理要求',
+        ),
+        const SizedBox(height: 10),
+        FTextField.multiline(
+          key: const Key('shell.decisions.quoteField'),
+          control: FTextFieldControl.managed(controller: _quoteCtrl),
+          label: const Text('定论内容'),
+          hint: '输入明确的约定规则或禁止事项…',
+          minLines: 2,
+          maxLines: 4,
+        ),
+        const SizedBox(height: 10),
+        FSelect<String>(
+          key: const Key('shell.decisions.scopeSelect'),
+          label: const Text('适用项目范围'),
+          items: scopeItems,
+          control: FSelectControl.lifted(
+            value: scopeItems.containsValue(_selectedScope)
+                ? _selectedScope
+                : '',
+            onChange: (v) {
+              if (v != null) {
+                setState(() => _selectedScope = v);
+              }
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (effectiveError != null) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: tokens.dangerSurface,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: tokens.alertBorder),
+            ),
+            child: Text(
+              effectiveError,
+              key: const Key('shell.decisions.formError'),
+              style: theme.typography.body.xs.copyWith(
+                color: tokens.dangerText,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FButton(
+              key: const Key('shell.decisions.addDecidedButton'),
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: insights.isSaving ? null : () => _submit('decided'),
+              child: Text(insights.isSaving ? '保存中…' : '保存为「已定论」'),
+            ),
+            FButton(
+              key: const Key('shell.decisions.addWontDoButton'),
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: insights.isSaving ? null : () => _submit('wont_do'),
+              child: const Text('保存为「明确不做」'),
+            ),
+            FButton(
+              key: const Key('shell.decisions.cancelEditButton'),
+              variant: FButtonVariant.ghost,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: insights.isSaving ? null : widget.onCancel,
+              child: const Text('取消编辑'),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
