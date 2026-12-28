@@ -34,7 +34,8 @@ import {
   computePlanStatusCode,
   validatePlanSteps,
 } from '../../src/hub/orchestration/plans/plans.ts'
-import { openStore } from '../../src/hub/store/db.ts'
+import { openStore, type Db } from '../../src/hub/store/db.ts'
+import { setState } from '../../src/hub/repos/kv.ts'
 import {
   extractPlanMentions,
   extractRoleMentions,
@@ -3579,5 +3580,271 @@ test('plan ownership: non-owner non-admin receives 403 on plans/message, instruc
   } finally {
     srv.close()
     await hub.close()
+  }
+})
+
+function captureSql<T>(db: Db, fn: () => T): { result: T; sqls: string[] } {
+  const sqls: string[] = []
+  const orig = db.prepare.bind(db)
+  const wrapped = ((sql: string) => {
+    sqls.push(sql)
+    return orig(sql)
+  }) as Db['prepare']
+  db.prepare = wrapped
+  try {
+    const result = fn()
+    return { result, sqls }
+  } finally {
+    db.prepare = orig
+  }
+}
+
+test('computePlanStatusCode runs constant O(1) SQLite queries regardless of execution ticket count', () => {
+  const now = 1_700_000_000_000
+
+  function measure(opts: { count: number; rolePlaced: boolean; allEndedOrArchived?: boolean }): {
+    result: ReturnType<typeof computePlanStatusCode>
+    sqlCount: number
+  } {
+    const db = openStore(':memory:')
+    try {
+      const c = { db, now: () => now }
+      const planId = Number(
+        db
+          .prepare(
+            "INSERT INTO plan (slug, title, initiator, status, created_at, updated_at) VALUES ('p-bench', 'Bench', 'alice', ?, ?, ?)",
+          )
+          .run(PLAN_STATUS_CODE.executing, now, now).lastInsertRowid,
+      )
+      for (let i = 0; i < opts.count; i++) {
+        const tid = `T-${i}`
+        const stepId = Number(
+          db
+            .prepare(
+              'INSERT INTO plan_step (plan_id, step_key, sort_order, title, ticket_id) VALUES (?, ?, ?, ?, ?)',
+            )
+            .run(planId, `S-${i}`, i, `Step ${i}`, tid).lastInsertRowid,
+        )
+        const placement = JSON.stringify({
+          capability: 'default',
+          dataClass: 'internal',
+          initiator: 'alice',
+          source: 'cli',
+          ...(opts.rolePlaced ? { role: 'coder' } : {}),
+        })
+        const ended =
+          opts.allEndedOrArchived && i % 2 === 0 ? JSON.stringify({ reason: 'done' }) : null
+        const archived =
+          opts.allEndedOrArchived && i % 2 === 1
+            ? JSON.stringify({ by: 'alice', at: now + 10 })
+            : null
+        db.prepare(
+          `INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, plan_id, plan_step_id, created_at)
+           VALUES (?, ?, '{}', '{}', '[]', ?, ?, ?, ?, ?, ?)`,
+        ).run(tid, tid, ended, archived, placement, planId, stepId, now + i)
+      }
+      const { result, sqls } = captureSql(db, () => computePlanStatusCode(c, planId))
+      return { result, sqlCount: sqls.length }
+    } finally {
+      db.close()
+    }
+  }
+
+  for (const rolePlaced of [true, false]) {
+    const small = measure({ count: 5, rolePlaced })
+    const large = measure({ count: 100, rolePlaced })
+    assert.equal(small.result, PLAN_STATUS_CODE.executing)
+    assert.equal(large.result, PLAN_STATUS_CODE.executing)
+    assert.equal(
+      large.sqlCount,
+      small.sqlCount,
+      `expected constant SQL count for ${rolePlaced ? 'role-placed' : 'non-role'} tickets`,
+    )
+    assert.ok(large.sqlCount <= 20, `expected O(1) SQL count <= 20, got ${large.sqlCount}`)
+  }
+
+  const endedSmall = measure({ count: 5, rolePlaced: true, allEndedOrArchived: true })
+  const endedLarge = measure({ count: 100, rolePlaced: true, allEndedOrArchived: true })
+  assert.equal(endedSmall.result, PLAN_STATUS_CODE.pending_acceptance)
+  assert.equal(endedLarge.result, PLAN_STATUS_CODE.pending_acceptance)
+  assert.equal(endedLarge.sqlCount, endedSmall.sqlCount)
+  assert.ok(
+    endedLarge.sqlCount <= 5,
+    `expected zero-preload fast path <= 5, got ${endedLarge.sqlCount}`,
+  )
+})
+
+test('computePlanStatusCode preserves exact status parity across ticket types and lifecycle states', () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const c = { db, now: () => now }
+
+  function createPlan(
+    slug: string,
+    status: number,
+    planningTicketId: string | null = null,
+  ): number {
+    return Number(
+      db
+        .prepare(
+          `INSERT INTO plan (slug, title, initiator, status, planning_ticket_id, created_at, updated_at)
+           VALUES (?, ?, 'alice', ?, ?, ?, ?)`,
+        )
+        .run(slug, slug, status, planningTicketId, now, now).lastInsertRowid,
+    )
+  }
+
+  function addStep(
+    planId: number,
+    key: string,
+    sortOrder: number,
+    ticketId: string | null = null,
+  ): number {
+    return Number(
+      db
+        .prepare(
+          'INSERT INTO plan_step (plan_id, step_key, sort_order, title, ticket_id) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(planId, key, sortOrder, key, ticketId).lastInsertRowid,
+    )
+  }
+
+  function addTicket(opts: {
+    id: string
+    planId: number
+    stepId?: number | null
+    role?: string
+    mode?: string
+    longLived?: boolean
+    ended?: boolean
+    archived?: boolean
+  }): void {
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, plan_id, plan_step_id, created_at)
+       VALUES (?, ?, ?, '{}', '[]', ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      opts.id,
+      opts.id,
+      JSON.stringify({
+        triggerId: `tr-${opts.id}`,
+        ...(opts.longLived ? { longLived: true } : {}),
+      }),
+      opts.ended ? JSON.stringify({ reason: 'done' }) : null,
+      opts.archived ? JSON.stringify({ by: 'alice', at: now + 5 }) : null,
+      JSON.stringify({
+        capability: 'default',
+        dataClass: 'internal',
+        initiator: 'alice',
+        source: 'cli',
+        ...(opts.role ? { role: opts.role } : {}),
+        ...(opts.mode ? { mode: opts.mode } : {}),
+      }),
+      opts.planId,
+      opts.stepId ?? null,
+      now,
+    )
+  }
+
+  function addAssignmentAndReport(opts: {
+    ticketId: string
+    assignmentId: string
+    reportStatus?: string
+    setRoleFinalReport?: boolean
+  }): number {
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, status, role, prompt, context, accepted, attempt, created_at)
+       VALUES (?, ?, 'ended', 'work', 'do work', '[]', 1, 1, ?)`,
+    ).run(opts.assignmentId, opts.ticketId, now)
+    const reportId = Number(
+      db
+        .prepare(
+          'INSERT INTO report (ticket_id, assignment_id, status, data, at) VALUES (?, ?, ?, ?, ?)',
+        )
+        .run(opts.ticketId, opts.assignmentId, opts.reportStatus ?? 'ready', '{}', now + 1)
+        .lastInsertRowid,
+    )
+    if (opts.setRoleFinalReport) {
+      setState(db, `role_final_report:${opts.ticketId}`, String(reportId))
+    }
+    return reportId
+  }
+
+  try {
+    // 1. drafting: active planning ticket -> drafting; stopped planning ticket -> needs_attention
+    const draftPlanId = createPlan('p-draft', PLAN_STATUS_CODE.drafting, 'T-plan-draft')
+    addTicket({ id: 'T-plan-draft', planId: draftPlanId, role: 'architect', mode: 'plan' })
+    setState(db, 'role_session_active:T-plan-draft', '1')
+    assert.equal(computePlanStatusCode(c, draftPlanId), PLAN_STATUS_CODE.drafting)
+    setState(db, 'ticket_stopped:T-plan-draft', '1')
+    assert.equal(computePlanStatusCode(c, draftPlanId), PLAN_STATUS_CODE.needs_attention)
+
+    // 2. pending_review: all live execution tickets (role + non-role) are in backlog
+    const backlogPlanId = createPlan('p-backlog', PLAN_STATUS_CODE.pending_review)
+    const bStep1 = addStep(backlogPlanId, 'B1', 0, 'T-b1')
+    const bStep2 = addStep(backlogPlanId, 'B2', 1, 'T-b2')
+    addTicket({ id: 'T-b1', planId: backlogPlanId, stepId: bStep1, role: 'coder' })
+    addTicket({ id: 'T-b2', planId: backlogPlanId, stepId: bStep2 })
+    setState(db, 'ticket_backlog:T-b1', '1')
+    setState(db, 'ticket_backlog:T-b2', '1')
+    assert.equal(computePlanStatusCode(c, backlogPlanId), PLAN_STATUS_CODE.pending_review)
+
+    // A backlog ticket that needs person attention flips the plan to needs_attention
+    setState(db, 'ticket_stopped:T-b1', '1')
+    assert.equal(computePlanStatusCode(c, backlogPlanId), PLAN_STATUS_CODE.needs_attention)
+
+    // 3. executing + long-lived ready reports: longLived must resolve 'ready' to 'idle', not person/review
+    const longLivedPlanId = createPlan('p-long-lived', PLAN_STATUS_CODE.executing)
+    const llStep1 = addStep(longLivedPlanId, 'L1', 0, 'T-ll-nonrole')
+    const llStep2 = addStep(longLivedPlanId, 'L2', 1, 'T-ll-role')
+    addTicket({ id: 'T-ll-nonrole', planId: longLivedPlanId, stepId: llStep1, longLived: true })
+    addTicket({
+      id: 'T-ll-role',
+      planId: longLivedPlanId,
+      stepId: llStep2,
+      role: 'coder',
+      longLived: true,
+    })
+    addAssignmentAndReport({ ticketId: 'T-ll-nonrole', assignmentId: 'A-ll-nonrole' })
+    addAssignmentAndReport({
+      ticketId: 'T-ll-role',
+      assignmentId: 'A-ll-role',
+      setRoleFinalReport: true,
+    })
+    assert.equal(computePlanStatusCode(c, longLivedPlanId), PLAN_STATUS_CODE.executing)
+
+    // 4. needs_attention: non-long-lived non-role ticket with ready report -> person/review
+    const attnNonRolePlanId = createPlan('p-attn-nonrole', PLAN_STATUS_CODE.executing)
+    const anStep = addStep(attnNonRolePlanId, 'AN1', 0, 'T-an1')
+    addTicket({ id: 'T-an1', planId: attnNonRolePlanId, stepId: anStep })
+    addAssignmentAndReport({ ticketId: 'T-an1', assignmentId: 'A-an1' })
+    assert.equal(computePlanStatusCode(c, attnNonRolePlanId), PLAN_STATUS_CODE.needs_attention)
+
+    // 5. needs_attention: role-placed ticket with role_session_failed -> person/failed
+    const attnRolePlanId = createPlan('p-attn-role', PLAN_STATUS_CODE.executing)
+    const arStep = addStep(attnRolePlanId, 'AR1', 0, 'T-ar1')
+    addTicket({ id: 'T-ar1', planId: attnRolePlanId, stepId: arStep, role: 'coder' })
+    setState(db, 'role_session_failed:T-ar1', '1')
+    assert.equal(computePlanStatusCode(c, attnRolePlanId), PLAN_STATUS_CODE.needs_attention)
+
+    // 6. pending_acceptance vs executing (with unexpanded step) vs completed
+    const donePlanId = createPlan('p-done', PLAN_STATUS_CODE.executing)
+    const dStep1 = addStep(donePlanId, 'D1', 0, 'T-d1')
+    const dStep2 = addStep(donePlanId, 'D2', 1, 'T-d2')
+    addTicket({ id: 'T-d1', planId: donePlanId, stepId: dStep1, ended: true })
+    addTicket({ id: 'T-d2', planId: donePlanId, stepId: dStep2, archived: true })
+    // With an extra unexpanded step, all expanded tickets ended still stays executing
+    const dStep3 = addStep(donePlanId, 'D3', 2, null)
+    assert.equal(computePlanStatusCode(c, donePlanId), PLAN_STATUS_CODE.executing)
+    // Once no unexpanded steps remain, transitions to pending_acceptance
+    db.prepare('DELETE FROM plan_step WHERE id = ?').run(dStep3)
+    assert.equal(computePlanStatusCode(c, donePlanId), PLAN_STATUS_CODE.pending_acceptance)
+    // Already-completed plan stays completed when all tickets are ended/archived
+    db.prepare('UPDATE plan SET status = ? WHERE id = ?').run(
+      PLAN_STATUS_CODE.completed,
+      donePlanId,
+    )
+    assert.equal(computePlanStatusCode(c, donePlanId), PLAN_STATUS_CODE.completed)
+  } finally {
+    db.close()
   }
 })
