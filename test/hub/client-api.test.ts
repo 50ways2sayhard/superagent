@@ -4474,6 +4474,613 @@ test('L1+L2+L3 live run analysis, incremental run/stream, secret redaction, owne
   await h.hub.drain()
 })
 
+test('debug/archive, debug/assignment, debug/ticket, and debug/bundle enforce secret_data_class for readonly_debug and non-admin initiators', async (t) => {
+  const PROMPT_MARKER = 'CONFIDENTIAL_PROMPT_SENTINEL_1'
+  const INPUT_MARKER = 'CONFIDENTIAL_INPUT_SENTINEL_1'
+  const ARCHIVE_MARKER = 'CONFIDENTIAL_ARCHIVE_SENTINEL_1'
+  const REPORT_MARKER = 'CONFIDENTIAL_REPORT_SENTINEL_1'
+  const ACTIVITY_MARKER = 'CONFIDENTIAL_ACTIVITY_SENTINEL_1'
+  const QUEUE_MARKER = 'CONFIDENTIAL_QUEUE_SENTINEL_1'
+  const PUBLIC_ARCHIVE_MARKER = 'PUBLIC_STDERR_SENTINEL_1'
+
+  const archiveRoot = tempDir('sa-secret-debug-archives-')
+  const archiveByAssignment = new Map<string, string>()
+  let secretTicketId = ''
+  let publicTicketId = ''
+  let eventsRef!: ExecutorEvents
+
+  const fakeExecutor: Executor = {
+    profiles: [
+      {
+        id: 'w-secret-debug',
+        agent: 'claude_code',
+        provider: { name: 'local', kind: 'local' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+      },
+    ],
+    attach(e) {
+      eventsRef = e
+    },
+    launch(spec) {
+      const dir = join(archiveRoot, spec.assignmentId)
+      mkdirSync(dir, { recursive: true })
+      archiveByAssignment.set(spec.assignmentId, dir)
+      const isSecretTicket = spec.context.some((c) => c.text.includes(INPUT_MARKER))
+      if (isSecretTicket) secretTicketId = spec.ticketId
+      else publicTicketId = spec.ticketId
+      const marker = isSecretTicket ? ARCHIVE_MARKER : PUBLIC_ARCHIVE_MARKER
+      writeFileSync(join(dir, 'context.json'), JSON.stringify({ marker, context: spec.context }))
+      writeFileSync(join(dir, 'stderr.log'), `stderr line ${marker}\n`)
+      writeFileSync(join(dir, 'stream.jsonl'), `${JSON.stringify({ type: 'log', marker })}\n`)
+      writeFileSync(join(dir, 'invocation.json'), JSON.stringify({ marker }))
+      writeFileSync(join(dir, 'summary.json'), JSON.stringify({ marker }))
+      eventsRef.started(
+        spec.assignmentId,
+        `sess-${spec.assignmentId}`,
+        { agent: 'claude_code', profile: 'w-secret-debug' },
+        { archive: dir },
+      )
+      eventsRef.activity?.(spec.assignmentId, {
+        kind: 'tool',
+        text: isSecretTicket ? ACTIVITY_MARKER : 'public-tool-activity',
+        meta: { output: isSecretTicket ? ACTIVITY_MARKER : 'public-output' },
+      })
+      eventsRef.report(spec.assignmentId, {
+        status: 'ready',
+        summary: isSecretTicket ? REPORT_MARKER : 'public-report-summary',
+      })
+      eventsRef.ended(spec.assignmentId, {
+        reason: 'turn_end',
+        run: {
+          archive: dir,
+          outcome: 'turn_end',
+          startedAt: Date.now() - 50,
+          endedAt: Date.now(),
+          exitCodes: [0],
+          repairs: 0,
+        },
+      })
+    },
+    busy: () => false,
+    idle: async () => {},
+    cancel: async () => {},
+    close: async () => {},
+  }
+
+  const h = await clientHub(t, {
+    overrides: {
+      allowlist: ['alice', 'bob', 'carol'],
+      executor: fakeExecutor,
+    },
+  })
+  const carolToken = h.hub.users.add('carol', { admin: false })
+  const dbgUser = await h.call('/api/v1/users/add', { login: 'dbg-sec', scope: 'readonly_debug' })
+  assert.equal(dbgUser.status, 200)
+  const dbgToken = dbgUser.body.token as string
+
+  // Non-admin initiator bob creates both a ticket that will be classified as secret and a non-secret ticket.
+  const secretAsk = await h.call(
+    '/api/v1/ask',
+    { text: `Handle ${INPUT_MARKER}`, requestId: 'secret-debug-1' },
+    h.tokens.bob,
+  )
+  assert.equal(secretAsk.status, 200)
+  await h.hub.drain()
+
+  const publicAsk = await h.call(
+    '/api/v1/ask',
+    { text: 'Handle public non-secret task', requestId: 'public-debug-1' },
+    h.tokens.bob,
+  )
+  assert.equal(publicAsk.status, 200)
+  await h.hub.drain()
+
+  assert.ok(secretTicketId)
+  assert.ok(publicTicketId)
+
+  // Seed dataClass='secret', prompt marker, input row, and outbox queue row.
+  const db = new DatabaseSync(h.dbPath)
+  const secretAssignRow = db
+    .prepare('SELECT id FROM assignment WHERE ticket_id = ? ORDER BY created_at DESC LIMIT 1')
+    .get(secretTicketId) as { id: string } | undefined
+  assert.ok(secretAssignRow?.id)
+  const secretAssignmentId = secretAssignRow.id
+  const secretArchiveDir = archiveByAssignment.get(secretAssignmentId)!
+  assert.ok(secretArchiveDir)
+
+  const publicAssignRow = db
+    .prepare('SELECT id FROM assignment WHERE ticket_id = ? ORDER BY created_at DESC LIMIT 1')
+    .get(publicTicketId) as { id: string } | undefined
+  assert.ok(publicAssignRow?.id)
+  const publicAssignmentId = publicAssignRow.id
+
+  const pRow = db.prepare('SELECT placement FROM ticket WHERE id = ?').get(secretTicketId) as {
+    placement: string | null
+  }
+  const nextPlacement = {
+    ...(pRow?.placement ? (JSON.parse(pRow.placement) as Record<string, unknown>) : {}),
+    initiator: 'bob',
+    dataClass: 'secret',
+  }
+  db.prepare('UPDATE ticket SET placement = ? WHERE id = ?').run(
+    JSON.stringify(nextPlacement),
+    secretTicketId,
+  )
+  db.prepare('UPDATE assignment SET prompt = ? WHERE id = ?').run(
+    `Execute confidential instructions ${PROMPT_MARKER}`,
+    secretAssignmentId,
+  )
+  db.prepare('INSERT INTO input (ticket_id, item) VALUES (?, ?)').run(
+    secretTicketId,
+    JSON.stringify({ kind: 'message', text: `Follow-up ${INPUT_MARKER}` }),
+  )
+  db.prepare('INSERT INTO input (ticket_id, item) VALUES (?, ?)').run(
+    publicTicketId,
+    JSON.stringify({ kind: 'message', text: 'Public follow-up input' }),
+  )
+  db.prepare(
+    'INSERT INTO outbox (ticket_id, address, body, attempts, next_at, sent) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(
+    secretTicketId,
+    JSON.stringify({ source: 'cli', threadId: 'secret-thread' }),
+    `Pending secret outbox message ${QUEUE_MARKER}`,
+    0,
+    Date.now() + 60_000,
+    0,
+  )
+  db.close()
+
+  // 1. Both readonly_debug and non-admin initiator bob get restricted responses across all four debug routes.
+  for (const token of [dbgToken, h.tokens.bob]) {
+    const runRes = await h.call('/api/v1/run', { assignmentId: secretAssignmentId }, token)
+    assert.equal(runRes.status, 200)
+    assert.equal(runRes.body.restricted, true)
+    assert.equal(runRes.body.restrictionReason, 'secret_data_class')
+
+    for (const file of ['context.json', 'stderr.log'] as const) {
+      const archiveRes = await h.call(
+        '/api/v1/debug/archive',
+        { assignmentId: secretAssignmentId, file },
+        token,
+      )
+      assert.equal(archiveRes.status, 200)
+      assert.equal(archiveRes.body.restricted, true)
+      assert.equal(archiveRes.body.restrictionReason, 'secret_data_class')
+      assert.equal(archiveRes.body.content, '')
+      assert.equal(archiveRes.body.totalBytes, 0)
+      assert.equal(JSON.stringify(archiveRes.body).includes(ARCHIVE_MARKER), false)
+    }
+
+    const assignRes = await h.call(
+      '/api/v1/debug/assignment',
+      { assignmentId: secretAssignmentId },
+      token,
+    )
+    assert.equal(assignRes.status, 200)
+    assert.equal(assignRes.body.restricted, true)
+    assert.equal(assignRes.body.restrictionReason, 'secret_data_class')
+    assert.equal(assignRes.body.assignment.promptPreview, undefined)
+    assert.equal(assignRes.body.archiveFiles, undefined)
+    assert.equal(assignRes.body.ended?.data?.archive, undefined)
+    for (const r of assignRes.body.reports as Array<{ data?: unknown }>) {
+      assert.equal(r.data, undefined)
+    }
+    const assignSerialized = JSON.stringify(assignRes.body)
+    assert.equal(assignSerialized.includes(PROMPT_MARKER), false)
+    assert.equal(assignSerialized.includes(REPORT_MARKER), false)
+    assert.equal(assignSerialized.includes(secretArchiveDir), false)
+
+    const ticketRes = await h.call('/api/v1/debug/ticket', { ticketId: secretTicketId }, token)
+    assert.equal(ticketRes.status, 200)
+    assert.equal(ticketRes.body.restricted, true)
+    assert.equal(ticketRes.body.restrictionReason, 'secret_data_class')
+    assert.deepEqual(ticketRes.body.inputs, [])
+    assert.deepEqual(ticketRes.body.reports, [])
+    assert.equal(ticketRes.body.ticket.title, undefined)
+    assert.equal(ticketRes.body.ticket.latestActivity, undefined)
+    for (const a of ticketRes.body.assignments as Array<{ hasArchive?: unknown }>) {
+      assert.equal(a.hasArchive, undefined)
+    }
+    for (const act of ticketRes.body.activities as Array<{ text?: unknown; meta?: unknown }>) {
+      assert.equal(act.text, undefined)
+      assert.equal(act.meta, undefined)
+    }
+    for (const msg of ticketRes.body.queues.outbox as Array<{
+      bodyPreview?: unknown
+      address?: unknown
+    }>) {
+      assert.equal(msg.bodyPreview, undefined)
+      assert.equal(msg.address, undefined)
+    }
+    const ticketSerialized = JSON.stringify(ticketRes.body)
+    assert.equal(ticketSerialized.includes(INPUT_MARKER), false)
+    assert.equal(ticketSerialized.includes(REPORT_MARKER), false)
+    assert.equal(ticketSerialized.includes(ACTIVITY_MARKER), false)
+    assert.equal(ticketSerialized.includes(QUEUE_MARKER), false)
+    assert.equal(ticketSerialized.includes(secretArchiveDir), false)
+
+    const bundleJsonRes = await h.call(
+      '/api/v1/debug/bundle',
+      { scope: 'ticket', ref: secretTicketId, format: 'json' },
+      token,
+    )
+    assert.equal(bundleJsonRes.status, 200)
+    assert.equal(bundleJsonRes.body.bundle.restricted, true)
+    assert.equal(bundleJsonRes.body.bundle.restrictionReason, 'secret_data_class')
+    assert.equal(bundleJsonRes.body.bundle.ticket.restricted, true)
+    assert.equal(bundleJsonRes.body.bundle.ticket.restrictionReason, 'secret_data_class')
+    assert.equal(bundleJsonRes.body.bundle.latestStderrTail, undefined)
+    const bundleJsonSerialized = JSON.stringify(bundleJsonRes.body)
+    assert.equal(bundleJsonSerialized.includes(ARCHIVE_MARKER), false)
+    assert.equal(bundleJsonSerialized.includes(INPUT_MARKER), false)
+    assert.equal(bundleJsonSerialized.includes(REPORT_MARKER), false)
+    assert.equal(bundleJsonSerialized.includes(QUEUE_MARKER), false)
+    assert.equal(bundleJsonSerialized.includes(secretArchiveDir), false)
+
+    const bundleMdRes = await h.call(
+      '/api/v1/debug/bundle',
+      { scope: 'ticket', ref: secretTicketId, format: 'markdown' },
+      token,
+    )
+    assert.equal(bundleMdRes.status, 200)
+    assert.equal(bundleMdRes.body.restricted, true)
+    assert.equal(bundleMdRes.body.restrictionReason, 'secret_data_class')
+    const md = bundleMdRes.body.markdown as string
+    assert.match(md, /Restricted: true \(secret_data_class\)/)
+    assert.equal(md.includes(ARCHIVE_MARKER), false)
+    assert.equal(md.includes(INPUT_MARKER), false)
+    assert.equal(md.includes(REPORT_MARKER), false)
+    assert.equal(md.includes(secretArchiveDir), false)
+  }
+
+  // 2. Shared inspect helpers enforce secret_data_class directly (protecting WS, control, offline-debug).
+  const directArchive = await h.hub.apiDeps.inspect.debugArchive(secretAssignmentId, {
+    file: 'context.json',
+  })
+  assert.equal(directArchive.ok, true)
+  assert.equal('restricted' in directArchive && directArchive.restricted, true)
+  assert.equal(directArchive.content, '')
+
+  const directAssign = h.hub.apiDeps.inspect.debugAssignment(secretAssignmentId)
+  assert.ok(directAssign)
+  assert.equal(directAssign.restricted, true)
+  assert.equal('promptPreview' in directAssign.assignment, false)
+  assert.equal('archiveFiles' in directAssign, false)
+
+  const directTicket = h.hub.apiDeps.inspect.debugTicket(secretTicketId)
+  assert.ok(directTicket)
+  assert.equal(directTicket.restricted, true)
+  assert.deepEqual(directTicket.inputs, [])
+  assert.deepEqual(directTicket.reports, [])
+
+  const directBundle = await h.hub.apiDeps.inspect.debugBundle({
+    scope: 'ticket',
+    ref: secretTicketId,
+    format: 'json',
+  })
+  assert.equal(directBundle.format, 'json')
+  assert.equal(directBundle.bundle.restricted, true)
+  assert.equal('latestStderrTail' in directBundle.bundle, false)
+
+  // 3. Non-owner non-admin user still receives 403 and missing resources keep 403 / 404 semantics.
+  assert.equal(
+    (await h.call('/api/v1/debug/archive', { assignmentId: secretAssignmentId }, carolToken))
+      .status,
+    403,
+  )
+  assert.equal(
+    (await h.call('/api/v1/debug/assignment', { assignmentId: secretAssignmentId }, carolToken))
+      .status,
+    403,
+  )
+  assert.equal(
+    (await h.call('/api/v1/debug/ticket', { ticketId: secretTicketId }, carolToken)).status,
+    403,
+  )
+  assert.equal(
+    (await h.call('/api/v1/debug/bundle', { scope: 'ticket', ref: secretTicketId }, carolToken))
+      .status,
+    403,
+  )
+  assert.equal(
+    (await h.call('/api/v1/debug/assignment', { assignmentId: 'A-MISSING' }, dbgToken)).status,
+    404,
+  )
+  assert.equal(
+    (await h.call('/api/v1/debug/assignment', { assignmentId: 'A-MISSING' }, h.tokens.bob)).status,
+    403,
+  )
+
+  // 4. Non-secret ticket preserves full redacted diagnostic views without regression.
+  const pubArchive = await h.call(
+    '/api/v1/debug/archive',
+    { assignmentId: publicAssignmentId, file: 'stderr.log' },
+    dbgToken,
+  )
+  assert.equal(pubArchive.status, 200)
+  assert.equal(pubArchive.body.restricted, undefined)
+  assert.match(pubArchive.body.content as string, new RegExp(PUBLIC_ARCHIVE_MARKER))
+
+  const pubAssign = await h.call(
+    '/api/v1/debug/assignment',
+    { assignmentId: publicAssignmentId },
+    dbgToken,
+  )
+  assert.equal(pubAssign.status, 200)
+  assert.equal(pubAssign.body.restricted, undefined)
+  assert.ok(typeof pubAssign.body.assignment.promptPreview === 'string')
+  assert.ok(Array.isArray(pubAssign.body.archiveFiles) && pubAssign.body.archiveFiles.length > 0)
+
+  const pubTicket = await h.call('/api/v1/debug/ticket', { ticketId: publicTicketId }, dbgToken)
+  assert.equal(pubTicket.status, 200)
+  assert.equal(pubTicket.body.restricted, undefined)
+  assert.ok(Array.isArray(pubTicket.body.inputs) && pubTicket.body.inputs.length > 0)
+  assert.ok(Array.isArray(pubTicket.body.reports) && pubTicket.body.reports.length > 0)
+  assert.equal(pubTicket.body.assignments[0].hasArchive, true)
+
+  const pubBundle = await h.call(
+    '/api/v1/debug/bundle',
+    { scope: 'ticket', ref: publicTicketId, format: 'json' },
+    dbgToken,
+  )
+  assert.equal(pubBundle.status, 200)
+  assert.equal(pubBundle.body.bundle.restricted, undefined)
+  assert.ok(pubBundle.body.bundle.latestStderrTail)
+  assert.match(
+    pubBundle.body.bundle.latestStderrTail.content as string,
+    new RegExp(PUBLIC_ARCHIVE_MARKER),
+  )
+})
+
+test('debug/queues, debug/journal, debug/triggers, failed secret assignments, and hub/plan bundles enforce secret_data_class', async (t) => {
+  const INPUT_MARKER = 'CONFIDENTIAL_LIVE_INPUT_SENTINEL_2'
+  const ERROR_MARKER = 'CONFIDENTIAL_ERROR_SENTINEL_2'
+  const QUEUE_MARKER = 'CONFIDENTIAL_DEAD_QUEUE_SENTINEL_2'
+  const EFFECT_ERR_MARKER = 'CONFIDENTIAL_EFFECT_ERR_SENTINEL_2'
+  const OUTBOX_ERR_MARKER = 'CONFIDENTIAL_OUTBOX_ERR_SENTINEL_2'
+  const DECISION_NOTE_MARKER = 'CONFIDENTIAL_DECISION_NOTE_SENTINEL_2'
+  const PUBLIC_INPUT_MARKER = 'PUBLIC_LIVE_INPUT_SENTINEL_2'
+  const PUBLIC_QUEUE_MARKER = 'PUBLIC_QUEUE_SENTINEL_2'
+
+  const archiveRoot = tempDir('sa-secret-debug-all-')
+  let secretTicketId = ''
+  let publicTicketId = ''
+  let secretAssignmentId = ''
+  let secretArchiveDir = ''
+  let eventsRef!: ExecutorEvents
+
+  const fakeExecutor: Executor = {
+    profiles: [
+      {
+        id: 'w-secret-all',
+        agent: 'claude_code',
+        provider: { name: 'local', kind: 'local' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+      },
+    ],
+    attach(e) {
+      eventsRef = e
+    },
+    launch(spec) {
+      const dir = join(archiveRoot, spec.assignmentId)
+      mkdirSync(dir, { recursive: true })
+      const isSecret = spec.context.some((c) => c.text.includes(INPUT_MARKER))
+      if (isSecret) {
+        secretTicketId = spec.ticketId
+        secretAssignmentId = spec.assignmentId
+        secretArchiveDir = dir
+      } else {
+        publicTicketId = spec.ticketId
+      }
+      eventsRef.started(
+        spec.assignmentId,
+        `sess-${spec.assignmentId}`,
+        { agent: 'claude_code', profile: 'w-secret-all' },
+        { archive: dir },
+      )
+      if (isSecret) {
+        eventsRef.ended(spec.assignmentId, {
+          reason: 'error',
+          message: `raw CLI stderr ${ERROR_MARKER}`,
+          kind: 'environment',
+          run: {
+            archive: dir,
+            outcome: 'error',
+            failure: 'environment',
+            startedAt: Date.now() - 50,
+            endedAt: Date.now(),
+            exitCodes: [1],
+            repairs: 0,
+          },
+        })
+      } else {
+        eventsRef.report(spec.assignmentId, { status: 'ready', summary: 'public ok' })
+        eventsRef.ended(spec.assignmentId, {
+          reason: 'turn_end',
+          run: {
+            archive: dir,
+            outcome: 'turn_end',
+            startedAt: Date.now() - 50,
+            endedAt: Date.now(),
+            exitCodes: [0],
+            repairs: 0,
+          },
+        })
+      }
+    },
+    busy: () => false,
+    idle: async () => {},
+    cancel: async () => {},
+    close: async () => {},
+  }
+
+  const h = await clientHub(t, {
+    overrides: { allowlist: ['alice', 'bob'], executor: fakeExecutor },
+  })
+  const dbgUser = await h.call('/api/v1/users/add', { login: 'dbg-all', scope: 'readonly_debug' })
+  assert.equal(dbgUser.status, 200)
+  const dbgToken = dbgUser.body.token as string
+
+  const secretAsk = await h.call(
+    '/api/v1/ask',
+    { text: `Process ${INPUT_MARKER}`, requestId: 'secret-all-1' },
+    h.tokens.bob,
+  )
+  assert.equal(secretAsk.status, 200)
+  await h.hub.drain()
+
+  const publicAsk = await h.call(
+    '/api/v1/ask',
+    { text: `Process ${PUBLIC_INPUT_MARKER}`, requestId: 'public-all-1' },
+    h.tokens.bob,
+  )
+  assert.equal(publicAsk.status, 200)
+  await h.hub.drain()
+
+  assert.ok(secretTicketId && secretAssignmentId && secretArchiveDir && publicTicketId)
+
+  // Classify secret ticket as dataClass='secret', reopen into person/* with no ticket_title KV
+  // (so status() falls back to firstInput), add secret decision.note, dead effect, dead outbox,
+  // and a public outbox row to verify public rows stay visible.
+  const db = new DatabaseSync(h.dbPath)
+  const pRow = db.prepare('SELECT placement FROM ticket WHERE id = ?').get(secretTicketId) as {
+    placement: string | null
+  }
+  const nextPlacement = {
+    ...(pRow?.placement ? (JSON.parse(pRow.placement) as Record<string, unknown>) : {}),
+    initiator: 'bob',
+    dataClass: 'secret',
+  }
+  db.prepare('UPDATE ticket SET placement = ?, ended = NULL WHERE id = ?').run(
+    JSON.stringify(nextPlacement),
+    secretTicketId,
+  )
+  db.prepare('DELETE FROM hub_state WHERE key = ?').run(`ticket_title:${secretTicketId}`)
+  db.prepare('UPDATE decision SET note = ? WHERE ticket_id = ?').run(
+    `Secret routing note ${DECISION_NOTE_MARKER}`,
+    secretTicketId,
+  )
+  db.prepare(
+    'INSERT INTO effect (kind, payload, attempts, next_at, done, last_error) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(
+    'relay',
+    JSON.stringify({ ticketId: secretTicketId, note: QUEUE_MARKER }),
+    5,
+    Date.now(),
+    -1,
+    `Effect boom ${EFFECT_ERR_MARKER}`,
+  )
+  db.prepare(
+    'INSERT INTO outbox (ticket_id, address, body, attempts, next_at, sent, last_error) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    secretTicketId,
+    JSON.stringify({ source: 'cli', threadId: 'secret-dead-thread' }),
+    `Dead secret outbox ${QUEUE_MARKER}`,
+    5,
+    Date.now(),
+    -1,
+    `Outbox boom ${OUTBOX_ERR_MARKER}`,
+  )
+  db.prepare(
+    'INSERT INTO outbox (ticket_id, address, body, attempts, next_at, sent) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(
+    publicTicketId,
+    JSON.stringify({ source: 'cli', threadId: 'public-thread' }),
+    `Visible public outbox ${PUBLIC_QUEUE_MARKER}`,
+    0,
+    Date.now() + 60_000,
+    0,
+  )
+  db.close()
+
+  const secrets = [
+    INPUT_MARKER,
+    ERROR_MARKER,
+    QUEUE_MARKER,
+    EFFECT_ERR_MARKER,
+    OUTBOX_ERR_MARKER,
+    DECISION_NOTE_MARKER,
+    secretArchiveDir,
+  ]
+  const assertNoSecrets = (label: string, payload: unknown) => {
+    const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload)
+    for (const s of secrets) {
+      assert.equal(serialized.includes(s), false, `${label} must not leak ${s}`)
+    }
+  }
+
+  // 1. Failed secret assignment sanitizes endedReason and strips ended.data.message.
+  const assignRes = await h.call(
+    '/api/v1/debug/assignment',
+    { assignmentId: secretAssignmentId },
+    dbgToken,
+  )
+  assert.equal(assignRes.status, 200)
+  assert.equal(assignRes.body.restricted, true)
+  assert.equal(assignRes.body.assignment.endedReason, 'error')
+  assert.equal('message' in (assignRes.body.ended?.data ?? {}), false)
+  assertNoSecrets('debug/assignment', assignRes.body)
+
+  const ticketRes = await h.call('/api/v1/debug/ticket', { ticketId: secretTicketId }, dbgToken)
+  assert.equal(ticketRes.status, 200)
+  assert.equal(ticketRes.body.restricted, true)
+  assert.equal(ticketRes.body.assignments[0].endedReason, 'error')
+  assertNoSecrets('debug/ticket', ticketRes.body)
+
+  // 2. Ticket, Hub (default), and Plan bundles sanitize status.items, queues, and journal.
+  for (const body of [
+    { scope: 'ticket', ref: secretTicketId, format: 'json' },
+    { scope: 'ticket', ref: secretTicketId, format: 'markdown' },
+    { scope: 'hub', format: 'json' },
+    { scope: 'plan', format: 'json' },
+  ]) {
+    const bundleRes = await h.call('/api/v1/debug/bundle', body, dbgToken)
+    assert.equal(bundleRes.status, 200)
+    assertNoSecrets(`debug/bundle(${body.scope}/${body.format})`, bundleRes.body)
+  }
+
+  // 3. Sibling readonly_debug routes enforce secret_data_class (scoped & unscoped) while preserving public rows.
+  const secretQueues = await h.call(
+    '/api/v1/debug/queues',
+    { ticketId: secretTicketId, state: 'all' },
+    dbgToken,
+  )
+  assert.equal(secretQueues.status, 200)
+  assert.equal(secretQueues.body.restricted, true)
+  assertNoSecrets('debug/queues(secret)', secretQueues.body)
+
+  const allQueues = await h.call('/api/v1/debug/queues', { state: 'all' }, dbgToken)
+  assert.equal(allQueues.status, 200)
+  assertNoSecrets('debug/queues(all)', allQueues.body)
+  assert.ok(
+    JSON.stringify(allQueues.body).includes(PUBLIC_QUEUE_MARKER),
+    'unscoped debug/queues should keep public ticket outbox visible',
+  )
+
+  const secretJournal = await h.call(
+    '/api/v1/debug/journal',
+    { ticketId: secretTicketId },
+    dbgToken,
+  )
+  assert.equal(secretJournal.status, 200)
+  assert.equal(secretJournal.body.restricted, true)
+  assertNoSecrets('debug/journal(secret)', secretJournal.body)
+
+  const allJournal = await h.call('/api/v1/debug/journal', { limit: 100 }, dbgToken)
+  assert.equal(allJournal.status, 200)
+  assertNoSecrets('debug/journal(all)', allJournal.body)
+
+  const allTriggers = await h.call('/api/v1/debug/triggers', { limit: 50 }, dbgToken)
+  assert.equal(allTriggers.status, 200)
+  assertNoSecrets('debug/triggers(all)', allTriggers.body)
+  assert.ok(
+    JSON.stringify(allTriggers.body).includes(PUBLIC_INPUT_MARKER),
+    'unscoped debug/triggers should keep public trigger preview visible',
+  )
+})
+
 test('/api/v1/ws filters hub.changed by user ownership and readonly_debug scope while preserving shared metadata events', async (t) => {
   const profiles: ProfileInfo[] = [
     {

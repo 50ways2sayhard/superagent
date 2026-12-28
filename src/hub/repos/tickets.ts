@@ -141,6 +141,30 @@ export function listTicketInitiatorsByIds(
   return out
 }
 
+export function listTicketDataClassesByIds(
+  db: Db,
+  ticketIds: readonly string[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(`SELECT id, placement FROM ticket WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as { id: string; placement: string | null }[]
+    for (const r of rows) {
+      if (!r.placement) continue
+      try {
+        const parsed = JSON.parse(r.placement) as { dataClass?: unknown }
+        if (typeof parsed.dataClass === 'string' && parsed.dataClass.trim()) {
+          out.set(r.id, parsed.dataClass)
+        }
+      } catch {
+        // ignore malformed placement json
+      }
+    }
+  })
+  return out
+}
+
 const TICKET_SUMMARY_COLUMNS =
   "id, short_name, placement, ended, archived, plan_id, created_at, json_extract(mandate, '$.longLived') AS long_lived"
 const TICKET_INITIATOR_MATCH_SQL =

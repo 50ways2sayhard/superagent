@@ -1,6 +1,15 @@
 // `bundle`: one-shot sanitized diagnostic bundle for sharing with humans or external agents.
+import { isSecretDataClass, sanitizeSecretEndedReason } from '../../protocol/assignment.ts'
+import { getTicketPlacementRaw } from '../repos/tickets.ts'
 import type { InspectCtx } from './index.ts'
-import { debugArchive, debugJournal, debugQueues, debugState, debugTicket } from './debug.ts'
+import {
+  debugArchive,
+  debugJournal,
+  debugQueues,
+  debugState,
+  debugTicket,
+  listSecretTicketIds,
+} from './debug.ts'
 import { debugDoctor } from './doctor.ts'
 import { status } from './status.ts'
 import { metrics } from './usage.ts'
@@ -15,8 +24,33 @@ export interface DebugBundleOptions {
 export async function debugBundle(c: InspectCtx, opts: DebugBundleOptions = {}) {
   const scope = opts.scope ?? (opts.ref ? 'ticket' : 'hub')
   const generatedAt = c.now()
+  const ticketPlacement =
+    scope === 'ticket' && opts.ref
+      ? getTicketPlacementRaw<{ dataClass?: string }>(c.db, opts.ref)
+      : null
+  const ticketRestricted = isSecretDataClass(ticketPlacement?.dataClass)
+
   const doctorView = debugDoctor(c)
-  const statusView = status(c)
+  const rawStatusView = status(c)
+  const statusTicketIds = rawStatusView.items
+    .map((item) => item.ticketId)
+    .filter((id): id is string => Boolean(id))
+  const secretStatusTicketIds = listSecretTicketIds(c, statusTicketIds)
+  const statusView =
+    secretStatusTicketIds.size > 0
+      ? {
+          ...rawStatusView,
+          items: rawStatusView.items.map((item) => {
+            if (!item.ticketId || !secretStatusTicketIds.has(item.ticketId)) return item
+            const { title: _title, error: _error, ...rest } = item
+            return {
+              ...rest,
+              restricted: true as const,
+              restrictionReason: 'secret_data_class' as const,
+            }
+          }),
+        }
+      : rawStatusView
   const metricsView = metrics(c)
   const queuesView = debugQueues(c, {
     state: 'all',
@@ -31,14 +65,16 @@ export async function debugBundle(c: InspectCtx, opts: DebugBundleOptions = {}) 
 
   const ticketDetail = scope === 'ticket' && opts.ref ? debugTicket(c, opts.ref) : undefined
   let latestStderrTail: { assignmentId: string; content: string; truncated: boolean } | undefined
-  if (ticketDetail) {
-    const latestWithArchive = ticketDetail.assignments.find((a) => a.hasArchive)
+  if (ticketDetail && !ticketRestricted && !ticketDetail.restricted) {
+    const latestWithArchive = ticketDetail.assignments.find(
+      (a) => 'hasArchive' in a && a.hasArchive,
+    )
     if (latestWithArchive) {
       const arch = await debugArchive(c, latestWithArchive.id, {
         file: 'stderr.log',
         tailLines: 60,
       })
-      if (arch.ok) {
+      if (arch.ok && !('restricted' in arch && arch.restricted)) {
         latestStderrTail = {
           assignmentId: latestWithArchive.id,
           content: arch.content,
@@ -54,6 +90,9 @@ export async function debugBundle(c: InspectCtx, opts: DebugBundleOptions = {}) 
     generatedAt,
     scope,
     ...(opts.ref ? { ref: opts.ref } : {}),
+    ...(ticketRestricted
+      ? { restricted: true as const, restrictionReason: 'secret_data_class' as const }
+      : {}),
     doctor: doctorView,
     status: statusView,
     metrics: metricsView,
@@ -68,6 +107,9 @@ export async function debugBundle(c: InspectCtx, opts: DebugBundleOptions = {}) 
     return {
       format: 'markdown' as const,
       generatedAt,
+      ...(ticketRestricted
+        ? { restricted: true as const, restrictionReason: 'secret_data_class' as const }
+        : {}),
       markdown: formatBundleMarkdown(bundle),
     }
   }
@@ -81,9 +123,13 @@ function formatBundleMarkdown(b: {
   generatedAt: number
   scope: string
   ref?: string
+  restricted?: boolean
+  restrictionReason?: string
   doctor: ReturnType<typeof debugDoctor>
   status: ReturnType<typeof status>
-  queues: ReturnType<typeof debugQueues>
+  queues: {
+    counts: ReturnType<typeof debugQueues>['counts']
+  }
   recentJournal: ReturnType<typeof debugJournal>
   ticket?: ReturnType<typeof debugTicket>
   latestStderrTail?: { assignmentId: string; content: string; truncated: boolean }
@@ -105,11 +151,18 @@ function formatBundleMarkdown(b: {
   if (b.ticket) {
     lines.push('', `## Ticket ${b.ticket.ticket.id}`)
     lines.push(`- Phase: \`${b.ticket.ticket.phase}\``)
+    if (b.ticket.restricted) {
+      lines.push(`- Restricted: true (${b.ticket.restrictionReason ?? 'secret_data_class'})`)
+    }
     if (b.ticket.ticket.title) lines.push(`- Title: ${b.ticket.ticket.title}`)
     lines.push(`- Assignments: ${b.ticket.assignments.length}`)
     for (const a of b.ticket.assignments.slice(0, 10)) {
+      const failure = 'failure' in a && a.failure ? ` failure=${a.failure}` : ''
+      const endedReason = b.ticket.restricted
+        ? sanitizeSecretEndedReason(a.endedReason)
+        : a.endedReason
       lines.push(
-        `  - \`${a.id}\` role=${a.role} status=${a.status} attempt=${a.attempt} accepted=${a.accepted}${a.endedReason ? ` ended=${a.endedReason}` : ''}${a.failure ? ` failure=${a.failure}` : ''}`,
+        `  - \`${a.id}\` role=${a.role} status=${a.status} attempt=${a.attempt} accepted=${a.accepted}${endedReason ? ` ended=${endedReason}` : ''}${failure}`,
       )
     }
   }

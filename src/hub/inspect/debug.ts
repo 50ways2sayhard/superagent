@@ -7,12 +7,14 @@ import {
   countEffectQueueStates,
   countOutboxQueueStates,
   getAssignmentDebugRecord,
+  listAssignmentTicketIds,
   listCronJobStateDebug,
   listReportsForAssignmentDebug,
   listTicketAssignmentsDebug,
   listTicketDepsDebug,
   listTicketReportsDebug,
   listTicketSubscriptionsDebug,
+  listTriggerLinkedTicketIds,
   listWhitelistedHubState,
   queryEffectsDebug,
   queryJournalDebug,
@@ -26,7 +28,12 @@ import { listProposalsFiltered } from '../repos/control-proposals.ts'
 import { getLatestAssignmentEndedJournal } from '../repos/journal.ts'
 import { listPlanRows, listPlanStepsWithDeps } from '../repos/plans.ts'
 import { listQuestionRecords } from '../repos/questions.ts'
-import { listRecentTicketInputs } from '../repos/tickets.ts'
+import { isSecretDataClass, sanitizeSecretEndedReason } from '../../protocol/assignment.ts'
+import {
+  getTicketPlacementRaw,
+  listRecentTicketInputs,
+  listTicketDataClassesByIds,
+} from '../repos/tickets.ts'
 import { planStatusFromCode } from '../shared/plan-status.ts'
 import type { InspectCtx } from './index.ts'
 import { redactJsonString, redactString, redactText, redactValue } from './redact.ts'
@@ -82,9 +89,31 @@ export interface DebugJournalOptions {
   limit?: number
 }
 
+export function listSecretTicketIds(c: InspectCtx, ticketIds: readonly string[]): Set<string> {
+  const out = new Set<string>()
+  const dataClasses = listTicketDataClassesByIds(c.db, ticketIds)
+  for (const [id, dataClass] of dataClasses) {
+    if (isSecretDataClass(dataClass)) out.add(id)
+  }
+  return out
+}
+
+function extractEffectTicketId(payload: string): string | undefined {
+  try {
+    const parsed = JSON.parse(payload) as { ticketId?: unknown; ticket_id?: unknown }
+    if (typeof parsed.ticketId === 'string' && parsed.ticketId.trim()) return parsed.ticketId
+    if (typeof parsed.ticket_id === 'string' && parsed.ticket_id.trim()) return parsed.ticket_id
+  } catch {
+    // ignore malformed effect payload
+  }
+  return undefined
+}
+
 export interface DebugJournalResult {
   total: number
   limit: number
+  restricted?: true
+  restrictionReason?: 'secret_data_class'
   entries: {
     seq: number
     at: number
@@ -94,19 +123,79 @@ export interface DebugJournalResult {
     assignmentId?: string
     ref?: string
     data: unknown
+    restricted?: true
+    restrictionReason?: 'secret_data_class'
   }[]
 }
 
 export function debugJournal(c: InspectCtx, opts: DebugJournalOptions = {}): DebugJournalResult {
   const limit = clampLimit(opts.limit, 50)
   const { total, entries } = queryJournalDebug(c.db, { ...opts, limit })
+  const missingTicketAssignmentIds: string[] = []
+  const missingTicketTriggerIds: string[] = []
+  const candidateTicketIds: string[] = []
+  if (opts.ticketId) candidateTicketIds.push(opts.ticketId)
+  for (const e of entries) {
+    if (e.ticketId) {
+      candidateTicketIds.push(e.ticketId)
+    } else {
+      if (e.assignmentId) missingTicketAssignmentIds.push(e.assignmentId)
+      if (e.triggerId) missingTicketTriggerIds.push(e.triggerId)
+    }
+  }
+  const assignmentTicketMap =
+    missingTicketAssignmentIds.length > 0
+      ? listAssignmentTicketIds(c.db, missingTicketAssignmentIds)
+      : new Map<string, string>()
+  for (const tid of assignmentTicketMap.values()) candidateTicketIds.push(tid)
+
+  const triggerTicketMap =
+    missingTicketTriggerIds.length > 0
+      ? listTriggerLinkedTicketIds(c.db, missingTicketTriggerIds)
+      : new Map<string, Set<string>>()
+  for (const tids of triggerTicketMap.values()) {
+    for (const tid of tids) candidateTicketIds.push(tid)
+  }
+
+  const secretIds = listSecretTicketIds(c, candidateTicketIds)
+  const scopeRestricted = Boolean(opts.ticketId && secretIds.has(opts.ticketId))
+
   return {
     total,
     limit,
-    entries: entries.map((e) => ({
-      ...e,
-      data: redactValue(e.data, { maxStringChars: 400 }),
-    })),
+    ...(scopeRestricted
+      ? { restricted: true as const, restrictionReason: 'secret_data_class' as const }
+      : {}),
+    entries: entries.map((e) => {
+      let restricted = scopeRestricted || Boolean(e.ticketId && secretIds.has(e.ticketId))
+      if (!restricted && e.assignmentId) {
+        const tid = assignmentTicketMap.get(e.assignmentId)
+        if (tid && secretIds.has(tid)) restricted = true
+      }
+      if (!restricted && e.triggerId) {
+        const tids = triggerTicketMap.get(e.triggerId)
+        if (tids) {
+          for (const tid of tids) {
+            if (secretIds.has(tid)) {
+              restricted = true
+              break
+            }
+          }
+        }
+      }
+      if (restricted) {
+        return {
+          ...e,
+          data: {},
+          restricted: true as const,
+          restrictionReason: 'secret_data_class' as const,
+        }
+      }
+      return {
+        ...e,
+        data: redactValue(e.data, { maxStringChars: 400 }),
+      }
+    }),
   }
 }
 
@@ -140,16 +229,47 @@ export interface DebugTriggersResult {
       ticketId?: string
       at: number
     }
+    restricted?: true
+    restrictionReason?: 'secret_data_class'
   }[]
 }
 
 export function debugTriggers(c: InspectCtx, opts: DebugTriggersOptions = {}): DebugTriggersResult {
   const limit = clampLimit(opts.limit, 50)
   const { total, items } = queryTriggersDebug(c.db, { ...opts, limit })
+  const triggerTicketMap =
+    items.length > 0
+      ? listTriggerLinkedTicketIds(
+          c.db,
+          items.map((r) => r.id),
+        )
+      : new Map<string, Set<string>>()
+  const linkedTicketIds: string[] = []
+  for (const row of items) {
+    if (row.decision?.ticketId) linkedTicketIds.push(row.decision.ticketId)
+    const mapped = triggerTicketMap.get(row.id)
+    if (mapped) {
+      for (const tid of mapped) linkedTicketIds.push(tid)
+    }
+  }
+  const secretIds = listSecretTicketIds(c, linkedTicketIds)
+
   return {
     total,
     limit,
     items: items.map((row) => {
+      let restricted = Boolean(row.decision?.ticketId && secretIds.has(row.decision.ticketId))
+      if (!restricted) {
+        const mapped = triggerTicketMap.get(row.id)
+        if (mapped) {
+          for (const tid of mapped) {
+            if (secretIds.has(tid)) {
+              restricted = true
+              break
+            }
+          }
+        }
+      }
       let source: string | undefined
       let actor: string | undefined
       let addressed: string | undefined
@@ -164,29 +284,32 @@ export function debugTriggers(c: InspectCtx, opts: DebugTriggersOptions = {}): D
         source = typeof parsed.source === 'string' ? parsed.source : undefined
         actor = typeof parsed.actor?.login === 'string' ? parsed.actor.login : undefined
         addressed = typeof parsed.addressed === 'string' ? parsed.addressed : undefined
-        if (typeof parsed.text === 'string' && parsed.text.trim()) {
+        if (!restricted && typeof parsed.text === 'string' && parsed.text.trim()) {
           textPreview = redactString(parsed.text.replace(/\s+/g, ' ').trim(), 300)
         }
       } catch {
         // ignore malformed trigger json
       }
+      const safeDecision = row.decision
+        ? (() => {
+            const { note, ...rest } = row.decision
+            if (restricted || !note) return rest
+            return { ...rest, note: redactString(note, 240) }
+          })()
+        : undefined
       return {
         id: row.id,
         threadId: row.threadId,
         disposition: row.disposition,
-        ...(row.reason ? { reason: redactString(row.reason, 200) } : {}),
+        ...(!restricted && row.reason ? { reason: redactString(row.reason, 200) } : {}),
         receivedAt: row.receivedAt,
         ...(source ? { source } : {}),
         ...(actor ? { actor } : {}),
         ...(addressed ? { addressed } : {}),
         ...(textPreview ? { textPreview } : {}),
-        ...(row.decision
-          ? {
-              decision: {
-                ...row.decision,
-                ...(row.decision.note ? { note: redactString(row.decision.note, 240) } : {}),
-              },
-            }
+        ...(safeDecision ? { decision: safeDecision } : {}),
+        ...(restricted
+          ? { restricted: true as const, restrictionReason: 'secret_data_class' as const }
           : {}),
       }
     }),
@@ -203,6 +326,8 @@ export interface DebugQueuesOptions {
 
 export interface DebugQueuesResult {
   now: number
+  restricted?: true
+  restrictionReason?: 'secret_data_class'
   counts: {
     effect: DebugQueueCounts
     outbox: DebugQueueCounts
@@ -215,7 +340,9 @@ export interface DebugQueuesResult {
     nextAt: number
     overdueMs: number
     lastError?: string
-    payload: unknown
+    payload?: unknown
+    restricted?: true
+    restrictionReason?: 'secret_data_class'
   }[]
   outbox: {
     id: number
@@ -225,8 +352,10 @@ export interface DebugQueuesResult {
     nextAt: number
     overdueMs: number
     lastError?: string
-    address: unknown
-    bodyPreview: string
+    address?: unknown
+    bodyPreview?: string
+    restricted?: true
+    restrictionReason?: 'secret_data_class'
   }[]
 }
 
@@ -239,39 +368,80 @@ export function debugQueues(c: InspectCtx, opts: DebugQueuesOptions = {}): Debug
   const effectCounts = countEffectQueueStates(c.db)
   const outboxCounts = countOutboxQueueStates(c.db)
 
-  const effects =
+  const rawEffects =
     queue === 'outbox'
       ? []
-      : queryEffectsDebug(c.db, { state, kind: opts.kind, ticketId: opts.ticketId, limit }).map(
-          (e) => ({
-            id: e.id,
-            kind: e.kind,
-            state: e.state,
-            attempts: e.attempts,
-            nextAt: e.nextAt,
-            overdueMs: e.state === 'dead' ? 0 : Math.max(0, now - e.nextAt),
-            ...(e.lastError ? { lastError: redactString(e.lastError, 400) } : {}),
-            payload: redactJsonString(e.payload, { maxStringChars: 300, maxDepth: 4 }),
-          }),
-        )
+      : queryEffectsDebug(c.db, { state, kind: opts.kind, ticketId: opts.ticketId, limit })
+  const rawOutbox =
+    queue === 'effect' ? [] : queryOutboxDebug(c.db, { state, ticketId: opts.ticketId, limit })
 
-  const outbox =
-    queue === 'effect'
-      ? []
-      : queryOutboxDebug(c.db, { state, ticketId: opts.ticketId, limit }).map((m) => ({
-          id: m.id,
-          ...(m.ticketId ? { ticketId: m.ticketId } : {}),
-          state: m.state,
-          attempts: m.attempts,
-          nextAt: m.nextAt,
-          overdueMs: m.state === 'dead' ? 0 : Math.max(0, now - m.nextAt),
-          ...(m.lastError ? { lastError: redactString(m.lastError, 400) } : {}),
-          address: redactJsonString(m.address, { maxStringChars: 200, maxDepth: 3 }),
-          bodyPreview: redactString(m.body, 400),
-        }))
+  const candidateTicketIds: string[] = []
+  if (opts.ticketId) candidateTicketIds.push(opts.ticketId)
+  const effectTicketIds = rawEffects.map((e) => extractEffectTicketId(e.payload))
+  for (const tid of effectTicketIds) {
+    if (tid) candidateTicketIds.push(tid)
+  }
+  for (const m of rawOutbox) {
+    if (m.ticketId) candidateTicketIds.push(m.ticketId)
+  }
+  const secretIds = listSecretTicketIds(c, candidateTicketIds)
+  const scopeRestricted = Boolean(opts.ticketId && secretIds.has(opts.ticketId))
+
+  const effects = rawEffects.map((e, i) => {
+    const tid = effectTicketIds[i]
+    const restricted = scopeRestricted || Boolean(tid && secretIds.has(tid))
+    const base = {
+      id: e.id,
+      kind: e.kind,
+      state: e.state,
+      attempts: e.attempts,
+      nextAt: e.nextAt,
+      overdueMs: e.state === 'dead' ? 0 : Math.max(0, now - e.nextAt),
+    }
+    if (restricted) {
+      return {
+        ...base,
+        restricted: true as const,
+        restrictionReason: 'secret_data_class' as const,
+      }
+    }
+    return {
+      ...base,
+      ...(e.lastError ? { lastError: redactString(e.lastError, 400) } : {}),
+      payload: redactJsonString(e.payload, { maxStringChars: 300, maxDepth: 4 }),
+    }
+  })
+
+  const outbox = rawOutbox.map((m) => {
+    const restricted = scopeRestricted || Boolean(m.ticketId && secretIds.has(m.ticketId))
+    const base = {
+      id: m.id,
+      ...(m.ticketId ? { ticketId: m.ticketId } : {}),
+      state: m.state,
+      attempts: m.attempts,
+      nextAt: m.nextAt,
+      overdueMs: m.state === 'dead' ? 0 : Math.max(0, now - m.nextAt),
+    }
+    if (restricted) {
+      return {
+        ...base,
+        restricted: true as const,
+        restrictionReason: 'secret_data_class' as const,
+      }
+    }
+    return {
+      ...base,
+      ...(m.lastError ? { lastError: redactString(m.lastError, 400) } : {}),
+      address: redactJsonString(m.address, { maxStringChars: 200, maxDepth: 3 }),
+      bodyPreview: redactString(m.body, 400),
+    }
+  })
 
   return {
     now,
+    ...(scopeRestricted
+      ? { restricted: true as const, restrictionReason: 'secret_data_class' as const }
+      : {}),
     counts: { effect: effectCounts, outbox: outboxCounts },
     effects,
     outbox,
@@ -284,15 +454,34 @@ export interface DebugTicketOptions {
   inputLimit?: number
 }
 
+function isSecretTicket(c: InspectCtx, ticketId: string): boolean {
+  const placement = getTicketPlacementRaw<{ dataClass?: string }>(c.db, ticketId)
+  return isSecretDataClass(placement?.dataClass)
+}
+
 export function debugTicket(c: InspectCtx, ticketId: string, opts: DebugTicketOptions = {}) {
   const t = ticket(c, ticketId)
   if (!t) return null
 
+  const restricted = isSecretTicket(c, ticketId)
   const activityLimit = clampLimit(opts.activityLimit, 30, 100)
   const reportLimit = clampLimit(opts.reportLimit, 20, 100)
   const inputLimit = clampLimit(opts.inputLimit, 20, 100)
 
   const assignments = listTicketAssignmentsDebug(c.db, ticketId, 50).map((a) => {
+    if (restricted) {
+      return {
+        id: a.id,
+        status: a.status,
+        role: a.role,
+        accepted: a.accepted,
+        attempt: a.attempt,
+        depth: a.depth,
+        ...(a.sessionRef ? { sessionRef: a.sessionRef } : {}),
+        ...(a.endedReason ? { endedReason: sanitizeSecretEndedReason(a.endedReason) } : {}),
+        createdAt: a.createdAt,
+      }
+    }
     const endedJournal = getLatestAssignmentEndedJournal(c.db, a.id)
     const archive =
       typeof endedJournal?.data?.archive === 'string' ? endedJournal.data.archive : undefined
@@ -311,33 +500,78 @@ export function debugTicket(c: InspectCtx, ticketId: string, opts: DebugTicketOp
     }
   })
 
-  const reports = listTicketReportsDebug(c.db, ticketId, reportLimit).map((r) => ({
-    id: r.id,
-    assignmentId: r.assignmentId,
-    status: r.status,
-    ...(r.origin ? { origin: r.origin } : {}),
-    at: r.at,
-    data: redactJsonString(r.data, { maxStringChars: 400, maxDepth: 4 }),
-  }))
+  const reports = restricted
+    ? []
+    : listTicketReportsDebug(c.db, ticketId, reportLimit).map((r) => ({
+        id: r.id,
+        assignmentId: r.assignmentId,
+        status: r.status,
+        ...(r.origin ? { origin: r.origin } : {}),
+        at: r.at,
+        data: redactJsonString(r.data, { maxStringChars: 400, maxDepth: 4 }),
+      }))
 
-  const inputs = listRecentTicketInputs(c.db, ticketId, inputLimit).map((r) => ({
-    id: r.id,
-    item: redactJsonString(r.item, { maxStringChars: 300, maxDepth: 3 }),
-  }))
+  const inputs = restricted
+    ? []
+    : listRecentTicketInputs(c.db, ticketId, inputLimit).map((r) => ({
+        id: r.id,
+        item: redactJsonString(r.item, { maxStringChars: 300, maxDepth: 3 }),
+      }))
 
-  const activities = listRecentTicketActivities(c.db, ticketId, activityLimit).map((a) => ({
-    ...a,
-    text: redactString(a.text, 300),
-    ...(a.meta ? { meta: redactValue(a.meta, { maxStringChars: 200 }) } : {}),
-  }))
+  const activities = listRecentTicketActivities(c.db, ticketId, activityLimit).map((a) => {
+    if (restricted) {
+      const { text: _text, meta: _meta, ...safeActivity } = a
+      return safeActivity
+    }
+    return {
+      ...a,
+      text: redactString(a.text, 300),
+      ...(a.meta ? { meta: redactValue(a.meta, { maxStringChars: 200 }) } : {}),
+    }
+  })
 
   const subscriptions = listTicketSubscriptionsDebug(c.db, ticketId)
   const deps = listTicketDepsDebug(c.db, { ticketId, limit: 50 })
   const queues = debugQueues(c, { ticketId, state: 'all', limit: 20 })
 
+  const safeTicket = redactValue(t, { maxStringChars: 400 }) as typeof t
+  const rawWhy = why(c, ticketId)
+  if (restricted) {
+    const strippedTicket = { ...safeTicket }
+    delete strippedTicket.title
+    delete strippedTicket.latestActivity
+    delete strippedTicket.statusDetail
+
+    const strippedWhy = { ...rawWhy }
+    delete strippedWhy.detail
+    delete strippedWhy.note
+
+    return {
+      ticket: strippedTicket,
+      why: redactValue(strippedWhy, { maxStringChars: 400 }),
+      subscriptions,
+      deps,
+      assignments,
+      reports,
+      inputs,
+      activities,
+      queues: {
+        effects: queues.effects.map(
+          ({ payload: _payload, lastError: _lastError, ...rest }) => rest,
+        ),
+        outbox: queues.outbox.map(
+          ({ bodyPreview: _bodyPreview, address: _address, lastError: _lastError, ...rest }) =>
+            rest,
+        ),
+      },
+      restricted: true as const,
+      restrictionReason: 'secret_data_class' as const,
+    }
+  }
+
   return {
-    ticket: redactValue(t, { maxStringChars: 400 }) as typeof t,
-    why: redactValue(why(c, ticketId), { maxStringChars: 400 }),
+    ticket: safeTicket,
+    why: redactValue(rawWhy, { maxStringChars: 400 }),
     subscriptions,
     deps,
     assignments,
@@ -355,9 +589,12 @@ export function debugAssignment(c: InspectCtx, assignmentId: string) {
   const rec = getAssignmentDebugRecord(c.db, assignmentId)
   if (!rec) return null
 
+  const restricted = isSecretTicket(c, rec.ticketId)
   const endedJournal = getLatestAssignmentEndedJournal(c.db, assignmentId)
   const archive =
-    typeof endedJournal?.data?.archive === 'string' ? endedJournal.data.archive : undefined
+    !restricted && typeof endedJournal?.data?.archive === 'string'
+      ? endedJournal.data.archive
+      : undefined
   const archiveFiles =
     archive && existsSync(archive)
       ? DEBUG_ARCHIVE_FILES.filter((f) => existsSync(join(archive, f)))
@@ -368,8 +605,34 @@ export function debugAssignment(c: InspectCtx, assignmentId: string) {
     status: r.status,
     ...(r.origin ? { origin: r.origin } : {}),
     at: r.at,
-    data: redactJsonString(r.data, { maxStringChars: 500, maxDepth: 4 }),
+    ...(restricted ? {} : { data: redactJsonString(r.data, { maxStringChars: 500, maxDepth: 4 }) }),
   }))
+
+  const contextCount = (() => {
+    try {
+      const parsed = JSON.parse(rec.context) as unknown
+      return Array.isArray(parsed) ? parsed.length : 0
+    } catch {
+      return 0
+    }
+  })()
+
+  const endedData = (() => {
+    if (!endedJournal) return undefined
+    if (!restricted) return redactValue(endedJournal.data, { maxStringChars: 400 })
+    const safeData =
+      endedJournal.data && typeof endedJournal.data === 'object'
+        ? { ...(endedJournal.data as Record<string, unknown>) }
+        : endedJournal.data
+    if (safeData && typeof safeData === 'object') {
+      const obj = safeData as Record<string, unknown>
+      delete obj.archive
+      delete obj.message
+      delete obj.error
+      delete obj.stderr
+    }
+    return redactValue(safeData, { maxStringChars: 400 })
+  })()
 
   return {
     assignment: {
@@ -381,30 +644,30 @@ export function debugAssignment(c: InspectCtx, assignmentId: string) {
       attempt: rec.attempt,
       depth: rec.depth,
       ...(rec.sessionRef ? { sessionRef: rec.sessionRef } : {}),
-      ...(rec.endedReason ? { endedReason: rec.endedReason } : {}),
-      ...(rec.failure ? { failure: redactString(rec.failure, 500) } : {}),
+      ...(rec.endedReason
+        ? {
+            endedReason: restricted ? sanitizeSecretEndedReason(rec.endedReason) : rec.endedReason,
+          }
+        : {}),
+      ...(!restricted && rec.failure ? { failure: redactString(rec.failure, 500) } : {}),
       createdAt: rec.createdAt,
-      promptPreview: redactString(rec.prompt, 500),
-      contextCount: (() => {
-        try {
-          const parsed = JSON.parse(rec.context) as unknown
-          return Array.isArray(parsed) ? parsed.length : 0
-        } catch {
-          return 0
-        }
-      })(),
+      ...(!restricted ? { promptPreview: redactString(rec.prompt, 500) } : {}),
+      contextCount,
     },
     ...(endedJournal
       ? {
           ended: {
             seq: endedJournal.seq,
             at: endedJournal.at,
-            data: redactValue(endedJournal.data, { maxStringChars: 400 }),
+            data: endedData,
           },
         }
       : {}),
-    archiveFiles,
+    ...(!restricted ? { archiveFiles } : {}),
     reports,
+    ...(restricted
+      ? { restricted: true as const, restrictionReason: 'secret_data_class' as const }
+      : {}),
   }
 }
 
@@ -425,6 +688,20 @@ export async function debugArchive(c: InspectCtx, assignmentId: string, opts: De
   }
   const rec = getAssignmentDebugRecord(c.db, assignmentId)
   if (!rec) return { ok: false as const, status: 404, error: `no such assignment ${assignmentId}` }
+
+  if (isSecretTicket(c, rec.ticketId)) {
+    return {
+      ok: true as const,
+      assignmentId,
+      ticketId: rec.ticketId,
+      file: opts.file,
+      totalBytes: 0,
+      truncated: false,
+      content: '',
+      restricted: true as const,
+      restrictionReason: 'secret_data_class' as const,
+    }
+  }
 
   const endedJournal = getLatestAssignmentEndedJournal(c.db, assignmentId)
   const archiveDir =

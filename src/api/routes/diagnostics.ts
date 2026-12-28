@@ -4,7 +4,7 @@ import { DECISION_LOG_KINDS, type DecisionLogKind } from '../../hub/services/dec
 import { FEEDBACK_LABELS, type FeedbackLabel } from '../../hub/inspect/replay.ts'
 import { analyzeRunArchive } from '../../hub/inspect/run-analysis.ts'
 import { readRunStream } from '../../hub/inspect/run-stream.ts'
-import { isSecretDataClass } from '../../protocol/assignment.ts'
+import { isSecretDataClass, sanitizeSecretEndedReason } from '../../protocol/assignment.ts'
 import {
   MEMORY_HORIZONS,
   MEMORY_LONG_TARGET_SCOPES,
@@ -664,9 +664,67 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
           ? { inputLimit: parseOptionalInt(b?.inputLimit) }
           : {}),
       }
+      const placement = d.queries.getTicketPlacement(ticketId)
       d.auditDebugQuery?.(user.login, 'debug/ticket', { ticketId })
       const view = d.inspect.debugTicket(ticketId, opts)
-      return view ?? fail(404, `no such ticket ${ticketId}`)
+      if (!view) return fail(404, `no such ticket ${ticketId}`)
+      if (isSecretDataClass(placement?.dataClass) && !view.restricted) {
+        const safeTicket = { ...view.ticket }
+        delete safeTicket.title
+        delete safeTicket.latestActivity
+        delete safeTicket.statusDetail
+        const safeWhy =
+          view.why && typeof view.why === 'object'
+            ? (() => {
+                const copy = { ...(view.why as Record<string, unknown>) }
+                delete copy.detail
+                delete copy.note
+                return copy
+              })()
+            : view.why
+        return {
+          ...view,
+          ticket: safeTicket,
+          why: safeWhy,
+          assignments: view.assignments.map((a) => {
+            const copy = { ...(a as Record<string, unknown>) }
+            delete copy.hasArchive
+            delete copy.failure
+            const safeEndedReason = sanitizeSecretEndedReason(
+              typeof copy.endedReason === 'string' ? copy.endedReason : undefined,
+            )
+            if (safeEndedReason) copy.endedReason = safeEndedReason
+            else delete copy.endedReason
+            return copy
+          }),
+          reports: [],
+          inputs: [],
+          activities: view.activities.map((a) => {
+            const copy = { ...(a as Record<string, unknown>) }
+            delete copy.text
+            delete copy.meta
+            return copy
+          }),
+          queues: {
+            effects: view.queues.effects.map((e) => {
+              const copy = { ...(e as Record<string, unknown>) }
+              delete copy.payload
+              delete copy.lastError
+              return copy
+            }),
+            outbox: view.queues.outbox.map((m) => {
+              const copy = { ...(m as Record<string, unknown>) }
+              delete copy.bodyPreview
+              delete copy.address
+              delete copy.lastError
+              return copy
+            }),
+          },
+          restricted: true as const,
+          restrictionReason: 'secret_data_class' as const,
+        }
+      }
+      return view
     },
   },
   'debug/assignment': {
@@ -683,7 +741,45 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
         }
       }
       if (!view) return fail(404, `no such assignment ${assignmentId}`)
+      const placement = d.queries.getTicketPlacement(view.assignment.ticketId)
       d.auditDebugQuery?.(user.login, 'debug/assignment', { assignmentId })
+      if (isSecretDataClass(placement?.dataClass) && !view.restricted) {
+        const safeAssignment = { ...(view.assignment as Record<string, unknown>) }
+        delete safeAssignment.promptPreview
+        delete safeAssignment.failure
+        const safeEndedReason = sanitizeSecretEndedReason(
+          typeof safeAssignment.endedReason === 'string' ? safeAssignment.endedReason : undefined,
+        )
+        if (safeEndedReason) safeAssignment.endedReason = safeEndedReason
+        else delete safeAssignment.endedReason
+        const safeEnded = view.ended
+          ? {
+              ...view.ended,
+              data:
+                view.ended.data && typeof view.ended.data === 'object'
+                  ? (() => {
+                      const copy = { ...(view.ended.data as Record<string, unknown>) }
+                      delete copy.archive
+                      delete copy.message
+                      delete copy.error
+                      delete copy.stderr
+                      return copy
+                    })()
+                  : view.ended.data,
+            }
+          : undefined
+        return {
+          assignment: safeAssignment,
+          ...(safeEnded ? { ended: safeEnded } : {}),
+          reports: view.reports.map((r) => {
+            const copy = { ...(r as Record<string, unknown>) }
+            delete copy.data
+            return copy
+          }),
+          restricted: true as const,
+          restrictionReason: 'secret_data_class' as const,
+        }
+      }
       return view
     },
   },
@@ -705,6 +801,21 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
         }
       }
       if (!assignment) return fail(404, `no such assignment ${assignmentId}`)
+      const placement = d.queries.getTicketPlacement(assignment.assignment.ticketId)
+      d.auditDebugQuery?.(user.login, 'debug/archive', { assignmentId, file })
+      if (isSecretDataClass(placement?.dataClass)) {
+        return {
+          ok: true as const,
+          assignmentId,
+          ticketId: assignment.assignment.ticketId,
+          file,
+          totalBytes: 0,
+          truncated: false,
+          content: '',
+          restricted: true as const,
+          restrictionReason: 'secret_data_class' as const,
+        }
+      }
       const opts = {
         file,
         ...(parseOptionalInt(b?.tailLines ?? b?.tail) !== undefined
@@ -717,7 +828,6 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
           ? { limitBytes: parseOptionalInt(b?.limitBytes) }
           : {}),
       }
-      d.auditDebugQuery?.(user.login, 'debug/archive', { assignmentId, file })
       const res = await d.inspect.debugArchive(assignmentId, opts)
       if (!res.ok) return fail(res.status, res.error)
       return res
@@ -752,6 +862,7 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
       if (format !== 'json' && format !== 'markdown') {
         return fail(400, 'format must be one of: json, markdown')
       }
+      let secretTicket = false
       if (scope === 'ticket' && ref) {
         if (!canGlobalDebug(user)) {
           if (!canReadTicket(d, user, ref, { allowGlobalDebug: true })) {
@@ -759,6 +870,7 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
           }
         }
         if (!d.queries.ticketExists(ref)) return fail(404, `no such ticket ${ref}`)
+        secretTicket = isSecretDataClass(d.queries.getTicketPlacement(ref)?.dataClass)
       } else if (!canGlobalDebug(user)) {
         return fail(403, 'debug/bundle requires admin or readonly_debug token')
       }
@@ -771,7 +883,20 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
         format,
       }
       d.auditDebugQuery?.(user.login, 'debug/bundle', { scope, ...(ref ? { ref } : {}), format })
-      return await d.inspect.debugBundle(opts)
+      const res = await d.inspect.debugBundle(opts)
+      if (secretTicket && res.format === 'json' && res.bundle && !res.bundle.restricted) {
+        const safeBundle = { ...(res.bundle as Record<string, unknown>) }
+        delete safeBundle.latestStderrTail
+        return {
+          ...res,
+          bundle: {
+            ...safeBundle,
+            restricted: true as const,
+            restrictionReason: 'secret_data_class' as const,
+          },
+        }
+      }
+      return res
     },
   },
 }

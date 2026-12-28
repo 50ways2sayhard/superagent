@@ -127,6 +127,24 @@ export function isSecretDataClass(dataClass?: string): boolean {
   return typeof dataClass === 'string' && dataClass.trim().toLowerCase() === 'secret'
 }
 
+const SAFE_SECRET_ENDED_REASONS = new Set([
+  'turn_end',
+  'stopped',
+  'cancelled',
+  'timeout',
+  'aborted',
+  'superseded',
+  'reaped',
+  'error',
+])
+
+export function sanitizeSecretEndedReason(reason?: string): string | undefined {
+  if (!reason) return undefined
+  if (SAFE_SECRET_ENDED_REASONS.has(reason)) return reason
+  if (reason.startsWith('error:')) return 'error'
+  return 'redacted'
+}
+
 // What the Runner kept about one Assignment (§17.3). Times are the Runner's clock (ms epoch).
 export interface RunSummary {
   // Directory holding invocation.json, stream.jsonl, stderr.log, context.json, summary.json.

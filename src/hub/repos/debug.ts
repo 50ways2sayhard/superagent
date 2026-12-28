@@ -2,6 +2,7 @@
 // Never exposes `user.token_hash` or mutates any table.
 import type { Db } from '../store/db.ts'
 import { escapeLikePrefix } from './kv.ts'
+import { forEachStringIdChunk } from './sql.ts'
 
 export type QueueStateFilter = 'pending' | 'retrying' | 'dead' | 'all'
 
@@ -662,4 +663,51 @@ export function countPendingQuestionsDebug(db: Db): { count: number; oldestCreat
     count: row.n,
     ...(typeof row.oldest === 'number' ? { oldestCreatedAt: row.oldest } : {}),
   }
+}
+
+export function listTriggerLinkedTicketIds(
+  db: Db,
+  triggerIds: readonly string[],
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  const add = (triggerId: string, ticketId: string) => {
+    let set = out.get(triggerId)
+    if (!set) {
+      set = new Set<string>()
+      out.set(triggerId, set)
+    }
+    set.add(ticketId)
+  }
+  forEachStringIdChunk(triggerIds, (chunk, placeholders) => {
+    const decRows = db
+      .prepare(
+        `SELECT trigger_id, ticket_id FROM decision WHERE trigger_id IN (${placeholders}) AND ticket_id IS NOT NULL`,
+      )
+      .all(...chunk) as unknown as { trigger_id: string; ticket_id: string }[]
+    for (const r of decRows) add(r.trigger_id, r.ticket_id)
+
+    const inputRows = db
+      .prepare(
+        `SELECT trigger_id, ticket_id FROM input WHERE trigger_id IN (${placeholders}) AND ticket_id IS NOT NULL`,
+      )
+      .all(...chunk) as unknown as { trigger_id: string; ticket_id: string }[]
+    for (const r of inputRows) add(r.trigger_id, r.ticket_id)
+  })
+  return out
+}
+
+export function listAssignmentTicketIds(
+  db: Db,
+  assignmentIds: readonly string[],
+): Map<string, string> {
+  const out = new Map<string, string>()
+  forEachStringIdChunk(assignmentIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(`SELECT id, ticket_id FROM assignment WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as { id: string; ticket_id: string }[]
+    for (const r of rows) {
+      out.set(r.id, r.ticket_id)
+    }
+  })
+  return out
 }
