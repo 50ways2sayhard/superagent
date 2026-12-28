@@ -26,6 +26,7 @@ const REQUIRED_INDEXES = [
   'conversation_by_to',
   'conversation_by_speaker_ticket',
   'conversation_by_trigger_speaker',
+  'ticket_live',
 ] as const
 
 interface HotPathQuery {
@@ -496,5 +497,74 @@ test('openStore idempotently creates missing secondary indexes on pre-existing d
     }
   } finally {
     raw.close()
+  }
+})
+
+test('live ticket queries use partial index ticket_live without temp B-tree and filtered first-input lookup uses input_ticket', () => {
+  const db = openStore(':memory:')
+  try {
+    seedSampleData(db)
+
+    const liveTicketQueries = [
+      {
+        name: 'listLiveTicketPhaseRows',
+        sql: "SELECT id, short_name, placement, ended, archived, json_extract(mandate, '$.longLived') AS long_lived FROM ticket WHERE ended IS NULL AND archived IS NULL ORDER BY created_at, id",
+      },
+      {
+        name: 'listLiveTicketSummaries',
+        sql: "SELECT id, short_name, placement, ended, archived, plan_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket WHERE ended IS NULL AND archived IS NULL ORDER BY created_at DESC, id DESC",
+      },
+    ]
+
+    for (const q of liveTicketQueries) {
+      const details = explainDetails(db, q.sql, [])
+      assert.ok(
+        details.some((d) => d.includes('SCAN ticket USING INDEX ticket_live')),
+        `expected "${q.name}" to use partial index ticket_live, got: ${details.join(' | ')}`,
+      )
+      assert.equal(
+        details.some((d) => d.includes('USE TEMP B-TREE FOR ORDER BY')),
+        false,
+        `expected "${q.name}" to avoid USE TEMP B-TREE FOR ORDER BY, got: ${details.join(' | ')}`,
+      )
+    }
+
+    const firstInputDetails = explainDetails(
+      db,
+      `SELECT i.ticket_id,
+              json_extract(i.item, '$.title') AS title,
+              json_extract(i.item, '$.text') AS text
+         FROM input i
+         JOIN (
+           SELECT ticket_id, MIN(id) AS min_id
+             FROM input
+            WHERE ticket_id IN (?, ?)
+            GROUP BY ticket_id
+         ) first_in ON first_in.min_id = i.id`,
+      ['T-1', 'T-2'],
+    )
+    assert.ok(
+      firstInputDetails.some((d) =>
+        d.includes('SEARCH input USING COVERING INDEX input_ticket (ticket_id=?)'),
+      ),
+      `expected filtered listFirstTicketInputSummaries to use input_ticket covering index, got: ${firstInputDetails.join(' | ')}`,
+    )
+
+    // Dropping ticket_live should revert both live-ticket queries to an unindexed SCAN + temp B-tree sort.
+    db.exec('DROP INDEX ticket_live')
+    for (const q of liveTicketQueries) {
+      const unindexedDetails = explainDetails(db, q.sql, [])
+      assert.equal(
+        unindexedDetails.some((d) => d.includes('ticket_live')),
+        false,
+        `dropped index ticket_live should not appear in "${q.name}" plan`,
+      )
+      assert.ok(
+        unindexedDetails.some((d) => d.includes('USE TEMP B-TREE FOR ORDER BY')),
+        `expected "${q.name}" without ticket_live to require temp B-tree sort, got: ${unindexedDetails.join(' | ')}`,
+      )
+    }
+  } finally {
+    db.close()
   }
 })
