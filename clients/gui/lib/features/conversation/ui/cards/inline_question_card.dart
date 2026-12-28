@@ -385,13 +385,12 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
   }
 
   ({String? projectName, String? roleName}) _resolveRememberTargets(
-    BuildContext context,
-    QuestionCardMeta card,
-  ) {
+    QuestionCardMeta card, {
+    required String? projectName,
+  }) {
     final roleName = card.role?.trim().isNotEmpty == true
         ? card.role!.trim()
         : null;
-    final projectName = _resolveProjectName(context, card);
     return (projectName: projectName, roleName: roleName);
   }
 
@@ -542,11 +541,6 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
     return _readProjectNameFrom(boardState, plansState, card);
   }
 
-  String? _resolveProjectTag(BuildContext context, QuestionCardMeta card) {
-    final name = _resolveProjectName(context, card);
-    return name != null ? '#$name' : null;
-  }
-
   String _quoteSummary(QuestionCardMeta card) {
     final title = card.title?.trim().isNotEmpty == true
         ? card.title!.trim()
@@ -557,7 +551,11 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
     return prompt.isEmpty ? title : '$title\n$prompt';
   }
 
-  Widget _buildHeader(BuildContext context, QuestionCardMeta card) {
+  Widget _buildHeader(
+    BuildContext context,
+    QuestionCardMeta card, {
+    required String? projectName,
+  }) {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final questions = card.questions;
@@ -600,7 +598,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
       ),
     };
 
-    final projectTag = _resolveProjectTag(context, card);
+    final projectTag = projectName != null ? '#$projectName' : null;
     final elapsed = card.createdAt > 0
         ? formatCompactElapsed(card.createdAt)
         : null;
@@ -960,7 +958,11 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
     );
   }
 
-  Widget _buildPendingBody(BuildContext context, QuestionCardMeta card) {
+  Widget _buildPendingBody(
+    BuildContext context,
+    QuestionCardMeta card, {
+    required String? projectName,
+  }) {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final questions = card.questions;
@@ -1246,16 +1248,20 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             style: theme.typography.body.xs.copyWith(color: tokens.dangerText),
           ),
         ],
-        _buildRememberRow(context, card),
+        _buildRememberRow(context, card, projectName: projectName),
         ?_buildSourceChips(context, card),
         _buildPendingFooter(context, card),
       ],
     );
   }
 
-  Widget _buildRememberRow(BuildContext context, QuestionCardMeta card) {
+  Widget _buildRememberRow(
+    BuildContext context,
+    QuestionCardMeta card, {
+    required String? projectName,
+  }) {
     final tokens = context.visualTokens;
-    final targets = _resolveRememberTargets(context, card);
+    final targets = _resolveRememberTargets(card, projectName: projectName);
     final selectedKind = _effectiveRememberScopeKind(targets);
 
     Widget scopeChip(String kind, String label) {
@@ -1531,6 +1537,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
     final isElevated = card.isPending && !card.isAgentTargeted;
     final contextText = card.context?.trim() ?? '';
     final hasContext = contextText.isNotEmpty;
+    final projectName = _resolveProjectName(context, card);
     final nonPendingSourceChips = (!card.isPending || card.isAgentTargeted)
         ? _buildSourceChips(context, card)
         : null;
@@ -1549,7 +1556,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildHeader(context, card),
+            _buildHeader(context, card, projectName: projectName),
             if (hasContext)
               QuestionContextBlock(
                 questionId: card.questionId,
@@ -1559,7 +1566,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             if (card.isAgentTargeted)
               _buildAgentBody(context, card)
             else if (card.isPending)
-              _buildPendingBody(context, card)
+              _buildPendingBody(context, card, projectName: projectName)
             else
               _buildSettledBody(context, card),
             ?nonPendingSourceChips,

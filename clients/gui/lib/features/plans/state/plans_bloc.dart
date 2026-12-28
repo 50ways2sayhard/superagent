@@ -835,7 +835,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
   ) {
     final idx = current.indexWhere((p) => p.id == updated.id);
     if (idx == -1) return [updated, ...current];
-    if (current[idx] == updated) return current;
+    if (current[idx].hasSameSummaryFields(updated)) return current;
     final next = List<PlanSummary>.of(current);
     next[idx] = updated;
     return next;

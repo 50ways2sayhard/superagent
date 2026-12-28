@@ -113,6 +113,25 @@ void main() {
       expect(hydrated!.activityCount, 9);
       expect(hydrated.latestActivity, liveAct);
       expect(identical(hydrated, tickets.first), isFalse);
+
+      // Duplicate IDs preserve first-wins semantics (matching plansBySlug and
+      // prior linear scans).
+      const duplicateFirst = TicketSummary(
+        id: 'T-dup',
+        shortName: 'dup-1',
+        title: 'First duplicate',
+        phase: TicketPhase.working,
+      );
+      const duplicateSecond = TicketSummary(
+        id: 'T-dup',
+        shortName: 'dup-2',
+        title: 'Second duplicate',
+        phase: TicketPhase.personReview,
+      );
+      final dupState = TicketBoardState(
+        tickets: const [duplicateFirst, duplicateSecond],
+      );
+      expect(identical(dupState.summaryById('T-dup'), duplicateFirst), isTrue);
     });
   });
 
@@ -233,6 +252,71 @@ void main() {
       plansBloc.add(const PlanActivityRequested(1, reset: true));
       await plansBloc.stream.firstWhere((s) => s.activitiesFor(1).isEmpty);
       expect(plansBloc.state.activitiesFor(1), isEmpty);
+    });
+
+    test('PlansBloc._upsertPlanSummary preserves plans list reference when PlanSummary is polled as PlanDetailView with identical summary fields', () async {
+      const baseSummary = PlanSummary(
+        id: 1,
+        slug: 'plan-alpha',
+        title: 'Alpha Plan',
+        summary: 'Unchanged summary',
+        status: PlanStatus.executing,
+        project: 'alpha',
+        roles: ['dev'],
+      );
+      const detailSameSummary = PlanDetailView(
+        id: 1,
+        slug: 'plan-alpha',
+        title: 'Alpha Plan',
+        summary: 'Unchanged summary',
+        status: PlanStatus.executing,
+        project: 'alpha',
+        roles: ['dev'],
+        bodyMarkdown: '# Detailed markdown body',
+      );
+      expect(baseSummary == detailSameSummary, isFalse);
+      expect(baseSummary.hasSameSummaryFields(detailSameSummary), isTrue);
+
+      final fake = _SummaryListFakeTransport(
+        summaryPlans: const [baseSummary],
+        detailById: {1: detailSameSummary},
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      final plansBloc = PlansBloc(
+        connection: conn,
+        pollInterval: const Duration(milliseconds: 25),
+      );
+      addTearDown(() async {
+        await plansBloc.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+      plansBloc.add(const PlansRequested());
+      await plansBloc.stream.firstWhere((s) => s.hasLoaded);
+
+      final initialPlansRef = plansBloc.state.plans;
+      expect(initialPlansRef.single.runtimeType, PlanSummary);
+
+      // Selecting the plan fetches PlanDetailView (different runtimeType,
+      // identical summary fields); state.plans list identity must stay intact.
+      plansBloc.add(const PlanSelected(1));
+      await plansBloc.stream.firstWhere(
+        (s) => s.selectedPlanId == 1 && s.detail?.id == 1 && !s.loadingDetail,
+      );
+      expect(
+        identical(plansBloc.state.plans, initialPlansRef),
+        isTrue,
+        reason: 'first PlanDetailView upsert with unchanged summary fields must preserve plans list identity',
+      );
     });
 
     test('debugAttentionSummaryComputeCount stays constant across unchanged polls and unrelated activity pushes', () async {
@@ -513,7 +597,7 @@ void main() {
     'Widget rebuild isolation for PlansBloc activity and unchanged polls',
     () {
       testWidgets(
-        'plan_activity and unchanged polls cause zero rebuilds in RouterConversationView, InlinePlanCard, InlinePlanNoticeCard, LeftSidebarPane, _ScopedCenterStageHeader',
+        'plan_activity and unchanged polls cause zero rebuilds in RouterConversationView, InlinePlanCard, InlinePlanNoticeCard, LeftSidebarPane, _CenterHeaderSlot',
         (tester) async {
           final fake = FakeTransport();
           fake.currentPlans = [
@@ -606,6 +690,13 @@ void main() {
             find.byKey(const Key('shell.centerStageHeader')),
             findsOneWidget,
           );
+          expect(
+            find.byWidgetPredicate(
+              (w) => w.runtimeType.toString() == '_CenterHeaderSlot',
+            ),
+            findsOneWidget,
+            reason: '_CenterHeaderSlot must be mounted so its rebuild assertion is active',
+          );
           expect(find.byType(InlinePlanCard), findsOneWidget);
           expect(find.byType(InlinePlanNoticeCard), findsOneWidget);
 
@@ -620,7 +711,7 @@ void main() {
           var inlinePlanCardRebuilds = 0;
           var inlinePlanNoticeRebuilds = 0;
           var leftSidebarRebuilds = 0;
-          var scopedHeaderRebuilds = 0;
+          var centerHeaderSlotRebuilds = 0;
 
           debugResetAttentionSummaryCache();
           debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
@@ -649,8 +740,8 @@ void main() {
               inlinePlanNoticeRebuilds++;
             }
             if (w is LeftSidebarPane) leftSidebarRebuilds++;
-            if (w.runtimeType.toString() == '_ScopedCenterStageHeader') {
-              scopedHeaderRebuilds++;
+            if (w.runtimeType.toString() == '_CenterHeaderSlot') {
+              centerHeaderSlotRebuilds++;
             }
           };
 
@@ -686,7 +777,7 @@ void main() {
           expect(inlinePlanCardRebuilds, 0);
           expect(inlinePlanNoticeRebuilds, 0);
           expect(leftSidebarRebuilds, 0);
-          expect(scopedHeaderRebuilds, 0);
+          expect(centerHeaderSlotRebuilds, 0);
           expect(debugAttentionSummaryComputeCount, 0);
         },
       );
@@ -741,6 +832,13 @@ void main() {
             find.byKey(const Key('shell.bottomNavigationBar')),
             findsOneWidget,
           );
+          expect(
+            find.byWidgetPredicate(
+              (w) => w.runtimeType.toString() == '_CompactBottomNav',
+            ),
+            findsOneWidget,
+            reason: '_CompactBottomNav must be mounted so its rebuild assertion is active',
+          );
 
           final navContext = tester.element(
             find.byKey(const Key('shell.bottomNavigationBar')),
@@ -783,4 +881,33 @@ void main() {
       );
     },
   );
+}
+
+class _SummaryListFakeTransport extends FakeTransport {
+  final List<PlanSummary> summaryPlans;
+  final Map<int, PlanDetailView> detailById;
+
+  _SummaryListFakeTransport({
+    required this.summaryPlans,
+    required this.detailById,
+  });
+
+  @override
+  Future<List<PlanSummary>> plans({
+    String? status,
+    String? project,
+    bool includeArchived = false,
+  }) async {
+    calls.add('plans');
+    return summaryPlans;
+  }
+
+  @override
+  Future<PlanDetailView> planDetail(Object planRef) async {
+    calls.add('plans/detail/$planRef');
+    if (planRef is int && detailById.containsKey(planRef)) {
+      return detailById[planRef]!;
+    }
+    return super.planDetail(planRef);
+  }
 }

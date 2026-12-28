@@ -152,16 +152,18 @@ class TicketBoardState extends Equatable {
       Expando<Map<String, TicketSummary>>('TicketBoardState.ticketsById');
 
   /// O(1) indexed lookup map for [tickets], lazily built and memoized per
-  /// [tickets] list identity.
+  /// [tickets] list identity (preserving first-match semantics).
   Map<String, TicketSummary> get ticketsById {
     if (tickets.isEmpty) return const {};
     final cached = _ticketsByIdCache[tickets];
     if (cached != null) return cached;
-    final map = Map<String, TicketSummary>.unmodifiable({
-      for (final t in tickets) t.id: t,
-    });
-    _ticketsByIdCache[tickets] = map;
-    return map;
+    final map = <String, TicketSummary>{};
+    for (final t in tickets) {
+      map.putIfAbsent(t.id, () => t);
+    }
+    final unmodifiable = Map<String, TicketSummary>.unmodifiable(map);
+    _ticketsByIdCache[tickets] = unmodifiable;
+    return unmodifiable;
   }
 
   /// Resolves a raw [TicketSummary] by [id] in O(1) time without merging

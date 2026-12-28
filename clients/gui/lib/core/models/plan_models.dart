@@ -496,6 +496,50 @@ class PlanSummary extends Equatable {
     );
   }
 
+  /// Compares only the [PlanSummary] fields, ignoring subclass `runtimeType`
+  /// (e.g. [PlanDetailView] vs [PlanSummary]) and detail-only fields.
+  bool hasSameSummaryFields(PlanSummary other) {
+    if (identical(this, other)) return true;
+    return id == other.id &&
+        slug == other.slug &&
+        title == other.title &&
+        summary == other.summary &&
+        status == other.status &&
+        projectId == other.projectId &&
+        project == other.project &&
+        authorRole == other.authorRole &&
+        orchestratorRoleId == other.orchestratorRoleId &&
+        orchestratorRole == other.orchestratorRole &&
+        sessionId == other.sessionId &&
+        sessionActive == other.sessionActive &&
+        pendingReapprovalReason == other.pendingReapprovalReason &&
+        planningTicketId == other.planningTicketId &&
+        initiator == other.initiator &&
+        version == other.version &&
+        syncToProjectFile == other.syncToProjectFile &&
+        stepCount == other.stepCount &&
+        expandedStepCount == other.expandedStepCount &&
+        completedTaskCount == other.completedTaskCount &&
+        totalTaskCount == other.totalTaskCount &&
+        backlogTaskCount == other.backlogTaskCount &&
+        needsAttentionCount == other.needsAttentionCount &&
+        artifactCount == other.artifactCount &&
+        _stringListsEqual(roles, other.roles) &&
+        createdAt == other.createdAt &&
+        updatedAt == other.updatedAt &&
+        archivedAt == other.archivedAt &&
+        snoozedUntil == other.snoozedUntil;
+  }
+
+  static bool _stringListsEqual(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   @override
   List<Object?> get props => [
     id,
