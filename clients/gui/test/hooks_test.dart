@@ -1234,6 +1234,119 @@ void main() {
         expect(capturedApprove, ['agent-clean']);
       },
     );
+
+    testWidgets(
+      'disables requiresApproval hook checkbox for non-admin users and never sends approvedPlanHookIds',
+      (tester) async {
+        final capturedSkip = <String>[];
+        final capturedApprove = <String>[];
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = _RecordingAcceptTransport(
+          onAccept: ({skipHookIds, approvedPlanHookIds}) {
+            capturedSkip
+              ..clear()
+              ..addAll(skipHookIds ?? const []);
+            capturedApprove
+              ..clear()
+              ..addAll(approvedPlanHookIds ?? const []);
+          },
+        )..user = const HubUser(login: 'alice', admin: false);
+        const plan = PlanDetailView(
+          id: 23,
+          slug: 'non-admin-accept-hooks',
+          title: 'Non-Admin Accept Hooks Plan',
+          status: PlanStatus.pendingAcceptance,
+          initiator: 'alice',
+          hooks: [
+            ResolvedPlanHookView(
+              id: 'proj-clean',
+              name: '项目清理',
+              sourceScope: 'project',
+              enabled: true,
+              on: ['plan.completed'],
+              command: './clean.sh',
+              origin: 'user',
+              approved: true,
+              requiresApproval: false,
+            ),
+            ResolvedPlanHookView(
+              id: 'agent-clean',
+              name: 'Agent 清理',
+              sourceScope: 'plan',
+              enabled: true,
+              on: ['plan.completed'],
+              command: 'rm -rf /tmp/agent',
+              origin: 'agent',
+              approved: false,
+              requiresApproval: true,
+            ),
+          ],
+        );
+        fake.currentPlans = [plan];
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final plansBloc = PlansBloc(connection: connBloc);
+        addTearDown(() async {
+          await plansBloc.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: BlocProvider.value(
+                value: plansBloc,
+                child: Scaffold(
+                  body: Builder(
+                    builder: (ctx) => ElevatedButton(
+                      onPressed: () => confirmAndAcceptPlan(ctx, plan),
+                      child: const Text('ACCEPT'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'member-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('ACCEPT'));
+        await tester.pumpAndSettle();
+
+        final agentCheckbox = tester.widget<FCheckbox>(
+          find.byKey(const Key('plans.accept.hook.agent-clean.checkbox')),
+        );
+        expect(agentCheckbox.enabled, isFalse);
+        expect(agentCheckbox.value, isFalse);
+        expect(
+          find.byKey(const Key('plans.accept.hook.agent-clean.adminOnlyHint')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('仅管理员可审批'), findsOneWidget);
+
+        // Tapping the disabled agent hook must not toggle it on.
+        await tester.tap(find.text('Agent 清理'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('plans.accept.confirm')));
+        await tester.pumpAndSettle();
+
+        expect(capturedSkip, ['agent-clean']);
+        expect(capturedApprove, isEmpty);
+      },
+    );
   });
 }
 

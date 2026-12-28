@@ -81,10 +81,11 @@ _pumpHeaderActions(
   WidgetTester tester, {
   required PlanDetailView plan,
   Size viewport = const Size(1280, 900),
+  HubUser user = const HubUser(login: 'alice', admin: true),
 }) async {
   SharedPreferences.setMockInitialValues({});
   final storage = ConnectionStorage(await SharedPreferences.getInstance());
-  final transport = _RecordingCancelTransport();
+  final transport = _RecordingCancelTransport()..user = user;
   transport.currentPlans = [plan];
 
   final conn = ConnectionBloc(
@@ -179,7 +180,7 @@ void main() {
 
         expect(find.byKey(const Key('plans.cancel.dialog')), findsOneWidget);
         expect(find.text('取消计划「Active Execution Plan」？'), findsOneWidget);
-        expect(find.textContaining('2 个工单正在运行'), findsOneWidget);
+        expect(find.textContaining('当前有 2 个未结束的工单'), findsOneWidget);
         expect(transport.cancelInvocations, isEmpty);
         expect(
           transport.calls.where((c) => c.startsWith('plans/cancel')),
@@ -233,7 +234,7 @@ void main() {
           find.byKey(const Key('plans.cancel.stopRunningTickets')),
         );
         expect(stopCheckbox.value, isTrue);
-        expect(find.text('同时停止这 2 个运行中的工单'), findsOneWidget);
+        expect(find.text('同时停止这 3 个未结束的工单'), findsOneWidget);
 
         // Uncheck stopRunningTickets and enter a padded reason.
         await tester.tap(
@@ -408,6 +409,117 @@ void main() {
         expect(call.stopRunningTickets, isFalse);
         expect(call.reason, isNull);
         expect(call.skipHookIds, isEmpty);
+        expect(call.approvedPlanHookIds, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'counts non-working live tickets (person/*, idle) matching backend onlyLive semantics and defaults stopRunningTickets to true',
+      (tester) async {
+        final plan = PlanDetailView(
+          id: 36,
+          slug: 'live-non-working-plan',
+          title: 'Live Non-Working Plan',
+          status: PlanStatus.executing,
+          initiator: 'alice',
+          tasks: [
+            _ticket('T-1', TicketPhase.personReview),
+            _ticket('T-2', TicketPhase.personFailed),
+            _ticket('T-3', TicketPhase.idle),
+            _ticket('T-4', TicketPhase.ended),
+            _ticket('T-5', TicketPhase.archived),
+          ],
+        );
+
+        final (:conn, :plans, :transport) = await _pumpHeaderActions(
+          tester,
+          plan: plan,
+        );
+
+        await _openCancelDialogFromMenu(tester);
+
+        expect(find.textContaining('当前有 3 个未结束的工单'), findsOneWidget);
+        final stopCheckbox = tester.widget<FCheckbox>(
+          find.byKey(const Key('plans.cancel.stopRunningTickets')),
+        );
+        expect(stopCheckbox.value, isTrue);
+        expect(find.text('同时停止这 3 个未结束的工单'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('plans.cancel.confirm')));
+        await tester.pumpAndSettle();
+
+        expect(transport.cancelInvocations, hasLength(1));
+        expect(transport.cancelInvocations.single.stopRunningTickets, isTrue);
+      },
+    );
+
+    testWidgets(
+      'disables requiresApproval hook checkbox for non-admin plan initiator and never sends approvedPlanHookIds',
+      (tester) async {
+        final plan = PlanDetailView(
+          id: 37,
+          slug: 'non-admin-cancel-hooks',
+          title: 'Non-Admin Cancel Hooks Plan',
+          status: PlanStatus.executing,
+          initiator: 'alice',
+          tasks: [_ticket('T-1', TicketPhase.working)],
+          hooks: const [
+            ResolvedPlanHookView(
+              id: 'proj-cleanup',
+              name: '清理临时资源',
+              sourceScope: 'project',
+              enabled: true,
+              on: ['plan.cancelled'],
+              command: './scripts/cleanup.sh',
+              origin: 'user',
+              approved: true,
+              requiresApproval: false,
+            ),
+            ResolvedPlanHookView(
+              id: 'agent-teardown',
+              name: 'Agent 销毁沙箱',
+              sourceScope: 'plan',
+              enabled: true,
+              on: ['plan.cancelled'],
+              command: 'rm -rf /tmp/sandbox',
+              origin: 'agent',
+              approved: false,
+              requiresApproval: true,
+            ),
+          ],
+        );
+
+        final (:conn, :plans, :transport) = await _pumpHeaderActions(
+          tester,
+          plan: plan,
+          user: const HubUser(login: 'alice', admin: false),
+        );
+
+        await _openCancelDialogFromMenu(tester);
+
+        final agentCheckbox = tester.widget<FCheckbox>(
+          find.byKey(const Key('plans.cancel.hook.agent-teardown.checkbox')),
+        );
+        expect(agentCheckbox.enabled, isFalse);
+        expect(agentCheckbox.value, isFalse);
+        expect(
+          find.byKey(
+            const Key('plans.cancel.hook.agent-teardown.adminOnlyHint'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('仅管理员可审批'), findsOneWidget);
+
+        // Tapping the disabled agent hook must not toggle it on.
+        await tester.tap(find.text('Agent 销毁沙箱'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('plans.cancel.confirm')));
+        await tester.pumpAndSettle();
+
+        expect(transport.cancelInvocations, hasLength(1));
+        final call = transport.cancelInvocations.single;
+        expect(call.skipHookIds, ['agent-teardown']);
         expect(call.approvedPlanHookIds, isEmpty);
       },
     );
