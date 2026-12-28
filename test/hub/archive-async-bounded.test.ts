@@ -11,7 +11,11 @@ import { join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { test } from 'node:test'
 import { debugArchive } from '../../src/hub/inspect/debug.ts'
-import { analyzeRunArchive } from '../../src/hub/inspect/run-analysis.ts'
+import {
+  analyzeRunArchive,
+  clearRunAnalysisCache,
+  getRunAnalysisCacheStats,
+} from '../../src/hub/inspect/run-analysis.ts'
 import { readRunStream } from '../../src/hub/inspect/run-stream.ts'
 import {
   trimLeadingIncompleteUtf8,
@@ -283,6 +287,138 @@ test('analyzeRunArchive caps stream.jsonl reads at MAX_STREAM_BYTES (32 MiB) and
     )
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('analyzeRunArchive deduplicates concurrent parses and preserves UTF-8 and partial lines across 256 KiB chunk boundaries', async () => {
+  clearRunAnalysisCache()
+  const dir = mkdtempSync(join(tmpdir(), 'sa-run-analysis-dedupe-'))
+  try {
+    writeFileSync(join(dir, 'summary.json'), JSON.stringify({ durationMs: 12_000 }))
+
+    // Place a line with multi-byte UTF-8 characters right across the 256 KiB chunk boundary.
+    const targetBoundary = 256 * 1024
+    const padPrefix = `${JSON.stringify({ type: 'superagent.turn', purpose: 'work', pad: 'a'.repeat(1000) })}\n`
+    const padPrefixBytes = Buffer.byteLength(padPrefix, 'utf8')
+    const repeatCount = Math.floor((targetBoundary - 40) / padPrefixBytes)
+    const boundaryEvent = `${JSON.stringify({
+      type: 'assistant',
+      at: 3000,
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'tu-utf8',
+            name: 'Read',
+            input: { file_path: 'src/边界中文🚀/file.ts' },
+          },
+        ],
+      },
+    })}\r\n`
+    const tailEvent = `${JSON.stringify({
+      type: 'assistant',
+      at: 5000,
+      message: {
+        content: [
+          { type: 'tool_use', id: 'tu-tail', name: 'Bash', input: { command: 'npm test' } },
+        ],
+      },
+    })}\n`
+
+    writeFileSync(
+      join(dir, 'stream.jsonl'),
+      padPrefix.repeat(repeatCount) + boundaryEvent + padPrefix.repeat(20) + tailEvent,
+    )
+
+    // Launch 6 concurrent requests for the same uncached archive.
+    const results = await Promise.all(
+      Array.from({ length: 6 }, () => analyzeRunArchive(dir, 12_000)),
+    )
+    for (const r of results) {
+      assert.ok(r)
+      assert.deepEqual(r, results[0])
+      assert.equal(r.timingBreakdown.totalMs, 12_000)
+      assert.equal(
+        r.effects.some((e) => e.target === 'src/边界中文🚀/file.ts'),
+        true,
+        'UTF-8 multi-byte target spanning 256 KiB boundary must parse without corruption',
+      )
+      assert.equal(
+        r.effects.some((e) => e.target === 'npm test'),
+        true,
+      )
+    }
+
+    const afterConcurrent = getRunAnalysisCacheStats()
+    assert.equal(afterConcurrent.misses, 1, 'overlapping calls must share one parse')
+    assert.equal(
+      afterConcurrent.deduped,
+      5,
+      '5 concurrent callers must attach to the in-flight parse',
+    )
+
+    // Subsequent call hits the cache directly.
+    const warm = await analyzeRunArchive(dir, 12_000)
+    assert.deepEqual(warm, results[0])
+    const afterWarm = getRunAnalysisCacheStats()
+    assert.equal(afterWarm.hits, 1)
+    assert.equal(afterWarm.misses, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('analyzeRunArchive evicts least-recently-used entries when cache exceeds capacity', async () => {
+  clearRunAnalysisCache()
+  const { maxEntries } = getRunAnalysisCacheStats()
+  const root = mkdtempSync(join(tmpdir(), 'sa-run-analysis-lru-'))
+  try {
+    const { mkdirSync } = await import('node:fs')
+    const dirs: string[] = []
+    for (let i = 0; i < maxEntries + 2; i++) {
+      const d = join(root, `run-${i}`)
+      mkdirSync(d)
+      writeFileSync(join(d, 'summary.json'), JSON.stringify({ durationMs: 1000 + i }))
+      dirs.push(d)
+    }
+
+    // Fill cache to exact capacity.
+    for (let i = 0; i < maxEntries; i++) {
+      const res = await analyzeRunArchive(dirs[i])
+      assert.equal(res?.timingBreakdown.totalMs, 1000 + i)
+    }
+    let stats = getRunAnalysisCacheStats()
+    assert.equal(stats.size, maxEntries)
+    assert.equal(stats.misses, maxEntries)
+    assert.equal(stats.evictions, 0)
+
+    // Touch dirs[0] so it becomes most-recently-used; dirs[1] is now least-recently-used.
+    await analyzeRunArchive(dirs[0])
+    stats = getRunAnalysisCacheStats()
+    assert.equal(stats.hits, 1)
+
+    // Insert one more entry -> must evict dirs[1], not dirs[0].
+    await analyzeRunArchive(dirs[maxEntries])
+    stats = getRunAnalysisCacheStats()
+    assert.equal(stats.size, maxEntries)
+    assert.equal(stats.evictions, 1)
+
+    // dirs[0] should still be a cache hit.
+    const hitsBefore = stats.hits
+    const missesBefore = stats.misses
+    await analyzeRunArchive(dirs[0])
+    stats = getRunAnalysisCacheStats()
+    assert.equal(stats.hits, hitsBefore + 1)
+    assert.equal(stats.misses, missesBefore)
+
+    // dirs[1] was evicted, so accessing it triggers a cache miss and another eviction.
+    await analyzeRunArchive(dirs[1])
+    stats = getRunAnalysisCacheStats()
+    assert.equal(stats.misses, missesBefore + 1)
+    assert.equal(stats.evictions, 2)
+    assert.equal(stats.size, maxEntries)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

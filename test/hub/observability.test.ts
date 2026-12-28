@@ -832,6 +832,104 @@ test('analyzeRunArchive extracts timing breakdown, sanitized effects, and steps 
   }
 })
 
+test('analyzeRunArchive caches parsed archives, clones results, updates fallbackDurationMs, and invalidates on append', async () => {
+  const { appendFileSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const { analyzeRunArchive, clearRunAnalysisCache, getRunAnalysisCacheStats } =
+    await import('../../src/hub/inspect/run-analysis.ts')
+
+  clearRunAnalysisCache()
+  const dir = mkdtempSync(join(tmpdir(), 'sa-run-analysis-cache-'))
+  try {
+    // Missing archive is not cached.
+    assert.equal(await analyzeRunArchive(join(dir, 'missing'), 2000), undefined)
+    assert.equal(getRunAnalysisCacheStats().size, 0)
+
+    // Live run with stream.jsonl only (no summary.json) and no timestamps.
+    const line1 = JSON.stringify({
+      type: 'assistant',
+      message: {
+        content: [
+          { type: 'tool_use', id: 'tu-1', name: 'Read', input: { file_path: 'src/a.ts' } },
+          { type: 'text', text: 'working' },
+        ],
+      },
+    })
+    writeFileSync(join(dir, 'stream.jsonl'), `${line1}\n`)
+
+    const first = (await analyzeRunArchive(dir, 1000))!
+    assert.ok(first)
+    assert.equal(first.timingBreakdown.totalMs, 1000)
+    assert.equal(first.stepCount, 2)
+    assert.equal(first.effects.length, 1)
+    assert.equal(getRunAnalysisCacheStats().misses, 1)
+    assert.equal(getRunAnalysisCacheStats().hits, 0)
+
+    // Mutate returned objects to ensure cache entries are isolated via cloning.
+    first.timingBreakdown.totalMs = 999_999
+    first.effects[0].count = 999
+    first.effects.push({ kind: 'shell', target: 'injected', count: 1 })
+    first.steps[0].label = 'MUTATED'
+    first.steps.push({ index: 99, kind: 'text', label: 'injected' })
+
+    // Second call hits cache and returns unmutated data.
+    const second = (await analyzeRunArchive(dir, 1000))!
+    assert.equal(getRunAnalysisCacheStats().hits, 1)
+    assert.equal(getRunAnalysisCacheStats().misses, 1)
+    assert.equal(second.timingBreakdown.totalMs, 1000)
+    assert.equal(second.effects.length, 1)
+    assert.equal(second.effects[0].count, 1)
+    assert.equal(second.steps.length, 2)
+    assert.equal(second.steps[0].label, 'Read src/a.ts')
+
+    // Changing fallbackDurationMs recomputes timingBreakdown in O(1) without reparsing stream.jsonl.
+    const third = (await analyzeRunArchive(dir, 4000))!
+    assert.equal(getRunAnalysisCacheStats().hits, 2)
+    assert.equal(getRunAnalysisCacheStats().misses, 1)
+    assert.equal(third.timingBreakdown.totalMs, 4000)
+    assert.equal(
+      third.timingBreakdown.generationMs +
+        third.timingBreakdown.readSearchMs +
+        third.timingBreakdown.commandMs +
+        third.timingBreakdown.toolMs,
+      4000,
+    )
+
+    // Appending to stream.jsonl invalidates the cached entry via stat fingerprint change.
+    const line2 = JSON.stringify({
+      type: 'assistant',
+      message: {
+        content: [{ type: 'tool_use', id: 'tu-2', name: 'Bash', input: { command: 'npm test' } }],
+      },
+    })
+    appendFileSync(join(dir, 'stream.jsonl'), `${line2}\n`)
+
+    const fourth = (await analyzeRunArchive(dir, 5000))!
+    assert.equal(getRunAnalysisCacheStats().misses, 2)
+    assert.equal(fourth.stepCount, 3)
+    assert.equal(fourth.timingBreakdown.totalMs, 5000)
+    assert.equal(
+      fourth.effects.some((e) => e.kind === 'shell' && e.target === 'npm test'),
+      true,
+    )
+
+    // Adding summary.json invalidates the cached entry and overrides fallbackDurationMs.
+    writeFileSync(join(dir, 'summary.json'), JSON.stringify({ durationMs: 9000 }))
+    const fifth = (await analyzeRunArchive(dir, 5000))!
+    assert.equal(getRunAnalysisCacheStats().misses, 3)
+    assert.equal(fifth.timingBreakdown.totalMs, 9000)
+
+    // Removing archive files evicts the cached entry and returns undefined.
+    rmSync(join(dir, 'stream.jsonl'))
+    rmSync(join(dir, 'summary.json'))
+    assert.equal(await analyzeRunArchive(dir, 5000), undefined)
+    assert.equal(getRunAnalysisCacheStats().size, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('metrics().attention tracks human interventions, readable volume, and round-1 review rate', async () => {
   const { openStore } = await import('../../src/hub/store/db.ts')
   const { insertUserQuestion } = await import('../../src/hub/repos/questions.ts')

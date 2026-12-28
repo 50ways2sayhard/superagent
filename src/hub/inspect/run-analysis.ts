@@ -2,9 +2,9 @@
 // extracts proportional timing breakdown, sanitized side-effect audit (`effects`), and
 // collapsible execution steps from `summary.json` and `stream.jsonl`.
 // Standing Rule #1: never expose untrusted file contents or full command stdout.
-import { open, readFile, type FileHandle } from 'node:fs/promises'
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isFsNotFound, readHandleRange, trimTrailingIncompleteUtf8 } from './utf8-bounds.ts'
+import { isFsNotFound, trimTrailingIncompleteUtf8 } from './utf8-bounds.ts'
 
 export interface RunTimingBreakdown {
   generationMs: number
@@ -38,11 +38,111 @@ export interface RunAnalysis {
   stepCount: number
 }
 
+export interface RunAnalysisCacheStats {
+  size: number
+  maxEntries: number
+  hits: number
+  misses: number
+  deduped: number
+  evictions: number
+}
+
 type TimingBucket = 'generationMs' | 'readSearchMs' | 'commandMs' | 'toolMs'
 
 const MAX_STREAM_BYTES = 32 * 1024 * 1024
+const STREAM_CHUNK_BYTES = 256 * 1024
 const MAX_EFFECTS = 50
 const MAX_STEPS = 100
+const MAX_CACHE_ENTRIES = 128
+
+interface ParsedArchiveAggregate {
+  summaryDurationMs: number | undefined
+  hasNonEmptyLines: boolean
+  hasMeasuredTimestamps: boolean
+  measuredBuckets: Record<TimingBucket, number>
+  fallbackWeights: Record<TimingBucket, number>
+  effects: RunEffectEntry[]
+  steps: RunStepEntry[]
+  stepCount: number
+}
+
+interface CachedArchiveEntry {
+  fingerprint: string
+  aggregate: ParsedArchiveAggregate
+}
+
+type StatOutcome =
+  | { status: 'ok'; fingerprint: string }
+  | { status: 'missing'; fingerprint: 'missing' }
+  | { status: 'error' }
+
+const analysisCache = new Map<string, CachedArchiveEntry>()
+const inFlightAnalyses = new Map<string, Promise<ParsedArchiveAggregate | undefined>>()
+const cacheStats = {
+  hits: 0,
+  misses: 0,
+  deduped: 0,
+  evictions: 0,
+}
+
+export function getRunAnalysisCacheStats(): RunAnalysisCacheStats {
+  return {
+    size: analysisCache.size,
+    maxEntries: MAX_CACHE_ENTRIES,
+    hits: cacheStats.hits,
+    misses: cacheStats.misses,
+    deduped: cacheStats.deduped,
+    evictions: cacheStats.evictions,
+  }
+}
+
+export function clearRunAnalysisCache(): void {
+  analysisCache.clear()
+  cacheStats.hits = 0
+  cacheStats.misses = 0
+  cacheStats.deduped = 0
+  cacheStats.evictions = 0
+}
+
+function formatStatFingerprint(st: {
+  ino: number
+  size: number
+  mtimeMs: number
+  ctimeMs: number
+}): string {
+  return `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`
+}
+
+async function statArchiveFile(filePath: string): Promise<StatOutcome> {
+  try {
+    const st = await stat(filePath)
+    return { status: 'ok', fingerprint: formatStatFingerprint(st) }
+  } catch (err) {
+    if (isFsNotFound(err)) return { status: 'missing', fingerprint: 'missing' }
+    return { status: 'error' }
+  }
+}
+
+function putCacheEntry(
+  archiveDir: string,
+  fingerprint: string,
+  aggregate: ParsedArchiveAggregate,
+): void {
+  if (analysisCache.has(archiveDir)) {
+    analysisCache.delete(archiveDir)
+  } else if (analysisCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = analysisCache.keys().next().value
+    if (oldestKey !== undefined) {
+      analysisCache.delete(oldestKey)
+      cacheStats.evictions++
+    }
+  }
+  analysisCache.set(archiveDir, { fingerprint, aggregate })
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
+}
 
 const READ_SEARCH_TOOLS = new Set([
   'read',
@@ -119,12 +219,11 @@ function eventTimestamp(msg: Record<string, unknown>): number | undefined {
   return undefined
 }
 
-export async function analyzeRunArchive(
-  archiveDir: string,
-  fallbackDurationMs?: number,
-): Promise<RunAnalysis | undefined> {
-  if (!archiveDir) return undefined
-
+async function parseRunArchiveAggregate(
+  summaryPath: string,
+  streamPath: string,
+  expectedStreamFingerprint: string | undefined,
+): Promise<{ aggregate: ParsedArchiveAggregate | undefined; cacheable: boolean }> {
   let summary: {
     durationMs?: number
     startedAt?: number
@@ -132,7 +231,6 @@ export async function analyzeRunArchive(
     firstEventAt?: number
   } = {}
   let hasSummary = false
-  const summaryPath = join(archiveDir, 'summary.json')
   try {
     const rawSummary = await readFile(summaryPath, 'utf8')
     hasSummary = true
@@ -144,47 +242,6 @@ export async function analyzeRunArchive(
       hasSummary = true
     }
   }
-
-  const streamPath = join(archiveDir, 'stream.jsonl')
-  let lines: string[] = []
-  let hasStream = false
-  let handle: FileHandle | undefined
-  try {
-    handle = await open(streamPath, 'r')
-    hasStream = true
-    const st = await handle.stat()
-    const toRead = Math.min(st.size, MAX_STREAM_BYTES)
-    if (toRead > 0) {
-      const buf = await readHandleRange(handle, 0, toRead)
-      const safeBuf = st.size > MAX_STREAM_BYTES ? trimTrailingIncompleteUtf8(buf) : buf
-      lines = safeBuf
-        .toString('utf8')
-        .split(/\r?\n/)
-        .filter((l) => l.trim().length > 0)
-    }
-  } catch (err) {
-    if (!isFsNotFound(err)) {
-      hasStream = true
-    }
-    lines = []
-  } finally {
-    await handle?.close()
-  }
-
-  if (!hasSummary && !hasStream) return undefined
-
-  const totalMs =
-    typeof summary.durationMs === 'number' && summary.durationMs >= 0
-      ? Math.round(summary.durationMs)
-      : typeof summary.startedAt === 'number' &&
-          typeof summary.endedAt === 'number' &&
-          summary.endedAt >= summary.startedAt
-        ? Math.round(summary.endedAt - summary.startedAt)
-        : typeof fallbackDurationMs === 'number' && fallbackDurationMs >= 0
-          ? Math.round(fallbackDurationMs)
-          : 0
-
-  if (lines.length === 0 && totalMs === 0) return undefined
 
   interface RawStep {
     kind: 'thinking' | 'tool' | 'text'
@@ -200,16 +257,24 @@ export async function analyzeRunArchive(
     failed: boolean
   }
 
-  const rawSteps: RawStep[] = []
+  const steps: RunStepEntry[] = []
   const rawEffects: RawEffect[] = []
   const toolUseIndex = new Map<
     string,
     { stepIdx: number; effectIdx: number; bucket: TimingBucket }
   >()
+  let stepCount = 0
+  let hasNonEmptyLines = false
   let hasMeasuredTimestamps = false
   let prevTs: number | undefined =
     typeof summary.startedAt === 'number' ? summary.startedAt : undefined
   const measuredBuckets: Record<TimingBucket, number> = {
+    generationMs: 0,
+    readSearchMs: 0,
+    commandMs: 0,
+    toolMs: 0,
+  }
+  const fallbackWeights: Record<TimingBucket, number> = {
     generationMs: 0,
     readSearchMs: 0,
     commandMs: 0,
@@ -227,24 +292,37 @@ export async function analyzeRunArchive(
 
   const recordStep = (step: RawStep, attributeTiming = true) => {
     if (attributeTiming) recordTiming(step.bucket, step.at)
-    rawSteps.push(step)
-    return rawSteps.length - 1
+    const stepIdx = stepCount++
+    const weight = step.bucket === 'generationMs' ? 3 : step.bucket === 'commandMs' ? 2 : 1
+    fallbackWeights[step.bucket] += weight
+    if (stepIdx < MAX_STEPS) {
+      steps.push({
+        index: stepIdx + 1,
+        kind: step.kind,
+        label: step.label,
+        ...(step.failed ? { failed: true } : {}),
+      })
+    }
+    return stepIdx
   }
 
-  for (const line of lines) {
+  const processLine = (line: string) => {
+    if (line.trim().length === 0) return
+    hasNonEmptyLines = true
+
     let msg: Record<string, unknown>
     try {
       const parsed = JSON.parse(line)
-      if (!parsed || typeof parsed !== 'object') continue
+      if (!parsed || typeof parsed !== 'object') return
       msg = parsed as Record<string, unknown>
     } catch {
-      continue
+      return
     }
 
     const ts = eventTimestamp(msg)
     if (msg.type === 'superagent.turn') {
       if (ts !== undefined) prevTs = ts
-      continue
+      return
     }
 
     if (msg.type === 'system') {
@@ -255,7 +333,7 @@ export async function analyzeRunArchive(
       } else if (ts !== undefined && prevTs === undefined) {
         prevTs = ts
       }
-      continue
+      return
     }
 
     // Claude Code stream-json
@@ -265,7 +343,7 @@ export async function analyzeRunArchive(
         const status = msg.api_error_status
         const label = status !== undefined ? `API 错误响应 (${String(status)})` : 'API 错误响应'
         recordStep({ kind: 'text', label, bucket: 'generationMs', at: ts, failed: true })
-        continue
+        return
       }
       const content = Array.isArray(message?.content) ? message.content : []
       // The elapsed time up to an assistant frame is model generation time.
@@ -294,7 +372,7 @@ export async function analyzeRunArchive(
           recordStep({ kind: 'text', label: '生成输出', bucket: 'generationMs', at: ts }, false)
         }
       }
-      continue
+      return
     }
 
     if (msg.type === 'user') {
@@ -309,7 +387,9 @@ export async function analyzeRunArchive(
           if (tracked) {
             resultBucket ??= tracked.bucket
             if (block.is_error === true) {
-              rawSteps[tracked.stepIdx].failed = true
+              if (tracked.stepIdx < steps.length) {
+                steps[tracked.stepIdx].failed = true
+              }
               rawEffects[tracked.effectIdx].failed = true
             }
           }
@@ -317,7 +397,7 @@ export async function analyzeRunArchive(
       }
       // Time between assistant tool_use and user tool_result belongs to that tool's execution bucket.
       if (resultBucket) recordTiming(resultBucket, ts)
-      continue
+      return
     }
 
     // Codex JSONL
@@ -364,7 +444,7 @@ export async function analyzeRunArchive(
       } else if (item.type === 'agent_message') {
         recordStep({ kind: 'text', label: '生成输出', bucket: 'generationMs', at: ts })
       }
-      continue
+      return
     }
 
     // pi JSONL
@@ -378,18 +458,20 @@ export async function analyzeRunArchive(
       if (typeof msg.toolCallId === 'string' && msg.toolCallId) {
         toolUseIndex.set(msg.toolCallId, { stepIdx, effectIdx, bucket: cls.bucket })
       }
-      continue
+      return
     }
 
     if (msg.type === 'tool_execution_end') {
       if (msg.isError === true && typeof msg.toolCallId === 'string') {
         const tracked = toolUseIndex.get(msg.toolCallId)
         if (tracked) {
-          rawSteps[tracked.stepIdx].failed = true
+          if (tracked.stepIdx < steps.length) {
+            steps[tracked.stepIdx].failed = true
+          }
           rawEffects[tracked.effectIdx].failed = true
         }
       }
-      continue
+      return
     }
 
     if (msg.type === 'message_end') {
@@ -399,6 +481,121 @@ export async function analyzeRunArchive(
       }
     }
   }
+
+  let hasStream = false
+  let cacheable = expectedStreamFingerprint !== undefined
+  let handle: FileHandle | undefined
+  try {
+    handle = await open(streamPath, 'r')
+    hasStream = true
+    const startStat = await handle.stat()
+    if (cacheable && formatStatFingerprint(startStat) !== expectedStreamFingerprint) {
+      cacheable = false
+    }
+    const toRead = Math.min(startStat.size, MAX_STREAM_BYTES)
+    const truncated = startStat.size > MAX_STREAM_BYTES
+    if (toRead > 0) {
+      const chunkBuf = Buffer.allocUnsafe(Math.min(STREAM_CHUNK_BYTES, toRead))
+      let offset = 0
+      let pendingUtf8: Buffer = Buffer.alloc(0)
+      let lineCarry = ''
+
+      while (offset < toRead) {
+        const want = Math.min(chunkBuf.length, toRead - offset)
+        const { bytesRead } = await handle.read(chunkBuf, 0, want, offset)
+        if (bytesRead === 0) break
+        offset += bytesRead
+
+        const slice = chunkBuf.subarray(0, bytesRead)
+        const combinedBytes = pendingUtf8.length > 0 ? Buffer.concat([pendingUtf8, slice]) : slice
+        const isLastChunk = offset >= toRead
+
+        let text: string
+        if (!isLastChunk || truncated) {
+          const complete = trimTrailingIncompleteUtf8(combinedBytes)
+          pendingUtf8 =
+            complete.length < combinedBytes.length
+              ? Buffer.from(combinedBytes.subarray(complete.length))
+              : Buffer.alloc(0)
+          text = complete.toString('utf8')
+        } else {
+          pendingUtf8 = Buffer.alloc(0)
+          text = combinedBytes.toString('utf8')
+        }
+
+        if (text.length > 0) {
+          const chunkText = lineCarry.length > 0 ? lineCarry + text : text
+          let lineStart = 0
+          let nlIdx = chunkText.indexOf('\n', lineStart)
+          while (nlIdx !== -1) {
+            const lineEnd =
+              nlIdx > lineStart && chunkText.charCodeAt(nlIdx - 1) === 0x0d ? nlIdx - 1 : nlIdx
+            if (lineEnd > lineStart) {
+              processLine(chunkText.slice(lineStart, lineEnd))
+            }
+            lineStart = nlIdx + 1
+            nlIdx = chunkText.indexOf('\n', lineStart)
+          }
+          lineCarry = lineStart < chunkText.length ? chunkText.slice(lineStart) : ''
+        }
+
+        if (offset < toRead) {
+          await yieldToEventLoop()
+        }
+      }
+
+      if (pendingUtf8.length > 0 && !truncated) {
+        lineCarry += pendingUtf8.toString('utf8')
+      }
+      if (lineCarry.length > 0) {
+        const finalLine = lineCarry.endsWith('\r') ? lineCarry.slice(0, -1) : lineCarry
+        processLine(finalLine)
+      }
+    }
+
+    if (cacheable) {
+      const endStat = await handle.stat()
+      if (formatStatFingerprint(endStat) !== expectedStreamFingerprint) {
+        cacheable = false
+      }
+    }
+  } catch (err) {
+    if (!isFsNotFound(err)) {
+      hasStream = true
+      cacheable = false
+    } else if (expectedStreamFingerprint !== 'missing') {
+      cacheable = false
+    }
+    // Reset partial stream state if an error occurred after reading some lines
+    if (steps.length > 0 || rawEffects.length > 0 || stepCount > 0 || hasNonEmptyLines) {
+      steps.length = 0
+      rawEffects.length = 0
+      stepCount = 0
+      hasNonEmptyLines = false
+      hasMeasuredTimestamps = false
+      measuredBuckets.generationMs = 0
+      measuredBuckets.readSearchMs = 0
+      measuredBuckets.commandMs = 0
+      measuredBuckets.toolMs = 0
+      fallbackWeights.generationMs = 0
+      fallbackWeights.readSearchMs = 0
+      fallbackWeights.commandMs = 0
+      fallbackWeights.toolMs = 0
+    }
+  } finally {
+    await handle?.close()
+  }
+
+  if (!hasSummary && !hasStream) return { aggregate: undefined, cacheable: false }
+
+  const summaryDurationMs =
+    typeof summary.durationMs === 'number' && summary.durationMs >= 0
+      ? Math.round(summary.durationMs)
+      : typeof summary.startedAt === 'number' &&
+          typeof summary.endedAt === 'number' &&
+          summary.endedAt >= summary.startedAt
+        ? Math.round(summary.endedAt - summary.startedAt)
+        : undefined
 
   // Deduplicate and aggregate effects
   const effectMap = new Map<string, RunEffectEntry>()
@@ -417,6 +614,34 @@ export async function analyzeRunArchive(
     }
   }
 
+  return {
+    aggregate: {
+      summaryDurationMs,
+      hasNonEmptyLines,
+      hasMeasuredTimestamps,
+      measuredBuckets,
+      fallbackWeights,
+      effects: [...effectMap.values()],
+      steps,
+      stepCount,
+    },
+    cacheable,
+  }
+}
+
+function materializeRunAnalysis(
+  aggregate: ParsedArchiveAggregate,
+  fallbackDurationMs?: number,
+): RunAnalysis | undefined {
+  const totalMs =
+    aggregate.summaryDurationMs !== undefined
+      ? aggregate.summaryDurationMs
+      : typeof fallbackDurationMs === 'number' && fallbackDurationMs >= 0
+        ? Math.round(fallbackDurationMs)
+        : 0
+
+  if (!aggregate.hasNonEmptyLines && totalMs === 0) return undefined
+
   // Compute proportional timing breakdown
   const breakdown: RunTimingBreakdown = {
     generationMs: 0,
@@ -426,13 +651,14 @@ export async function analyzeRunArchive(
     totalMs,
   }
 
+  const { measuredBuckets, fallbackWeights } = aggregate
   const measuredSum =
     measuredBuckets.generationMs +
     measuredBuckets.readSearchMs +
     measuredBuckets.commandMs +
     measuredBuckets.toolMs
 
-  if (hasMeasuredTimestamps && measuredSum > 0) {
+  if (aggregate.hasMeasuredTimestamps && measuredSum > 0) {
     const effectiveTotal = totalMs > 0 ? totalMs : Math.round(measuredSum)
     breakdown.totalMs = effectiveTotal
     breakdown.readSearchMs = Math.round(
@@ -445,23 +671,17 @@ export async function analyzeRunArchive(
       effectiveTotal - breakdown.readSearchMs - breakdown.commandMs - breakdown.toolMs,
     )
   } else if (totalMs > 0) {
-    if (rawSteps.length === 0) {
+    if (aggregate.stepCount === 0) {
       breakdown.generationMs = totalMs
     } else {
-      const weights: Record<TimingBucket, number> = {
-        generationMs: 0,
-        readSearchMs: 0,
-        commandMs: 0,
-        toolMs: 0,
-      }
-      for (const s of rawSteps) {
-        const w = s.bucket === 'generationMs' ? 3 : s.bucket === 'commandMs' ? 2 : 1
-        weights[s.bucket] += w
-      }
-      const wSum = weights.generationMs + weights.readSearchMs + weights.commandMs + weights.toolMs
-      breakdown.readSearchMs = Math.round((weights.readSearchMs / wSum) * totalMs)
-      breakdown.commandMs = Math.round((weights.commandMs / wSum) * totalMs)
-      breakdown.toolMs = Math.round((weights.toolMs / wSum) * totalMs)
+      const wSum =
+        fallbackWeights.generationMs +
+        fallbackWeights.readSearchMs +
+        fallbackWeights.commandMs +
+        fallbackWeights.toolMs
+      breakdown.readSearchMs = Math.round((fallbackWeights.readSearchMs / wSum) * totalMs)
+      breakdown.commandMs = Math.round((fallbackWeights.commandMs / wSum) * totalMs)
+      breakdown.toolMs = Math.round((fallbackWeights.toolMs / wSum) * totalMs)
       breakdown.generationMs = Math.max(
         0,
         totalMs - breakdown.readSearchMs - breakdown.commandMs - breakdown.toolMs,
@@ -469,17 +689,70 @@ export async function analyzeRunArchive(
     }
   }
 
-  const steps: RunStepEntry[] = rawSteps.slice(0, MAX_STEPS).map((s, idx) => ({
-    index: idx + 1,
-    kind: s.kind,
-    label: s.label,
-    ...(s.failed ? { failed: true } : {}),
-  }))
-
   return {
     timingBreakdown: breakdown,
-    effects: [...effectMap.values()],
-    steps,
-    stepCount: rawSteps.length,
+    effects: aggregate.effects.map((e) => ({ ...e })),
+    steps: aggregate.steps.map((s) => ({ ...s })),
+    stepCount: aggregate.stepCount,
   }
+}
+
+export async function analyzeRunArchive(
+  archiveDir: string,
+  fallbackDurationMs?: number,
+): Promise<RunAnalysis | undefined> {
+  if (!archiveDir) return undefined
+
+  const summaryPath = join(archiveDir, 'summary.json')
+  const streamPath = join(archiveDir, 'stream.jsonl')
+  const [summaryStat, streamStat] = await Promise.all([
+    statArchiveFile(summaryPath),
+    statArchiveFile(streamPath),
+  ])
+
+  if (summaryStat.status === 'missing' && streamStat.status === 'missing') {
+    analysisCache.delete(archiveDir)
+    return undefined
+  }
+
+  // Bypass caching on non-ENOENT stat errors.
+  if (summaryStat.status === 'error' || streamStat.status === 'error') {
+    const { aggregate } = await parseRunArchiveAggregate(summaryPath, streamPath, undefined)
+    return aggregate ? materializeRunAnalysis(aggregate, fallbackDurationMs) : undefined
+  }
+
+  const fingerprint = `${summaryStat.fingerprint}|${streamStat.fingerprint}`
+  const cached = analysisCache.get(archiveDir)
+  if (cached && cached.fingerprint === fingerprint) {
+    analysisCache.delete(archiveDir)
+    analysisCache.set(archiveDir, cached)
+    cacheStats.hits++
+    return materializeRunAnalysis(cached.aggregate, fallbackDurationMs)
+  }
+
+  const inFlightKey = `${archiveDir}\0${fingerprint}`
+  let pending = inFlightAnalyses.get(inFlightKey)
+  if (pending) {
+    cacheStats.deduped++
+  } else {
+    cacheStats.misses++
+    const expectedStreamFingerprint =
+      streamStat.status === 'ok' ? streamStat.fingerprint : 'missing'
+    pending = parseRunArchiveAggregate(summaryPath, streamPath, expectedStreamFingerprint)
+      .then(({ aggregate, cacheable }) => {
+        if (aggregate && cacheable) {
+          putCacheEntry(archiveDir, fingerprint, aggregate)
+        }
+        return aggregate
+      })
+      .finally(() => {
+        if (inFlightAnalyses.get(inFlightKey) === pending) {
+          inFlightAnalyses.delete(inFlightKey)
+        }
+      })
+    inFlightAnalyses.set(inFlightKey, pending)
+  }
+
+  const aggregate = await pending
+  return aggregate ? materializeRunAnalysis(aggregate, fallbackDurationMs) : undefined
 }
