@@ -8,6 +8,7 @@ import '../../../core/widgets/app_icon_button.dart';
 import '../../governance/state/governance_bloc.dart';
 import '../state/plans_bloc.dart';
 import 'plan_accept_hooks_dialog.dart';
+import 'plan_cancel_dialog.dart';
 import 'plan_editor_dialog.dart';
 
 enum _PlanHeaderMenuAction {
@@ -74,9 +75,7 @@ class _PlanHeaderActionsState extends State<PlanHeaderActions> {
           PlanExported(plan.id, writeToProject: writeToProject),
         );
       case _PlanHeaderMenuAction.cancel:
-        context.read<PlansBloc>().add(
-          PlanCancelled(plan.id, stopRunningTickets: true),
-        );
+        await confirmAndCancelPlan(context, plan);
       case _PlanHeaderMenuAction.archive:
         context.read<PlansBloc>().add(PlanArchived(plan.id));
       case _PlanHeaderMenuAction.unarchive:
