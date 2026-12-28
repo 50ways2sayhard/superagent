@@ -30,7 +30,14 @@ import {
   getPlanLatestCompletedJournalAt,
   listPlanTimelineJournal,
 } from '../../repos/journal.ts'
-import { deleteState, getState, hasState, listStateByPrefixes, setState } from '../../repos/kv.ts'
+import {
+  deleteState,
+  getState,
+  getStatesByKeys,
+  hasState,
+  listStateByPrefixes,
+  setState,
+} from '../../repos/kv.ts'
 import {
   backfillPlanProjectIdsRows,
   bindPlanStepTicket,
@@ -2925,14 +2932,25 @@ function collectPlanExecutionArtifacts(
   curatedRowsArg?: PlanArtifactRecord[],
 ): DeliverableView[] {
   const curatedRows = curatedRowsArg ?? listPlanArtifacts(c.db, row.id)
+  const titleKeys = curatedRows
+    .map((r) => r.sourceTicketId)
+    .filter((id): id is string => Boolean(id))
+    .map((id) => `ticket_title:${id}`)
+  const titleState =
+    titleKeys.length > 0 ? getStatesByKeys(c.db, titleKeys) : new Map<string, string>()
   const curatedViews = curatedRows.map((r) =>
-    planArtifactToDeliverableView(c.db, r, {
-      id: row.id,
-      slug: row.slug,
-      title: row.title,
-      project: row.projectName,
-      projectId: row.projectId,
-    }),
+    planArtifactToDeliverableView(
+      c.db,
+      r,
+      {
+        id: row.id,
+        slug: row.slug,
+        title: row.title,
+        project: row.projectName,
+        projectId: row.projectId,
+      },
+      titleState,
+    ),
   )
   const ticketDeliverables = deliverablesForTickets(c, execTicketIds)
   return combineCuratedAndTicketDeliverables(curatedRows, curatedViews, ticketDeliverables, {

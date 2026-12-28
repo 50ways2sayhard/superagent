@@ -10,9 +10,17 @@ import { join } from 'node:path'
 import type { SourceEvent } from '../../src/domain/source.ts'
 import { openHub } from '../../src/hub/hub.ts'
 import { createClientApi } from '../../src/api/http.ts'
-import { openStore } from '../../src/hub/store/db.ts'
-import { upsertPlanArtifact } from '../../src/hub/repos/plans.ts'
-import { insertReport } from '../../src/hub/repos/assignments.ts'
+import { openStore, type Db } from '../../src/hub/store/db.ts'
+import { listAllPlanArtifacts, upsertPlanArtifact } from '../../src/hub/repos/plans.ts'
+import { insertReport, listDeliverableReportRows } from '../../src/hub/repos/assignments.ts'
+import { setState } from '../../src/hub/repos/kv.ts'
+import {
+  deliverables,
+  planArtifactToDeliverableView,
+  type DeliverableFilter,
+  type DeliverableView,
+} from '../../src/hub/inspect/views.ts'
+import { getPlanDetail } from '../../src/hub/orchestration/plans/plans.ts'
 import type {
   Candidate,
   MainSession,
@@ -346,4 +354,866 @@ test('Deliverables library enriches project/plan/sourceSession, excludes handoff
   assert.equal(badPlanId.status, 400)
   const badLimit = await api({ limit: 0 })
   assert.equal(badLimit.status, 400)
+})
+
+function seedScalableDeliverablesDb(
+  ticketCount: number,
+  curatedCount: number,
+): { db: Db; planIds: number[] } {
+  const db = openStore(':memory:')
+  const planCount = 10
+  let now = 1_700_000_000_000
+  const planIds: number[] = []
+
+  for (let p = 0; p < planCount; p++) {
+    const initiator = p % 2 === 0 ? 'alice' : 'bob'
+    const res = db
+      .prepare(
+        `INSERT INTO plan (session_id, slug, title, summary, body_markdown, status, project_id, project_name, initiator, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        `sess-${p}`,
+        `plan-${p}`,
+        `Plan ${p}`,
+        `Summary ${p}`,
+        `Body ${p}`,
+        `proj_${p % 3}`,
+        `project-${p % 3}`,
+        initiator,
+        now,
+        now,
+      )
+    planIds.push(Number(res.lastInsertRowid))
+  }
+
+  const ticketIdsByPlan = new Map<number, string[]>()
+  const reportIdsByTicket = new Map<string, number[]>()
+
+  for (let i = 0; i < ticketCount; i++) {
+    const planId = planIds[i % planCount]
+    const initiator = i % 2 === 0 ? 'alice' : 'bob'
+    const ticketId = `T-${String(i).padStart(4, '0')}`
+    const placement = JSON.stringify({
+      role: i % 2 === 0 ? 'coder' : 'writer',
+      projectId: `proj_${i % 3}`,
+      project: `project-${i % 3}`,
+      initiator,
+    })
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at, plan_id)
+       VALUES (?, ?, '{}', '[]', '{}', ?, ?, ?)`,
+    ).run(ticketId, `t-${i}`, placement, now, planId)
+    setState(db, `ticket_title:${ticketId}`, `Ticket Title ${i}`)
+
+    const list = ticketIdsByPlan.get(planId) ?? []
+    list.push(ticketId)
+    ticketIdsByPlan.set(planId, list)
+
+    const repIds: number[] = []
+    for (let r = 0; r < 2; r++) {
+      const assignmentId = `A-${ticketId}-${r}`
+      db.prepare(
+        `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+         VALUES (?, ?, 'work', 'done', '', ?)`,
+      ).run(assignmentId, ticketId, (now += 10))
+      const repId = insertReport(db, {
+        ticketId,
+        assignmentId,
+        origin: 'role',
+        status: 'ready',
+        data: {
+          status: 'ready',
+          summary: `Summary ${i}-${r}`,
+          deliverable: {
+            kind: r === 0 ? 'document' : 'report',
+            title: `Deliverable ${i}-${r}`,
+            body: `Detailed deliverable body for ticket ${i} run ${r}.`,
+            links: [`https://example.com/${i}/${r}`],
+          },
+          files: [`src/file-${i}-${r}.ts`],
+        },
+        at: (now += 10),
+      })
+      repIds.push(repId)
+    }
+    reportIdsByTicket.set(ticketId, repIds)
+  }
+
+  for (let c = 0; c < curatedCount; c++) {
+    const planId = planIds[c % planCount]
+    const planTickets = ticketIdsByPlan.get(planId)!
+    const sourceTicketId = planTickets[c % planTickets.length]
+    const sourceReportId = reportIdsByTicket.get(sourceTicketId)![0]
+    upsertPlanArtifact(db, {
+      planId,
+      key: `artifact-${c}`,
+      kind: 'document',
+      title: `Curated Artifact ${c}`,
+      body: `Curated body ${c}`,
+      sourceTicketId,
+      sourceReportId,
+      role: c % 2 === 0 ? 'coder' : 'writer',
+      at: (now += 10),
+    })
+  }
+
+  return { db, planIds }
+}
+
+function instrumentDb<T>(
+  db: Db,
+  fn: () => T,
+): {
+  result: T
+  totalQueries: number
+  singleTitleGets: number
+  titleQueries: number
+  reportRowsLoaded: number
+  artifactRowsLoaded: number
+  fullArtifactSelects: number
+} {
+  let totalQueries = 0
+  let singleTitleGets = 0
+  let titleQueries = 0
+  let reportRowsLoaded = 0
+  let artifactRowsLoaded = 0
+  let fullArtifactSelects = 0
+
+  const origPrepare = db.prepare.bind(db)
+  db.prepare = ((sql: string) => {
+    const stmt = origPrepare(sql)
+    const origAll = stmt.all.bind(stmt)
+    const origGet = stmt.get.bind(stmt)
+    stmt.all = ((...params: unknown[]) => {
+      totalQueries++
+      if (
+        sql.includes('hub_state') &&
+        params.some(
+          (p) => String(p).startsWith('ticket_title:') || String(p).includes('ticket\\_title:'),
+        )
+      ) {
+        titleQueries++
+      }
+      if (/SELECT\s+pa\.\*/i.test(sql)) fullArtifactSelects++
+      const rows = origAll(...(params as Parameters<typeof origAll>))
+      if (/\bFROM\s+report\b/i.test(sql)) reportRowsLoaded += rows.length
+      if (/\bFROM\s+plan_artifact\b/i.test(sql)) artifactRowsLoaded += rows.length
+      return rows
+    }) as typeof stmt.all
+    stmt.get = ((...params: unknown[]) => {
+      totalQueries++
+      if (sql.includes('hub_state') && params.some((p) => String(p).startsWith('ticket_title:'))) {
+        singleTitleGets++
+        titleQueries++
+      }
+      return origGet(...(params as Parameters<typeof origGet>))
+    }) as typeof stmt.get
+    return stmt
+  }) as Db['prepare']
+
+  try {
+    const result = fn()
+    return {
+      result,
+      totalQueries,
+      singleTitleGets,
+      titleQueries,
+      reportRowsLoaded,
+      artifactRowsLoaded,
+      fullArtifactSelects,
+    }
+  } finally {
+    db.prepare = origPrepare
+  }
+}
+
+test('Deliverables SQL pushdown matches full-scan parity across planId, curated, initiator, limit, PR inheritance, PR merge collapsing, handoffs, and legacy DBs', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  let now = 1_700_000_000_000
+  const insertPlanRow = (opts: {
+    slug: string
+    title: string
+    initiator: string
+    projectId?: string | null
+    projectName?: string | null
+  }) => {
+    const res = db
+      .prepare(
+        `INSERT INTO plan (session_id, slug, title, summary, body_markdown, status, project_id, project_name, initiator, created_at, updated_at)
+         VALUES (?, ?, ?, 'sum', 'body', 2, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        `sess-${opts.slug}`,
+        opts.slug,
+        opts.title,
+        opts.projectId ?? null,
+        opts.projectName ?? null,
+        opts.initiator,
+        now,
+        now,
+      )
+    return Number(res.lastInsertRowid)
+  }
+
+  const planA = insertPlanRow({
+    slug: 'plan-a',
+    title: 'Plan A',
+    initiator: '  alice  ',
+    projectId: null,
+    projectName: null,
+  })
+  const planB = insertPlanRow({
+    slug: 'plan-b',
+    title: 'Plan B',
+    initiator: 'bob',
+    projectId: 'proj_beta',
+    projectName: 'beta',
+  })
+
+  const addTicket = (opts: {
+    id: string
+    planId?: number | null
+    placement?: string | null
+    mandate?: Record<string, unknown>
+    title?: string
+  }) => {
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at, plan_id)
+       VALUES (?, ?, '{}', '[]', ?, ?, ?, ?)`,
+    ).run(
+      opts.id,
+      opts.id.toLowerCase(),
+      JSON.stringify(opts.mandate ?? {}),
+      opts.placement ?? null,
+      now,
+      opts.planId ?? null,
+    )
+    if (opts.title) setState(db, `ticket_title:${opts.id}`, opts.title)
+  }
+
+  const addReadyReport = (
+    ticketId: string,
+    assignmentSuffix: string,
+    data: Record<string, unknown>,
+    at: number,
+  ) => {
+    const assignmentId = `A-${ticketId}-${assignmentSuffix}`
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, 'work', 'done', '', ?)`,
+    ).run(assignmentId, ticketId, at)
+    return insertReport(db, {
+      ticketId,
+      assignmentId,
+      origin: 'role',
+      status: 'ready',
+      data: { status: 'ready', summary: 'ok', ...data },
+      at,
+    })
+  }
+
+  // 1. Non-longLived ticket whose earlier report has a PR (farther back in time) and newer report omits PR.
+  addTicket({
+    id: 'T-INHERIT',
+    planId: planA,
+    placement: JSON.stringify({
+      role: 'coder',
+      projectId: 'proj_alpha',
+      project: 'alpha',
+      initiator: '  alice  ',
+    }),
+    title: 'PR Inheritance Ticket',
+  })
+  addReadyReport(
+    'T-INHERIT',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/42',
+      deliverable: { title: 'Initial PR', body: 'Opened PR' },
+    },
+    (now += 100),
+  )
+
+  // 2. Source ticket for curated artifact (provides project/links/files enrichment to planA with NULL project).
+  addTicket({
+    id: 'T-CURATED-SRC',
+    planId: planA,
+    placement: JSON.stringify({
+      role: 'coder',
+      projectId: 'proj_alpha',
+      project: 'alpha',
+      initiator: 'alice',
+    }),
+    title: 'Curated Source Ticket',
+  })
+  const curatedSourceReportId = addReadyReport(
+    'T-CURATED-SRC',
+    '1',
+    {
+      deliverable: {
+        kind: 'document',
+        title: 'Raw Source Doc',
+        body: 'Raw body',
+        links: ['https://example.com/from-report'],
+      },
+      files: ['docs/spec.md'],
+    },
+    (now += 100),
+  )
+
+  // 3. Multiple tickets sharing the same normalized PR (tests mergeDeliverablesByPr collapsing with limit).
+  for (let i = 0; i < 4; i++) {
+    const id = `T-SHARED-PR-${i}`
+    addTicket({
+      id,
+      planId: planA,
+      placement: JSON.stringify({ role: 'coder', project: 'alpha', initiator: 'alice' }),
+      title: `Shared PR ${i}`,
+    })
+    addReadyReport(
+      id,
+      '1',
+      {
+        pr:
+          i % 2 === 0
+            ? 'https://github.com/org/repo/pull/99'
+            : 'https://GITHUB.COM/org/repo/pull/99/files',
+        deliverable: {
+          title: `Shared PR Deliverable ${i}`,
+          body: `shared-pr body ${i}`,
+          links: [`https://example.com/shared-${i}`],
+        },
+      },
+      (now += 100),
+    )
+  }
+
+  // 4. Ticket in planB for bob + malformed placements to verify SQL initiator parity.
+  addTicket({
+    id: 'T-BOB-1',
+    planId: planB,
+    placement: JSON.stringify({
+      role: 'writer',
+      projectId: 'proj_beta',
+      project: 'beta',
+      initiator: 'bob',
+    }),
+    title: 'Bob Ticket',
+  })
+  addReadyReport(
+    'T-BOB-1',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/777/files',
+      deliverable: {
+        kind: 'report',
+        title: 'Bob PR Report',
+        body: 'Bob report',
+        links: ['https://example.com/bob'],
+      },
+      files: ['bob.md'],
+    },
+    (now += 100),
+  )
+
+  addTicket({
+    id: 'T-BAD-JSON',
+    planId: planA,
+    placement: '{not-valid-json',
+    title: 'Bad JSON Placement',
+  })
+  addReadyReport(
+    'T-BAD-JSON',
+    '1',
+    { deliverable: { kind: 'document', title: 'Bad JSON Doc', body: 'body' } },
+    (now += 100),
+  )
+
+  addTicket({
+    id: 'T-NUM-INITIATOR',
+    planId: planA,
+    placement: JSON.stringify({ role: 'coder', initiator: 12345 }),
+    title: 'Numeric Initiator',
+  })
+  addReadyReport(
+    'T-NUM-INITIATOR',
+    '1',
+    { deliverable: { kind: 'document', title: 'Numeric Initiator Doc', body: 'body' } },
+    (now += 100),
+  )
+
+  // 5. Many filler tickets in planA so bounded keyset batching spans multiple batches before hitting T-INHERIT's earlier report.
+  for (let i = 0; i < 45; i++) {
+    const id = `T-FILL-${i}`
+    addTicket({
+      id,
+      planId: planA,
+      placement: JSON.stringify({ role: 'coder', project: 'alpha', initiator: 'alice' }),
+      title: `Filler ${i}`,
+    })
+    addReadyReport(
+      id,
+      '1',
+      {
+        deliverable: {
+          kind: 'document',
+          title: `Filler Doc ${i}`,
+          body: `Filler body ${i}`,
+        },
+      },
+      (now += 10),
+    )
+  }
+
+  // Newer report for T-INHERIT without a PR — must inherit PR #42 from its much older report!
+  addReadyReport(
+    'T-INHERIT',
+    '2',
+    {
+      deliverable: {
+        title: 'Follow-up Summary Without PR',
+        body: 'Updated after review',
+      },
+    },
+    (now += 100),
+  )
+
+  // Curated artifacts:
+  // - One linked to T-CURATED-SRC (updated much later than its source report)
+  upsertPlanArtifact(db, {
+    planId: planA,
+    key: 'curated-enriched',
+    kind: 'document',
+    title: 'Curated Enriched Doc',
+    body: 'Curated body',
+    links: ['https://example.com/from-curated'],
+    sourceTicketId: 'T-CURATED-SRC',
+    sourceReportId: curatedSourceReportId,
+    role: 'coder',
+    at: (now += 100),
+  })
+  // - One in planB matched only by normalized PR (no sourceTicketId)
+  upsertPlanArtifact(db, {
+    planId: planB,
+    key: 'curated-pr-only',
+    kind: 'pr',
+    title: 'Curated Bob PR',
+    pr: 'https://github.com/org/repo/pull/777',
+    role: 'writer',
+    at: (now += 100),
+  })
+  // - Malformed handoff curated row directly in DB (must stay excluded)
+  db.prepare(
+    `INSERT INTO plan_artifact (plan_id, key, kind, title, body, links_json, created_at, updated_at)
+     VALUES (?, 'bad-handoff', 'handoff', 'Curated Handoff', 'hidden', '[]', ?, ?)`,
+  ).run(planA, (now += 100), now)
+
+  const ctx = { db, now: () => now }
+
+  // Verify T-INHERIT inherited PR #42 even under small limit (bounded batching).
+  const top5PlanA = deliverables(ctx, { planId: planA, limit: 5 })
+  const inherited = top5PlanA.find((d) => d.ticketId === 'T-INHERIT')
+  assert.ok(inherited, 'T-INHERIT should be in top 5 deliverables')
+  assert.equal(inherited.pr, 'https://github.com/org/repo/pull/42')
+  assert.equal(inherited.kind, 'pr')
+
+  // Verify curated enrichment preserved links, files, project, and projectId.
+  const curatedOnly = deliverables(ctx, { curated: true })
+  const enriched = curatedOnly.find((d) => d.title === 'Curated Enriched Doc')!
+  assert.ok(enriched)
+  assert.equal(enriched.project, 'alpha')
+  assert.equal(enriched.projectId, 'proj_alpha')
+  assert.deepEqual(enriched.files, ['docs/spec.md'])
+  assert.deepEqual(enriched.links.sort(), [
+    'https://example.com/from-curated',
+    'https://example.com/from-report',
+  ])
+  const bobCurated = curatedOnly.find((d) => d.title === 'Curated Bob PR')!
+  assert.ok(bobCurated)
+  assert.deepEqual(bobCurated.files, ['bob.md'])
+  assert.deepEqual(bobCurated.links, ['https://example.com/bob'])
+
+  // Verify curated: false excludes both curated artifacts AND the ticket deliverables deduplicated by them.
+  const uncurated = deliverables(ctx, { curated: false })
+  assert.ok(!uncurated.some((d) => d.curated))
+  assert.ok(!uncurated.some((d) => d.reportId === curatedSourceReportId))
+  assert.ok(!uncurated.some((d) => d.ticketId === 'T-BOB-1'))
+
+  // Verify empty/whitespace initiator short-circuits to [].
+  assert.deepEqual(deliverables(ctx, { initiator: '' }), [])
+  assert.deepEqual(deliverables(ctx, { initiator: '   ' }), [])
+
+  // Compare SQL-pushed-down deliverables against unfiltered full-scan reference across filter combinations.
+  const fullScanReference = (filter: DeliverableFilter): DeliverableView[] => {
+    const all = deliverables(ctx)
+    const scopedInitiator = filter.initiator !== undefined ? filter.initiator.trim() : undefined
+    if (scopedInitiator !== undefined) {
+      if (!scopedInitiator) return []
+      // For initiator-scoped queries, compare against unfiltered deliverables with initiator applied without limit.
+      const unlim = deliverables(ctx, { ...filter, limit: undefined })
+      return typeof filter.limit === 'number' && filter.limit > 0
+        ? unlim.slice(0, Math.floor(filter.limit))
+        : unlim
+    }
+    const filtered = all.filter((d) => {
+      if (filter.planId !== undefined && d.planId !== filter.planId) return false
+      if (filter.curated !== undefined && Boolean(d.curated) !== filter.curated) return false
+      if (filter.project !== undefined) {
+        const target = filter.project.trim().toLowerCase()
+        if (
+          target &&
+          (d.project?.toLowerCase() ?? '') !== target &&
+          (d.projectId?.toLowerCase() ?? '') !== target
+        ) {
+          return false
+        }
+      }
+      if (filter.kind !== undefined) {
+        const allowed = Array.isArray(filter.kind) ? filter.kind : [filter.kind]
+        if (allowed.length > 0 && (!d.kind || !allowed.includes(d.kind))) return false
+      }
+      if (filter.query !== undefined) {
+        const q = filter.query.trim().toLowerCase()
+        if (q) {
+          const hay = [
+            d.title ?? '',
+            d.body ?? '',
+            d.ticketTitle ?? '',
+            d.ticketId,
+            d.project ?? '',
+            d.role ?? '',
+            d.planTitle ?? '',
+            d.planSlug ?? '',
+            d.kind ?? '',
+            d.pr ?? '',
+            d.filePath ?? '',
+            ...(d.files ?? []),
+            ...d.links,
+          ]
+            .join(' ')
+            .toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+      }
+      return true
+    })
+    return typeof filter.limit === 'number' && filter.limit > 0
+      ? filtered.slice(0, Math.floor(filter.limit))
+      : filtered
+  }
+
+  const filterCases: DeliverableFilter[] = [
+    { planId: planA },
+    { planId: planA, limit: 3 },
+    { planId: planA, limit: 10 },
+    { planId: planB },
+    { planId: 999999 },
+    { curated: true },
+    { curated: true, limit: 1 },
+    { curated: true, planId: planA },
+    { curated: true, project: 'alpha' },
+    { curated: false },
+    { curated: false, limit: 3 },
+    { curated: false, planId: planA, limit: 5 },
+    { initiator: 'alice', limit: 5 },
+    { initiator: '  alice  ', limit: 5 },
+    { initiator: 'bob', limit: 5 },
+    { planId: planA, curated: true, initiator: 'alice', limit: 2 },
+    { planId: planA, curated: false, initiator: 'alice', limit: 5 },
+    { kind: 'pr', limit: 3 },
+    { query: 'shared-pr', limit: 2 },
+    { project: 'alpha', limit: 5 },
+    { query: 'alpha', limit: 5 },
+    { query: 'docs/spec.md', limit: 5 },
+    { limit: 1 },
+    { limit: 2 },
+    { limit: 10 },
+  ]
+  for (const fc of filterCases) {
+    assert.deepEqual(
+      deliverables(ctx, fc),
+      fullScanReference(fc),
+      `SQL pushdown mismatch for filter ${JSON.stringify(fc)}`,
+    )
+  }
+
+  // Fractional limits in (0, 1) must safely return [] without crashing.
+  assert.deepEqual(deliverables(ctx, { limit: 0.5 }), [])
+  assert.deepEqual(deliverables(ctx, { curated: true, limit: 0.5 }), [])
+  assert.deepEqual(deliverables(ctx, { curated: false, limit: 0.5 }), [])
+
+  // Cross-batch shared-PR merge parity: newer ticket S2 (above Batch 1 filler) shares PR #555 with older ticket S1 (behind filler).
+  const oldAt = 1_699_999_999_000
+  addTicket({
+    id: 'T-CROSS-PR-OLD',
+    planId: planA,
+    placement: JSON.stringify({ role: 'coder', project: 'alpha', initiator: 'alice' }),
+    title: 'Cross PR Old',
+  })
+  addReadyReport(
+    'T-CROSS-PR-OLD',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/555',
+      deliverable: {
+        kind: 'pr',
+        title: 'Older Cross PR Report',
+        body: 'older body',
+        links: ['https://example.com/cross-old'],
+      },
+      files: ['src/cross-old-only.ts'],
+    },
+    oldAt,
+  )
+  addTicket({
+    id: 'T-CROSS-PR-NEW',
+    planId: planA,
+    placement: JSON.stringify({ role: 'coder', project: 'alpha', initiator: 'alice' }),
+    title: 'Cross PR New',
+  })
+  addReadyReport(
+    'T-CROSS-PR-NEW',
+    '1',
+    {
+      pr: 'https://GITHUB.COM/org/repo/pull/555/files',
+      deliverable: {
+        kind: 'pr',
+        title: 'Newer Cross PR Report',
+        body: 'newer body',
+        links: ['https://example.com/cross-new'],
+      },
+    },
+    (now += 100),
+  )
+  for (const fc of [{ limit: 5 }, { query: 'src/cross-old-only.ts', limit: 5 }]) {
+    assert.deepEqual(
+      deliverables(ctx, fc),
+      fullScanReference(fc),
+      `cross-batch PR merge mismatch for ${JSON.stringify(fc)}`,
+    )
+  }
+  const crossTop = deliverables(ctx, { limit: 5 }).find((d) => d.ticketId === 'T-CROSS-PR-NEW')
+  assert.ok(crossTop)
+  assert.deepEqual(crossTop.files, ['src/cross-old-only.ts'])
+  assert.deepEqual(crossTop.links.sort(), [
+    'https://example.com/cross-new',
+    'https://example.com/cross-old',
+  ])
+
+  // Curated artifact with BOTH sourceTicketId AND pr shared with a sibling ticket outside sourceTicketId.
+  addTicket({
+    id: 'T-CURATED-BOTH-SRC',
+    planId: planA,
+    placement: JSON.stringify({ role: 'coder', project: 'alpha', initiator: 'alice' }),
+    title: 'Curated Both Source',
+  })
+  const bothSrcReportId = addReadyReport(
+    'T-CURATED-BOTH-SRC',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/888',
+      deliverable: { title: 'Both Source', body: 'source body' },
+      files: ['docs/from-src.md'],
+    },
+    oldAt + 1,
+  )
+  addTicket({
+    id: 'T-CURATED-BOTH-SIB',
+    planId: planA,
+    placement: JSON.stringify({ role: 'coder', project: 'alpha', initiator: 'alice' }),
+    title: 'Curated Both Sibling',
+  })
+  addReadyReport(
+    'T-CURATED-BOTH-SIB',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/888/files',
+      deliverable: {
+        title: 'Both Sibling',
+        body: 'sib body',
+        links: ['https://example.com/both-sib'],
+      },
+      files: ['docs/from-sib.md'],
+    },
+    oldAt + 2,
+  )
+  upsertPlanArtifact(db, {
+    planId: planA,
+    key: 'curated-both',
+    kind: 'pr',
+    title: 'Curated Both PR',
+    pr: 'https://github.com/org/repo/pull/888',
+    sourceTicketId: 'T-CURATED-BOTH-SRC',
+    sourceReportId: bothSrcReportId,
+    role: 'coder',
+    at: (now += 100),
+  })
+  for (const fc of [{ curated: true }, { curated: true, limit: 5 }, { limit: 5 }]) {
+    assert.deepEqual(
+      deliverables(ctx, fc),
+      fullScanReference(fc),
+      `curated sourceTicketId+pr mismatch for ${JSON.stringify(fc)}`,
+    )
+  }
+  const curatedBothView = deliverables(ctx, { curated: true }).find(
+    (d) => d.title === 'Curated Both PR',
+  )
+  assert.ok(curatedBothView)
+  assert.deepEqual(curatedBothView.files?.sort(), ['docs/from-sib.md', 'docs/from-src.md'])
+  assert.deepEqual(curatedBothView.links, ['https://example.com/both-sib'])
+
+  // Equal-updated_at curated tie-breaker must match JS order (pa.id ASC via negative reportId DESC).
+  const tieAt = (now += 1000)
+  upsertPlanArtifact(db, {
+    planId: planA,
+    key: 'tie-first',
+    kind: 'document',
+    title: 'Tie First',
+    body: 'first',
+    role: 'coder',
+    at: tieAt,
+  })
+  upsertPlanArtifact(db, {
+    planId: planA,
+    key: 'tie-second',
+    kind: 'document',
+    title: 'Tie Second',
+    body: 'second',
+    role: 'coder',
+    at: tieAt,
+  })
+  const tieFull = deliverables(ctx, { curated: true }).slice(0, 1)
+  const tieLimited = deliverables(ctx, { curated: true, limit: 1 })
+  assert.equal(tieFull[0].title, 'Tie First')
+  assert.deepEqual(tieLimited, tieFull)
+
+  // Verify planArtifactToDeliverableView fallback still works when titleState is omitted.
+  const rawArtifacts = listAllPlanArtifacts(db, { planId: planA, excludeHandoff: true })
+  assert.equal(rawArtifacts.length, 4)
+  const enrichedRaw = rawArtifacts.find((r) => r.key === 'curated-enriched')!
+  assert.ok(enrichedRaw)
+  const fallbackView = planArtifactToDeliverableView(db, enrichedRaw, {
+    id: enrichedRaw.planId,
+    slug: enrichedRaw.planSlug,
+    title: enrichedRaw.planTitle,
+  })
+  assert.equal(fallbackView.ticketTitle, 'Curated Source Ticket')
+
+  // Verify legacy DB without `plan` / `plan_artifact` tables works when planId is omitted and returns [] when planId is set.
+  const legacyDb = openStore(':memory:')
+  t.after(() => legacyDb.close())
+  legacyDb.exec('PRAGMA foreign_keys = OFF')
+  legacyDb.exec(
+    'DROP TABLE plan_artifact; DROP TABLE plan_step_dep; DROP TABLE plan_step; DROP TABLE plan;',
+  )
+  legacyDb
+    .prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+       VALUES ('T-LEG', 't-leg', '{}', '[]', '{}', ?, 1000)`,
+    )
+    .run(JSON.stringify({ initiator: 'alice' }))
+  legacyDb
+    .prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES ('A-LEG-1', 'T-LEG', 'work', 'done', '', 1000)`,
+    )
+    .run()
+  insertReport(legacyDb, {
+    ticketId: 'T-LEG',
+    assignmentId: 'A-LEG-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: { kind: 'document', title: 'Legacy Doc', body: 'ok' },
+    },
+    at: 2000,
+  })
+  const legacyCtx = { db: legacyDb, now: () => 3000 }
+  assert.equal(deliverables(legacyCtx).length, 1)
+  assert.equal(deliverables(legacyCtx, { initiator: 'alice', limit: 5 }).length, 1)
+  assert.deepEqual(deliverables(legacyCtx, { planId: 1 }), [])
+  assert.deepEqual(listDeliverableReportRows(legacyDb, { planId: 1 }), [])
+})
+
+test('Deliverables SQL pushdown eliminates per-artifact ticket_title N+1 queries and avoids loading all workspace reports', (t) => {
+  const { db, planIds } = seedScalableDeliverablesDb(500, 100)
+  t.after(() => db.close())
+  const targetPlanId = planIds[0]
+  const ctx = { db, now: () => 1_800_000_000_000 }
+
+  // 1. deliverables({ planId, limit: 10 })
+  const planMetrics = instrumentDb(db, () => deliverables(ctx, { planId: targetPlanId, limit: 10 }))
+  assert.equal(planMetrics.result.length, 10)
+  assert.ok(planMetrics.result.every((d) => d.planId === targetPlanId))
+  assert.equal(
+    planMetrics.singleTitleGets,
+    0,
+    'must not run per-artifact ticket_title getState queries',
+  )
+  assert.ok(
+    planMetrics.titleQueries <= 4,
+    `expected batched title queries <= 4, got ${planMetrics.titleQueries}`,
+  )
+  assert.ok(
+    planMetrics.reportRowsLoaded < 200,
+    `expected bounded report rows loaded (< 200 of 1000), got ${planMetrics.reportRowsLoaded}`,
+  )
+  assert.equal(
+    planMetrics.artifactRowsLoaded,
+    10,
+    'must only load curated artifacts for target plan',
+  )
+
+  // 2. deliverables({ curated: true, limit: 20 })
+  const curatedMetrics = instrumentDb(db, () => deliverables(ctx, { curated: true, limit: 20 }))
+  assert.equal(curatedMetrics.result.length, 20)
+  assert.ok(curatedMetrics.result.every((d) => d.curated === true))
+  assert.equal(
+    curatedMetrics.singleTitleGets,
+    0,
+    'must not run per-artifact ticket_title getState queries',
+  )
+  assert.ok(
+    curatedMetrics.titleQueries <= 2,
+    `expected batched title queries <= 2, got ${curatedMetrics.titleQueries}`,
+  )
+  assert.ok(
+    curatedMetrics.reportRowsLoaded <= 40,
+    `expected only enrichment reports loaded (<= 40 of 1000), got ${curatedMetrics.reportRowsLoaded}`,
+  )
+  assert.equal(curatedMetrics.artifactRowsLoaded, 20, 'must push LIMIT into plan_artifact query')
+
+  // 3. deliverables({ curated: false, limit: 10 })
+  const uncuratedMetrics = instrumentDb(db, () => deliverables(ctx, { curated: false, limit: 10 }))
+  assert.equal(uncuratedMetrics.result.length, 10)
+  assert.ok(uncuratedMetrics.result.every((d) => !d.curated))
+  assert.equal(uncuratedMetrics.singleTitleGets, 0)
+  assert.equal(
+    uncuratedMetrics.fullArtifactSelects,
+    0,
+    'curated: false must not load full plan_artifact rows',
+  )
+  assert.ok(
+    uncuratedMetrics.reportRowsLoaded < 200,
+    `expected bounded report rows loaded (< 200 of 1000), got ${uncuratedMetrics.reportRowsLoaded}`,
+  )
+
+  // 4. Empty initiator short-circuits with 0 SQLite queries
+  const emptyInitMetrics = instrumentDb(db, () => deliverables(ctx, { initiator: '   ' }))
+  assert.deepEqual(emptyInitMetrics.result, [])
+  assert.equal(emptyInitMetrics.totalQueries, 0)
+
+  // 5. getPlanDetail / collectPlanExecutionArtifacts also batches ticket_title lookups
+  const planDetailMetrics = instrumentDb(db, () => getPlanDetail(ctx, targetPlanId))
+  assert.ok(planDetailMetrics.result)
+  assert.equal(
+    planDetailMetrics.singleTitleGets,
+    0,
+    'getPlanDetail must not run per-artifact ticket_title getState queries',
+  )
 })

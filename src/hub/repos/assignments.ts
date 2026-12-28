@@ -9,7 +9,7 @@ import type {
 } from '../../protocol/assignment.ts'
 import type { Db } from '../store/db.ts'
 import { tableExists } from './kv.ts'
-import { forEachStringIdChunk } from './sql.ts'
+import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
 
 export interface ReportSummaryRow {
   id: number
@@ -1240,15 +1240,62 @@ function mapDeliverableRow(r: RawDeliverableRow): DeliverableReportRow {
   }
 }
 
-export function listDeliverableReportRows(db: Db, ticketId?: string): DeliverableReportRow[] {
-  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, tableExists(db, 'plan'))
-  const rows = ticketId
-    ? (db
-        .prepare(`${baseSql} AND r.ticket_id = ? ORDER BY r.at DESC, r.id DESC`)
-        .all(ticketId) as unknown as RawDeliverableRow[])
-    : (db
-        .prepare(`${baseSql} ORDER BY r.at DESC, r.id DESC`)
-        .all() as unknown as RawDeliverableRow[])
+const INITIATOR_PLACEMENT_SQL =
+  "t.placement IS NOT NULL AND json_valid(t.placement) AND json_type(t.placement, '$.initiator') = 'text' AND trim(json_extract(t.placement, '$.initiator')) = ?"
+
+export interface DeliverableReportRowFilter {
+  ticketId?: string
+  planId?: number
+  initiator?: string
+  limit?: number
+  beforeAt?: number
+  beforeId?: number
+}
+
+export function listDeliverableReportRows(
+  db: Db,
+  ticketIdOrFilter?: string | DeliverableReportRowFilter,
+): DeliverableReportRow[] {
+  const filter: DeliverableReportRowFilter =
+    typeof ticketIdOrFilter === 'string' ? { ticketId: ticketIdOrFilter } : (ticketIdOrFilter ?? {})
+  const trimmedInitiator = filter.initiator !== undefined ? filter.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return []
+  const hasPlanTable = tableExists(db, 'plan')
+  if (typeof filter.planId === 'number' && !hasPlanTable) return []
+
+  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, hasPlanTable)
+  const clauses: string[] = []
+  const params: (string | number)[] = []
+
+  if (filter.ticketId) {
+    clauses.push('r.ticket_id = ?')
+    params.push(filter.ticketId)
+  }
+  if (typeof filter.planId === 'number') {
+    clauses.push('t.plan_id = ?')
+    params.push(filter.planId)
+  }
+  if (trimmedInitiator !== undefined) {
+    clauses.push(INITIATOR_PLACEMENT_SQL)
+    params.push(trimmedInitiator)
+  }
+  if (typeof filter.beforeAt === 'number' && typeof filter.beforeId === 'number') {
+    clauses.push('(r.at < ? OR (r.at = ? AND r.id < ?))')
+    params.push(filter.beforeAt, filter.beforeAt, filter.beforeId)
+  }
+
+  const extraWhere = clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : ''
+  const flooredLimit =
+    typeof filter.limit === 'number' && Number.isFinite(filter.limit) && filter.limit > 0
+      ? Math.floor(filter.limit)
+      : undefined
+  if (flooredLimit === 0) return []
+  const limitSql = flooredLimit !== undefined ? ' LIMIT ?' : ''
+  if (flooredLimit !== undefined) params.push(flooredLimit)
+
+  const rows = db
+    .prepare(`${baseSql}${extraWhere} ORDER BY r.at DESC, r.id DESC${limitSql}`)
+    .all(...params) as unknown as RawDeliverableRow[]
   return rows.map(mapDeliverableRow)
 }
 
@@ -1256,22 +1303,144 @@ function queryReportRowsForTickets(
   db: Db,
   statusCondition: string,
   ticketIds: string[],
+  opts?: { planId?: number; initiator?: string },
 ): DeliverableReportRow[] {
-  const uniqueIds = [...new Set(ticketIds.filter(Boolean))]
-  if (uniqueIds.length === 0) return []
-  const baseSql = reportRowsBaseSql(statusCondition, tableExists(db, 'plan'))
-  const placeholders = uniqueIds.map(() => '?').join(', ')
-  const rows = db
-    .prepare(`${baseSql} AND r.ticket_id IN (${placeholders}) ORDER BY r.at DESC, r.id DESC`)
-    .all(...uniqueIds) as unknown as RawDeliverableRow[]
-  return rows.map(mapDeliverableRow)
+  if (ticketIds.length === 0) return []
+  const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return []
+  const hasPlanTable = tableExists(db, 'plan')
+  if (typeof opts?.planId === 'number' && !hasPlanTable) return []
+
+  const baseSql = reportRowsBaseSql(statusCondition, hasPlanTable)
+  const extraClauses: string[] = []
+  const extraParams: (string | number)[] = []
+  if (typeof opts?.planId === 'number') {
+    extraClauses.push('t.plan_id = ?')
+    extraParams.push(opts.planId)
+  }
+  if (trimmedInitiator !== undefined) {
+    extraClauses.push(INITIATOR_PLACEMENT_SQL)
+    extraParams.push(trimmedInitiator)
+  }
+  const extraWhere = extraClauses.length > 0 ? ` AND ${extraClauses.join(' AND ')}` : ''
+
+  const out: DeliverableReportRow[] = []
+  let chunkCount = 0
+  forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    chunkCount++
+    const rows = db
+      .prepare(
+        `${baseSql} AND r.ticket_id IN (${placeholders})${extraWhere} ORDER BY r.at DESC, r.id DESC`,
+      )
+      .all(...chunk, ...extraParams) as unknown as RawDeliverableRow[]
+    for (const r of rows) out.push(mapDeliverableRow(r))
+  })
+  if (chunkCount > 1) {
+    out.sort((a, b) => b.at - a.at || b.id - a.id)
+  }
+  return out
 }
 
 export function listDeliverableReportRowsForTickets(
   db: Db,
   ticketIds: string[],
+  opts?: { planId?: number; initiator?: string },
 ): DeliverableReportRow[] {
-  return queryReportRowsForTickets(db, DELIVERABLE_STATUS_SQL, ticketIds)
+  return queryReportRowsForTickets(db, DELIVERABLE_STATUS_SQL, ticketIds, opts)
+}
+
+export function listDeliverableReportRowsForPlans(
+  db: Db,
+  planIds: readonly number[],
+  opts?: { initiator?: string },
+): DeliverableReportRow[] {
+  if (planIds.length === 0) return []
+  const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return []
+  if (!tableExists(db, 'plan')) return []
+
+  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, true)
+  const extraWhere = trimmedInitiator !== undefined ? ` AND ${INITIATOR_PLACEMENT_SQL}` : ''
+  const extraParams = trimmedInitiator !== undefined ? [trimmedInitiator] : []
+  const out: DeliverableReportRow[] = []
+  let chunkCount = 0
+  forEachPositiveIntIdChunk(planIds, (chunk, placeholders) => {
+    chunkCount++
+    const rows = db
+      .prepare(
+        `${baseSql} AND t.plan_id IN (${placeholders})${extraWhere} ORDER BY r.at DESC, r.id DESC`,
+      )
+      .all(...chunk, ...extraParams) as unknown as RawDeliverableRow[]
+    for (const r of rows) out.push(mapDeliverableRow(r))
+  })
+  if (chunkCount > 1) {
+    out.sort((a, b) => b.at - a.at || b.id - a.id)
+  }
+  return out
+}
+
+function escapeLikeLiteral(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&')
+}
+
+export function listDeliverableReportRowsForPrs(
+  db: Db,
+  normalizedPrUrls: readonly string[],
+  opts?: { planId?: number; initiator?: string; excludeTicketIds?: readonly string[] },
+): DeliverableReportRow[] {
+  const uniquePrs = [...new Set(normalizedPrUrls.map((u) => u.trim()).filter(Boolean))]
+  if (uniquePrs.length === 0) return []
+  const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return []
+  const hasPlanTable = tableExists(db, 'plan')
+  if (typeof opts?.planId === 'number' && !hasPlanTable) return []
+
+  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, hasPlanTable)
+  const extraClauses: string[] = ["json_valid(r.data) AND json_type(r.data, '$.pr') = 'text'"]
+  const extraParams: (string | number)[] = []
+  if (typeof opts?.planId === 'number') {
+    extraClauses.push('t.plan_id = ?')
+    extraParams.push(opts.planId)
+  }
+  if (trimmedInitiator !== undefined) {
+    extraClauses.push(INITIATOR_PLACEMENT_SQL)
+    extraParams.push(trimmedInitiator)
+  }
+  const uniqueExclude = opts?.excludeTicketIds
+    ? [...new Set(opts.excludeTicketIds.filter(Boolean))]
+    : []
+  if (uniqueExclude.length > 0 && uniqueExclude.length <= 200) {
+    extraClauses.push(`r.ticket_id NOT IN (${uniqueExclude.map(() => '?').join(', ')})`)
+    extraParams.push(...uniqueExclude)
+  }
+  const extraWhere = extraClauses.length > 0 ? ` AND ${extraClauses.join(' AND ')}` : ''
+
+  const PR_CHUNK_SIZE = 50
+  const out: DeliverableReportRow[] = []
+  let chunkCount = 0
+  for (let i = 0; i < uniquePrs.length; i += PR_CHUNK_SIZE) {
+    chunkCount++
+    const chunk = uniquePrs.slice(i, i + PR_CHUNK_SIZE)
+    const prPredicates: string[] = []
+    const prParams: string[] = []
+    for (const normPr of chunk) {
+      const esc = escapeLikeLiteral(normPr)
+      prPredicates.push(
+        "(lower(rtrim(trim(json_extract(r.data, '$.pr')), '/')) = ? OR trim(json_extract(r.data, '$.pr')) LIKE ? ESCAPE '\\' OR trim(json_extract(r.data, '$.pr')) LIKE ? ESCAPE '\\' OR trim(json_extract(r.data, '$.pr')) LIKE ? ESCAPE '\\')",
+      )
+      prParams.push(normPr.toLowerCase(), `${esc}/%`, `${esc}?%`, `${esc}#%`)
+    }
+    const rows = db
+      .prepare(
+        `${baseSql}${extraWhere} AND (${prPredicates.join(' OR ')}) ORDER BY r.at DESC, r.id DESC`,
+      )
+      .all(...extraParams, ...prParams) as unknown as RawDeliverableRow[]
+    for (const r of rows) out.push(mapDeliverableRow(r))
+  }
+  if (chunkCount > 1) {
+    out.sort((a, b) => b.at - a.at || b.id - a.id)
+  }
+  return out
 }
 
 export interface DeliverableCountReportRow {

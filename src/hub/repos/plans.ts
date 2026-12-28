@@ -1331,7 +1331,65 @@ export function listPlanArtifactCountRowsForPlans(
   return out
 }
 
-export function listAllPlanArtifacts(db: Db): PlanArtifactWithPlanRecord[] {
+export interface ListPlanArtifactsFilter {
+  planId?: number
+  initiator?: string
+  excludeHandoff?: boolean
+  limit?: number
+}
+
+export interface PlanArtifactDedupRef {
+  sourceReportId: number | null
+  pr: string | null
+}
+
+export function listPlanArtifactDedupRefs(
+  db: Db,
+  filter?: Pick<ListPlanArtifactsFilter, 'planId' | 'initiator' | 'excludeHandoff'>,
+): PlanArtifactDedupRef[] {
+  const trimmedInitiator = filter?.initiator !== undefined ? filter.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return []
+  if (!tableExists(db, 'plan_artifact')) return []
+
+  const clauses: string[] = ['(pa.source_report_id IS NOT NULL OR pa.pr IS NOT NULL)']
+  const params: (string | number)[] = []
+  let joinSql = ''
+
+  if (typeof filter?.planId === 'number') {
+    clauses.push('pa.plan_id = ?')
+    params.push(filter.planId)
+  }
+  if (trimmedInitiator !== undefined) {
+    joinSql = '\n         JOIN plan p ON p.id = pa.plan_id'
+    clauses.push('trim(p.initiator) = ?')
+    params.push(trimmedInitiator)
+  }
+  if (filter?.excludeHandoff) {
+    clauses.push("pa.kind != 'handoff'")
+  }
+
+  const rows = db
+    .prepare(
+      `SELECT pa.source_report_id, pa.pr
+         FROM plan_artifact pa${joinSql}
+        WHERE ${clauses.join(' AND ')}`,
+    )
+    .all(...params) as unknown as {
+    source_report_id: number | null
+    pr: string | null
+  }[]
+  return rows.map((r) => ({
+    sourceReportId: r.source_report_id,
+    pr: r.pr,
+  }))
+}
+
+export function listAllPlanArtifacts(
+  db: Db,
+  filter?: ListPlanArtifactsFilter,
+): PlanArtifactWithPlanRecord[] {
+  const trimmedInitiator = filter?.initiator !== undefined ? filter.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return []
   if (!tableExists(db, 'plan_artifact')) return []
   type RawWithPlan = RawPlanArtifactRow & {
     plan_slug: string
@@ -1340,14 +1398,36 @@ export function listAllPlanArtifacts(db: Db): PlanArtifactWithPlanRecord[] {
     plan_project_id: string | null
     plan_initiator: string | null
   }
+  const clauses: string[] = []
+  const params: (string | number)[] = []
+  if (typeof filter?.planId === 'number') {
+    clauses.push('pa.plan_id = ?')
+    params.push(filter.planId)
+  }
+  if (trimmedInitiator !== undefined) {
+    clauses.push('trim(p.initiator) = ?')
+    params.push(trimmedInitiator)
+  }
+  if (filter?.excludeHandoff) {
+    clauses.push("pa.kind != 'handoff'")
+  }
+  const whereSql = clauses.length > 0 ? `\n        WHERE ${clauses.join(' AND ')}` : ''
+  const flooredLimit =
+    typeof filter?.limit === 'number' && Number.isFinite(filter.limit) && filter.limit > 0
+      ? Math.floor(filter.limit)
+      : undefined
+  if (flooredLimit === 0) return []
+  const limitSql = flooredLimit !== undefined ? ' LIMIT ?' : ''
+  if (flooredLimit !== undefined) params.push(flooredLimit)
+
   const rows = db
     .prepare(
       `SELECT pa.*, p.slug AS plan_slug, p.title AS plan_title, p.project_name AS plan_project, p.project_id AS plan_project_id, p.initiator AS plan_initiator
          FROM plan_artifact pa
-         JOIN plan p ON p.id = pa.plan_id
-        ORDER BY pa.updated_at DESC, pa.id DESC`,
+         JOIN plan p ON p.id = pa.plan_id${whereSql}
+        ORDER BY pa.updated_at DESC, pa.id ASC${limitSql}`,
     )
-    .all() as unknown as RawWithPlan[]
+    .all(...params) as unknown as RawWithPlan[]
   return rows.map((r) => ({
     ...mapPlanArtifactRow(r),
     planSlug: r.plan_slug,
