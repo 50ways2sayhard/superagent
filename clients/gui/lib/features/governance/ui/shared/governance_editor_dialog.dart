@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -94,7 +93,6 @@ class _GovernanceEditorDialogShellState
   final GovernanceEditorDirtyRegistry _dirtyRegistry =
       GovernanceEditorDirtyRegistry();
   bool _awaitingSave = false;
-  bool _sawSaving = false;
   bool _saveStartedLoaded = false;
   bool _confirmingDiscard = false;
   int? _saveStartNonce;
@@ -110,7 +108,6 @@ class _GovernanceEditorDialogShellState
     }
     setState(() {
       _awaitingSave = true;
-      _sawSaving = govState.isSaving;
       _saveStartedLoaded = govState.hasLoaded;
       _saveStartNonce = govState.saveSuccessNonce;
       _saveErrorStartNonce = govState.saveErrorNonce;
@@ -123,7 +120,6 @@ class _GovernanceEditorDialogShellState
 
   void _clearAwaitingSaveState({String? scopedSaveError}) {
     _awaitingSave = false;
-    _sawSaving = false;
     _saveStartedLoaded = false;
     _saveStartNonce = null;
     _saveErrorStartNonce = null;
@@ -193,21 +189,18 @@ class _GovernanceEditorDialogShellState
         if (!_awaitingSave) {
           return;
         }
-        if (gov.isSaving) {
-          _sawSaving = true;
-        }
         final successAdvanced =
             _saveStartNonce != null && gov.saveSuccessNonce > _saveStartNonce!;
         final errorAdvanced =
             _saveErrorStartNonce != null &&
             gov.saveErrorNonce > _saveErrorStartNonce!;
         final wasReset =
+            gov == const GovernanceState() ||
             (_saveStartNonce != null &&
                 gov.saveSuccessNonce < _saveStartNonce!) ||
             (_saveErrorStartNonce != null &&
                 gov.saveErrorNonce < _saveErrorStartNonce!) ||
-            (_saveStartedLoaded && !gov.hasLoaded) ||
-            (_sawSaving && !gov.isSaving && !successAdvanced && !errorAdvanced);
+            (_saveStartedLoaded && !gov.hasLoaded);
         if (wasReset) {
           setState(() {
             _clearAwaitingSaveState();
@@ -265,36 +258,31 @@ class _GovernanceEditorDialogShellState
                   );
             return GovernanceEditorGuardScope(
               registry: _dirtyRegistry,
-              child: Shortcuts(
-                shortcuts: const <ShortcutActivator, Intent>{
-                  SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
+              child: Actions(
+                actions: <Type, Action<Intent>>{
+                  DismissIntent: CallbackAction<DismissIntent>(
+                    onInvoke: (_) {
+                      _requestClose();
+                      return null;
+                    },
+                  ),
                 },
-                child: Actions(
-                  actions: <Type, Action<Intent>>{
-                    DismissIntent: CallbackAction<DismissIntent>(
-                      onInvoke: (_) {
-                        _requestClose();
-                        return null;
-                      },
-                    ),
-                  },
-                  child: FocusScope(
-                    autofocus: true,
-                    child: PopScope(
-                      canPop: false,
-                      onPopInvokedWithResult: (didPop, _) {
-                        if (didPop) {
-                          ctx.read<GovernanceBloc>().add(
-                            const GovernanceSaveErrorCleared(),
-                          );
-                          return;
-                        }
-                        _requestClose();
-                      },
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxHeight: maxHeight),
-                        child: child,
-                      ),
+                child: FocusScope(
+                  autofocus: true,
+                  child: PopScope(
+                    canPop: false,
+                    onPopInvokedWithResult: (didPop, _) {
+                      if (didPop) {
+                        ctx.read<GovernanceBloc>().add(
+                          const GovernanceSaveErrorCleared(),
+                        );
+                        return;
+                      }
+                      _requestClose();
+                    },
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: maxHeight),
+                      child: child,
                     ),
                   ),
                 ),

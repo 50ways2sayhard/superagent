@@ -216,21 +216,34 @@ class _LobeShellViewState extends State<LobeShellView> {
     openTicketInRightPanel(context, ticket.id);
   }
 
-  void _handleQuickSearchSelectPlan(BuildContext context, PlanSummary plan) {
+  Future<void> _handleQuickSearchSelectPlan(
+    BuildContext context,
+    PlanSummary plan,
+  ) async {
     _closeQuickSearch(restoreFocus: false);
+    final cubit = context.read<ShellLayoutCubit>();
+    if (cubit.state.section != NavSection.work) {
+      final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
+      if (!proceed || !mounted || !context.mounted) return;
+    }
     context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
-    context.read<ShellLayoutCubit>().openWork(mode: 'plans');
+    cubit.openWork(mode: 'plans');
     context.read<PlansBloc?>()?.add(PlanSelected(plan.id));
   }
 
-  void _handleQuickSearchSelectDeliverable(
+  Future<void> _handleQuickSearchSelectDeliverable(
     BuildContext context,
     DeliverableView deliverable,
-  ) {
+  ) async {
     _closeQuickSearch(restoreFocus: false);
+    final cubit = context.read<ShellLayoutCubit>();
+    if (cubit.state.section != NavSection.work) {
+      final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
+      if (!proceed || !mounted || !context.mounted) return;
+    }
     context.read<PlansBloc?>()?.add(const PlanCleared());
     context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
-    context.read<ShellLayoutCubit>().openWork(mode: 'artifacts');
+    cubit.openWork(mode: 'artifacts');
     final board = context.read<TicketBoardCubit?>()?.state;
     final resolvedProject = resolveDeliverableProject(
       deliverable,
@@ -257,9 +270,16 @@ class _LobeShellViewState extends State<LobeShellView> {
     });
   }
 
-  void _handleQuickSearchApplyToWork(BuildContext context, String query) {
+  Future<void> _handleQuickSearchApplyToWork(
+    BuildContext context,
+    String query,
+  ) async {
     _closeQuickSearch(restoreFocus: false);
     final cubit = context.read<ShellLayoutCubit>();
+    if (cubit.state.section != NavSection.work) {
+      final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
+      if (!proceed || !mounted || !context.mounted) return;
+    }
     final layout = cubit.state;
     if (layout.boardViewMode == 'artifacts') {
       context.read<TicketBoardCubit?>()?.artifactsSearchChanged(query);

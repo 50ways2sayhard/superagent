@@ -348,6 +348,8 @@ class _CronStageState extends State<CronStage> {
   void _loadJobIntoForm(CronJobView job) {
     _selectedJobName = job.job;
     _pendingRenameTarget = null;
+    _awaitingFormSave = false;
+    _pendingFormSaveTargetId = null;
     _creatingNew = false;
     _localError = null;
     _nameCtrl.text = job.job;
@@ -381,6 +383,8 @@ class _CronStageState extends State<CronStage> {
     void reset() {
       _selectedJobName = null;
       _pendingRenameTarget = null;
+      _awaitingFormSave = false;
+      _pendingFormSaveTargetId = null;
       _creatingNew = true;
       _localError = null;
       _nameCtrl.clear();
@@ -442,30 +446,47 @@ class _CronStageState extends State<CronStage> {
 
   bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
 
-  Future<void> _handleSelectJob(CronJobView job) async {
-    if (!_creatingNew && _selectedJobName == job.job) return;
-    if (_isDirty) {
-      final discard = await confirmDiscardGovernanceChanges(
+  bool _confirmingDiscard = false;
+
+  Future<bool> _confirmDiscardInternal({required String description}) async {
+    if (!_isDirty) return true;
+    final registry = _dirtyRegistry;
+    if (registry != null) {
+      return registry.confirmDiscardIfDirty(
         context,
         title: '放弃未保存的定时任务修改？',
-        description: '当前定时任务表单有尚未保存的更改，切换任务后将丢失。',
+        description: description,
       );
-      if (!discard || !mounted) return;
     }
+    if (_confirmingDiscard) return false;
+    _confirmingDiscard = true;
+    try {
+      return await confirmDiscardGovernanceChanges(
+        context,
+        title: '放弃未保存的定时任务修改？',
+        description: description,
+      );
+    } finally {
+      _confirmingDiscard = false;
+    }
+  }
+
+  Future<void> _handleSelectJob(CronJobView job) async {
+    if (!_creatingNew && _selectedJobName == job.job) return;
+    final discard = await _confirmDiscardInternal(
+      description: '当前定时任务表单有尚未保存的更改，切换任务后将丢失。',
+    );
+    if (!discard || !mounted) return;
     final latest =
         widget.gov.cronJobs.where((j) => j.job == job.job).firstOrNull ?? job;
     setState(() => _loadJobIntoForm(latest));
   }
 
   Future<void> _handleStartCreateNew() async {
-    if (_isDirty) {
-      final discard = await confirmDiscardGovernanceChanges(
-        context,
-        title: '放弃未保存的定时任务修改？',
-        description: '当前定时任务表单有尚未保存的更改，新建任务后将丢失。',
-      );
-      if (!discard || !mounted) return;
-    }
+    final discard = await _confirmDiscardInternal(
+      description: '当前定时任务表单有尚未保存的更改，新建任务后将丢失。',
+    );
+    if (!discard || !mounted) return;
     _startCreateNew();
   }
 

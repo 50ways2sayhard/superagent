@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../connect/state/connection_bloc.dart';
+import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
@@ -638,11 +639,16 @@ class MainSessionDegradedBanner extends StatelessWidget {
           variant: FButtonVariant.outline,
           size: FButtonSizeVariant.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: () {
+          onPress: () async {
             onActionTriggered?.call();
-            context.read<ShellLayoutCubit>().selectSection(
-              NavSection.mainSession,
-            );
+            final cubit = context.read<ShellLayoutCubit>();
+            if (cubit.state.section != NavSection.mainSession) {
+              final proceed = await confirmDiscardBeforeGovernanceNavigation(
+                context,
+              );
+              if (!proceed || !context.mounted) return;
+            }
+            cubit.selectSection(NavSection.mainSession);
           },
           child: const Text('查看配置'),
         ),

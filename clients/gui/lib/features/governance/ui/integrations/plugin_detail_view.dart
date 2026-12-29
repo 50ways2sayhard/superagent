@@ -43,8 +43,8 @@ class PluginDetailView extends StatefulWidget {
   final PluginListEntry entry;
   final bool isAdmin;
   final bool isBusy;
-  final int saveSuccessNonce;
-  final int saveErrorNonce;
+  final int? saveSuccessNonce;
+  final int? saveErrorNonce;
   final String? lastSaveAction;
   final String? lastSaveTargetId;
   final String? saveError;
@@ -74,8 +74,8 @@ class PluginDetailView extends StatefulWidget {
     required this.entry,
     required this.isAdmin,
     required this.isBusy,
-    this.saveSuccessNonce = 0,
-    this.saveErrorNonce = 0,
+    this.saveSuccessNonce,
+    this.saveErrorNonce,
     this.lastSaveAction,
     this.lastSaveTargetId,
     this.saveError,
@@ -122,6 +122,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
   bool _advancedOpen = false;
   bool _testedHere = false;
   bool _reloadOnNextUpdate = false;
+  bool _confirmingDiscard = false;
   int? _saveStartSuccessNonce;
   int? _saveStartErrorNonce;
   String? _formError;
@@ -153,10 +154,10 @@ class _PluginDetailViewState extends State<PluginDetailView> {
 
   String get _saveTargetId => widget.entry.config?.id ?? widget.entry.id;
 
+  bool get _useScopedSaveNonces =>
+      widget.saveSuccessNonce != null || widget.saveErrorNonce != null;
+
   bool _matchesSaveMutation() {
-    if (widget.lastSaveAction == null && widget.lastSaveTargetId == null) {
-      return true;
-    }
     return widget.lastSaveAction == 'integration.save' &&
         widget.lastSaveTargetId == _saveTargetId;
   }
@@ -179,56 +180,60 @@ class _PluginDetailViewState extends State<PluginDetailView> {
     }
     if (!_reloadOnNextUpdate) return;
 
-    final successAdvanced =
-        _saveStartSuccessNonce != null &&
-        widget.saveSuccessNonce != _saveStartSuccessNonce;
-    if (successAdvanced) {
-      if (_matchesSaveMutation()) {
-        _reloadOnNextUpdate = false;
-        _saveStartSuccessNonce = null;
-        _saveStartErrorNonce = null;
-        _formError = null;
-        _loadFromEntry(widget.entry);
-      } else {
-        _saveStartSuccessNonce = widget.saveSuccessNonce;
+    if (_useScopedSaveNonces) {
+      final successNonce = widget.saveSuccessNonce;
+      final successAdvanced =
+          _saveStartSuccessNonce != null &&
+          successNonce != null &&
+          successNonce > _saveStartSuccessNonce!;
+      if (successAdvanced) {
+        if (_matchesSaveMutation()) {
+          _reloadOnNextUpdate = false;
+          _saveStartSuccessNonce = null;
+          _saveStartErrorNonce = null;
+          _formError = null;
+          _loadFromEntry(widget.entry);
+        } else {
+          _saveStartSuccessNonce = successNonce;
+        }
+        return;
       }
-      return;
-    }
 
-    final errorAdvanced =
-        _saveStartErrorNonce != null &&
-        widget.saveErrorNonce != _saveStartErrorNonce;
-    if (errorAdvanced) {
-      if (_matchesSaveMutation()) {
-        // Preserve unsaved user edits when a Hub save RPC fails (including
-        // repeated offline failures with the same error string).
-        _reloadOnNextUpdate = false;
-        _saveStartSuccessNonce = null;
-        _saveStartErrorNonce = null;
-      } else {
-        _saveStartErrorNonce = widget.saveErrorNonce;
+      final errorNonce = widget.saveErrorNonce;
+      final errorAdvanced =
+          _saveStartErrorNonce != null &&
+          errorNonce != null &&
+          errorNonce > _saveStartErrorNonce!;
+      if (errorAdvanced) {
+        if (_matchesSaveMutation()) {
+          // Preserve unsaved user edits when a Hub save RPC fails (including
+          // repeated offline failures with the same error string).
+          _reloadOnNextUpdate = false;
+          _saveStartSuccessNonce = null;
+          _saveStartErrorNonce = null;
+        } else {
+          _saveStartErrorNonce = errorNonce;
+        }
       }
       return;
     }
 
     // Fallback for standalone widget tests that update entry/saveError
     // directly without passing GovernanceBloc nonces.
-    if (widget.lastSaveAction == null && widget.lastSaveTargetId == null) {
-      if (oldWidget.entry.config?.settings != widget.entry.config?.settings ||
-          oldWidget.entry.config?.secretStatus !=
-              widget.entry.config?.secretStatus) {
-        _reloadOnNextUpdate = false;
-        _saveStartSuccessNonce = null;
-        _saveStartErrorNonce = null;
-        _formError = null;
-        _loadFromEntry(widget.entry);
-      } else if (!widget.isBusy &&
-          widget.saveError != null &&
-          (oldWidget.isBusy || oldWidget.saveError != widget.saveError)) {
-        _reloadOnNextUpdate = false;
-        _saveStartSuccessNonce = null;
-        _saveStartErrorNonce = null;
-      }
+    if (oldWidget.entry.config?.settings != widget.entry.config?.settings ||
+        oldWidget.entry.config?.secretStatus !=
+            widget.entry.config?.secretStatus) {
+      _reloadOnNextUpdate = false;
+      _saveStartSuccessNonce = null;
+      _saveStartErrorNonce = null;
+      _formError = null;
+      _loadFromEntry(widget.entry);
+    } else if (!widget.isBusy &&
+        widget.saveError != null &&
+        (oldWidget.isBusy || oldWidget.saveError != widget.saveError)) {
+      _reloadOnNextUpdate = false;
+      _saveStartSuccessNonce = null;
+      _saveStartErrorNonce = null;
     }
   }
 
@@ -361,11 +366,27 @@ class _PluginDetailViewState extends State<PluginDetailView> {
 
   Future<void> _handleBack() async {
     if (_isDirty) {
-      final discard = await confirmDiscardGovernanceChanges(
-        context,
-        title: '放弃未保存的插件设置？',
-        description: '当前插件有尚未保存的更改，返回列表后将丢失。',
-      );
+      final registry = _dirtyRegistry;
+      bool discard;
+      if (registry != null) {
+        discard = await registry.confirmDiscardIfDirty(
+          context,
+          title: '放弃未保存的插件设置？',
+          description: '当前插件有尚未保存的更改，返回列表后将丢失。',
+        );
+      } else {
+        if (_confirmingDiscard) return;
+        _confirmingDiscard = true;
+        try {
+          discard = await confirmDiscardGovernanceChanges(
+            context,
+            title: '放弃未保存的插件设置？',
+            description: '当前插件有尚未保存的更改，返回列表后将丢失。',
+          );
+        } finally {
+          _confirmingDiscard = false;
+        }
+      }
       if (!discard || !mounted) return;
     }
     widget.onBack();

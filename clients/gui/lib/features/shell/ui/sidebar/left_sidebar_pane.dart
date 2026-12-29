@@ -813,9 +813,15 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 title: const Text('打开工作看板'),
                 onPress: () {
                   controller.hide();
-                  context.read<PlansBloc>().add(const PlanCleared());
-                  context.read<ShellLayoutCubit>().openWork(mode: 'kanban');
-                  onSelectItem?.call();
+                  _navigateGuarded(
+                    context,
+                    alreadyActive: layout.section == NavSection.work,
+                    navigate: () {
+                      context.read<PlansBloc>().add(const PlanCleared());
+                      context.read<ShellLayoutCubit>().openWork(mode: 'kanban');
+                    },
+                    onSelectItem: onSelectItem,
+                  );
                 },
               ),
               FItem(
@@ -824,9 +830,15 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 title: const Text('查看全部计划'),
                 onPress: () {
                   controller.hide();
-                  context.read<PlansBloc>().add(const PlanCleared());
-                  context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                  onSelectItem?.call();
+                  _navigateGuarded(
+                    context,
+                    alreadyActive: layout.section == NavSection.work,
+                    navigate: () {
+                      context.read<PlansBloc>().add(const PlanCleared());
+                      context.read<ShellLayoutCubit>().openWork(mode: 'plans');
+                    },
+                    onSelectItem: onSelectItem,
+                  );
                 },
               ),
             ],
@@ -852,9 +864,17 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                   ),
                   onPress: () {
                     controller.hide();
-                    context.read<PlansBloc>().add(PlanSelected(plan.id));
-                    context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                    onSelectItem?.call();
+                    _navigateGuarded(
+                      context,
+                      alreadyActive: layout.section == NavSection.work,
+                      navigate: () {
+                        context.read<PlansBloc>().add(PlanSelected(plan.id));
+                        context.read<ShellLayoutCubit>().openWork(
+                          mode: 'plans',
+                        );
+                      },
+                      onSelectItem: onSelectItem,
+                    );
                   },
                 ),
             ],
@@ -934,20 +954,32 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                     selected: inPlansDetail && plans.selectedPlanId == plan.id,
                     rowHeight: rowHeight,
                     expandedInnerWidth: expandedInnerWidth,
-                    onTap: () {
-                      context.read<PlansBloc>().add(PlanSelected(plan.id));
-                      context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                      onSelectItem?.call();
-                    },
+                    onTap: () => _navigateGuarded(
+                      context,
+                      alreadyActive: layout.section == NavSection.work,
+                      navigate: () {
+                        context.read<PlansBloc>().add(PlanSelected(plan.id));
+                        context.read<ShellLayoutCubit>().openWork(
+                          mode: 'plans',
+                        );
+                      },
+                      onSelectItem: onSelectItem,
+                    ),
                   ),
                 if (activePlans.length > 8)
                   _SidebarMorePlansRow(
                     overflowCount: activePlans.length - 8,
-                    onTap: () {
-                      context.read<PlansBloc>().add(const PlanCleared());
-                      context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                      onSelectItem?.call();
-                    },
+                    onTap: () => _navigateGuarded(
+                      context,
+                      alreadyActive: layout.section == NavSection.work,
+                      navigate: () {
+                        context.read<PlansBloc>().add(const PlanCleared());
+                        context.read<ShellLayoutCubit>().openWork(
+                          mode: 'plans',
+                        );
+                      },
+                      onSelectItem: onSelectItem,
+                    ),
                   ),
               ],
             ),

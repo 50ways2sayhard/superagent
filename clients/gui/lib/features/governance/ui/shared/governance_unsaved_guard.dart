@@ -86,7 +86,11 @@ class GovernanceEditorDirtyRegistry {
   /// Prompts the user to discard unsaved edits if any registered guard is
   /// dirty. Returns `true` when navigation/dismissal may proceed, or `false`
   /// when cancelled or another confirmation prompt is already active.
-  Future<bool> confirmDiscardIfDirty(BuildContext context) async {
+  Future<bool> confirmDiscardIfDirty(
+    BuildContext context, {
+    String? title,
+    String? description,
+  }) async {
     if (_confirmingDiscard) return false;
     if (!isDirty) return true;
     _confirmingDiscard = true;
@@ -94,8 +98,8 @@ class GovernanceEditorDirtyRegistry {
     try {
       return await confirmDiscardGovernanceChanges(
         context,
-        title: copy.title,
-        description: copy.description,
+        title: title ?? copy.title,
+        description: description ?? copy.description,
       );
     } finally {
       _confirmingDiscard = false;
@@ -117,6 +121,10 @@ class GovernanceEditorGuardScope extends InheritedWidget {
 
   static GovernanceEditorDirtyRegistry? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<GovernanceEditorGuardScope>()
+      ?.registry;
+
+  static GovernanceEditorDirtyRegistry? readOf(BuildContext context) => context
+      .getInheritedWidgetOfExactType<GovernanceEditorGuardScope>()
       ?.registry;
 
   @override
@@ -159,7 +167,7 @@ class _GovernanceEditorGuardHostState extends State<GovernanceEditorGuardHost> {
 Future<bool> confirmDiscardBeforeGovernanceNavigation(
   BuildContext context,
 ) async {
-  final registry = GovernanceEditorGuardScope.maybeOf(context);
+  final registry = GovernanceEditorGuardScope.readOf(context);
   if (registry == null) return true;
   return registry.confirmDiscardIfDirty(context);
 }
