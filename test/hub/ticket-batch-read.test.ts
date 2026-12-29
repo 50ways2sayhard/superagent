@@ -8,7 +8,15 @@ import { inspector } from '../../src/hub/inspect/index.ts'
 import { status } from '../../src/hub/inspect/status.ts'
 import { usage, usageSummaryByTicket } from '../../src/hub/inspect/usage.ts'
 import { buildL0Brief } from '../../src/hub/inspect/brief.ts'
-import { listAssignmentSessionMap } from '../../src/hub/repos/assignments.ts'
+import {
+  getLatestAssignmentSummary,
+  listAssignmentSessionMap,
+  listLatestAssignmentSummariesByTicket,
+} from '../../src/hub/repos/assignments.ts'
+import {
+  getLatestStartedAssignee,
+  listLatestStartedAssigneesByTicket,
+} from '../../src/hub/repos/journal.ts'
 import { listTicketInspectRows } from '../../src/hub/repos/tickets.ts'
 import { setState } from '../../src/hub/repos/kv.ts'
 import { createClientApiQueries } from '../../src/hub/store/client-queries.ts'
@@ -1261,6 +1269,161 @@ test('listTicketInspectRows, inspect.tickets, and POST /api/v1/tickets exclude a
       ticketIds: [123],
     })) as { status: number; body: { error: string } }
     assert.equal(badElement.status, 400)
+  } finally {
+    db.close()
+  }
+})
+
+test('tickets() scopes fallback input lookups to untitled tickets and preserves parity for duplicate created_at tie-breaking and multi-assignment started histories', () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 6_000_000
+    tx(db, () => {
+      // 1. Titled ticket with duplicate created_at assignments (tie-break on rowid DESC)
+      insertTicketRow(db, { id: 'T-titled', shortName: 'titled', createdAt: 1_000 })
+      setState(db, 'ticket_title:T-titled', 'Explicit Saved Title')
+      db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+        'T-titled',
+        'tr-titled',
+        JSON.stringify({ title: 'Should Not Be Used', text: 'body' }),
+      )
+      insertAssignmentRow(db, {
+        id: 'A-tie-1',
+        ticketId: 'T-titled',
+        status: 'ended',
+        role: 'work',
+        createdAt: 5_000,
+      })
+      insertAssignmentRow(db, {
+        id: 'A-tie-2',
+        ticketId: 'T-titled',
+        status: 'running',
+        role: 'review',
+        createdAt: 5_000,
+      })
+      // Multi-assignment assignment.started history: work -> review -> null assignee (ignored)
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        5_001,
+        'assignment.started',
+        'T-titled',
+        'A-tie-1',
+        JSON.stringify({ assignee: { profile: 'claude-work', agent: 'claude-code' } }),
+      )
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        5_002,
+        'assignment.started',
+        'T-titled',
+        'A-tie-2',
+        JSON.stringify({ assignee: { profile: 'codex-review', agent: 'codex' } }),
+      )
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(5_003, 'assignment.started', 'T-titled', 'A-tie-2', JSON.stringify({}))
+
+      // 2. Untitled ticket with multiple inputs (first input wins) and orphaned latest assignment.started
+      insertTicketRow(db, { id: 'T-untitled', shortName: 'untitled', createdAt: 2_000 })
+      db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+        'T-untitled',
+        'tr-u-1',
+        JSON.stringify({ title: 'First Input Title', text: 'first body' }),
+      )
+      db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)').run(
+        'T-untitled',
+        'tr-u-2',
+        JSON.stringify({ title: 'Second Input Title', text: 'second body' }),
+      )
+      insertAssignmentRow(db, {
+        id: 'A-u-valid',
+        ticketId: 'T-untitled',
+        status: 'ended',
+        role: 'work',
+        createdAt: 6_000,
+      })
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        6_001,
+        'assignment.started',
+        'T-untitled',
+        'A-u-valid',
+        JSON.stringify({ assignee: { profile: 'valid-profile', agent: 'claude-code' } }),
+      )
+      // Newer assignment.started referencing a missing assignment row: must fall back to A-u-valid
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        6_002,
+        'assignment.started',
+        'T-untitled',
+        'A-missing-row',
+        JSON.stringify({ assignee: { profile: 'orphan-profile', agent: 'codex' } }),
+      )
+
+      // 3. Titled ticket with ONLY an orphaned assignment.started row (must omit worker)
+      insertTicketRow(db, { id: 'T-orphan-only', shortName: 'orphan', createdAt: 3_000 })
+      setState(db, 'ticket_title:T-orphan-only', 'Orphan Only Title')
+      db.prepare(
+        'INSERT INTO journal (at, kind, ticket_id, assignment_id, data) VALUES (?, ?, ?, ?, ?)',
+      ).run(
+        7_001,
+        'assignment.started',
+        'T-orphan-only',
+        'A-does-not-exist',
+        JSON.stringify({ assignee: { profile: 'ghost', agent: 'codex' } }),
+      )
+    })
+
+    const c = { db, now: () => now, roles: [], projects: [] }
+
+    // Verify tickets(c) scopes the input query strictly to the 1 untitled ticket (T-untitled)
+    const run = countPrepares(db, () => tickets(c))
+    const inputSqls = run.sqls.filter((s) => /\bFROM\s+input\b/i.test(s))
+    assert.equal(
+      inputSqls.length,
+      1,
+      `expected 1 scoped input query, got: ${inputSqls.join(' ; ')}`,
+    )
+    assert.match(
+      inputSqls[0]!,
+      /WHERE\s+ticket_id\s+IN\s*\(\?\)/i,
+      `expected input query scoped to single untitled ticket, got: ${inputSqls[0]}`,
+    )
+
+    // Exact parity between batch tickets(c) and single-ticket ticket(c, id)
+    const allIds = ['T-titled', 'T-untitled', 'T-orphan-only']
+    const singleViews = allIds.map((id) => ticket(c, id)!)
+    assert.deepStrictEqual(run.result, singleViews)
+    assert.equal(run.result[0]!.title, 'Explicit Saved Title')
+    assert.equal(run.result[1]!.title, 'First Input Title')
+    assert.equal(run.result[2]!.title, 'Orphan Only Title')
+
+    // Duplicate created_at tie-breaking parity (unscoped and scoped vs single-ticket)
+    const unscopedLatest = listLatestAssignmentSummariesByTicket(db)
+    const scopedLatest = listLatestAssignmentSummariesByTicket(db, allIds)
+    assert.equal(unscopedLatest.get('T-titled')?.id, 'A-tie-2')
+    assert.equal(scopedLatest.get('T-titled')?.id, 'A-tie-2')
+    for (const id of allIds) {
+      assert.deepStrictEqual(unscopedLatest.get(id), getLatestAssignmentSummary(db, id))
+      assert.deepStrictEqual(scopedLatest.get(id), getLatestAssignmentSummary(db, id))
+    }
+
+    // Multi-assignment & orphaned assignment.started parity (unscoped and scoped vs single-ticket)
+    const unscopedAssignees = listLatestStartedAssigneesByTicket(db)
+    const scopedAssignees = listLatestStartedAssigneesByTicket(db, allIds)
+    assert.equal(unscopedAssignees.get('T-titled')?.kind, 'review')
+    assert.equal(
+      JSON.parse(unscopedAssignees.get('T-untitled')!.assigneeJson).profile,
+      'valid-profile',
+    )
+    assert.equal(unscopedAssignees.has('T-orphan-only'), false)
+    for (const id of allIds) {
+      assert.deepStrictEqual(unscopedAssignees.get(id), getLatestStartedAssignee(db, id))
+      assert.deepStrictEqual(scopedAssignees.get(id), getLatestStartedAssignee(db, id))
+    }
   } finally {
     db.close()
   }

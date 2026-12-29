@@ -32,6 +32,7 @@ export interface MemoryRecord {
   sourceRef?: string
   promotedToId?: number
   promotionProposal?: MemoryPromotionProposal
+  promotionDismissedAt?: number
   createdBy: string
   createdAt: number
   updatedAt: number
@@ -52,6 +53,7 @@ type RawMemoryRow = {
   source_ref: string | null
   promoted_to_id: number | null
   promotion_proposal_json: string | null
+  promotion_dismissed_at: number | null
   created_by: string
   created_at: number
   updated_at: number
@@ -85,6 +87,9 @@ function mapMemoryRow(row: RawMemoryRow): MemoryRecord {
     ...(row.source_ref ? { sourceRef: row.source_ref } : {}),
     ...(typeof row.promoted_to_id === 'number' ? { promotedToId: row.promoted_to_id } : {}),
     ...(proposal ? { promotionProposal: proposal } : {}),
+    ...(typeof row.promotion_dismissed_at === 'number'
+      ? { promotionDismissedAt: row.promotion_dismissed_at }
+      : {}),
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -345,6 +350,12 @@ export function setMemoryPromotionProposal(
   )
 }
 
+export function markMemoryPromotionDismissed(db: Db, id: number, now: number): void {
+  db.prepare(
+    'UPDATE memory SET promotion_proposal_json = NULL, promotion_dismissed_at = ?, updated_at = ? WHERE id = ?',
+  ).run(now, now, id)
+}
+
 export function archiveActiveMemoriesForPlan(db: Db, planId: number, now: number): number[] {
   if (!tableExists(db, 'memory')) return []
   const rows = db
@@ -434,41 +445,5 @@ export function listExpiredOrStaleShortMemories(
         LIMIT ?`,
     )
     .all(opts.now, limit) as unknown as RawMemoryRow[]
-  return rows.map(mapMemoryRow)
-}
-
-export function hasPendingPromotionForTargetKey(
-  db: Db,
-  targetScopeKind: MemoryScopeKind,
-  targetScopeId: string,
-  key: string,
-): boolean {
-  if (!tableExists(db, 'memory')) return false
-  return !!db
-    .prepare(
-      `SELECT 1 FROM memory
-        WHERE status IN ('active', 'archived')
-          AND promotion_proposal_json IS NOT NULL
-          AND json_extract(promotion_proposal_json, '$.targetScopeKind') = ?
-          AND COALESCE(json_extract(promotion_proposal_json, '$.targetScopeId'), '') = ?
-          AND json_extract(promotion_proposal_json, '$.key') = ?
-        LIMIT 1`,
-    )
-    .get(targetScopeKind, targetScopeId, key)
-}
-
-export function listHumanSourcedShortMemoriesWithoutProposal(db: Db, limit = 50): MemoryRecord[] {
-  if (!tableExists(db, 'memory')) return []
-  const rows = db
-    .prepare(
-      `SELECT * FROM memory
-        WHERE status = 'active'
-          AND horizon = 'short'
-          AND source_kind IN ('human', 'question')
-          AND promotion_proposal_json IS NULL
-        ORDER BY updated_at DESC, id DESC
-        LIMIT ?`,
-    )
-    .all(Math.max(1, Math.min(200, Math.floor(limit)))) as unknown as RawMemoryRow[]
   return rows.map(mapMemoryRow)
 }

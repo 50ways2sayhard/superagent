@@ -34,9 +34,11 @@ CREATE TABLE IF NOT EXISTS journal (
 );
 CREATE INDEX IF NOT EXISTS journal_trigger ON journal (trigger_id);
 CREATE INDEX IF NOT EXISTS journal_ticket ON journal (ticket_id);
+CREATE INDEX IF NOT EXISTS journal_ticket_at ON journal (ticket_id, at);
 CREATE INDEX IF NOT EXISTS journal_assignment ON journal (assignment_id);
 CREATE INDEX IF NOT EXISTS journal_kind ON journal (kind, seq);
 CREATE INDEX IF NOT EXISTS journal_plan ON journal (json_extract(data, '$.planId'), seq);
+CREATE INDEX IF NOT EXISTS journal_assignment_started_assignee ON journal (kind, ticket_id, seq) WHERE kind = 'assignment.started' AND ticket_id IS NOT NULL AND json_extract(data, '$.assignee') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS decision (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   trigger_id TEXT NOT NULL,
@@ -64,6 +66,7 @@ CREATE TABLE IF NOT EXISTS ticket (
   placement TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ticket_created_id ON ticket (created_at, id);
 CREATE TABLE IF NOT EXISTS subscription (
   ticket_id TEXT NOT NULL,
   thread_id TEXT NOT NULL,
@@ -84,6 +87,7 @@ CREATE TABLE IF NOT EXISTS assignment (
   ended_reason TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS assignment_ticket_latest ON assignment (ticket_id DESC, created_at ASC);
 CREATE INDEX IF NOT EXISTS assignment_ticket_created ON assignment (ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS assignment_ticket_status ON assignment (ticket_id, status);
 CREATE INDEX IF NOT EXISTS assignment_status_created ON assignment (status, created_at);
@@ -362,6 +366,7 @@ CREATE TABLE IF NOT EXISTS memory (
   source_ref TEXT,
   promoted_to_id INTEGER,
   promotion_proposal_json TEXT,
+  promotion_dismissed_at INTEGER,
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -619,6 +624,10 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   const effectCols = db.prepare('PRAGMA table_info(effect)').all() as { name: string }[]
   if (!effectCols.some((c) => c.name === 'priority')) {
     db.exec('ALTER TABLE effect ADD COLUMN priority INTEGER NOT NULL DEFAULT 10')
+  }
+  const memoryCols = db.prepare('PRAGMA table_info(memory)').all() as { name: string }[]
+  if (!memoryCols.some((c) => c.name === 'promotion_dismissed_at')) {
+    db.exec('ALTER TABLE memory ADD COLUMN promotion_dismissed_at INTEGER')
   }
   if (!effectCols.some((c) => c.name === 'claim_id')) {
     db.exec('ALTER TABLE effect ADD COLUMN claim_id TEXT')

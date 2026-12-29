@@ -24,6 +24,7 @@ import {
   getTicketMeta,
   getTicketPlacementRaw,
   isTicketLive,
+  listTicketChannelsByIds,
   markTicketArchived,
   markTicketEnded,
   updateTicketFollows,
@@ -186,6 +187,13 @@ export function loadTrigger(c: Ctx, id: string): Trigger {
 
 export function ticketChannel(c: Ctx, ticketId: string): ChannelAddress {
   return getTicketChannel(c.db, ticketId)
+}
+
+export function ticketChannels(
+  c: Pick<Ctx, 'db'>,
+  ticketIds: readonly string[],
+): Map<string, ChannelAddress> {
+  return listTicketChannelsByIds(c.db, ticketIds)
 }
 
 export function ticketFollows(c: Ctx, ticketId: string): FollowedThread[] {

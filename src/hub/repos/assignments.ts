@@ -1708,6 +1708,32 @@ export function getLatestNonProgressReport(db: Db, ticketId: string): ReportSumm
   return row ? mapReportRow(row) : undefined
 }
 
+export function listLatestNonProgressReportsForTickets(
+  db: Db,
+  ticketIds: readonly string[],
+): Map<string, ReportSummaryRow> {
+  const out = new Map<string, ReportSummaryRow>()
+  type RawTicketReportRow = RawReportRow & { ticket_id: string }
+  forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(
+        `SELECT r.ticket_id, r.id, r.assignment_id, r.status, r.data, r.at
+           FROM (
+             SELECT ticket_id, MAX(id) AS max_id
+               FROM report
+              WHERE ticket_id IN (${placeholders}) AND status != 'progress'
+              GROUP BY ticket_id
+           ) latest
+           JOIN report r ON r.id = latest.max_id`,
+      )
+      .all(...chunk) as unknown as RawTicketReportRow[]
+    for (const r of rows) {
+      out.set(r.ticket_id, mapReportRow(r))
+    }
+  })
+  return out
+}
+
 export function getReportWithTicketPlan(
   db: Db,
   reportId: number,

@@ -8,6 +8,7 @@ import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../plans/state/plans_bloc.dart';
+import '../../../plans/ui/plan_accept_hooks_dialog.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../state/card_summary_formatter.dart';
 
@@ -247,7 +248,8 @@ class InlinePlanNoticeCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     onPress: mutating
                         ? null
-                        : () => plansBloc.add(PlanAccepted(notice.planId)),
+                        : () =>
+                              confirmAndAcceptPlanById(context, notice.planId),
                     child: const Text('验收通过'),
                   ),
                 if (layoutCubit != null)

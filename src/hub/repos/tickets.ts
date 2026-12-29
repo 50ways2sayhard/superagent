@@ -281,6 +281,30 @@ export function getTicketChannel(db: Db, ticketId: string): ChannelAddress {
   return JSON.parse(row.channel) as ChannelAddress
 }
 
+export function listTicketChannelsByIds(
+  db: Db,
+  ticketIds: readonly string[],
+): Map<string, ChannelAddress> {
+  const out = new Map<string, ChannelAddress>()
+  forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(`SELECT id, channel FROM ticket WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as { id: string; channel: string | null }[]
+    for (const r of rows) {
+      if (!r.channel) continue
+      try {
+        const parsed = JSON.parse(r.channel) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          out.set(r.id, parsed as ChannelAddress)
+        }
+      } catch {
+        // ignore malformed channel json
+      }
+    }
+  })
+  return out
+}
+
 export function getTicketFollows(db: Db, ticketId: string): FollowedThread[] {
   const row = db.prepare('SELECT follows FROM ticket WHERE id = ?').get(ticketId) as {
     follows: string
