@@ -109,5 +109,72 @@ void main() {
       expect(items.length, 1);
       expect(items.single.kind, QuickSearchResultKind.applyToWork);
     });
+
+    test('lists only commands when query starts with >', () {
+      final commands = defaultShellQuickSearchCommands(isMacOs: true);
+      final items = buildQuickSearchItems(
+        query: '>',
+        tickets: tickets,
+        plans: plans,
+        deliverables: deliverables,
+        commands: commands,
+      );
+
+      expect(items.length, commands.length);
+      expect(
+        items.every((e) => e.kind == QuickSearchResultKind.command),
+        isTrue,
+      );
+      expect(items.first.command?.id, 'toggle_right_dock');
+      expect(items.first.badge, '⌘⌥B');
+    });
+
+    test('filters > commands by Chinese and English keywords', () {
+      final commands = defaultShellQuickSearchCommands(isMacOs: false);
+
+      final terminalItems = buildQuickSearchItems(
+        query: '> 终端',
+        tickets: tickets,
+        plans: plans,
+        deliverables: deliverables,
+        commands: commands,
+      );
+      expect(terminalItems.map((e) => e.command?.id).toList(), [
+        'new_terminal_tab',
+      ]);
+      expect(terminalItems.single.badge, 'Ctrl+J');
+
+      final dockItems = buildQuickSearchItems(
+        query: '> right dock',
+        tickets: tickets,
+        plans: plans,
+        deliverables: deliverables,
+        commands: commands,
+      );
+      expect(dockItems.map((e) => e.command?.id).toList(), [
+        'toggle_right_dock',
+      ]);
+    });
+
+    test('matches command keywords in normal search queries too', () {
+      final commands = defaultShellQuickSearchCommands(isMacOs: true);
+      final items = buildQuickSearchItems(
+        query: 'theme',
+        tickets: tickets,
+        plans: plans,
+        deliverables: deliverables,
+        commands: commands,
+      );
+
+      expect(
+        items.any(
+          (e) =>
+              e.kind == QuickSearchResultKind.command &&
+              e.command?.id == 'toggle_theme',
+        ),
+        isTrue,
+      );
+      expect(items.any((e) => e.id == 'ticket:T-web-2'), isTrue);
+    });
   });
 }

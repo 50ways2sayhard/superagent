@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/completion_popup.dart';
@@ -16,14 +17,17 @@ import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../state/quick_search_results.dart';
 import '../../state/shell_layout_cubit.dart';
 
-/// Non-destructive modal quick-search overlay aggregating tickets, plans, and
-/// deliverables across the shell without resetting active view state.
+/// Non-destructive modal quick-search overlay aggregating executable commands,
+/// tickets, plans, and deliverables across the shell without resetting active
+/// view state.
 class QuickSearchOverlay extends StatefulWidget {
   final VoidCallback onDismiss;
   final ValueChanged<TicketSummary> onSelectTicket;
   final ValueChanged<PlanSummary> onSelectPlan;
   final ValueChanged<DeliverableView> onSelectDeliverable;
   final ValueChanged<String> onApplyToWorkSearch;
+  final List<QuickSearchCommand> commands;
+  final ValueChanged<QuickSearchCommand>? onExecuteCommand;
 
   const QuickSearchOverlay({
     super.key,
@@ -32,6 +36,8 @@ class QuickSearchOverlay extends StatefulWidget {
     required this.onSelectPlan,
     required this.onSelectDeliverable,
     required this.onApplyToWorkSearch,
+    this.commands = const [],
+    this.onExecuteCommand,
   });
 
   @override
@@ -132,6 +138,11 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
 
   void _activateItem(QuickSearchItem item) {
     switch (item.kind) {
+      case QuickSearchResultKind.command:
+        final command = item.command;
+        if (command != null) {
+          widget.onExecuteCommand?.call(command);
+        }
       case QuickSearchResultKind.ticket:
         final ticket = item.ticket;
         if (ticket != null) widget.onSelectTicket(ticket);
@@ -159,6 +170,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
 
   Key _keyForItem(QuickSearchItem item) {
     return switch (item.kind) {
+      QuickSearchResultKind.command => Key(
+        'shell.quickSearch.item.command.${item.command!.id}',
+      ),
       QuickSearchResultKind.ticket => Key(
         'shell.quickSearch.item.ticket.${item.ticket!.id}',
       ),
@@ -174,8 +188,25 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     };
   }
 
+  IconData _iconForCommand(QuickSearchCommand command) {
+    return switch (command.icon) {
+      QuickSearchCommandIcon.rightDock => FLucideIcons.panelRight,
+      QuickSearchCommandIcon.terminal => FLucideIcons.terminal,
+      QuickSearchCommandIcon.composer => FLucideIcons.squarePen,
+      QuickSearchCommandIcon.theme => FLucideIcons.sunMoon,
+      QuickSearchCommandIcon.sidebar => FLucideIcons.panelLeft,
+      QuickSearchCommandIcon.settings => FLucideIcons.settings,
+      QuickSearchCommandIcon.createTicket => FLucideIcons.plus,
+      QuickSearchCommandIcon.shortcuts => FLucideIcons.keyboard,
+    };
+  }
+
   IconData _iconForItem(QuickSearchItem item) {
     return switch (item.kind) {
+      QuickSearchResultKind.command =>
+        item.command != null
+            ? _iconForCommand(item.command!)
+            : FLucideIcons.terminal,
       QuickSearchResultKind.ticket => FLucideIcons.ticket,
       QuickSearchResultKind.plan => FLucideIcons.listChecks,
       QuickSearchResultKind.deliverable => FLucideIcons.fileText,
@@ -185,6 +216,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
 
   String _sectionLabelFor(QuickSearchResultKind kind) {
     return switch (kind) {
+      QuickSearchResultKind.command => '命令',
       QuickSearchResultKind.ticket => '工单',
       QuickSearchResultKind.plan => '计划',
       QuickSearchResultKind.deliverable => '产物',
@@ -206,8 +238,10 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       tickets: board?.tickets ?? const [],
       plans: plans?.plans ?? const [],
       deliverables: detail?.globalDeliverables ?? const [],
+      commands: widget.commands,
       activeWorkTargetLabel: _activeWorkLabel(layout),
     );
+    final isCommandMode = _query.trimLeft().startsWith('>');
     _currentItems = items;
     final activeIds = {for (final item in items) item.id};
     _itemKeys.removeWhere((id, _) => !activeIds.contains(id));
@@ -260,9 +294,13 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                   child: Row(
                     children: [
                       Icon(
-                        FLucideIcons.search,
+                        isCommandMode
+                            ? FLucideIcons.chevronRight
+                            : FLucideIcons.search,
                         size: 16,
-                        color: tokens.textSecondary,
+                        color: isCommandMode
+                            ? tokens.textPrimary
+                            : tokens.textSecondary,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -280,7 +318,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                           ),
                           focusNode: _inputFocusNode,
                           autofocus: true,
-                          hint: '快速搜索工单、计划、产物…',
+                          hint: '输入 > 执行命令，或搜索工单、计划、产物…',
                         ),
                       ),
                       if (_query.isNotEmpty) ...[
@@ -301,6 +339,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                           },
                           child: const Icon(FLucideIcons.x, size: 14),
                         ),
+                      ] else ...[
+                        const SizedBox(width: 6),
+                        _ShortcutKeycap(label: 'Esc', active: false),
                       ],
                     ],
                   ),
@@ -323,9 +364,11 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                           Padding(
                             padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
                             child: Text(
-                              loadingDeliverables
-                                  ? '未找到匹配的工单或计划，正在加载产物…'
-                                  : '未找到匹配的工单、计划或产物',
+                              isCommandMode
+                                  ? '未找到匹配的命令'
+                                  : (loadingDeliverables
+                                        ? '未找到匹配的工单或计划，正在加载产物…'
+                                        : '未找到匹配的工单、计划或产物'),
                               style: theme.typography.body.xs.copyWith(
                                 color: tokens.textSecondary,
                               ),
@@ -393,7 +436,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                   child: Row(
                     children: [
                       Text(
-                        '↑↓ 选择 · Enter 打开 · Esc 关闭',
+                        '↑↓ 选择 · Enter 执行 · Esc 关闭',
                         style: theme.typography.body.xs.copyWith(
                           fontSize: 11,
                           color: tokens.textSecondary,
@@ -406,6 +449,14 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                           style: theme.typography.body.xs.copyWith(
                             fontSize: 11,
                             color: tokens.textSecondary,
+                          ),
+                        )
+                      else
+                        Text(
+                          'SuperAgent Palette',
+                          style: buildMonoTextStyle(
+                            fontSize: 11,
+                            color: tokens.textTertiary,
                           ),
                         ),
                     ],
@@ -500,13 +551,44 @@ class _QuickSearchResultRow extends StatelessWidget {
               ),
               if (item.badge != null && item.badge!.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                FBadge(
-                  variant: FBadgeVariant.secondary,
-                  child: Text(item.badge!),
-                ),
+                if (item.kind == QuickSearchResultKind.command)
+                  _ShortcutKeycap(label: item.badge!, active: selected)
+                else
+                  FBadge(
+                    variant: FBadgeVariant.secondary,
+                    child: Text(item.badge!),
+                  ),
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShortcutKeycap extends StatelessWidget {
+  final String label;
+  final bool active;
+
+  const _ShortcutKeycap({required this.label, required this.active});
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: active ? tokens.canvas : tokens.panel,
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Text(
+        label,
+        style: buildMonoTextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w500,
+          color: active ? tokens.textPrimary : tokens.textSecondary,
         ),
       ),
     );

@@ -161,6 +161,12 @@ class WorkbenchComposerController extends ChangeNotifier {
     if (notify) notifyListeners();
   }
 
+  /// Requests keyboard focus on the active composer input field.
+  void requestFocus() {
+    _pendingFocusRequest = true;
+    notifyListeners();
+  }
+
   /// Prepends [text] to any existing non-empty draft rather than overwriting it.
   void prefillAndFocus(String text) {
     final existing = textController.text;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -15,9 +16,11 @@ import '../../plans/state/plans_bloc.dart';
 import '../../tickets/state/artifact_search_query.dart';
 import '../../tickets/state/ticket_board_cubit.dart';
 import '../../tickets/state/ticket_detail_bloc.dart';
+import '../../tickets/ui/board/board_create_task_dialog.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import '../state/attention_summary.dart';
+import '../state/quick_search_results.dart';
 import 'center/project_mention.dart';
 import '../state/right_dock_cubit.dart';
 import '../state/shell_layout_cubit.dart';
@@ -25,6 +28,7 @@ import 'ui_action_coordinator.dart';
 import 'center/center_stage_pane.dart';
 import 'center/workbench_composer.dart';
 import 'chrome/banners.dart';
+import 'dialogs/keyboard_shortcuts_dialog.dart';
 import 'dialogs/quick_search_overlay.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
@@ -45,6 +49,7 @@ class _LobeShellViewState extends State<LobeShellView> {
   bool _terminalFocused = false;
   bool _sidebarAnimating = false;
   bool _quickSearchOpen = false;
+  bool _shortcutsDialogOpen = false;
   bool _isCurrentRoute = true;
   FocusNode? _previousFocusBeforeQuickSearch;
   final FocusScopeNode _shellFocusScopeNode = FocusScopeNode(
@@ -300,6 +305,97 @@ class _LobeShellViewState extends State<LobeShellView> {
     context.read<ShellLayoutCubit>().openMobileDrawer();
   }
 
+  void _toggleRightDock(BuildContext context) {
+    context.read<ShellLayoutCubit>().toggleRightInspector(
+      sizeClass: _lastSizeClass,
+    );
+  }
+
+  void _openNewTerminalTab(BuildContext context) {
+    final dockCubit = context.read<RightDockCubit?>();
+    if (dockCubit == null) return;
+    final boardState = context.read<TicketBoardCubit?>()?.state;
+    final detailState = context.read<TicketDetailBloc?>()?.state;
+    final govState = context.read<GovernanceBloc?>()?.state;
+    final selectedTicket = boardState?.summaryById(detailState?.openTicketId);
+    final dockCtx = resolveDefaultDockContext(
+      selectedTicket: selectedTicket,
+      selectedProjectScope: boardState?.selectedProjectScope,
+      projects: govState?.projects ?? const [],
+    );
+    dockCubit.openTerminalTab(
+      cwd: dockCtx.path,
+      projectName: dockCtx.projectName,
+    );
+    context.read<ShellLayoutCubit>().openInspector(sizeClass: _lastSizeClass);
+  }
+
+  void _focusMainComposer(BuildContext context) {
+    context.read<ShellLayoutCubit>().selectSection(NavSection.workbench);
+    _composerController.requestFocus();
+  }
+
+  void _toggleTheme(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    context.read<ShellLayoutCubit>().setThemeOverride(!isDark);
+  }
+
+  void _openCreateTicket(BuildContext context) {
+    final gov = context.read<GovernanceBloc?>()?.state;
+    final board = context.read<TicketBoardCubit?>()?.state;
+    if (gov == null || board == null) return;
+    unawaited(
+      showBoardCreateTaskDialog(
+        context,
+        gov: gov,
+        existingTickets: board.tickets,
+      ),
+    );
+  }
+
+  void _toggleShortcutsDialog(BuildContext context) {
+    if (_quickSearchOpen) {
+      _closeQuickSearch(restoreFocus: false);
+    }
+    if (_shortcutsDialogOpen) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    _shortcutsDialogOpen = true;
+    unawaited(
+      showKeyboardShortcutsDialog(context).whenComplete(() {
+        if (mounted) {
+          _shortcutsDialogOpen = false;
+        }
+      }),
+    );
+  }
+
+  void _handleExecuteQuickSearchCommand(
+    BuildContext context,
+    QuickSearchCommand command,
+  ) {
+    _closeQuickSearch(restoreFocus: false);
+    switch (command.id) {
+      case 'toggle_right_dock':
+        _toggleRightDock(context);
+      case 'new_terminal_tab':
+        _openNewTerminalTab(context);
+      case 'focus_composer':
+        _focusMainComposer(context);
+      case 'toggle_theme':
+        _toggleTheme(context);
+      case 'toggle_sidebar':
+        _handleFoldShortcut(context);
+      case 'open_settings':
+        context.read<ShellLayoutCubit>().toggleSettings();
+      case 'create_ticket':
+        _openCreateTicket(context);
+      case 'show_shortcuts':
+        _toggleShortcutsDialog(context);
+    }
+  }
+
   void _handleFoldShortcut(BuildContext context) {
     if (_lastSizeClass == WindowSizeClass.compact) {
       final cubit = context.read<ShellLayoutCubit>();
@@ -393,6 +489,10 @@ class _LobeShellViewState extends State<LobeShellView> {
                   sizeClass: sizeClass,
                   onFocusSearch: () => _openQuickSearch(context),
                   onToggleSidebar: () => _handleFoldShortcut(context),
+                  onToggleRightDock: () => _toggleRightDock(context),
+                  onNewTerminalTab: () => _openNewTerminalTab(context),
+                  onFocusComposer: () => _focusMainComposer(context),
+                  onToggleShortcutsHelp: () => _toggleShortcutsDialog(context),
                   child: FocusScope(
                     node: _shellFocusScopeNode,
                     autofocus: true,
@@ -480,6 +580,19 @@ class _LobeShellViewState extends State<LobeShellView> {
                                 onEscape: _closeQuickSearch,
                                 child: QuickSearchOverlay(
                                   onDismiss: _closeQuickSearch,
+                                  commands: defaultShellQuickSearchCommands(
+                                    isMacOs:
+                                        !kIsWeb &&
+                                            defaultTargetPlatform ==
+                                                TargetPlatform.macOS ||
+                                        Theme.of(context).platform ==
+                                            TargetPlatform.macOS,
+                                  ),
+                                  onExecuteCommand: (cmd) =>
+                                      _handleExecuteQuickSearchCommand(
+                                        context,
+                                        cmd,
+                                      ),
                                   onSelectTicket: (t) =>
                                       _handleQuickSearchSelectTicket(
                                         context,
@@ -1070,6 +1183,10 @@ class _ShellShortcutsScope extends StatefulWidget {
   final WindowSizeClass sizeClass;
   final VoidCallback onFocusSearch;
   final VoidCallback onToggleSidebar;
+  final VoidCallback onToggleRightDock;
+  final VoidCallback onNewTerminalTab;
+  final VoidCallback onFocusComposer;
+  final VoidCallback onToggleShortcutsHelp;
   final Widget child;
 
   const _ShellShortcutsScope({
@@ -1078,6 +1195,10 @@ class _ShellShortcutsScope extends StatefulWidget {
     required this.sizeClass,
     required this.onFocusSearch,
     required this.onToggleSidebar,
+    required this.onToggleRightDock,
+    required this.onNewTerminalTab,
+    required this.onFocusComposer,
+    required this.onToggleShortcutsHelp,
     required this.child,
   });
 
@@ -1164,6 +1285,31 @@ class _ShellShortcutsScopeState extends State<_ShellShortcutsScope> {
         control: true,
         shift: true,
       ): widget.onToggleSidebar,
+      const SingleActivator(LogicalKeyboardKey.keyB, meta: true, alt: true):
+          widget.onToggleRightDock,
+      const SingleActivator(LogicalKeyboardKey.keyB, control: true, alt: true):
+          widget.onToggleRightDock,
+      const SingleActivator(LogicalKeyboardKey.keyJ, meta: true):
+          widget.onNewTerminalTab,
+      const SingleActivator(
+        LogicalKeyboardKey.keyJ,
+        control: true,
+        shift: true,
+      ): widget.onNewTerminalTab,
+      const SingleActivator(LogicalKeyboardKey.keyL, meta: true):
+          widget.onFocusComposer,
+      const SingleActivator(
+        LogicalKeyboardKey.keyL,
+        control: true,
+        shift: true,
+      ): widget.onFocusComposer,
+      const SingleActivator(LogicalKeyboardKey.slash, meta: true):
+          widget.onToggleShortcutsHelp,
+      const SingleActivator(
+        LogicalKeyboardKey.slash,
+        control: true,
+        shift: true,
+      ): widget.onToggleShortcutsHelp,
       for (var i = 0; i < primaryNavSections.length; i++)
         SingleActivator(
           LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
@@ -1181,6 +1327,12 @@ class _ShellShortcutsScopeState extends State<_ShellShortcutsScope> {
             control: true,
           )] =
           widget.onToggleSidebar;
+      bindings[const SingleActivator(LogicalKeyboardKey.keyJ, control: true)] =
+          widget.onNewTerminalTab;
+      bindings[const SingleActivator(LogicalKeyboardKey.keyL, control: true)] =
+          widget.onFocusComposer;
+      bindings[const SingleActivator(LogicalKeyboardKey.slash, control: true)] =
+          widget.onToggleShortcutsHelp;
       for (var i = 0; i < primaryNavSections.length; i++) {
         bindings[SingleActivator(
           LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),

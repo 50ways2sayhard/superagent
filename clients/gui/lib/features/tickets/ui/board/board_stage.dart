@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:equatable/equatable.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -73,15 +74,133 @@ class BoardStage extends StatefulWidget {
 
 class _BoardStageState extends State<BoardStage> {
   ScrollController? _ownedPlansScrollController;
+  bool _bulkActionInProgress = false;
+  bool _allowBoardShortcuts = false;
+  List<String> _orderedVisibleTicketIds = const [];
+  String? _currentOpenTicketId;
 
   ScrollController get _plansScrollController =>
       widget.plansScrollController ??
       (_ownedPlansScrollController ??= ScrollController());
 
   @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addLateKeyEventHandler(_handleBoardKeyEvent);
+  }
+
+  @override
   void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(_handleBoardKeyEvent);
     _ownedPlansScrollController?.dispose();
     super.dispose();
+  }
+
+  KeyEventResult _handleBoardKeyEvent(KeyEvent event) {
+    if (!mounted || !_allowBoardShortcuts || event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (!(ModalRoute.isCurrentOf(context) ?? true)) {
+      return KeyEventResult.ignored;
+    }
+    final primary = FocusManager.instance.primaryFocus;
+    final primaryCtx = primary?.context;
+    final inTextInput =
+        primaryCtx != null &&
+        (primaryCtx.widget is EditableText ||
+            primaryCtx.findAncestorWidgetOfExactType<EditableText>() != null);
+    final inQuickSearch =
+        primary != null &&
+        ((primary.debugLabel?.startsWith('shell.quickSearch') ?? false) ||
+            primary.ancestors.any((n) => n.debugLabel == 'shell.quickSearch'));
+    if (inQuickSearch) return KeyEventResult.ignored;
+
+    final key = event.logicalKey;
+    final hw = HardwareKeyboard.instance;
+
+    if (key == LogicalKeyboardKey.escape &&
+        !inTextInput &&
+        widget.board.selectedTicketIds.isNotEmpty) {
+      context.read<TicketBoardCubit>().clearTicketSelection();
+      return KeyEventResult.handled;
+    }
+
+    if (inTextInput) return KeyEventResult.ignored;
+
+    if (key == LogicalKeyboardKey.keyA &&
+        (hw.isMetaPressed || hw.isControlPressed) &&
+        !hw.isAltPressed &&
+        !hw.isShiftPressed) {
+      if (_orderedVisibleTicketIds.isNotEmpty) {
+        context.read<TicketBoardCubit>().selectAllVisibleTickets(
+          _orderedVisibleTicketIds,
+        );
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.keyX &&
+        !hw.isMetaPressed &&
+        !hw.isControlPressed &&
+        !hw.isAltPressed) {
+      String? targetId;
+      final openId = _currentOpenTicketId;
+      if (openId != null && _orderedVisibleTicketIds.contains(openId)) {
+        targetId = openId;
+      } else {
+        final lastId = widget.board.lastToggledTicketId;
+        if (lastId != null && _orderedVisibleTicketIds.contains(lastId)) {
+          targetId = lastId;
+        } else if (_orderedVisibleTicketIds.isNotEmpty) {
+          targetId = _orderedVisibleTicketIds.first;
+        }
+      }
+      if (targetId != null) {
+        context.read<TicketBoardCubit>().toggleTicketSelection(targetId);
+        return KeyEventResult.handled;
+      }
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  void _toggleTicketCardSelection(BuildContext context, TicketSummary ticket) {
+    final cubit = context.read<TicketBoardCubit>();
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      cubit.selectTicketRange(ticket.id, _orderedVisibleTicketIds);
+    } else {
+      cubit.toggleTicketSelection(ticket.id);
+    }
+  }
+
+  Future<void> _runBulkAction(
+    BuildContext context, {
+    required String actionLabel,
+    required Future<BulkTicketActionResult> Function(List<String> ids) action,
+  }) async {
+    if (_bulkActionInProgress) return;
+    final ids = widget.board.selectedTicketIds.toList();
+    if (ids.isEmpty) return;
+    final toast = ActionToastScope.maybeOf(context);
+    setState(() => _bulkActionInProgress = true);
+    try {
+      final result = await action(ids);
+      if (!context.mounted) return;
+      if (result.isPartialFailure) {
+        toast?.showError(
+          '已$actionLabel ${result.succeededCount} 项，${result.failedCount} 项失败',
+        );
+      } else if (result.hasFailures) {
+        toast?.showError('$actionLabel失败（${result.failedCount} 项）');
+      } else if (result.succeededCount > 0) {
+        toast?.showInfo('已$actionLabel ${result.succeededCount} 项工单');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _bulkActionInProgress = false);
+      }
+    }
   }
 
   void _onSearchChanged(BuildContext context, String value) {
@@ -644,6 +763,19 @@ class _BoardStageState extends State<BoardStage> {
           standaloneProposals.length;
     }
 
+    _allowBoardShortcuts = !isPlansOrArtifacts;
+    _currentOpenTicketId = selectedTicketId;
+    _orderedVisibleTicketIds = isPlansOrArtifacts
+        ? const <String>[]
+        : viewMode == 'kanban'
+        ? <String>[
+            for (final t in inProgress) t.id,
+            for (final t in needsPerson) t.id,
+            for (final t in ended) t.id,
+            for (final t in archived) t.id,
+          ]
+        : <String>[for (final t in filtered) t.id];
+
     Widget buildMasterBody() => switch (viewMode) {
       'list' => _BoardListView(
         tickets: filtered,
@@ -721,7 +853,10 @@ class _BoardStageState extends State<BoardStage> {
                       gov: gov,
                       showTokens: showTokens,
                       selectedTicketId: selectedTicketId,
+                      selectedTicketIds: board.selectedTicketIds,
                       onOpenTicket: (t) => _openTicket(context, t),
+                      onToggleSelectTicket: (t) =>
+                          _toggleTicketCardSelection(context, t),
                       onStartBacklog: (t) => _startBacklogTicket(context, t),
                     ),
                   ),
@@ -740,7 +875,10 @@ class _BoardStageState extends State<BoardStage> {
                       gov: gov,
                       showTokens: showTokens,
                       selectedTicketId: selectedTicketId,
+                      selectedTicketIds: board.selectedTicketIds,
                       onOpenTicket: (t) => _openTicket(context, t),
+                      onToggleSelectTicket: (t) =>
+                          _toggleTicketCardSelection(context, t),
                       onStartBacklog: (t) => _startBacklogTicket(context, t),
                       onSnoozeTicket: (t, d) =>
                           _setTicketSnooze(context, t.id, d),
@@ -758,7 +896,10 @@ class _BoardStageState extends State<BoardStage> {
                       gov: gov,
                       showTokens: showTokens,
                       selectedTicketId: selectedTicketId,
+                      selectedTicketIds: board.selectedTicketIds,
                       onOpenTicket: (t) => _openTicket(context, t),
+                      onToggleSelectTicket: (t) =>
+                          _toggleTicketCardSelection(context, t),
                       onStartBacklog: (t) => _startBacklogTicket(context, t),
                     ),
                   ),
@@ -774,7 +915,10 @@ class _BoardStageState extends State<BoardStage> {
                       gov: gov,
                       showTokens: showTokens,
                       selectedTicketId: selectedTicketId,
+                      selectedTicketIds: board.selectedTicketIds,
                       onOpenTicket: (t) => _openTicket(context, t),
+                      onToggleSelectTicket: (t) =>
+                          _toggleTicketCardSelection(context, t),
                       onStartBacklog: (t) => _startBacklogTicket(context, t),
                     ),
                   ),
@@ -1065,6 +1209,36 @@ class _BoardStageState extends State<BoardStage> {
                 );
               },
             ),
+          if (!isPlansOrArtifacts && board.selectedTicketIds.isNotEmpty)
+            _BulkTriageActionBar(
+              selectedCount: board.selectedTicketIds.length,
+              busy: _bulkActionInProgress,
+              onSnooze: (duration) => _runBulkAction(
+                context,
+                actionLabel: '暂缓',
+                action: (ids) =>
+                    context.read<TicketBoardCubit>().bulkSnoozeTickets(
+                      ids,
+                      snoozedUntil: DateTime.now()
+                          .add(duration)
+                          .millisecondsSinceEpoch,
+                    ),
+              ),
+              onClose: () => _runBulkAction(
+                context,
+                actionLabel: '关闭',
+                action: (ids) =>
+                    context.read<TicketBoardCubit>().bulkCloseTickets(ids),
+              ),
+              onArchive: () => _runBulkAction(
+                context,
+                actionLabel: '归档',
+                action: (ids) =>
+                    context.read<TicketBoardCubit>().bulkArchiveTickets(ids),
+              ),
+              onClear: () =>
+                  context.read<TicketBoardCubit>().clearTicketSelection(),
+            ),
           Expanded(child: wrapWithInlineInspector(buildMasterBody())),
         ],
       ),
@@ -1162,9 +1336,11 @@ class _BoardColumn extends StatelessWidget {
   final GovernanceState gov;
   final bool showTokens;
   final String? selectedTicketId;
+  final Set<String> selectedTicketIds;
   final List<Widget> leadingItems;
   final List<Widget> trailingItems;
   final void Function(TicketSummary ticket) onOpenTicket;
+  final void Function(TicketSummary ticket)? onToggleSelectTicket;
   final void Function(TicketSummary ticket) onStartBacklog;
   final void Function(TicketSummary ticket, Duration duration)? onSnoozeTicket;
 
@@ -1181,7 +1357,9 @@ class _BoardColumn extends StatelessWidget {
     required this.gov,
     required this.showTokens,
     this.selectedTicketId,
+    this.selectedTicketIds = const {},
     required this.onOpenTicket,
+    this.onToggleSelectTicket,
     required this.onStartBacklog,
     this.onSnoozeTicket,
   });
@@ -1268,8 +1446,13 @@ class _BoardColumn extends StatelessWidget {
                             gov: gov,
                             highlightAlert: highlightAlert,
                             selected: t.id == selectedTicketId,
+                            checked: selectedTicketIds.contains(t.id),
+                            multiSelectActive: selectedTicketIds.isNotEmpty,
                             showTokens: showTokens,
                             onOpen: () => onOpenTicket(t),
+                            onToggleSelect: onToggleSelectTicket == null
+                                ? null
+                                : () => onToggleSelectTicket!(t),
                             onStartBacklog: () => onStartBacklog(t),
                             onSnooze: onSnoozeTicket == null
                                 ? null
@@ -1291,14 +1474,17 @@ class _BoardColumn extends StatelessWidget {
   }
 }
 
-class _KanbanTicketCard extends StatelessWidget {
+class _KanbanTicketCard extends StatefulWidget {
   final TicketSummary ticket;
   final TicketBoardState board;
   final GovernanceState gov;
   final bool highlightAlert;
   final bool selected;
+  final bool checked;
+  final bool multiSelectActive;
   final bool showTokens;
   final VoidCallback onOpen;
+  final VoidCallback? onToggleSelect;
   final VoidCallback onStartBacklog;
   final ValueChanged<Duration>? onSnooze;
 
@@ -1308,14 +1494,39 @@ class _KanbanTicketCard extends StatelessWidget {
     required this.gov,
     required this.highlightAlert,
     this.selected = false,
+    this.checked = false,
+    this.multiSelectActive = false,
     required this.showTokens,
     required this.onOpen,
+    this.onToggleSelect,
     required this.onStartBacklog,
     this.onSnooze,
   });
 
   @override
+  State<_KanbanTicketCard> createState() => _KanbanTicketCardState();
+}
+
+class _KanbanTicketCardState extends State<_KanbanTicketCard> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
+    final ticket = widget.ticket;
+    final board = widget.board;
+    final gov = widget.gov;
+    final highlightAlert = widget.highlightAlert;
+    final selected = widget.selected;
+    final checked = widget.checked;
+    final showTokens = widget.showTokens;
+    final onOpen = widget.onOpen;
+    final onToggleSelect = widget.onToggleSelect;
+    final onStartBacklog = widget.onStartBacklog;
+    final onSnooze = widget.onSnooze;
+    final showCheckbox =
+        onToggleSelect != null &&
+        (checked || _hovered || widget.multiSelectActive);
+
     final theme = context.theme;
     final tokens = context.visualTokens;
     final selectedActivities = context.select(
@@ -1353,222 +1564,432 @@ class _KanbanTicketCard extends StatelessWidget {
     final monoMuted = monoMeta.copyWith(color: tokens.textTertiary);
     final hasRole = ticket.role != null && ticket.role!.trim().isNotEmpty;
 
-    return FocusableInteractiveControl(
-      key: Key('shell.board.card.${ticket.id}'),
-      onTap: onOpen,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-      semanticLabel: '${ticket.title}，${ticket.phase.label}',
-      child: _BoardCardSurface(
-        alertTint: highlightAlert,
-        selected: selected,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 1),
-                        child: hasRole
-                            ? RoleAvatar(
-                                roleName: ticket.role!,
-                                avatar: gov.avatarForRole(ticket.role),
-                                size: 20,
-                              )
-                            : _FallbackCardIcon(tokens: tokens),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          ticket.displayTitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.sm.copyWith(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            height: 1.35,
-                            color: tokens.textPrimary,
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: FocusableInteractiveControl(
+        key: Key('shell.board.card.${ticket.id}'),
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        semanticLabel: '${ticket.title}，${ticket.phase.label}',
+        child: _BoardCardSurface(
+          alertTint: highlightAlert,
+          selected: selected || checked,
+          checked: checked,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 11),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (onToggleSelect != null)
+                          AnimatedOpacity(
+                            opacity: showCheckbox ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 120),
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 1, right: 8),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: onToggleSelect,
+                                child: Semantics(
+                                  button: true,
+                                  checked: checked,
+                                  label: checked
+                                      ? '取消选择 ${ticket.displayTitle}'
+                                      : '选择 ${ticket.displayTitle}',
+                                  child: Container(
+                                    key: Key(
+                                      'shell.board.card.checkbox.${ticket.id}',
+                                    ),
+                                    width: 18,
+                                    height: 18,
+                                    decoration: BoxDecoration(
+                                      color: checked
+                                          ? theme.colors.primary
+                                          : tokens.canvas,
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(
+                                        color: checked
+                                            ? theme.colors.primary
+                                            : tokens.borderFocus,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: checked
+                                        ? Icon(
+                                            FLucideIcons.check,
+                                            size: 12,
+                                            color:
+                                                theme.colors.primaryForeground,
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: hasRole
+                              ? RoleAvatar(
+                                  roleName: ticket.role!,
+                                  avatar: gov.avatarForRole(ticket.role),
+                                  size: 20,
+                                )
+                              : _FallbackCardIcon(tokens: tokens),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            ticket.displayTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.sm.copyWith(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              height: 1.35,
+                              color: tokens.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (ticket.worker != null) ...[
+                      const SizedBox(height: 7),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TicketWorkerChip(
+                          key: Key('shell.board.worker.${ticket.id}'),
+                          worker: ticket.worker!,
                         ),
                       ),
                     ],
-                  ),
-                  if (ticket.worker != null) ...[
-                    const SizedBox(height: 7),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TicketWorkerChip(
-                        key: Key('shell.board.worker.${ticket.id}'),
-                        worker: ticket.worker!,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 9),
-                  Row(
-                    children: [
-                      Icon(
-                        FLucideIcons.gitBranch,
-                        size: 12.5,
-                        color: tokens.textTertiary,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(text: slug, style: monoMeta),
-                              if (showScopeInline) ...[
-                                TextSpan(text: ' · ', style: monoMuted),
-                                TextSpan(text: scope, style: monoMuted),
+                    const SizedBox(height: 9),
+                    Row(
+                      children: [
+                        Icon(
+                          FLucideIcons.gitBranch,
+                          size: 12.5,
+                          color: tokens.textTertiary,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(text: slug, style: monoMeta),
+                                if (showScopeInline) ...[
+                                  TextSpan(text: ' · ', style: monoMuted),
+                                  TextSpan(text: scope, style: monoMuted),
+                                ],
                               ],
-                            ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                    if (prRef != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(
+                            prRef.isPr
+                                ? FLucideIcons.gitPullRequest
+                                : FLucideIcons.circleDot,
+                            size: 12.5,
+                            color: tokens.textTertiary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            prRef.ref,
+                            style: monoMeta.copyWith(
+                              color: tokens.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(prRef.stateLabel, style: monoMuted),
+                        ],
+                      ),
+                    ],
+                    if (ticket.dependsOn.isNotEmpty ||
+                        ticket.blocks.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(
+                            FLucideIcons.link2,
+                            size: 12.5,
+                            color: tokens.textTertiary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              [
+                                if (ticket.dependsOn.isNotEmpty)
+                                  '等待 ${ticket.dependsOn.length}',
+                                if (ticket.blocks.isNotEmpty)
+                                  '阻塞 ${ticket.blocks.length}',
+                              ].join(' · '),
+                              style: monoMuted,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (showTokens && ticket.usageSummary != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        key: Key('shell.board.tokens.${ticket.id}'),
+                        children: [
+                          Icon(
+                            FLucideIcons.coins,
+                            size: 12,
+                            color: tokens.textTertiary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              formatTicketUsagePill(ticket.usageSummary!),
+                              style: monoMuted,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                height: 1,
+                color: highlightAlert ? tokens.alertDivider : tokens.hairline,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
+                child: Row(
+                  children: [
+                    if (status.spinning) ...[
+                      _CompactWorkingSpinner(color: status.color),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        status.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: status.color,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                    if (onSnooze != null) ...[
+                      const SizedBox(width: 6),
+                      EditorialSnoozeMenu(
+                        triggerKey: Key(
+                          'shell.ticketTile.snoozeTrigger.${ticket.id}',
+                        ),
+                        key4h: Key('shell.ticketTile.snooze.4h.${ticket.id}'),
+                        key1d: Key('shell.ticketTile.snooze.1d.${ticket.id}'),
+                        key3d: Key('shell.ticketTile.snooze.3d.${ticket.id}'),
+                        compact: true,
+                        onSnooze: onSnooze,
+                      ),
+                    ],
+                    if (ticket.isBacklog) ...[
+                      const SizedBox(width: 8),
+                      FButton(
+                        key: Key('shell.board.start.${ticket.id}'),
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: onStartBacklog,
+                        child: const Text('立即开始'),
+                      ),
+                    ] else if (elapsed != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        elapsed,
+                        style: monoMuted.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ],
-                  ),
-                  if (prRef != null) ...[
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(
-                          prRef.isPr
-                              ? FLucideIcons.gitPullRequest
-                              : FLucideIcons.circleDot,
-                          size: 12.5,
-                          color: tokens.textTertiary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          prRef.ref,
-                          style: monoMeta.copyWith(
-                            color: tokens.textPrimary,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(prRef.stateLabel, style: monoMuted),
-                      ],
-                    ),
                   ],
-                  if (ticket.dependsOn.isNotEmpty ||
-                      ticket.blocks.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(
-                          FLucideIcons.link2,
-                          size: 12.5,
-                          color: tokens.textTertiary,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            [
-                              if (ticket.dependsOn.isNotEmpty)
-                                '等待 ${ticket.dependsOn.length}',
-                              if (ticket.blocks.isNotEmpty)
-                                '阻塞 ${ticket.blocks.length}',
-                            ].join(' · '),
-                            style: monoMuted,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  if (showTokens && ticket.usageSummary != null) ...[
-                    const SizedBox(height: 4),
-                    Row(
-                      key: Key('shell.board.tokens.${ticket.id}'),
-                      children: [
-                        Icon(
-                          FLucideIcons.coins,
-                          size: 12,
-                          color: tokens.textTertiary,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            formatTicketUsagePill(ticket.usageSummary!),
-                            style: monoMuted,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
+                ),
               ),
-            ),
-            Container(
-              height: 1,
-              color: highlightAlert ? tokens.alertDivider : tokens.hairline,
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
-              child: Row(
-                children: [
-                  if (status.spinning) ...[
-                    _CompactWorkingSpinner(color: status.color),
-                    const SizedBox(width: 6),
-                  ],
-                  Expanded(
-                    child: Text(
-                      status.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: status.color,
-                        height: 1.3,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BulkTriageActionBar extends StatelessWidget {
+  final int selectedCount;
+  final bool busy;
+  final ValueChanged<Duration> onSnooze;
+  final VoidCallback onClose;
+  final VoidCallback onArchive;
+  final VoidCallback onClear;
+
+  const _BulkTriageActionBar({
+    required this.selectedCount,
+    required this.busy,
+    required this.onSnooze,
+    required this.onClose,
+    required this.onArchive,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+      child: Container(
+        key: const Key('shell.board.bulkActionBar'),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: tokens.canvas,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(color: tokens.borderSubtle),
+          boxShadow: tokens.cardShadow,
+        ),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: theme.colors.primary,
+                        shape: BoxShape.circle,
                       ),
                     ),
-                  ),
-                  if (onSnooze != null) ...[
-                    const SizedBox(width: 6),
-                    EditorialSnoozeMenu(
-                      triggerKey: Key(
-                        'shell.ticketTile.snoozeTrigger.${ticket.id}',
-                      ),
-                      key4h: Key('shell.ticketTile.snooze.4h.${ticket.id}'),
-                      key1d: Key('shell.ticketTile.snooze.1d.${ticket.id}'),
-                      key3d: Key('shell.ticketTile.snooze.3d.${ticket.id}'),
-                      compact: true,
-                      onSnooze: onSnooze!,
-                    ),
-                  ],
-                  if (ticket.isBacklog) ...[
-                    const SizedBox(width: 8),
-                    FButton(
-                      key: Key('shell.board.start.${ticket.id}'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: onStartBacklog,
-                      child: const Text('立即开始'),
-                    ),
-                  ] else if (elapsed != null) ...[
                     const SizedBox(width: 8),
                     Text(
-                      elapsed,
-                      style: monoMuted.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                      '已选 $selectedCount 项',
+                      style: theme.typography.body.sm.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textPrimary,
                       ),
                     ),
                   ],
-                ],
-              ),
+                ),
+                Container(width: 1, height: 16, color: tokens.hairline),
+                FPopover(
+                  popoverBuilder: (popoverCtx, controller) => Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FButton(
+                          key: const Key('shell.board.bulk.snooze.4h'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          onPress: busy
+                              ? null
+                              : () {
+                                  controller.hide();
+                                  onSnooze(const Duration(hours: 4));
+                                },
+                          child: const Text('暂缓 4 小时'),
+                        ),
+                        FButton(
+                          key: const Key('shell.board.bulk.snooze.1d'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          onPress: busy
+                              ? null
+                              : () {
+                                  controller.hide();
+                                  onSnooze(const Duration(days: 1));
+                                },
+                          child: const Text('暂缓 1 天'),
+                        ),
+                        FButton(
+                          key: const Key('shell.board.bulk.snooze.3d'),
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          onPress: busy
+                              ? null
+                              : () {
+                                  controller.hide();
+                                  onSnooze(const Duration(days: 3));
+                                },
+                          child: const Text('暂缓 3 天'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  builder: (btnCtx, controller, _) => FButton(
+                    key: const Key('shell.board.bulk.snooze'),
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: busy ? null : controller.toggle,
+                    child: const Text('暂缓'),
+                  ),
+                ),
+                FButton(
+                  key: const Key('shell.board.bulk.close'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: busy ? null : onClose,
+                  child: const Text('关闭'),
+                ),
+                FButton(
+                  key: const Key('shell.board.bulk.archive'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: busy ? null : onArchive,
+                  child: const Text('归档'),
+                ),
+                if (busy)
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: FCircularProgress(),
+                  ),
+              ],
+            ),
+            FButton(
+              key: const Key('shell.board.bulk.clear'),
+              variant: FButtonVariant.ghost,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: busy ? null : onClear,
+              child: const Text('取消选择'),
             ),
           ],
         ),
@@ -2200,11 +2621,13 @@ class _BoardCardSurface extends StatefulWidget {
   final Widget child;
   final bool alertTint;
   final bool selected;
+  final bool checked;
 
   const _BoardCardSurface({
     required this.child,
     this.alertTint = false,
     this.selected = false,
+    this.checked = false,
   });
 
   @override
@@ -2218,7 +2641,9 @@ class _BoardCardSurfaceState extends State<_BoardCardSurface> {
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final bg = widget.alertTint
+    final bg = widget.checked
+        ? tokens.softCard
+        : widget.alertTint
         ? (_hovered ? tokens.alertSurfaceHover : tokens.alertSurface)
         : (_hovered ? tokens.cardHover : tokens.elevated);
     final border = widget.selected
