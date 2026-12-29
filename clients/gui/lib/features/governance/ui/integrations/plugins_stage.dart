@@ -490,7 +490,10 @@ class _PluginsStageState extends State<PluginsStage> {
         final watchTargetId = cfg?.id ?? selected.id;
         final entryWatches = gov.watches
             .where(
-              (w) => w.mode != 'mcp_poll' && w.integrationId == watchTargetId,
+              (w) =>
+                  w.mode != 'mcp_poll' &&
+                  w.status == 'active' &&
+                  w.integrationId == watchTargetId,
             )
             .toList();
         final matchesSelectedTarget =
@@ -619,7 +622,7 @@ class _PluginsStageState extends State<PluginsStage> {
         ? '已安装 · ${filtered.length} / ${entries.length}'
         : '已安装 · ${entries.length}';
     final pluginWatches = gov.watches
-        .where((w) => w.mode != 'mcp_poll')
+        .where((w) => w.mode != 'mcp_poll' && w.status == 'active')
         .toList();
 
     return BlocListener<GovernanceBloc, GovernanceState>(
@@ -832,13 +835,9 @@ class _PluginsStageState extends State<PluginsStage> {
                   ),
           ),
 
-          if (pluginWatches.isNotEmpty || gov.wakeups.isNotEmpty) ...[
+          if (pluginWatches.isNotEmpty) ...[
             const SizedBox(height: 14),
-            WatchesSummaryCard(
-              watches: pluginWatches,
-              wakeups: gov.wakeups,
-              isAdmin: isAdmin,
-            ),
+            WatchesSummaryCard(watches: pluginWatches, isAdmin: isAdmin),
           ],
         ],
       ),

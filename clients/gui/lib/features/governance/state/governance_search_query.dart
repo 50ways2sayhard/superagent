@@ -1511,3 +1511,204 @@ StructuredSearchFacets buildHookSearchFacets(
     },
   );
 }
+
+// ---------------------------------------------------------------------------
+// Runtime Wakeups & External Watches
+// ---------------------------------------------------------------------------
+
+String _normalizeWatchType(String raw) {
+  final v = raw.trim().toLowerCase();
+  return switch (v) {
+    '复查' || '一次性复查' || '延迟复查' || 'scheduled_wakeup' => 'wakeup',
+    '实时推送' || '推送' || 'hook' => 'webhook',
+    '定时轮询' || '轮询' || 'mcp' || 'poll' => 'mcp_poll',
+    _ => v,
+  };
+}
+
+String _watchTypeLabel(String raw) => switch (_normalizeWatchType(raw)) {
+  'wakeup' => '一次性复查',
+  'webhook' => '实时推送',
+  'mcp_poll' => '定时轮询',
+  final other => other,
+};
+
+String _normalizeWatchOwner(String raw) {
+  final v = raw.trim().toLowerCase();
+  return switch (v) {
+    '计划' => 'plan',
+    '工单' => 'ticket',
+    '用户' => 'user',
+    _ => v,
+  };
+}
+
+String _watchOwnerDisplayLabel(String raw) =>
+    switch (_normalizeWatchOwner(raw)) {
+      'plan' => '计划',
+      'ticket' => '工单',
+      'user' => '用户',
+      final other => other,
+    };
+
+final StructuredSearchSchema kWatchWakeupSearchSchema = StructuredSearchSchema(
+  qualifiers: [
+    const StructuredQualifierSpec(
+      key: 'type',
+      aliases: ['kind', 'mode'],
+      label: '类型',
+      description: '一次性复查 (wakeup) / 实时推送 (webhook) / 定时轮询 (mcp_poll)',
+      displayValueFormatter: _watchTypeLabel,
+    ),
+    const StructuredQualifierSpec(
+      key: 'owner',
+      label: '归属',
+      description: '计划 (plan) / 工单 (ticket) / 用户 (user)',
+      displayValueFormatter: _watchOwnerDisplayLabel,
+    ),
+  ],
+  quickFilters: const [
+    StructuredQuickFilterSpec(
+      id: 'type.wakeup',
+      qualifierKey: 'type',
+      value: 'wakeup',
+      label: '复查',
+    ),
+    StructuredQuickFilterSpec(
+      id: 'type.webhook',
+      qualifierKey: 'type',
+      value: 'webhook',
+      label: '实时推送',
+    ),
+    StructuredQuickFilterSpec(
+      id: 'type.mcp_poll',
+      qualifierKey: 'type',
+      value: 'mcp_poll',
+      label: '定时轮询',
+    ),
+    StructuredQuickFilterSpec(
+      id: 'owner.plan',
+      qualifierKey: 'owner',
+      value: 'plan',
+      label: '计划',
+    ),
+    StructuredQuickFilterSpec(
+      id: 'owner.ticket',
+      qualifierKey: 'owner',
+      value: 'ticket',
+      label: '工单',
+    ),
+  ],
+  normalizeValue: (key, raw) => switch (key) {
+    'type' => _normalizeWatchType(raw),
+    'owner' => _normalizeWatchOwner(raw),
+    _ => raw.trim().toLowerCase(),
+  },
+);
+
+StructuredSearchQuery parseWatchWakeupSearchQuery(String input) =>
+    StructuredSearchQuery.parse(input, kWatchWakeupSearchSchema);
+
+bool matchesWakeupSearchQuery(
+  StructuredSearchQuery query,
+  ScheduledWakeupView wakeup, {
+  String? ownerTitle,
+}) {
+  if (!query.hasActiveFilters) return true;
+  return query.matches(
+    matchQualifier: (key, val) {
+      final v = val.trim().toLowerCase();
+      if (v.isEmpty) return true;
+      return switch (key) {
+        'type' => _normalizeWatchType(v) == 'wakeup',
+        'owner' =>
+          wakeup.ownerKind.trim().toLowerCase() == _normalizeWatchOwner(v),
+        _ => false,
+      };
+    },
+    buildHaystack: () => [
+      wakeup.wakeKey,
+      wakeup.about,
+      wakeup.ownerKind,
+      _watchOwnerDisplayLabel(wakeup.ownerKind),
+      wakeup.ownerId,
+      ownerTitle ?? '',
+      'wakeup 复查 一次性复查',
+    ].join(' '),
+  );
+}
+
+bool matchesWatchSearchQuery(
+  StructuredSearchQuery query,
+  ExternalWatchView watch, {
+  String? ownerTitle,
+}) {
+  if (!query.hasActiveFilters) return true;
+  return query.matches(
+    matchQualifier: (key, val) {
+      final v = val.trim().toLowerCase();
+      if (v.isEmpty) return true;
+      return switch (key) {
+        'type' => watch.mode.trim().toLowerCase() == _normalizeWatchType(v),
+        'owner' =>
+          watch.ownerKind.trim().toLowerCase() == _normalizeWatchOwner(v),
+        _ => false,
+      };
+    },
+    buildHaystack: () => [
+      watch.label,
+      watch.integrationId,
+      watch.mode,
+      _watchTypeLabel(watch.mode),
+      watch.triggerMode,
+      watch.ownerKind,
+      _watchOwnerDisplayLabel(watch.ownerKind),
+      watch.ownerId,
+      ownerTitle ?? '',
+      watch.lastError ?? '',
+    ].join(' '),
+  );
+}
+
+StructuredSearchFacets buildWatchWakeupSearchFacets(
+  List<ScheduledWakeupView> wakeups,
+  List<ExternalWatchView> watches,
+) {
+  final typeCounts = <String, int>{};
+  final ownerCounts = <String, int>{};
+
+  if (wakeups.isNotEmpty) {
+    typeCounts['wakeup'] = wakeups.length;
+  }
+  for (final wu in wakeups) {
+    final o = wu.ownerKind.trim().toLowerCase();
+    if (o.isNotEmpty) ownerCounts[o] = (ownerCounts[o] ?? 0) + 1;
+  }
+  for (final w in watches) {
+    final m = w.mode.trim().toLowerCase();
+    if (m.isNotEmpty) typeCounts[m] = (typeCounts[m] ?? 0) + 1;
+    final o = w.ownerKind.trim().toLowerCase();
+    if (o.isNotEmpty) ownerCounts[o] = (ownerCounts[o] ?? 0) + 1;
+  }
+
+  return StructuredSearchFacets(
+    byKey: {
+      'type': StructuredSearchFacets.sortFacets([
+        for (final e in typeCounts.entries)
+          StructuredFacetValue(
+            value: e.key,
+            label: _watchTypeLabel(e.key),
+            count: e.value,
+          ),
+      ]),
+      'owner': StructuredSearchFacets.sortFacets([
+        for (final e in ownerCounts.entries)
+          StructuredFacetValue(
+            value: e.key,
+            label: _watchOwnerDisplayLabel(e.key),
+            count: e.value,
+          ),
+      ]),
+    },
+  );
+}

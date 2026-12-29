@@ -6,8 +6,8 @@ import 'package:forui/forui.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/action_feedback.dart';
-import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/owner_watch_chips.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../governance/state/governance_bloc.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
@@ -324,81 +324,20 @@ class PlanMetadataStrip extends StatelessWidget {
           ],
           if (activeWatches.isNotEmpty || pendingWakeups.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Wrap(
-              key: Key('plans.detail.watches.${plan.id}'),
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final w in activeWatches)
-                  _watchChip(
-                    context,
-                    icon: FLucideIcons.bellRing,
-                    label: '监听: ${w.label}',
-                    cancelKey: Key('plans.detail.cancelWatch.${w.id}'),
-                    onCancel: () => context.read<GovernanceBloc>().add(
-                      GovernanceWatchCancelled(id: w.id, kind: 'watch'),
-                    ),
-                  ),
-                for (final wu in pendingWakeups)
-                  _watchChip(
-                    context,
-                    icon: FLucideIcons.clock,
-                    label: '复查: ${wu.wakeKey}',
-                    cancelKey: Key('plans.detail.cancelWakeup.${wu.id}'),
-                    onCancel: () => context.read<GovernanceBloc>().add(
-                      GovernanceWatchCancelled(id: wu.id, kind: 'wakeup'),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _watchChip(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required Key cancelKey,
-    required VoidCallback onCancel,
-  }) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
-    return Container(
-      padding: const EdgeInsets.only(left: 7, right: 2),
-      decoration: BoxDecoration(
-        color: tokens.hover,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 11, color: tokens.textSecondary),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.typography.body.xs.copyWith(
-                fontSize: 11,
-                color: tokens.textSecondary,
+            OwnerWatchChips(
+              stripKey: Key('plans.detail.watches.${plan.id}'),
+              watches: activeWatches,
+              wakeups: pendingWakeups,
+              cancelWatchKeyPrefix: 'plans.detail.cancelWatch',
+              cancelWakeupKeyPrefix: 'plans.detail.cancelWakeup',
+              onCancelWatch: (id) => context.read<GovernanceBloc>().add(
+                GovernanceWatchCancelled(id: id, kind: 'watch'),
+              ),
+              onCancelWakeup: (id) => context.read<GovernanceBloc>().add(
+                GovernanceWatchCancelled(id: id, kind: 'wakeup'),
               ),
             ),
-          ),
-          const SizedBox(width: 2),
-          FocusableInteractiveControl(
-            key: cancelKey,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            semanticLabel: '取消',
-            onTap: onCancel,
-            child: MinTargetBox(
-              child: Icon(FLucideIcons.x, size: 12, color: tokens.textTertiary),
-            ),
-          ),
+          ],
         ],
       ),
     );

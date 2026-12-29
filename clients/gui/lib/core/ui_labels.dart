@@ -358,6 +358,49 @@ String watchModeLabel(String mode) => switch (mode.trim()) {
   _ => mode,
 };
 
+/// Human-readable Chinese label for external watch trigger modes (`once`, `continuous` / `recurring`).
+String watchTriggerModeLabel(String triggerMode) =>
+    switch (triggerMode.trim()) {
+      'continuous' || 'recurring' => '持续监听',
+      'once' => '单次触发',
+      _ => triggerMode,
+    };
+
+/// Compact countdown or local clock label for a scheduled wakeup timestamp.
+String formatWakeupEtaCompact(int wakeAtMs, {DateTime? now}) {
+  if (wakeAtMs <= 0) return '';
+  final ref = now ?? DateTime.now();
+  final diffMs = wakeAtMs - ref.millisecondsSinceEpoch;
+  if (diffMs <= 0) return '即将触发';
+  if (diffMs < 60000) return '< 1 分钟';
+  if (diffMs < 3600000) return '${(diffMs / 60000).ceil()} 分钟后';
+  if (diffMs < 86400000) {
+    final totalMins = (diffMs / 60000).ceil();
+    final hrs = totalMins ~/ 60;
+    final remMins = totalMins % 60;
+    return hrs < 6 && remMins > 0 ? '$hrs 小时 $remMins 分后' : '$hrs 小时后';
+  }
+  final dt = DateTime.fromMillisecondsSinceEpoch(wakeAtMs);
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+}
+
+/// Full schedule string combining compact ETA with local clock time for a wakeup.
+String formatWakeupSchedule(int wakeAtMs, {DateTime? now}) {
+  if (wakeAtMs <= 0) return '待定';
+  final ref = now ?? DateTime.now();
+  final dt = DateTime.fromMillisecondsSinceEpoch(wakeAtMs);
+  String two(int n) => n.toString().padLeft(2, '0');
+  final sameDay =
+      dt.year == ref.year && dt.month == ref.month && dt.day == ref.day;
+  final clock = sameDay
+      ? '${two(dt.hour)}:${two(dt.minute)}'
+      : '${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
+  final eta = formatWakeupEtaCompact(wakeAtMs, now: ref);
+  if (eta == clock) return '将于 $clock 触发';
+  return '$eta（$clock）';
+}
+
 /// Human-readable Chinese label for watch and wakeup owner kinds.
 String watchOwnerKindLabel(String ownerKind) => switch (ownerKind.trim()) {
   'plan' => '计划',

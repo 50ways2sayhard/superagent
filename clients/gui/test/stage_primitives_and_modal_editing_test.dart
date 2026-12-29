@@ -255,7 +255,7 @@ void main() {
     );
 
     testWidgets(
-      'CronStage shows read-only banner, keeps two-pane wide split, and splits empty copy by role',
+      'CronStage shows read-only banner, segmented tabs, and splits empty copy by role',
       (tester) async {
         tester.view.physicalSize = const Size(1200, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -292,15 +292,12 @@ void main() {
 
         expect(find.byKey(const Key('shell.readOnlyHint')), findsOneWidget);
         expect(find.byType(StageReadOnlyBanner), findsOneWidget);
+        expect(find.byKey(const Key('shell.cron.subTabs')), findsOneWidget);
+        expect(find.byKey(const Key('shell.cron.tab.jobs')), findsOneWidget);
+        expect(find.byKey(const Key('shell.cron.tab.watches')), findsOneWidget);
         expect(find.byKey(const Key('shell.cron.newButton')), findsNothing);
-        expect(find.textContaining('点击右上角「新建」'), findsNothing);
-        expect(find.text('暂无定时任务。\n请联系管理员配置周期调度。'), findsOneWidget);
-        // Verify two-pane wide split: list pane on the left, editor on the right.
-        final listDx = tester.getTopLeft(find.text('定时任务 (0)')).dx;
-        final editorDx = tester
-            .getTopLeft(find.byKey(const Key('shell.cron.nameField')))
-            .dx;
-        expect(editorDx, greaterThan(listDx + 200));
+        expect(find.textContaining('点击右上角「新建任务」'), findsNothing);
+        expect(find.text('暂未配置周期调度，请联系管理员新建。'), findsOneWidget);
 
         await tester.pumpWidget(
           BlocProvider.value(
@@ -318,7 +315,7 @@ void main() {
 
         expect(find.byKey(const Key('shell.readOnlyHint')), findsNothing);
         expect(find.byKey(const Key('shell.cron.newButton')), findsOneWidget);
-        expect(find.text('暂无定时任务。\n点击右上角「新建」配置周期调度。'), findsOneWidget);
+        expect(find.text('点击右上角「新建任务」配置周期调度。'), findsOneWidget);
       },
     );
 

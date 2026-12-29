@@ -1,23 +1,28 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
-import '../../../connect/state/connection_bloc.dart';
-import '../../state/governance_bloc.dart';
-import '../../state/governance_search_query.dart';
-import '../shared/plan_selector_field.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
+import '../../../connect/state/connection_bloc.dart';
+import '../../state/governance_bloc.dart';
+import '../../state/governance_search_query.dart';
+import '../cron/cron_job_detail_view.dart';
+import '../cron/cron_watches_tab.dart';
+import '../shared/plan_selector_field.dart';
 
-enum _CronScheduleMode { daily, weekly, interval, expression }
+/// Top-level sub-tabs within [CronStage] (Option A: separate recurring Cron jobs
+/// from transient runtime wakeups and active external watches).
+enum CronStageTab { jobs, watches }
 
 /// Toast severity emitted by [CronStageFeedbackTracker.reconcile].
 enum CronStageToastKind { info, error }
@@ -44,11 +49,11 @@ class CronStageToast {
 }
 
 /// Pure-Dart helper reconciling [GovernanceState.saveSuccessNonce] and
-/// [GovernanceState.saveErrorNonce] for cron mutations (`cron.save`,
-/// `cron.delete`, `cron.run`).
+/// [GovernanceState.saveErrorNonce] for cron and runtime watch/wakeup mutations.
 class CronStageFeedbackTracker {
   int _lastSeenSaveSuccessNonce;
   int _lastSeenSaveErrorNonce;
+  int _pendingDisableAllRemaining = 0;
 
   CronStageFeedbackTracker({int saveSuccessNonce = 0, int saveErrorNonce = 0})
     : _lastSeenSaveSuccessNonce = saveSuccessNonce,
@@ -61,8 +66,19 @@ class CronStageFeedbackTracker {
     );
   }
 
+  /// Tracks a batch disable-all action so one summary toast fires after all saves.
+  void trackDisableAll(int count) {
+    if (count > 0) {
+      _pendingDisableAllRemaining = count;
+    }
+  }
+
   static bool isCronAction(String? action) =>
-      action == 'cron.save' || action == 'cron.delete' || action == 'cron.run';
+      action == 'cron.save' ||
+      action == 'cron.delete' ||
+      action == 'cron.run' ||
+      action == 'watch.cancel' ||
+      action == 'wakeup.cancel';
 
   List<CronStageToast> reconcile(
     GovernanceState next, {
@@ -76,6 +92,7 @@ class CronStageFeedbackTracker {
       _lastSeenSaveErrorNonce = next.saveErrorNonce;
       if (isCronAction(next.lastSaveAction)) {
         if (next.lastSaveAction == 'cron.save') {
+          _pendingDisableAllRemaining = 0;
           onCronSaveError?.call();
         }
         if (next.saveError != null) {
@@ -85,19 +102,29 @@ class CronStageFeedbackTracker {
     }
 
     if (next.saveSuccessNonce != _lastSeenSaveSuccessNonce) {
+      final delta = next.saveSuccessNonce - _lastSeenSaveSuccessNonce;
       _lastSeenSaveSuccessNonce = next.saveSuccessNonce;
       final action = next.lastSaveAction;
       final target = next.lastSaveTargetId;
       switch (action) {
         case 'cron.save':
-          onCronSaveSuccess?.call();
-          toasts.add(
-            CronStageToast.info(
-              target != null && target.isNotEmpty
-                  ? '已保存定时任务：$target'
-                  : '已保存定时任务',
-            ),
-          );
+          if (_pendingDisableAllRemaining > 0) {
+            final step = delta > 0 ? delta : 1;
+            _pendingDisableAllRemaining = (_pendingDisableAllRemaining - step)
+                .clamp(0, 1 << 30);
+            if (_pendingDisableAllRemaining == 0) {
+              toasts.add(const CronStageToast.info('已停用全部定时任务'));
+            }
+          } else {
+            onCronSaveSuccess?.call();
+            toasts.add(
+              CronStageToast.info(
+                target != null && target.isNotEmpty
+                    ? '已保存定时任务：$target'
+                    : '已保存定时任务',
+              ),
+            );
+          }
         case 'cron.delete':
           onCronDeleteSuccess?.call();
           toasts.add(
@@ -115,6 +142,10 @@ class CronStageFeedbackTracker {
                   : '已触发定时任务',
             ),
           );
+        case 'watch.cancel':
+          toasts.add(const CronStageToast.info('已取消外部监听'));
+        case 'wakeup.cancel':
+          toasts.add(const CronStageToast.info('已取消定时复查'));
       }
     }
 
@@ -122,17 +153,21 @@ class CronStageFeedbackTracker {
   }
 }
 
-/// Visual Master-Detail Cron job management & live next-runs preview (E7).
+/// Paseo-inspired Automation stage featuring two segmented tabs:
+/// - `周期任务` (`CronJobView` grouped list + drill-down `CronJobDetailView`)
+/// - `临时复查与监听` (pending `ScheduledWakeupView` & active `ExternalWatchView`)
 class CronStage extends StatefulWidget {
   final HubConnectionState conn;
   final GovernanceState gov;
   final ScrollController scrollController;
+  final CronStageTab initialTab;
 
   const CronStage({
     super.key,
     required this.conn,
     required this.gov,
     required this.scrollController,
+    this.initialTab = CronStageTab.jobs,
   });
 
   @override
@@ -140,103 +175,70 @@ class CronStage extends StatefulWidget {
 }
 
 class _CronStageState extends State<CronStage> {
+  late CronStageTab _activeTab;
   String _searchQuery = '';
   String? _selectedJobName;
   String? _pendingRenameTarget;
   bool _creatingNew = false;
   late final CronStageFeedbackTracker _feedbackTracker;
 
-  final _nameCtrl = TextEditingController();
-  final _promptCtrl = TextEditingController();
-  final _timesCtrl = TextEditingController(text: '09:00');
-  final _intervalMinsCtrl = TextEditingController(text: '60');
-  final _cronExprCtrl = TextEditingController(text: '0 9 * * 1-5');
-  final _tzCtrl = TextEditingController();
-
-  bool _enabled = true;
-  String? _role;
-  String? _project;
-  String _ticketMode = 'per_run';
-  String _targetKind = 'ticket';
-  int? _targetPlanId;
-  _CronScheduleMode _mode = _CronScheduleMode.daily;
-  Set<int> _weekdays = {1, 2, 3, 4, 5};
-  String? _localError;
-
-  static const _kWeekdayLabels = ['日', '一', '二', '三', '四', '五', '六'];
-
   @override
   void initState() {
     super.initState();
+    _activeTab = widget.initialTab;
     _feedbackTracker = CronStageFeedbackTracker.fromState(widget.gov);
-    if (widget.gov.cronJobs.isNotEmpty) {
-      _loadJobIntoForm(widget.gov.cronJobs.first);
-    } else {
-      _startCreateNew(notify: false);
-    }
   }
 
-  @override
-  void didUpdateWidget(covariant CronStage oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  void _reconcileGovernance(GovernanceState next) {
     final toasts = _feedbackTracker.reconcile(
-      widget.gov,
+      next,
       onCronSaveSuccess: _handleCronSaveSuccess,
       onCronSaveError: () => _pendingRenameTarget = null,
       onCronDeleteSuccess: _handleCronDeleteSuccess,
     );
     _dispatchToasts(toasts);
-    if (!_creatingNew &&
-        _selectedJobName == null &&
-        widget.gov.cronJobs.isNotEmpty) {
-      _loadJobIntoForm(widget.gov.cronJobs.first);
-    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CronStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _reconcileGovernance(widget.gov);
   }
 
   void _handleCronSaveSuccess() {
     if (_pendingRenameTarget != null) {
       final renamed = _pendingRenameTarget!;
       _pendingRenameTarget = null;
-      final match = widget.gov.cronJobs
-          .where((j) => j.job == renamed)
-          .firstOrNull;
-      if (match != null) {
-        _loadJobIntoForm(match);
-      } else if (widget.gov.lastSaveTargetId == renamed) {
+      if (mounted) {
+        setState(() {
+          _selectedJobName = renamed;
+        });
+      } else {
         _selectedJobName = renamed;
       }
       return;
     }
     if (_creatingNew) {
-      final createdName = _nameCtrl.text.trim();
-      final match = widget.gov.cronJobs
-          .where((j) => j.job == createdName)
-          .firstOrNull;
-      if (match != null) {
+      if (mounted) {
+        setState(() {
+          _creatingNew = false;
+          _selectedJobName = null;
+        });
+      } else {
         _creatingNew = false;
-        _loadJobIntoForm(match);
+        _selectedJobName = null;
       }
-      return;
     }
-    _ensureSelectedJobExists();
   }
 
   void _handleCronDeleteSuccess() {
     _pendingRenameTarget = null;
-    _ensureSelectedJobExists();
-  }
-
-  void _ensureSelectedJobExists() {
-    if (_selectedJobName == null) return;
-    final updated = widget.gov.cronJobs
-        .where((j) => j.job == _selectedJobName)
-        .firstOrNull;
-    if (updated == null) {
-      if (widget.gov.cronJobs.isNotEmpty) {
-        _loadJobIntoForm(widget.gov.cronJobs.first);
-      } else {
-        _startCreateNew(notify: false);
-      }
+    if (mounted) {
+      setState(() {
+        _selectedJobName = null;
+      });
+    } else {
+      _selectedJobName = null;
     }
   }
 
@@ -255,143 +257,50 @@ class _CronStageState extends State<CronStage> {
     }
   }
 
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _promptCtrl.dispose();
-    _timesCtrl.dispose();
-    _intervalMinsCtrl.dispose();
-    _cronExprCtrl.dispose();
-    _tzCtrl.dispose();
-    super.dispose();
-  }
-
-  void _loadJobIntoForm(CronJobView job) {
-    _selectedJobName = job.job;
-    _pendingRenameTarget = null;
-    _creatingNew = false;
-    _localError = null;
-    _nameCtrl.text = job.job;
-    _promptCtrl.text = job.prompt ?? '';
-    _enabled = job.enabled;
-    _role = job.role;
-    _project = job.project;
-    _ticketMode = job.ticketMode;
-    _targetKind = job.targetKind;
-    _targetPlanId = job.targetPlanId;
-    _tzCtrl.text = job.timezone ?? '';
-    if (job.cron != null && job.cron!.trim().isNotEmpty) {
-      _mode = _CronScheduleMode.expression;
-      _cronExprCtrl.text = job.cron!;
-    } else if (job.everyMs != null && job.everyMs! > 0) {
-      _mode = _CronScheduleMode.interval;
-      final mins = (job.everyMs! / 60000).round().clamp(1, 10080);
-      _intervalMinsCtrl.text = '$mins';
-    } else if (job.weekdays.isNotEmpty) {
-      _mode = _CronScheduleMode.weekly;
-      _weekdays = job.weekdays.toSet();
-      _timesCtrl.text = job.at.isNotEmpty ? job.at.join(', ') : '09:00';
-    } else {
-      _mode = _CronScheduleMode.daily;
-      _timesCtrl.text = job.at.isNotEmpty ? job.at.join(', ') : '09:00';
+  void _selectTab(CronStageTab next) {
+    if (_activeTab == next) return;
+    setState(() => _activeTab = next);
+    if (widget.scrollController.hasClients &&
+        widget.scrollController.offset > 0) {
+      widget.scrollController.jumpTo(0);
     }
   }
 
-  void _startCreateNew({bool notify = true}) {
-    void reset() {
+  void _openCreateDetail() {
+    if (widget.gov.saveError != null) {
+      context.read<GovernanceBloc>().add(const GovernanceSaveErrorCleared());
+    }
+    setState(() {
+      _activeTab = CronStageTab.jobs;
+      _creatingNew = true;
       _selectedJobName = null;
       _pendingRenameTarget = null;
-      _creatingNew = true;
-      _localError = null;
-      _nameCtrl.clear();
-      _promptCtrl.clear();
-      _enabled = true;
-      _role = null;
-      _project = null;
-      _ticketMode = 'per_run';
-      _targetKind = 'ticket';
-      _targetPlanId = null;
-      _mode = _CronScheduleMode.daily;
-      _timesCtrl.text = '09:00';
-      _intervalMinsCtrl.text = '60';
-      _cronExprCtrl.text = '0 9 * * 1-5';
-      _weekdays = {1, 2, 3, 4, 5};
-      _tzCtrl.clear();
-    }
-
-    if (notify) {
-      setState(reset);
-    } else {
-      reset();
-    }
+    });
   }
 
-  CronJobView _draftFromForm() {
-    final times = _timesCtrl.text
-        .split(RegExp(r'[,，\s]+'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
-    final mins = int.tryParse(_intervalMinsCtrl.text.trim());
-    final tz = _tzCtrl.text.trim();
-    return CronJobView(
-      job: _nameCtrl.text.trim(),
-      enabled: _enabled,
-      prompt: _promptCtrl.text.trim().isEmpty ? null : _promptCtrl.text.trim(),
-      role: _role,
-      project: _project,
-      ticketMode: _ticketMode,
-      targetKind: _targetKind,
-      targetPlanId: _targetKind == 'plan' ? _targetPlanId : null,
-      at:
-          (_mode == _CronScheduleMode.daily ||
-              _mode == _CronScheduleMode.weekly)
-          ? times
-          : const [],
-      weekdays: _mode == _CronScheduleMode.weekly
-          ? (_weekdays.toList()..sort())
-          : const [],
-      everyMs: _mode == _CronScheduleMode.interval && mins != null && mins > 0
-          ? mins * 60000
-          : null,
-      cron: _mode == _CronScheduleMode.expression
-          ? _cronExprCtrl.text.trim()
-          : null,
-      timezone: tz.isEmpty ? null : tz,
-    );
+  void _openJobDetail(CronJobView job) {
+    if (widget.gov.saveError != null) {
+      context.read<GovernanceBloc>().add(const GovernanceSaveErrorCleared());
+    }
+    setState(() {
+      _creatingNew = false;
+      _selectedJobName = job.job;
+      _pendingRenameTarget = null;
+    });
   }
 
-  void _submitSave() {
-    final draft = _draftFromForm();
-    if (!RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(draft.job)) {
-      setState(() => _localError = '任务名称仅允许字母、数字、. _ -');
-      return;
+  void _closeDetail() {
+    if (widget.gov.saveError != null) {
+      context.read<GovernanceBloc>().add(const GovernanceSaveErrorCleared());
     }
-    if (_mode == _CronScheduleMode.weekly && draft.weekdays.isEmpty) {
-      setState(() => _localError = '每周模式请至少选择一天');
-      return;
-    }
-    if (draft.targetKind == 'plan' &&
-        (draft.targetPlanId == null || draft.targetPlanId! <= 0)) {
-      setState(() => _localError = '投递目标为「指定计划」时请选择目标计划');
-      return;
-    }
-    final preview = previewCronNextRunsLocal(
-      draft.copyWith(enabled: true),
-      DateTime.now(),
-      count: 1,
-    );
-    if (preview.error != null) {
-      setState(() => _localError = preview.error);
-      return;
-    }
-    setState(() => _localError = null);
-    final renameFrom =
-        (!_creatingNew &&
-            _selectedJobName != null &&
-            _selectedJobName != draft.job)
-        ? _selectedJobName
-        : null;
+    setState(() {
+      _creatingNew = false;
+      _selectedJobName = null;
+      _pendingRenameTarget = null;
+    });
+  }
+
+  void _handleSaveJob(CronJobView draft, {String? renameFrom}) {
     _pendingRenameTarget = renameFrom != null ? draft.job : null;
     context.read<GovernanceBloc>().add(
       GovernanceCronJobSaved(job: draft, renameFrom: renameFrom),
@@ -412,6 +321,34 @@ class _CronStageState extends State<CronStage> {
     bloc.add(GovernanceCronJobRunNow(jobName));
   }
 
+  Future<void> _handleDisableAll(
+    BuildContext context,
+    List<CronJobView> jobs,
+  ) async {
+    final confirmedNames = {
+      for (final job in jobs)
+        if (job.enabled) job.job,
+    };
+    if (confirmedNames.isEmpty) return;
+    final govBloc = context.read<GovernanceBloc>();
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '停用全部定时任务？',
+      description: '将停用当前已启用的 ${confirmedNames.length} 个定时任务。确认继续？',
+      confirmLabel: '确认停用',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    final freshTargets = govBloc.state.cronJobs
+        .where((job) => job.enabled && confirmedNames.contains(job.job))
+        .toList();
+    if (freshTargets.isEmpty) return;
+    for (final job in freshTargets) {
+      govBloc.add(GovernanceCronJobSaved(job: job.copyWith(enabled: false)));
+    }
+    _feedbackTracker.trackDisableAll(freshTargets.length);
+  }
+
   Future<void> _confirmDeleteJob(String jobName) async {
     final bloc = context.read<GovernanceBloc>();
     final ok = await showConfirmActionDialog(
@@ -426,142 +363,218 @@ class _CronStageState extends State<CronStage> {
     bloc.add(GovernanceCronJobDeleted(jobName));
   }
 
-  String _formatDateTime(DateTime dt) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    const weekNames = ['日', '一', '二', '三', '四', '五', '六'];
-    final wd = weekNames[dt.weekday % 7];
-    return '${dt.year}-${two(dt.month)}-${two(dt.day)} (周$wd) ${two(dt.hour)}:${two(dt.minute)}';
+  Widget _maybeListenGovernance(BuildContext context, Widget child) {
+    if (context.read<GovernanceBloc?>() == null) return child;
+    return BlocListener<GovernanceBloc, GovernanceState>(
+      listener: (_, next) => _reconcileGovernance(next),
+      child: child,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final isAdmin = widget.conn.user?.admin ?? false;
-    final jobs = widget.gov.cronJobs;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 780;
-        final listPane = _buildListPane(
-          context,
-          theme,
-          jobs,
-          isAdmin,
-          widget.gov.isLoading,
-        );
-        final editorPane = _buildEditorPane(context, theme, isAdmin);
-
-        const readOnlyBanner = StageReadOnlyBanner(
-          message: '当前为只读视图（仅管理员可新建、修改、删除或触发定时任务）',
-        );
-
-        if (wide) {
-          return SingleChildScrollView(
-            key: const Key('shell.cronStage'),
-            controller: widget.scrollController,
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!isAdmin) ...[readOnlyBanner, const SizedBox(height: 12)],
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(width: 268, child: listPane),
-                    const SizedBox(width: 16),
-                    Expanded(child: editorPane),
-                  ],
-                ),
-              ],
-            ),
-          );
-        }
-
-        return SingleChildScrollView(
-          key: const Key('shell.cronStage'),
-          controller: widget.scrollController,
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!isAdmin) ...[readOnlyBanner, const SizedBox(height: 12)],
-              listPane,
-              const SizedBox(height: 14),
-              editorPane,
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildListPane(
-    BuildContext context,
-    FThemeData theme,
-    List<CronJobView> jobs,
-    bool isAdmin,
-    bool isLoading,
-  ) {
     final tokens = context.visualTokens;
+    final isAdmin = widget.conn.user?.admin == true;
+    final gov = widget.gov;
+    final jobs = gov.cronJobs;
+    final plans = maybeWatchPlans(context);
+
+    // Resolve drill-down target if editing or creating a cron job.
+    CronJobView? selectedJob;
+    if (!_creatingNew && _selectedJobName != null) {
+      for (final j in jobs) {
+        if (j.job == _selectedJobName) {
+          selectedJob = j;
+          break;
+        }
+      }
+    }
+    if (_creatingNew || selectedJob != null) {
+      final detailError =
+          CronStageFeedbackTracker.isCronAction(gov.lastSaveAction)
+          ? gov.saveError
+          : null;
+      return _maybeListenGovernance(
+        context,
+        CronJobDetailView(
+          job: selectedJob,
+          isCreating: _creatingNew,
+          isAdmin: isAdmin,
+          isBusy: gov.isSaving,
+          isRunning:
+              selectedJob != null &&
+              gov.runningCronJobs.contains(selectedJob.job),
+          saveError: detailError,
+          lastSaveAction: gov.lastSaveAction,
+          saveSuccessNonce: gov.saveSuccessNonce,
+          roles: gov.roles,
+          projects: gov.projects,
+          scrollController: widget.scrollController,
+          onBack: _closeDetail,
+          onClearSaveError: () => context.read<GovernanceBloc>().add(
+            const GovernanceSaveErrorCleared(),
+          ),
+          onSave: _handleSaveJob,
+          onRunNow: _confirmRunJobNow,
+          onDelete: _confirmDeleteJob,
+        ),
+      );
+    }
+
+    final pendingWakeupCount = gov.wakeups
+        .where((w) => w.status == 'pending')
+        .length;
+    final activeWatchCount = gov.watches
+        .where((w) => w.status == 'active')
+        .length;
+    final activeRuntimeCount = pendingWakeupCount + activeWatchCount;
+
     final parsedQuery = parseCronSearchQuery(_searchQuery);
     final filteredJobs = jobs
         .where((j) => matchesCronSearchQuery(parsedQuery, j))
         .toList();
+    final hasAnyEnabled = jobs.any((j) => j.enabled);
     final countLabel = parsedQuery.hasActiveFilters
         ? '已配置 · ${filteredJobs.length} / ${jobs.length}'
         : '已配置 · ${jobs.length}';
 
-    return Container(
-      decoration: BoxDecoration(
-        color: tokens.sidebar,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-        border: Border.all(color: tokens.hairline),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            StageHeader(
-              title: '定时任务',
-              itemCount: jobs.length,
-              itemCountFormatter: (c) => ' ($c)',
-              titleStyle: theme.typography.body.sm.copyWith(
-                fontWeight: FontWeight.w600,
-                color: tokens.textPrimary,
+    return _maybeListenGovernance(
+      context,
+      StageScrollBody(
+        scrollKey: const Key('shell.cronStage'),
+        controller: widget.scrollController,
+        children: [
+          StageHeader(
+            title: '定时任务',
+            primaryAction: isAdmin && _activeTab == CronStageTab.jobs
+                ? StageHeaderAction(
+                    key: const Key('shell.cron.newButton'),
+                    label: '新建任务',
+                    onPress: _openCreateDetail,
+                  )
+                : null,
+            overflowMenu:
+                isAdmin && _activeTab == CronStageTab.jobs && hasAnyEnabled
+                ? FPopoverMenu(
+                    menuAnchor: Alignment.topRight,
+                    childAnchor: Alignment.bottomRight,
+                    spacing: const FPortalSpacing(4),
+                    divider: FItemDivider.none,
+                    menuBuilder: (menuContext, controller, _) => [
+                      FItemGroup(
+                        divider: FItemDivider.none,
+                        children: [
+                          FItem(
+                            key: const Key('shell.cron.menu.disableAll'),
+                            prefix: const Icon(FLucideIcons.power, size: 14),
+                            title: const Text('全部停用'),
+                            onPress: () {
+                              controller.hide();
+                              _handleDisableAll(context, jobs);
+                            },
+                          ),
+                        ],
+                      ),
+                    ],
+                    builder: (ctx, controller, _) => AppIconButton(
+                      key: const Key('shell.cron.moreMenu'),
+                      semanticLabel: '更多操作',
+                      variant: FButtonVariant.ghost,
+                      size: FButtonSizeVariant.xs,
+                      onPress: controller.toggle,
+                      child: const Icon(FLucideIcons.ellipsis, size: 16),
+                    ),
+                  )
+                : null,
+          ),
+          const SizedBox(height: 12),
+
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SegmentedPillControl<CronStageTab>(
+              key: const Key('shell.cron.subTabs'),
+              selected: _activeTab,
+              onSelected: _selectTab,
+              items: [
+                SegmentedPillItem<CronStageTab>(
+                  key: const Key('shell.cron.tab.jobs'),
+                  value: CronStageTab.jobs,
+                  label: '周期任务',
+                  icon: FLucideIcons.calendarClock,
+                  trailing: jobs.isNotEmpty
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.softCard,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusLg,
+                            ),
+                          ),
+                          child: Text(
+                            '${jobs.length}',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textSecondary,
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+                SegmentedPillItem<CronStageTab>(
+                  key: const Key('shell.cron.tab.watches'),
+                  value: CronStageTab.watches,
+                  label: '临时复查与监听',
+                  icon: FLucideIcons.bellRing,
+                  trailing: activeRuntimeCount > 0
+                      ? Container(
+                          key: const Key('shell.cron.watchesBadge'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.statusInfoSurface,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusLg,
+                            ),
+                          ),
+                          child: Text(
+                            '$activeRuntimeCount',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.statusInfo,
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          if (_activeTab == CronStageTab.jobs) ...[
+            if (!isAdmin) ...[
+              const StageReadOnlyBanner(
+                message: '当前为只读视图（仅管理员可新建、修改、删除或触发周期任务）',
               ),
-              primaryAction: isAdmin
-                  ? StageHeaderAction(
-                      key: const Key('shell.cron.newButton'),
-                      label: '新建',
-                      onPress: () => _startCreateNew(),
-                    )
-                  : null,
-            ),
-            const SizedBox(height: 10),
-            StructuredSearchBar(
-              query: _searchQuery,
-              schema: kCronSearchSchema,
-              facets: buildCronSearchFacets(jobs),
-              fieldKey: const Key('shell.cron.search'),
-              clearButtonKey: const Key('shell.cron.search.clear'),
-              filterToggleKey: const Key('shell.cron.filterToggle'),
-              suggestionsKey: const Key('shell.cron.suggestions'),
-              activeFiltersKey: const Key('shell.cron.activeFilters'),
-              suggestionKeyPrefix: 'shell.cron.suggestion',
-              chipKeyPrefix: 'shell.cron.chip',
-              hint: '搜索任务，或输入 status: target:…',
-              onQueryChanged: (q) => setState(() => _searchQuery = q),
-            ),
-            if (parsedQuery.hasActiveFilters) ...[
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Container(
+              const SizedBox(height: 12),
+            ],
+
+            // Toolbar: count pill + GitHub-style search bar
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
+                    horizontal: 12,
+                    vertical: 6,
                   ),
                   decoration: BoxDecoration(
                     color: tokens.softCard,
@@ -578,40 +591,79 @@ class _CronStageState extends State<CronStage> {
                     ),
                   ),
                 ),
-              ),
-            ],
-            const SizedBox(height: 10),
-            AsyncListSection(
-              isLoading: isLoading,
-              isEmpty: jobs.isEmpty,
-              denseSkeleton: true,
-              skeletonKey: const Key('shell.cron.loading'),
-              emptyBuilder: (_) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  isAdmin
-                      ? '暂无定时任务。\n点击右上角「新建」配置周期调度。'
-                      : '暂无定时任务。\n请联系管理员配置周期调度。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: StructuredSearchBar(
+                        query: _searchQuery,
+                        schema: kCronSearchSchema,
+                        facets: buildCronSearchFacets(jobs),
+                        fieldKey: const Key('shell.cron.search'),
+                        clearButtonKey: const Key('shell.cron.search.clear'),
+                        filterToggleKey: const Key('shell.cron.filterToggle'),
+                        suggestionsKey: const Key('shell.cron.suggestions'),
+                        activeFiltersKey: const Key('shell.cron.activeFilters'),
+                        suggestionKeyPrefix: 'shell.cron.suggestion',
+                        chipKeyPrefix: 'shell.cron.chip',
+                        hint: '搜索任务，或输入 status: target:…',
+                        onQueryChanged: (q) => setState(() => _searchQuery = q),
+                      ),
+                    ),
                   ),
                 ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            if (CronStageFeedbackTracker.isCronAction(gov.lastSaveAction) &&
+                gov.saveError != null) ...[
+              InlineErrorBanner(
+                key: const Key('shell.cron.saveErrorBanner'),
+                message: gov.saveError!,
+                dismissKey: const Key('shell.cron.saveErrorBanner.dismiss'),
+                onDismiss: () => context.read<GovernanceBloc>().add(
+                  const GovernanceSaveErrorCleared(),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            AsyncListSection(
+              isLoading: gov.isLoading,
+              isEmpty: jobs.isEmpty,
+              skeletonKey: const Key('shell.cron.loading'),
+              emptyBuilder: (_) => StageEmptyCard.roleAware(
+                cardKey: const Key('shell.cron.empty'),
+                icon: FLucideIcons.calendarClock,
+                title: '暂无定时任务',
+                isAdmin: isAdmin,
+                adminDescription: '点击右上角「新建任务」配置周期调度。',
+                readOnlyDescription: '暂未配置周期调度，请联系管理员新建。',
               ),
               contentBuilder: (_) => filteredJobs.isEmpty
-                  ? Padding(
+                  ? Container(
                       key: const Key('shell.cron.emptyFiltered'),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: tokens.softCard,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusLg,
+                        ),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
                         children: [
                           SearchResultStatus(
-                            message: '没有匹配当前筛选条件的定时任务。',
+                            message: '未找到匹配的定时任务',
                             style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.mutedForeground,
+                              color: tokens.textTertiary,
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           FButton(
                             key: const Key('shell.cron.clearFilters'),
                             variant: FButtonVariant.outline,
@@ -623,630 +675,272 @@ class _CronStageState extends State<CronStage> {
                         ],
                       ),
                     )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final j in filteredJobs)
-                          _buildJobTile(context, theme, j, isAdmin),
-                      ],
+                  : Container(
+                      decoration: BoxDecoration(
+                        color: tokens.elevated,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusLg,
+                        ),
+                        border: Border.all(color: tokens.borderSubtle),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < filteredJobs.length; i++) ...[
+                            if (i > 0) const AppDivider(),
+                            _CronJobRow(
+                              job: filteredJobs[i],
+                              plans: plans,
+                              isAdmin: isAdmin,
+                              isBusy: gov.isSaving,
+                              isRunning: gov.runningCronJobs.contains(
+                                filteredJobs[i].job,
+                              ),
+                              onTap: () => _openJobDetail(filteredJobs[i]),
+                              onRunNow: () =>
+                                  _confirmRunJobNow(filteredJobs[i].job),
+                              onToggle: (next) =>
+                                  context.read<GovernanceBloc>().add(
+                                    GovernanceCronJobSaved(
+                                      job: filteredJobs[i].copyWith(
+                                        enabled: next,
+                                      ),
+                                    ),
+                                  ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
             ),
+          ] else ...[
+            if (CronStageFeedbackTracker.isCronAction(gov.lastSaveAction) &&
+                gov.saveError != null) ...[
+              InlineErrorBanner(
+                key: const Key('shell.cron.watches.saveErrorBanner'),
+                message: gov.saveError!,
+                dismissKey: const Key(
+                  'shell.cron.watches.saveErrorBanner.dismiss',
+                ),
+                onDismiss: () => context.read<GovernanceBloc>().add(
+                  const GovernanceSaveErrorCleared(),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            CronWatchesTab(
+              wakeups: gov.wakeups,
+              watches: gov.watches,
+              onRefresh: () => context.read<GovernanceBloc>().add(
+                const GovernanceWatchesReloadRequested(),
+              ),
+              onCancelWakeup: (id) => context.read<GovernanceBloc>().add(
+                GovernanceWatchCancelled(id: id, kind: 'wakeup'),
+              ),
+              onCancelWatch: (id) => context.read<GovernanceBloc>().add(
+                GovernanceWatchCancelled(id: id, kind: 'watch'),
+              ),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
+}
 
-  Widget _buildJobTile(
-    BuildContext context,
-    FThemeData theme,
-    CronJobView j,
-    bool isAdmin,
-  ) {
-    final selected = !_creatingNew && _selectedJobName == j.job;
-    final isRunning = widget.gov.runningCronJobs.contains(j.job);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Material(
-        color: selected ? context.visualTokens.active : Colors.transparent,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: Key('shell.cron.item.${j.job}'),
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-          hoverColor: context.visualTokens.hover,
-          onTap: () => setState(() => _loadJobIntoForm(j)),
-          child: Container(
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+class _CronJobRow extends StatelessWidget {
+  final CronJobView job;
+  final List<PlanSummary> plans;
+  final bool isAdmin;
+  final bool isBusy;
+  final bool isRunning;
+  final VoidCallback onTap;
+  final VoidCallback onRunNow;
+  final ValueChanged<bool> onToggle;
+
+  const _CronJobRow({
+    required this.job,
+    required this.plans,
+    required this.isAdmin,
+    required this.isBusy,
+    required this.isRunning,
+    required this.onTap,
+    required this.onRunNow,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final targetLabel = switch (job.targetKind) {
+      'main' => '投递主会话',
+      'plan' => '投递至 ${resolvePlanTitle(plans, job.targetPlanId)}',
+      _ => null,
+    };
+    final metaParts = <String>[
+      job.scheduleSummary,
+      if (job.role != null && job.role!.isNotEmpty) job.role!,
+      if (job.project != null && job.project!.isNotEmpty) '@${job.project!}',
+      if (job.lastRunAt != null)
+        '上次触发：${formatTimestampShort(job.lastRunAt!)}${job.lastTicketId != null ? ' · ${job.lastTicketId}' : ''}',
+    ];
+
+    return Row(
+      children: [
+        Expanded(
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: Key('shell.cron.item.${job.job}'),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+                child: Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        j.job,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.typography.body.xs.copyWith(
-                          fontWeight: FontWeight.w600,
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: tokens.softCard,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusMd,
                         ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        FLucideIcons.calendarClock,
+                        size: 18,
+                        color: job.enabled
+                            ? tokens.textPrimary
+                            : tokens.textTertiary,
                       ),
                     ),
-                    if (isAdmin) ...[
-                      AppIconButton(
-                        key: Key('shell.cron.runNow.${j.job}'),
-                        semanticLabel: isRunning ? '正在执行定时任务' : '立即执行定时任务',
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
-                        onPress: isRunning
-                            ? null
-                            : () => _confirmRunJobNow(j.job),
-                        child: isRunning
-                            ? const SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: FCircularProgress(
-                                  size: FCircularProgressSizeVariant.xs,
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  job.job,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.typography.body.sm.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: tokens.textPrimary,
+                                  ),
                                 ),
-                              )
-                            : const Icon(FLucideIcons.play, size: 12),
+                              ),
+                              if (targetLabel != null) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: tokens.softCard,
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusXs,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    targetLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontSize: 10.5,
+                                      color: tokens.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (job.prompt != null &&
+                              job.prompt!.trim().isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              job.prompt!.trim(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.typography.body.xs.copyWith(
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 3),
+                          Text(
+                            metaParts.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11.5,
+                              color: tokens.textTertiary,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 10),
-                      Transform.scale(
-                        scale: 0.68,
-                        alignment: Alignment.centerRight,
-                        child: FSwitch(
-                          key: Key('shell.cron.toggle.${j.job}'),
-                          semanticsLabel: '启用定时任务 ${j.job}',
-                          value: j.enabled,
-                          onChange: (next) {
-                            final toggled = j.copyWith(enabled: next);
-                            if (selected) {
-                              setState(() => _enabled = next);
-                            }
-                            context.read<GovernanceBloc>().add(
-                              GovernanceCronJobSaved(job: toggled),
-                            );
-                          },
-                        ),
-                      ),
-                    ] else
-                      FBadge(
-                        variant: j.enabled
-                            ? FBadgeVariant.secondary
-                            : FBadgeVariant.outline,
-                        child: Text(j.enabled ? '启用' : '已停用'),
-                      ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${j.scheduleSummary}${j.targetKind == 'main'
-                      ? ' · 投递主会话'
-                      : j.targetKind == 'plan'
-                      ? ' · 投递至 ${resolvePlanTitle(maybeWatchPlans(context), j.targetPlanId)}'
-                      : ''}',
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.typography.body.xs.copyWith(
-                    fontSize: 11,
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
-                if (j.lastRunAt != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    '上次触发：${formatTimestampShort(j.lastRunAt!)}${j.lastTicketId != null ? " · ${j.lastTicketId}" : ""}',
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 10,
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildEditorPane(
-    BuildContext context,
-    FThemeData theme,
-    bool isAdmin,
-  ) {
-    final draft = _draftFromForm();
-    final preview = previewCronNextRunsLocal(draft, DateTime.now(), count: 5);
-    final roleNames = [for (final r in widget.gov.roles) r.name];
-    final projectNames = [for (final p in widget.gov.projects) p.name];
-    final helperStyle = theme.typography.body.xs.copyWith(
-      fontSize: 11,
-      color: theme.colors.mutedForeground,
-    );
-
-    return Container(
-      decoration: BoxDecoration(
-        color: context.visualTokens.card,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-        border: Border.all(color: context.visualTokens.borderSubtle),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _creatingNew
-                        ? '新建定时任务'
-                        : '编辑定时任务 · ${_selectedJobName ?? ""}',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
+        Padding(
+          padding: const EdgeInsets.only(right: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isAdmin) ...[
+                AppIconButton(
+                  key: Key('shell.cron.runNow.${job.job}'),
+                  semanticLabel: isRunning ? '正在执行定时任务' : '立即执行定时任务',
+                  variant: FButtonVariant.ghost,
+                  size: FButtonSizeVariant.xs,
+                  onPress: (isBusy || isRunning) ? null : onRunNow,
+                  child: isRunning
+                      ? const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: FCircularProgress(
+                            size: FCircularProgressSizeVariant.xs,
+                          ),
+                        )
+                      : const Icon(FLucideIcons.play, size: 13),
+                ),
+                const SizedBox(width: 10),
+                Transform.scale(
+                  scale: 0.68,
+                  alignment: Alignment.centerRight,
+                  child: FSwitch(
+                    key: Key('shell.cron.toggle.${job.job}'),
+                    semanticsLabel: '启用定时任务 ${job.job}',
+                    value: job.enabled,
+                    onChange: isBusy ? null : onToggle,
                   ),
                 ),
-                const SizedBox(width: 12),
-                AppTooltip(
-                  message: _enabled ? '已启用' : '已暂停',
-                  excludeFromSemantics: true,
-                  child: Transform.scale(
-                    scale: 0.72,
-                    alignment: Alignment.centerRight,
-                    child: FSwitch(
-                      key: const Key('shell.cron.enabledSwitch'),
-                      semanticsLabel: '启用定时任务',
-                      value: _enabled,
-                      onChange: isAdmin
-                          ? (v) => setState(() => _enabled = v)
-                          : null,
-                    ),
-                  ),
+              ] else
+                FBadge(
+                  variant: job.enabled
+                      ? FBadgeVariant.secondary
+                      : FBadgeVariant.outline,
+                  child: Text(job.enabled ? '启用' : '已停用'),
                 ),
-              ],
-            ),
-            if (_localError != null ||
-                (CronStageFeedbackTracker.isCronAction(
-                      widget.gov.lastSaveAction,
-                    ) &&
-                    widget.gov.saveError != null)) ...[
-              const SizedBox(height: 8),
-              Text(
-                _localError ?? widget.gov.saveError!,
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.destructive,
-                ),
+              const SizedBox(width: 6),
+              Icon(
+                FLucideIcons.chevronRight,
+                size: 15,
+                color: tokens.textTertiary,
               ),
             ],
-            const SizedBox(height: 12),
-            FTextField(
-              key: const Key('shell.cron.nameField'),
-              enabled: isAdmin,
-              control: FTextFieldControl.managed(
-                controller: _nameCtrl,
-                onChange: (_) => setState(() {}),
-              ),
-              label: const Text('任务标识'),
-              description: Text('仅支持字母、数字、. _ -', style: helperStyle),
-              hint: '例如：daily-digest',
-            ),
-            const SizedBox(height: 12),
-            FTextField.multiline(
-              key: const Key('shell.cron.promptField'),
-              enabled: isAdmin,
-              minLines: 3,
-              maxLines: 5,
-              control: FTextFieldControl.managed(controller: _promptCtrl),
-              label: const Text('执行指令'),
-              description: Text(
-                'Prompt，可留空以使用 rules.yaml 规则',
-                style: helperStyle,
-              ),
-              hint: '每次触发时交给角色/执行器的任务指令…',
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                SizedBox(
-                  width: 180,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '指定角色',
-                        style: theme.typography.body.xs.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Semantics(
-                        label: '指定角色',
-                        child: FSelect<String>.rich(
-                          key: const Key('shell.cron.roleSelect'),
-                          control: FSelectControl.lifted(
-                            value: _role ?? '',
-                            onChange: (v) {
-                              if (!isAdmin) return;
-                              setState(() {
-                                _role = (v == null || v.isEmpty) ? null : v;
-                              });
-                            },
-                          ),
-                          format: (v) => v.isEmpty ? '自动分配' : v,
-                          children: [
-                            FSelectItem(title: const Text('自动分配'), value: ''),
-                            for (final r in roleNames)
-                              FSelectItem(title: Text(r), value: r),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(
-                  width: 180,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '关联项目',
-                        style: theme.typography.body.xs.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Semantics(
-                        label: '关联项目',
-                        child: FSelect<String>.rich(
-                          key: const Key('shell.cron.projectSelect'),
-                          control: FSelectControl.lifted(
-                            value: _project ?? '',
-                            onChange: (v) {
-                              if (!isAdmin) return;
-                              setState(() {
-                                _project = (v == null || v.isEmpty) ? null : v;
-                              });
-                            },
-                          ),
-                          format: (v) => v.isEmpty ? '无特定项目' : v,
-                          children: [
-                            FSelectItem(title: const Text('无特定项目'), value: ''),
-                            for (final p in projectNames)
-                              FSelectItem(title: Text(p), value: p),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(
-                  width: 180,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '工单模式',
-                        style: theme.typography.body.xs.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Semantics(
-                        label: '工单模式',
-                        child: FSelect<String>.rich(
-                          key: const Key('shell.cron.ticketModeSelect'),
-                          control: FSelectControl.lifted(
-                            value: _ticketMode,
-                            onChange: (v) {
-                              if (!isAdmin || v == null) return;
-                              setState(() => _ticketMode = v);
-                            },
-                          ),
-                          format: (v) =>
-                              v == 'long_lived' ? '复用长期工单' : '每次新建工单',
-                          children: [
-                            FSelectItem(
-                              title: const Text('每次新建工单'),
-                              value: 'per_run',
-                            ),
-                            FSelectItem(
-                              title: const Text('复用长期工单'),
-                              value: 'long_lived',
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                SizedBox(
-                  width: 180,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '投递目标',
-                        style: theme.typography.body.xs.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Semantics(
-                        label: '投递目标',
-                        child: FSelect<String>.rich(
-                          key: const Key('shell.cron.targetKindSelect'),
-                          control: FSelectControl.lifted(
-                            value: _targetKind,
-                            onChange: (v) {
-                              if (!isAdmin || v == null) return;
-                              setState(() => _targetKind = v);
-                            },
-                          ),
-                          format: (v) => switch (v) {
-                            'main' => '主会话',
-                            'plan' => '指定计划',
-                            _ => '工单',
-                          },
-                          children: const [
-                            FSelectItem(title: Text('工单'), value: 'ticket'),
-                            FSelectItem(title: Text('主会话'), value: 'main'),
-                            FSelectItem(title: Text('指定计划'), value: 'plan'),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_targetKind == 'plan')
-                  SizedBox(
-                    width: 260,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '目标计划',
-                          style: theme.typography.body.xs.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        PlanSelectorField(
-                          key: const Key('shell.cron.targetPlanIdField'),
-                          value: _targetPlanId,
-                          enabled: isAdmin,
-                          onChanged: (v) {
-                            if (!isAdmin) return;
-                            setState(() => _targetPlanId = v);
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Text(
-              '调度频率',
-              style: theme.typography.body.xs.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final entry in const [
-                  (_CronScheduleMode.daily, '每天'),
-                  (_CronScheduleMode.weekly, '每周'),
-                  (_CronScheduleMode.interval, '固定间隔'),
-                  (_CronScheduleMode.expression, '自定义 Cron'),
-                ])
-                  FButton(
-                    key: Key('shell.cron.mode.${entry.$1.name}'),
-                    variant: _mode == entry.$1
-                        ? FButtonVariant.primary
-                        : FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: isAdmin
-                        ? () => setState(() => _mode = entry.$1)
-                        : null,
-                    child: Text(entry.$2),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (_mode == _CronScheduleMode.weekly) ...[
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (var d = 0; d < 7; d++)
-                    FButton(
-                      key: Key('shell.cron.weekday.$d'),
-                      variant: _weekdays.contains(d)
-                          ? FButtonVariant.primary
-                          : FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: isAdmin
-                          ? () => setState(() {
-                              if (!_weekdays.remove(d)) _weekdays.add(d);
-                            })
-                          : null,
-                      child: Text('周${_kWeekdayLabels[d]}'),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-            ],
-            if (_mode == _CronScheduleMode.daily ||
-                _mode == _CronScheduleMode.weekly) ...[
-              FTextField(
-                key: const Key('shell.cron.timesField'),
-                enabled: isAdmin,
-                control: FTextFieldControl.managed(
-                  controller: _timesCtrl,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('触发时间'),
-                description: Text('HH:MM 格式，多个用逗号分隔', style: helperStyle),
-                hint: '09:00, 18:00',
-              ),
-            ] else if (_mode == _CronScheduleMode.interval) ...[
-              FTextField(
-                key: const Key('shell.cron.intervalField'),
-                enabled: isAdmin,
-                keyboardType: TextInputType.number,
-                control: FTextFieldControl.managed(
-                  controller: _intervalMinsCtrl,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('间隔分钟数'),
-                hint: '60',
-              ),
-            ] else ...[
-              FTextField(
-                key: const Key('shell.cron.exprField'),
-                enabled: isAdmin,
-                control: FTextFieldControl.managed(
-                  controller: _cronExprCtrl,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('Cron 表达式'),
-                description: Text('标准 5 段格式：分 时 日 月 周', style: helperStyle),
-                hint: '0 9 * * 1-5',
-              ),
-            ],
-            const SizedBox(height: 10),
-            FTextField(
-              key: const Key('shell.cron.tzField'),
-              enabled: isAdmin,
-              control: FTextFieldControl.managed(
-                controller: _tzCtrl,
-                onChange: (_) => setState(() {}),
-              ),
-              label: const Text('时区'),
-              description: Text('可选，留空为本机时区', style: helperStyle),
-              hint: '例如：Asia/Shanghai 或 UTC',
-            ),
-            const SizedBox(height: 14),
-            Container(
-              key: const Key('shell.cron.nextRunsPreview'),
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: context.visualTokens.hover,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-                border: Border.all(color: context.visualTokens.borderSubtle),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '未来 5 次触发预览',
-                    style: theme.typography.body.xs.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  if (!_enabled)
-                    Text(
-                      '当前任务已暂停，不会自动触发。',
-                      style: theme.typography.body.xs.copyWith(
-                        color: theme.colors.mutedForeground,
-                      ),
-                    )
-                  else if (preview.error != null)
-                    Text(
-                      preview.error!,
-                      style: theme.typography.body.xs.copyWith(
-                        color: theme.colors.destructive,
-                      ),
-                    )
-                  else if (preview.runs.isEmpty)
-                    Text(
-                      '未计算出未来的触发时间。',
-                      style: theme.typography.body.xs.copyWith(
-                        color: theme.colors.mutedForeground,
-                      ),
-                    )
-                  else
-                    for (var i = 0; i < preview.runs.length; i++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Text(
-                          '${i + 1}. ${_formatDateTime(preview.runs[i])}',
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
-                            color: theme.colors.mutedForeground,
-                          ),
-                        ),
-                      ),
-                ],
-              ),
-            ),
-            if (isAdmin) ...[
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FButton(
-                    key: const Key('shell.cron.saveButton'),
-                    variant: FButtonVariant.primary,
-                    size: FButtonSizeVariant.sm,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: widget.gov.isSaving ? null : _submitSave,
-                    child: Text(widget.gov.isSaving ? '保存中…' : '保存任务'),
-                  ),
-                  if (!_creatingNew && _selectedJobName != null)
-                    Builder(
-                      builder: (_) {
-                        final isRunningSelected = widget.gov.runningCronJobs
-                            .contains(_selectedJobName);
-                        return FButton(
-                          key: const Key('shell.cron.editorRunNow'),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.sm,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: isRunningSelected
-                              ? const SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: FCircularProgress(
-                                    size: FCircularProgressSizeVariant.xs,
-                                  ),
-                                )
-                              : const Icon(FLucideIcons.play, size: 12),
-                          onPress: isRunningSelected
-                              ? null
-                              : () => _confirmRunJobNow(_selectedJobName!),
-                          child: Text(isRunningSelected ? '执行中…' : '立即执行'),
-                        );
-                      },
-                    ),
-                  if (!_creatingNew && _selectedJobName != null)
-                    FButton(
-                      key: const Key('shell.cron.deleteButton'),
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => _confirmDeleteJob(_selectedJobName!),
-                      child: const Text('删除'),
-                    ),
-                ],
-              ),
-            ],
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }
