@@ -267,7 +267,7 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
           key: const Key('shell.execution.header'),
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
           decoration: BoxDecoration(
-            color: tokens.hover.withValues(alpha: 0.45),
+            color: tokens.panel,
             border: Border(bottom: BorderSide(color: tokens.hairline)),
           ),
           child: Column(
@@ -285,7 +285,10 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                     compact: true,
                   ),
                   if (t.worker case final worker?)
-                    TicketWorkerChip(worker: worker)
+                    TicketWorkerChip(
+                      key: Key('shell.execution.worker.${t.id}'),
+                      worker: worker,
+                    )
                   else if (t.role != null && t.role!.isNotEmpty)
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -487,7 +490,7 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                                 : FLucideIcons.circle,
                             size: 12,
                             color: item.isCompleted
-                                ? const Color(0xFF10B981)
+                                ? tokens.statusSuccess
                                 : item.isInProgress
                                 ? theme.colors.primary
                                 : tokens.textTertiary,

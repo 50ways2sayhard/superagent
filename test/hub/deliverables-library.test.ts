@@ -469,6 +469,7 @@ function instrumentDb<T>(
   totalQueries: number
   singleTitleGets: number
   titleQueries: number
+  titleKeysQueried: number
   reportRowsLoaded: number
   artifactRowsLoaded: number
   fullArtifactSelects: number
@@ -476,6 +477,7 @@ function instrumentDb<T>(
   let totalQueries = 0
   let singleTitleGets = 0
   let titleQueries = 0
+  let titleKeysQueried = 0
   let reportRowsLoaded = 0
   let artifactRowsLoaded = 0
   let fullArtifactSelects = 0
@@ -487,13 +489,18 @@ function instrumentDb<T>(
     const origGet = stmt.get.bind(stmt)
     stmt.all = ((...params: unknown[]) => {
       totalQueries++
-      if (
-        sql.includes('hub_state') &&
-        params.some(
-          (p) => String(p).startsWith('ticket_title:') || String(p).includes('ticket\\_title:'),
-        )
-      ) {
-        titleQueries++
+      if (sql.includes('hub_state')) {
+        let matchedTitle = false
+        for (const p of params) {
+          const s = String(p)
+          if (s.startsWith('ticket_title:')) {
+            matchedTitle = true
+            titleKeysQueried++
+          } else if (s.includes('ticket\\_title:')) {
+            matchedTitle = true
+          }
+        }
+        if (matchedTitle) titleQueries++
       }
       if (/SELECT\s+pa\.\*/i.test(sql)) fullArtifactSelects++
       const rows = origAll(...(params as Parameters<typeof origAll>))
@@ -506,6 +513,9 @@ function instrumentDb<T>(
       if (sql.includes('hub_state') && params.some((p) => String(p).startsWith('ticket_title:'))) {
         singleTitleGets++
         titleQueries++
+        for (const p of params) {
+          if (String(p).startsWith('ticket_title:')) titleKeysQueried++
+        }
       }
       return origGet(...(params as Parameters<typeof origGet>))
     }) as typeof stmt.get
@@ -519,6 +529,7 @@ function instrumentDb<T>(
       totalQueries,
       singleTitleGets,
       titleQueries,
+      titleKeysQueried,
       reportRowsLoaded,
       artifactRowsLoaded,
       fullArtifactSelects,
@@ -1216,4 +1227,247 @@ test('Deliverables SQL pushdown eliminates per-artifact ticket_title N+1 queries
     0,
     'getPlanDetail must not run per-artifact ticket_title getState queries',
   )
+})
+
+test('Bounded deliverables batches extract incrementally with linear ticket_title lookups and exact unbounded parity', (t) => {
+  const ticketCount = 600
+  const curatedCount = 60
+  const { db } = seedScalableDeliverablesDb(ticketCount, curatedCount)
+  t.after(() => db.close())
+  const ctx = { db, now: () => 1_800_000_000_000 }
+
+  // Multi-batch selective scan with 0 matches must query each ticket_title:* key at most once.
+  const noMatchAll = instrumentDb(db, () =>
+    deliverables(ctx, { limit: 20, query: 'no-such-match' }),
+  )
+  assert.deepEqual(noMatchAll.result, [])
+  assert.equal(noMatchAll.singleTitleGets, 0)
+  assert.ok(
+    noMatchAll.titleKeysQueried <= ticketCount + curatedCount,
+    `expected linear ticket_title key lookups (<= ${ticketCount + curatedCount}), got ${noMatchAll.titleKeysQueried}`,
+  )
+
+  const noMatchUncurated = instrumentDb(db, () =>
+    deliverables(ctx, { limit: 20, curated: false, query: 'no-such-match' }),
+  )
+  assert.deepEqual(noMatchUncurated.result, [])
+  assert.equal(noMatchUncurated.singleTitleGets, 0)
+  assert.ok(
+    noMatchUncurated.titleKeysQueried <= ticketCount,
+    `expected linear ticket_title key lookups (<= ${ticketCount}), got ${noMatchUncurated.titleKeysQueried}`,
+  )
+
+  // Verify exact output equivalence between bounded and unbounded queries across multi-batch selective filters.
+  const selectiveFilters: DeliverableFilter[] = [
+    { query: 'no-such-match', limit: 20 },
+    { query: 'Deliverable 5-', limit: 20 },
+    { role: 'coder', project: 'project-1', limit: 20 },
+    { kind: 'report', curated: false, limit: 20 },
+    { kind: 'document', limit: 15 },
+    { initiator: 'alice', query: 'Deliverable 10-', limit: 5 },
+    { curated: false, role: 'writer', limit: 25 },
+  ]
+  for (const fc of selectiveFilters) {
+    const bounded = deliverables(ctx, fc)
+    const unbounded = deliverables(ctx, { ...fc, limit: undefined }).slice(0, fc.limit)
+    assert.deepEqual(
+      bounded,
+      unbounded,
+      `bounded vs unbounded mismatch for filter ${JSON.stringify(fc)}`,
+    )
+  }
+})
+
+test('Bounded incremental deliverables preserves PR hydration transitions, curatedByReportId precedence, and shared curated PRs', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  let now = 1_700_000_000_000
+  const planId = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (session_id, slug, title, summary, body_markdown, status, project_id, project_name, initiator, created_at, updated_at)
+         VALUES ('sess-edge', 'plan-edge', 'Plan Edge', 'sum', 'body', 2, 'proj_e', 'edge', 'alice', ?, ?)`,
+      )
+      .run(now, now).lastInsertRowid,
+  )
+
+  const addTicket = (id: string, title: string) => {
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at, plan_id)
+       VALUES (?, ?, '{}', '[]', '{}', ?, ?, ?)`,
+    ).run(
+      id,
+      id.toLowerCase(),
+      JSON.stringify({ role: 'coder', projectId: 'proj_e', project: 'edge', initiator: 'alice' }),
+      now,
+      planId,
+    )
+    setState(db, `ticket_title:${id}`, title)
+  }
+
+  const addReport = (
+    ticketId: string,
+    suffix: string,
+    data: Record<string, unknown>,
+    at: number,
+  ) => {
+    const assignmentId = `A-${ticketId}-${suffix}`
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, 'work', 'done', '', ?)`,
+    ).run(assignmentId, ticketId, at)
+    return insertReport(db, {
+      ticketId,
+      assignmentId,
+      origin: 'role',
+      status: 'ready',
+      data: { status: 'ready', summary: 'ok', ...data },
+      at,
+    })
+  }
+
+  // Older report for T-HYDRATE-MERGE establishes PR #303; sibling T-SIBLING also shares PR #303.
+  addTicket('T-HYDRATE-MERGE', 'Hydrate Merge Ticket')
+  addReport(
+    'T-HYDRATE-MERGE',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/303',
+      deliverable: { title: 'Old PR 303', body: 'initial', links: ['https://example.com/old-303'] },
+    },
+    (now += 100),
+  )
+  addTicket('T-SIBLING-303', 'Sibling 303 Ticket')
+  addReport(
+    'T-SIBLING-303',
+    '1',
+    {
+      pr: 'https://GITHUB.COM/org/repo/pull/303/files',
+      deliverable: {
+        title: 'Sibling PR 303',
+        body: 'sibling',
+        links: ['https://example.com/sib-303'],
+      },
+      files: ['src/sib-303.ts'],
+    },
+    (now += 100),
+  )
+
+  // Ticket deliverable matching curated A by sourceReportId AND curated B by PR (sourceReportId must win).
+  addTicket('T-PREC', 'Precedence Ticket')
+  const precReportId = addReport(
+    'T-PREC',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/404',
+      deliverable: {
+        title: 'Prec Deliverable',
+        body: 'prec body',
+        links: ['https://example.com/prec-link'],
+      },
+      files: ['src/prec.ts'],
+    },
+    (now += 100),
+  )
+
+  // Filler tickets so bounded batches split older reports from newer reports.
+  for (let i = 0; i < 60; i++) {
+    const id = `T-EDGE-FILL-${i}`
+    addTicket(id, `Edge Fill ${i}`)
+    addReport(
+      id,
+      '1',
+      {
+        deliverable: { kind: 'document', title: `Fill Doc ${i}`, body: `body ${i}` },
+      },
+      (now += 10),
+    )
+  }
+
+  // Newer report for T-HYDRATE-MERGE omits PR; hydration must move it into PR #303 group and merge with T-SIBLING-303.
+  addReport(
+    'T-HYDRATE-MERGE',
+    '2',
+    {
+      deliverable: {
+        title: 'Follow-up Without PR',
+        body: 'newer body',
+        links: ['https://example.com/new-303'],
+      },
+    },
+    (now += 100),
+  )
+
+  // Curated A matched by sourceReportId, Curated B matched by PR #404, Curated C sharing PR #404 with B.
+  upsertPlanArtifact(db, {
+    planId,
+    key: 'curated-by-report',
+    kind: 'document',
+    title: 'Curated By ReportId',
+    body: 'report winner',
+    sourceTicketId: 'T-PREC',
+    sourceReportId: precReportId,
+    role: 'coder',
+    at: (now += 100),
+  })
+  upsertPlanArtifact(db, {
+    planId,
+    key: 'curated-by-pr-1',
+    kind: 'pr',
+    title: 'Curated By PR Older',
+    pr: 'https://github.com/org/repo/pull/404',
+    links: ['https://example.com/curated-pr-1'],
+    role: 'coder',
+    at: (now += 100),
+  })
+  upsertPlanArtifact(db, {
+    planId,
+    key: 'curated-by-pr-2',
+    kind: 'pr',
+    title: 'Curated By PR Newer',
+    pr: 'https://GITHUB.COM/org/repo/pull/404/files',
+    links: ['https://example.com/curated-pr-2'],
+    role: 'coder',
+    at: (now += 100),
+  })
+
+  const ctx = { db, now: () => now }
+  const cases: DeliverableFilter[] = [
+    { limit: 5 },
+    { limit: 10 },
+    { kind: 'pr', limit: 3 },
+    { query: 'src/sib-303.ts', limit: 5 },
+    { query: 'prec-link', limit: 5 },
+    { curated: false, limit: 5 },
+  ]
+  for (const fc of cases) {
+    const bounded = deliverables(ctx, fc)
+    const unbounded = deliverables(ctx, { ...fc, limit: undefined }).slice(0, fc.limit)
+    assert.deepEqual(bounded, unbounded, `edge-case mismatch for ${JSON.stringify(fc)}`)
+  }
+
+  // Explicitly assert curatedByReportId precedence over curatedByPr.
+  const top = deliverables(ctx, { limit: 10 })
+  const byReport = top.find((d) => d.title === 'Curated By ReportId')!
+  const byPr = top.find((d) => d.title === 'Curated By PR Newer')!
+  assert.ok(byReport)
+  assert.ok(byPr)
+  assert.ok(byReport.links.includes('https://example.com/prec-link'))
+  assert.deepEqual(byReport.files, ['src/prec.ts'])
+  assert.ok(!byPr.links.includes('https://example.com/prec-link'))
+  assert.deepEqual(byPr.links.sort(), [
+    'https://example.com/curated-pr-1',
+    'https://example.com/curated-pr-2',
+  ])
+
+  // Explicitly assert hydrated T-HYDRATE-MERGE merged with T-SIBLING-303.
+  const hydratedPr = top.find((d) => d.ticketId === 'T-HYDRATE-MERGE')!
+  assert.ok(hydratedPr)
+  assert.equal(hydratedPr.pr, 'https://github.com/org/repo/pull/303')
+  assert.deepEqual(hydratedPr.files, ['src/sib-303.ts'])
+  assert.deepEqual(hydratedPr.links.sort(), [
+    'https://example.com/new-303',
+    'https://example.com/sib-303',
+  ])
 })

@@ -6,6 +6,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
@@ -676,6 +677,11 @@ class _PluginsStageState extends State<PluginsStage> {
           ),
           const SizedBox(height: 12),
 
+          if (!isAdmin) ...[
+            const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可安装、修改、同步或停用插件）'),
+            const SizedBox(height: 12),
+          ],
+
           // Toolbar: Installed count pill + GitHub-style search box
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -741,88 +747,75 @@ class _PluginsStageState extends State<PluginsStage> {
             const SizedBox(height: 12),
           ],
 
-          if (entries.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(28),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Column(
-                children: [
-                  Icon(FLucideIcons.plug, size: 22, color: tokens.textTertiary),
-                  const SizedBox(height: 8),
-                  Text(
-                    '暂无已安装插件',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '点击右上角「...」菜单从来源安装插件。',
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.textTertiary,
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else if (filtered.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Center(
-                child: Text(
-                  '未找到匹配的插件',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textTertiary,
-                  ),
-                ),
-              ),
-            )
-          else
-            Container(
-              decoration: BoxDecoration(
-                color: tokens.elevated,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  for (var i = 0; i < filtered.length; i++) ...[
-                    if (i > 0) const AppDivider(),
-                    _PluginRow(
-                      entry: filtered[i],
-                      statusHint: _statusHint(filtered[i], tokens),
-                      isAdmin: isAdmin,
-                      isBusy: gov.isSaving,
-                      onTap: () {
-                        if (gov.saveError != null) {
-                          context.read<GovernanceBloc>().add(
-                            const GovernanceSaveErrorCleared(),
-                          );
-                        }
-                        setState(() {
-                          _selectedPluginId = filtered[i].id;
-                          _enableAfterSave = false;
-                        });
-                      },
-                      onToggle: (v) => _handleToggle(context, filtered[i], v),
-                    ),
-                  ],
-                ],
-              ),
+          AsyncListSection(
+            isLoading: gov.isLoading,
+            isEmpty: entries.isEmpty,
+            skeletonKey: const Key('shell.plugins.loading'),
+            emptyBuilder: (_) => StageEmptyCard.roleAware(
+              cardKey: const Key('shell.plugins.empty'),
+              icon: FLucideIcons.plug,
+              title: '暂无已安装插件',
+              isAdmin: isAdmin,
+              adminDescription: '点击右上角「...」菜单从来源安装插件。',
+              readOnlyDescription: '暂未安装插件，请联系管理员从来源安装。',
             ),
+            contentBuilder: (_) => filtered.isEmpty
+                ? Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: tokens.softCard,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    child: Center(
+                      child: Text(
+                        '未找到匹配的插件',
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    ),
+                  )
+                : Container(
+                    decoration: BoxDecoration(
+                      color: tokens.elevated,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < filtered.length; i++) ...[
+                          if (i > 0) const AppDivider(),
+                          _PluginRow(
+                            entry: filtered[i],
+                            statusHint: _statusHint(filtered[i], tokens),
+                            isAdmin: isAdmin,
+                            isBusy: gov.isSaving,
+                            onTap: () {
+                              if (gov.saveError != null) {
+                                context.read<GovernanceBloc>().add(
+                                  const GovernanceSaveErrorCleared(),
+                                );
+                              }
+                              setState(() {
+                                _selectedPluginId = filtered[i].id;
+                                _enableAfterSave = false;
+                              });
+                            },
+                            onToggle: (v) =>
+                                _handleToggle(context, filtered[i], v),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
 
           if (pluginWatches.isNotEmpty || gov.wakeups.isNotEmpty) ...[
             const SizedBox(height: 14),

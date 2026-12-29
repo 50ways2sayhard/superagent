@@ -106,6 +106,8 @@ class _DelayedFakeTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     updatesCalls++;
     updatesInFlight++;
@@ -122,6 +124,8 @@ class _DelayedFakeTransport extends FakeTransport {
         activityAfter: activityAfter,
         waitMs: waitMs,
         includeInputs: includeInputs,
+        includeMessages: includeMessages,
+        inputsAfter: inputsAfter,
       );
     } finally {
       updatesInFlight--;

@@ -236,7 +236,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
     final plan = _timelinePlan();
     final shellState = context.read<ShellLayoutCubit?>()?.state;
     final plansState = context.read<PlansBloc?>()?.state;
-    final ticketsById = {for (final t in widget.board.tickets) t.id: t};
+    final ticketsById = widget.board.ticketsById;
     final entries = _renderedEntriesFor(
       plan,
       plansState,
@@ -274,7 +274,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
     final quietMode = shellState?.mainSessionQuietMode ?? true;
     if (!needsAttentionOnly && quietMode) {
       final plansState = context.read<PlansBloc?>()?.state;
-      final ticketsById = {for (final t in widget.board.tickets) t.id: t};
+      final ticketsById = widget.board.ticketsById;
       final folded = foldQuietTimelineEntries(
         plan.entries,
         needsAttention: (entry) =>
@@ -370,11 +370,12 @@ class _RouterConversationViewState extends State<RouterConversationView> {
   ) {
     PlanSummary? findPlan(int planId, String slug) {
       if (plansState == null) return null;
-      for (final p in plansState.plans) {
-        if (planId > 0 && p.id == planId) return p;
+      if (planId > 0) {
+        final byId = plansState.plansById[planId];
+        if (byId != null) return byId;
       }
-      for (final p in plansState.plans) {
-        if (slug.isNotEmpty && p.slug == slug) return p;
+      if (slug.isNotEmpty) {
+        return plansState.plansBySlug[slug];
       }
       return null;
     }
@@ -460,8 +461,22 @@ class _RouterConversationViewState extends State<RouterConversationView> {
     final quietMode = context.select<ShellLayoutCubit?, bool>(
       (c) => c?.state.mainSessionQuietMode ?? true,
     );
-    final plansState = context.watch<PlansBloc?>()?.state;
-    final ticketsById = {for (final t in widget.board.tickets) t.id: t};
+    final plansSlice = context
+        .select<
+          PlansBloc?,
+          ({List<PlanSummary> plans, Set<int> deletedPlanIds})?
+        >((b) {
+          final s = b?.state;
+          if (s == null) return null;
+          return (plans: s.plans, deletedPlanIds: s.deletedPlanIds);
+        });
+    final plansState = plansSlice == null
+        ? null
+        : PlansState(
+            plans: plansSlice.plans,
+            deletedPlanIds: plansSlice.deletedPlanIds,
+          );
+    final ticketsById = widget.board.ticketsById;
     final visibleEntries = _renderedEntriesFor(
       plan,
       plansState,

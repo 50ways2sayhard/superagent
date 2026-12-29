@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../state/artifact_search_query.dart';
 import '../../state/ticket_board_cubit.dart';
 import '../../state/ticket_detail_bloc.dart';
@@ -49,7 +50,8 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
   void _maybeRequestGlobalDeliverables() {
     if (_autoRequested ||
         widget.detail.loadingGlobalDeliverables ||
-        widget.detail.globalDeliverables.isNotEmpty) {
+        widget.detail.globalDeliverables.isNotEmpty ||
+        widget.detail.globalDeliverablesError != null) {
       return;
     }
     _autoRequested = true;
@@ -105,6 +107,10 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
           ),
         )
         .toList();
+    final deliverablesError = widget.detail.globalDeliverablesError;
+    void retryDeliverables() => context.read<TicketDetailBloc?>()?.add(
+      const GlobalDeliverablesRequested(),
+    );
 
     return Column(
       key: const Key('shell.rightPanel.artifactsTab'),
@@ -172,51 +178,67 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                   padding: EdgeInsets.symmetric(vertical: 28),
                   child: Center(child: FCircularProgress()),
                 )
-              else if (filtered.isEmpty)
+              else if (deliverablesError != null && libraryArtifacts.isEmpty)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        libraryArtifacts.isEmpty ? '还没有产物' : '没有匹配当前筛选条件的产物',
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
-                      if (libraryArtifacts.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        FButton(
-                          key: const Key(
-                            'shell.rightPanel.artifactsClearFilters',
-                          ),
-                          variant: FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () => updateQuery(''),
-                          child: const Text('清除筛选'),
-                        ),
-                      ],
-                    ],
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: AsyncErrorCard(
+                    key: const Key('shell.rightPanel.artifactsError'),
+                    title: '加载产物库失败',
+                    message: deliverablesError,
+                    retryButtonKey: const Key(
+                      'shell.rightPanel.artifactsRetry',
+                    ),
+                    onRetry: retryDeliverables,
                   ),
                 )
-              else
-                for (final d in filtered)
-                  ArtifactListRow(
-                    deliverable: d,
-                    showTicketId: true,
-                    onOpenFilePath: (p) => openArtifactFileInDock(
-                      context,
-                      d,
-                      p,
-                      project: resolveProject(d),
+              else ...[
+                if (deliverablesError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: AsyncErrorCard(
+                      key: const Key('shell.rightPanel.artifactsError'),
+                      title: '刷新产物库失败',
+                      message: deliverablesError,
+                      inlineAction: true,
+                      retryButtonKey: const Key(
+                        'shell.rightPanel.artifactsRetry',
+                      ),
+                      onRetry: retryDeliverables,
                     ),
-                    onJumpToSource: d.canJumpToSource
-                        ? () => jumpToArtifactSource(context, d)
-                        : null,
-                    onTap: () => showArtifactDetailDialog(
-                      context,
-                      d,
+                  ),
+                if (filtered.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          libraryArtifacts.isEmpty ? '还没有产物' : '没有匹配当前筛选条件的产物',
+                          style: theme.typography.body.xs.copyWith(
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                        if (libraryArtifacts.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          FButton(
+                            key: const Key(
+                              'shell.rightPanel.artifactsClearFilters',
+                            ),
+                            variant: FButtonVariant.outline,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => updateQuery(''),
+                            child: const Text('清除筛选'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                else
+                  for (final d in filtered)
+                    ArtifactListRow(
+                      deliverable: d,
+                      showTicketId: true,
                       onOpenFilePath: (p) => openArtifactFileInDock(
                         context,
                         d,
@@ -226,11 +248,24 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                       onJumpToSource: d.canJumpToSource
                           ? () => jumpToArtifactSource(context, d)
                           : null,
-                      onJumpToPlan: (d.hasSourceTicket && d.hasSourcePlan)
-                          ? () => jumpToArtifactPlan(context, d)
-                          : null,
+                      onTap: () => showArtifactDetailDialog(
+                        context,
+                        d,
+                        onOpenFilePath: (p) => openArtifactFileInDock(
+                          context,
+                          d,
+                          p,
+                          project: resolveProject(d),
+                        ),
+                        onJumpToSource: d.canJumpToSource
+                            ? () => jumpToArtifactSource(context, d)
+                            : null,
+                        onJumpToPlan: (d.hasSourceTicket && d.hasSourcePlan)
+                            ? () => jumpToArtifactPlan(context, d)
+                            : null,
+                      ),
                     ),
-                  ),
+              ],
             ],
           ),
         ),

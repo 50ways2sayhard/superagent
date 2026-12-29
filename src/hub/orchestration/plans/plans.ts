@@ -431,20 +431,23 @@ export function computePlanStatusCode(
     return PLAN_STATUS_CODE.pending_review
   }
 
+  const preload = loadBulkPhasePreload(c, execTickets)
+  const phases = phasesOf(c, execTickets, preload)
+
   let hasNeedsPerson = false
   let hasStartedOrDone = false
   let allEndedOrArchived = true
 
   for (const t of execTickets) {
-    const phase = phaseOf(c, t.id, t.ended, t.archived)
-    if (phase.startsWith('person/')) {
+    const phase = phases.get(t.id)
+    if (phase?.startsWith('person/')) {
       hasNeedsPerson = true
     }
     if (t.ended || t.archived) {
       hasStartedOrDone = true
     } else {
       allEndedOrArchived = false
-      if (!isTicketBacklog(c.db, t.id)) {
+      if (!preload.state.has(`ticket_backlog:${t.id}`)) {
         hasStartedOrDone = true
       }
     }

@@ -8,16 +8,70 @@ import { type Client, UsageError } from '../client.ts'
 import { duration, elapsed, formatCost, line, notFound, print } from '../format.ts'
 import type { Opts } from '../options.ts'
 
-export async function tickets(api: Client, o: Opts): Promise<number> {
-  const { tickets } = await api.call('tickets')
-  if (o.json) return print(tickets)
-  if (tickets.length === 0) {
+export async function tickets(api: Client, o: Opts, rest: string[] = []): Promise<number> {
+  if (rest.length > 0) {
+    throw new UsageError(
+      'superagent ticket list [--active] [--project <name>] [--phase <phase>] [--limit <n>] [--json]',
+    )
+  }
+  let limit: number | undefined
+  if (o.limit !== undefined) {
+    const parsed = Number(o.limit)
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new UsageError(`invalid --limit "${o.limit}" (expected positive integer)`)
+    }
+    limit = parsed
+  }
+  const { tickets: rawTickets } = await api.call('tickets')
+  let filtered = rawTickets as {
+    id: string
+    phase: string
+    project?: string
+    projectId?: string
+    scope?: string
+    follows: { url: string }[]
+    ended?: { reason?: string } | null
+    archived?: { reason?: string } | null
+    title?: string
+    worker?: { profile: string; kind?: string }
+  }[]
+  if (o.active) {
+    filtered = filtered.filter(
+      (t) => t.phase !== 'ended' && t.phase !== 'archived' && !t.ended && !t.archived,
+    )
+  }
+  if (o.phase) {
+    const phases = new Set(
+      o.phase
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean),
+    )
+    if (phases.size > 0) {
+      filtered = filtered.filter((t) => phases.has(t.phase))
+    }
+  }
+  if (o.project) {
+    const target = o.project.trim().toLowerCase()
+    filtered = filtered.filter(
+      (t) =>
+        t.project?.toLowerCase() === target ||
+        t.projectId?.toLowerCase() === target ||
+        t.scope?.toLowerCase() === target,
+    )
+  }
+  if (limit !== undefined) {
+    filtered = filtered.slice(0, limit)
+  }
+  if (o.json) return print(filtered)
+  if (filtered.length === 0) {
     if (process.stdout.isTTY) console.log('No tickets.')
     return 0
   }
-  for (const t of tickets) {
+  for (const t of filtered) {
     console.log(
       line([t.id, t.phase], {
+        project: t.project ?? t.scope,
         follows: t.follows.map((f: { url: string }) => f.url).join(',') || undefined,
         ended: t.ended?.reason,
         archived: t.archived ? (t.archived.reason ?? 'yes') : undefined,

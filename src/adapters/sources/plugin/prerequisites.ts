@@ -2,6 +2,7 @@
 // Zero internal imports outside `src/domain/integration.ts` and `src/protocol/extension.ts`.
 import { execFile } from 'node:child_process'
 import { accessSync, constants, existsSync, statSync } from 'node:fs'
+import { access, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import type {
@@ -114,13 +115,33 @@ function isExecutableFile(filePath: string, platform: NodeJS.Platform): boolean 
   }
 }
 
-export function resolveExecutableOnPath(
+async function isExecutableFileAsync(
+  filePath: string,
+  platform: NodeJS.Platform,
+): Promise<boolean> {
+  try {
+    const info = await stat(filePath)
+    if (!info.isFile()) return false
+    if (platform === 'win32') return true
+    await access(filePath, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function prepareExecutableSearch(
   command: string,
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): string | undefined {
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): {
+  expanded: string
+  winExts: string[]
+  isDirectPath: boolean
+  dirs: string[]
+} | null {
   const raw = command.trim()
-  if (!raw) return undefined
+  if (!raw) return null
   const expanded =
     raw === '~' ? homedir() : raw.startsWith('~/') ? join(homedir(), raw.slice(2)) : raw
 
@@ -132,24 +153,13 @@ export function resolveExecutableOnPath(
           .filter(Boolean)
       : ['']
 
-  const checkCandidate = (base: string): string | undefined => {
-    if (isExecutableFile(base, platform)) return base
-    if (platform === 'win32') {
-      for (const ext of winExts) {
-        if (base.toLowerCase().endsWith(ext.toLowerCase())) continue
-        const withExt = `${base}${ext}`
-        if (isExecutableFile(withExt, platform)) return withExt
-      }
-    }
-    return undefined
-  }
-
-  if (
+  const isDirectPath =
     isAbsolute(expanded) ||
     expanded.includes('/') ||
     (platform === 'win32' && expanded.includes('\\'))
-  ) {
-    return checkCandidate(resolve(expanded))
+
+  if (isDirectPath) {
+    return { expanded, winExts, isDirectPath: true, dirs: [] }
   }
 
   const sep = platform === 'win32' ? ';' : delimiter
@@ -158,8 +168,66 @@ export function resolveExecutableOnPath(
     .split(sep)
     .map((d) => d.trim())
     .filter(Boolean)
-  for (const dir of dirs) {
-    const found = checkCandidate(join(dir, expanded))
+  return { expanded, winExts, isDirectPath: false, dirs }
+}
+
+export function resolveExecutableOnPath(
+  command: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  const search = prepareExecutableSearch(command, env, platform)
+  if (!search) return undefined
+
+  const checkCandidate = (base: string): string | undefined => {
+    if (isExecutableFile(base, platform)) return base
+    if (platform === 'win32') {
+      for (const ext of search.winExts) {
+        if (base.toLowerCase().endsWith(ext.toLowerCase())) continue
+        const withExt = `${base}${ext}`
+        if (isExecutableFile(withExt, platform)) return withExt
+      }
+    }
+    return undefined
+  }
+
+  if (search.isDirectPath) {
+    return checkCandidate(resolve(search.expanded))
+  }
+
+  for (const dir of search.dirs) {
+    const found = checkCandidate(join(dir, search.expanded))
+    if (found) return found
+  }
+  return undefined
+}
+
+export async function resolveExecutableOnPathAsync(
+  command: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string | undefined> {
+  const search = prepareExecutableSearch(command, env, platform)
+  if (!search) return undefined
+
+  const checkCandidate = async (base: string): Promise<string | undefined> => {
+    if (await isExecutableFileAsync(base, platform)) return base
+    if (platform === 'win32') {
+      for (const ext of search.winExts) {
+        if (base.toLowerCase().endsWith(ext.toLowerCase())) continue
+        const withExt = `${base}${ext}`
+        if (await isExecutableFileAsync(withExt, platform)) return withExt
+      }
+    }
+    return undefined
+  }
+
+  if (search.isDirectPath) {
+    return checkCandidate(resolve(search.expanded))
+  }
+
+  for (const dir of search.dirs) {
+    const found = await checkCandidate(join(dir, search.expanded))
     if (found) return found
   }
   return undefined
@@ -192,6 +260,40 @@ function defaultExec(
   })
 }
 
+function buildPrerequisitePathStatus(
+  spec: PluginPrerequisiteSpec,
+  resolvedPath: string | undefined,
+  platform: NodeJS.Platform,
+): PluginPrerequisiteStatus {
+  const installCommand = selectInstallCommand(spec.install, platform)
+  if (!resolvedPath) {
+    return {
+      id: spec.id,
+      label: spec.label,
+      kind: spec.kind,
+      command: spec.command,
+      ...(spec.optional ? { optional: true } : {}),
+      status: 'missing',
+      ...(spec.minVersion ? { minVersion: spec.minVersion } : {}),
+      ...(installCommand ? { installCommand } : {}),
+      ...(spec.install?.manualUrl ? { manualUrl: spec.install.manualUrl } : {}),
+      detail: `command "${spec.command}" not found in PATH`,
+    }
+  }
+  return {
+    id: spec.id,
+    label: spec.label,
+    kind: spec.kind,
+    command: spec.command,
+    ...(spec.optional ? { optional: true } : {}),
+    status: 'ok',
+    resolvedPath,
+    ...(spec.minVersion ? { minVersion: spec.minVersion } : {}),
+    ...(installCommand ? { installCommand } : {}),
+    ...(spec.install?.manualUrl ? { manualUrl: spec.install.manualUrl } : {}),
+  }
+}
+
 export function probePrerequisitesSync(
   specs: readonly PluginPrerequisiteSpec[] | undefined,
   opts?: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform },
@@ -201,34 +303,23 @@ export function probePrerequisitesSync(
   const env = opts?.env ?? process.env
   return specs.map((spec) => {
     const resolvedPath = resolveExecutableOnPath(spec.command, env, platform)
-    const installCommand = selectInstallCommand(spec.install, platform)
-    if (!resolvedPath) {
-      return {
-        id: spec.id,
-        label: spec.label,
-        kind: spec.kind,
-        command: spec.command,
-        ...(spec.optional ? { optional: true } : {}),
-        status: 'missing',
-        ...(spec.minVersion ? { minVersion: spec.minVersion } : {}),
-        ...(installCommand ? { installCommand } : {}),
-        ...(spec.install?.manualUrl ? { manualUrl: spec.install.manualUrl } : {}),
-        detail: `command "${spec.command}" not found in PATH`,
-      }
-    }
-    return {
-      id: spec.id,
-      label: spec.label,
-      kind: spec.kind,
-      command: spec.command,
-      ...(spec.optional ? { optional: true } : {}),
-      status: 'ok',
-      resolvedPath,
-      ...(spec.minVersion ? { minVersion: spec.minVersion } : {}),
-      ...(installCommand ? { installCommand } : {}),
-      ...(spec.install?.manualUrl ? { manualUrl: spec.install.manualUrl } : {}),
-    }
+    return buildPrerequisitePathStatus(spec, resolvedPath, platform)
   })
+}
+
+export async function probePrerequisitesAsync(
+  specs: readonly PluginPrerequisiteSpec[] | undefined,
+  opts?: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform },
+): Promise<PluginPrerequisiteStatus[]> {
+  if (!specs || specs.length === 0) return []
+  const platform = opts?.platform ?? process.platform
+  const env = opts?.env ?? process.env
+  return Promise.all(
+    specs.map(async (spec) => {
+      const resolvedPath = await resolveExecutableOnPathAsync(spec.command, env, platform)
+      return buildPrerequisitePathStatus(spec, resolvedPath, platform)
+    }),
+  )
 }
 
 export async function probePrerequisite(
@@ -245,7 +336,7 @@ export async function probePrerequisite(
   const execFn = opts?.exec ?? defaultExec
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS
   const installCommand = selectInstallCommand(spec.install, platform)
-  const resolvedPath = resolveExecutableOnPath(spec.command, env, platform)
+  const resolvedPath = await resolveExecutableOnPathAsync(spec.command, env, platform)
 
   if (!resolvedPath) {
     return {

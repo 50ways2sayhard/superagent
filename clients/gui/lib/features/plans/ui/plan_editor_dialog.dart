@@ -6,6 +6,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../state/plans_bloc.dart';
 
@@ -377,25 +378,12 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 if (displayError != null) ...[
-                                  Container(
+                                  ErrorCallout(
                                     key: const Key('plans.editor.error'),
+                                    message: displayError,
                                     padding: const EdgeInsets.all(10),
                                     margin: const EdgeInsets.only(bottom: 10),
-                                    decoration: BoxDecoration(
-                                      color: theme.colors.destructive
-                                          .withValues(alpha: 0.1),
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(
-                                        color: theme.colors.destructive
-                                            .withValues(alpha: 0.35),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      displayError,
-                                      style: theme.typography.body.xs.copyWith(
-                                        color: theme.colors.destructive,
-                                      ),
-                                    ),
+                                    borderRadius: AppVisualTokens.radiusSm,
                                   ),
                                 ],
                                 FTextField(

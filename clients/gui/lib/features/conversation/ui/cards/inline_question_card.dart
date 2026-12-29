@@ -1,3 +1,4 @@
+import 'package:equatable/equatable.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -483,45 +484,53 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
     return parts.isEmpty ? '未作答' : parts.join('；');
   }
 
-  String? _readProjectNameFrom(
+  String? _readTicketProjectName(
     TicketBoardState? boardState,
-    PlansState? plansState,
     QuestionCardMeta card,
   ) {
     if (boardState != null &&
         card.ticketId != null &&
         card.ticketId!.isNotEmpty) {
-      final ticket = boardState.byId(card.ticketId);
+      final ticket = boardState.summaryById(card.ticketId);
       if (ticket != null) {
         final scope = realProjectScope(ticket);
         if (scope != null && scope.isNotEmpty) return scope;
       }
     }
+    return null;
+  }
+
+  String? _readPlanProjectName(PlansState? plansState, QuestionCardMeta card) {
     if (plansState != null) {
       if (card.planId != null && plansState.detail?.id == card.planId) {
         final detailProj = plansState.detail?.project?.trim();
         if (detailProj != null && detailProj.isNotEmpty) return detailProj;
       }
-      for (final p in plansState.plans) {
-        final matchesId = card.planId != null && p.id == card.planId;
-        final matchesSlug =
-            card.planSlug != null &&
-            card.planSlug!.isNotEmpty &&
-            p.slug == card.planSlug;
-        if (matchesId || matchesSlug) {
-          final proj = p.project?.trim();
-          if (proj != null && proj.isNotEmpty) return proj;
-          break;
-        }
-      }
+      final matched =
+          (card.planId != null ? plansState.plansById[card.planId!] : null) ??
+          plansState.planBySlug(card.planSlug);
+      final proj = matched?.project?.trim();
+      if (proj != null && proj.isNotEmpty) return proj;
     }
     return null;
   }
 
+  String? _readProjectNameFrom(
+    TicketBoardState? boardState,
+    PlansState? plansState,
+    QuestionCardMeta card,
+  ) =>
+      _readTicketProjectName(boardState, card) ??
+      _readPlanProjectName(plansState, card);
+
   String? _resolveProjectName(BuildContext context, QuestionCardMeta card) {
-    final boardState = context.watch<TicketBoardCubit?>()?.state;
-    final plansState = context.watch<PlansBloc?>()?.state;
-    return _readProjectNameFrom(boardState, plansState, card);
+    final ticketProject = context.select<TicketBoardCubit?, String?>(
+      (c) => _readTicketProjectName(c?.state, card),
+    );
+    final planProject = context.select<PlansBloc?, String?>(
+      (b) => _readPlanProjectName(b?.state, card),
+    );
+    return ticketProject ?? planProject;
   }
 
   String? _readProjectNameWithoutWatch(
@@ -779,7 +788,6 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
   }
 
   Widget? _buildSourceChips(BuildContext context, QuestionCardMeta card) {
-    final boardState = context.watch<TicketBoardCubit?>()?.state;
     final plansBloc = context.read<PlansBloc?>();
     final layoutCubit = context.read<ShellLayoutCubit?>();
     final detailBloc = context.read<TicketDetailBloc?>();
@@ -792,6 +800,31 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         plansBloc != null &&
         layoutCubit != null;
     final canOpenTickets = detailBloc != null;
+    final ticketTitles = context
+        .select<TicketBoardCubit?, _QuestionTicketTitles>((c) {
+          if (!canOpenTickets || c == null) {
+            return const _QuestionTicketTitles();
+          }
+          final state = c.state;
+          final ownTitle = rawOwnTicketId.isNotEmpty
+              ? (state.summaryById(rawOwnTicketId)?.displayTitle.trim() ?? '')
+              : '';
+          if (card.relatedTicketIds.isEmpty) {
+            return _QuestionTicketTitles(ownTitle: ownTitle);
+          }
+          final related = <String, String>{};
+          for (final tid in card.relatedTicketIds) {
+            if (tid.isEmpty || tid == rawOwnTicketId) continue;
+            final title = state.summaryById(tid)?.displayTitle.trim() ?? '';
+            if (title.isNotEmpty) {
+              related[tid] = title;
+            }
+          }
+          return _QuestionTicketTitles(
+            ownTitle: ownTitle,
+            relatedTitles: related,
+          );
+        });
 
     final chips = <Widget>[];
     if (canOpenPlan) {
@@ -813,8 +846,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
       );
     }
     if (canOpenTickets && rawOwnTicketId.isNotEmpty) {
-      final liveTitle =
-          boardState?.byId(rawOwnTicketId)?.displayTitle.trim() ?? '';
+      final liveTitle = ticketTitles.ownTitle;
       final tooltip = liveTitle.isNotEmpty
           ? '$liveTitle ($rawOwnTicketId)'
           : '查看工单 $rawOwnTicketId';
@@ -832,10 +864,9 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
       );
     }
     if (canOpenTickets && card.relatedTicketIds.isNotEmpty) {
-      final currentBoard = boardState;
       for (final tid in card.relatedTicketIds) {
         if (tid.isEmpty || tid == rawOwnTicketId) continue;
-        final liveTitle = currentBoard?.byId(tid)?.displayTitle.trim() ?? '';
+        final liveTitle = ticketTitles.relatedTitles[tid] ?? '';
         final tooltip = liveTitle.isNotEmpty
             ? '$liveTitle ($tid)'
             : '查看关联任务 $tid';
@@ -1537,4 +1568,17 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
       ),
     );
   }
+}
+
+class _QuestionTicketTitles extends Equatable {
+  final String ownTitle;
+  final Map<String, String> relatedTitles;
+
+  const _QuestionTicketTitles({
+    this.ownTitle = '',
+    this.relatedTitles = const {},
+  });
+
+  @override
+  List<Object?> get props => [ownTitle, relatedTitles];
 }

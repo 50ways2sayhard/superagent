@@ -227,7 +227,7 @@ export function orchestratorExtension(engine: SessionEngine, hooks: Orchestrator
       if (!('error' in ctxRes)) {
         dispatchGuard.noteEval(args.triggerId)
       }
-      const images = 'error' in ctxRes ? [] : (engine.evalImages?.(args.triggerId) ?? [])
+      const images = 'error' in ctxRes ? [] : ((await engine.evalImages?.(args.triggerId)) ?? [])
       return {
         output: [
           { type: 'text', text: JSON.stringify(ctxRes, null, 2) },

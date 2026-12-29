@@ -260,7 +260,7 @@ export interface ClientApiDeps {
   runCronJobNow?(by: string, jobName: string): { triggerId: string; job: string }
   listIntegrations?(): RedactedIntegrationView[]
   integrationDrivers?(): IntegrationDriverDescriptor[]
-  installedPlugins?(): InstalledPluginManifest[]
+  installedPlugins?(): InstalledPluginManifest[] | Promise<InstalledPluginManifest[]>
   previewPluginInstall?(input: {
     source: string
     mode?: 'managed' | 'link'
@@ -735,11 +735,13 @@ export function parseTaskScheduleArgs(
   }
 }
 
-export function planChannelImages(
+export async function planChannelImages(
   d: ClientApiDeps,
   raw: unknown,
   requestId: string,
-): { ok: true; images: ReturnType<typeof parseImagesInput> } | { ok: false; error: string } {
+): Promise<
+  { ok: true; images: ReturnType<typeof parseImagesInput> } | { ok: false; error: string }
+> {
   if (raw === undefined || raw === null) return { ok: true, images: [] }
   let images: ReturnType<typeof parseImagesInput>
   try {
@@ -752,7 +754,7 @@ export function planChannelImages(
     return { ok: false, error: 'image attachments are not available on this hub' }
   return {
     ok: true,
-    images: saveImageAttachments(images, join(d.attachmentsDir, requestId), requestId),
+    images: await saveImageAttachments(images, join(d.attachmentsDir, requestId), requestId),
   }
 }
 
@@ -841,7 +843,7 @@ export async function submitClientAsk(
     }
     if (images.length) {
       if (!d.attachmentsDir) return fail(400, 'image attachments are not available on this hub')
-      images = saveImageAttachments(images, join(d.attachmentsDir, req.value), req.value)
+      images = await saveImageAttachments(images, join(d.attachmentsDir, req.value), req.value)
     }
   }
   if (!String(e.text ?? '').trim() && !images.length) return fail(400, 'text is empty')
@@ -893,6 +895,7 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
     d.queries.ensureTicketSubscription(ticketId, thread)
   }
   const cursor = d.queries.listTicketMessages(ticketId, 0).at(-1)?.id ?? 0
+  const activityCursor = d.queries.listTicketActivity(ticketId, 0, 1).at(-1)?.id ?? 0
   const source = thread.startsWith('gui:') ? 'gui' : 'cli'
   const replyMeta = source === 'gui' ? guiReplyMeta(d, user, b.replyToId) : {}
   const projectRoot = placement?.workspace?.kind === 'local' ? placement.workspace.path : undefined
@@ -917,7 +920,7 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
     { projectRoot, gitWorkspace },
     b.images,
   )
-  return 'error' in r ? r : { ...r, ticketId, cursor }
+  return 'error' in r ? r : { ...r, ticketId, cursor, activityCursor }
 }
 
 export function waitForChange(d: ClientApiDeps, waitMs: number, ticketId?: string): Promise<void> {

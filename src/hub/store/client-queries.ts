@@ -6,7 +6,11 @@ import type { ProjectConfig } from '../../config/defaults.ts'
 import type { TicketPlacement } from '../engine/context.ts'
 import type { Db } from './db.ts'
 import { listTicketActivityAfter } from '../repos/assignments.ts'
-import { listCliMessagesAfter } from '../repos/conversations.ts'
+import {
+  extractUserFacingConversationText,
+  listCliMessagesAfter,
+  listRouterConversationRowsForTrigger,
+} from '../repos/conversations.ts'
 import {
   hasPendingRetryEffect,
   hasUnsentOutboxOrRelayForTicket,
@@ -15,6 +19,7 @@ import {
 import { getLatestStartedAssignee } from '../repos/journal.ts'
 import {
   addSubscription,
+  getMaxTicketInputReceivedAt,
   getTicketMandateAndCreatedAt,
   getTicketPlacementRaw,
   listClientSubscribedThreads,
@@ -57,7 +62,11 @@ export interface ClientApiQueries {
     limit?: number,
   ): ReturnType<typeof listTicketActivityAfter>
   listTicketMessages(ticketId: string, after: number): { id: number; body: string; at: number }[]
-  listTicketInputs(ticketId: string): TicketInputEntry[]
+  listDirectReplyMessages(
+    triggerId: string,
+    after: number,
+  ): { id: number; body: string; at: number }[]
+  listTicketInputs(ticketId: string, after?: number): TicketInputEntry[]
   hasPendingRetry(ticketId: string): boolean
   hasUnsentOutput(ticketId: string): boolean
   readConversationPage(opts?: ConversationPageOptions): ConversationPage
@@ -114,7 +123,18 @@ export function createClientApiQueries(
       return listSentOutboxForTicket(db, ticketId, { afterId: after })
     },
 
-    listTicketInputs(ticketId: string): TicketInputEntry[] {
+    listDirectReplyMessages(triggerId: string, after: number) {
+      const rows = listRouterConversationRowsForTrigger(db, triggerId, after)
+      const out: { id: number; body: string; at: number }[] = []
+      for (const row of rows) {
+        const body = extractUserFacingConversationText(row.body)
+        if (!body) continue
+        out.push({ id: row.id, body, at: row.at })
+      }
+      return out
+    },
+
+    listTicketInputs(ticketId: string, after?: number): TicketInputEntry[] {
       const ticket = getTicketMandateAndCreatedAt(db, ticketId)
       if (!ticket) return []
       type InputImage = { data: string; mimeType: string; bytes: number }
@@ -137,26 +157,35 @@ export function createClientApiQueries(
         (Array.isArray(meta.images) ? (meta.images as InputImage[]) : [])
           .filter((img) => typeof img.data === 'string')
           .map(({ data, mimeType, bytes }) => ({ data, mimeType, bytes }))
-      const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
-      const origin = originId ? getTriggerDataAndReceivedAt(db, originId) : undefined
-      if (origin) {
-        const t = JSON.parse(origin.data) as Trigger
-        if (t.text || metaImages(t.meta).length) {
-          push(
-            `trigger:${originId}`,
-            {
-              source: t.source,
-              author: t.actor.login,
-              url: String(t.meta.url ?? t.threadUrl),
-              ...(typeof t.meta.title === 'string' ? { title: t.meta.title } : {}),
-              text: t.text,
-            },
-            origin.receivedAt,
-            metaImages(t.meta),
-          )
+      if (after === undefined) {
+        const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
+        const origin = originId ? getTriggerDataAndReceivedAt(db, originId) : undefined
+        if (origin) {
+          const t = JSON.parse(origin.data) as Trigger
+          if (t.text || metaImages(t.meta).length) {
+            push(
+              `trigger:${originId}`,
+              {
+                source: t.source,
+                author: t.actor.login,
+                url: String(t.meta.url ?? t.threadUrl),
+                ...(typeof t.meta.title === 'string' ? { title: t.meta.title } : {}),
+                text: t.text,
+              },
+              origin.receivedAt,
+              metaImages(t.meta),
+            )
+          }
         }
       }
-      const rows = listTicketInputsWithTriggers(db, ticketId)
+      const rows = listTicketInputsWithTriggers(db, ticketId, after)
+      if (after !== undefined && rows.some((r) => r.receivedAt === null)) {
+        const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
+        const prevMaxAt = getMaxTicketInputReceivedAt(db, ticketId, after, originId)
+        if (prevMaxAt !== null) {
+          lastAt = Math.max(lastAt, prevMaxAt)
+        }
+      }
       for (const r of rows) {
         const images = r.triggerData
           ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)

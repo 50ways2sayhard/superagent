@@ -239,7 +239,7 @@ export interface ReportContext {
 export interface SessionEngine {
   route(decisions: RouteDecision[]): RouteResult
   evalContext(triggerId: string): EvalContext | { error: string }
-  evalImages?(triggerId: string): { data: string; mimeType: string }[]
+  evalImages?(triggerId: string): Promise<{ data: string; mimeType: string }[]>
   reportContext(reportId: number): ReportContext | { error: string }
   // Deliver the worker's message in the session's own words; empty text says nothing.
   // Marks the report delivered so the verbatim fallback stays silent. Idempotent.

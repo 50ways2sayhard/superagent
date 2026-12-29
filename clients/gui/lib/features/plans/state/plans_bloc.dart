@@ -95,6 +95,32 @@ class PlansState extends Equatable {
   PlanSummary? planById(int? planId) =>
       planId == null ? null : plansById[planId];
 
+  static final Expando<Map<String, PlanSummary>> _plansBySlugCache =
+      Expando<Map<String, PlanSummary>>('PlansState.plansBySlug');
+
+  /// O(1) indexed lookup map by [PlanSummary.slug], lazily built and memoized
+  /// per [plans] list identity.
+  Map<String, PlanSummary> get plansBySlug {
+    if (plans.isEmpty) return const {};
+    final cached = _plansBySlugCache[plans];
+    if (cached != null) return cached;
+    final map = <String, PlanSummary>{};
+    for (final p in plans) {
+      if (p.slug.isNotEmpty) {
+        map.putIfAbsent(p.slug, () => p);
+      }
+    }
+    final unmodifiable = Map<String, PlanSummary>.unmodifiable(map);
+    _plansBySlugCache[plans] = unmodifiable;
+    return unmodifiable;
+  }
+
+  /// Resolves a plan summary by [slug] in O(1) time.
+  PlanSummary? planBySlug(String? slug) {
+    if (slug == null || slug.isEmpty) return null;
+    return plansBySlug[slug];
+  }
+
   List<PlanSummary> filteredPlans({String? projectScope}) {
     final parsed = parsePlanSearchQuery(searchQuery);
     final scope = projectScope?.trim();
@@ -807,9 +833,12 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
     List<PlanSummary> current,
     PlanSummary updated,
   ) {
-    final exists = current.any((p) => p.id == updated.id);
-    if (!exists) return [updated, ...current];
-    return current.map((p) => p.id == updated.id ? updated : p).toList();
+    final idx = current.indexWhere((p) => p.id == updated.id);
+    if (idx == -1) return [updated, ...current];
+    if (current[idx] == updated) return current;
+    final next = List<PlanSummary>.of(current);
+    next[idx] = updated;
+    return next;
   }
 
   Future<void> _onDetailRefreshed(
@@ -1540,10 +1569,11 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
         after: after,
       );
       final seen = existing.map((a) => a.id).toSet();
-      final merged = [
-        ...existing,
-        ...incoming.where((a) => !seen.contains(a.id)),
-      ];
+      final additions = incoming.where((a) => !seen.contains(a.id)).toList();
+      if (!event.reset && additions.isEmpty) {
+        return;
+      }
+      final merged = [...existing, ...additions];
       final next = Map<int, List<PlanActivityEntry>>.from(
         state.activitiesByPlanId,
       )..[event.planId] = merged;

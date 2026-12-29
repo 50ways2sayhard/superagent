@@ -45,6 +45,38 @@ class StageScrollBody extends StatelessWidget {
   }
 }
 
+/// Consistent read-only banner shown across Governance and Insights stages when
+/// the signed-in user does not hold admin privileges.
+class StageReadOnlyBanner extends StatelessWidget {
+  final String message;
+
+  const StageReadOnlyBanner({
+    super.key = const Key('shell.readOnlyHint'),
+    required this.message,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: tokens.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Text(
+        message,
+        style: theme.typography.body.xs.copyWith(
+          color: theme.colors.mutedForeground,
+        ),
+      ),
+    );
+  }
+}
+
 /// Consistent empty-state card used across secondary stages.
 class StageEmptyCard extends StatelessWidget {
   final Key? cardKey;
@@ -61,6 +93,22 @@ class StageEmptyCard extends StatelessWidget {
     this.description,
     this.action,
   });
+
+  /// Role-aware empty card that requires separate [adminDescription] and
+  /// [readOnlyDescription] copy so callers cannot accidentally instruct
+  /// read-only members to click hidden admin controls.
+  const StageEmptyCard.roleAware({
+    super.key,
+    this.cardKey,
+    required this.icon,
+    required this.title,
+    required bool isAdmin,
+    required String adminDescription,
+    required String readOnlyDescription,
+    Widget? adminAction,
+    Widget? readOnlyAction,
+  }) : description = isAdmin ? adminDescription : readOnlyDescription,
+       action = isAdmin ? adminAction : readOnlyAction;
 
   @override
   Widget build(BuildContext context) {

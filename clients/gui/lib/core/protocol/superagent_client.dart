@@ -54,6 +54,8 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   });
   Future<AskResult> ask({
     required String text,
@@ -919,6 +921,8 @@ class SuperAgentClient implements SuperAgentTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     final data = await call('updates', {
       'ref': ref,
@@ -926,6 +930,8 @@ class SuperAgentClient implements SuperAgentTransport {
       'activityAfter': ?activityAfter,
       'waitMs': waitMs,
       if (includeInputs) 'includeInputs': true,
+      if (!includeMessages) 'includeMessages': false,
+      'inputsAfter': ?inputsAfter,
     });
     return TicketUpdatesSnapshot.fromJson(data);
   }

@@ -4,9 +4,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/stage_scaffold.dart';
+import '../../../core/widgets/status_indicators.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import '../state/insights_bloc.dart';
@@ -60,6 +62,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     final hubStatus = conn.hubStatus;
     final statusItems = hubStatus?.items ?? const [];
     final isAdmin = conn.user?.admin == true;
+    final showKpiSkeleton = insights.isLoading && !insights.hasLoaded;
     final sortedTickets = [...usage.tickets]
       ..sort((a, b) => b.costUsd.compareTo(a.costUsd));
 
@@ -93,22 +96,38 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                 label: '运行轮次',
                 value: '${usage.runs} 次',
                 icon: FLucideIcons.play,
+                isLoading: showKpiSkeleton,
+                skeletonKey: const Key('shell.observability.kpiSkeleton.runs'),
+                skeletonWidth: 64,
               ),
               _KpiCard(
                 label: '输入 / 输出 Token',
                 value:
                     '${formatTokenCount(usage.inputTokens)} / ${formatTokenCount(usage.outputTokens)}',
                 icon: FLucideIcons.cpu,
+                isLoading: showKpiSkeleton,
+                skeletonKey: const Key(
+                  'shell.observability.kpiSkeleton.tokens',
+                ),
+                skeletonWidth: 112,
               ),
               _KpiCard(
                 label: '累计花费',
                 value: '\$${usage.costUsd.toStringAsFixed(4)}',
                 icon: FLucideIcons.coins,
+                isLoading: showKpiSkeleton,
+                skeletonKey: const Key('shell.observability.kpiSkeleton.cost'),
+                skeletonWidth: 84,
               ),
               _KpiCard(
                 label: '总耗时',
                 value: formatDurationHuman(usage.durationMs),
                 icon: FLucideIcons.clock,
+                isLoading: showKpiSkeleton,
+                skeletonKey: const Key(
+                  'shell.observability.kpiSkeleton.duration',
+                ),
+                skeletonWidth: 76,
               ),
             ],
           ),
@@ -386,7 +405,13 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               ),
             ],
             const SizedBox(height: 12),
-            _DoctorCard(doctor: insights.debugDoctor),
+            _DoctorCard(
+              doctor: insights.debugDoctor,
+              isLoading: insights.isLoading || insights.isDebugLoading,
+              onRefresh: () => context.read<InsightsBloc>().add(
+                const InsightsDebugRefreshed(),
+              ),
+            ),
             const SizedBox(height: 12),
             _QueuesCard(
               queues: insights.debugQueues,
@@ -410,13 +435,20 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
 }
 
 class _DoctorCard extends StatelessWidget {
-  const _DoctorCard({required this.doctor});
+  const _DoctorCard({
+    required this.doctor,
+    this.isLoading = false,
+    this.onRefresh,
+  });
 
   final DebugDoctorView? doctor;
+  final bool isLoading;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
     final data = doctor;
     return FCard(
       key: const Key('shell.observability.doctorCard'),
@@ -425,58 +457,122 @@ class _DoctorCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(
-                  data == null || data.ok
-                      ? FLucideIcons.circleCheck
-                      : FLucideIcons.triangleAlert,
-                  size: 16,
-                  color: data == null || data.ok
-                      ? theme.colors.primary
-                      : theme.colors.destructive,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    data == null
-                        ? 'Doctor 自检（暂无数据）'
-                        : 'Doctor 自检 · ${data.ok ? '全部通过' : '存在异常'} (OK ${data.okCount} · WARN ${data.warnCount} · FAIL ${data.failCount})',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
+            if (data == null && isLoading) ...[
+              Row(
+                key: const Key('shell.observability.doctorCard.loading'),
+                children: [
+                  const StatusIcon(tone: StatusTone.muted, size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Doctor 自检加载中…',
+                      style: theme.typography.body.sm.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textSecondary,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            if (data != null && data.checks.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              for (final c in data.checks)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Row(
+                ],
+              ),
+              const SizedBox(height: 10),
+              ExcludeSemantics(
+                child: SkeletonPulse(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '[${c.severity.toUpperCase()}] ',
-                        style: theme.typography.body.xs.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: c.severity == 'fail'
-                              ? theme.colors.destructive
-                              : c.severity == 'warn'
-                              ? theme.colors.foreground
-                              : theme.colors.mutedForeground,
-                        ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          '${c.id}: ${c.summary}',
-                          style: theme.typography.body.xs,
-                        ),
-                      ),
+                      SkeletonBar(width: 240, height: 12, tokens: tokens),
+                      const SizedBox(height: 6),
+                      SkeletonBar(width: 180, height: 12, tokens: tokens),
                     ],
                   ),
                 ),
+              ),
+            ] else if (data == null) ...[
+              Row(
+                key: const Key('shell.observability.doctorCard.unavailable'),
+                children: [
+                  const StatusIcon(tone: StatusTone.muted, size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Doctor 自检暂不可用',
+                      style: theme.typography.body.sm.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ),
+                  if (onRefresh != null) ...[
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: AppVisualTokens.minTargetSize,
+                        minHeight: AppVisualTokens.minTargetSize,
+                      ),
+                      child: FButton(
+                        key: const Key('shell.observability.doctorRefresh'),
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: onRefresh,
+                        child: const Text('重新检查'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ] else ...[
+              Row(
+                children: [
+                  Icon(
+                    data.ok
+                        ? FLucideIcons.circleCheck
+                        : FLucideIcons.triangleAlert,
+                    size: 16,
+                    color: data.ok
+                        ? statusToneColors(StatusTone.success, tokens).color
+                        : statusToneColors(StatusTone.attention, tokens).color,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Doctor 自检 · ${data.ok ? '全部通过' : '存在异常'} (OK ${data.okCount} · WARN ${data.warnCount} · FAIL ${data.failCount})',
+                      style: theme.typography.body.sm.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (data.checks.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                for (final c in data.checks)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '[${c.severity.toUpperCase()}] ',
+                          style: theme.typography.body.xs.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: c.severity == 'fail'
+                                ? theme.colors.destructive
+                                : c.severity == 'warn'
+                                ? theme.colors.foreground
+                                : theme.colors.mutedForeground,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            '${c.id}: ${c.summary}',
+                            style: theme.typography.body.xs,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ],
           ],
         ),
@@ -707,11 +803,17 @@ class _KpiCard extends StatelessWidget {
   final String label;
   final String value;
   final IconData icon;
+  final bool isLoading;
+  final Key? skeletonKey;
+  final double skeletonWidth;
 
   const _KpiCard({
     required this.label,
     required this.value,
     required this.icon,
+    this.isLoading = false,
+    this.skeletonKey,
+    this.skeletonWidth = 92,
   });
 
   @override
@@ -738,12 +840,15 @@ class _KpiCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
-              Text(
-                value,
-                style: theme.typography.body.md.copyWith(
-                  fontWeight: FontWeight.w600,
+              if (isLoading)
+                KpiValueSkeleton(key: skeletonKey, width: skeletonWidth)
+              else
+                Text(
+                  value,
+                  style: theme.typography.body.md.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              ),
             ],
           ),
         ),

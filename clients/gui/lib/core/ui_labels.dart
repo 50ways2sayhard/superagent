@@ -198,6 +198,30 @@ String healthKindLabel(String kind) => switch (kind) {
   _ => kind,
 };
 
+/// Plain-language Chinese explanation for a Hub `degradedReasons` code.
+///
+/// Never leaks raw snake_case backend identifiers into user-facing copy.
+String degradedReasonCopy(String code) => switch (code.trim()) {
+  'main_session_not_configured' => '尚未配置主会话模型或凭据',
+  'main_session_activation_failed' => '主会话启动或激活失败',
+  _ => '主会话状态异常，请检查模型配置与凭据',
+};
+
+/// Formats a list of Hub `degradedReasons` codes into deduplicated plain
+/// Chinese copy suitable for banners and settings warnings.
+String formatDegradedReasons(List<String> reasons) {
+  final seen = <String>{};
+  final mapped = <String>[];
+  for (final reason in reasons) {
+    if (reason.trim().isEmpty) continue;
+    final copy = degradedReasonCopy(reason);
+    if (seen.add(copy)) {
+      mapped.add(copy);
+    }
+  }
+  return mapped.join('；');
+}
+
 /// Human-readable Chinese label for causal Trace and Journal event kinds.
 String traceEventLabel(String kind) => switch (kind) {
   'trigger.received' => '收到请求',

@@ -24,8 +24,10 @@ import {
   reply,
   retry,
   stop,
+  ticket,
   unarchive,
 } from './commands/tasks.ts'
+import { plan, proposal, question } from './commands/governance.ts'
 import {
   decide,
   decisions,
@@ -53,6 +55,10 @@ type Command = (api: Client, o: Opts, rest: string[]) => Promise<number>
 
 const COMMANDS: Record<string, Command> = {
   ask,
+  ticket,
+  plan,
+  question,
+  proposal,
   instruct,
   conversation,
   reply,
@@ -83,6 +89,26 @@ const COMMANDS: Record<string, Command> = {
   resume,
   whoami,
   setup,
+}
+
+const LEGACY_ALIAS_REPLACEMENTS: Record<string, string> = {
+  instruct: 'superagent ask --main-session',
+  tickets: 'superagent ticket list',
+  reply: 'superagent ticket reply',
+  retry: 'superagent ticket retry',
+  stop: 'superagent ticket stop',
+  close: 'superagent ticket close',
+  archive: 'superagent ticket archive',
+  unarchive: 'superagent ticket unarchive',
+  reopen: 'superagent ticket reopen',
+  messages: 'superagent ticket messages',
+}
+
+function maybeWarnDeprecatedAlias(cmd: string, o: Opts): void {
+  const replacement = LEGACY_ALIAS_REPLACEMENTS[cmd]
+  if (!replacement) return
+  if (o.json || !process.stderr.isTTY) return
+  console.error(`hint: \`superagent ${cmd}\` is deprecated; use \`${replacement}\` instead.`)
 }
 
 const rawArgv = process.argv.slice(2)
@@ -148,6 +174,7 @@ async function main([cmd, ...rest]: string[], o: Opts): Promise<number> {
   }
   const command = cmd ? COMMANDS[cmd] : undefined
   if (!command) throw new UsageError(cmd ? `unknown command ${cmd}` : 'no command')
+  maybeWarnDeprecatedAlias(cmd!, o)
   return command(new Client(resolveConfig(o)), o, rest)
 }
 

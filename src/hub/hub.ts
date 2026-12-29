@@ -630,7 +630,7 @@ export interface Hub extends Inspector {
   ): { matched: number; disposition: string }
   listIntegrations(): RedactedIntegrationView[]
   integrationDrivers(): IntegrationDriverDescriptor[]
-  installedPlugins(): InstalledPluginManifest[]
+  installedPlugins(): Promise<InstalledPluginManifest[]>
   previewPluginInstall(input: {
     source: string
     mode?: PluginInstallMode
@@ -2856,8 +2856,8 @@ export function openHub(opts: HubOptions): Hub {
 
   const listIntegrations = (): RedactedIntegrationView[] => c.integrations?.list() ?? []
   const integrationDrivers = (): IntegrationDriverDescriptor[] => c.integrations?.drivers() ?? []
-  const installedPlugins = (): InstalledPluginManifest[] =>
-    c.integrations?.installedPlugins?.() ?? []
+  const installedPlugins = async (): Promise<InstalledPluginManifest[]> =>
+    (await c.integrations?.installedPlugins?.()) ?? []
   const previewPluginInstall = async (input: {
     source: string
     mode?: PluginInstallMode

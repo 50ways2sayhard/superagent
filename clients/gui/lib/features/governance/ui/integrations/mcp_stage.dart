@@ -6,6 +6,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
@@ -291,6 +292,13 @@ class _McpStageState extends State<McpStage> {
           ),
           const SizedBox(height: 12),
 
+          if (!isAdmin) ...[
+            const StageReadOnlyBanner(
+              message: '当前为只读视图（仅管理员可添加、修改、同步或停用 MCP 服务）',
+            ),
+            const SizedBox(height: 12),
+          ],
+
           // Toolbar: Configured count pill + GitHub-style search box
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -354,89 +362,71 @@ class _McpStageState extends State<McpStage> {
             const SizedBox(height: 12),
           ],
 
-          if (mcps.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(28),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Column(
-                children: [
-                  Icon(
-                    FLucideIcons.globe,
-                    size: 22,
-                    color: tokens.textTertiary,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '暂无 MCP 服务',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '点击右上角「...」菜单添加服务。',
-                    textAlign: TextAlign.center,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.textTertiary,
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else if (filtered.isEmpty)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Center(
-                child: Text(
-                  '未找到匹配的 MCP 服务',
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textTertiary,
-                  ),
-                ),
-              ),
-            )
-          else
-            Container(
-              decoration: BoxDecoration(
-                color: tokens.elevated,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: [
-                  for (var i = 0; i < filtered.length; i++) ...[
-                    if (i > 0) const AppDivider(),
-                    _McpRow(
-                      item: filtered[i],
-                      isAdmin: isAdmin,
-                      isBusy: gov.isSaving,
-                      onTap: () {
-                        if (gov.saveError != null) {
-                          context.read<GovernanceBloc>().add(
-                            const GovernanceSaveErrorCleared(),
-                          );
-                        }
-                        setState(() => _selectedMcpId = filtered[i].id);
-                      },
-                      onToggle: (v) => _handleToggle(context, filtered[i], v),
-                    ),
-                  ],
-                ],
-              ),
+          AsyncListSection(
+            isLoading: gov.isLoading,
+            isEmpty: mcps.isEmpty,
+            skeletonKey: const Key('shell.mcps.loading'),
+            emptyBuilder: (_) => StageEmptyCard.roleAware(
+              cardKey: const Key('shell.mcps.empty'),
+              icon: FLucideIcons.globe,
+              title: '暂无 MCP 服务',
+              isAdmin: isAdmin,
+              adminDescription: '点击右上角「...」菜单添加服务。',
+              readOnlyDescription: '暂未配置 MCP 服务，请联系管理员添加。',
             ),
+            contentBuilder: (_) => filtered.isEmpty
+                ? Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: tokens.softCard,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    child: Center(
+                      child: Text(
+                        '未找到匹配的 MCP 服务',
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    ),
+                  )
+                : Container(
+                    decoration: BoxDecoration(
+                      color: tokens.elevated,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusLg,
+                      ),
+                      border: Border.all(color: tokens.borderSubtle),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < filtered.length; i++) ...[
+                          if (i > 0) const AppDivider(),
+                          _McpRow(
+                            item: filtered[i],
+                            isAdmin: isAdmin,
+                            isBusy: gov.isSaving,
+                            onTap: () {
+                              if (gov.saveError != null) {
+                                context.read<GovernanceBloc>().add(
+                                  const GovernanceSaveErrorCleared(),
+                                );
+                              }
+                              setState(() => _selectedMcpId = filtered[i].id);
+                            },
+                            onToggle: (v) =>
+                                _handleToggle(context, filtered[i], v),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
 
           if (mcpWatches.isNotEmpty) ...[
             const SizedBox(height: 14),

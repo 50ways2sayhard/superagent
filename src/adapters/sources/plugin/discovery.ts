@@ -5,6 +5,7 @@
 // Malformed manifests are skipped with a structured log entry so a broken plugin
 // package never breaks the Integrations page or Hub startup.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import { expandHome } from '../../../config/path.ts'
@@ -18,11 +19,16 @@ import type {
   PluginInstallMetadata,
   PluginPrerequisiteInstallSpec,
   PluginPrerequisiteSpec,
+  PluginPrerequisiteStatus,
   PluginRequirements,
   PluginSetupSpec,
   PluginSetupStepSpec,
 } from '../../../domain/integration.ts'
-import { checkPluginCompatibility, probePrerequisitesSync } from './prerequisites.ts'
+import {
+  checkPluginCompatibility,
+  probePrerequisitesAsync,
+  probePrerequisitesSync,
+} from './prerequisites.ts'
 
 export const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/
 
@@ -321,10 +327,16 @@ function parseAuthManifest(raw: unknown, id: string): PluginAuthManifestSpec | u
   }
 }
 
-export function readPluginInstallMetadata(entryDir: string): PluginInstallMetadata | undefined {
-  const metaPath = join(entryDir, 'install.json')
-  if (!existsSync(metaPath)) return undefined
-  const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as unknown
+async function pathExistsAsync(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function parseInstallMetadata(raw: unknown, entryDir: string): PluginInstallMetadata {
   if (!isPlainObject(raw)) {
     throw new Error(`invalid install.json in ${entryDir}: must be a JSON object`)
   }
@@ -356,6 +368,28 @@ export function readPluginInstallMetadata(entryDir: string): PluginInstallMetada
   }
 }
 
+export function readPluginInstallMetadata(entryDir: string): PluginInstallMetadata | undefined {
+  const metaPath = join(entryDir, 'install.json')
+  if (!existsSync(metaPath)) return undefined
+  const raw = JSON.parse(readFileSync(metaPath, 'utf8')) as unknown
+  return parseInstallMetadata(raw, entryDir)
+}
+
+export async function readPluginInstallMetadataAsync(
+  entryDir: string,
+): Promise<PluginInstallMetadata | undefined> {
+  const metaPath = join(entryDir, 'install.json')
+  let rawText: string
+  try {
+    rawText = await readFile(metaPath, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
+    throw err
+  }
+  const raw = JSON.parse(rawText) as unknown
+  return parseInstallMetadata(raw, entryDir)
+}
+
 export interface LoadPluginManifestOptions {
   hubVersion?: string
   platform?: NodeJS.Platform
@@ -363,13 +397,17 @@ export interface LoadPluginManifestOptions {
   checkBinaries?: boolean
 }
 
-function parseManifest(
+interface ParsedManifestCore {
+  base: InstalledPluginManifest
+  prerequisites?: PluginPrerequisiteSpec[]
+}
+
+function parseManifestCore(
   raw: unknown,
   pluginDir: string,
-  entryDir: string,
   installMeta: PluginInstallMetadata | undefined,
   opts?: LoadPluginManifestOptions,
-): InstalledPluginManifest {
+): ParsedManifestCore {
   if (!isPlainObject(raw)) throw new Error('manifest must be a YAML object')
   const id = (optStr(raw.id) ?? '').toLowerCase()
   if (!PLUGIN_ID_RE.test(id) || id.includes('..')) {
@@ -423,6 +461,61 @@ function parseManifest(
     hubVersion: opts?.hubVersion,
     platform: opts?.platform,
   })
+
+  return {
+    prerequisites,
+    base: {
+      id,
+      name,
+      ...(version ? { version } : {}),
+      ...(description ? { description } : {}),
+      ...(sourceName ? { sourceName } : {}),
+      ...(humanChannel !== undefined ? { humanChannel } : {}),
+      ...(display ? { display } : {}),
+      ...(requirements ? { requirements } : {}),
+      ...(prerequisites ? { prerequisites } : {}),
+      ...(setup ? { setup } : {}),
+      ...(auth ? { auth } : {}),
+      entry: {
+        command,
+        ...(args ? { args } : {}),
+        ...(env ? { env } : {}),
+      },
+      ...(capabilities && Object.keys(capabilities).length > 0 ? { capabilities } : {}),
+      ...(configSchema ? { configSchema } : {}),
+      ...(installMeta ? { installMeta } : {}),
+      ...(!compat.ok ? { compatibilityError: compat.error } : {}),
+      dir: pluginDir,
+    },
+  }
+}
+
+function finalizeManifest(
+  base: InstalledPluginManifest,
+  extras: {
+    prerequisiteStatus?: PluginPrerequisiteStatus[]
+    overviewPath?: string
+    installLogPath?: string
+  },
+): InstalledPluginManifest {
+  const { dir, ...rest } = base
+  return {
+    ...rest,
+    ...(extras.prerequisiteStatus ? { prerequisiteStatus: extras.prerequisiteStatus } : {}),
+    ...(extras.overviewPath ? { overviewPath: extras.overviewPath } : {}),
+    ...(extras.installLogPath ? { installLogPath: extras.installLogPath } : {}),
+    dir,
+  }
+}
+
+function parseManifest(
+  raw: unknown,
+  pluginDir: string,
+  entryDir: string,
+  installMeta: PluginInstallMetadata | undefined,
+  opts?: LoadPluginManifestOptions,
+): InstalledPluginManifest {
+  const { base, prerequisites } = parseManifestCore(raw, pluginDir, installMeta, opts)
   const prerequisiteStatus =
     opts?.checkBinaries === false || !prerequisites?.length
       ? undefined
@@ -431,33 +524,31 @@ function parseManifest(
   const overviewPath = existsSync(overviewCandidate) ? overviewCandidate : undefined
   const logCandidate = join(entryDir, 'install.log')
   const installLogPath = existsSync(logCandidate) ? logCandidate : undefined
+  return finalizeManifest(base, { prerequisiteStatus, overviewPath, installLogPath })
+}
 
-  return {
-    id,
-    name,
-    ...(version ? { version } : {}),
-    ...(description ? { description } : {}),
-    ...(sourceName ? { sourceName } : {}),
-    ...(humanChannel !== undefined ? { humanChannel } : {}),
-    ...(display ? { display } : {}),
-    ...(requirements ? { requirements } : {}),
-    ...(prerequisites ? { prerequisites } : {}),
-    ...(setup ? { setup } : {}),
-    ...(auth ? { auth } : {}),
-    entry: {
-      command,
-      ...(args ? { args } : {}),
-      ...(env ? { env } : {}),
-    },
-    ...(capabilities && Object.keys(capabilities).length > 0 ? { capabilities } : {}),
-    ...(configSchema ? { configSchema } : {}),
-    ...(installMeta ? { installMeta } : {}),
-    ...(!compat.ok ? { compatibilityError: compat.error } : {}),
-    ...(prerequisiteStatus ? { prerequisiteStatus } : {}),
-    ...(overviewPath ? { overviewPath } : {}),
-    ...(installLogPath ? { installLogPath } : {}),
-    dir: pluginDir,
-  }
+async function parseManifestAsync(
+  raw: unknown,
+  pluginDir: string,
+  entryDir: string,
+  installMeta: PluginInstallMetadata | undefined,
+  opts?: LoadPluginManifestOptions,
+): Promise<InstalledPluginManifest> {
+  const { base, prerequisites } = parseManifestCore(raw, pluginDir, installMeta, opts)
+  const overviewCandidate = join(pluginDir, 'OVERVIEW.md')
+  const logCandidate = join(entryDir, 'install.log')
+  const [prerequisiteStatus, hasOverview, hasInstallLog] = await Promise.all([
+    opts?.checkBinaries === false || !prerequisites?.length
+      ? Promise.resolve(undefined)
+      : probePrerequisitesAsync(prerequisites, { env: opts?.env, platform: opts?.platform }),
+    pathExistsAsync(overviewCandidate),
+    pathExistsAsync(logCandidate),
+  ])
+  return finalizeManifest(base, {
+    prerequisiteStatus,
+    overviewPath: hasOverview ? overviewCandidate : undefined,
+    installLogPath: hasInstallLog ? logCandidate : undefined,
+  })
 }
 
 export function loadPluginManifest(
@@ -480,6 +571,33 @@ export function loadPluginManifest(
   }
   const doc = parse(readFileSync(yamlPath, 'utf8'))
   return parseManifest(doc, effectiveDir, entryDir, installMeta, opts)
+}
+
+export async function loadPluginManifestAsync(
+  pluginOrEntryDir: string,
+  opts?: LoadPluginManifestOptions,
+): Promise<InstalledPluginManifest> {
+  const entryDir = resolve(pluginOrEntryDir)
+  const installMeta = await readPluginInstallMetadataAsync(entryDir)
+  const effectiveDir =
+    installMeta?.mode === 'link' && installMeta.sourceDir
+      ? resolve(expandHome(installMeta.sourceDir.trim()))
+      : entryDir
+  let rawYaml: string | undefined
+  for (const candidate of [join(effectiveDir, 'plugin.yaml'), join(effectiveDir, 'plugin.yml')]) {
+    try {
+      rawYaml = await readFile(candidate, 'utf8')
+      break
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') continue
+      throw err
+    }
+  }
+  if (rawYaml === undefined) {
+    throw new Error(`no plugin.yaml (or plugin.yml) found in ${effectiveDir}`)
+  }
+  const doc = parse(rawYaml)
+  return parseManifestAsync(doc, effectiveDir, entryDir, installMeta, opts)
 }
 
 export function discoverInstalledPlugins(
@@ -526,6 +644,62 @@ export function discoverInstalledPlugins(
         error: err instanceof Error ? err.message : String(err),
       })
     }
+  }
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
+}
+
+export async function discoverInstalledPluginsAsync(
+  pluginsDir: string | undefined,
+  log?: (entry: Record<string, unknown>) => void,
+  opts?: LoadPluginManifestOptions,
+): Promise<InstalledPluginManifest[]> {
+  if (!pluginsDir) return []
+  let entries: string[]
+  try {
+    entries = await readdir(pluginsDir)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return []
+    log?.({
+      kind: 'plugin.manifest_error',
+      dir: pluginsDir,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return []
+  }
+
+  const discovered = await Promise.all(
+    entries.map(async (name): Promise<InstalledPluginManifest | null> => {
+      if (name.startsWith('.')) return null
+      const dir = join(pluginsDir, name)
+      let isDir = false
+      try {
+        isDir = (await stat(dir)).isDirectory()
+      } catch {
+        return null
+      }
+      if (!isDir) return null
+      const [hasYaml, hasYml, hasInstallJson] = await Promise.all([
+        pathExistsAsync(join(dir, 'plugin.yaml')),
+        pathExistsAsync(join(dir, 'plugin.yml')),
+        pathExistsAsync(join(dir, 'install.json')),
+      ])
+      if (!hasYaml && !hasYml && !hasInstallJson) return null
+      try {
+        return await loadPluginManifestAsync(dir, opts)
+      } catch (err) {
+        log?.({
+          kind: 'plugin.manifest_error',
+          dir,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        return null
+      }
+    }),
+  )
+
+  const byId = new Map<string, InstalledPluginManifest>()
+  for (const manifest of discovered) {
+    if (manifest) byId.set(manifest.id, manifest)
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
 }
