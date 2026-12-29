@@ -455,15 +455,19 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     ],
   },
   checkpoints: {
-    summary: 'List automatic Git checkpoints captured for a ticket',
+    summary:
+      'List automatic Git checkpoints captured for a ticket (alias for `ticket checkpoints`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket>',
     options: {},
     examples: ['superagent checkpoints T-1234abcd', 'superagent checkpoints T-1234abcd --json'],
   },
   rewind: {
-    summary: 'Restore a ticket Git workspace to a prior turn checkpoint',
+    summary:
+      'Restore a ticket Git workspace to a prior turn checkpoint (alias for `ticket rewind`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket> [checkpointId]',
     options: {
       yes: {
