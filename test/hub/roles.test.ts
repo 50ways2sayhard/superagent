@@ -877,7 +877,7 @@ test('role.report transitions ordinary ready to ended, needsDecision=true to per
     capturedEngine.report(t3, 'researcher', { status: 'dropped', summary: 'no-op' }).ok,
     true,
   )
-  const droppedTicket = s2.hub.tickets().find((x) => x.id === t3)!
+  const droppedTicket = s2.hub.tickets({ includeArchived: true }).find((x) => x.id === t3)!
   assert.equal(droppedTicket.phase, 'archived')
   assert.deepEqual(droppedTicket.ended, { reason: 'dropped' })
   assert.equal(droppedTicket.archived?.reason, 'dropped')
