@@ -7,18 +7,34 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/action_feedback.dart';
+import 'package:superagent_gui/core/widgets/conversation_scroll_to_bottom_button.dart';
 import 'package:superagent_gui/core/widgets/layout_primitives.dart';
+import 'package:superagent_gui/core/widgets/live_status_region.dart';
+import 'package:superagent_gui/core/widgets/mermaid_code_block.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/governance/ui/hooks/hooks_stage.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/integration_editor_dialog.dart';
+import 'package:superagent_gui/features/governance/ui/integrations/plugin_auth_dialog.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/plugin_install_dialog.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/plugin_logs_dialog.dart';
+import 'package:superagent_gui/features/governance/ui/integrations/plugins_stage.dart';
 import 'package:superagent_gui/features/governance/ui/shared/governance_editor_dialog.dart';
 import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
 import 'package:superagent_gui/features/insights/ui/memory_editor_dialog.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
+import 'package:superagent_gui/features/main_session/ui/active_plans_composer_strip.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/plans/ui/plan_editor_dialog.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/center/composer_routing_bar.dart';
+import 'package:superagent_gui/features/shell/ui/chrome/banners.dart';
+import 'package:superagent_gui/features/shell/ui/dialogs/directory_picker_dialog.dart';
+import 'package:superagent_gui/features/shell/ui/dialogs/quick_search_overlay.dart';
+import 'package:superagent_gui/features/shell/ui/settings/settings_stage.dart';
+import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
+import 'package:superagent_gui/features/terminal/ui/terminal_tab.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/board/board_create_task_dialog.dart';
@@ -553,5 +569,718 @@ void main() {
         );
       });
     }
+  });
+
+  group('WCAG 1.4.10 Reflow at 320x256 (dialogs, overlay, banners)', () {
+    const reflowViewport = Size(320, 256);
+
+    testWidgets('showDirectoryPickerDialog fits within 320x256', (
+      tester,
+    ) async {
+      await _pumpDialogHost(
+        tester,
+        viewport: reflowViewport,
+        onOpen: (ctx) =>
+            () => showDirectoryPickerDialog(
+              context: ctx,
+              initialPath: '/tmp/workspace',
+              listDirectories: ({path, showHidden = false}) async =>
+                  const DirectoryListingView(
+                    path: '/tmp/workspace',
+                    home: '/tmp',
+                    parent: '/tmp',
+                    isGit: true,
+                    truncated: false,
+                    entries: [
+                      DirectoryEntryView(
+                        name: 'alpha',
+                        path: '/tmp/workspace/alpha',
+                        isGit: true,
+                      ),
+                      DirectoryEntryView(
+                        name: 'beta',
+                        path: '/tmp/workspace/beta',
+                        isGit: false,
+                      ),
+                    ],
+                  ),
+            ),
+      );
+
+      expect(tester.takeException(), isNull);
+      _expectWithinViewport(
+        tester,
+        find.byType(FDialog),
+        reflowViewport,
+        label: 'DirectoryPickerDialog',
+      );
+    });
+
+    testWidgets('showPluginAuthDialog fits within 320x256', (tester) async {
+      const integration = IntegrationView(
+        id: 'demo-plugin',
+        name: 'Demo Plugin',
+        kind: 'plugin',
+        enabled: true,
+        status: IntegrationRuntimeStatusView(state: 'disconnected'),
+      );
+      await _pumpDialogHost(
+        tester,
+        viewport: reflowViewport,
+        onOpen: (ctx) =>
+            () => showPluginAuthDialog(ctx, integration: integration),
+      );
+
+      expect(tester.takeException(), isNull);
+      _expectWithinViewport(
+        tester,
+        find.byKey(const Key('shell.plugins.authDialog')),
+        reflowViewport,
+        label: 'PluginAuthDialog',
+      );
+    });
+
+    testWidgets('showConfirmActionDialog fits within 320x256', (tester) async {
+      await _pumpDialogHost(
+        tester,
+        viewport: reflowViewport,
+        onOpen: (ctx) =>
+            () => showConfirmActionDialog(
+              ctx,
+              title: '确认删除这个配置？',
+              description: '删除后无法恢复，请确认是否继续执行该高风险操作。',
+              confirmLabel: '确认删除',
+              destructive: true,
+            ),
+      );
+
+      expect(tester.takeException(), isNull);
+      _expectWithinViewport(
+        tester,
+        find.byType(FDialog),
+        reflowViewport,
+        label: 'ConfirmActionDialog',
+      );
+      _expectWithinViewport(
+        tester,
+        find.byKey(const Key('shell.confirmDialog.confirm')),
+        reflowViewport,
+        label: 'ConfirmActionDialog confirm button',
+      );
+    });
+
+    testWidgets('HooksStage log dialog fits within 320x256', (tester) async {
+      final blocs = await _createDialogBlocs(tester);
+      final scrollController = ScrollController();
+      addTearDown(scrollController.dispose);
+
+      tester.view.physicalSize = reflowViewport;
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      });
+
+      const run = HookRunView(
+        id: '42',
+        hookId: 'hook-1',
+        hookName: 'deploy-check',
+        sourceScope: 'global',
+        event: 'plan.accepted',
+        entityId: '1',
+        command: 'echo ok',
+        cwd: '/tmp',
+        status: 'succeeded',
+        startedAt: 1000,
+        logPath: '/tmp/hook-42.log',
+      );
+
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: blocs.conn),
+            BlocProvider.value(value: blocs.gov),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.light().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: Scaffold(
+                body: HooksStage(
+                  conn: const HubConnectionState(
+                    phase: HubConnectionPhase.connected,
+                    user: HubUser(login: 'admin', admin: true),
+                  ),
+                  gov: const GovernanceState(hookRuns: [run]),
+                  scrollController: scrollController,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      scrollController.jumpTo(scrollController.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('日志'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      _expectWithinViewport(
+        tester,
+        find.byType(FDialog),
+        reflowViewport,
+        label: 'HooksStage log dialog',
+      );
+    });
+
+    testWidgets('PluginsStage setup dialog fits within 320x256', (
+      tester,
+    ) async {
+      final blocs = await _createDialogBlocs(tester);
+      final scrollController = ScrollController();
+      addTearDown(scrollController.dispose);
+
+      tester.view.physicalSize = reflowViewport;
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      });
+
+      const plugin = InstalledPluginView(
+        id: 'demo-plugin',
+        name: 'Demo Plugin',
+        version: '1.0.0',
+        command: 'node',
+        installMode: 'managed',
+        setupSteps: [
+          PluginSetupStepView(
+            label: 'Install deps',
+            command: 'npm',
+            args: ['ci'],
+          ),
+          PluginSetupStepView(
+            label: 'Verify env',
+            command: 'npm',
+            args: ['test'],
+          ),
+        ],
+        prerequisiteStatus: [
+          PluginPrerequisiteStatusView(
+            id: 'node',
+            label: 'Node.js',
+            command: 'node',
+            status: 'missing',
+            installCommand: 'brew install node',
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: blocs.conn),
+            BlocProvider.value(value: blocs.gov),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.light().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: Scaffold(
+                body: PluginsStage(
+                  conn: const HubConnectionState(
+                    phase: HubConnectionPhase.connected,
+                    user: HubUser(login: 'admin', admin: true),
+                  ),
+                  gov: const GovernanceState(installedPlugins: [plugin]),
+                  scrollController: scrollController,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('shell.plugins.row.demo-plugin')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('shell.plugins.detail.moreMenu')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('shell.plugins.setup.demo-plugin')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      _expectWithinViewport(
+        tester,
+        find.byType(FDialog),
+        reflowViewport,
+        label: 'PluginsStage setup dialog',
+      );
+    });
+
+    testWidgets('QuickSearchOverlay fits within 320x256 without overflow', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = ConnectionStorage(prefs);
+      final fake = FakeTransport(
+        initialTickets: [
+          for (var i = 1; i <= 12; i++)
+            TicketSummary(
+              id: 'T-$i',
+              shortName: 'T-$i',
+              title: 'Quick search ticket item $i',
+              phase: TicketPhase.working,
+              project: 'demo',
+              updatedAt: 1000 + i,
+            ),
+        ],
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final plans = PlansBloc(connection: conn, pollInterval: null);
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+      addTearDown(() async {
+        await detail.close();
+        await board.close();
+        await plans.close();
+        await conn.close();
+      });
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:4321',
+          token: 'test-token',
+        ),
+      );
+      await tester.pump();
+      await board.refresh();
+
+      tester.view.physicalSize = reflowViewport;
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      });
+
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: conn),
+            BlocProvider.value(value: plans),
+            BlocProvider.value(value: board),
+            BlocProvider.value(value: detail),
+          ],
+          child: MaterialApp(
+            theme: ThemeData.light().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: Scaffold(
+                body: QuickSearchOverlay(
+                  onDismiss: () {},
+                  onSelectTicket: (_) {},
+                  onSelectPlan: (_) {},
+                  onSelectDeliverable: (_) {},
+                  onApplyToWorkSearch: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('shell.quickSearch.item.ticket.T-1')),
+        findsOneWidget,
+      );
+      _expectWithinViewport(
+        tester,
+        find.byKey(const Key('shell.quickSearch.overlay')),
+        reflowViewport,
+        label: 'QuickSearchOverlay',
+      );
+      _expectWithinViewport(
+        tester,
+        find.byKey(const Key('shell.quickSearch.input')),
+        reflowViewport,
+        label: 'QuickSearchOverlay input',
+      );
+    });
+
+    testWidgets(
+      'HubUnreachableBanner and RealtimeDegradedBanner reflow cleanly at 320px width',
+      (tester) async {
+        final blocs = await _createDialogBlocs(tester);
+
+        for (final textScale in const [1.0, 2.0]) {
+          await tester.pumpWidget(
+            BlocProvider.value(
+              value: blocs.conn,
+              child: MaterialApp(
+                theme: ThemeData.light().copyWith(
+                  extensions: const [AppVisualTokens.light],
+                ),
+                home: FTheme(
+                  data: systemCjkLightDesktopTheme,
+                  child: MediaQuery(
+                    data: MediaQueryData(
+                      size: const Size(320, 600),
+                      textScaler: TextScaler.linear(textScale),
+                    ),
+                    child: const Scaffold(
+                      body: SizedBox(
+                        width: 320,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            HubUnreachableBanner(
+                              conn: HubConnectionState(
+                                phase: HubConnectionPhase.connected,
+                                hubUrl: 'http://127.0.0.1:4321',
+                                hubReachable: false,
+                                localHubSupported: true,
+                                mode: HubConnectionMode.local,
+                              ),
+                            ),
+                            RealtimeDegradedBanner(
+                              conn: HubConnectionState(
+                                phase: HubConnectionPhase.connected,
+                                webSocketState:
+                                    WebSocketConnectionState.degraded,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('shell.hubOfflineBanner')),
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsOneWidget,
+          );
+          _expectWithinViewport(
+            tester,
+            find.byKey(const Key('shell.hubRetryButton')),
+            const Size(320, 600),
+            label: 'HubUnreachableBanner retry button (scale $textScale)',
+          );
+          _expectWithinViewport(
+            tester,
+            find.byKey(const Key('shell.hubRestartLocalButton')),
+            const Size(320, 600),
+            label: 'HubUnreachableBanner restart button (scale $textScale)',
+          );
+          _expectWithinViewport(
+            tester,
+            find.byKey(const Key('shell.realtimeRefreshButton')),
+            const Size(320, 600),
+            label: 'RealtimeDegradedBanner refresh button (scale $textScale)',
+          );
+        }
+      },
+    );
+  });
+
+  group('WCAG 1.4.4 Resize Text at TextScaler.linear(2.0)', () {
+    Widget wrapScaled(Widget child, {Size size = const Size(640, 480)}) {
+      return MaterialApp(
+        theme: ThemeData.light().copyWith(
+          extensions: const [AppVisualTokens.light],
+        ),
+        home: FTheme(
+          data: systemCjkLightDesktopTheme,
+          child: MediaQuery(
+            data: MediaQueryData(
+              size: size,
+              textScaler: const TextScaler.linear(2.0),
+            ),
+            child: Scaffold(body: Center(child: child)),
+          ),
+        ),
+      );
+    }
+
+    testWidgets(
+      'ActivePlansComposerStrip plan row and action chip expand vertically at 2.0x',
+      (tester) async {
+        const plan = PlanSummary(
+          id: 1,
+          slug: 'p-scale',
+          title: 'Resize text plan row',
+          status: PlanStatus.pendingAcceptance,
+          stepCount: 2,
+          updatedAt: 1000,
+        );
+        await tester.pumpWidget(
+          wrapScaled(
+            SizedBox(
+              width: 560,
+              child: ActivePlansComposerStrip(
+                plans: const PlansState(plans: [plan]),
+                onCitePlan: (_) {},
+                onOpenPlan: (_) {},
+                onOpenAllPlans: () {},
+                onAcceptPlan: (_) {},
+                onExecutePlan: (_) {},
+                onStartBacklog: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final rowSize = tester.getSize(
+          find.byKey(const Key('shell.composer.activePlan.p-scale')),
+        );
+        final actionSize = tester.getSize(
+          find.byKey(const Key('shell.composer.activePlan.accept.p-scale')),
+        );
+        expect(rowSize.height, greaterThan(36.0));
+        expect(actionSize.height, greaterThan(24.0));
+      },
+    );
+
+    testWidgets('MermaidCodeBlock fullscreen zoom controls expand at 2.0x', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        wrapScaled(
+          const SizedBox(
+            width: 560,
+            height: 360,
+            child: MermaidCodeBlock(source: 'graph TD\nA[Start] --> B[End]'),
+          ),
+          size: const Size(800, 600),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('markdown.mermaid.expand')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final fitSize = tester.getSize(
+        find.byKey(const Key('markdown.mermaid.fullscreen.zoomFit')),
+      );
+      expect(fitSize.height, greaterThan(24.0));
+    });
+
+    testWidgets(
+      'ComposerRoutingBar ticket pill and role selector pill expand at 2.0x',
+      (tester) async {
+        const role = RoleView(
+          name: 'coder',
+          prompt: 'Code worker',
+          providerKind: 'openai',
+          providerName: 'openai',
+          modelId: 'gpt-4o',
+          collaboration: 'single',
+        );
+        const ticket = TicketSummary(
+          id: 'T-1',
+          shortName: 'T-1',
+          title: 'Demo ticket',
+          phase: TicketPhase.working,
+          project: 'demo',
+          role: 'coder',
+          updatedAt: 1000,
+        );
+
+        await tester.pumpWidget(
+          wrapScaled(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ComposerRoutingBar(
+                  isTicketMode: true,
+                  openTicket: ticket,
+                  draftText: '',
+                  roles: const [role],
+                  projects: const [],
+                  onSelectRole: (_) {},
+                ),
+                const SizedBox(height: 12),
+                ComposerRoutingBar(
+                  isTicketMode: false,
+                  draftText: '',
+                  roles: const [role],
+                  projects: const [],
+                  onSelectRole: (_) {},
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final ticketPillSize = tester.getSize(
+          find.byKey(const Key('shell.composer.routingBar')).first,
+        );
+        final routeTriggerSize = tester.getSize(
+          find.byKey(const Key('shell.composer.routeTrigger')),
+        );
+        expect(ticketPillSize.height, greaterThan(28.0));
+        expect(routeTriggerSize.height, greaterThan(30.0));
+      },
+    );
+
+    testWidgets('TerminalTab toolbar expands vertically at 2.0x', (
+      tester,
+    ) async {
+      final blocs = await _createDialogBlocs(tester);
+      final registry = TerminalSessionRegistry(connection: blocs.conn);
+      addTearDown(registry.dispose);
+
+      await tester.pumpWidget(
+        RepositoryProvider<TerminalSessionRegistry>.value(
+          value: registry,
+          child: wrapScaled(
+            const SizedBox(
+              width: 560,
+              height: 300,
+              child: TerminalTab(
+                tabId: 'scale-tab',
+                cwd: '/tmp/workspace',
+                monoFontSize: 12,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(tester.takeException(), isNull);
+      final toolbarSize = tester.getSize(
+        find.byKey(const Key('shell.terminal.toolbar')),
+      );
+      expect(toolbarSize.height, greaterThan(32.0));
+    });
+
+    testWidgets(
+      'ConversationScrollToBottomButton pill expands at 2.0x while icon-only stays 34x34',
+      (tester) async {
+        await tester.pumpWidget(
+          wrapScaled(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConversationScrollToBottomButton(
+                  key: const Key('test.scrollPill'),
+                  unread: true,
+                  unreadCount: 3,
+                  onTap: () {},
+                ),
+                const SizedBox(height: 12),
+                ConversationScrollToBottomButton(
+                  key: const Key('test.scrollIconOnly'),
+                  unread: false,
+                  unreadCount: 0,
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final pillSize = tester.getSize(
+          find.byKey(const Key('test.scrollPill')),
+        );
+        final iconSize = tester.getSize(
+          find.byKey(const Key('test.scrollIconOnly')),
+        );
+        expect(pillSize.height, greaterThan(34.0));
+        expect(iconSize, const Size(34, 34));
+      },
+    );
+
+    testWidgets('SettingsStage nav item expands vertically at 2.0x', (
+      tester,
+    ) async {
+      final blocs = await _createDialogBlocs(tester);
+      final controllers = <String, ScrollController>{};
+      addTearDown(() {
+        for (final c in controllers.values) {
+          c.dispose();
+        }
+      });
+
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: blocs.conn),
+            BlocProvider.value(value: blocs.gov),
+            BlocProvider.value(value: blocs.insights),
+          ],
+          child: wrapScaled(
+            SizedBox(
+              width: 960,
+              height: 600,
+              child: SettingsStage(
+                layout: const ShellLayoutState(section: NavSection.projects),
+                conn: const HubConnectionState(
+                  phase: HubConnectionPhase.connected,
+                ),
+                gov: const GovernanceState(),
+                sizeClass: WindowSizeClass.expanded,
+                scrollControllerFor: (id) =>
+                    controllers.putIfAbsent(id, ScrollController.new),
+                onStartChatWithProject: (_) {},
+              ),
+            ),
+            size: const Size(1024, 700),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final navSize = tester.getSize(
+        find.byKey(const Key('shell.nav.projects')),
+      );
+      expect(navSize.height, greaterThan(36.0));
+    });
   });
 }

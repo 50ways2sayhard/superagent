@@ -29,10 +29,11 @@ class ConversationScrollToBottomButton extends StatelessWidget {
       borderRadius: showCountPill ? BorderRadius.circular(999) : null,
       semanticLabel: showCountPill ? '有 $unreadCount 条新通知，滚动到底部' : '滚动到底部',
       child: Container(
-        height: 34,
-        width: showCountPill ? null : 34,
+        constraints: showCountPill
+            ? const BoxConstraints(minHeight: 34)
+            : const BoxConstraints.tightFor(width: 34, height: 34),
         padding: showCountPill
-            ? const EdgeInsets.symmetric(horizontal: 14)
+            ? const EdgeInsets.symmetric(horizontal: 14, vertical: 6)
             : EdgeInsets.zero,
         decoration: BoxDecoration(
           shape: showCountPill ? BoxShape.rectangle : BoxShape.circle,

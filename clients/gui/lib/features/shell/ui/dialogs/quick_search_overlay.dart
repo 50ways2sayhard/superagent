@@ -224,10 +224,19 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     );
 
     final mediaSize = MediaQuery.sizeOf(context);
-    final cardWidth = math.min(mediaSize.width - 32.0, 620.0);
+    final viewInsets = MediaQuery.viewInsetsOf(context);
+    final cardWidth = math.max(0.0, math.min(mediaSize.width - 32.0, 620.0));
+    final availableHeight = math.max(
+      0.0,
+      mediaSize.height - viewInsets.vertical - 16.0,
+    );
+    const reservedChromeHeight = 116.0;
     final maxListHeight = math.max(
-      180.0,
-      math.min(mediaSize.height * 0.56, 440.0),
+      0.0,
+      math.min(
+        math.min(availableHeight * 0.56, 440.0),
+        availableHeight - reservedChromeHeight,
+      ),
     );
 
     return Align(
@@ -392,15 +401,19 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                   ),
                   child: Row(
                     children: [
-                      Text(
-                        '↑↓ 选择 · Enter 打开 · Esc 关闭',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 11,
-                          color: tokens.textSecondary,
+                      Expanded(
+                        child: Text(
+                          '↑↓ 选择 · Enter 打开 · Esc 关闭',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textSecondary,
+                          ),
                         ),
                       ),
-                      const Spacer(),
-                      if (loadingDeliverables)
+                      if (loadingDeliverables) ...[
+                        const SizedBox(width: 8),
                         Text(
                           '正在加载产物…',
                           style: theme.typography.body.xs.copyWith(
@@ -408,6 +421,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                             color: tokens.textSecondary,
                           ),
                         ),
+                      ],
                     ],
                   ),
                 ),
