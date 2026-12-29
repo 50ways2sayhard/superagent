@@ -1323,6 +1323,39 @@ export function listDeliverableReportRows(
   return rows.map(mapDeliverableRow)
 }
 
+export function getDeliverableReportRowById(
+  db: Db,
+  reportId: number,
+  opts?: { ticketId?: string; planId?: number; initiator?: string },
+): DeliverableReportRow | null {
+  if (!Number.isInteger(reportId) || reportId <= 0) return null
+  const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return null
+  const hasPlanTable = tableExists(db, 'plan')
+  if (typeof opts?.planId === 'number' && !hasPlanTable) return null
+
+  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, hasPlanTable)
+  const clauses: string[] = ['r.id = ?']
+  const params: (string | number)[] = [reportId]
+  if (opts?.ticketId) {
+    clauses.push('r.ticket_id = ?')
+    params.push(opts.ticketId)
+  }
+  if (typeof opts?.planId === 'number') {
+    clauses.push('t.plan_id = ?')
+    params.push(opts.planId)
+  }
+  if (trimmedInitiator !== undefined) {
+    clauses.push(INITIATOR_PLACEMENT_SQL)
+    params.push(trimmedInitiator)
+  }
+
+  const row = db
+    .prepare(`${baseSql} AND ${clauses.join(' AND ')} LIMIT 1`)
+    .get(...params) as unknown as RawDeliverableRow | undefined
+  return row ? mapDeliverableRow(row) : null
+}
+
 function queryReportRowsForTickets(
   db: Db,
   statusCondition: string,

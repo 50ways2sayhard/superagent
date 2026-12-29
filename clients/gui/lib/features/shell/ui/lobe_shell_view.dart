@@ -212,8 +212,10 @@ class _LobeShellViewState extends State<LobeShellView> {
   void _openQuickSearch(BuildContext context) {
     final detailBloc = context.read<TicketDetailBloc?>();
     if (detailBloc != null &&
-        detailBloc.state.globalDeliverables.isEmpty &&
-        !detailBloc.state.loadingGlobalDeliverables) {
+        !detailBloc.state.loadingGlobalDeliverables &&
+        ((!detailBloc.state.globalDeliverablesLoaded &&
+                detailBloc.state.globalDeliverables.isEmpty) ||
+            detailBloc.state.globalDeliverablesStale)) {
       detailBloc.add(const GlobalDeliverablesRequested());
     }
     if (!_quickSearchOpen) {
