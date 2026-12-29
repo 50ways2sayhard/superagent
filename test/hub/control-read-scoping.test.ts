@@ -1,8 +1,10 @@
-// Regression tests for scoped control-plane reads and precomputed TicketView.lastActiveAt:
-// - Exact parity between TicketView.lastActiveAt and getTicketLastActiveAt (distinct from updatedAt)
-// - Zero per-ticket getTicketLastActiveAt queries in projects(get), tickets(search), status(overview)
+// Regression tests for scoped control-plane reads and batched lastActiveAt lookups:
+// - TicketView wire contract stays unchanged (no lastActiveAt field exposed on /api/v1/tickets)
+// - Exact parity between control-plane lastActiveAt and getTicketLastActiveAt (distinct from updatedAt)
+// - Zero per-ticket getTicketLastActiveAt queries in projects(get), tickets(search/get), status(overview)
 // - Zero per-ticket getTicketInitiator queries in non-admin projects, roles, tickets(search),
 //   status(overview), status(usage), files, and ui reads
+// - files() and ui() skip listVisibleTickets when caller is admin or scratchRoot is unset
 // - Exact canAccessTicket semantics for admin, trimmed non-admin, whitespace-only login, and
 //   status(overview) healthItems filtering
 import assert from 'node:assert/strict'
@@ -90,7 +92,7 @@ function addTrigger(db: Db, id: string, login: string, at: number): void {
   })
 }
 
-function seedFixture(t: { after: (fn: () => void) => void }) {
+function seedFixture(t: { after: (fn: () => void) => void }, opts?: { withScratchRoot?: boolean }) {
   const db = openStore(':memory:')
   const now = 1_700_000_000_000
   const rootDir = mkdtempSync(join(tmpdir(), 'sa-control-scope-'))
@@ -234,7 +236,10 @@ function seedFixture(t: { after: (fn: () => void) => void }) {
       },
     ],
     settings: {},
-    executor: { profiles: [], scratchRoot },
+    executor: {
+      profiles: [],
+      ...(opts?.withScratchRoot === false ? {} : { scratchRoot }),
+    },
     allowlist: new Set(['admin', 'alice', 'bob']),
   } as unknown as Ctx
 
@@ -252,30 +257,66 @@ function seedFixture(t: { after: (fn: () => void) => void }) {
   return { db, now, c, inspect, engine, scratchRoot }
 }
 
-test('TicketView.lastActiveAt matches getTicketLastActiveAt exactly (even when assignment or archive is newer)', (t) => {
-  const { db, now, inspect } = seedFixture(t)
+test('control-plane lastActiveAt matches getTicketLastActiveAt without expanding TicketView', async (t) => {
+  const { db, now, inspect, engine } = seedFixture(t)
 
   const batchViews = inspect.tickets({ includeArchived: true })
   const byId = new Map(batchViews.map((v) => [v.id, v]))
 
+  // TicketView wire contract must not expose lastActiveAt
   for (const id of ['T-NO-JOURNAL', 'T-ASSIGN-NEWER', 'T-ARCHIVED-NEWER', 'T-BOB-00']) {
-    const expected = getTicketLastActiveAt(db, id)
     const batchView = byId.get(id)
     const singleView = inspect.ticket(id)
     assert.ok(batchView, `batch view missing for ${id}`)
     assert.ok(singleView, `single view missing for ${id}`)
-    assert.equal(batchView.lastActiveAt, expected, `batch lastActiveAt mismatch for ${id}`)
-    assert.equal(singleView.lastActiveAt, expected, `single lastActiveAt mismatch for ${id}`)
+    assert.equal(
+      'lastActiveAt' in batchView,
+      false,
+      `batch TicketView must not expose lastActiveAt`,
+    )
+    assert.equal(
+      'lastActiveAt' in singleView,
+      false,
+      `single TicketView must not expose lastActiveAt`,
+    )
+  }
+
+  // Control-plane tickets(search) and tickets(diagnostics) compute lastActiveAt matching
+  // getTicketLastActiveAt even when assignment or archive timestamp is newer than latest journal
+  const searchRes = await engine.tickets('tr-admin', {
+    action: 'search',
+    phaseGroup: 'all',
+    limit: 50,
+  })
+  assert.equal(searchRes.ok, true)
+  const searchById = new Map(
+    (searchRes.items as { id: string; lastActiveAt?: number }[]).map((x) => [x.id, x]),
+  )
+
+  for (const id of ['T-NO-JOURNAL', 'T-ASSIGN-NEWER', 'T-ARCHIVED-NEWER', 'T-BOB-00']) {
+    const expected = getTicketLastActiveAt(db, id)
+    assert.equal(
+      searchById.get(id)?.lastActiveAt,
+      expected,
+      `tickets(search) lastActiveAt mismatch for ${id}`,
+    )
+    const diagRes = await engine.tickets('tr-admin', { action: 'diagnostics', ticketId: id })
+    assert.equal(diagRes.ok, true)
+    assert.equal(
+      (diagRes.ticket as { lastActiveAt?: number }).lastActiveAt,
+      expected,
+      `tickets(diagnostics) lastActiveAt mismatch for ${id}`,
+    )
   }
 
   // Verify lastActiveAt is distinct from updatedAt when assignment or archive is newer than journal
-  const assignNewer = byId.get('T-ASSIGN-NEWER')!
-  assert.equal(assignNewer.lastActiveAt, now + 2_000)
-  assert.equal(assignNewer.updatedAt, now + 9_000)
+  const assignNewerView = byId.get('T-ASSIGN-NEWER')!
+  assert.equal(searchById.get('T-ASSIGN-NEWER')!.lastActiveAt, now + 2_000)
+  assert.equal(assignNewerView.updatedAt, now + 9_000)
 
-  const archivedNewer = byId.get('T-ARCHIVED-NEWER')!
-  assert.equal(archivedNewer.lastActiveAt, now + 3_000)
-  assert.equal(archivedNewer.updatedAt, now + 12_000)
+  const archivedNewerView = byId.get('T-ARCHIVED-NEWER')!
+  assert.equal(searchById.get('T-ARCHIVED-NEWER')!.lastActiveAt, now + 3_000)
+  assert.equal(archivedNewerView.updatedAt, now + 12_000)
 })
 
 test('projects(get), tickets(search), and status(overview) execute 0 getTicketLastActiveAt queries', async (t) => {
@@ -454,4 +495,55 @@ test('non-admin control-plane collection reads execute 0 getTicketInitiator quer
   const otherUsage = await engine.status('tr-alice', { action: 'usage', ticketId: 'T-BOB-00' })
   assert.equal(otherUsage.ok, false)
   assert.equal(otherUsage.status, 403)
+})
+
+test('files() and ui() skip listVisibleTickets for admin callers or when scratchRoot is unset', async (t) => {
+  const { db, engine, scratchRoot } = seedFixture(t)
+  const countTicketTableScans = (queries: readonly CapturedSql[]) =>
+    queries.filter((q) => /\bFROM ticket\b/i.test(q.sql)).length
+
+  // Admin caller: allowedFileRootsFor uses scratchRoot directly without scanning tickets
+  const adminFiles = await captureSql(db, () =>
+    engine.files('tr-admin', {
+      action: 'list_dir',
+      path: join(scratchRoot, 'alice-scratch'),
+    }),
+  )
+  assert.equal(adminFiles.result.ok, true)
+  assert.equal(
+    countTicketTableScans(adminFiles.queries),
+    0,
+    'admin files() must skip listVisibleTickets',
+  )
+
+  const adminUi = await captureSql(db, () =>
+    engine.ui('tr-admin', { action: 'navigate', section: 'board' }),
+  )
+  assert.equal(adminUi.result.ok, true)
+  assert.equal(countTicketTableScans(adminUi.queries), 0, 'admin ui() must skip listVisibleTickets')
+
+  // Non-admin caller when scratchRoot is unset: no ticket scratch roots exist, so skip ticket scan
+  const noScratch = seedFixture(t, { withScratchRoot: false })
+  const nonAdminUiNoScratch = await captureSql(noScratch.db, () =>
+    noScratch.engine.ui('tr-alice', { action: 'navigate', section: 'board' }),
+  )
+  assert.equal(nonAdminUiNoScratch.result.ok, true)
+  assert.equal(
+    countTicketTableScans(nonAdminUiNoScratch.queries),
+    0,
+    'non-admin ui() without scratchRoot must skip listVisibleTickets',
+  )
+
+  const nonAdminFilesNoScratch = await captureSql(noScratch.db, () =>
+    noScratch.engine.files('tr-alice', {
+      action: 'list_dir',
+      project: 'project-0',
+    }),
+  )
+  assert.equal(nonAdminFilesNoScratch.result.ok, true)
+  assert.equal(
+    countTicketTableScans(nonAdminFilesNoScratch.queries),
+    0,
+    'non-admin files() without scratchRoot must skip listVisibleTickets',
+  )
 })

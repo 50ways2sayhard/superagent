@@ -84,6 +84,7 @@ import type { SessionContextSnapshot } from '../session/context-inspect.ts'
 import type { ModelCatalog } from '../../config/models.ts'
 import { listRecentAssignmentsForTicket } from '../repos/assignments.ts'
 import { getDeadEffectById, getDeadOutboxById, listSentOutboxForTicket } from '../repos/effects.ts'
+import { maxJournalAtByTicket } from '../repos/journal.ts'
 import {
   getTicketPlacementRaw,
   listClientSubscribedThreads,
@@ -765,8 +766,16 @@ function matchesPhaseGroup(
   return true
 }
 
-function ticketLastActiveMs(t: TicketView): number {
-  return t.lastActiveAt ?? t.createdAt ?? 0
+function ticketLastActiveMap(c: Ctx, tickets: readonly TicketView[]): Map<string, number> {
+  const maxJournalAt = maxJournalAtByTicket(
+    c.db,
+    tickets.map((t) => t.id),
+  )
+  const out = new Map<string, number>()
+  for (const t of tickets) {
+    out.set(t.id, maxJournalAt.get(t.id) ?? t.createdAt ?? 0)
+  }
+  return out
 }
 
 function summarizeTicket(t: TicketView, lastActiveAt?: number) {
@@ -2610,9 +2619,13 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const proj = findProjectByRef(c.projects, { id: targetName, name: targetName })
       if (!proj) return { ok: false, error: `project not found: ${targetName}` }
 
-      const matchingTickets = allTickets
-        .filter((t) => t.project === proj.name || (proj.id && t.projectId === proj.id))
-        .sort((a, b) => ticketLastActiveMs(b) - ticketLastActiveMs(a))
+      const matchingTickets = allTickets.filter(
+        (t) => t.project === proj.name || (proj.id && t.projectId === proj.id),
+      )
+      const lastActiveById = ticketLastActiveMap(c, matchingTickets)
+      matchingTickets.sort(
+        (a, b) => (lastActiveById.get(b.id) ?? 0) - (lastActiveById.get(a.id) ?? 0),
+      )
       const matchingPlans = allPlans.filter(
         (pl) => pl.project === proj.name || (proj.id && pl.projectId === proj.id),
       )
@@ -4108,7 +4121,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const limit = clamp(args.limit, 15, 1, MAX_LIST_LIMIT)
 
         const includeArchived = group === 'all' || group === 'archived'
-        const matched = listVisibleTickets(
+        const candidates = listVisibleTickets(
           auth.caller,
           includeArchived ? { includeArchived: true } : undefined,
         )
@@ -4121,13 +4134,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           })
           .filter((t) => (!roleFilter ? true : t.role?.toLowerCase() === roleFilter))
           .filter((t) => (args.planId !== undefined ? t.planId === args.planId : true))
-          .map((t) => ({ ticket: t, lastActiveAt: ticketLastActiveMs(t) }))
-          .filter(({ lastActiveAt }) => {
-            if (args.sinceMs !== undefined && lastActiveAt < args.sinceMs) return false
-            if (args.untilMs !== undefined && lastActiveAt > args.untilMs) return false
-            return true
-          })
-          .filter(({ ticket: t }) => {
+          .filter((t) => {
             if (!query) return true
             const hay = [
               t.id,
@@ -4140,6 +4147,14 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               .join(' ')
               .toLowerCase()
             return hay.includes(query)
+          })
+        const lastActiveById = ticketLastActiveMap(c, candidates)
+        const matched = candidates
+          .map((t) => ({ ticket: t, lastActiveAt: lastActiveById.get(t.id) ?? 0 }))
+          .filter(({ lastActiveAt }) => {
+            if (args.sinceMs !== undefined && lastActiveAt < args.sinceMs) return false
+            if (args.untilMs !== undefined && lastActiveAt > args.untilMs) return false
+            return true
           })
           .sort((a, b) => b.lastActiveAt - a.lastActiveAt || b.ticket.id.localeCompare(a.ticket.id))
 
@@ -4354,9 +4369,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         data: e.data,
       }))
 
+      const lastActiveAt = ticketLastActiveMap(c, [ticket]).get(ticket.id) ?? 0
+
       return {
         ok: true,
-        ticket: summarizeTicket(ticket, ticketLastActiveMs(ticket)),
+        ticket: summarizeTicket(ticket, lastActiveAt),
         why: whyView,
         usage: usageView,
         traceTotal: traceView.entries.length,
@@ -4373,12 +4390,19 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const st = deps.inspect.status()
         const p = paused(c.db)
         const visibleTickets = listVisibleTickets(auth.caller, { includeArchived: true })
-        const working = visibleTickets
-          .filter((t) => t.phase === 'working' || t.phase === 'working/queued')
-          .map((t) => summarizeTicket(t, ticketLastActiveMs(t)))
-        const needsPerson = visibleTickets
-          .filter((t) => t.phase.startsWith('person/'))
-          .map((t) => summarizeTicket(t, ticketLastActiveMs(t)))
+        const workingTickets = visibleTickets.filter(
+          (t) => t.phase === 'working' || t.phase === 'working/queued',
+        )
+        const needsPersonTickets = visibleTickets.filter((t) => t.phase.startsWith('person/'))
+        const workingSlice = workingTickets.slice(0, 15)
+        const needsPersonSlice = needsPersonTickets.slice(0, 15)
+        const overviewLastActive = ticketLastActiveMap(c, [...workingSlice, ...needsPersonSlice])
+        const working = workingSlice.map((t) =>
+          summarizeTicket(t, overviewLastActive.get(t.id) ?? 0),
+        )
+        const needsPerson = needsPersonSlice.map((t) =>
+          summarizeTicket(t, overviewLastActive.get(t.id) ?? 0),
+        )
         const visibleTicketIds = auth.caller.admin
           ? undefined
           : new Set(visibleTickets.map((t) => t.id))
@@ -4395,16 +4419,16 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ? { paused: true, by: p.by, ...(p.reason ? { reason: p.reason } : {}) }
             : { paused: false },
           counts: {
-            working: working.length,
-            needsPerson: needsPerson.length,
+            working: workingTickets.length,
+            needsPerson: needsPersonTickets.length,
             ended: visibleTickets.filter((t) => t.phase === 'ended').length,
             archived: visibleTickets.filter((t) => t.phase === 'archived').length,
             healthItems: healthItems.length,
             cronTotal: cronJobs.length,
             cronEnabled: cronJobs.filter((j) => j.enabled !== false).length,
           },
-          working: working.slice(0, 15),
-          needsPerson: needsPerson.slice(0, 15),
+          working,
+          needsPerson,
           healthItems: healthItems.slice(0, 20),
         }
       }
@@ -4813,7 +4837,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const auth = authorize(triggerId)
       if (!auth.ok) return { ...auth }
 
-      const visibleTickets = listVisibleTickets(auth.caller, { includeArchived: true })
+      const visibleTickets =
+        !auth.caller.admin && Boolean(c.executor.scratchRoot?.trim())
+          ? listVisibleTickets(auth.caller, { includeArchived: true })
+          : []
       const allowedRoots = allowedFileRootsFor(c, auth.caller, visibleTickets)
 
       if (args.action === 'search') {
@@ -4932,7 +4959,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const auth = authorize(triggerId)
       if (!auth.ok) return { ...auth }
 
-      const visibleTickets = listVisibleTickets(auth.caller, { includeArchived: true })
+      const visibleTickets =
+        !auth.caller.admin && Boolean(c.executor.scratchRoot?.trim())
+          ? listVisibleTickets(auth.caller, { includeArchived: true })
+          : []
       const allowedRoots = allowedFileRootsFor(c, auth.caller, visibleTickets)
 
       const emit = (
