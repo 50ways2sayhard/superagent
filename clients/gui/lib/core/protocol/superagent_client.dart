@@ -761,7 +761,9 @@ class SuperAgentClient implements SuperAgentTransport {
     for (final c in _pending.values) {
       if (!c.isCompleted) {
         c.completeError(
-          const SuperAgentApiException(503, 'WebSocket disconnected'),
+          const SuperAgentApiException(503, 'WebSocket disconnected', {
+            'code': 'WS_DISCONNECTED',
+          }),
         );
       }
     }
@@ -802,7 +804,9 @@ class SuperAgentClient implements SuperAgentTransport {
   ) async {
     final channel = _channel;
     if (channel == null || !isWebSocketConnected) {
-      throw const SuperAgentApiException(503, 'WebSocket not connected');
+      throw const SuperAgentApiException(503, 'WebSocket not connected', {
+        'code': 'WS_NOT_CONNECTED',
+      });
     }
     final id = 'req-${_nextId++}';
     final completer = Completer<Map<String, dynamic>>();
@@ -850,7 +854,9 @@ class SuperAgentClient implements SuperAgentTransport {
         }
       } catch (_) {
         if (response.statusCode < 400) {
-          throw const SuperAgentApiException(502, 'invalid JSON response');
+          throw const SuperAgentApiException(502, 'invalid JSON response', {
+            'code': 'INVALID_JSON_RESPONSE',
+          });
         }
       }
     }
