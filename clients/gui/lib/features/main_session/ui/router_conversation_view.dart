@@ -1087,7 +1087,9 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
     final isAdmin = widget.conn?.user?.admin == true;
     if (!isAdmin ||
         widget.gov.runtimeProbes.isNotEmpty ||
-        widget.gov.probingRuntimes) {
+        widget.gov.probingRuntimes ||
+        widget.gov.runtimeProbeAttempted ||
+        !widget.gov.runtimeProbingSupported) {
       return;
     }
     _requestedRuntimeProbe = true;
@@ -1095,7 +1097,7 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
       if (!mounted) return;
       try {
         context.read<GovernanceBloc>().add(
-          const GovernanceRuntimesProbeRequested(),
+          const GovernanceRuntimesProbeRequested(silent: true),
         );
       } on ProviderNotFoundException {
         // Standalone widget tests may mount RouterWelcomeHeader without GovernanceBloc.
@@ -1113,19 +1115,8 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
 
     final modelReady = !isDegraded;
     final projectsReady = gov.projects.isNotEmpty;
-    final hasProbedAuth = gov.runtimeProbes.any((p) => p.authStatus != null);
-    final hasAuthenticatedRuntime = gov.runtimeProbes.any(
-      (p) => p.isAuthenticated,
-    );
-    final hasOnlyUnknownAuth =
-        gov.runtimeProbes.any((p) => p.isAuthUnknown) &&
-        !gov.runtimeProbes.any((p) => p.isUnauthenticated);
-    final executorsNeedLogin =
-        gov.profiles.isNotEmpty &&
-        hasProbedAuth &&
-        !hasAuthenticatedRuntime &&
-        !hasOnlyUnknownAuth;
-    final executorsReady = gov.profiles.isNotEmpty && !executorsNeedLogin;
+    final executorsNeedLogin = gov.executorsNeedLogin;
+    final executorsReady = gov.executorsReady;
     final showReadinessChecklist =
         !modelReady ||
         (gov.hasLoaded &&

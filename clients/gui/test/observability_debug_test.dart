@@ -1075,6 +1075,20 @@ void main() {
         ),
         ['codex login', 'claude auth login'],
       );
+      // Real src/hub/inspect/doctor.ts:307 hint: bare tool names (`claude`,
+      // `codex`, `pi`) must NOT become copyable command chips.
+      expect(
+        extractDoctorHintCommands(
+          'Install Claude Code (`claude`), Codex (`codex`), or `pi`, then run `superagent setup`.',
+        ),
+        ['superagent setup'],
+      );
+      expect(
+        extractDoctorHintCommands(
+          'Fix workers.yaml or regenerate it with `superagent init --force`.',
+        ),
+        ['superagent init --force'],
+      );
       expect(extractDoctorHintCommands(null), isEmpty);
       expect(extractDoctorHintCommands('no backticks here'), isEmpty);
 
@@ -1102,6 +1116,32 @@ void main() {
         }),
         'status: degraded · degradedReasons: no_api_key',
       );
+      // All-zero queue count maps must be omitted (never `effect: 3 items`).
+      expect(
+        formatDoctorDetailsSummary(const {
+          'effect': {'pending': 0, 'retrying': 0, 'dead': 0},
+          'outbox': {'pending': 0, 'retrying': 0, 'dead': 0},
+        }),
+        isNull,
+      );
+      // Non-zero queue count maps render actual localized counts.
+      expect(
+        formatDoctorDetailsSummary(const {
+          'effect': {'pending': 0, 'retrying': 2, 'dead': 1},
+          'outbox': {'pending': 0, 'retrying': 0, 'dead': 0},
+        }),
+        '外部同步: 重试中 2 / 已失败 1',
+      );
+      // List<Map> details render clean identifiers instead of Map.toString().
+      expect(
+        formatDoctorDetailsSummary(const {
+          'items': [
+            {'assignmentId': 'A-1', 'ticketId': 'T-10', 'status': 'running'},
+            {'planSlug': 'deploy-v2', 'stepKey': 'migrate', 'ticketId': 'T-99'},
+          ],
+        }),
+        'items: A-1 (T-10), deploy-v2/migrate (T-99)',
+      );
       expect(formatDoctorDetailsSummary(null), isNull);
       expect(formatDoctorDetailsSummary(const {}), isNull);
     });
@@ -1109,7 +1149,7 @@ void main() {
 
   group('Doctor card remediation hints', () {
     testWidgets(
-      '_DoctorCard renders hints for warn/fail checks, extracts copyable CLI commands, and displays compact details',
+      '_DoctorCard renders hints for warn/fail checks, extracts copyable CLI commands, hides ok-check details, and avoids narrow-viewport overflow',
       (tester) async {
         String? copiedText;
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -1143,6 +1183,13 @@ void main() {
           await conn.close();
         });
 
+        tester.view.physicalSize = const Size(340, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
         await tester.pumpWidget(
           MultiBlocProvider(
             providers: [
@@ -1168,7 +1215,7 @@ void main() {
                     debugDoctor: DebugDoctorView(
                       ok: false,
                       code: 1,
-                      okCount: 1,
+                      okCount: 2,
                       warnCount: 1,
                       failCount: 1,
                       checks: [
@@ -1177,6 +1224,19 @@ void main() {
                           severity: 'ok',
                           summary: '1 worker profile configured',
                           hint: 'ignored on ok check',
+                          details: {
+                            'profileCount': 1,
+                            'profileIds': ['claude-local'],
+                          },
+                        ),
+                        DebugDoctorCheck(
+                          id: 'queues_health',
+                          severity: 'ok',
+                          summary: 'Queues healthy (pending effects: 0, pending outbox: 0)',
+                          details: {
+                            'effect': {'pending': 0, 'retrying': 0, 'dead': 0},
+                            'outbox': {'pending': 0, 'retrying': 0, 'dead': 0},
+                          },
                         ),
                         DebugDoctorCheck(
                           id: 'runtime_clis',
@@ -1202,7 +1262,7 @@ void main() {
                           id: 'workers_yaml',
                           severity: 'fail',
                           summary: 'workers.yaml failed to load',
-                          hint: 'Fix workers.yaml or regenerate it with `superagent init --force`.',
+                          hint: 'Fix workers.yaml or regenerate it with `superagent init --force --very-long-flag-name-for-narrow-viewport-check`.',
                           details: {'error': 'YAML parse error'},
                         ),
                       ],
@@ -1217,13 +1277,28 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // OK check does not show remediation hint block.
+        expect(tester.takeException(), isNull);
+
+        // OK checks do not show remediation hint blocks or redundant details.
         expect(
           find.byKey(
             const Key('shell.observability.doctor.hint.workers_config'),
           ),
           findsNothing,
         );
+        expect(
+          find.byKey(
+            const Key('shell.observability.doctor.details.workers_config'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.byKey(
+            const Key('shell.observability.doctor.details.queues_health'),
+          ),
+          findsNothing,
+        );
+        expect(find.textContaining('3 items'), findsNothing);
 
         // WARN check shows hint, compact details, and copyable `codex login` chip.
         expect(
@@ -1251,7 +1326,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(copiedText, 'codex login');
 
-        // FAIL check shows hint, details, and copyable `superagent init --force` chip.
+        // FAIL check shows hint, details, and copyable long command chip without overflow.
         expect(
           find.byKey(const Key('shell.observability.doctor.hint.workers_yaml')),
           findsOneWidget,
@@ -1264,7 +1339,10 @@ void main() {
         await tester.ensureVisible(initCopyBtn);
         await tester.tap(initCopyBtn);
         await tester.pumpAndSettle();
-        expect(copiedText, 'superagent init --force');
+        expect(
+          copiedText,
+          'superagent init --force --very-long-flag-name-for-narrow-viewport-check',
+        );
       },
     );
   });

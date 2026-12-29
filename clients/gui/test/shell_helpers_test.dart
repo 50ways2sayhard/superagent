@@ -7216,6 +7216,107 @@ third_line
           expect(find.text('custom_missing 未检测到'), findsOneWidget);
         },
       );
+
+      testWidgets(
+        'ExecutorsSection renders unauthenticated pi without RenderFlex overflow and copies ~/.pi/agent/models.json',
+        (tester) async {
+          String? copiedText;
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+                if (call.method == 'Clipboard.setData') {
+                  final args = call.arguments as Map<dynamic, dynamic>;
+                  copiedText = args['text'] as String?;
+                }
+                return null;
+              });
+          addTearDown(() {
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+                .setMockMethodCallHandler(SystemChannels.platform, null);
+          });
+
+          final transport = FakeTransport(
+            user: const HubUser(login: 'alice', admin: true),
+          );
+          final connBloc = ConnectionBloc(
+            clientFactory: ({required baseUrl, required token}) => transport,
+          );
+          final govBloc = GovernanceBloc(connection: connBloc);
+          addTearDown(() async {
+            await govBloc.close();
+            await connBloc.close();
+          });
+
+          const connState = HubConnectionState(
+            phase: HubConnectionPhase.connected,
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok',
+            user: HubUser(login: 'alice', admin: true),
+          );
+          const govState = GovernanceState(
+            hasLoaded: true,
+            runtimeProbeAttempted: true,
+            runtimeProbes: [
+              RuntimeProbeView(
+                agent: 'pi',
+                bin: 'pi',
+                available: true,
+                version: '0.9.5',
+                authStatus: 'unauthenticated',
+                authDetail: 'No provider credentials found',
+              ),
+            ],
+          );
+
+          tester.view.physicalSize = const Size(360, 720);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+          });
+
+          await tester.pumpWidget(
+            BlocProvider<GovernanceBloc>.value(
+              value: govBloc,
+              child: MaterialApp(
+                theme: ThemeData(extensions: const [AppVisualTokens.light]),
+                builder: (context, child) =>
+                    FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                home: const Scaffold(
+                  body: SingleChildScrollView(
+                    child: ExecutorsSection(conn: connState, gov: govState),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(tester.takeException(), isNull);
+          expect(
+            find.byKey(const Key('shell.executors.runtime.pi.authBadge')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('shell.executors.runtime.pi.loginGuidance')),
+            findsOneWidget,
+          );
+          final copyBtn = find.byKey(
+            const Key('shell.executors.runtime.pi.copyLogin'),
+          );
+          expect(copyBtn, findsOneWidget);
+          expect(
+            find.descendant(
+              of: copyBtn,
+              matching: find.text('~/.pi/agent/models.json'),
+            ),
+            findsOneWidget,
+          );
+
+          await tester.tap(copyBtn);
+          await tester.pumpAndSettle();
+          expect(copiedText, '~/.pi/agent/models.json');
+        },
+      );
     },
   );
 }

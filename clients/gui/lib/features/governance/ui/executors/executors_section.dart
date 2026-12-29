@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -11,6 +8,7 @@ import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/copyable_command_chip.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import 'executor_card.dart';
 import 'executor_editor_card.dart';
@@ -33,11 +31,13 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
     super.initState();
     if (widget.conn.user?.admin == true &&
         widget.gov.runtimeProbes.isEmpty &&
-        !widget.gov.probingRuntimes) {
+        !widget.gov.probingRuntimes &&
+        !widget.gov.runtimeProbeAttempted &&
+        widget.gov.runtimeProbingSupported) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         context.read<GovernanceBloc>().add(
-          const GovernanceRuntimesProbeRequested(),
+          const GovernanceRuntimesProbeRequested(silent: true),
         );
       });
     }
@@ -211,6 +211,8 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                     Text(
                       gov.probingRuntimes
                           ? '正在探测本机 CLI 版本…'
+                          : !gov.runtimeProbingSupported
+                          ? '当前 Hub 未启用本机运行环境探测。'
                           : '点击「重新检测」查看 Claude Code / Codex / Pi 可用状态。',
                       style: theme.typography.body.xs.copyWith(
                         fontSize: 11,
@@ -315,8 +317,7 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                                               'shell.executors.runtime.${p.agent}.authBadge',
                                             ),
                                             label: '未登录',
-                                            background:
-                                                tokens.statusWarningSurface,
+                                            background: tokens.elevated,
                                             borderColor:
                                                 tokens.statusWarningBorder,
                                             foreground: tokens.statusWarning,
@@ -365,19 +366,41 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                                               color: tokens.statusWarning,
                                             ),
                                       ),
-                                      const SizedBox(height: 6),
-                                      _CopyableLoginCommandChip(
-                                        chipKey: Key(
-                                          'shell.executors.runtime.${p.agent}.copyLogin',
+                                      if (p.loginCommand != null) ...[
+                                        const SizedBox(height: 6),
+                                        CopyableCommandChip(
+                                          key: Key(
+                                            'shell.executors.runtime.${p.agent}.copyLogin',
+                                          ),
+                                          command: p.loginCommand!,
                                         ),
-                                        command:
-                                            p.loginCommand ??
-                                            (p.agent == 'pi'
-                                                ? '~/.pi/agent/models.json'
-                                                : p.loginGuidance),
-                                        displayText:
-                                            p.loginCommand ?? p.loginGuidance,
-                                      ),
+                                      ] else ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          p.loginGuidance,
+                                          key: Key(
+                                            'shell.executors.runtime.${p.agent}.loginGuidance',
+                                          ),
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                fontSize: 11,
+                                                color: theme
+                                                    .colors
+                                                    .mutedForeground,
+                                              ),
+                                        ),
+                                        if (p.agent == 'pi') ...[
+                                          const SizedBox(height: 6),
+                                          CopyableCommandChip(
+                                            key: Key(
+                                              'shell.executors.runtime.${p.agent}.copyLogin',
+                                            ),
+                                            command: '~/.pi/agent/models.json',
+                                            tooltip:
+                                                '复制路径: ~/.pi/agent/models.json',
+                                          ),
+                                        ],
+                                      ],
                                     ],
                                   ],
                                 ),
@@ -458,69 +481,6 @@ class _RuntimeAuthBadge extends StatelessWidget {
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
           color: foreground,
-        ),
-      ),
-    );
-  }
-}
-
-class _CopyableLoginCommandChip extends StatefulWidget {
-  final Key chipKey;
-  final String command;
-  final String displayText;
-
-  const _CopyableLoginCommandChip({
-    required this.chipKey,
-    required this.command,
-    required this.displayText,
-  });
-
-  @override
-  State<_CopyableLoginCommandChip> createState() =>
-      _CopyableLoginCommandChipState();
-}
-
-class _CopyableLoginCommandChipState extends State<_CopyableLoginCommandChip> {
-  bool _copied = false;
-  Timer? _revertTimer;
-
-  @override
-  void dispose() {
-    _revertTimer?.cancel();
-    super.dispose();
-  }
-
-  void _copy() {
-    Clipboard.setData(ClipboardData(text: widget.command));
-    setState(() => _copied = true);
-    _revertTimer?.cancel();
-    _revertTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) {
-        setState(() => _copied = false);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
-    return FButton(
-      key: widget.chipKey,
-      variant: FButtonVariant.outline,
-      size: FButtonSizeVariant.xs,
-      mainAxisSize: MainAxisSize.min,
-      suffix: Icon(
-        _copied ? FLucideIcons.check : FLucideIcons.copy,
-        size: 12,
-        color: _copied ? tokens.statusSuccess : theme.colors.mutedForeground,
-      ),
-      onPress: _copy,
-      child: Text(
-        widget.displayText,
-        style: theme.typography.body.xs.copyWith(
-          fontSize: 11,
-          fontFamily: 'monospace',
         ),
       ),
     );

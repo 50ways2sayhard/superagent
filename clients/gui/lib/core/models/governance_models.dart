@@ -973,10 +973,11 @@ class RuntimeProbeView extends Equatable {
 
   /// Human-readable login/config guidance matching `src/hub/inspect/doctor.ts`.
   String get loginGuidance => switch (agent) {
-    'claude_code' => 'run `claude auth login` (or set ANTHROPIC_API_KEY)',
-    'codex' => 'run `codex login` (or set OPENAI_API_KEY)',
-    'pi' => 'configure ~/.pi/agent/models.json (or set ANTHROPIC_API_KEY / OPENAI_API_KEY)',
-    _ => 'authenticate $agent',
+    'claude_code' => '在终端运行 claude auth login（或配置 ANTHROPIC_API_KEY）',
+    'codex' => '在终端运行 codex login（或配置 OPENAI_API_KEY）',
+    'pi' =>
+      '配置 ~/.pi/agent/models.json（或设置 ANTHROPIC_API_KEY / OPENAI_API_KEY）',
+    _ => '请先完成 $agent 登录认证',
   };
 
   factory RuntimeProbeView.fromJson(Map<String, dynamic> json) {

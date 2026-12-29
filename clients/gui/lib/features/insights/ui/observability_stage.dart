@@ -10,6 +10,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/async_state_widgets.dart';
+import '../../../core/widgets/copyable_command_chip.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -866,7 +867,27 @@ class _DoctorCard extends StatelessWidget {
   }
 }
 
-/// Extracts unique non-empty backticked CLI commands from a doctor [hint].
+const Set<String> _knownDoctorCliExecutables = {
+  'superagent',
+  'claude',
+  'codex',
+  'pi',
+  'npm',
+  'npx',
+  'git',
+  'node',
+  'brew',
+  'chmod',
+};
+
+final RegExp _doctorHintInvocationPrefixRe = RegExp(
+  r'\b(?:run|with)\s+$',
+  caseSensitive: false,
+);
+
+/// Extracts unique runnable CLI invocations from backticked spans in a doctor
+/// [hint], filtering out bare tool/package names (such as `` `claude` ``,
+/// `` `codex` ``, or `` `pi` `` in installation lists).
 List<String> extractDoctorHintCommands(String? hint) {
   if (hint == null || hint.isEmpty) return const [];
   final matches = RegExp(r'`([^`]+)`').allMatches(hint);
@@ -874,11 +895,74 @@ List<String> extractDoctorHintCommands(String? hint) {
   final result = <String>[];
   for (final m in matches) {
     final cmd = m.group(1)?.trim() ?? '';
-    if (cmd.isNotEmpty && seen.add(cmd)) {
+    if (cmd.isEmpty) continue;
+    final tokens = cmd.split(RegExp(r'\s+'));
+    final isMultiTokenKnownCli =
+        tokens.length >= 2 &&
+        _knownDoctorCliExecutables.contains(tokens.first.toLowerCase());
+    final prefix = hint.substring(0, m.start);
+    final isExplicitInvocation = _doctorHintInvocationPrefixRe.hasMatch(prefix);
+    if (!isMultiTokenKnownCli && !isExplicitInvocation) continue;
+    if (seen.add(cmd)) {
       result.add(cmd);
     }
   }
   return result;
+}
+
+String _doctorQueueLabel(String key) => switch (key) {
+  'effect' => effectQueueLabel,
+  'outbox' => outboxQueueLabel,
+  _ => key,
+};
+
+String _doctorQueueStateLabel(String key) => switch (key) {
+  'pending' => '待处理',
+  'retrying' => '重试中',
+  'dead' => '已失败',
+  _ => key,
+};
+
+String? _formatDoctorListItem(Object? item) {
+  if (item == null) return null;
+  if (item is Map) {
+    final planSlug = (item['planSlug'] as String?)?.trim();
+    final stepKey = (item['stepKey'] as String?)?.trim();
+    final assignmentId = ((item['assignmentId'] ?? item['id']) as String?)
+        ?.trim();
+    final ticketId = (item['ticketId'] as String?)?.trim();
+    if (stepKey != null && stepKey.isNotEmpty) {
+      final stepLabel = planSlug != null && planSlug.isNotEmpty
+          ? '$planSlug/$stepKey'
+          : stepKey;
+      return ticketId != null && ticketId.isNotEmpty
+          ? '$stepLabel ($ticketId)'
+          : stepLabel;
+    }
+    if (assignmentId != null && assignmentId.isNotEmpty) {
+      return ticketId != null && ticketId.isNotEmpty
+          ? '$assignmentId ($ticketId)'
+          : assignmentId;
+    }
+    if (ticketId != null && ticketId.isNotEmpty) {
+      return ticketId;
+    }
+    for (final fallbackKey in const ['name', 'agent', 'job']) {
+      final v = (item[fallbackKey] as String?)?.trim();
+      if (v != null && v.isNotEmpty) return v;
+    }
+    final kv = <String>[];
+    for (final e in item.entries) {
+      final v = e.value;
+      if (v == null || v is Map || v is List) continue;
+      final s = v.toString().trim();
+      if (s.isNotEmpty) kv.add('${e.key}: $s');
+      if (kv.length >= 2) break;
+    }
+    return kv.isEmpty ? null : kv.join(', ');
+  }
+  final str = item.toString().trim();
+  return str.isEmpty ? null : str;
 }
 
 /// Formats structured doctor [details] into a compact single-line summary.
@@ -911,16 +995,45 @@ String? formatDoctorDetailsSummary(Map<String, dynamic>? details) {
         parts.add('runtimes: ${runtimeParts.join(', ')}');
       }
     } else if (value is List) {
-      final items = value
-          .map((e) => e?.toString().trim() ?? '')
-          .where((s) => s.isNotEmpty)
-          .toList();
-      if (items.isNotEmpty) {
-        parts.add('$key: ${items.join(', ')}');
+      const maxItems = 5;
+      final formatted = <String>[];
+      for (final item in value) {
+        final label = _formatDoctorListItem(item);
+        if (label != null) formatted.add(label);
+      }
+      if (formatted.isNotEmpty) {
+        final shown = formatted.take(maxItems).join(', ');
+        final suffix = formatted.length > maxItems
+            ? ' (+${formatted.length - maxItems})'
+            : '';
+        parts.add('$key: $shown$suffix');
       }
     } else if (value is Map) {
-      if (value.isNotEmpty) {
-        parts.add('$key: ${value.length} items');
+      if (value.isEmpty) continue;
+      final isNumericCountMap = value.values.every((v) => v is num);
+      if (isNumericCountMap) {
+        final nonZero = <String>[];
+        for (final sub in value.entries) {
+          final count = sub.value as num;
+          if (count > 0) {
+            nonZero.add('${_doctorQueueStateLabel('${sub.key}')} $count');
+          }
+        }
+        if (nonZero.isNotEmpty) {
+          parts.add('${_doctorQueueLabel(key)}: ${nonZero.join(' / ')}');
+        }
+      } else {
+        final kv = <String>[];
+        for (final sub in value.entries) {
+          final v = sub.value;
+          if (v == null || v is Map || v is List) continue;
+          final s = v.toString().trim();
+          if (s.isNotEmpty) kv.add('${sub.key}: $s');
+          if (kv.length >= 3) break;
+        }
+        if (kv.isNotEmpty) {
+          parts.add('$key: ${kv.join(', ')}');
+        }
       }
     } else {
       final str = value.toString().trim();
@@ -957,7 +1070,9 @@ class _DoctorCheckRow extends StatelessWidget {
     final commands = showHint
         ? extractDoctorHintCommands(hint)
         : const <String>[];
-    final detailsSummary = formatDoctorDetailsSummary(check.details);
+    final detailsSummary = isOk
+        ? null
+        : formatDoctorDetailsSummary(check.details);
 
     return Padding(
       key: Key('shell.observability.doctor.check.${check.id}'),
@@ -1054,8 +1169,8 @@ class _DoctorCheckRow extends StatelessWidget {
                       runSpacing: 4,
                       children: [
                         for (var i = 0; i < commands.length; i++)
-                          _DoctorCopyCommandChip(
-                            chipKey: Key(
+                          CopyableCommandChip(
+                            key: Key(
                               'shell.observability.doctor.copyCmd.${check.id}.$i',
                             ),
                             command: commands[i],
@@ -1066,63 +1181,6 @@ class _DoctorCheckRow extends StatelessWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _DoctorCopyCommandChip extends StatefulWidget {
-  final Key chipKey;
-  final String command;
-
-  const _DoctorCopyCommandChip({required this.chipKey, required this.command});
-
-  @override
-  State<_DoctorCopyCommandChip> createState() => _DoctorCopyCommandChipState();
-}
-
-class _DoctorCopyCommandChipState extends State<_DoctorCopyCommandChip> {
-  bool _copied = false;
-  Timer? _revertTimer;
-
-  @override
-  void dispose() {
-    _revertTimer?.cancel();
-    super.dispose();
-  }
-
-  void _copy() {
-    Clipboard.setData(ClipboardData(text: widget.command));
-    setState(() => _copied = true);
-    _revertTimer?.cancel();
-    _revertTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) {
-        setState(() => _copied = false);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
-    return FButton(
-      key: widget.chipKey,
-      variant: FButtonVariant.outline,
-      size: FButtonSizeVariant.xs,
-      mainAxisSize: MainAxisSize.min,
-      suffix: Icon(
-        _copied ? FLucideIcons.check : FLucideIcons.copy,
-        size: 12,
-        color: _copied ? tokens.statusSuccess : theme.colors.mutedForeground,
-      ),
-      onPress: _copy,
-      child: Text(
-        widget.command,
-        style: theme.typography.body.xs.copyWith(
-          fontSize: 11,
-          fontFamily: 'monospace',
-        ),
       ),
     );
   }
