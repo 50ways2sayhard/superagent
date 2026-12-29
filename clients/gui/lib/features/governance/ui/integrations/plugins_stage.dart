@@ -610,78 +610,67 @@ class _PluginsStageState extends State<PluginsStage> {
         key: const Key('shell.pluginsStage'),
         controller: widget.scrollController,
         children: [
-          // Header: clean title + top-right overflow menu
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '插件',
-                  style: theme.typography.body.lg.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: tokens.textPrimary,
-                  ),
-                ),
-              ),
-              if (isAdmin)
-                FPopoverMenu(
-                  menuAnchor: Alignment.topRight,
-                  childAnchor: Alignment.bottomRight,
-                  spacing: const FPortalSpacing(4),
-                  divider: FItemDivider.none,
-                  menuBuilder: (menuContext, controller, _) => [
-                    FItemGroup(
-                      divider: FItemDivider.none,
-                      children: [
-                        FItem(
-                          key: const Key('shell.plugins.menu.install'),
-                          prefix: const Icon(
-                            FLucideIcons.packagePlus,
-                            size: 14,
-                          ),
-                          title: const Text('从来源安装'),
-                          onPress: () {
-                            controller.hide();
-                            showPluginInstallDialog(context);
-                          },
-                        ),
-                        FItem(
-                          key: const Key('shell.plugins.menu.sync'),
-                          prefix: const Icon(FLucideIcons.refreshCw, size: 14),
-                          title: const Text('同步全部'),
-                          onPress: () {
-                            controller.hide();
-                            _feedback.trackPendingAction(
-                              'integration.sync',
-                              '已同步插件',
-                            );
-                            context.read<GovernanceBloc>().add(
-                              const GovernanceIntegrationsSynced(),
-                            );
-                          },
-                        ),
-                        if (hasAnyEnabled)
+          // Header: shared StageHeader with promoted primary CTA + overflow menu
+          StageHeader(
+            title: '插件',
+            primaryAction: isAdmin
+                ? StageHeaderAction(
+                    key: const Key('shell.plugins.installButton'),
+                    label: '从来源安装',
+                    onPress: () => showPluginInstallDialog(context),
+                  )
+                : null,
+            overflowMenu: isAdmin
+                ? FPopoverMenu(
+                    menuAnchor: Alignment.topRight,
+                    childAnchor: Alignment.bottomRight,
+                    spacing: const FPortalSpacing(4),
+                    divider: FItemDivider.none,
+                    menuBuilder: (menuContext, controller, _) => [
+                      FItemGroup(
+                        divider: FItemDivider.none,
+                        children: [
                           FItem(
-                            key: const Key('shell.plugins.menu.disableAll'),
-                            prefix: const Icon(FLucideIcons.power, size: 14),
-                            title: const Text('全部停用'),
+                            key: const Key('shell.plugins.menu.sync'),
+                            prefix: const Icon(
+                              FLucideIcons.refreshCw,
+                              size: 14,
+                            ),
+                            title: const Text('同步全部'),
                             onPress: () {
                               controller.hide();
-                              _handleDisableAll(context, entries);
+                              _feedback.trackPendingAction(
+                                'integration.sync',
+                                '已同步插件',
+                              );
+                              context.read<GovernanceBloc>().add(
+                                const GovernanceIntegrationsSynced(),
+                              );
                             },
                           ),
-                      ],
+                          if (hasAnyEnabled)
+                            FItem(
+                              key: const Key('shell.plugins.menu.disableAll'),
+                              prefix: const Icon(FLucideIcons.power, size: 14),
+                              title: const Text('全部停用'),
+                              onPress: () {
+                                controller.hide();
+                                _handleDisableAll(context, entries);
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    builder: (ctx, controller, _) => AppIconButton(
+                      key: const Key('shell.plugins.moreMenu'),
+                      semanticLabel: '更多操作',
+                      variant: FButtonVariant.ghost,
+                      size: FButtonSizeVariant.xs,
+                      onPress: controller.toggle,
+                      child: const Icon(FLucideIcons.ellipsis, size: 16),
                     ),
-                  ],
-                  builder: (ctx, controller, _) => AppIconButton(
-                    key: const Key('shell.plugins.moreMenu'),
-                    semanticLabel: '更多操作',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    onPress: controller.toggle,
-                    child: const Icon(FLucideIcons.ellipsis, size: 16),
-                  ),
-                ),
-            ],
+                  )
+                : null,
           ),
           const SizedBox(height: 12),
 
@@ -764,7 +753,7 @@ class _PluginsStageState extends State<PluginsStage> {
               icon: FLucideIcons.plug,
               title: '暂无已安装插件',
               isAdmin: isAdmin,
-              adminDescription: '点击右上角「...」菜单从来源安装插件。',
+              adminDescription: '点击右上角「从来源安装」安装插件。',
               readOnlyDescription: '暂未安装插件，请联系管理员从来源安装。',
             ),
             contentBuilder: (_) => filtered.isEmpty

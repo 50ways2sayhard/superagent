@@ -174,6 +174,15 @@ IconData defaultStructuredQualifierIcon(String qualifierKey) =>
       'access' => FLucideIcons.shieldAlert,
       'source' => FLucideIcons.inbox,
       'install' => FLucideIcons.plug,
+      'owner' => FLucideIcons.user,
+      'branch' => FLucideIcons.gitBranch,
+      'collaboration' => FLucideIcons.users,
+      'provider' => FLucideIcons.cloud,
+      'worker' || 'executor' || 'agent' => FLucideIcons.cpu,
+      'skill' => FLucideIcons.sparkles,
+      'mcp' => FLucideIcons.plug,
+      'satisfies' => FLucideIcons.award,
+      'event' => FLucideIcons.webhook,
       _ => FLucideIcons.slidersHorizontal,
     };
 
