@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,7 @@ import 'package:superagent_gui/core/platform/external_editor.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/file_browser/ui/code_syntax_highlighter.dart';
 import 'package:superagent_gui/features/git_diff/state/diff_parser.dart';
 import 'package:superagent_gui/features/git_diff/state/git_diff_cubit.dart';
 import 'package:superagent_gui/features/git_diff/state/review_comment.dart';
@@ -19,6 +21,8 @@ import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/artifact_detail_dialog.dart';
 
 import 'support/fake_terminal_adapter.dart';
@@ -1463,6 +1467,701 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.stickyReviewBar')),
           findsNothing,
         );
+      },
+    );
+  });
+
+  group('GitDiffTab virtualization, caching, and performance', () {
+    String buildLargeDiff(int lineCount) {
+      final buf = StringBuffer()
+        ..writeln('diff --git a/lib/large_file.dart b/lib/large_file.dart')
+        ..writeln('index 1111111..2222222 100644')
+        ..writeln('--- a/lib/large_file.dart')
+        ..writeln('+++ b/lib/large_file.dart')
+        ..writeln('@@ -1,$lineCount +1,$lineCount @@ class LargeWidget {');
+      for (var i = 0; i < lineCount; i++) {
+        final prefix = switch (i % 4) {
+          0 => ' ',
+          1 => '-',
+          2 => '+',
+          _ => ' ',
+        };
+        buf.writeln(
+          '${prefix}final int value$i = computeSomething($i, "sample_string_$i"); // comment $i',
+        );
+      }
+      return buf.toString();
+    }
+
+    FakeTransport buildLargeDiffFake({required String diffText}) {
+      final fake = FakeTransport(initialProjects: [projView]);
+      fake.gitStatuses[projPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: projPath,
+        branch: 'feat/perf',
+        files: [
+          GitChangedFileView(
+            path: 'lib/large_file.dart',
+            absolutePath: '$projPath/lib/large_file.dart',
+            status: 'M',
+            added: 500,
+            removed: 500,
+            unstaged: true,
+          ),
+        ],
+        totalAdded: 500,
+        totalRemoved: 500,
+      );
+      fake.gitDiffs['lib/large_file.dart'] = GitFileDiffView(
+        repoRoot: projPath,
+        filePath: 'lib/large_file.dart',
+        absolutePath: '$projPath/lib/large_file.dart',
+        status: 'M',
+        added: 500,
+        removed: 500,
+        diff: diffText,
+      );
+      return fake;
+    }
+
+    test('CodeHighlightPalette implements value equality and hashCode', () {
+      final light1 = CodeHighlightPalette.forBrightness(Brightness.light);
+      final light2 = CodeHighlightPalette.forBrightness(Brightness.light);
+      final dark = CodeHighlightPalette.forBrightness(Brightness.dark);
+
+      expect(light1, equals(light2));
+      expect(light1.hashCode, equals(light2.hashCode));
+      expect(light1, isNot(equals(dark)));
+    });
+
+    test('GitDiffState pre-indexes comments in O(1) while preserving order and precomputes splitRowsByHunk', () async {
+      const c1 = ReviewCommentDraft(
+        id: 'c1',
+        filePath: 'lib/a.dart',
+        startLine: 10,
+        endLine: 10,
+        side: 'new',
+        codeSnippet: '+a',
+        body: 'First',
+      );
+      const c2 = ReviewCommentDraft(
+        id: 'c2',
+        filePath: 'lib/a.dart',
+        startLine: 8,
+        endLine: 10,
+        side: 'new',
+        codeSnippet: '+b',
+        body: 'Second',
+      );
+      const c3 = ReviewCommentDraft(
+        id: 'c3',
+        filePath: 'lib/a.dart',
+        startLine: 10,
+        endLine: 10,
+        side: 'old',
+        codeSnippet: '-c',
+        body: 'Old side',
+      );
+      const c4 = ReviewCommentDraft(
+        id: 'c4',
+        filePath: 'lib/b.dart',
+        startLine: 2,
+        endLine: 2,
+        side: 'new',
+        codeSnippet: '+d',
+        body: 'Other file',
+      );
+
+      final hunks = parseUnifiedDiff(_sampleDiff);
+      final state = GitDiffState(
+        hunks: hunks,
+        reviewComments: const [c1, c2, c3, c4],
+      );
+
+      expect(state.reviewCommentFileCount, 2);
+      expect(state.commentsForFile('lib/a.dart'), [c1, c2, c3]);
+      expect(state.commentsForFile('lib/b.dart'), [c4]);
+      expect(state.commentsForFile('lib/missing.dart'), isEmpty);
+      expect(state.commentsForLine('lib/a.dart', lineNumber: 10, side: 'new'), [
+        c1,
+        c2,
+      ]);
+      expect(state.commentsForLine('lib/a.dart', lineNumber: 10, side: 'old'), [
+        c3,
+      ]);
+      expect(
+        state.commentsForLine('lib/a.dart', lineNumber: 99, side: 'new'),
+        isEmpty,
+      );
+      expect(state.splitRowsByHunk, hasLength(1));
+      expect(state.splitRowsByHunk.first, buildSplitDiffRows(hunks.first));
+
+      // copyWith without changing reviewComments or hunks preserves indexes
+      final selected = state.copyWith(
+        selectionStartIndex: 1,
+        selectionEndIndex: 2,
+      );
+      expect(
+        identical(selected.splitRowsByHunk, state.splitRowsByHunk),
+        isTrue,
+      );
+      expect(
+        selected.commentsForLine('lib/a.dart', lineNumber: 10, side: 'new'),
+        [c1, c2],
+      );
+    });
+
+    testWidgets(
+      'virtualizes 2,000-line diff in unified and split modes without IntrinsicWidth or IntrinsicHeight',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = buildLargeDiffFake(diffText: buildLargeDiff(2000));
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        var unifiedLinesBuilt = 0;
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 960,
+                    height: 700,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-virt',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: projPath,
+                        projectName: 'superagent',
+                        ordinal: 1,
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(projects: [projView]),
+                      onDiffLineBuilt: () => unifiedLinesBuilt++,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Unified mode: only visible viewport + cacheExtent lines are built
+        expect(
+          find.byKey(const Key('shell.gitDiff.unifiedScroll')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('shell.gitDiff.line.0')), findsOneWidget);
+        expect(find.byKey(const Key('shell.gitDiff.line.1999')), findsNothing);
+        expect(unifiedLinesBuilt, greaterThan(0));
+        expect(unifiedLinesBuilt, lessThan(150));
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.diffPane')),
+            matching: find.byType(IntrinsicWidth),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.diffPane')),
+            matching: find.byType(IntrinsicHeight),
+          ),
+          findsNothing,
+        );
+
+        // Switch to split mode and verify virtualization + zero IntrinsicHeight
+        unifiedLinesBuilt = 0;
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.gitDiff.splitScroll')),
+          findsOneWidget,
+        );
+        expect(unifiedLinesBuilt, greaterThan(0));
+        expect(unifiedLinesBuilt, lessThan(150));
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.diffPane')),
+            matching: find.byType(IntrinsicHeight),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.gitDiff.diffPane')),
+            matching: find.byType(IntrinsicWidth),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'unified mode re-measures width for wide CJK lines and font-size changes without overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const cjkDiff = '''diff --git a/lib/cjk.dart b/lib/cjk.dart
+index 1111111..2222222 100644
+--- a/lib/cjk.dart
++++ b/lib/cjk.dart
+@@ -1,2 +1,2 @@
+ final short = 1;
++final message = "这是一段非常非常长的中文宽字符测试文本用于验证统一差异视图在字体变化时不会发生水平截断或者溢出";
+''';
+        final fake = FakeTransport(initialProjects: [projView]);
+        fake.gitStatuses[projPath] = const GitStatusView(
+          isGitRepo: true,
+          repoRoot: projPath,
+          branch: 'feat/cjk',
+          files: [
+            GitChangedFileView(
+              path: 'lib/cjk.dart',
+              absolutePath: '$projPath/lib/cjk.dart',
+              status: 'M',
+              added: 1,
+              removed: 0,
+            ),
+          ],
+          totalAdded: 1,
+          totalRemoved: 0,
+        );
+        fake.gitDiffs['lib/cjk.dart'] = const GitFileDiffView(
+          repoRoot: projPath,
+          filePath: 'lib/cjk.dart',
+          absolutePath: '$projPath/lib/cjk.dart',
+          status: 'M',
+          added: 1,
+          removed: 0,
+          diff: cjkDiff,
+        );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final theme = buildSystemCjkTheme(dark: false);
+        Widget buildTree(double fontSize) {
+          return BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 680,
+                    height: 500,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-cjk',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: projPath,
+                        projectName: 'superagent',
+                        ordinal: 1,
+                      ),
+                      layout: ShellLayoutState(monoFontSize: fontSize),
+                      gov: const GovernanceState(projects: [projView]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        await tester.pumpWidget(buildTree(12.0));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final widthSmall = tester
+            .getSize(find.byKey(const Key('shell.gitDiff.unifiedScroll')))
+            .width;
+
+        await tester.pumpWidget(buildTree(20.0));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final widthLarge = tester
+            .getSize(find.byKey(const Key('shell.gitDiff.unifiedScroll')))
+            .width;
+
+        expect(widthLarge, greaterThan(widthSmall));
+      },
+    );
+
+    testWidgets(
+      'unrelated TicketDetailBloc and ConnectionBloc updates trigger zero diff list rebuilds',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = buildLargeDiffFake(diffText: _sampleDiff);
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final ticketDetail = TicketDetailBloc(connection: conn, board: board);
+        addTearDown(() async {
+          await ticketDetail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        var diffLineBuilds = 0;
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<TicketDetailBloc>.value(value: ticketDetail),
+            ],
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 960,
+                    height: 700,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-iso',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: projPath,
+                        projectName: 'superagent',
+                        ordinal: 1,
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(projects: [projView]),
+                      onDiffLineBuilt: () => diffLineBuilds++,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(diffLineBuilds, greaterThan(0));
+
+        final baselineBuilds = diffLineBuilds;
+
+        // Emit unrelated ConnectionBloc state changes (admin flag unchanged)
+        conn.add(const ConnectionErrorReported('transient warning 1'));
+        await tester.pump();
+        conn.add(const ConnectionErrorReported('transient warning 2'));
+        await tester.pump();
+
+        // Emit unrelated TicketDetailBloc state changes (reviewTargetLabel unchanged)
+        ticketDetail.add(const TicketDetailPolled());
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 20));
+
+        expect(diffLineBuilds, equals(baselineBuilds));
+      },
+    );
+
+    testWidgets(
+      'hovering a diff line toggles _GutterAddCommentButton without re-invoking highlightCodeLine',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = buildLargeDiffFake(diffText: _sampleDiff);
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        var highlightCalls = 0;
+        List<TextSpan> countingHighlight(
+          String line, {
+          required String language,
+          required TextStyle baseStyle,
+          required CodeHighlightPalette palette,
+        }) {
+          highlightCalls++;
+          return highlightCodeLine(
+            line,
+            language: language,
+            baseStyle: baseStyle,
+            palette: palette,
+          );
+        }
+
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 960,
+                    height: 700,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-hover',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: projPath,
+                        projectName: 'superagent',
+                        ordinal: 1,
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(projects: [projView]),
+                      highlightLine: countingHighlight,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(highlightCalls, greaterThan(0));
+        final callsAfterInitial = highlightCalls;
+
+        // Hover unified line 2 -> gutter button appears, zero extra highlight calls
+        final line2 = find.byKey(const Key('shell.gitDiff.line.2'));
+        expect(
+          find.byKey(const Key('shell.gitDiff.addComment.2')),
+          findsNothing,
+        );
+
+        final gesture = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        await gesture.addPointer(location: Offset.zero);
+        addTearDown(gesture.removePointer);
+
+        final hoverPos = tester.getTopLeft(line2) + const Offset(20, 10);
+        await gesture.moveTo(hoverPos);
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.gitDiff.addComment.2')),
+          findsOneWidget,
+        );
+        expect(highlightCalls, equals(callsAfterInitial));
+
+        // Move pointer away -> gutter button disappears, zero extra highlight calls
+        await gesture.moveTo(const Offset(1, 1));
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.gitDiff.addComment.2')),
+          findsNothing,
+        );
+        expect(highlightCalls, equals(callsAfterInitial));
+
+        // Selecting line 2 reuses cached highlight spans
+        await tester.tapAt(hoverPos);
+        await tester.pump();
+        expect(highlightCalls, equals(callsAfterInitial));
+
+        // Switching to split mode on the same diff also reuses cached spans
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
+        await tester.pumpAndSettle();
+        expect(highlightCalls, equals(callsAfterInitial));
+      },
+    );
+
+    testWidgets(
+      'benchmark: 2,000-line diff with 50 inline comments stays under 16ms per selection and hover',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = buildLargeDiffFake(diffText: buildLargeDiff(2000));
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final theme = buildSystemCjkTheme(dark: false);
+        final swInitial = Stopwatch()..start();
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 960,
+                    height: 700,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-bench',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: projPath,
+                        projectName: 'superagent',
+                        ordinal: 1,
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(projects: [projView]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        swInitial.stop();
+
+        final cubit = BlocProvider.of<GitDiffCubit>(
+          tester.element(find.byKey(const Key('shell.gitDiff.root'))),
+        );
+        for (var i = 0; i < 50; i++) {
+          cubit.addReviewComment(
+            filePath: 'lib/large_file.dart',
+            startLine: (i + 1) * 20,
+            side: 'new',
+            codeSnippet: '+line',
+            body: 'Review comment #$i',
+          );
+        }
+        await tester.pumpAndSettle();
+
+        // Warm up JIT and layout caches before measuring interaction latencies
+        for (var i = 0; i < 5; i++) {
+          cubit.toggleLineSelection(2);
+          await tester.pump();
+        }
+
+        // Measure 10 line selection toggle frames
+        const selectIterations = 10;
+        final swSelect = Stopwatch()..start();
+        for (var i = 0; i < selectIterations; i++) {
+          cubit.toggleLineSelection(2);
+          await tester.pump();
+        }
+        swSelect.stop();
+        final avgSelectMs =
+            swSelect.elapsedMicroseconds / selectIterations / 1000;
+
+        // Measure 20 hover transitions on line 3
+        final line3 = find.byKey(const Key('shell.gitDiff.line.3'));
+        final line3Point = tester.getTopLeft(line3) + const Offset(20, 10);
+        final gesture = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        await gesture.addPointer(location: Offset.zero);
+        addTearDown(gesture.removePointer);
+
+        // Warm up hover gesture path
+        await gesture.moveTo(line3Point);
+        await tester.pump();
+        await gesture.moveTo(const Offset(1, 1));
+        await tester.pump();
+
+        final swHover = Stopwatch()..start();
+        for (var i = 0; i < 20; i++) {
+          await gesture.moveTo(i.isEven ? line3Point : const Offset(1, 1));
+          await tester.pump();
+        }
+        swHover.stop();
+
+        final avgHoverMs = swHover.elapsedMicroseconds / 20 / 1000;
+        // ignore: avoid_print
+        print(
+          'POST_FIX_UNIFIED: initial=${swInitial.elapsedMilliseconds}ms, '
+          'select10_avg=${avgSelectMs.toStringAsFixed(2)}ms/toggle, '
+          'hover20_total=${swHover.elapsedMilliseconds}ms '
+          '(avg=${avgHoverMs.toStringAsFixed(2)}ms/hover)',
+        );
+
+        expect(avgSelectMs, lessThan(16));
+        expect(avgHoverMs, lessThan(16));
       },
     );
   });

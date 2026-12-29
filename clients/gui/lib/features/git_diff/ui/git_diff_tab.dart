@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -24,11 +25,24 @@ import '../../shell/state/shell_layout_cubit.dart';
 import '../../tickets/state/ticket_detail_bloc.dart';
 import '../state/diff_parser.dart';
 import '../state/git_diff_cubit.dart';
+import '../state/review_comment.dart';
 import 'git_pr_action_bar.dart';
 import 'inline_review_widgets.dart';
 
 /// Responsive breakpoint matching `docs/RIGHT_DOCK_PRD.md:L90`.
 const double kGitDiffWideBreakpoint = 640.0;
+
+/// Fixed horizontal chrome width in `_UnifiedDiffLineRow`:
+/// old gutter (46) + divider (1) + new gutter (40) + divider (1) + marker (20) + right padding (16).
+const double _kUnifiedLineChromeWidth = 124.0;
+
+/// Signature matching [highlightCodeLine] for injectable syntax highlighting.
+typedef DiffLineHighlighter = List<TextSpan> Function(
+  String line, {
+  required String language,
+  required TextStyle baseStyle,
+  required CodeHighlightPalette palette,
+});
 
 /// Built-in Git Diff & PR Review tab hosted inside the Right Dock `IndexedStack`.
 class GitDiffTab extends StatefulWidget {
@@ -44,6 +58,10 @@ class GitDiffTab extends StatefulWidget {
   final bool Function(String message)? onSendReviewBatch;
   final Future<bool> Function(Uri uri)? onLaunchUrl;
   final ExternalEditorPort externalEditor;
+  @visibleForTesting
+  final DiffLineHighlighter? highlightLine;
+  @visibleForTesting
+  final VoidCallback? onDiffLineBuilt;
 
   const GitDiffTab({
     super.key,
@@ -54,6 +72,8 @@ class GitDiffTab extends StatefulWidget {
     this.onSendReviewBatch,
     this.onLaunchUrl,
     this.externalEditor = const PlatformExternalEditorPort(),
+    @visibleForTesting this.highlightLine,
+    @visibleForTesting this.onDiffLineBuilt,
   });
 
   @override
@@ -83,15 +103,147 @@ class _ActiveCommentAnchor {
       startLine == endLine ? '第 $startLine 行' : '第 $startLine-$endLine 行';
 }
 
+class _DiffHighlightCache {
+  List<DiffHunk>? _hunks;
+  String? _language;
+  TextStyle? _baseStyle;
+  CodeHighlightPalette? _palette;
+  DiffLineHighlighter? _highlighter;
+  final Map<String, List<TextSpan>> _spansByContent = {};
+
+  void sync({
+    required List<DiffHunk> hunks,
+    required String language,
+    required TextStyle baseStyle,
+    required CodeHighlightPalette palette,
+    required DiffLineHighlighter highlighter,
+  }) {
+    if (identical(_hunks, hunks) &&
+        _language == language &&
+        _baseStyle == baseStyle &&
+        _palette == palette &&
+        _highlighter == highlighter) {
+      return;
+    }
+    _spansByContent.clear();
+    _hunks = hunks;
+    _language = language;
+    _baseStyle = baseStyle;
+    _palette = palette;
+    _highlighter = highlighter;
+  }
+
+  List<TextSpan> spansFor(String content) {
+    final cached = _spansByContent[content];
+    if (cached != null) return cached;
+    final computed = (_highlighter ?? highlightCodeLine)(
+      content,
+      language: _language ?? 'plain',
+      baseStyle: _baseStyle ?? const TextStyle(),
+      palette: _palette ?? CodeHighlightPalette.forBrightness(Brightness.light),
+    );
+    _spansByContent[content] = computed;
+    return computed;
+  }
+
+  void clear() {
+    _spansByContent.clear();
+    _hunks = null;
+  }
+}
+
+sealed class _UnifiedDiffItem {
+  const _UnifiedDiffItem();
+}
+
+final class _UnifiedHunkHeaderItem extends _UnifiedDiffItem {
+  final String header;
+
+  const _UnifiedHunkHeaderItem(this.header);
+}
+
+final class _UnifiedDiffLineItem extends _UnifiedDiffItem {
+  final DiffHunk hunk;
+  final DiffLine line;
+  final String side;
+
+  const _UnifiedDiffLineItem({
+    required this.hunk,
+    required this.line,
+    required this.side,
+  });
+}
+
+final class _UnifiedCommentCardItem extends _UnifiedDiffItem {
+  final ReviewCommentDraft draft;
+
+  const _UnifiedCommentCardItem(this.draft);
+}
+
+final class _UnifiedCommentEditorItem extends _UnifiedDiffItem {
+  final _ActiveCommentAnchor anchor;
+
+  const _UnifiedCommentEditorItem(this.anchor);
+}
+
+sealed class _SplitDiffItem {
+  const _SplitDiffItem();
+}
+
+final class _SplitHunkHeaderItem extends _SplitDiffItem {
+  final String header;
+
+  const _SplitHunkHeaderItem(this.header);
+}
+
+final class _SplitDiffPairItem extends _SplitDiffItem {
+  final DiffHunk hunk;
+  final SplitDiffRow pair;
+
+  const _SplitDiffPairItem({required this.hunk, required this.pair});
+}
+
+final class _SplitCommentCardItem extends _SplitDiffItem {
+  final ReviewCommentDraft draft;
+
+  const _SplitCommentCardItem(this.draft);
+}
+
+final class _SplitCommentEditorItem extends _SplitDiffItem {
+  final _ActiveCommentAnchor anchor;
+
+  const _SplitCommentEditorItem(this.anchor);
+}
+
 class _GitDiffTabState extends State<GitDiffTab> {
   late final GitDiffCubit _cubit;
   final ScrollController _filesScrollController = ScrollController();
   final ScrollController _diffVerticalScrollController = ScrollController();
   final ScrollController _diffHorizontalScrollController = ScrollController();
   final FocusNode _tabFocusNode = FocusNode(debugLabel: 'shell.gitDiff.focus');
+  final _DiffHighlightCache _highlightCache = _DiffHighlightCache();
   bool _narrowShowingDiff = false;
   _ActiveCommentAnchor? _editingAnchor;
   int _editingCardCount = 0;
+
+  List<DiffHunk>? _measuredHunks;
+  TextStyle? _measuredBaseStyle;
+  TextScaler? _measuredTextScaler;
+  TextDirection? _measuredTextDirection;
+  double _cachedUnifiedMaxLineWidth = 0.0;
+
+  List<DiffHunk>? _unifiedItemsHunks;
+  List<ReviewCommentDraft>? _unifiedItemsComments;
+  String? _unifiedItemsFilePath;
+  _ActiveCommentAnchor? _unifiedItemsAnchor;
+  List<_UnifiedDiffItem> _cachedUnifiedItems = const [];
+
+  List<DiffHunk>? _splitItemsHunks;
+  List<List<SplitDiffRow>>? _splitItemsRows;
+  List<ReviewCommentDraft>? _splitItemsComments;
+  String? _splitItemsFilePath;
+  _ActiveCommentAnchor? _splitItemsAnchor;
+  List<_SplitDiffItem> _cachedSplitItems = const [];
 
   void _handleCardEditingChanged(bool editing) {
     _editingCardCount = (_editingCardCount + (editing ? 1 : -1)).clamp(0, 999);
@@ -134,6 +286,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
   @override
   void dispose() {
+    _highlightCache.clear();
     _filesScrollController.dispose();
     _diffVerticalScrollController.dispose();
     _diffHorizontalScrollController.dispose();
@@ -390,20 +543,41 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
   @override
   Widget build(BuildContext context) {
-    final isAdmin = context.watch<ConnectionBloc?>()?.state.user?.admin == true;
-    final activeTicket = context.watch<TicketDetailBloc?>()?.state.ticket;
-    final String reviewTargetLabel;
-    if (activeTicket != null && !activeTicket.phase.isInactive) {
-      final ticketLabel = activeTicket.shortName.isNotEmpty
-          ? activeTicket.shortName
-          : activeTicket.id;
-      reviewTargetLabel = '发送到任务 $ticketLabel';
-    } else {
-      reviewTargetLabel = '插入工作台输入框';
-    }
+    final isAdmin = context.select<ConnectionBloc?, bool>(
+      (b) => b?.state.user?.admin == true,
+    );
+    final reviewTargetLabel = context.select<TicketDetailBloc?, String>((b) {
+      final activeTicket = b?.state.ticket;
+      if (activeTicket != null && !activeTicket.phase.isInactive) {
+        final ticketLabel = activeTicket.shortName.isNotEmpty
+            ? activeTicket.shortName
+            : activeTicket.id;
+        return '发送到任务 $ticketLabel';
+      }
+      return '插入工作台输入框';
+    });
     return BlocProvider<GitDiffCubit>.value(
       value: _cubit,
       child: BlocBuilder<GitDiffCubit, GitDiffState>(
+        buildWhen: (prev, curr) =>
+            prev.rootPath != curr.rootPath ||
+            prev.scope != curr.scope ||
+            prev.viewMode != curr.viewMode ||
+            prev.statusLoading != curr.statusLoading ||
+            prev.statusError != curr.statusError ||
+            prev.status != curr.status ||
+            prev.selectedFilePath != curr.selectedFilePath ||
+            prev.diffLoading != curr.diffLoading ||
+            prev.diffError != curr.diffError ||
+            prev.activeDiff != curr.activeDiff ||
+            !identical(prev.hunks, curr.hunks) ||
+            !identical(prev.reviewComments, curr.reviewComments) ||
+            prev.prLoading != curr.prLoading ||
+            prev.prStatus != curr.prStatus ||
+            prev.prError != curr.prError ||
+            prev.mutationBusy != curr.mutationBusy ||
+            prev.mutationError != curr.mutationError ||
+            prev.mutationNotice != curr.mutationNotice,
         builder: (context, state) {
           return LayoutBuilder(
             builder: (context, constraints) {
@@ -999,51 +1173,53 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     diff != null &&
                     !diff.binary &&
                     state.hunks.isNotEmpty)
-                  FocusableInteractiveControl(
-                    key: const Key('shell.gitDiff.quoteToChatButton'),
-                    semanticLabel: state.hasLineSelection
-                        ? '引用已选 ${state.selectedLines.length} 行到对话'
-                        : '引用到对话',
-                    onTap: () => _quoteSelectedOrActiveDiff(state),
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusXs,
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: state.hasLineSelection
-                            ? tokens.active
-                            : tokens.canvas,
+                  BlocSelector<GitDiffCubit, GitDiffState, int>(
+                    selector: (s) => s.selectedLineCount,
+                    builder: (context, selectedCount) {
+                      final hasSelection = selectedCount > 0;
+                      return FocusableInteractiveControl(
+                        key: const Key('shell.gitDiff.quoteToChatButton'),
+                        semanticLabel: hasSelection
+                            ? '引用已选 $selectedCount 行到对话'
+                            : '引用到对话',
+                        onTap: () => _quoteSelectedOrActiveDiff(_cubit.state),
                         borderRadius: BorderRadius.circular(
                           AppVisualTokens.radiusXs,
                         ),
-                        border: Border.all(color: tokens.borderSubtle),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            FLucideIcons.quote,
-                            size: 13,
-                            color: tokens.textPrimary,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            state.hasLineSelection
-                                ? '引用 (${state.selectedLines.length})'
-                                : '引用到对话',
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: tokens.textPrimary,
+                          decoration: BoxDecoration(
+                            color: hasSelection ? tokens.active : tokens.canvas,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
                             ),
+                            border: Border.all(color: tokens.borderSubtle),
                           ),
-                        ],
-                      ),
-                    ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                FLucideIcons.quote,
+                                size: 13,
+                                color: tokens.textPrimary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                hasSelection ? '引用 ($selectedCount)' : '引用到对话',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 if (widget.externalEditor.isSupported &&
                     fullPath != null &&
@@ -1162,54 +1338,150 @@ class _GitDiffTabState extends State<GitDiffTab> {
     );
   }
 
-  Widget _buildUnifiedDiffView(
-    BuildContext context,
-    GitDiffState state, {
-    required String language,
-    required CodeHighlightPalette palette,
+  static int _estimatedVisualLength(String text) {
+    var weight = 0;
+    for (var i = 0; i < text.length; i++) {
+      final code = text.codeUnitAt(i);
+      if (code == 0x09) {
+        weight += 4;
+      } else if (code > 0x7F) {
+        weight += 2;
+      } else {
+        weight += 1;
+      }
+    }
+    return weight;
+  }
+
+  double _ensureUnifiedMaxLineWidth({
+    required List<DiffHunk> hunks,
     required TextStyle baseStyle,
+    required TextScaler textScaler,
+    required TextDirection textDirection,
   }) {
-    final tokens = context.visualTokens;
-    final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
+    if (identical(_measuredHunks, hunks) &&
+        _measuredBaseStyle == baseStyle &&
+        _measuredTextScaler == textScaler &&
+        _measuredTextDirection == textDirection) {
+      return _cachedUnifiedMaxLineWidth;
+    }
+
+    var totalLines = 0;
+    for (final hunk in hunks) {
+      totalLines += hunk.lines.length;
+    }
+
+    final candidates = <String>[];
+    if (totalLines <= 128) {
+      for (final hunk in hunks) {
+        for (final line in hunk.lines) {
+          if (line.content.isNotEmpty) {
+            candidates.add(line.content);
+          }
+        }
+      }
+    } else {
+      // Keep top candidates by weighted visual length (weighting wide/CJK
+      // characters as 2 columns) plus longest raw string so TextPainter
+      // measures the true widest line in O(1) layout calls.
+      const maxCandidates = 16;
+      final top = <(int, String)>[];
+      var maxRawLen = 0;
+      String? maxRawContent;
+      for (final hunk in hunks) {
+        for (final line in hunk.lines) {
+          final content = line.content;
+          if (content.isEmpty) continue;
+          if (content.length > maxRawLen) {
+            maxRawLen = content.length;
+            maxRawContent = content;
+          }
+          final w = _estimatedVisualLength(content);
+          if (top.length < maxCandidates) {
+            top.add((w, content));
+            if (top.length == maxCandidates) {
+              top.sort((a, b) => a.$1.compareTo(b.$1));
+            }
+          } else if (w > top.first.$1) {
+            top[0] = (w, content);
+            var idx = 0;
+            while (idx + 1 < top.length && top[idx].$1 > top[idx + 1].$1) {
+              final tmp = top[idx];
+              top[idx] = top[idx + 1];
+              top[idx + 1] = tmp;
+              idx++;
+            }
+          }
+        }
+      }
+      for (final entry in top) {
+        candidates.add(entry.$2);
+      }
+      if (maxRawContent != null && !candidates.contains(maxRawContent)) {
+        candidates.add(maxRawContent);
+      }
+    }
+
+    var maxCodeWidth = 0.0;
+    final painter = TextPainter(
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: 1,
+    );
+    try {
+      for (final text in candidates) {
+        painter.text = TextSpan(text: text, style: baseStyle);
+        painter.layout();
+        if (painter.width > maxCodeWidth) {
+          maxCodeWidth = painter.width;
+        }
+      }
+    } finally {
+      painter.dispose();
+    }
+
+    _measuredHunks = hunks;
+    _measuredBaseStyle = baseStyle;
+    _measuredTextScaler = textScaler;
+    _measuredTextDirection = textDirection;
+    _cachedUnifiedMaxLineWidth =
+        _kUnifiedLineChromeWidth + maxCodeWidth.ceilToDouble() + 4.0;
+    return _cachedUnifiedMaxLineWidth;
+  }
+
+  static double _splitRowHeight(TextStyle baseStyle, TextScaler textScaler) {
+    final scaledFontSize = textScaler.scale(baseStyle.fontSize ?? 12.0);
+    final lineHeight = scaledFontSize * (baseStyle.height ?? 1.45);
+    return math.max(20.0, lineHeight).ceilToDouble() + 2.0;
+  }
+
+  List<_UnifiedDiffItem> _ensureUnifiedItems(
+    GitDiffState state,
+    String filePath,
+  ) {
+    final activeAnchor = _editingAnchor;
+    if (identical(_unifiedItemsHunks, state.hunks) &&
+        identical(_unifiedItemsComments, state.reviewComments) &&
+        _unifiedItemsFilePath == filePath &&
+        identical(_unifiedItemsAnchor, activeAnchor)) {
+      return _cachedUnifiedItems;
+    }
+
     // Hoist loop-invariant nullable anchor fields before the loop to avoid
     // Dart 3.13.7 AOT LICM speculative null dereference.
-    final activeAnchor = _editingAnchor;
     final anchorFlatIndex =
         activeAnchor != null && activeAnchor.filePath == filePath
         ? activeAnchor.flatIndex
         : null;
-    final anchorLineLabel = activeAnchor?.lineLabel ?? '';
-    final anchorStartLine = activeAnchor?.startLine ?? 1;
-    final anchorEndLine = activeAnchor?.endLine ?? 1;
-    final anchorSide = activeAnchor?.side ?? 'new';
-    final anchorHunkHeader = activeAnchor?.hunkHeader ?? '';
-    final anchorCodeSnippet = activeAnchor?.codeSnippet ?? '';
-    final rows = <Widget>[];
+    final items = <_UnifiedDiffItem>[];
     for (final hunk in state.hunks) {
-      rows.add(_HunkHeaderRow(header: hunk.header, baseStyle: baseStyle));
+      items.add(_UnifiedHunkHeaderItem(hunk.header));
       for (final line in hunk.lines) {
-        final selected = state.isLineSelected(line.flatIndex);
         final side = line.kind == DiffLineKind.removed ? 'old' : 'new';
         final lineNum = side == 'old'
             ? (line.oldLine ?? line.primaryLineNumber)
             : (line.newLine ?? line.primaryLineNumber);
-        rows.add(
-          _UnifiedDiffLineRow(
-            key: Key('shell.gitDiff.line.${line.flatIndex}'),
-            line: line,
-            selected: selected,
-            language: language,
-            palette: palette,
-            baseStyle: baseStyle,
-            tokens: tokens,
-            onTap: () {
-              final shift = HardwareKeyboard.instance.isShiftPressed;
-              _cubit.toggleLineSelection(line.flatIndex, extendRange: shift);
-            },
-            onAddComment: () =>
-                _openCommentEditor(state, hunk, line, side: side),
-          ),
-        );
+        items.add(_UnifiedDiffLineItem(hunk: hunk, line: line, side: side));
         if (lineNum != null) {
           final drafts = state.commentsForLine(
             filePath,
@@ -1217,167 +1489,51 @@ class _GitDiffTabState extends State<GitDiffTab> {
             side: side,
           );
           for (final draft in drafts) {
-            rows.add(
-              InlineReviewCommentCard(
-                key: ValueKey('comment.${draft.id}'),
-                draft: draft,
-                onSaveEdit: (body) =>
-                    _cubit.updateReviewComment(draft.id, body),
-                onDelete: () => _cubit.deleteReviewComment(draft.id),
-                onEditingChanged: _handleCardEditingChanged,
-              ),
-            );
+            items.add(_UnifiedCommentCardItem(draft));
           }
         }
-        if (anchorFlatIndex == line.flatIndex) {
-          rows.add(
-            InlineReviewCommentEditor(
-              lineLabel: anchorLineLabel,
-              onCancel: () {
-                setState(() => _editingAnchor = null);
-                _tabFocusNode.requestFocus();
-              },
-              onSubmit: (body) {
-                _cubit.addReviewComment(
-                  filePath: filePath,
-                  startLine: anchorStartLine,
-                  endLine: anchorEndLine,
-                  side: anchorSide,
-                  hunkHeader: anchorHunkHeader,
-                  codeSnippet: anchorCodeSnippet,
-                  body: body,
-                );
-                setState(() => _editingAnchor = null);
-                _tabFocusNode.requestFocus();
-              },
-            ),
-          );
+        if (anchorFlatIndex == line.flatIndex && activeAnchor != null) {
+          items.add(_UnifiedCommentEditorItem(activeAnchor));
         }
       }
     }
 
-    return Scrollbar(
-      controller: _diffVerticalScrollController,
-      child: SingleChildScrollView(
-        key: const Key('shell.gitDiff.unifiedScroll'),
-        controller: _diffVerticalScrollController,
-        child: SingleChildScrollView(
-          controller: _diffHorizontalScrollController,
-          scrollDirection: Axis.horizontal,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 420),
-            child: IntrinsicWidth(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: rows,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+    _unifiedItemsHunks = state.hunks;
+    _unifiedItemsComments = state.reviewComments;
+    _unifiedItemsFilePath = filePath;
+    _unifiedItemsAnchor = activeAnchor;
+    _cachedUnifiedItems = items;
+    return items;
   }
 
-  Widget _buildSplitDiffView(
-    BuildContext context,
-    GitDiffState state, {
-    required String language,
-    required CodeHighlightPalette palette,
-    required TextStyle baseStyle,
-  }) {
-    final tokens = context.visualTokens;
-    final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
+  List<_SplitDiffItem> _ensureSplitItems(GitDiffState state, String filePath) {
+    final activeAnchor = _editingAnchor;
+    if (identical(_splitItemsHunks, state.hunks) &&
+        identical(_splitItemsRows, state.splitRowsByHunk) &&
+        identical(_splitItemsComments, state.reviewComments) &&
+        _splitItemsFilePath == filePath &&
+        identical(_splitItemsAnchor, activeAnchor)) {
+      return _cachedSplitItems;
+    }
+
     // Hoist loop-invariant nullable anchor fields before the loop to avoid
     // Dart 3.13.7 AOT LICM speculative null dereference.
-    final activeAnchor = _editingAnchor;
     final anchorFlatIndex =
         activeAnchor != null && activeAnchor.filePath == filePath
         ? activeAnchor.flatIndex
         : null;
-    final anchorLineLabel = activeAnchor?.lineLabel ?? '';
-    final anchorStartLine = activeAnchor?.startLine ?? 1;
-    final anchorEndLine = activeAnchor?.endLine ?? 1;
-    final anchorSide = activeAnchor?.side ?? 'new';
-    final anchorHunkHeader = activeAnchor?.hunkHeader ?? '';
-    final anchorCodeSnippet = activeAnchor?.codeSnippet ?? '';
-    final rows = <Widget>[];
-    for (final hunk in state.hunks) {
-      rows.add(_HunkHeaderRow(header: hunk.header, baseStyle: baseStyle));
-      for (final pair in buildSplitDiffRows(hunk)) {
+    final splitRowsByHunk = state.splitRowsByHunk;
+    final items = <_SplitDiffItem>[];
+    for (var hunkIndex = 0; hunkIndex < state.hunks.length; hunkIndex++) {
+      final hunk = state.hunks[hunkIndex];
+      items.add(_SplitHunkHeaderItem(hunk.header));
+      final pairs = hunkIndex < splitRowsByHunk.length
+          ? splitRowsByHunk[hunkIndex]
+          : buildSplitDiffRows(hunk);
+      for (final pair in pairs) {
         final left = pair.left;
         final right = pair.right;
-        rows.add(
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: _SplitHalfCell(
-                    line: left,
-                    showOldNumber: true,
-                    selected:
-                        left != null && state.isLineSelected(left.flatIndex),
-                    language: language,
-                    palette: palette,
-                    baseStyle: baseStyle,
-                    tokens: tokens,
-                    onTap: left == null
-                        ? null
-                        : () {
-                            final shift =
-                                HardwareKeyboard.instance.isShiftPressed;
-                            _cubit.toggleLineSelection(
-                              left.flatIndex,
-                              extendRange: shift,
-                            );
-                          },
-                    onAddComment: left == null
-                        ? null
-                        : () => _openCommentEditor(
-                            state,
-                            hunk,
-                            left,
-                            side: left.kind == DiffLineKind.removed
-                                ? 'old'
-                                : 'new',
-                          ),
-                  ),
-                ),
-                Container(width: 1, color: tokens.hairline),
-                Expanded(
-                  child: _SplitHalfCell(
-                    line: right,
-                    showOldNumber: false,
-                    selected:
-                        right != null && state.isLineSelected(right.flatIndex),
-                    language: language,
-                    palette: palette,
-                    baseStyle: baseStyle,
-                    tokens: tokens,
-                    onTap: right == null
-                        ? null
-                        : () {
-                            final shift =
-                                HardwareKeyboard.instance.isShiftPressed;
-                            _cubit.toggleLineSelection(
-                              right.flatIndex,
-                              extendRange: shift,
-                            );
-                          },
-                    onAddComment: right == null
-                        ? null
-                        : () => _openCommentEditor(
-                            state,
-                            hunk,
-                            right,
-                            side: 'new',
-                          ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
+        items.add(_SplitDiffPairItem(hunk: hunk, pair: pair));
 
         // Render saved inline review comments anchored to either side of this row.
         final seenIds = <String>{};
@@ -1390,16 +1546,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
             side: 'old',
           )) {
             if (seenIds.add(draft.id)) {
-              rows.add(
-                InlineReviewCommentCard(
-                  key: ValueKey('comment.${draft.id}'),
-                  draft: draft,
-                  onSaveEdit: (body) =>
-                      _cubit.updateReviewComment(draft.id, body),
-                  onDelete: () => _cubit.deleteReviewComment(draft.id),
-                  onEditingChanged: _handleCardEditingChanged,
-                ),
-              );
+              items.add(_SplitCommentCardItem(draft));
             }
           }
         }
@@ -1410,16 +1557,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
             side: 'new',
           )) {
             if (seenIds.add(draft.id)) {
-              rows.add(
-                InlineReviewCommentCard(
-                  key: ValueKey('comment.${draft.id}'),
-                  draft: draft,
-                  onSaveEdit: (body) =>
-                      _cubit.updateReviewComment(draft.id, body),
-                  onDelete: () => _cubit.deleteReviewComment(draft.id),
-                  onEditingChanged: _handleCardEditingChanged,
-                ),
-              );
+              items.add(_SplitCommentCardItem(draft));
             }
           }
         }
@@ -1432,10 +1570,285 @@ class _GitDiffTabState extends State<GitDiffTab> {
             anchorFlatIndex != null &&
             right != null &&
             anchorFlatIndex == right.flatIndex;
-        if (matchesLeft || matchesRight) {
-          rows.add(
-            InlineReviewCommentEditor(
-              lineLabel: anchorLineLabel,
+        if ((matchesLeft || matchesRight) && activeAnchor != null) {
+          items.add(_SplitCommentEditorItem(activeAnchor));
+        }
+      }
+    }
+
+    _splitItemsHunks = state.hunks;
+    _splitItemsRows = state.splitRowsByHunk;
+    _splitItemsComments = state.reviewComments;
+    _splitItemsFilePath = filePath;
+    _splitItemsAnchor = activeAnchor;
+    _cachedSplitItems = items;
+    return items;
+  }
+
+  Widget _buildUnifiedDiffView(
+    BuildContext context,
+    GitDiffState state, {
+    required String language,
+    required CodeHighlightPalette palette,
+    required TextStyle baseStyle,
+  }) {
+    final tokens = context.visualTokens;
+    final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
+    _highlightCache.sync(
+      hunks: state.hunks,
+      language: language,
+      baseStyle: baseStyle,
+      palette: palette,
+      highlighter: widget.highlightLine ?? highlightCodeLine,
+    );
+    final items = _ensureUnifiedItems(state, filePath);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    final maxLineWidth = _ensureUnifiedMaxLineWidth(
+      hunks: state.hunks,
+      baseStyle: baseStyle,
+      textScaler: textScaler,
+      textDirection: textDirection,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewportWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 420.0;
+        final contentWidth = math.max(viewportWidth, maxLineWidth);
+        return Scrollbar(
+          controller: _diffVerticalScrollController,
+          notificationPredicate: (n) => n.metrics.axis == Axis.vertical,
+          child: SingleChildScrollView(
+            controller: _diffHorizontalScrollController,
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: contentWidth,
+              child: ListView.builder(
+                key: const Key('shell.gitDiff.unifiedScroll'),
+                controller: _diffVerticalScrollController,
+                itemCount: items.length,
+                findChildIndexCallback: (key) {
+                  if (key is ValueKey<String> &&
+                      key.value.startsWith('comment.')) {
+                    final id = key.value.substring('comment.'.length);
+                    for (var i = 0; i < items.length; i++) {
+                      final item = items[i];
+                      if (item is _UnifiedCommentCardItem &&
+                          item.draft.id == id) {
+                        return i;
+                      }
+                    }
+                  }
+                  return null;
+                },
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  return switch (item) {
+                    _UnifiedHunkHeaderItem(:final header) => _HunkHeaderRow(
+                      header: header,
+                      baseStyle: baseStyle,
+                    ),
+                    _UnifiedDiffLineItem(
+                      :final hunk,
+                      :final line,
+                      :final side,
+                    ) =>
+                      () {
+                        widget.onDiffLineBuilt?.call();
+                        return _UnifiedDiffLineRow(
+                          key: Key('shell.gitDiff.line.${line.flatIndex}'),
+                          line: line,
+                          spans: _highlightCache.spansFor(line.content),
+                          baseStyle: baseStyle,
+                          tokens: tokens,
+                          onTap: () {
+                            final shift =
+                                HardwareKeyboard.instance.isShiftPressed;
+                            _cubit.toggleLineSelection(
+                              line.flatIndex,
+                              extendRange: shift,
+                            );
+                          },
+                          onAddComment: () => _openCommentEditor(
+                            _cubit.state,
+                            hunk,
+                            line,
+                            side: side,
+                          ),
+                        );
+                      }(),
+                    _UnifiedCommentCardItem(:final draft) =>
+                      InlineReviewCommentCard(
+                        key: ValueKey('comment.${draft.id}'),
+                        draft: draft,
+                        onSaveEdit: (body) =>
+                            _cubit.updateReviewComment(draft.id, body),
+                        onDelete: () => _cubit.deleteReviewComment(draft.id),
+                        onEditingChanged: _handleCardEditingChanged,
+                      ),
+                    _UnifiedCommentEditorItem(:final anchor) =>
+                      InlineReviewCommentEditor(
+                        lineLabel: anchor.lineLabel,
+                        onCancel: () {
+                          setState(() => _editingAnchor = null);
+                          _tabFocusNode.requestFocus();
+                        },
+                        onSubmit: (body) {
+                          _cubit.addReviewComment(
+                            filePath: filePath,
+                            startLine: anchor.startLine,
+                            endLine: anchor.endLine,
+                            side: anchor.side,
+                            hunkHeader: anchor.hunkHeader,
+                            codeSnippet: anchor.codeSnippet,
+                            body: body,
+                          );
+                          setState(() => _editingAnchor = null);
+                          _tabFocusNode.requestFocus();
+                        },
+                      ),
+                  };
+                },
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSplitDiffView(
+    BuildContext context,
+    GitDiffState state, {
+    required String language,
+    required CodeHighlightPalette palette,
+    required TextStyle baseStyle,
+  }) {
+    final tokens = context.visualTokens;
+    final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
+    _highlightCache.sync(
+      hunks: state.hunks,
+      language: language,
+      baseStyle: baseStyle,
+      palette: palette,
+      highlighter: widget.highlightLine ?? highlightCodeLine,
+    );
+    final items = _ensureSplitItems(state, filePath);
+    final rowHeight = _splitRowHeight(
+      baseStyle,
+      MediaQuery.textScalerOf(context),
+    );
+
+    return Scrollbar(
+      controller: _diffVerticalScrollController,
+      child: ListView.builder(
+        key: const Key('shell.gitDiff.splitScroll'),
+        controller: _diffVerticalScrollController,
+        itemCount: items.length,
+        findChildIndexCallback: (key) {
+          if (key is ValueKey<String> && key.value.startsWith('comment.')) {
+            final id = key.value.substring('comment.'.length);
+            for (var i = 0; i < items.length; i++) {
+              final item = items[i];
+              if (item is _SplitCommentCardItem && item.draft.id == id) {
+                return i;
+              }
+            }
+          }
+          return null;
+        },
+        itemBuilder: (context, index) {
+          final item = items[index];
+          return switch (item) {
+            _SplitHunkHeaderItem(:final header) => _HunkHeaderRow(
+              header: header,
+              baseStyle: baseStyle,
+            ),
+            _SplitDiffPairItem(:final hunk, :final pair) => () {
+              widget.onDiffLineBuilt?.call();
+              final left = pair.left;
+              final right = pair.right;
+              return SizedBox(
+                height: rowHeight,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _SplitHalfCell(
+                        line: left,
+                        showOldNumber: true,
+                        spans: left == null
+                            ? const []
+                            : _highlightCache.spansFor(left.content),
+                        baseStyle: baseStyle,
+                        tokens: tokens,
+                        onTap: left == null
+                            ? null
+                            : () {
+                                final shift =
+                                    HardwareKeyboard.instance.isShiftPressed;
+                                _cubit.toggleLineSelection(
+                                  left.flatIndex,
+                                  extendRange: shift,
+                                );
+                              },
+                        onAddComment: left == null
+                            ? null
+                            : () => _openCommentEditor(
+                                _cubit.state,
+                                hunk,
+                                left,
+                                side: left.kind == DiffLineKind.removed
+                                    ? 'old'
+                                    : 'new',
+                              ),
+                      ),
+                    ),
+                    Container(width: 1, color: tokens.hairline),
+                    Expanded(
+                      child: _SplitHalfCell(
+                        line: right,
+                        showOldNumber: false,
+                        spans: right == null
+                            ? const []
+                            : _highlightCache.spansFor(right.content),
+                        baseStyle: baseStyle,
+                        tokens: tokens,
+                        onTap: right == null
+                            ? null
+                            : () {
+                                final shift =
+                                    HardwareKeyboard.instance.isShiftPressed;
+                                _cubit.toggleLineSelection(
+                                  right.flatIndex,
+                                  extendRange: shift,
+                                );
+                              },
+                        onAddComment: right == null
+                            ? null
+                            : () => _openCommentEditor(
+                                _cubit.state,
+                                hunk,
+                                right,
+                                side: 'new',
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }(),
+            _SplitCommentCardItem(:final draft) => InlineReviewCommentCard(
+              key: ValueKey('comment.${draft.id}'),
+              draft: draft,
+              onSaveEdit: (body) => _cubit.updateReviewComment(draft.id, body),
+              onDelete: () => _cubit.deleteReviewComment(draft.id),
+              onEditingChanged: _handleCardEditingChanged,
+            ),
+            _SplitCommentEditorItem(:final anchor) => InlineReviewCommentEditor(
+              lineLabel: anchor.lineLabel,
               onCancel: () {
                 setState(() => _editingAnchor = null);
                 _tabFocusNode.requestFocus();
@@ -1443,31 +1856,19 @@ class _GitDiffTabState extends State<GitDiffTab> {
               onSubmit: (body) {
                 _cubit.addReviewComment(
                   filePath: filePath,
-                  startLine: anchorStartLine,
-                  endLine: anchorEndLine,
-                  side: anchorSide,
-                  hunkHeader: anchorHunkHeader,
-                  codeSnippet: anchorCodeSnippet,
+                  startLine: anchor.startLine,
+                  endLine: anchor.endLine,
+                  side: anchor.side,
+                  hunkHeader: anchor.hunkHeader,
+                  codeSnippet: anchor.codeSnippet,
                   body: body,
                 );
                 setState(() => _editingAnchor = null);
                 _tabFocusNode.requestFocus();
               },
             ),
-          );
-        }
-      }
-    }
-
-    return Scrollbar(
-      controller: _diffVerticalScrollController,
-      child: SingleChildScrollView(
-        key: const Key('shell.gitDiff.splitScroll'),
-        controller: _diffVerticalScrollController,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: rows,
-        ),
+          };
+        },
       ),
     );
   }
@@ -1759,9 +2160,7 @@ class _HunkHeaderRow extends StatelessWidget {
 
 class _UnifiedDiffLineRow extends StatefulWidget {
   final DiffLine line;
-  final bool selected;
-  final String language;
-  final CodeHighlightPalette palette;
+  final List<TextSpan> spans;
   final TextStyle baseStyle;
   final AppVisualTokens tokens;
   final VoidCallback onTap;
@@ -1770,9 +2169,7 @@ class _UnifiedDiffLineRow extends StatefulWidget {
   const _UnifiedDiffLineRow({
     super.key,
     required this.line,
-    required this.selected,
-    required this.language,
-    required this.palette,
+    required this.spans,
     required this.baseStyle,
     required this.tokens,
     required this.onTap,
@@ -1784,12 +2181,28 @@ class _UnifiedDiffLineRow extends StatefulWidget {
 }
 
 class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
-  bool _hovered = false;
+  final ValueNotifier<bool> _hovered = ValueNotifier<bool>(false);
+
+  @override
+  void didUpdateWidget(covariant _UnifiedDiffLineRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.line.flatIndex != widget.line.flatIndex) {
+      _hovered.value = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final line = widget.line;
-    final selected = widget.selected;
+    final selected = context.select<GitDiffCubit, bool>(
+      (c) => c.state.isLineSelected(line.flatIndex),
+    );
     final tokens = widget.tokens;
     final baseStyle = widget.baseStyle;
     final bgColor = switch (line.kind) {
@@ -1818,18 +2231,9 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
           : tokens.textTertiary,
     );
 
-    final spans = highlightCodeLine(
-      line.content,
-      language: widget.language,
-      baseStyle: baseStyle,
-      palette: widget.palette,
-    );
-
-    final showPlus = _hovered || selected;
-
     return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onEnter: (_) => _hovered.value = true,
+      onExit: (_) => _hovered.value = false,
       child: FocusableInteractiveControl(
         behavior: HitTestBehavior.opaque,
         borderRadius: BorderRadius.zero,
@@ -1859,16 +2263,23 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
                         style: oldNumStyle,
                       ),
                     ),
-                    if (showPlus)
-                      Positioned(
-                        left: 3,
-                        child: _GutterAddCommentButton(
-                          key: Key(
-                            'shell.gitDiff.addComment.${line.flatIndex}',
-                          ),
-                          onTap: widget.onAddComment,
-                        ),
+                    Positioned(
+                      left: 3,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _hovered,
+                        builder: (context, hovered, _) {
+                          if (!hovered && !selected) {
+                            return const SizedBox.shrink();
+                          }
+                          return _GutterAddCommentButton(
+                            key: Key(
+                              'shell.gitDiff.addComment.${line.flatIndex}',
+                            ),
+                            onTap: widget.onAddComment,
+                          );
+                        },
                       ),
+                    ),
                   ],
                 ),
               ),
@@ -1896,9 +2307,14 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: Text.rich(TextSpan(children: spans), softWrap: false),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 16),
+                  child: Text.rich(
+                    TextSpan(children: widget.spans),
+                    softWrap: false,
+                  ),
+                ),
               ),
             ],
           ),
@@ -1911,9 +2327,7 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
 class _SplitHalfCell extends StatefulWidget {
   final DiffLine? line;
   final bool showOldNumber;
-  final bool selected;
-  final String language;
-  final CodeHighlightPalette palette;
+  final List<TextSpan> spans;
   final TextStyle baseStyle;
   final AppVisualTokens tokens;
   final VoidCallback? onTap;
@@ -1922,9 +2336,7 @@ class _SplitHalfCell extends StatefulWidget {
   const _SplitHalfCell({
     required this.line,
     required this.showOldNumber,
-    required this.selected,
-    required this.language,
-    required this.palette,
+    required this.spans,
     required this.baseStyle,
     required this.tokens,
     required this.onTap,
@@ -1936,13 +2348,30 @@ class _SplitHalfCell extends StatefulWidget {
 }
 
 class _SplitHalfCellState extends State<_SplitHalfCell> {
-  bool _hovered = false;
+  final ValueNotifier<bool> _hovered = ValueNotifier<bool>(false);
+
+  @override
+  void didUpdateWidget(covariant _SplitHalfCell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.line?.flatIndex != widget.line?.flatIndex) {
+      _hovered.value = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _hovered.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final current = widget.line;
     final tokens = widget.tokens;
     final baseStyle = widget.baseStyle;
+    final selected = context.select<GitDiffCubit, bool>(
+      (c) => current != null && c.state.isLineSelected(current.flatIndex),
+    );
     if (current == null) {
       return ColoredBox(color: tokens.panel.withValues(alpha: 0.5));
     }
@@ -1952,7 +2381,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
       DiffLineKind.removed => tokens.diffRemovedSurface,
       DiffLineKind.context => Colors.transparent,
     };
-    final effectiveBg = widget.selected
+    final effectiveBg = selected
         ? Color.alphaBlend(tokens.active.withValues(alpha: 0.6), bgColor)
         : bgColor;
     final lineNumber = widget.showOldNumber ? current.oldLine : current.newLine;
@@ -1961,27 +2390,19 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
       DiffLineKind.removed => tokens.diffRemovedMarker,
       DiffLineKind.context => tokens.textTertiary,
     };
-    final spans = highlightCodeLine(
-      current.content,
-      language: widget.language,
-      baseStyle: baseStyle,
-      palette: widget.palette,
-    );
-    final showPlus =
-        (_hovered || widget.selected) && widget.onAddComment != null;
 
     return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onEnter: (_) => _hovered.value = true,
+      onExit: (_) => _hovered.value = false,
       child: FocusableInteractiveControl(
         behavior: HitTestBehavior.opaque,
         borderRadius: BorderRadius.zero,
-        selected: widget.selected,
+        selected: selected,
         onTap: widget.onTap,
         child: Container(
           decoration: BoxDecoration(
             color: effectiveBg,
-            border: widget.selected
+            border: selected
                 ? Border(left: BorderSide(color: tokens.textPrimary, width: 2))
                 : null,
           ),
@@ -2005,14 +2426,22 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
                         ),
                       ),
                     ),
-                    if (showPlus)
+                    if (widget.onAddComment != null)
                       Positioned(
                         left: 2,
-                        child: _GutterAddCommentButton(
-                          key: Key(
-                            'shell.gitDiff.splitAddComment.${widget.showOldNumber ? 'L' : 'R'}.${current.flatIndex}',
-                          ),
-                          onTap: widget.onAddComment!,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _hovered,
+                          builder: (context, hovered, _) {
+                            if (!hovered && !selected) {
+                              return const SizedBox.shrink();
+                            }
+                            return _GutterAddCommentButton(
+                              key: Key(
+                                'shell.gitDiff.splitAddComment.${widget.showOldNumber ? 'L' : 'R'}.${current.flatIndex}',
+                              ),
+                              onTap: widget.onAddComment!,
+                            );
+                          },
                         ),
                       ),
                   ],
@@ -2036,7 +2465,7 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
                   child: Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: Text.rich(
-                      TextSpan(children: spans),
+                      TextSpan(children: widget.spans),
                       softWrap: false,
                     ),
                   ),

@@ -32,11 +32,14 @@ class GitDiffState extends Equatable {
   final String? diffError;
   final GitFileDiffView? activeDiff;
   final List<DiffHunk> hunks;
+  final List<List<SplitDiffRow>> splitRowsByHunk;
 
   final int? selectionStartIndex;
   final int? selectionEndIndex;
 
   final List<ReviewCommentDraft> reviewComments;
+  final Map<String, List<ReviewCommentDraft>> _commentsByFile;
+  final Map<(String, String, int), List<ReviewCommentDraft>> _commentsByLine;
   final bool prLoading;
   final PrStatusView? prStatus;
   final String? prError;
@@ -45,7 +48,9 @@ class GitDiffState extends Equatable {
   final String? mutationError;
   final String? mutationNotice;
 
-  const GitDiffState({
+  const GitDiffState._(
+    this._commentsByFile,
+    this._commentsByLine, {
     this.rootPath,
     this.scope = GitDiffScope.working,
     this.viewMode = GitDiffViewMode.unified,
@@ -57,6 +62,7 @@ class GitDiffState extends Equatable {
     this.diffError,
     this.activeDiff,
     this.hunks = const [],
+    this.splitRowsByHunk = const [],
     this.selectionStartIndex,
     this.selectionEndIndex,
     this.reviewComments = const [],
@@ -67,6 +73,93 @@ class GitDiffState extends Equatable {
     this.mutationError,
     this.mutationNotice,
   });
+
+  factory GitDiffState({
+    String? rootPath,
+    GitDiffScope scope = GitDiffScope.working,
+    GitDiffViewMode viewMode = GitDiffViewMode.unified,
+    bool statusLoading = false,
+    String? statusError,
+    GitStatusView? status,
+    String? selectedFilePath,
+    bool diffLoading = false,
+    String? diffError,
+    GitFileDiffView? activeDiff,
+    List<DiffHunk> hunks = const [],
+    List<List<SplitDiffRow>>? splitRowsByHunk,
+    int? selectionStartIndex,
+    int? selectionEndIndex,
+    List<ReviewCommentDraft> reviewComments = const [],
+    bool prLoading = false,
+    PrStatusView? prStatus,
+    String? prError,
+    bool mutationBusy = false,
+    String? mutationError,
+    String? mutationNotice,
+  }) {
+    final (byFile, byLine) = _indexComments(reviewComments);
+    return GitDiffState._(
+      byFile,
+      byLine,
+      rootPath: rootPath,
+      scope: scope,
+      viewMode: viewMode,
+      statusLoading: statusLoading,
+      statusError: statusError,
+      status: status,
+      selectedFilePath: selectedFilePath,
+      diffLoading: diffLoading,
+      diffError: diffError,
+      activeDiff: activeDiff,
+      hunks: hunks,
+      splitRowsByHunk: splitRowsByHunk ?? _buildSplitRowsByHunk(hunks),
+      selectionStartIndex: selectionStartIndex,
+      selectionEndIndex: selectionEndIndex,
+      reviewComments: reviewComments,
+      prLoading: prLoading,
+      prStatus: prStatus,
+      prError: prError,
+      mutationBusy: mutationBusy,
+      mutationError: mutationError,
+      mutationNotice: mutationNotice,
+    );
+  }
+
+  static (
+    Map<String, List<ReviewCommentDraft>>,
+    Map<(String, String, int), List<ReviewCommentDraft>>,
+  )
+  _indexComments(List<ReviewCommentDraft> comments) {
+    if (comments.isEmpty) {
+      return (const {}, const {});
+    }
+    final byFile = <String, List<ReviewCommentDraft>>{};
+    final byLine = <(String, String, int), List<ReviewCommentDraft>>{};
+    for (final comment in comments) {
+      (byFile[comment.filePath] ??= <ReviewCommentDraft>[]).add(comment);
+      (byLine[(comment.filePath, comment.side, comment.endLine)] ??=
+              <ReviewCommentDraft>[])
+          .add(comment);
+    }
+    return (
+      Map<String, List<ReviewCommentDraft>>.unmodifiable({
+        for (final entry in byFile.entries)
+          entry.key: List<ReviewCommentDraft>.unmodifiable(entry.value),
+      }),
+      Map<(String, String, int), List<ReviewCommentDraft>>.unmodifiable({
+        for (final entry in byLine.entries)
+          entry.key: List<ReviewCommentDraft>.unmodifiable(entry.value),
+      }),
+    );
+  }
+
+  static List<List<SplitDiffRow>> _buildSplitRowsByHunk(List<DiffHunk> hunks) {
+    if (hunks.isEmpty) return const [];
+    return List<List<SplitDiffRow>>.unmodifiable([
+      for (final hunk in hunks)
+        List<SplitDiffRow>.unmodifiable(buildSplitDiffRows(hunk)),
+    ]);
+  }
 
   GitChangedFileView? get selectedFile {
     final files = status?.files;
@@ -81,6 +174,13 @@ class GitDiffState extends Equatable {
   bool get hasLineSelection =>
       selectionStartIndex != null && selectionEndIndex != null;
 
+  int get selectedLineCount {
+    final start = selectionStartIndex;
+    final end = selectionEndIndex;
+    if (start == null || end == null) return 0;
+    return (end - start).abs() + 1;
+  }
+
   String? get effectiveBranch {
     final b = status?.branch?.trim();
     if (b != null && b.isNotEmpty) return b;
@@ -94,22 +194,16 @@ class GitDiffState extends Equatable {
     return b == null || b == 'HEAD' || b.startsWith('HEAD (');
   }
 
-  int get reviewCommentFileCount =>
-      reviewComments.map((c) => c.filePath).toSet().length;
+  int get reviewCommentFileCount => _commentsByFile.length;
 
   List<ReviewCommentDraft> commentsForFile(String filePath) =>
-      reviewComments.where((c) => c.filePath == filePath).toList();
+      _commentsByFile[filePath] ?? const [];
 
   List<ReviewCommentDraft> commentsForLine(
     String filePath, {
     required int lineNumber,
     required String side,
-  }) => reviewComments
-      .where(
-        (c) =>
-            c.filePath == filePath && c.side == side && c.endLine == lineNumber,
-      )
-      .toList();
+  }) => _commentsByLine[(filePath, side, lineNumber)] ?? const [];
 
   bool isLineSelected(int flatIndex) {
     final start = selectionStartIndex;
@@ -155,6 +249,7 @@ class GitDiffState extends Equatable {
     GitFileDiffView? activeDiff,
     bool clearActiveDiff = false,
     List<DiffHunk>? hunks,
+    List<List<SplitDiffRow>>? splitRowsByHunk,
     int? selectionStartIndex,
     int? selectionEndIndex,
     bool clearSelection = false,
@@ -170,7 +265,17 @@ class GitDiffState extends Equatable {
     String? mutationNotice,
     bool clearMutationNotice = false,
   }) {
-    return GitDiffState(
+    final nextComments = reviewComments ?? this.reviewComments;
+    final (nextCommentsByFile, nextCommentsByLine) = reviewComments != null
+        ? _indexComments(reviewComments)
+        : (_commentsByFile, _commentsByLine);
+    final nextHunks = hunks ?? this.hunks;
+    final nextSplitRows =
+        splitRowsByHunk ??
+        (hunks != null ? _buildSplitRowsByHunk(hunks) : this.splitRowsByHunk);
+    return GitDiffState._(
+      nextCommentsByFile,
+      nextCommentsByLine,
       rootPath: clearRootPath ? null : (rootPath ?? this.rootPath),
       scope: scope ?? this.scope,
       viewMode: viewMode ?? this.viewMode,
@@ -183,14 +288,15 @@ class GitDiffState extends Equatable {
       diffLoading: diffLoading ?? this.diffLoading,
       diffError: clearDiffError ? null : (diffError ?? this.diffError),
       activeDiff: clearActiveDiff ? null : (activeDiff ?? this.activeDiff),
-      hunks: hunks ?? this.hunks,
+      hunks: nextHunks,
+      splitRowsByHunk: nextSplitRows,
       selectionStartIndex: clearSelection
           ? null
           : (selectionStartIndex ?? this.selectionStartIndex),
       selectionEndIndex: clearSelection
           ? null
           : (selectionEndIndex ?? this.selectionEndIndex),
-      reviewComments: reviewComments ?? this.reviewComments,
+      reviewComments: nextComments,
       prLoading: prLoading ?? this.prLoading,
       prStatus: clearPrStatus ? null : (prStatus ?? this.prStatus),
       prError: clearPrError ? null : (prError ?? this.prError),
@@ -242,7 +348,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   int _nextCommentSeq = 0;
 
   GitDiffCubit({required this.sessionPort, this.fsRepository})
-    : super(const GitDiffState());
+    : super(const GitDiffState._({}, {}));
 
   WorkspaceFsRepository? get _fs =>
       fsRepository ?? sessionPort.currentSession.repositories?.workspaceFs;
@@ -275,6 +381,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         clearSelectedFilePath: true,
         clearActiveDiff: true,
         hunks: const [],
+        splitRowsByHunk: const [],
         clearSelection: true,
         clearStatusError: true,
         clearDiffError: true,
@@ -295,6 +402,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         scope: scope,
         clearActiveDiff: true,
         hunks: const [],
+        splitRowsByHunk: const [],
         clearSelection: true,
         clearDiffError: true,
         reviewComments: const [],
@@ -442,6 +550,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
           clearSelectedFilePath: nextSelected == null,
           clearActiveDiff: nextSelected == null,
           hunks: nextSelected == null ? const [] : state.hunks,
+          splitRowsByHunk: nextSelected == null
+              ? const []
+              : state.splitRowsByHunk,
           clearSelection: nextSelected != state.selectedFilePath,
         ),
       );
@@ -492,6 +603,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         selectedFilePath: filePath,
         clearActiveDiff: true,
         hunks: const [],
+        splitRowsByHunk: const [],
         clearSelection: true,
         clearDiffError: true,
       ),
@@ -522,11 +634,18 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       final parsed = result.binary
           ? const <DiffHunk>[]
           : parseUnifiedDiff(result.diff);
+      final splitRows = parsed.isEmpty
+          ? const <List<SplitDiffRow>>[]
+          : List<List<SplitDiffRow>>.unmodifiable([
+              for (final hunk in parsed)
+                List<SplitDiffRow>.unmodifiable(buildSplitDiffRows(hunk)),
+            ]);
       emit(
         state.copyWith(
           diffLoading: false,
           activeDiff: result,
           hunks: parsed,
+          splitRowsByHunk: splitRows,
           clearSelection: true,
         ),
       );

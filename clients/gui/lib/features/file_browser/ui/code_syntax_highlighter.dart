@@ -33,6 +33,19 @@ class CodeHighlightPalette {
       builtin: dark ? const Color(0xFF82aaff) : const Color(0xFF005cc5),
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CodeHighlightPalette &&
+          keyword == other.keyword &&
+          string == other.string &&
+          comment == other.comment &&
+          number == other.number &&
+          builtin == other.builtin;
+
+  @override
+  int get hashCode => Object.hash(keyword, string, comment, number, builtin);
 }
 
 /// Guesses the tokenizer language id from a file extension.
