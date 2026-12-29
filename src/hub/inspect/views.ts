@@ -75,6 +75,14 @@ import { usageSummaryByTicket } from './usage.ts'
 
 export { phaseOf, phasesOf, type Phase }
 
+export interface TicketFilter {
+  initiator?: string
+  phase?: string
+  project?: string
+  search?: string
+  limit?: number
+}
+
 export interface TicketView {
   id: string
   shortName: string
@@ -533,7 +541,7 @@ function buildTicketViewsFromRows(
   return rows.map((r) => ticketRowToView(c, r, usageMap, activeSnoozes, activityMap, preloaded))
 }
 
-export function tickets(c: InspectCtx, opts?: { initiator?: string }): TicketView[] {
+export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
   const rawRows = listTicketInspectRows(c.db)
   const scopedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
   const rows =
@@ -544,7 +552,40 @@ export function tickets(c: InspectCtx, opts?: { initiator?: string }): TicketVie
       : rawRows
   if (rows.length === 0) return []
   const scopedTicketIds = scopedInitiator !== undefined ? rows.map((r) => r.id) : undefined
-  return buildTicketViewsFromRows(c, rows, scopedTicketIds)
+  let views = buildTicketViewsFromRows(c, rows, scopedTicketIds)
+  if (opts?.phase?.trim()) {
+    const phases = new Set(
+      opts.phase
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean),
+    )
+    if (phases.size > 0) {
+      views = views.filter((t) => phases.has(t.phase))
+    }
+  }
+  if (opts?.project?.trim()) {
+    const target = opts.project.trim().toLowerCase()
+    views = views.filter(
+      (t) =>
+        t.project?.toLowerCase() === target ||
+        t.projectId?.toLowerCase() === target ||
+        t.scope?.toLowerCase() === target,
+    )
+  }
+  if (opts?.search?.trim()) {
+    const q = opts.search.trim().toLowerCase()
+    views = views.filter(
+      (t) =>
+        t.id.toLowerCase().includes(q) ||
+        (t.title?.toLowerCase().includes(q) ?? false) ||
+        t.shortName.toLowerCase().includes(q),
+    )
+  }
+  if (opts?.limit !== undefined) {
+    views = opts.limit > 0 ? views.slice(0, opts.limit) : []
+  }
+  return views
 }
 
 export function ticketsByIds(c: InspectCtx, ids: readonly string[]): TicketView[] {

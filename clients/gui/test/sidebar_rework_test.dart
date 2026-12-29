@@ -2,6 +2,7 @@ import 'dart:ui' show Tristate;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -2121,4 +2122,119 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'hovering a left-rail row never dips darker than its resting fill mid-transition',
+    (tester) async {
+      final ctx = await _pumpConnectedShell(
+        tester,
+        size: const Size(1440, 900),
+        macOsChrome: false,
+      );
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+
+      // Every left-rail hover surface: the main nav rows and the Settings
+      // navigation (desktop column plus its compact pill strip).
+      var highlighted = 0;
+      for (final key in const [
+        'shell.nav.cron',
+        'shell.routerEntryTile',
+        'shell.nav.work',
+      ]) {
+        highlighted += await _expectHoverNeverDipsDarker(tester, mouse, key);
+      }
+
+      await tester.tap(find.byKey(const Key('shell.openSettingsButton')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.settingsStage')), findsOneWidget);
+      for (final key in const ['shell.nav.projects', 'shell.nav.executors']) {
+        highlighted += await _expectHoverNeverDipsDarker(tester, mouse, key);
+      }
+
+      // Compact width swaps the settings column for the horizontal pill strip.
+      tester.view.physicalSize = const Size(520, 844);
+      await tester.pumpAndSettle();
+      expect(ctx.layoutCubit.state.section, NavSection.projects);
+      highlighted += await _expectHoverNeverDipsDarker(
+        tester,
+        mouse,
+        'shell.nav.fleet',
+      );
+
+      expect(
+        highlighted,
+        greaterThan(0),
+        reason: 'no probed row actually highlighted on hover',
+      );
+    },
+  );
+}
+
+/// Moves the mouse onto the row at [rowKey] and samples its whole fill
+/// transition: every frame must stay between the resting and hover fills. A
+/// `Colors.transparent` resting fill lerps through transparent black, so it
+/// flashes darker than the hover fill before settling. Returns `1` when the row
+/// actually changed fill on hover (an already-selected row keeps `active`).
+Future<int> _expectHoverNeverDipsDarker(
+  WidgetTester tester,
+  TestGesture mouse,
+  String rowKey,
+) async {
+  final row = find.byKey(Key(rowKey));
+  expect(row, findsOneWidget, reason: '$rowKey is not on screen');
+
+  await mouse.moveTo(tester.getCenter(row));
+  await tester.pump();
+  final restingLuma = _rowFillLuma(tester, row);
+
+  final samples = <double>[];
+  for (var ms = 0; ms < 140; ms += 7) {
+    await tester.pump(const Duration(milliseconds: 7));
+    samples.add(_rowFillLuma(tester, row));
+  }
+  await tester.pumpAndSettle();
+
+  final hoverLuma = _rowFillLuma(tester, row);
+  final darkest = hoverLuma < restingLuma ? hoverLuma : restingLuma;
+  final lightest = hoverLuma < restingLuma ? restingLuma : hoverLuma;
+  expect(
+    hoverLuma,
+    lessThanOrEqualTo(restingLuma + 0.5),
+    reason: '$rowKey got lighter on hover',
+  );
+  for (var i = 0; i < samples.length; i++) {
+    expect(
+      samples[i],
+      greaterThanOrEqualTo(darkest - 0.5),
+      reason: '$rowKey fill dipped darker than hover at ${i * 7}ms',
+    );
+    expect(
+      samples[i],
+      lessThanOrEqualTo(lightest + 0.5),
+      reason: '$rowKey fill overshot resting at ${i * 7}ms',
+    );
+  }
+
+  await mouse.moveTo(Offset.zero);
+  await tester.pumpAndSettle();
+  return hoverLuma < restingLuma - 0.5 ? 1 : 0;
+}
+
+/// Luminance of the row's own animated background fill.
+double _rowFillLuma(WidgetTester tester, Finder row) {
+  final decoration = tester
+      .widgetList<Container>(
+        find.descendant(of: row, matching: find.byType(Container)),
+      )
+      .map((container) => container.decoration)
+      .whereType<BoxDecoration>()
+      .firstWhere((box) => box.color != null);
+  final color = decoration.color!;
+  return (0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b) *
+          255 *
+          color.a +
+      255 * (1 - color.a);
 }

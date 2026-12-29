@@ -302,7 +302,7 @@ export async function plugin(o: Opts, rest: string[]): Promise<number> {
     if (!arg || extra.length > 0) {
       throw new UsageError('superagent plugin remove <id> [--dir <dir>] [--force] [--json]')
     }
-    const res = installer.remove({ id: arg, force: o.force })
+    const res = await installer.remove({ id: arg, force: o.force })
     if (o.json) {
       print(res)
     } else if (res.ok) {
@@ -333,7 +333,7 @@ export async function plugin(o: Opts, rest: string[]): Promise<number> {
     if (!arg || extra.length > 0) {
       throw new UsageError('superagent plugin logs <id> [--dir <dir>] [--tail <bytes>] [--json]')
     }
-    const res = installer.readInstallLog(arg, { tailBytes: parseTailBytes(extOpts.tail) })
+    const res = await installer.readInstallLog(arg, { tailBytes: parseTailBytes(extOpts.tail) })
     if (o.json) {
       print(res)
     } else if (!res.ok) {

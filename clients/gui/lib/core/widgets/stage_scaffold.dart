@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'live_status_region.dart';
 import 'search_result_status.dart';
 import 'semantic_heading.dart';
 
@@ -183,6 +184,73 @@ class StageReadOnlyBanner extends StatelessWidget {
         style: theme.typography.body.xs.copyWith(
           color: theme.colors.mutedForeground,
         ),
+      ),
+    );
+  }
+}
+
+/// Consistent warning banner for degraded or unsupported Hub capabilities.
+/// Wraps only the message text in [LiveStatusRegion] so interactive retry
+/// controls remain accessible outside `excludeSemantics: true`.
+class StageWarningBanner extends StatelessWidget {
+  final String message;
+  final VoidCallback? onRetry;
+  final String retryLabel;
+  final Key? retryKey;
+
+  const StageWarningBanner({
+    super.key,
+    required this.message,
+    this.onRetry,
+    this.retryLabel = '重新检测',
+    this.retryKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: tokens.statusWarningSurface,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        border: Border.all(color: tokens.statusWarningBorder),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            FLucideIcons.triangleAlert,
+            size: 15,
+            color: tokens.statusWarning,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: LiveStatusRegion(
+              label: message,
+              kind: LiveStatusKind.alert,
+              child: Text(
+                message,
+                style: theme.typography.body.xs.copyWith(
+                  color: tokens.statusWarning,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+          if (onRetry != null) ...[
+            const SizedBox(width: 8),
+            FButton(
+              key: retryKey,
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: onRetry,
+              child: Text(retryLabel),
+            ),
+          ],
+        ],
       ),
     );
   }

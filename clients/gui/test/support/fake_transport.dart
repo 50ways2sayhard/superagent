@@ -1081,6 +1081,8 @@ class FakeTransport implements SuperAgentTransport {
             path: project.path,
             gitUrl: project.gitUrl,
             branch: project.branch,
+            isolation: project.isolation,
+            baseBranch: project.baseBranch,
             ownerRole: project.ownerRole,
             description: project.description,
           );
@@ -2287,6 +2289,7 @@ class FakeTransport implements SuperAgentTransport {
 
   List<HookConfigView> currentHooks = [];
   bool hooksConfigurable = true;
+  int? hooksStatusCode;
   List<HookRunView> currentHookRuns = [];
   Map<String, String> hookRunLogs = {};
 
@@ -2296,6 +2299,9 @@ class FakeTransport implements SuperAgentTransport {
     String? project,
   }) async {
     calls.add('hooks');
+    if (hooksStatusCode != null) {
+      throw SuperAgentApiException(hooksStatusCode!, 'no such endpoint');
+    }
     final filtered = currentHooks.where((h) {
       if (projectId == null && project == null) return true;
       if (h.scope != 'project') return false;
@@ -2341,6 +2347,9 @@ class FakeTransport implements SuperAgentTransport {
     int? limit,
   }) async {
     calls.add('hooks/runs');
+    if (hooksStatusCode != null) {
+      throw SuperAgentApiException(hooksStatusCode!, 'no such endpoint');
+    }
     return currentHookRuns.where((r) {
       if (planId != null && r.planId != planId) return false;
       if (hookId != null && r.hookId != hookId) return false;

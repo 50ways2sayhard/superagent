@@ -4,7 +4,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { resolvePluginEntryDir } from '../../src/adapters/sources/plugin/discovery.ts'
 import {
@@ -188,12 +197,12 @@ test('PluginInstaller handles preview, managed local + tarball install, setup lo
   assert.equal(inst1.plugin.version, '1.0.0')
   assert.equal(inst1.plugin.installMeta?.mode, 'managed')
   assert.equal(existsSync(join(pluginsDir, 'demo-plug', 'setup-done.txt')), true)
-  const log1 = installer.readInstallLog('demo-plug')
+  const log1 = await installer.readInstallLog('demo-plug')
   assert.equal(log1.ok, true)
   assert.match(log1.content, /setup ran/)
 
   // 3) Checksum stays deterministic and ignores install.json / install.log
-  const csum1 = computePluginChecksum(join(pluginsDir, 'demo-plug'))
+  const csum1 = await computePluginChecksum(join(pluginsDir, 'demo-plug'))
   assert.match(csum1, /^sha256:/)
 
   // 4) Install from .tgz archive
@@ -239,13 +248,13 @@ test('PluginInstaller handles preview, managed local + tarball install, setup lo
   assert.equal(linkRes.plugin.installMeta?.mode, 'link')
   assert.equal(existsSync(join(pluginsDir, 'dev-linked', 'install.json')), true)
   assert.equal(existsSync(join(pluginsDir, 'dev-linked', 'index.mjs')), false)
-  const blockedRm = installer.remove({
+  const blockedRm = await installer.remove({
     id: 'dev-linked',
     findActiveIntegrations: () => ['my-inst'],
   })
   assert.equal(blockedRm.ok, false)
   assert.equal(blockedRm.status, 409)
-  const okRm = installer.remove({ id: 'dev-linked', force: true })
+  const okRm = await installer.remove({ id: 'dev-linked', force: true })
   assert.equal(okRm.ok, true)
   assert.equal(existsSync(join(pluginsDir, 'dev-linked')), false)
   assert.equal(existsSync(join(linkDir, 'plugin.yaml')), true)
@@ -285,7 +294,10 @@ entry:
   const preRes = await prereqInstaller.install({ source: prereqDir, runPrerequisites: true })
   assert.equal(preRes.ok, true, preRes.error ?? '')
   assert.ok(executedCommands.some((c) => c.includes('echo installing-fake-tool')))
-  assert.match(prereqInstaller.readInstallLog('prereq-plug').content, /installing-fake-tool/)
+  assert.match(
+    (await prereqInstaller.readInstallLog('prereq-plug')).content,
+    /installing-fake-tool/,
+  )
 })
 
 test('Hub /api/v1/plugins/* API performs install, hot-update (zero Hub restart), remove guard, and logs', async (t) => {
@@ -425,12 +437,12 @@ test('PluginInstaller and resolvePluginEntryDir reject path traversal and malfor
     await assert.rejects(() => installer.runSetup({ id: badId }), /invalid plugin id/)
     await assert.rejects(() => installer.update({ id: badId }), /invalid plugin id/)
 
-    const rmRes = installer.remove({ id: badId, force: true })
+    const rmRes = await installer.remove({ id: badId, force: true })
     assert.equal(rmRes.ok, false)
     assert.equal(rmRes.status, 400)
     assert.match(rmRes.error ?? '', /invalid plugin id/)
 
-    const logRes = installer.readInstallLog(badId)
+    const logRes = await installer.readInstallLog(badId)
     assert.equal(logRes.ok, false)
     assert.equal(logRes.status, 400)
     assert.equal(logRes.content, '')
@@ -442,12 +454,12 @@ test('PluginInstaller and resolvePluginEntryDir reject path traversal and malfor
   assert.equal(existsSync(join(canaryDir, 'install.log')), true)
 
   // Syntactically valid missing plugin ID still returns 404
-  const missingRm = installer.remove({ id: 'Missing-Plugin' })
+  const missingRm = await installer.remove({ id: 'Missing-Plugin' })
   assert.equal(missingRm.ok, false)
   assert.equal(missingRm.status, 404)
   assert.equal(missingRm.id, 'missing-plugin')
 
-  const missingLog = installer.readInstallLog('Missing-Plugin')
+  const missingLog = await installer.readInstallLog('Missing-Plugin')
   assert.equal(missingLog.ok, false)
   assert.equal(missingLog.status, 404)
   assert.equal(missingLog.id, 'missing-plugin')
@@ -695,7 +707,7 @@ entry:
   assert.equal(setupRes.plugin.prerequisiteStatus?.[0]?.status, 'ok')
   assert.equal(existsSync(join(pluginsDir, 'setup-prereq', 'setup-ran.txt')), true)
   assert.equal(setupRes.installLogPath, join(pluginsDir, 'setup-prereq', 'install.log'))
-  const prereqLog = prereqInstaller.readInstallLog('setup-prereq').content
+  const prereqLog = (await prereqInstaller.readInstallLog('setup-prereq')).content
   assert.match(prereqLog, /installed fake-cli/)
   assert.match(prereqLog, /setup-step-ok/)
 
@@ -833,7 +845,10 @@ entry:
   assert.equal(reqFailRes.installedDir, join(pluginsDir, 'req-fail-plug'))
   assert.equal(reqFailRes.installLogPath, join(pluginsDir, 'req-fail-plug', 'install.log'))
   assert.equal(existsSync(join(pluginsDir, 'req-fail-plug', 'should-not-exist.txt')), false)
-  assert.match(reqFailInstaller.readInstallLog('req-fail-plug').content, /required prereq boom/)
+  assert.match(
+    (await reqFailInstaller.readInstallLog('req-fail-plug')).content,
+    /required prereq boom/,
+  )
 
   // 4) Setup step failure writes failure log to entryDir/install.log and returns error
   const setupFailSrc = join(root, 'setup-fail-src')
@@ -859,7 +874,10 @@ entry:
   assert.match(setupFailRes.error ?? '', /setup step boom/)
   assert.equal(setupFailRes.installedDir, join(pluginsDir, 'setup-fail-plug'))
   assert.equal(setupFailRes.installLogPath, join(pluginsDir, 'setup-fail-plug', 'install.log'))
-  assert.match(setupFailInstaller.readInstallLog('setup-fail-plug').content, /setup step boom/)
+  assert.match(
+    (await setupFailInstaller.readInstallLog('setup-fail-plug')).content,
+    /setup step boom/,
+  )
 })
 
 test('PluginInstaller.runSetup runs setup in linked source dir while writing logs to entryDir', async () => {
@@ -915,4 +933,107 @@ test('PluginInstaller.runSetup runs setup in linked source dir while writing log
   assert.match(failRes.error ?? '', /linked setup failed/)
   assert.equal(existsSync(join(linkSrcDir, 'install.log')), false)
   assert.match(readFileSync(join(entryDir, 'install.log'), 'utf8'), /linked setup failed/)
+})
+
+test('computePluginChecksum matches legacy synchronous SHA-256 framing byte-for-byte', async () => {
+  const root = tempDir('sa-checksum-parity-')
+  mkdirSync(join(root, 'b-dir', 'nested'), { recursive: true })
+  mkdirSync(join(root, 'a-dir'), { recursive: true })
+  mkdirSync(join(root, '.git'), { recursive: true })
+  mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true })
+
+  // Files across nested directories, empty file, and multi-chunk binary/text file (> 64 KiB)
+  writeFileSync(join(root, 'plugin.yaml'), 'id: parity-test\nname: Parity\n', 'utf8')
+  writeFileSync(join(root, 'a-dir', 'empty.txt'), '')
+  writeFileSync(join(root, 'a-dir', 'z.txt'), 'alpha-z\n', 'utf8')
+  writeFileSync(join(root, 'b-dir', 'nested', 'large.bin'), Buffer.alloc(192 * 1024, 0x5a))
+
+  // Skipped entries must not affect the digest
+  writeFileSync(join(root, 'install.json'), '{"mode":"managed"}\n', 'utf8')
+  writeFileSync(join(root, 'install.log'), 'ignored log\n', 'utf8')
+  writeFileSync(join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+  writeFileSync(join(root, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n', 'utf8')
+
+  // Reference synchronous algorithm matching the original implementation
+  const skip = new Set(['install.json', 'install.log', '.git', 'node_modules'])
+  const refHash = createHash('sha256')
+  const walkSync = (cur: string, relBase: string) => {
+    const entries = readdirSync(cur).sort((a, b) => a.localeCompare(b))
+    for (const name of entries) {
+      if (skip.has(name)) continue
+      const full = join(cur, name)
+      const rel = relBase ? `${relBase}/${name}` : name
+      const st = statSync(full)
+      if (st.isDirectory()) {
+        refHash.update(`D:${rel}\0`)
+        walkSync(full, rel)
+      } else if (st.isFile()) {
+        refHash.update(`F:${rel}\0`)
+        refHash.update(readFileSync(full))
+        refHash.update('\0')
+      }
+    }
+  }
+  walkSync(root, '')
+  const expected = `sha256:${refHash.digest('hex')}`
+
+  const actual = await computePluginChecksum(root)
+  assert.equal(actual, expected)
+
+  // Mutating skipped files must keep checksum unchanged
+  writeFileSync(join(root, 'install.log'), 'changed ignored log\n', 'utf8')
+  assert.equal(await computePluginChecksum(root), expected)
+})
+
+test('PluginInstaller.readInstallLog returns exact trailing bytes and truncated flag across file sizes', async () => {
+  const root = tempDir('sa-log-tail-')
+  const pluginsDir = join(root, 'plugins')
+  const entryDir = join(pluginsDir, 'tail-plug')
+  mkdirSync(entryDir, { recursive: true })
+  const logPath = join(entryDir, 'install.log')
+
+  const installer = new PluginInstaller({ pluginsDir, platform: 'linux' })
+
+  // 1) Empty file
+  writeFileSync(logPath, '', 'utf8')
+  const emptyRes = await installer.readInstallLog('tail-plug', { tailBytes: 1024 })
+  assert.equal(emptyRes.ok, true)
+  assert.equal(emptyRes.truncated, false)
+  assert.equal(emptyRes.content, '')
+  assert.equal(emptyRes.logPath, logPath)
+
+  // 2) File smaller than tailBytes
+  const smallText = 'line-1\nline-2\nsmall-log\n'
+  writeFileSync(logPath, smallText, 'utf8')
+  const smallRes = await installer.readInstallLog('tail-plug', { tailBytes: 1024 })
+  assert.equal(smallRes.ok, true)
+  assert.equal(smallRes.truncated, false)
+  assert.equal(smallRes.content, smallText)
+
+  // 3) File exact length equal to tailBytes (not truncated)
+  const exactText = 'E'.repeat(1024)
+  writeFileSync(logPath, exactText, 'utf8')
+  const exactRes = await installer.readInstallLog('tail-plug', { tailBytes: 1024 })
+  assert.equal(exactRes.ok, true)
+  assert.equal(exactRes.truncated, false)
+  assert.equal(exactRes.content, exactText)
+
+  // 4) File larger than tailBytes returns exact trailing bytes with truncated: true
+  const prefix = 'A'.repeat(300 * 1024)
+  const tail = `TAIL-START-${'Z'.repeat(1000)}-TAIL-END\n`
+  const full = prefix + tail
+  writeFileSync(logPath, full, 'utf8')
+
+  const customTail = await installer.readInstallLog('tail-plug', { tailBytes: 512 })
+  assert.equal(customTail.ok, true)
+  assert.equal(customTail.truncated, true)
+  assert.equal(Buffer.byteLength(customTail.content, 'utf8'), 512)
+  assert.equal(customTail.content, full.slice(-512))
+
+  // Default tailBytes (16 KiB)
+  const defaultTail = await installer.readInstallLog('tail-plug')
+  assert.equal(defaultTail.ok, true)
+  assert.equal(defaultTail.truncated, true)
+  assert.equal(Buffer.byteLength(defaultTail.content, 'utf8'), 16 * 1024)
+  assert.equal(defaultTail.content, full.slice(-(16 * 1024)))
 })

@@ -149,6 +149,7 @@ class _HooksStageState extends State<HooksStage> {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;
+    final hooksSupported = widget.gov.hooksSupported;
     final parsedQuery = parseHookSearchQuery(_searchQuery);
     final hooks = widget.gov.hooks;
     final filtered = hooks
@@ -173,7 +174,7 @@ class _HooksStageState extends State<HooksStage> {
           title: lifecycleHooksLabel,
           itemCount: hooks.length,
           subtitle: '配置工作区默认生命周期规则（全局或项目默认），在计划验收通过或取消后自动执行清理脚本。',
-          primaryAction: isAdmin
+          primaryAction: isAdmin && hooksSupported
               ? StageHeaderAction(
                   key: const Key('shell.hooks.createButton'),
                   label: '新建$hookTabLabel',
@@ -182,6 +183,18 @@ class _HooksStageState extends State<HooksStage> {
               : null,
         ),
         const SizedBox(height: 12),
+        if (!hooksSupported) ...[
+          StageWarningBanner(
+            key: const Key('shell.hooks.unsupportedBanner'),
+            message:
+                '当前连接的 Hub 版本不支持$lifecycleHooksLabel接口（返回 404/501）。请升级并重启 Hub（例如运行 superagent daemon restart）后重新检测。',
+            retryKey: const Key('shell.hooks.unsupportedBanner.retry'),
+            onRetry: () => context.read<GovernanceBloc>().add(
+              const GovernanceHooksReloadRequested(),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (!isAdmin) ...[
           const StageReadOnlyBanner(
             message: '当前为只读视图（仅管理员可新建、修改或删除$hookTabLabel）',
@@ -254,15 +267,23 @@ class _HooksStageState extends State<HooksStage> {
           isLoading: widget.gov.isLoading && hooks.isEmpty,
           isEmpty: hooks.isEmpty,
           skeletonKey: const Key('shell.hooks.loading'),
-          emptyBuilder: (_) => StageEmptyCard.roleAware(
-            cardKey: const Key('shell.hooks.empty'),
-            icon: FLucideIcons.webhook,
-            title: '暂未配置$hookTabLabel',
-            isAdmin: isAdmin,
-            adminDescription:
-                '点击右上角「新建$hookTabLabel」为项目或全局添加清理脚本，验收通过或取消后将自动执行并回报结果。',
-            readOnlyDescription: '暂未配置生命周期$hookTabLabel，请联系管理员添加。',
-          ),
+          emptyBuilder: (_) => !hooksSupported
+              ? StageEmptyCard(
+                  cardKey: const Key('shell.hooks.unsupportedEmpty'),
+                  icon: FLucideIcons.triangleAlert,
+                  title: '当前 Hub 暂不支持$lifecycleHooksLabel',
+                  description:
+                      '请升级并重启 Hub（superagent daemon restart）后，即可在此配置全局或项目级$lifecycleHooksLabel。',
+                )
+              : StageEmptyCard.roleAware(
+                  cardKey: const Key('shell.hooks.empty'),
+                  icon: FLucideIcons.webhook,
+                  title: '暂未配置$hookTabLabel',
+                  isAdmin: isAdmin,
+                  adminDescription:
+                      '点击右上角「新建$hookTabLabel」为项目或全局添加清理脚本，验收通过或取消后将自动执行并回报结果。',
+                  readOnlyDescription: '暂未配置生命周期$hookTabLabel，请联系管理员添加。',
+                ),
           contentBuilder: (_) => filtered.isEmpty
               ? StageEmptyCard(
                   cardKey: const Key('shell.hooks.emptyFiltered'),

@@ -13,13 +13,38 @@ import { createClientApi } from '../../src/api/http.ts'
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import { ShellHookRunner } from '../../src/adapters/hooks/runner.ts'
 import { loadHooksFile, saveHooksFile, validateHooks } from '../../src/config/hooks.ts'
-import { normalizeHookCwd, resolveEffectivePlanHooks } from '../../src/hub/services/hooks.ts'
+import {
+  enqueuePlanHooksInTx,
+  normalizeHookCwd,
+  resolveEffectivePlanHooks,
+} from '../../src/hub/services/hooks.ts'
 import { planEngine } from '../../src/hub/orchestration/plans/plan-sessions.ts'
 import { openStore, tx } from '../../src/hub/store/db.ts'
 import { getPlanDetail, PLAN_STATUS_CODE } from '../../src/hub/orchestration/plans/plans.ts'
 import { EFFECT_PRIORITY, insertEffect } from '../../src/hub/repos/effects.ts'
-import { getHookRunCwdById, insertHookRun } from '../../src/hub/repos/hooks.ts'
-import { updatePlanStatus } from '../../src/hub/repos/plans.ts'
+import {
+  getHookRunCwdById,
+  insertHookRun,
+  upsertPlanHook,
+  upsertPlanTarget,
+} from '../../src/hub/repos/hooks.ts'
+import { setState } from '../../src/hub/repos/kv.ts'
+import {
+  bindPlanStepTicket,
+  getPlanById,
+  getPlanStepByKey,
+  insertPlan,
+  replacePlanStepsAndDeps,
+  updatePlanStatus,
+} from '../../src/hub/repos/plans.ts'
+import {
+  insertTicket,
+  listPlanTickets,
+  listPlanTicketsForPlans,
+  markTicketArchived,
+  markTicketEnded,
+  updateTicketPhase,
+} from '../../src/hub/repos/tickets.ts'
 import { readConversationPage, planConversationScope } from '../../src/hub/store/conversation.ts'
 import type { HookConfig, HookContextPayload, HookRunnerPort } from '../../src/protocol/hooks.ts'
 import type { ProjectConfig, RoleConfig } from '../../src/config/defaults.ts'
@@ -1595,4 +1620,445 @@ test('getHookRunCwdById selects cwd directly without parsing JSON columns', () =
   } finally {
     db.close()
   }
+})
+
+test('enqueuePlanHooksInTx persists identical context_json for skipped and pending hooks across step tickets, ad-hoc tickets, missing titles, and null phases', () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const projPath = '/tmp/driver-proj'
+  const projects: ProjectConfig[] = [
+    { id: 'prj_orchestrator', name: 'driver', kind: 'local', path: projPath },
+  ]
+  const hooks: HookConfig[] = [
+    {
+      id: 'h-pending',
+      name: 'Pending Hook',
+      enabled: true,
+      scope: 'project',
+      projectId: 'prj_orchestrator',
+      project: 'driver',
+      on: ['plan.completed'],
+      priority: 10,
+      action: { type: 'command', command: 'echo pending', cwd: 'project', timeoutMs: 5_000 },
+      visibility: 'summary',
+      vars: { env: 'prod', shared: 'a' },
+    },
+    {
+      id: 'h-user-skip',
+      name: 'Skipped Hook',
+      enabled: true,
+      scope: 'global',
+      on: ['plan.completed'],
+      priority: 20,
+      action: { type: 'command', command: 'echo skip', cwd: 'hub_dir', timeoutMs: 5_000 },
+      visibility: 'silent',
+      vars: { shared: 'b' },
+    },
+    {
+      id: 'h-disabled',
+      name: 'Disabled Hook',
+      enabled: false,
+      scope: 'global',
+      on: ['plan.completed'],
+      priority: 30,
+      action: { type: 'command', command: 'echo disabled', cwd: 'hub_dir', timeoutMs: 5_000 },
+      visibility: 'silent',
+    },
+  ]
+
+  try {
+    const planId = tx(db, () => {
+      const id = insertPlan(db, {
+        sessionId: 'ps_ctx_test',
+        slug: 'ctx-fidelity-plan',
+        title: 'Context Fidelity Plan',
+        summary: 'Verify byte-identical context_json',
+        bodyMarkdown: '# Plan',
+        status: PLAN_STATUS_CODE.completed,
+        projectId: 'prj_orchestrator',
+        projectName: 'driver',
+        authorRole: null,
+        orchestratorRoleId: null,
+        orchestratorRole: null,
+        planningTicketId: null,
+        initiator: 'alice',
+        syncToProjectFile: false,
+        createdAt: now,
+        updatedAt: now,
+      })
+
+      replacePlanStepsAndDeps(db, id, [
+        {
+          stepKey: 'step-1',
+          title: 'Step One',
+          description: 'First step',
+          role: 'coder',
+          dependsOn: [],
+        },
+        {
+          stepKey: 'step-2',
+          title: 'Step Two',
+          description: 'Second step',
+          role: 'coder',
+          dependsOn: [],
+        },
+      ])
+      const step1 = getPlanStepByKey(db, id, 'step-1')!
+      const step2 = getPlanStepByKey(db, id, 'step-2')!
+
+      const baseTicket = {
+        mandate: { kind: 'explicit' },
+        channel: { source: 'gui', threadId: 'th-1' },
+        placement: {
+          capability: 'coder.high',
+          dataClass: 'internal',
+          initiator: 'alice',
+          source: 'gui',
+        },
+        planId: id,
+      }
+
+      // 1. Step ticket with explicit phase and title.
+      insertTicket(db, {
+        ...baseTicket,
+        id: 't_step_titled',
+        shortName: 'step-1',
+        planStepId: step1.id,
+        createdAt: now + 1,
+      })
+      bindPlanStepTicket(db, step1.id, 't_step_titled')
+      updateTicketPhase(db, 't_step_titled', 'person/review')
+      setState(db, 'ticket_title:t_step_titled', 'Implement batch lookup')
+
+      // 2. Step ticket with null phase, ended, and missing title.
+      insertTicket(db, {
+        ...baseTicket,
+        id: 't_step_ended',
+        shortName: 'step-2',
+        planStepId: step2.id,
+        createdAt: now + 2,
+      })
+      bindPlanStepTicket(db, step2.id, 't_step_ended')
+      markTicketEnded(db, 't_step_ended', 'completed')
+
+      // 3. Ad-hoc ticket with null phase, archived, and title.
+      insertTicket(db, {
+        ...baseTicket,
+        id: 't_adhoc_archived',
+        shortName: 'adhoc-1',
+        createdAt: now + 3,
+      })
+      markTicketArchived(db, 't_adhoc_archived', { by: 'alice', at: now + 3 })
+      setState(db, 'ticket_title:t_adhoc_archived', 'Ad-hoc cleanup')
+
+      // 4. Ad-hoc ticket with null phase, live (working fallback), and missing title.
+      insertTicket(db, {
+        ...baseTicket,
+        id: 't_adhoc_working',
+        shortName: 'adhoc-2',
+        createdAt: now + 4,
+      })
+
+      upsertPlanTarget(db, {
+        planId: id,
+        key: 'ws-main',
+        path: '/tmp/ws-main',
+        kind: 'workspace',
+        note: 'Main repo',
+        baseline: { method: 'git', ref: 'abc123', capturedAt: now },
+        createdBy: 'alice',
+        now,
+      })
+      upsertPlanTarget(db, {
+        planId: id,
+        key: 'tmp-out',
+        path: '/tmp/out',
+        kind: 'output',
+        createdBy: 'alice',
+        now: now + 1,
+      })
+
+      upsertPlanHook(db, {
+        id: 'h-agent-unapproved',
+        planId: id,
+        kind: 'custom',
+        name: 'Agent Hook',
+        enabled: true,
+        on: ['plan.completed'],
+        priority: 25,
+        command: 'echo agent',
+        cwd: 'project',
+        timeoutMs: 5_000,
+        visibility: 'summary',
+        vars: { agentVar: '1' },
+        source: 'agent',
+        approved: false,
+        createdAt: now,
+        updatedAt: now,
+      })
+
+      return id
+    })
+
+    // Verify listPlanTickets and listPlanTicketsForPlans both expose phase consistently.
+    const singlePlanTickets = listPlanTickets(db, planId)
+    const batchPlanTickets = listPlanTicketsForPlans(db, [planId]).get(planId)
+    assert.deepEqual(batchPlanTickets, singlePlanTickets)
+    assert.deepEqual(
+      singlePlanTickets.map((t) => [t.id, t.phase]),
+      [
+        ['t_step_titled', 'person/review'],
+        ['t_step_ended', null],
+        ['t_adhoc_archived', null],
+        ['t_adhoc_working', null],
+      ],
+    )
+
+    const planRow = getPlanById(db, planId)!
+    const res = tx(db, () =>
+      enqueuePlanHooksInTx(
+        { db, now: () => now, projects, lifecycleHooks: hooks, hubDir: '/tmp/hub' },
+        planRow,
+        'plan.completed',
+        { by: 'alice', skipHookIds: ['h-user-skip'] },
+      ),
+    )
+
+    assert.equal(res.enqueuedRunIds.length, 1)
+    assert.equal(res.skippedRunIds.length, 2)
+
+    const rows = db
+      .prepare('SELECT id, hook_id, status, context_json FROM hook_run WHERE plan_id = ?')
+      .all(planId) as { id: string; hook_id: string; status: string; context_json: string }[]
+    const byHookId = new Map(rows.map((r) => [r.hook_id, r]))
+    assert.equal(byHookId.has('h-disabled'), false)
+
+    const sharedExpected = {
+      plan: {
+        id: planId,
+        slug: 'ctx-fidelity-plan',
+        title: 'Context Fidelity Plan',
+        status: 'completed',
+        initiator: 'alice',
+      },
+      project: {
+        id: 'prj_orchestrator',
+        name: 'driver',
+        kind: 'local',
+        dir: projPath,
+      },
+      tickets: [
+        {
+          id: 't_step_titled',
+          stepKey: 'step-1',
+          phase: 'person/review',
+          title: 'Implement batch lookup',
+        },
+        {
+          id: 't_step_ended',
+          stepKey: 'step-2',
+          phase: 'ended',
+        },
+        {
+          id: 't_adhoc_archived',
+          phase: 'archived',
+          title: 'Ad-hoc cleanup',
+        },
+        {
+          id: 't_adhoc_working',
+          phase: 'working',
+        },
+      ],
+      targets: [
+        {
+          key: 'ws-main',
+          path: '/tmp/ws-main',
+          kind: 'workspace' as const,
+          note: 'Main repo',
+          baseline: { method: 'git', ref: 'abc123', capturedAt: now },
+        },
+        {
+          key: 'tmp-out',
+          path: '/tmp/out',
+          kind: 'output' as const,
+        },
+      ],
+    }
+
+    const expectedByHook: Record<
+      string,
+      { status: string; hookName: string; vars: Record<string, string> }
+    > = {
+      'h-pending': {
+        status: 'pending',
+        hookName: 'Pending Hook',
+        vars: { env: 'prod', shared: 'a' },
+      },
+      'h-user-skip': { status: 'skipped', hookName: 'Skipped Hook', vars: { shared: 'b' } },
+      'h-agent-unapproved': { status: 'skipped', hookName: 'Agent Hook', vars: { agentVar: '1' } },
+    }
+
+    for (const [hookId, exp] of Object.entries(expectedByHook)) {
+      const row = byHookId.get(hookId)!
+      assert.equal(row.status, exp.status)
+      const expectedPayload: HookContextPayload = {
+        hookId,
+        hookName: exp.hookName,
+        runId: row.id,
+        event: 'plan.completed',
+        triggeredAt: now,
+        triggeredBy: 'alice',
+        plan: sharedExpected.plan,
+        project: sharedExpected.project,
+        tickets: sharedExpected.tickets,
+        targets: sharedExpected.targets,
+        vars: exp.vars,
+      }
+      assert.equal(row.context_json, JSON.stringify(expectedPayload))
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('enqueuePlanHooksInTx executes constant read queries across ticket and hook counts and skips context reads when no hooks are runnable', () => {
+  const now = 1_700_000_000_000
+  const projPath = '/tmp/driver-bench'
+  const projects: ProjectConfig[] = [
+    { id: 'prj_orchestrator', name: 'driver', kind: 'local', path: projPath },
+  ]
+
+  function makeHooks(count: number, opts?: { enabled?: boolean; command?: string }): HookConfig[] {
+    return Array.from({ length: count }, (_, i) => ({
+      id: `hook-${i}`,
+      name: `Hook ${i}`,
+      enabled: opts?.enabled ?? true,
+      scope: 'global' as const,
+      on: ['plan.completed' as const],
+      priority: 10 + i,
+      action: {
+        type: 'command' as const,
+        command: opts?.command ?? `echo hook-${i}`,
+        cwd: 'project',
+        timeoutMs: 5_000,
+      },
+      visibility: 'silent' as const,
+      vars: { idx: String(i) },
+    }))
+  }
+
+  function measureReads(ticketCount: number, hooks: HookConfig[]) {
+    const db = openStore(':memory:')
+    try {
+      const planId = tx(db, () => {
+        const id = insertPlan(db, {
+          sessionId: `ps_q_${ticketCount}_${hooks.length}`,
+          slug: `plan-${ticketCount}-${hooks.length}`,
+          title: `Plan ${ticketCount}`,
+          summary: '',
+          bodyMarkdown: '',
+          status: PLAN_STATUS_CODE.completed,
+          projectId: 'prj_orchestrator',
+          projectName: 'driver',
+          authorRole: null,
+          orchestratorRoleId: null,
+          orchestratorRole: null,
+          planningTicketId: null,
+          initiator: 'alice',
+          syncToProjectFile: false,
+          createdAt: now,
+          updatedAt: now,
+        })
+        if (ticketCount > 0) {
+          replacePlanStepsAndDeps(db, id, [
+            {
+              stepKey: 'step-0',
+              title: 'Step 0',
+              description: 'First step',
+              role: 'coder',
+              dependsOn: [],
+            },
+          ])
+        }
+        const firstStep = ticketCount > 0 ? getPlanStepByKey(db, id, 'step-0') : undefined
+        for (let i = 0; i < ticketCount; i++) {
+          const tid = `t_${i}`
+          insertTicket(db, {
+            id: tid,
+            shortName: `t-${i}`,
+            mandate: { kind: 'explicit' },
+            channel: { source: 'gui', threadId: `th-${i}` },
+            placement: {
+              capability: 'coder.high',
+              dataClass: 'internal',
+              initiator: 'alice',
+              source: 'gui',
+            },
+            planId: id,
+            ...(i === 0 && firstStep ? { planStepId: firstStep.id } : {}),
+            createdAt: now + i,
+          })
+          if (i === 0 && firstStep) bindPlanStepTicket(db, firstStep.id, tid)
+          updateTicketPhase(db, tid, 'working')
+          setState(db, `ticket_title:${tid}`, `Ticket ${i}`)
+        }
+        return id
+      })
+
+      const planRow = getPlanById(db, planId)!
+      const selectSqls: string[] = []
+      const origPrepare = db.prepare.bind(db)
+      db.prepare = ((sql: string) => {
+        if (/^\s*SELECT\b/i.test(sql)) selectSqls.push(sql)
+        return origPrepare(sql)
+      }) as typeof db.prepare
+
+      let result: ReturnType<typeof enqueuePlanHooksInTx>
+      try {
+        result = tx(db, () =>
+          enqueuePlanHooksInTx(
+            { db, now: () => now, projects, lifecycleHooks: hooks, hubDir: '/tmp/hub' },
+            planRow,
+            'plan.completed',
+            { by: 'alice' },
+          ),
+        )
+      } finally {
+        db.prepare = origPrepare
+      }
+
+      return { selectSqls, result }
+    } finally {
+      db.close()
+    }
+  }
+
+  // Disabled or blank-command hooks must run zero context queries (only plan_hook + plan_hook_context).
+  const disabledRun = measureReads(25, [
+    ...makeHooks(2, { enabled: false }),
+    ...makeHooks(1, { enabled: true, command: '   ' }),
+  ])
+  assert.equal(disabledRun.result.enqueuedRunIds.length, 0)
+  assert.equal(disabledRun.result.skippedRunIds.length, 0)
+  assert.equal(disabledRun.selectSqls.length, 2)
+  assert.equal(
+    disabledRun.selectSqls.some((s) => /\b(plan_step|ticket|hub_state|plan_target)\b/i.test(s)),
+    false,
+  )
+
+  // Zero tickets skips the hub_state batch lookup completely.
+  const zeroTicketsRun = measureReads(0, makeHooks(3))
+  assert.equal(zeroTicketsRun.result.enqueuedRunIds.length, 3)
+  assert.equal(
+    zeroTicketsRun.selectSqls.some((s) => /\bhub_state\b/i.test(s)),
+    false,
+  )
+
+  // 51 tickets x 3 hooks and 100 tickets x 5 hooks execute the exact same constant number of SELECTs.
+  const run51x3 = measureReads(51, makeHooks(3))
+  const run100x5 = measureReads(100, makeHooks(5))
+  assert.equal(run51x3.result.enqueuedRunIds.length, 3)
+  assert.equal(run100x5.result.enqueuedRunIds.length, 5)
+  assert.equal(run51x3.selectSqls.length, 7)
+  assert.equal(run100x5.selectSqls.length, 7)
 })
