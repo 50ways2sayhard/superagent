@@ -9,6 +9,7 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
@@ -778,8 +779,8 @@ class _PluginsStageState extends State<PluginsStage> {
                       border: Border.all(color: tokens.borderSubtle),
                     ),
                     child: Center(
-                      child: Text(
-                        '未找到匹配的插件',
+                      child: SearchResultStatus(
+                        message: '未找到匹配的插件',
                         style: theme.typography.body.xs.copyWith(
                           color: tokens.textTertiary,
                         ),

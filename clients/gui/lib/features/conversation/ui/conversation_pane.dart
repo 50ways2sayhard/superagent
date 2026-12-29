@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
-import 'package:forui/forui.dart';
 
 import '../../../core/models/composer_reply_target.dart';
+import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
 import 'chat_scroll_coordinator.dart';
 import 'conversation_scroll_frame.dart';
@@ -69,7 +69,8 @@ class ConversationPane<T> extends StatelessWidget {
       child: QuoteIntentScope(
         handleQuote: onQuote,
         child: isLoadingInitial
-            ? (loadingPlaceholder ?? const Center(child: FCircularProgress()))
+            ? (loadingPlaceholder ??
+                  const Center(child: AsyncLoadingIndicator(label: '正在加载会话…')))
             : ListenableBuilder(
                 listenable: coordinator,
                 builder: (ctx, _) => LazyConversationList<T>(

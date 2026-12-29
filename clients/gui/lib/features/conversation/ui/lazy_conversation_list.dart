@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 
 import 'chat_scroll_coordinator.dart';
 import '../../../core/widgets/animated_disclosure.dart';
+import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/chat_scroll_constants.dart';
 
 /// Computes virtual scrollbar geometry for a reverse-anchored (`reverse: true`)
@@ -1024,25 +1025,15 @@ class _OlderHistoryBanner extends StatelessWidget {
       height: 36,
       child: Center(
         child: loading
-            ? Row(
+            ? AsyncLoadingIndicator(
                 key: const Key('shell.conversation.loadingOlder'),
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: FCircularProgress(
-                      size: FCircularProgressSizeVariant.xs,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '正在加载更早会话…',
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                ],
+                label: '正在加载更早会话…',
+                size: FCircularProgressSizeVariant.xs,
+                dimension: 14,
+                showLabel: true,
+                labelStyle: theme.typography.body.xs.copyWith(
+                  color: theme.colors.mutedForeground,
+                ),
               )
             : FButton(
                 key: const Key('shell.conversation.loadOlderButton'),

@@ -1042,6 +1042,26 @@ void main() {
         'piProvider': 'corp-llm',
       });
 
+      final claude = FleetProfileView.fromJson({
+        'id': 'claude-local',
+        'agent': 'claude_code',
+        'provider': {'name': 'anthropic', 'kind': 'approved_saas'},
+        'permission_mode': 'acceptEdits',
+        'satisfies': ['coder.high'],
+      });
+      expect(claude.permissionMode, 'acceptEdits');
+      expect(claude.toJson()['permissionMode'], 'acceptEdits');
+
+      final codex = FleetProfileView.fromJson({
+        'id': 'codex-local',
+        'agent': 'codex',
+        'provider': {'name': 'openai', 'kind': 'approved_saas'},
+        'sandboxPolicy': 'workspace-write',
+        'satisfies': ['coder.high'],
+      });
+      expect(codex.sandboxPolicy, 'workspace-write');
+      expect(codex.toJson()['sandboxPolicy'], 'workspace-write');
+
       final captured = <({String op, Map<String, dynamic> body})>[];
       final mockHttp = MockClient((req) async {
         final op = req.url.path.replaceFirst('/api/v1/', '');

@@ -209,9 +209,75 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
     if (o.json) console.log(JSON.stringify(m))
     else printMessage(ticketId, m)
   }
-  let cursor = initialMsgs.at(-1)?.id ?? 0
-  let activityCursor = (initial.activity as { id?: number }[] | undefined)?.at(-1)?.id ?? 0
-  let lastPhase: string | undefined
+  const cursor = initialMsgs.at(-1)?.id ?? 0
+  const activityCursor = (initial.activity as { id?: number }[] | undefined)?.at(-1)?.id ?? 0
+  return watchTicketUpdates(api, o, {
+    ticketId,
+    cursor,
+    activityCursor,
+    timeoutSec,
+    rawTimeout,
+  })
+}
+
+export async function stop(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent ticket stop <ticket> [--reason "<why>"]')
+  const ticketId = rest[0]
+  const res = await api.call('stop', { ticketId, ...(o.reason ? { reason: o.reason } : {}) })
+  if (o.json) return print(res)
+  console.log(`${ticketId}  stopped (ticket stays open; reply anytime to continue)`)
+  return 0
+}
+
+export async function retry(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1)
+    throw new UsageError(
+      'superagent ticket retry <ticket> [--fresh] [--profile <id>] [--wait] [--timeout <duration>]',
+    )
+  const ticketId = rest[0]
+  const rawTimeout = o.timeout ?? '3600'
+  const timeoutSec = o.wait ? parseTimeoutSeconds(rawTimeout) : 0
+  const res = await api.call('retry', {
+    ticketId,
+    ...(o.fresh ? { fresh: true } : {}),
+    ...(o.profile ? { profile: o.profile } : {}),
+  })
+  if (!o.wait) {
+    if (o.json) return print(res)
+    console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
+    return 0
+  }
+
+  const cursor = typeof res.cursor === 'number' ? res.cursor : 0
+  const activityCursor = typeof res.activityCursor === 'number' ? res.activityCursor : 0
+  const initialPhase = typeof res.phase === 'string' ? res.phase : undefined
+  if (!o.json) console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
+  return watchTicketUpdates(api, o, {
+    ticketId,
+    cursor,
+    activityCursor,
+    initialPhase,
+    timeoutSec,
+    rawTimeout,
+  })
+}
+
+async function watchTicketUpdates(
+  api: Client,
+  o: Opts,
+  params: {
+    ticketId: string
+    cursor: number
+    activityCursor: number
+    initialPhase?: string
+    timeoutSec: number
+    rawTimeout: string
+  },
+): Promise<number> {
+  const { ticketId, timeoutSec, rawTimeout } = params
+  let cursor = params.cursor
+  let activityCursor = params.activityCursor
+  let lastPhase = params.initialPhase
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
     onInterrupt: () =>
@@ -251,24 +317,6 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
       return { done: false }
     },
   })
-}
-
-export async function stop(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent ticket stop <ticket> [--reason "<why>"]')
-  const ticketId = rest[0]
-  const res = await api.call('stop', { ticketId, ...(o.reason ? { reason: o.reason } : {}) })
-  if (o.json) return print(res)
-  console.log(`${ticketId}  stopped (ticket stays open; reply anytime to continue)`)
-  return 0
-}
-
-export async function retry(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent ticket retry <ticket>')
-  const ticketId = rest[0]
-  const res = await api.call('retry', { ticketId })
-  if (o.json) return print(res)
-  console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
-  return 0
 }
 
 export async function close(api: Client, o: Opts, rest: string[]): Promise<number> {

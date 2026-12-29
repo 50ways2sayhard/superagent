@@ -194,7 +194,11 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     List<ImageAttachmentView>? images,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
-  Future<void> retryTicket({required String ticketId});
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  });
   Future<void> closeTicket({required String ticketId, String? reason});
   Future<void> archiveTicket({required String ticketId, String? reason});
   Future<void> unarchiveTicket({required String ticketId});
@@ -1453,8 +1457,17 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<void> retryTicket({required String ticketId}) async {
-    await call('retry', {'ticketId': ticketId});
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  }) async {
+    await call('retry', {
+      'ticketId': ticketId,
+      if (fresh) 'fresh': true,
+      if (profile != null && profile.trim().isNotEmpty)
+        'profile': profile.trim(),
+    });
   }
 
   @override

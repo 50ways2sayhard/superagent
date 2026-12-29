@@ -48,6 +48,9 @@ import {
 } from './orchestration/notices.ts'
 import {
   allowedEffortsForAgent,
+  assertNoPermissionArgConflicts,
+  parsePermissionMode,
+  parseSandboxPolicy,
   parseThinkingLevel,
   type DebugMcpConfig,
   type Executor,
@@ -117,6 +120,7 @@ import {
   reconcile,
   reopenTicket,
   retryTicket,
+  type RetryTicketOptions,
   runCancel,
   runLaunch,
   runRetry,
@@ -925,6 +929,7 @@ export interface Hub extends Inspector {
   retryTicket(
     ticketId: string,
     by: { login: string; admin: boolean },
+    opts?: RetryTicketOptions,
   ): ReturnType<typeof retryTicket>
   closeTicket(
     ticketId: string,
@@ -1031,10 +1036,23 @@ export function validateProfiles(profiles: ProfileInfo[], settings: Settings): P
       `profile ${id}: effort`,
       allowedEffortsForAgent(agent),
     )
+    const permissionMode = parsePermissionMode(
+      p.permissionMode,
+      `profile ${id}: permissionMode`,
+      agent,
+    )
+    const sandboxPolicy = parseSandboxPolicy(p.sandboxPolicy, `profile ${id}: sandboxPolicy`, agent)
     const bin = typeof p.bin === 'string' && p.bin.trim() ? p.bin.trim() : undefined
     const args = Array.isArray(p.args)
       ? p.args.map((a) => String(a)).filter((a) => a.length > 0)
       : undefined
+    assertNoPermissionArgConflicts({
+      label: `profile ${id}`,
+      agent,
+      permissionMode,
+      sandboxPolicy,
+      args,
+    })
     const normalized: ProfileInfo = {
       id,
       agent,
@@ -1043,6 +1061,8 @@ export function validateProfiles(profiles: ProfileInfo[], settings: Settings): P
       ...(caps?.length ? { capabilities: caps } : {}),
       ...(model !== undefined ? { model } : {}),
       ...(effort !== undefined ? { effort } : {}),
+      ...(permissionMode !== undefined ? { permissionMode } : {}),
+      ...(sandboxPolicy !== undefined ? { sandboxPolicy } : {}),
       ...(bin !== undefined ? { bin } : {}),
       ...(args?.length ? { args } : {}),
       ...(piProvider !== undefined ? { piProvider } : {}),
@@ -1908,8 +1928,12 @@ export function openHub(opts: HubOptions): Hub {
     kick()
     return r
   }
-  const retry = (ticketId: string, by: { login: string; admin: boolean }) => {
-    const r = retryTicket(c, ticketId, by)
+  const retry = (
+    ticketId: string,
+    by: { login: string; admin: boolean },
+    opts?: RetryTicketOptions,
+  ) => {
+    const r = retryTicket(c, ticketId, by, opts)
     kick()
     return r
   }

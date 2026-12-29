@@ -12,6 +12,7 @@ import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/shortcut_keycap.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
@@ -396,16 +397,16 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                       10,
                                       6,
                                     ),
-                                    child: Text(
-                                      isCommandMode
-                                          ? '未找到匹配的命令'
-                                          : (loadingDeliverables
-                                                ? '未找到匹配的工单或计划，正在加载产物…'
-                                                : '未找到匹配的工单、计划或产物'),
-                                      style: theme.typography.body.xs.copyWith(
-                                        color: tokens.textSecondary,
-                                      ),
+                                  child: SearchResultStatus(
+                                    message: isCommandMode
+                                        ? '未找到匹配的命令'
+                                        : (loadingDeliverables
+                                              ? '未找到匹配的工单或计划，正在加载产物…'
+                                              : '未找到匹配的工单、计划或产物'),
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: tokens.textSecondary,
                                     ),
+                                  ),
                                   ),
                                 for (var i = 0; i < items.length; i++) ...[
                                   if (i == 0 ||
@@ -436,7 +437,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                             const SizedBox(
                                               width: 10,
                                               height: 10,
-                                              child: FCircularProgress(),
+                                              child: ExcludeSemantics(
+                                                child: FCircularProgress(),
+                                              ),
                                             ),
                                           ],
                                         ],
@@ -484,15 +487,25 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                               ),
                               if (loadingDeliverables) ...[
                                 const SizedBox(width: 8),
-                                Text(
-                                  '正在加载产物…',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontSize: 11,
-                                    color: tokens.textSecondary,
-                                  ),
-                                ),
+                                (!hasEntityMatches && _query.trim().isNotEmpty)
+                                    ? Text(
+                                        '正在加载产物…',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              fontSize: 11,
+                                              color: tokens.textSecondary,
+                                            ),
+                                      )
+                                    : SearchResultStatus(
+                                        message: '正在加载产物…',
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              fontSize: 11,
+                                              color: tokens.textSecondary,
+                                            ),
+                                      ),
                               ] else if (cardWidth >= 360) ...[
                                 const SizedBox(width: 8),
                                 Text(

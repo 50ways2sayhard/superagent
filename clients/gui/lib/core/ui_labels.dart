@@ -407,6 +407,27 @@ String executorAgentLabel(String agent) =>
 String executorProviderKindLabel(String providerKind) =>
     kExecutorProviderKindLabels[providerKind.trim()] ?? providerKind;
 
+/// Display labels for Claude Code permission modes.
+const Map<String, String> kClaudePermissionModeLabels = <String, String>{
+  'default': 'default（默认询问）',
+  'acceptEdits': 'acceptEdits（自动允许编辑）',
+  'plan': 'plan（仅规划 / 只读）',
+  'auto': 'auto（自动模式）',
+  'dontAsk': 'dontAsk（拒绝需确认工具）',
+  'bypassPermissions': 'bypassPermissions（跳过所有审批）',
+};
+
+/// Display labels for Codex sandbox policies.
+const Map<String, String> kCodexSandboxPolicyLabels = <String, String>{
+  'read-only': 'read-only（只读）',
+  'workspace-write': 'workspace-write（仅工作区可写）',
+  'danger-full-access': 'danger-full-access（完全访问）',
+};
+
+bool isDangerousPermissionMode(String? mode) => mode == 'bypassPermissions';
+
+bool isDangerousSandboxPolicy(String? policy) => policy == 'danger-full-access';
+
 /// Formats millisecond duration concisely in Chinese (`1.2 秒`, `3 分 12 秒`).
 String formatDurationHuman(int durationMs) {
   if (durationMs <= 0) return '0 秒';

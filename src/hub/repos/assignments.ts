@@ -381,6 +381,30 @@ export function getLatestAssignmentForRetry(
   }
 }
 
+export function getLatestTaskAssignmentPrompt(
+  db: Db,
+  ticketId: string,
+  role: AssignmentRole,
+): string | undefined {
+  const row = db
+    .prepare(
+      `SELECT a.prompt
+         FROM assignment a
+         LEFT JOIN journal j
+           ON j.assignment_id = a.id AND j.kind = 'assignment.created'
+        WHERE a.ticket_id = ?
+          AND a.role = ?
+          AND NOT (
+            COALESCE(json_extract(j.data, '$.cause'), '') IN ('retry', 'recovery')
+            AND COALESCE(json_extract(j.data, '$.resume'), 0) = 1
+          )
+        ORDER BY a.created_at DESC, a.rowid DESC
+        LIMIT 1`,
+    )
+    .get(ticketId, role) as { prompt: string } | undefined
+  return row?.prompt
+}
+
 export function listRunningAssignments(db: Db): {
   id: string
   ticketId: string

@@ -30,6 +30,7 @@ import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/motion_preferences.dart';
 import '../../../../core/widgets/role_avatar.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
@@ -1213,11 +1214,15 @@ class _BoardStageState extends State<BoardStage> {
                         ),
                       ),
                       if (board.searchQuery.isNotEmpty)
-                        FBadge(
-                          key: const Key('shell.board.searchChip'),
-                          variant: FBadgeVariant.secondary,
-                          child: Text(
-                            '匹配 ${filtered.length} / ${board.tickets.length}',
+                        SearchResultStatus(
+                          message:
+                              '匹配 ${filtered.length} / ${board.tickets.length}',
+                          child: FBadge(
+                            key: const Key('shell.board.searchChip'),
+                            variant: FBadgeVariant.secondary,
+                            child: Text(
+                              '匹配 ${filtered.length} / ${board.tickets.length}',
+                            ),
                           ),
                         ),
                     ],

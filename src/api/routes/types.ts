@@ -563,7 +563,15 @@ export interface ClientApiDeps {
   retryTicket?(
     ticketId: string,
     by: { login: string; admin: boolean },
-  ): 'retried' | 'not_found' | 'forbidden' | 'ended' | 'busy'
+    opts?: { fresh?: boolean; profile?: string },
+  ):
+    | 'retried'
+    | 'not_found'
+    | 'forbidden'
+    | 'ended'
+    | 'busy'
+    | 'unknown_profile'
+    | 'incompatible_profile'
   closeTicket(
     ticketId: string,
     by: { login: string; admin: boolean },

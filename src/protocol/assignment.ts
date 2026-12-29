@@ -281,6 +281,133 @@ export function parseThinkingLevel(
   return v as ThinkingLevel
 }
 
+export const CLAUDE_PERMISSION_MODES = [
+  'default',
+  'acceptEdits',
+  'plan',
+  'auto',
+  'dontAsk',
+  'bypassPermissions',
+] as const
+export type ClaudePermissionMode = (typeof CLAUDE_PERMISSION_MODES)[number]
+
+export const CODEX_SANDBOX_POLICIES = [
+  'read-only',
+  'workspace-write',
+  'danger-full-access',
+] as const
+export type CodexSandboxPolicy = (typeof CODEX_SANDBOX_POLICIES)[number]
+
+export function parsePermissionMode(
+  raw: unknown,
+  label: string,
+  agent?: string,
+): ClaudePermissionMode | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') {
+    throw new Error(`${label} must be one of: ${CLAUDE_PERMISSION_MODES.join(', ')}`)
+  }
+  const v = raw.trim()
+  if (!v) return undefined
+  if (agent && agent !== 'claude_code') {
+    throw new Error(`${label} is only supported for claude_code profiles`)
+  }
+  if (!(CLAUDE_PERMISSION_MODES as readonly string[]).includes(v)) {
+    throw new Error(`${label} must be one of: ${CLAUDE_PERMISSION_MODES.join(', ')}`)
+  }
+  return v as ClaudePermissionMode
+}
+
+export function parseSandboxPolicy(
+  raw: unknown,
+  label: string,
+  agent?: string,
+): CodexSandboxPolicy | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'string') {
+    throw new Error(`${label} must be one of: ${CODEX_SANDBOX_POLICIES.join(', ')}`)
+  }
+  const v = raw.trim()
+  if (!v) return undefined
+  if (agent && agent !== 'codex') {
+    throw new Error(`${label} is only supported for codex profiles`)
+  }
+  if (!(CODEX_SANDBOX_POLICIES as readonly string[]).includes(v)) {
+    throw new Error(`${label} must be one of: ${CODEX_SANDBOX_POLICIES.join(', ')}`)
+  }
+  return v as CodexSandboxPolicy
+}
+
+export function extractClaudePermissionModeArg(args?: readonly string[]): string | undefined {
+  if (!args?.length) return undefined
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '--permission-mode') {
+      return args[i + 1] ?? ''
+    }
+    if (token.startsWith('--permission-mode=')) {
+      return token.slice('--permission-mode='.length)
+    }
+  }
+  return undefined
+}
+
+export function extractCodexSandboxArg(args?: readonly string[]): string | undefined {
+  if (!args?.length) return undefined
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '-s' || token === '--sandbox') {
+      return args[i + 1] ?? ''
+    }
+    if (token.startsWith('--sandbox=')) {
+      return token.slice('--sandbox='.length)
+    }
+    if (token.startsWith('-s=')) {
+      return token.slice('-s='.length)
+    }
+  }
+  return undefined
+}
+
+export function hasClaudeDangerousSkipPermissionsArg(args?: readonly string[]): boolean {
+  if (!args?.length) return false
+  return args.some((token) => token === '--dangerously-skip-permissions')
+}
+
+export function assertNoPermissionArgConflicts(opts: {
+  label: string
+  agent: string
+  permissionMode?: ClaudePermissionMode
+  sandboxPolicy?: CodexSandboxPolicy
+  args?: readonly string[]
+}): void {
+  if (opts.agent === 'claude_code') {
+    if (hasClaudeDangerousSkipPermissionsArg(opts.args)) {
+      throw new Error(
+        opts.permissionMode
+          ? `${opts.label}: permission_mode (${opts.permissionMode}) conflicts with --dangerously-skip-permissions in args; remove --dangerously-skip-permissions`
+          : `${opts.label}: --dangerously-skip-permissions in args is not allowed; use permission_mode instead`,
+      )
+    }
+    if (opts.permissionMode) {
+      const argMode = extractClaudePermissionModeArg(opts.args)
+      if (argMode !== undefined && argMode !== opts.permissionMode) {
+        throw new Error(
+          `${opts.label}: permission_mode (${opts.permissionMode}) conflicts with --permission-mode${argMode ? ` ${argMode}` : ''} in args`,
+        )
+      }
+    }
+  }
+  if (opts.agent === 'codex' && opts.sandboxPolicy) {
+    const argSandbox = extractCodexSandboxArg(opts.args)
+    if (argSandbox !== undefined && argSandbox !== opts.sandboxPolicy) {
+      throw new Error(
+        `${opts.label}: sandbox_policy (${opts.sandboxPolicy}) conflicts with sandbox flag${argSandbox ? ` (${argSandbox})` : ''} in args`,
+      )
+    }
+  }
+}
+
 export interface ProfileInfo {
   id: string
   agent: string
@@ -289,6 +416,8 @@ export interface ProfileInfo {
   capabilities?: string[]
   model?: string
   effort?: ThinkingLevel | string
+  permissionMode?: ClaudePermissionMode
+  sandboxPolicy?: CodexSandboxPolicy
   bin?: string
   args?: string[]
   piProvider?: string

@@ -10,9 +10,79 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/error_callout.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../shared/thinking_level_options.dart';
+
+/// Extracts the `--permission-mode` value from a Claude Code CLI argument list.
+String? extractClaudePermissionModeArg(List<String> args) {
+  for (var i = 0; i < args.length; i++) {
+    final token = args[i];
+    if (token == '--permission-mode') {
+      return i + 1 < args.length ? args[i + 1] : '';
+    }
+    if (token.startsWith('--permission-mode=')) {
+      return token.substring('--permission-mode='.length);
+    }
+  }
+  return null;
+}
+
+/// Returns whether [args] contains Claude Code's `--dangerously-skip-permissions` flag.
+bool hasClaudeDangerousSkipPermissionsArg(List<String> args) {
+  return args.any((token) => token == '--dangerously-skip-permissions');
+}
+
+/// Extracts the `-s` / `--sandbox` value from a Codex CLI argument list.
+String? extractCodexSandboxArg(List<String> args) {
+  for (var i = 0; i < args.length; i++) {
+    final token = args[i];
+    if (token == '-s' || token == '--sandbox') {
+      return i + 1 < args.length ? args[i + 1] : '';
+    }
+    if (token.startsWith('--sandbox=')) {
+      return token.substring('--sandbox='.length);
+    }
+    if (token.startsWith('-s=')) {
+      return token.substring('-s='.length);
+    }
+  }
+  return null;
+}
+
+/// Strips `--permission-mode` flags from a CLI argument list.
+List<String> stripClaudePermissionModeArgs(List<String> args) {
+  final out = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    final token = args[i];
+    if (token == '--permission-mode') {
+      i++;
+      continue;
+    }
+    if (token.startsWith('--permission-mode=')) {
+      continue;
+    }
+    out.add(token);
+  }
+  return out;
+}
+
+/// Strips `-s` / `--sandbox` flags from a CLI argument list.
+List<String> stripCodexSandboxArgs(List<String> args) {
+  final out = <String>[];
+  for (var i = 0; i < args.length; i++) {
+    final token = args[i];
+    if (token == '-s' || token == '--sandbox') {
+      i++;
+      continue;
+    }
+    if (token.startsWith('--sandbox=') || token.startsWith('-s=')) {
+      continue;
+    }
+    out.add(token);
+  }
+  return out;
+}
 
 /// Validates local executor form fields and returns a localized error, or `null`.
 String? validateExecutorForm({
@@ -23,6 +93,9 @@ String? validateExecutorForm({
   required List<String> satisfies,
   required Iterable<String> existingIds,
   String? editingOriginalId,
+  String? permissionMode,
+  String? sandboxPolicy,
+  List<String> args = const [],
 }) {
   final cleanId = id.trim();
   if (cleanId.isEmpty) {
@@ -37,7 +110,8 @@ String? validateExecutorForm({
   if (duplicate) {
     return '执行器标识「$cleanId」已存在';
   }
-  if (!const {'claude_code', 'codex', 'pi'}.contains(agent.trim())) {
+  final cleanAgent = agent.trim();
+  if (!const {'claude_code', 'codex', 'pi'}.contains(cleanAgent)) {
     return '请选择有效的 Agent 类型';
   }
   if (providerName.trim().isEmpty || providerKind.trim().isEmpty) {
@@ -45,6 +119,36 @@ String? validateExecutorForm({
   }
   if (satisfies.isEmpty) {
     return '请至少选择一个适用能力类';
+  }
+  if (cleanAgent == 'claude_code' &&
+      hasClaudeDangerousSkipPermissionsArg(args)) {
+    return '附加 CLI 参数中不允许使用 --dangerously-skip-permissions，请移除该参数并改用上方的「权限模式」配置';
+  }
+  final cleanPerm = permissionMode?.trim();
+  if (cleanPerm != null && cleanPerm.isNotEmpty) {
+    if (cleanAgent != 'claude_code') {
+      return '权限模式仅适用于 Claude Code 执行器';
+    }
+    if (!kClaudePermissionModeLabels.containsKey(cleanPerm)) {
+      return '不支持的权限模式：$cleanPerm';
+    }
+    final argMode = extractClaudePermissionModeArg(args);
+    if (argMode != null && argMode != cleanPerm) {
+      return '权限模式「$cleanPerm」与附加 CLI 参数中的 --permission-mode${argMode.isEmpty ? '' : ' $argMode'} 冲突，请移除重复参数';
+    }
+  }
+  final cleanSandbox = sandboxPolicy?.trim();
+  if (cleanSandbox != null && cleanSandbox.isNotEmpty) {
+    if (cleanAgent != 'codex') {
+      return '沙箱策略仅适用于 Codex 执行器';
+    }
+    if (!kCodexSandboxPolicyLabels.containsKey(cleanSandbox)) {
+      return '不支持的沙箱策略：$cleanSandbox';
+    }
+    final argSandbox = extractCodexSandboxArg(args);
+    if (argSandbox != null && argSandbox != cleanSandbox) {
+      return '沙箱策略「$cleanSandbox」与附加 CLI 参数中的 -s/--sandbox${argSandbox.isEmpty ? '' : ' $argSandbox'} 冲突，请移除重复参数';
+    }
   }
   return null;
 }
@@ -125,7 +229,8 @@ class ExecutorEditorCard extends StatefulWidget {
 }
 
 class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
-  static const _defaultClaudeArgs = ['--permission-mode', 'bypassPermissions'];
+  static const _defaultClaudePermissionMode = 'acceptEdits';
+  static const _defaultCodexSandboxPolicy = 'workspace-write';
   static const _defaultModelSentinel = '';
   static const _customModelSentinel = '__custom_model__';
 
@@ -150,12 +255,17 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
   String _model = _defaultModelSentinel;
   bool _customModelMode = false;
   String _effort = kDefaultThinkingSentinel;
+  String _permissionMode = _defaultClaudePermissionMode;
+  String _sandboxPolicy = _defaultCodexSandboxPolicy;
+  bool _isolatedSandboxConfirmed = false;
   Set<String> _selectedSatisfies = {'coder.high'};
   bool _advancedOpen = false;
   bool _providerCustomized = false;
   bool _capabilitiesCustomized = false;
-  bool _argsCustomized = false;
   String? _editingOriginalId;
+  String? _initialPermissionMode;
+  String? _initialSandboxPolicy;
+  List<String> _initialArgs = const [];
   String? _formError;
 
   @override
@@ -166,7 +276,6 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       _editingOriginalId = p.id;
       _providerCustomized = true;
       _capabilitiesCustomized = true;
-      _argsCustomized = true;
       _idController.text = p.id;
       _agent = kExecutorAgentLabels.containsKey(p.agent)
           ? p.agent
@@ -188,7 +297,52 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           : {'coder.high'};
       _capabilitiesController.text = p.capabilities.join(', ');
       _binController.text = p.bin ?? '';
-      _argsController.text = formatExecutorArgs(p.args);
+
+      var editableArgs = List<String>.from(p.args);
+      if (_agent == 'claude_code') {
+        final typedMode = p.permissionMode?.trim();
+        if (typedMode != null &&
+            kClaudePermissionModeLabels.containsKey(typedMode)) {
+          _permissionMode = typedMode;
+        } else {
+          final legacyMode = extractClaudePermissionModeArg(editableArgs);
+          if (legacyMode != null &&
+              kClaudePermissionModeLabels.containsKey(legacyMode)) {
+            _permissionMode = legacyMode;
+            editableArgs = stripClaudePermissionModeArgs(editableArgs);
+          } else {
+            _permissionMode = _defaultClaudePermissionMode;
+          }
+        }
+        _initialPermissionMode = _permissionMode;
+        _sandboxPolicy = _defaultCodexSandboxPolicy;
+        _initialSandboxPolicy = null;
+      } else if (_agent == 'codex') {
+        final typedPolicy = p.sandboxPolicy?.trim();
+        if (typedPolicy != null &&
+            kCodexSandboxPolicyLabels.containsKey(typedPolicy)) {
+          _sandboxPolicy = typedPolicy;
+        } else {
+          final legacyPolicy = extractCodexSandboxArg(editableArgs);
+          if (legacyPolicy != null &&
+              kCodexSandboxPolicyLabels.containsKey(legacyPolicy)) {
+            _sandboxPolicy = legacyPolicy;
+            editableArgs = stripCodexSandboxArgs(editableArgs);
+          } else {
+            _sandboxPolicy = _defaultCodexSandboxPolicy;
+          }
+        }
+        _initialSandboxPolicy = _sandboxPolicy;
+        _permissionMode = _defaultClaudePermissionMode;
+        _initialPermissionMode = null;
+      } else {
+        _permissionMode = _defaultClaudePermissionMode;
+        _sandboxPolicy = _defaultCodexSandboxPolicy;
+        _initialPermissionMode = null;
+        _initialSandboxPolicy = null;
+      }
+      _initialArgs = editableArgs;
+      _argsController.text = formatExecutorArgs(editableArgs);
       return;
     }
 
@@ -198,7 +352,9 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     _providerKind = provKind;
     _selectedSatisfies = {'coder.high'};
     _capabilitiesController.text = _defaultCapabilitiesFor(_selectedSatisfies);
-    _argsController.text = formatExecutorArgs(_defaultClaudeArgs);
+    _permissionMode = _defaultClaudePermissionMode;
+    _sandboxPolicy = _defaultCodexSandboxPolicy;
+    _argsController.text = '';
   }
 
   static (String, String) _defaultProviderForAgent(String agent) {
@@ -230,6 +386,19 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         .toList();
   }
 
+  bool get _isDangerousMode =>
+      (_agent == 'claude_code' && isDangerousPermissionMode(_permissionMode)) ||
+      (_agent == 'codex' && isDangerousSandboxPolicy(_sandboxPolicy));
+
+  bool get _canSave =>
+      !widget.gov.isSaving && (!_isDangerousMode || _isolatedSandboxConfirmed);
+
+  String? get _effectivePermissionMode =>
+      _agent == 'claude_code' ? _permissionMode : null;
+
+  String? get _effectiveSandboxPolicy =>
+      _agent == 'codex' ? _sandboxPolicy : null;
+
   bool get _isDirty {
     final p = widget.initialProfile;
     final effectiveModel = _customModelMode
@@ -242,7 +411,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       return _idController.text.trim().isNotEmpty ||
           effectiveModel.isNotEmpty ||
           effectiveEffort != null ||
-          _binController.text.trim().isNotEmpty;
+          _permissionMode != _defaultClaudePermissionMode ||
+          _sandboxPolicy != _defaultCodexSandboxPolicy ||
+          _binController.text.trim().isNotEmpty ||
+          parseExecutorArgs(_argsController.text).isNotEmpty;
     }
     return _idController.text.trim() != p.id ||
         _agent != p.agent ||
@@ -250,11 +422,13 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         _providerKind != p.providerKind ||
         effectiveModel != (p.model ?? '') ||
         effectiveEffort != p.effort ||
+        _effectivePermissionMode != _initialPermissionMode ||
+        _effectiveSandboxPolicy != _initialSandboxPolicy ||
         _piProviderController.text.trim() != (p.piProvider ?? '') ||
         !setEquals(_selectedSatisfies, p.satisfies.toSet()) ||
         !listEquals(_parsedCapabilities(), p.capabilities) ||
         _binController.text.trim() != (p.bin ?? '') ||
-        !listEquals(parseExecutorArgs(_argsController.text), p.args);
+        !listEquals(parseExecutorArgs(_argsController.text), _initialArgs);
   }
 
   Future<void> _handleCancel() async {
@@ -354,10 +528,25 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     return map;
   }
 
+  Map<String, String> _permissionModeItems() {
+    return <String, String>{
+      for (final entry in kClaudePermissionModeLabels.entries)
+        entry.value: entry.key,
+    };
+  }
+
+  Map<String, String> _sandboxPolicyItems() {
+    return <String, String>{
+      for (final entry in kCodexSandboxPolicyLabels.entries)
+        entry.value: entry.key,
+    };
+  }
+
   void _onAgentChanged(String? next) {
     if (next == null || next.isEmpty) return;
     setState(() {
       _agent = next;
+      _isolatedSandboxConfirmed = false;
       if (!_providerCustomized) {
         final (name, kind) = _defaultProviderForAgent(next);
         _providerNameController.text =
@@ -365,11 +554,6 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
             ? _piProviderController.text.trim()
             : name;
         _providerKind = kind;
-      }
-      if (!_argsCustomized) {
-        _argsController.text = next == 'claude_code'
-            ? formatExecutorArgs(_defaultClaudeArgs)
-            : '';
       }
       if (!allowedThinkingLevelsForAgent(next).contains(_effort)) {
         _effort = kDefaultThinkingSentinel;
@@ -387,8 +571,12 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
   }
 
   void _save() {
+    if (!_canSave) return;
     final satisfies = _selectedSatisfies.toList();
     final providerName = _providerNameController.text.trim();
+    final args = parseExecutorArgs(_argsController.text);
+    final permissionMode = _effectivePermissionMode;
+    final sandboxPolicy = _effectiveSandboxPolicy;
     final error = validateExecutorForm(
       id: _idController.text,
       agent: _agent,
@@ -397,6 +585,9 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       satisfies: satisfies,
       existingIds: widget.gov.profiles.map((p) => p.id),
       editingOriginalId: _editingOriginalId,
+      permissionMode: permissionMode,
+      sandboxPolicy: sandboxPolicy,
+      args: args,
     );
     if (error != null) {
       setState(() => _formError = error);
@@ -408,7 +599,6 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     final effort = _effort == kDefaultThinkingSentinel ? null : _effort;
     final bin = _binController.text.trim();
     final piProvider = _piProviderController.text.trim();
-    final args = parseExecutorArgs(_argsController.text);
     final capabilities = _parsedCapabilities();
     final profile = FleetProfileView(
       id: _idController.text.trim(),
@@ -417,6 +607,8 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       providerName: providerName,
       model: model.isEmpty ? null : model,
       effort: effort,
+      permissionMode: permissionMode,
+      sandboxPolicy: sandboxPolicy,
       satisfies: satisfies,
       capabilities: capabilities,
       bin: bin.isEmpty ? null : bin,
@@ -585,6 +777,127 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
             hint: '对应 ~/.pi/agent/models.json 中的 provider 键名',
           ),
         ],
+        const SizedBox(height: 12),
+        Container(
+          key: const Key('shell.executors.permissionsSection'),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: context.visualTokens.panel,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: context.visualTokens.borderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '权限与沙箱',
+                style: theme.typography.body.sm.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: FSelect<String>(
+                      key: const Key('shell.executors.permissionModeSelect'),
+                      enabled: _agent == 'claude_code',
+                      label: const Text('权限模式（Permission Mode）'),
+                      hint: _agent == 'claude_code'
+                          ? '选择 Claude Code 权限模式'
+                          : '仅 Claude Code 适用',
+                      items: _permissionModeItems(),
+                      control: FSelectControl.lifted(
+                        value: _agent == 'claude_code' ? _permissionMode : null,
+                        onChange: (v) {
+                          if (v == null) return;
+                          setState(() {
+                            _permissionMode = v;
+                            if (!isDangerousPermissionMode(v)) {
+                              _isolatedSandboxConfirmed = false;
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FSelect<String>(
+                      key: const Key('shell.executors.sandboxPolicySelect'),
+                      enabled: _agent == 'codex',
+                      label: const Text('沙箱策略（Sandbox Policy）'),
+                      hint: _agent == 'codex'
+                          ? '选择 Codex 沙箱策略'
+                          : '仅 Codex CLI 适用',
+                      items: _sandboxPolicyItems(),
+                      control: FSelectControl.lifted(
+                        value: _agent == 'codex' ? _sandboxPolicy : null,
+                        onChange: (v) {
+                          if (v == null) return;
+                          setState(() {
+                            _sandboxPolicy = v;
+                            if (!isDangerousSandboxPolicy(v)) {
+                              _isolatedSandboxConfirmed = false;
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_isDangerousMode) ...[
+                const SizedBox(height: 10),
+                ErrorCallout.custom(
+                  key: const Key('shell.executors.bypassWarningBanner'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  borderRadius: AppVisualTokens.radiusXs,
+                  width: double.infinity,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Icon(
+                          FLucideIcons.shieldAlert,
+                          size: 15,
+                          color: context.visualTokens.dangerText,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _agent == 'claude_code'
+                              ? 'Bypass 模式会跳过所有工具审批，仅建议在隔离容器或虚拟机中使用。'
+                              : 'danger-full-access 会关闭沙箱文件系统限制，仅建议在隔离容器或虚拟机中使用。',
+                          style: theme.typography.body.xs.copyWith(
+                            color: context.visualTokens.dangerText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                FCheckbox(
+                  key: const Key('shell.executors.isolatedSandboxCheckbox'),
+                  label: Text(
+                    '我确认此执行器运行在隔离沙箱环境中',
+                    style: theme.typography.body.xs,
+                  ),
+                  value: _isolatedSandboxConfirmed,
+                  onChange: (v) =>
+                      setState(() => _isolatedSandboxConfirmed = v),
+                ),
+              ],
+            ],
+          ),
+        ),
         const SizedBox(height: 8),
         FocusableInteractiveControl(
           key: const Key('shell.executors.advancedToggle'),
@@ -602,10 +915,13 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                   color: theme.colors.mutedForeground,
                 ),
                 const SizedBox(width: 4),
-                Text(
-                  '高级设置：服务商（${_providerNameController.text.trim()} / $_providerKind）· 权限与 CLI 参数',
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
+                Flexible(
+                  child: Text(
+                    '高级设置：服务商（${_providerNameController.text.trim()} / $_providerKind）· 能力声明与附加 CLI 参数',
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
                   ),
                 ),
               ],
@@ -683,10 +999,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                       key: const Key('shell.executors.argsField'),
                       control: FTextFieldControl.managed(
                         controller: _argsController,
-                        onChange: (_) => _argsCustomized = true,
+                        onChange: (_) => setState(() {}),
                       ),
                       label: const Text('附加 CLI 参数（可选）'),
-                      hint: '空格分隔，例如：--permission-mode bypassPermissions',
+                      hint: '空格分隔，例如：--verbose',
                     ),
                   ),
                 ],
@@ -696,7 +1012,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         ),
         if (_formError != null || widget.gov.saveError != null) ...[
           const SizedBox(height: 10),
-          ErrorCallout(
+          FormErrorBanner(
             message: _formError ?? widget.gov.saveError!,
             messageKey: const Key('shell.executors.formError'),
           ),
@@ -717,7 +1033,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                       ),
                     )
                   : null,
-              onPress: widget.gov.isSaving ? null : _save,
+              onPress: _canSave ? _save : null,
               child: Text(widget.gov.isSaving ? '保存中…' : '保存并应用'),
             ),
             const SizedBox(width: 8),

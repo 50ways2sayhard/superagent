@@ -13,7 +13,7 @@ import '../../../shell/ui/dialogs/directory_picker_dialog.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/error_callout.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 
 /// Validates project editor fields and returns a localized error message, or `null` when valid.
 String? validateProjectForm({
@@ -583,7 +583,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         ),
         if (_formError != null || widget.gov.saveError != null) ...[
           const SizedBox(height: 10),
-          ErrorCallout(
+          FormErrorBanner(
             message: _formError ?? widget.gov.saveError!,
             messageKey: const Key('shell.projects.formError'),
           ),

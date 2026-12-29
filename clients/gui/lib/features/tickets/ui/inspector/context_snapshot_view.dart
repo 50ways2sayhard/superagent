@@ -10,6 +10,7 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/ticket_detail_bloc.dart';
@@ -179,7 +180,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
         if (detail.loadingContext && snap == null)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: FCircularProgress()),
+            child: Center(child: AsyncLoadingIndicator(label: '正在加载上下文快照…')),
           )
         else if (snap == null)
           Container(

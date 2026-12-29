@@ -9,6 +9,7 @@ import '../../../governance/state/governance_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 
 /// Opens the `+ 新建任务` modal dialog for creating a task with optional
@@ -358,8 +359,8 @@ class _BoardCreateTaskDialogState extends State<_BoardCreateTaskDialog> {
                       ),
                       if (_error != null) ...[
                         const SizedBox(height: 10),
-                        Text(
-                          _error!,
+                        FormErrorBanner.inline(
+                          message: _error!,
                           style: theme.typography.body.xs.copyWith(
                             color: theme.colors.destructive,
                           ),
