@@ -3,6 +3,7 @@
 // repair (§7.3), a clean environment, and the run archive. Subclasses say how to build argv,
 // how to read their event stream, and where their agent looks for Skills.
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import type { Readable } from 'node:stream'
 import { cleanReport } from '../../../protocol/report.ts'
 import type {
@@ -10,6 +11,7 @@ import type {
   AgentEvent,
   AssignmentContext,
   ProbeResult,
+  RuntimeAuthStatus,
   SessionHandle,
 } from './adapter.ts'
 
@@ -89,9 +91,49 @@ export abstract class CliAgent implements AgentAdapter {
     return base
   }
 
-  probe(): Promise<ProbeResult> {
+  // Optional lightweight auth check run after `--version` succeeds. Must never invoke billable
+  // model endpoints, fail probe().ok, or expose secret values.
+  protected async probeAuth(
+    _env: NodeJS.ProcessEnv,
+  ): Promise<{ authStatus: RuntimeAuthStatus; authDetail?: string }> {
+    return { authStatus: 'unknown' }
+  }
+
+  protected execProbe(
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    timeoutMs = 4_000,
+  ): Promise<{
+    ok: boolean
+    code: number | null
+    stdout: string
+    stderr: string
+    timedOut: boolean
+  }> {
     return new Promise((resolve) => {
-      execFile(this.bin, ['--version'], { timeout: 10_000, env: cleanEnv() }, (err, stdout) => {
+      execFile(
+        this.bin,
+        args,
+        { timeout: timeoutMs, env, cwd: tmpdir() },
+        (err, stdout, stderr) => {
+          const out = String(stdout ?? '')
+          const errOut = String(stderr ?? '')
+          if (!err) {
+            return resolve({ ok: true, code: 0, stdout: out, stderr: errOut, timedOut: false })
+          }
+          const e = err as NodeJS.ErrnoException & { killed?: boolean; code?: number | string }
+          const timedOut = Boolean(e.killed || e.code === 'ETIMEDOUT')
+          const code = typeof e.code === 'number' ? e.code : null
+          resolve({ ok: false, code, stdout: out, stderr: errOut, timedOut })
+        },
+      )
+    })
+  }
+
+  async probe(envOverride?: NodeJS.ProcessEnv): Promise<ProbeResult> {
+    const env = cleanEnv(envOverride ?? process.env)
+    const versionRes = await new Promise<ProbeResult>((resolve) => {
+      execFile(this.bin, ['--version'], { timeout: 10_000, env }, (err, stdout) => {
         if (err) return resolve({ ok: false, error: err.message })
         const version = /\d+\.\d+\.\d+/.exec(stdout)?.[0]
         resolve(
@@ -101,6 +143,18 @@ export abstract class CliAgent implements AgentAdapter {
         )
       })
     })
+    if (!versionRes.ok) return versionRes
+    let auth: { authStatus: RuntimeAuthStatus; authDetail?: string } = { authStatus: 'unknown' }
+    try {
+      auth = await this.probeAuth(env)
+    } catch {
+      auth = { authStatus: 'unknown' }
+    }
+    return {
+      ...versionRes,
+      authStatus: auth.authStatus,
+      ...(auth.authDetail ? { authDetail: auth.authDetail } : {}),
+    }
   }
 
   async start(ctx: AssignmentContext): Promise<SessionHandle> {
@@ -280,6 +334,13 @@ const INHERITED_SESSION_VARS = [
   'SUPERAGENT_CONFIG',
   'GITHUB_WEBHOOK_SECRET',
 ]
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE = /\x1B\[[0-9;?]*[ -/]*[@-~]/g
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_ESCAPE, '')
+}
 
 export function cleanEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env = { ...source }

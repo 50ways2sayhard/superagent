@@ -288,11 +288,15 @@ export interface SkillFileContent {
   content: string
 }
 
+export type RuntimeAuthStatus = 'authenticated' | 'unauthenticated' | 'unknown'
+
 export interface RuntimeProbeResult {
   agent: 'claude_code' | 'codex' | 'pi' | string
   bin: string
   available: boolean
   version?: string
+  authStatus?: RuntimeAuthStatus
+  authDetail?: string
   error?: string
 }
 

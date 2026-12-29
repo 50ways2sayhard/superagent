@@ -54,9 +54,17 @@ export async function doctor(api: DebugApi, o: Opts): Promise<number> {
   }
   const s = res.summary ?? { ok: 0, warn: 0, fail: 0 }
   console.log(`doctor: ${res.ok ? 'ok' : 'fail'} (ok=${s.ok}, warn=${s.warn}, fail=${s.fail})`)
-  for (const ch of (res.checks ?? []) as { id: string; severity: string; summary: string }[]) {
+  for (const ch of (res.checks ?? []) as {
+    id: string
+    severity: string
+    summary: string
+    hint?: string
+  }[]) {
     const tag = ch.severity.toUpperCase().padEnd(4)
     console.log(`  [${tag}] ${ch.id.padEnd(28)} ${ch.summary}`)
+    if (ch.hint && (ch.severity === 'fail' || ch.severity === 'warn')) {
+      console.log(`         hint: ${ch.hint}`)
+    }
   }
   return res.code ?? (res.ok ? 0 : 1)
 }

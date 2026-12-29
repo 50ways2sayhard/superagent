@@ -6,6 +6,7 @@ import { isReadOnlyContext, type AgentEvent, type AssignmentContext } from './ad
 import {
   CliAgent,
   classifyError,
+  stripAnsi,
   withInstructions,
   type CliHandle,
   type TurnMode,
@@ -43,6 +44,60 @@ export class CodexAdapter extends CliAgent {
   // Codex names the thread itself (thread.started); until then a run cannot be resumed.
   protected newRef(): string {
     return ''
+  }
+
+  protected override async probeAuth(
+    env: NodeJS.ProcessEnv,
+  ): Promise<{ authStatus: 'authenticated' | 'unauthenticated' | 'unknown'; authDetail?: string }> {
+    if (env.OPENAI_API_KEY?.trim()) {
+      return { authStatus: 'authenticated', authDetail: 'OPENAI_API_KEY set' }
+    }
+    if (env.CODEX_API_KEY?.trim()) {
+      return { authStatus: 'authenticated', authDetail: 'CODEX_API_KEY set' }
+    }
+    const res = await this.execProbe(['login', 'status'], env, 4_000)
+    if (res.timedOut) {
+      return { authStatus: 'unknown', authDetail: 'login status check timed out' }
+    }
+    const cleanOut = stripAnsi(res.stdout).trim()
+    const cleanErr = stripAnsi(res.stderr).trim()
+    if (cleanOut.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(cleanOut) as { loggedIn?: unknown; authenticated?: unknown }
+        const flag =
+          typeof parsed.loggedIn === 'boolean'
+            ? parsed.loggedIn
+            : typeof parsed.authenticated === 'boolean'
+              ? parsed.authenticated
+              : undefined
+        if (flag !== undefined) {
+          return flag
+            ? { authStatus: 'authenticated', authDetail: 'CLI session active' }
+            : { authStatus: 'unauthenticated', authDetail: 'not logged in (run `codex login`)' }
+        }
+      } catch {
+        // Fall through to plain-text parsing.
+      }
+    }
+    const combined = [cleanOut, cleanErr].filter(Boolean).join('\n')
+    if (
+      /unknown (?:command|subcommand|option)|unrecognized (?:command|subcommand|option)|invalid (?:command|option)/i.test(
+        combined,
+      )
+    ) {
+      return { authStatus: 'unknown' }
+    }
+    if (
+      /not logged in|not authenticated|unauthenticated|logged out|please log in|login required/i.test(
+        combined,
+      )
+    ) {
+      return { authStatus: 'unauthenticated', authDetail: 'not logged in (run `codex login`)' }
+    }
+    if (res.ok && /\blogged in\b|\bauthenticated\b/i.test(combined)) {
+      return { authStatus: 'authenticated', authDetail: 'CLI session active' }
+    }
+    return { authStatus: 'unknown' }
   }
 
   protected override env(ctx: AssignmentContext, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

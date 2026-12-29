@@ -18,7 +18,11 @@ import { homedir, userInfo } from 'node:os'
 import { basename, delimiter, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 import { tokenHash } from '../../../src/protocol/auth.ts'
-import type { ProfileInfo, RuntimeProbeResult } from '../../../src/protocol/assignment.ts'
+import type {
+  ProfileInfo,
+  RuntimeAuthStatus,
+  RuntimeProbeResult,
+} from '../../../src/protocol/assignment.ts'
 import type { MainSessionStatus } from '../../../src/protocol/health.ts'
 import { adapterFor, expandHome } from '../../../src/adapters/runner/runtime.ts'
 import { discoverEnvProviders } from '../../../src/adapters/sessions/shared/models.ts'
@@ -70,6 +74,8 @@ export interface PiDiscovery {
 export interface DetectedAgent {
   profile: ProfileInfo
   version: string
+  authStatus?: RuntimeAuthStatus
+  authDetail?: string
 }
 
 export interface FailedAgentProbe {
@@ -148,6 +154,8 @@ export function detectedAgentFromRuntimeProbe(
       bin: probe.bin,
     },
     version: probe.version ?? 'unknown',
+    ...(probe.authStatus ? { authStatus: probe.authStatus } : {}),
+    ...(probe.authDetail ? { authDetail: probe.authDetail } : {}),
   }
 }
 
@@ -159,7 +167,7 @@ export async function probeLocalAgents(
   for (const a of AGENTS) {
     const bin = which(a.bin, env)
     if (!bin) continue
-    const probe = await adapterFor({ agent: a.profile.agent, bin }).probe!()
+    const probe = await adapterFor({ agent: a.profile.agent, bin }).probe!(env)
     if (probe.ok) {
       found.push({
         profile: {
@@ -172,6 +180,8 @@ export async function probeLocalAgents(
           bin,
         },
         version: probe.version!,
+        ...(probe.authStatus ? { authStatus: probe.authStatus } : {}),
+        ...(probe.authDetail ? { authDetail: probe.authDetail } : {}),
       })
     } else {
       failedProbes.push({ bin: `${a.bin} (${bin})`, reason: probe.error ?? 'probe failed' })
@@ -181,7 +191,7 @@ export async function probeLocalAgents(
   const piCfg = discoverPiDefault(env)
   const piBin = which('pi', env)
   if (piBin) {
-    const probe = await adapterFor({ agent: 'pi', bin: piBin }).probe!()
+    const probe = await adapterFor({ agent: 'pi', bin: piBin }).probe!(env)
     if (!probe.ok) {
       failedProbes.push({ bin: `pi (${piBin})`, reason: probe.error ?? 'probe failed' })
     } else if (piCfg) {
@@ -197,6 +207,8 @@ export async function probeLocalAgents(
           bin: piBin,
         },
         version: probe.version!,
+        ...(probe.authStatus ? { authStatus: probe.authStatus } : {}),
+        ...(probe.authDetail ? { authDetail: probe.authDetail } : {}),
       })
     } else {
       failedProbes.push({
@@ -511,6 +523,20 @@ export async function init(o: Opts): Promise<number> {
   if (!hasAgents) {
     remediation.push('Install a local agent CLI (claude, codex, or pi).')
   }
+  for (const f of found) {
+    if (f.authStatus !== 'unauthenticated') continue
+    if (f.profile.agent === 'claude_code') {
+      remediation.push(
+        'Run `claude auth login` (or set ANTHROPIC_API_KEY) to sign in to Claude Code.',
+      )
+    } else if (f.profile.agent === 'codex') {
+      remediation.push('Run `codex login` (or set OPENAI_API_KEY) to sign in to Codex.')
+    } else {
+      remediation.push(
+        'Configure ~/.pi/agent/models.json (or set ANTHROPIC_API_KEY / OPENAI_API_KEY) for pi.',
+      )
+    }
+  }
   if (!hasProviderCredentials) {
     if (disabledByEnv) {
       remediation.push(
@@ -543,6 +569,8 @@ export async function init(o: Opts): Promise<number> {
         agent: f.profile.agent,
         version: f.version,
         bin: f.profile.bin,
+        ...(f.authStatus ? { authStatus: f.authStatus } : {}),
+        ...(f.authDetail ? { authDetail: f.authDetail } : {}),
       })),
       failedProbes,
       backups,
@@ -576,7 +604,32 @@ export async function init(o: Opts): Promise<number> {
     )
     console.log(`  hint: install claude, codex, or pi, then run \`superagent setup\`.`)
   }
-  for (const f of found) console.log(`  agent: ${f.profile.agent} ${f.version}  (${f.profile.bin})`)
+  for (const f of found) {
+    const authTag =
+      f.authStatus === 'authenticated'
+        ? ' [authenticated]'
+        : f.authStatus === 'unauthenticated'
+          ? ' [unauthenticated]'
+          : f.authStatus === 'unknown'
+            ? ' [auth: unknown]'
+            : ''
+    const detailSuffix =
+      f.authDetail && f.authStatus === 'authenticated' ? ` - ${f.authDetail}` : ''
+    console.log(
+      `  agent: ${f.profile.agent} ${f.version}${authTag}${detailSuffix}  (${f.profile.bin})`,
+    )
+    if (f.authStatus === 'unauthenticated') {
+      const loginHint =
+        f.profile.agent === 'claude_code'
+          ? 'run `claude auth login` (or set ANTHROPIC_API_KEY)'
+          : f.profile.agent === 'codex'
+            ? 'run `codex login` (or set OPENAI_API_KEY)'
+            : 'configure ~/.pi/agent/models.json (or set ANTHROPIC_API_KEY / OPENAI_API_KEY)'
+      console.log(
+        `  warning: ${f.profile.agent} CLI is not authenticated — ${loginHint}. Profile was still written to workers.yaml.`,
+      )
+    }
+  }
   for (const fp of failedProbes) console.log(`  skipped ${fp.bin}: ${fp.reason}`)
   if (mainSessionModel) {
     console.log(`  main_session: ${mainSessionModel}`)
@@ -587,7 +640,7 @@ export async function init(o: Opts): Promise<number> {
     console.log(`  hint: unset SA_INIT_NO_MAIN_SESSION, then run \`superagent setup\`.`)
   } else {
     console.log(
-      `  warning: no AI provider credentials configured — conversational routing, role sessions, and /plan are unavailable.`,
+      `  warning: no AI provider credentials configured — OAuth worker CLIs still run tasks, while conversational routing, role sessions, and /plan need an API key or ~/.pi/agent/models.json.`,
     )
     console.log(
       `  hint: set ANTHROPIC_API_KEY or OPENAI_API_KEY (or configure ~/.pi/agent/models.json), then run \`superagent setup\`.`,

@@ -386,9 +386,10 @@ test('probe reports the installed version, or why the agent cannot run', async (
   )
   chmodSync(good, 0o755)
 
-  assert.deepEqual(await new ClaudeCodeAdapter({ bin: good }).probe(), {
+  assert.deepEqual(await new ClaudeCodeAdapter({ bin: good }).probe({ PATH: process.env.PATH }), {
     ok: true,
     version: '2.1.7',
+    authStatus: 'unknown',
   })
   const missing = await new ClaudeCodeAdapter({ bin: join(dir, 'nope') }).probe()
   assert.equal(missing.ok, false)

@@ -40,9 +40,15 @@ import {
   type DebugTriggersOptions,
   type DebugTriggersResult,
 } from './debug.ts'
-import { debugDoctor, type DoctorView } from './doctor.ts'
+import {
+  appendDoctorRuntimeChecks,
+  debugDoctor,
+  type DoctorRuntimeContext,
+  type DoctorView,
+} from './doctor.ts'
 import { debugBundle, type DebugBundleOptions } from './bundle.ts'
 
+export { appendDoctorRuntimeChecks }
 export type {
   DebugArchiveOptions,
   DebugBundleOptions,
@@ -54,6 +60,7 @@ export type {
   DebugTicketOptions,
   DebugTriggersOptions,
   DebugTriggersResult,
+  DoctorRuntimeContext,
   DoctorView,
 }
 
