@@ -7,6 +7,7 @@ bool isHubServiceNotice(String text, [String? ticketId]) {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return false;
   if (trimmed.startsWith('On it — tracking as ') ||
+      trimmed.startsWith('已接单，工单号 ') ||
       trimmed.startsWith('Carrying that on as part of ')) {
     return true;
   }

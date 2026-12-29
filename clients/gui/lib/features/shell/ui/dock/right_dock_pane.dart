@@ -13,7 +13,9 @@ import '../../state/right_dock_cubit.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../file_browser/ui/file_browser_tab.dart';
+import '../../../git_diff/ui/git_diff_tab.dart';
 import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
 import 'active_context_dock_tab.dart';
@@ -154,6 +156,19 @@ class RightDockPane extends StatelessWidget {
                         );
                       },
                     ),
+                    RightPanelTabKind.diff => Builder(
+                      builder: (ctx) {
+                        final layout = ctx.watch<ShellLayoutCubit>().state;
+                        final gov = ctx.watch<GovernanceBloc>().state;
+                        return GitDiffTab(
+                          key: ValueKey('diff-${tab.id}'),
+                          tab: tab,
+                          layout: layout,
+                          gov: gov,
+                          onQuoteFromFile: onQuoteFromFile,
+                        );
+                      },
+                    ),
                     RightPanelTabKind.terminal =>
                       BlocSelector<
                         ShellLayoutCubit,
@@ -203,6 +218,7 @@ class _DockTabChip extends StatelessWidget {
   IconData get _icon => switch (tab.kind) {
     RightPanelTabKind.context => FLucideIcons.pin,
     RightPanelTabKind.files => FLucideIcons.folderTree,
+    RightPanelTabKind.diff => FLucideIcons.fileDiff,
     RightPanelTabKind.terminal => FLucideIcons.terminal,
   };
 
@@ -273,6 +289,7 @@ class _DockTabChip extends StatelessWidget {
         : Key('shell.rightDock.tab.${tab.id}');
     return AppTooltip(
       message: label.tooltip,
+      excludeFromSemantics: true,
       child: Listener(
         onPointerDown: (event) {
           if (!tab.pinned && event.buttons == kMiddleMouseButton) {
@@ -285,62 +302,57 @@ class _DockTabChip extends StatelessWidget {
               : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Material(
-              color: Colors.transparent,
+            child: FocusableInteractiveControl(
+              key: chipKey,
+              button: true,
+              selected: active,
+              excludeSemantics: false,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: chipKey,
-                onTap: () => cubit.selectTab(tab.id),
-                hoverColor: context.visualTokens.hover,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 32),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: active
-                        ? context.visualTokens.active
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusSm,
+              onTap: () => cubit.selectTab(tab.id),
+              builder: (context, hovered, _) => Container(
+                constraints: const BoxConstraints(minHeight: 32),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                decoration: BoxDecoration(
+                  color: active
+                      ? context.visualTokens.active
+                      : hovered
+                      ? context.visualTokens.hover
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _icon,
+                      size: 13,
+                      color: active
+                          ? context.visualTokens.textPrimary
+                          : context.visualTokens.textSecondary,
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _icon,
-                        size: 13,
-                        color: active
-                            ? context.visualTokens.textPrimary
-                            : context.visualTokens.textSecondary,
-                      ),
-                      const SizedBox(width: 5),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 160),
-                        child: Text(
-                          label.title,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 12,
-                            fontWeight: active
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: active
-                                ? context.visualTokens.textPrimary
-                                : context.visualTokens.textSecondary,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                    const SizedBox(width: 5),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: Text(
+                        label.title,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: active
+                              ? context.visualTokens.textPrimary
+                              : context.visualTokens.textSecondary,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      if (!tab.pinned) ...[
-                        const SizedBox(width: 2),
-                        _TabCloseButton(tabId: tab.id),
-                      ],
+                    ),
+                    if (!tab.pinned) ...[
+                      const SizedBox(width: 2),
+                      _TabCloseButton(tabId: tab.id),
                     ],
-                  ),
+                  ],
                 ),
               ),
             ),
@@ -422,6 +434,36 @@ class _AddTabButton extends StatelessWidget {
                               .projects,
                         );
                         actionContext.read<RightDockCubit>().openFilesTab(
+                          rootPath: resolved.path,
+                          projectName: resolved.projectName,
+                        );
+                      }
+                    : null,
+              ),
+              FItem(
+                key: const Key('shell.rightDock.add.diff'),
+                enabled: dock.canAddDiffTab,
+                prefix: const Icon(FLucideIcons.fileDiff, size: 15),
+                title: const Text('Git Diff'),
+                subtitle: dock.canAddDiffTab ? null : const Text('已达标签上限 (8)'),
+                onPress: dock.canAddDiffTab
+                    ? () {
+                        controller.hide();
+                        final resolved = resolveDefaultDockContext(
+                          selectedTicket: actionContext
+                              .read<TicketDetailBloc>()
+                              .state
+                              .ticket,
+                          selectedProjectScope: actionContext
+                              .read<TicketBoardCubit>()
+                              .state
+                              .selectedProjectScope,
+                          projects: actionContext
+                              .read<GovernanceBloc>()
+                              .state
+                              .projects,
+                        );
+                        actionContext.read<RightDockCubit>().openDiffTab(
                           rootPath: resolved.path,
                           projectName: resolved.projectName,
                         );

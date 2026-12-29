@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/layout_primitives.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
@@ -1284,10 +1285,7 @@ void main() {
           const Key('shell.fileBrowser.insertMention'),
         );
         expect(mentionButton, findsOneWidget);
-        expect(
-          tester.widget<CompactInteractiveChip>(mentionButton).onTap,
-          isNull,
-        );
+        expect(tester.widget<AppIconButton>(mentionButton).onPress, isNull);
         await tester.tap(mentionButton);
         await tester.pumpAndSettle();
         expect(composerText(tester), isEmpty);

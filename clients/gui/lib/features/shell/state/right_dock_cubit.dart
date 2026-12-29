@@ -5,11 +5,11 @@ import '../../../core/models/hub_models.dart';
 import '../../../data/sync/connection_session_port.dart';
 import '../../../data/sync/hub_sync_coordinator.dart';
 
-/// Kinds of tabs the Right Dock can host. Phase 2 will add `diff` and
-/// `browser` viewers behind the same tab model.
+/// Kinds of tabs the Right Dock can host.
 enum RightPanelTabKind {
   context('当前上下文'),
   files('文件浏览器'),
+  diff('Git Diff'),
   terminal('终端');
 
   final String label;
@@ -147,6 +147,8 @@ class RightDockState extends Equatable {
 
   bool get canAddFilesTab => dynamicTabCount < maxDynamicTabs;
 
+  bool get canAddDiffTab => dynamicTabCount < maxDynamicTabs;
+
   bool get canAddTerminalTab =>
       dynamicTabCount < maxDynamicTabs && terminalTabCount < maxTerminalTabs;
 
@@ -229,7 +231,9 @@ String _locationLabel(RightPanelTab tab) {
     final base = _basename(root);
     if (base.isNotEmpty) return base;
   }
-  return tab.kind == RightPanelTabKind.terminal ? '~' : '文件';
+  if (tab.kind == RightPanelTabKind.terminal) return '~';
+  if (tab.kind == RightPanelTabKind.diff) return 'Git Diff';
+  return '文件';
 }
 
 /// Computes the display title and tooltip of every tab, applying the PRD's
@@ -331,6 +335,30 @@ Map<String, ({String title, String tooltip})> resolveRightPanelTabLabels(
     );
   }
 
+  // --- diff tabs ---
+  final diffTabs = tabs.where((t) => t.kind == RightPanelTabKind.diff).toList();
+  final diffBases = <String, String>{};
+  for (final tab in diffTabs) {
+    final location = _locationLabel(tab);
+    diffBases[tab.id] = location == 'Git Diff'
+        ? 'Git Diff'
+        : 'Diff · $location';
+  }
+  for (final tab in diffTabs) {
+    final base = diffBases[tab.id]!;
+    final conflict = diffTabs.any(
+      (other) => other.id != tab.id && diffBases[other.id] == base,
+    );
+    final title = conflict ? '$base #${tab.ordinal}' : base;
+    final project = tab.projectName?.trim();
+    final tooltipPath = tab.rootPath ?? '~';
+    result[tab.id] = (
+      title: title,
+      tooltip:
+          'Git Diff · ${project != null && project.isNotEmpty ? "$project · " : ""}$tooltipPath',
+    );
+  }
+
   // --- terminal tabs ---
   final terminalTabs = tabs
       .where((t) => t.kind == RightPanelTabKind.terminal)
@@ -384,6 +412,7 @@ class RightDockCubit extends Cubit<RightDockState> {
   int _nextSerial = 1;
   int _nextTerminalOrdinal = 1;
   int _nextFilesOrdinal = 1;
+  int _nextDiffOrdinal = 1;
 
   RightDockCubit({
     required ConnectionSessionPort connection,
@@ -428,6 +457,20 @@ class RightDockCubit extends Cubit<RightDockState> {
     final tab = RightPanelTab(
       id: 'files-${_nextSerial++}',
       kind: RightPanelTabKind.files,
+      rootPath: rootPath,
+      projectName: projectName,
+      ordinal: ordinal,
+    );
+    emit(state.copyWith(tabs: [...state.tabs, tab], activeTabId: tab.id));
+    return tab;
+  }
+
+  RightPanelTab? openDiffTab({String? rootPath, String? projectName}) {
+    if (!state.canAddDiffTab) return null;
+    final ordinal = _nextDiffOrdinal++;
+    final tab = RightPanelTab(
+      id: 'diff-${_nextSerial++}',
+      kind: RightPanelTabKind.diff,
       rootPath: rootPath,
       projectName: projectName,
       ordinal: ordinal,

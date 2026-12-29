@@ -1,5 +1,12 @@
 // Workspace browsing (`fs/*`) and terminal session management routes.
-import { listDirectories, listFsEntries, readFilePreview, searchFiles } from '../fs-browse.ts'
+import {
+  getGitFileDiff,
+  getGitStatus,
+  listDirectories,
+  listFsEntries,
+  readFilePreview,
+  searchFiles,
+} from '../fs-browse.ts'
 import { fail, type RouteDef } from './types.ts'
 
 export const workspaceRoutes: Record<string, RouteDef> = {
@@ -88,6 +95,35 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         path: typeof b?.path === 'string' ? b.path : undefined,
         query: typeof b?.query === 'string' ? b.query : undefined,
         limit: typeof b?.limit === 'number' ? b.limit : undefined,
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/git-status': {
+    run: async (d, user, b) => {
+      const out = await getGitStatus({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        scope: typeof b?.scope === 'string' ? b.scope : undefined,
+        baseRef: typeof b?.baseRef === 'string' ? b.baseRef : undefined,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/diff': {
+    run: async (d, user, b) => {
+      const out = await getGitFileDiff({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        filePath: typeof b?.filePath === 'string' ? b.filePath : undefined,
+        scope: typeof b?.scope === 'string' ? b.scope : undefined,
+        baseRef: typeof b?.baseRef === 'string' ? b.baseRef : undefined,
+        projects: d.projects ?? [],
         allowHostPaths: user.admin,
       })
       return 'error' in out

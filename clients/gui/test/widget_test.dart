@@ -26,6 +26,7 @@ import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/core/widgets/animated_disclosure.dart';
+import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/app_tooltip.dart';
 import 'package:superagent_gui/core/widgets/person_bubble_shell.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
@@ -1539,7 +1540,8 @@ void main() {
         // Router/default role speaks only when no custom role claimed it.
         expect(find.byKey(const Key('shell.conversation.4')), findsNothing);
         expect(find.byKey(const Key('shell.conversation.7')), findsOneWidget);
-        expect(find.text('approve'), findsOneWidget);
+        expect(find.text('审核通过'), findsOneWidget);
+        expect(find.text('approve'), findsNothing);
         expect(find.text('ready'), findsNothing);
         // Ticket IDs belong in the diagnostic Inspector, not the main stage or sidebar.
         expect(find.textContaining('T-101'), findsNothing);
@@ -10374,7 +10376,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(terminalFocus.hasFocus, isFalse);
 
-        final clearButton = tester.widget<InkWell>(
+        final clearButton = tester.widget<AppIconButton>(
           find.byKey(const Key('shell.terminal.clearButton')),
         );
         expect(clearButton.focusNode?.hasFocus, isTrue);

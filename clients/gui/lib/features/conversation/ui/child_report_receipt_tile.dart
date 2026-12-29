@@ -5,10 +5,9 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
-import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/copy_button.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/formatting.dart';
-import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/markdown_message_body.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -160,126 +159,113 @@ class _ChildReportReceiptTileState extends State<ChildReportReceiptTile> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Material(
-              type: MaterialType.transparency,
+            FocusableInteractiveControl(
+              key: Key('shell.conversation.childReport.toggle.${item.id}'),
+              button: true,
+              expanded: _expanded,
+              excludeSemantics: false,
               borderRadius: borderRadius,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: Key('shell.conversation.childReport.toggle.${item.id}'),
-                onTap: () => setState(() => _expanded = !_expanded),
-                borderRadius: borderRadius,
-                hoverColor: tokens.hover,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      StatusIcon(tone: statusTone, size: 13.5, slotSize: 16),
-                      const SizedBox(width: 8),
-                      Text(
-                        speakerLabel,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.25,
-                          leadingDistribution: TextLeadingDistribution.even,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.textSecondary,
-                        ),
+              onTap: () => setState(() => _expanded = !_expanded),
+              builder: (context, hovered, _) => Container(
+                decoration: BoxDecoration(
+                  color: hovered ? tokens.hover : Colors.transparent,
+                  borderRadius: borderRadius,
+                ),
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    StatusIcon(tone: statusTone, size: 13.5, slotSize: 16),
+                    const SizedBox(width: 8),
+                    Text(
+                      speakerLabel,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.25,
+                        leadingDistribution: TextLeadingDistribution.even,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textSecondary,
                       ),
-                      if (stepTag != null) ...[
-                        const SizedBox(width: 4),
-                        Text(
-                          '· $stepTag',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            height: 1.25,
-                            leadingDistribution: TextLeadingDistribution.even,
-                            color: tokens.textTertiary,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 6),
+                    ),
+                    if (stepTag != null) ...[
+                      const SizedBox(width: 4),
                       Text(
-                        statusText,
+                        '· $stepTag',
                         style: TextStyle(
                           fontSize: 11.5,
                           height: 1.25,
                           leadingDistribution: TextLeadingDistribution.even,
-                          fontWeight: FontWeight.w500,
-                          color: statusColor,
+                          color: tokens.textTertiary,
                         ),
-                      ),
-                      if (summary.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            summary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              height: 1.3,
-                              color: tokens.textPrimary,
-                            ),
-                          ),
-                        ),
-                      ] else
-                        const Spacer(),
-                      if (timeText != null) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          timeText,
-                          key: Key('shell.conversation.time.${item.id}'),
-                          style: TextStyle(
-                            fontSize: 11,
-                            height: 1.2,
-                            color: tokens.textTertiary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                      if (widget.onOpenTicket != null) ...[
-                        const SizedBox(width: 4),
-                        AppTooltip(
-                          message: widget.stepTitle?.isNotEmpty == true
-                              ? '打开工单 · ${widget.stepTitle}'
-                              : '查看工单详情',
-                          excludeFromSemantics: true,
-                          child: CompactInteractiveChip(
-                            key: Key(
-                              'plans.detail.conversation.ticketChip.${item.id}',
-                            ),
-                            onTap: widget.onOpenTicket,
-                            borderRadius: BorderRadius.circular(5),
-                            semanticLabel: widget.stepTitle?.isNotEmpty == true
-                                ? '打开工单 · ${widget.stepTitle}'
-                                : '查看工单详情',
-                            builder: (context, hovered, _) => Container(
-                              padding: const EdgeInsets.all(3),
-                              decoration: BoxDecoration(
-                                color: hovered
-                                    ? tokens.hover
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(5),
-                              ),
-                              child: Icon(
-                                FLucideIcons.squareArrowOutUpRight,
-                                size: 12.5,
-                                color: tokens.textTertiary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 2),
-                      AnimatedDisclosureChevron(
-                        expanded: _expanded,
-                        style: DisclosureChevronStyle.downToUp,
-                        size: 13.5,
-                        color: tokens.textTertiary,
                       ),
                     ],
-                  ),
+                    const SizedBox(width: 6),
+                    Text(
+                      statusText,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.25,
+                        leadingDistribution: TextLeadingDistribution.even,
+                        fontWeight: FontWeight.w500,
+                        color: statusColor,
+                      ),
+                    ),
+                    if (summary.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          summary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.3,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    if (timeText != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        timeText,
+                        key: Key('shell.conversation.time.${item.id}'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 1.2,
+                          color: tokens.textTertiary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                    if (widget.onOpenTicket != null) ...[
+                      const SizedBox(width: 4),
+                      AppIconButton.compact(
+                        key: Key(
+                          'plans.detail.conversation.ticketChip.${item.id}',
+                        ),
+                        semanticLabel: widget.stepTitle?.isNotEmpty == true
+                            ? '打开工单 · ${widget.stepTitle}'
+                            : '查看工单详情',
+                        borderRadius: BorderRadius.circular(5),
+                        padding: const EdgeInsets.all(3),
+                        onPress: widget.onOpenTicket,
+                        child: Icon(
+                          FLucideIcons.squareArrowOutUpRight,
+                          size: 12.5,
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 2),
+                    AnimatedDisclosureChevron(
+                      expanded: _expanded,
+                      style: DisclosureChevronStyle.downToUp,
+                      size: 13.5,
+                      color: tokens.textTertiary,
+                    ),
+                  ],
                 ),
               ),
             ),

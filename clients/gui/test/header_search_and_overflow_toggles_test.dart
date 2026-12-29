@@ -141,7 +141,7 @@ void main() {
           expect(searchBtn, findsOneWidget);
           final macTooltip = tester.widget<AppTooltip>(
             find
-                .ancestor(of: searchBtn, matching: find.byType(AppTooltip))
+                .descendant(of: searchBtn, matching: find.byType(AppTooltip))
                 .first,
           );
           expect(macTooltip.message, contains('⌘K'));
@@ -161,7 +161,7 @@ void main() {
 
           final linuxTooltip = tester.widget<AppTooltip>(
             find
-                .ancestor(of: searchBtn, matching: find.byType(AppTooltip))
+                .descendant(of: searchBtn, matching: find.byType(AppTooltip))
                 .first,
           );
           expect(linuxTooltip.message, contains('Ctrl+K'));

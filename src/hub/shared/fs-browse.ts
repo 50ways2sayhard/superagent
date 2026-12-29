@@ -77,7 +77,7 @@ const IGNORED_SEARCH_DIRS = new Set([
   '.runs',
 ])
 
-function resolveTarget(raw: string | undefined, home: string): string | null {
+export function resolveTarget(raw: string | undefined, home: string): string | null {
   const trimmed = raw?.trim() ?? ''
   if (!trimmed || trimmed === '~' || trimmed === '~/') return home
   if (trimmed.startsWith('~/')) return join(home, trimmed.slice(2))
@@ -234,7 +234,7 @@ export async function listDirectories(input?: {
   }
 }
 
-async function realpathLoose(target: string): Promise<string> {
+export async function realpathLoose(target: string): Promise<string> {
   try {
     return await realpath(target)
   } catch {
@@ -247,7 +247,7 @@ async function realpathLoose(target: string): Promise<string> {
   }
 }
 
-interface ProjectRoot {
+export interface ProjectRoot {
   project: string
   dir: string
   rawDir: string
@@ -272,7 +272,7 @@ export async function resolveProjectRoots(
   return resolved.filter((r): r is ProjectRoot => r !== null)
 }
 
-function selectGuardBase(candidate: string, rootDir: string, rawRootDir?: string): string {
+export function selectGuardBase(candidate: string, rootDir: string, rawRootDir?: string): string {
   return rawRootDir && !isPathInside(candidate, rootDir) && isPathInside(candidate, rawRootDir)
     ? rawRootDir
     : rootDir
@@ -300,7 +300,10 @@ async function filterRestrictedEntries(
   return entries.filter((_, i) => checks[i])
 }
 
-function findOwningProject(candidate: string, roots: ProjectRoot[]): ProjectRoot | undefined {
+export function findOwningProject(
+  candidate: string,
+  roots: ProjectRoot[],
+): ProjectRoot | undefined {
   let best: ProjectRoot | undefined
   for (const r of roots) {
     if (isPathInside(candidate, r.dir) && (!best || r.dir.length > best.dir.length)) {
