@@ -91,6 +91,44 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
     }
     return found;
   }
+
+  final Map<String, GitStatusView> gitStatuses = {};
+  final Map<String, GitFileDiffView> gitDiffs = {};
+
+  @override
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return gitStatuses['${path ?? ''}:$scope'] ??
+        gitStatuses[path ?? ''] ??
+        GitStatusView(
+          isGitRepo: true,
+          repoRoot: path ?? '',
+          branch: 'main',
+          scope: scope,
+        );
+  }
+
+  @override
+  Future<GitFileDiffView> gitDiff({
+    required String path,
+    required String filePath,
+    String scope = 'working',
+    String? baseRef,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return gitDiffs['$filePath:$scope'] ??
+        gitDiffs[filePath] ??
+        GitFileDiffView(
+          repoRoot: path,
+          filePath: filePath,
+          absolutePath: '$path/$filePath',
+          scope: scope,
+        );
+  }
 }
 
 /// Lightweight fake [TerminalRepository] for isolated terminal registry tests.
