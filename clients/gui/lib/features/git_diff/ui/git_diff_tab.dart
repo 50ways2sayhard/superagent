@@ -12,6 +12,7 @@ import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../file_browser/ui/code_syntax_highlighter.dart';
@@ -1225,8 +1226,10 @@ class _UnifiedDiffLineRow extends StatelessWidget {
       palette: palette,
     );
 
-    return GestureDetector(
+    return FocusableInteractiveControl(
       behavior: HitTestBehavior.opaque,
+      borderRadius: BorderRadius.zero,
+      selected: selected,
       onTap: onTap,
       child: Container(
         decoration: BoxDecoration(
@@ -1334,8 +1337,10 @@ class _SplitHalfCell extends StatelessWidget {
       palette: palette,
     );
 
-    return GestureDetector(
+    return FocusableInteractiveControl(
       behavior: HitTestBehavior.opaque,
+      borderRadius: BorderRadius.zero,
+      selected: selected,
       onTap: onTap,
       child: Container(
         decoration: BoxDecoration(
