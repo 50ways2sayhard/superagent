@@ -17,6 +17,14 @@ import type { SourceEvent } from '../../src/domain/source.ts'
 import { openHub } from '../../src/hub/hub.ts'
 import { createClientApi } from '../../src/api/http.ts'
 import { inspector } from '../../src/hub/inspect/index.ts'
+import {
+  deliverables,
+  type DeliverableFilter,
+  type DeliverableView,
+} from '../../src/hub/inspect/views.ts'
+import { insertReport, listDeliverableReportRows } from '../../src/hub/repos/assignments.ts'
+import { setState } from '../../src/hub/repos/kv.ts'
+import { insertPlan, upsertPlanArtifact } from '../../src/hub/repos/plans.ts'
 import type {
   Candidate,
   MainSession,
@@ -2116,4 +2124,460 @@ test('Layer 3: verified workspace report.files, PlanDetailView.stepReports dedup
   assert.equal(detailItems[0].reportId, withBodyItem.reportId)
   assert.ok(typeof detailItems[0].body === 'string' && detailItems[0].body.length > 0)
   assert.equal(detailItems[0].hasBody, true)
+})
+
+test('SQLite pre-filter with candidate hydration matches unfiltered-then-filtered parity across query, kind, includeBody: false, superseding, PR inheritance, cross-ticket PR merge, hub_state titles, project names, and curated artifacts', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  let now = 1_760_000_000_000
+  const projects: ProjectConfig[] = [
+    { id: 'proj-apollo', name: 'Apollo Frontend', kind: 'local', path: '/tmp/apollo' },
+    { id: 'proj-zeus', name: 'Zeus Backend', kind: 'local', path: '/tmp/zeus' },
+  ]
+
+  const addTicket = (
+    id: string,
+    shortName: string,
+    placement: Record<string, unknown>,
+    opts?: { longLived?: boolean; planId?: number; ticketTitle?: string },
+  ) => {
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, plan_id, created_at)
+       VALUES (?, ?, '{}', '[]', ?, ?, ?, ?)`,
+    ).run(
+      id,
+      shortName,
+      JSON.stringify(opts?.longLived ? { longLived: true } : {}),
+      JSON.stringify(placement),
+      opts?.planId ?? null,
+      (now += 10),
+    )
+    if (opts?.ticketTitle) {
+      setState(db, `ticket_title:${id}`, opts.ticketTitle)
+    }
+  }
+
+  const addAssign = (id: string, ticketId: string, role = 'work') => {
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, ?, 'done', '', ?)`,
+    ).run(id, ticketId, role, (now += 10))
+  }
+
+  // 1. Non-long-lived ticket where newer report supersedes older matching report.
+  addTicket('T-SUPER', 't-super', { initiator: 'alice', role: 'coder', projectId: 'proj-zeus' })
+  addAssign('A-SUPER-1', 'T-SUPER', 'coder')
+  addAssign('A-SUPER-2', 'T-SUPER', 'coder')
+  insertReport(db, {
+    ticketId: 'T-SUPER',
+    assignmentId: 'A-SUPER-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'old',
+      deliverable: {
+        kind: 'report',
+        title: 'Superseded Legacy Needle',
+        body: 'old-superseded-token',
+      },
+    },
+    at: (now += 100),
+  })
+  insertReport(db, {
+    ticketId: 'T-SUPER',
+    assignmentId: 'A-SUPER-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'new',
+      deliverable: { kind: 'document', title: 'Current Final Doc', body: 'fresh-final-body' },
+    },
+    at: (now += 100),
+  })
+
+  // 2. Non-long-lived ticket where newer report inherits PR from earlier report (kind becomes 'pr').
+  addTicket('T-INHERIT', 't-inherit', { initiator: 'alice', role: 'coder' })
+  addAssign('A-INH-1', 'T-INHERIT', 'coder')
+  addAssign('A-INH-2', 'T-INHERIT', 'coder')
+  insertReport(db, {
+    ticketId: 'T-INHERIT',
+    assignmentId: 'A-INH-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'opened pr',
+      pr: 'https://github.com/org/repo/pull/501',
+    },
+    at: (now += 100),
+  })
+  insertReport(db, {
+    ticketId: 'T-INHERIT',
+    assignmentId: 'A-INH-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'finalized',
+      deliverable: { title: 'Inherited PR Final Summary', body: 'all review checks passed' },
+    },
+    at: (now += 100),
+  })
+
+  // 3. Cross-ticket PR merge: older sibling carries unique file/link, newer sibling carries title.
+  const sharedPr = 'https://github.com/org/repo/pull/502'
+  addTicket('T-PR-OLD', 't-pr-old', { initiator: 'alice', role: 'coder', projectId: 'proj-zeus' })
+  addAssign('A-PR-OLD', 'T-PR-OLD', 'coder')
+  insertReport(db, {
+    ticketId: 'T-PR-OLD',
+    assignmentId: 'A-PR-OLD',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'old sibling',
+      pr: sharedPr,
+      files: ['src/sibling-only-502.ts'],
+      deliverable: { links: ['https://example.com/sibling-502'] },
+    },
+    at: (now += 100),
+  })
+  addTicket('T-PR-NEW', 't-pr-new', { initiator: 'alice', role: 'coder', projectId: 'proj-apollo' })
+  addAssign('A-PR-NEW', 'T-PR-NEW', 'coder')
+  insertReport(db, {
+    ticketId: 'T-PR-NEW',
+    assignmentId: 'A-PR-NEW',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'new sibling',
+      pr: `${sharedPr}/files`,
+      deliverable: { title: 'Merged PR 502 Headline', body: 'merged pr headline body' },
+    },
+    at: (now += 100),
+  })
+
+  // 4. hub_state ticket_title + c.projects display name + JSON-escaped chars + Unicode case folding.
+  addTicket(
+    'T-META',
+    't-meta',
+    { initiator: 'alice', role: 'planner', projectId: 'proj-apollo' },
+    { ticketTitle: 'Quarterly Security Audit' },
+  )
+  addAssign('A-META', 'T-META', 'planner')
+  insertReport(db, {
+    ticketId: 'T-META',
+    assignmentId: 'A-META',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: {
+        kind: 'document',
+        title: 'Über Architecture Spec',
+        body: 'Inspect path "C:\\Users\\Alice\\spec.md" carefully.',
+      },
+    },
+    at: (now += 100),
+  })
+
+  // 5. File-only and link-only deliverables.
+  addTicket('T-FILE', 't-file', { initiator: 'alice', role: 'coder' })
+  addAssign('A-FILE', 'T-FILE', 'coder')
+  insertReport(db, {
+    ticketId: 'T-FILE',
+    assignmentId: 'A-FILE',
+    origin: 'role',
+    status: 'ready',
+    data: { status: 'ready', summary: 'files', files: ['docs/artifact-only.md'] },
+    at: (now += 100),
+  })
+
+  addTicket('T-LINK', 't-link', { initiator: 'alice', role: 'coder' })
+  addAssign('A-LINK', 'T-LINK', 'coder')
+  insertReport(db, {
+    ticketId: 'T-LINK',
+    assignmentId: 'A-LINK',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'links',
+      deliverable: { links: ['https://example.com/only-link'] },
+    },
+    at: (now += 100),
+  })
+
+  // 6. Long-lived ticket with two distinct bodies and empty titles (tests includeBody: false dedup).
+  addTicket('T-LL-BODY', 't-ll-body', { initiator: 'alice', role: 'coder' }, { longLived: true })
+  addAssign('A-LL-1', 'T-LL-BODY', 'coder')
+  addAssign('A-LL-2', 'T-LL-BODY', 'coder')
+  insertReport(db, {
+    ticketId: 'T-LL-BODY',
+    assignmentId: 'A-LL-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: { kind: 'report', body: 'Distinct long-lived body one' },
+    },
+    at: (now += 100),
+  })
+  insertReport(db, {
+    ticketId: 'T-LL-BODY',
+    assignmentId: 'A-LL-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: { kind: 'report', body: 'Distinct long-lived body two' },
+    },
+    at: (now += 100),
+  })
+
+  // 7. Curated plan artifact enriched by a ticket report.
+  const planId = insertPlan(db, {
+    sessionId: 'PS-APOLLO',
+    slug: 'apollo-rollout',
+    title: 'Apollo Rollout Plan',
+    summary: 'rollout',
+    bodyMarkdown: '# Rollout',
+    status: 2,
+    projectId: null,
+    projectName: null,
+    authorRole: 'planner',
+    orchestratorRoleId: null,
+    orchestratorRole: 'planner',
+    planningTicketId: null,
+    initiator: 'alice',
+    syncToProjectFile: false,
+    createdAt: (now += 10),
+    updatedAt: now,
+  })
+  addTicket(
+    'T-CUR-SRC',
+    't-cur-src',
+    { initiator: 'alice', role: 'planner', projectId: 'proj-apollo' },
+    { planId },
+  )
+  addAssign('A-CUR-SRC', 'T-CUR-SRC', 'planner')
+  const curSrcReportId = insertReport(db, {
+    ticketId: 'T-CUR-SRC',
+    assignmentId: 'A-CUR-SRC',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'curated source',
+      files: ['reports/curated-enrichment.csv'],
+      deliverable: {
+        kind: 'report',
+        title: 'Raw Source Report',
+        body: 'raw body',
+        links: ['https://example.com/curated-enrichment'],
+      },
+    },
+    at: (now += 100),
+  })
+  upsertPlanArtifact(db, {
+    planId,
+    key: 'exec-summary',
+    kind: 'document',
+    title: 'Executive Rollout Summary',
+    body: 'Curated summary for stakeholders',
+    sourceTicketId: 'T-CUR-SRC',
+    sourceReportId: curSrcReportId,
+    role: 'planner',
+    at: (now += 100),
+  })
+
+  const ctx = { db, now: () => now + 1000, projects }
+  const allFull = deliverables(ctx)
+
+  const unfilteredThenFiltered = (f: DeliverableFilter): DeliverableView[] => {
+    const kinds =
+      f.kind !== undefined ? new Set(Array.isArray(f.kind) ? f.kind : [f.kind]) : undefined
+    const query = f.query?.trim().toLowerCase()
+    const filtered = allFull
+      .filter((d) => {
+        if (d.kind === 'handoff') return false
+        if (kinds && kinds.size > 0 && (!d.kind || !kinds.has(d.kind))) return false
+        if (typeof f.planId === 'number' && d.planId !== f.planId) return false
+        if (typeof f.curated === 'boolean' && Boolean(d.curated) !== f.curated) return false
+        if (query) {
+          const fields = [
+            d.title,
+            d.body,
+            d.ticketTitle,
+            d.ticketId,
+            d.project,
+            d.role,
+            d.planTitle,
+            d.planSlug,
+            d.kind,
+            d.pr,
+            d.filePath,
+            ...(d.files ?? []),
+            ...d.links,
+          ]
+          if (!fields.some((val) => val !== undefined && val.toLowerCase().includes(query))) {
+            return false
+          }
+        }
+        return true
+      })
+      .map((d) => {
+        if (f.includeBody !== false) return d
+        const { body: _omitted, ...rest } = d
+        return { ...rest, hasBody: Boolean(d.hasBody || d.body?.trim()) }
+      })
+    return typeof f.limit === 'number' ? filtered.slice(0, f.limit) : filtered
+  }
+
+  const cases: DeliverableFilter[] = [
+    { query: 'Superseded Legacy Needle' },
+    { query: 'Superseded Legacy Needle', limit: 10 },
+    { query: 'old-superseded-token', limit: 10 },
+    { query: 'pull/501' },
+    { query: 'pull/501', limit: 10 },
+    { kind: 'pr' },
+    { kind: 'pr', limit: 10 },
+    { kind: 'pr', includeBody: false, limit: 10 },
+    { query: 'sibling-only-502.ts' },
+    { query: 'sibling-only-502.ts', limit: 10 },
+    { query: 'quarterly security' },
+    { query: 'quarterly security', limit: 10 },
+    { query: 'apollo frontend' },
+    { query: 'apollo frontend', limit: 10 },
+    { query: '"C:\\Users\\Alice' },
+    { query: '"C:\\Users\\Alice', limit: 10 },
+    { query: 'über' },
+    { query: 'über', limit: 10 },
+    { kind: 'document', includeBody: false },
+    { kind: 'document', includeBody: false, limit: 10 },
+    { kind: 'report', includeBody: false },
+    { kind: 'report', includeBody: false, limit: 10 },
+    { kind: 'file', includeBody: false },
+    { kind: 'link', includeBody: false },
+    { kind: ['file', 'link'], limit: 10 },
+    { kind: 'summary' },
+    { kind: 'summary', limit: 10 },
+    { query: 'Executive Rollout Summary' },
+    { query: 'Executive Rollout Summary', limit: 10 },
+    { query: 'curated-enrichment.csv', limit: 10 },
+    { curated: false, kind: 'pr', limit: 10 },
+    { curated: false, query: 'apollo frontend', limit: 10 },
+    { includeBody: false },
+    { includeBody: false, limit: 10 },
+  ]
+
+  for (const fc of cases) {
+    assert.deepEqual(
+      deliverables(ctx, fc),
+      unfilteredThenFiltered(fc),
+      `SQLite pre-filter parity mismatch for ${JSON.stringify(fc)}`,
+    )
+  }
+
+  // Spot-check key invariants explicitly.
+  assert.deepEqual(deliverables(ctx, { query: 'Superseded Legacy Needle', limit: 10 }), [])
+  const inheritedPr = deliverables(ctx, { kind: 'pr', limit: 10 }).find(
+    (d) => d.ticketId === 'T-INHERIT',
+  )
+  assert.ok(inheritedPr)
+  assert.equal(inheritedPr.pr, 'https://github.com/org/repo/pull/501')
+  assert.equal(inheritedPr.title, 'Inherited PR Final Summary')
+
+  const curatedSummary = deliverables(ctx, { query: 'Executive Rollout Summary', limit: 10 })
+  assert.equal(curatedSummary.length, 1)
+  assert.deepEqual(curatedSummary[0].files, ['reports/curated-enrichment.csv'])
+  assert.equal(curatedSummary[0].project, 'Apollo Frontend')
+})
+
+test('Non-matching query over multi-hundred-report DB returns zero rows from listDeliverableReportRows and skips hub_state ticket_title lookups and JSON.parse', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const now = 1_760_100_000_000
+  const reportCount = 300
+  db.exec('BEGIN')
+  const insTicket = db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+     VALUES (?, ?, '{}', '[]', '{}', ?, ?)`,
+  )
+  const insAssign = db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES (?, ?, 'work', 'done', '', ?)`,
+  )
+  for (let i = 0; i < reportCount; i++) {
+    const tid = `T-BULK-${i}`
+    const aid = `A-BULK-${i}`
+    insTicket.run(
+      tid,
+      `bulk-${i}`,
+      JSON.stringify({ role: 'coder', project: 'proj-bulk' }),
+      now + i,
+    )
+    insAssign.run(aid, tid, now + i)
+    setState(db, `ticket_title:${tid}`, `Bulk Ticket Title ${i}`)
+    insertReport(db, {
+      ticketId: tid,
+      assignmentId: aid,
+      origin: 'role',
+      status: 'ready',
+      data: {
+        status: 'ready',
+        summary: `done ${i}`,
+        deliverable: {
+          kind: i % 2 === 0 ? 'document' : 'report',
+          title: `Bulk Deliverable ${i}`,
+          body: `Detailed report body content for item ${i}`,
+        },
+      },
+      at: now + i * 10,
+    })
+  }
+  db.exec('COMMIT')
+
+  const missingQuery = 'no-such-deliverable-match-xyz'
+  assert.deepEqual(listDeliverableReportRows(db, { query: missingQuery }), [])
+
+  let hubStateTitleLookups = 0
+  const origPrepare = db.prepare.bind(db)
+  db.prepare = ((sql: string) => {
+    if (sql.includes('FROM hub_state WHERE key IN')) {
+      hubStateTitleLookups++
+    }
+    return origPrepare(sql)
+  }) as typeof db.prepare
+
+  let jsonParseCalls = 0
+  const origJsonParse = JSON.parse
+  JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+    jsonParseCalls++
+    return origJsonParse(...args)
+  }) as typeof JSON.parse
+
+  try {
+    const ctx = { db, now: () => now + 100_000 }
+    assert.deepEqual(deliverables(ctx, { limit: 20, query: missingQuery }), [])
+    assert.deepEqual(deliverables(ctx, { query: missingQuery }), [])
+  } finally {
+    db.prepare = origPrepare
+    JSON.parse = origJsonParse
+  }
+
+  assert.equal(
+    hubStateTitleLookups,
+    0,
+    'non-matching query must not invoke getStatesByKeys for ticket titles',
+  )
+  assert.equal(jsonParseCalls, 0, 'non-matching query must not invoke JSON.parse in JS')
 })
