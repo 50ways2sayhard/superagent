@@ -40,10 +40,10 @@
   - 项目卡片展示绑定 Hook 数量与快捷管理入口；
   - Plan 右侧栏「Hooks」Tab（继承/覆写/自定义 Hook、目标工作区列表、执行记录/日志/重试）；
   - 点击「验收通过」时若存在将执行的 `plan.completed` Hook，弹出确认预览（可单次跳过或勾选批准 Agent 提议 Hook）。
+- **对话式管理（已交付）**：主会话 `sa_hooks` 工具（`list` / `runs` / `run_log` / `upsert` / `delete` / `retry`），所有写操作强制走 L2 `ProposalGate` 管理员确认卡片，并支持 `sa_ui(action: "navigate", section: "hooks")` 跳转至设置页。
 
 ### Phase 2（后续演进 — 预留扩展点）
 - **Diff 导出与 `workspace.changed`**：复用 `plan_target.baseline_json`（由 Agent 自主决定在哪个目标目录、以何种方式记录基线快照）与 `hook_run.artifacts_json`（挂载导出产物，对接未来 App Diff 查看器）。
-- **对话式管理**：`sa_hooks` 工具 + L2 `ProposalGate` 确认卡片。
 - **一键试跑（Dry-run / Test）**、仓库内 `.superagent/hooks.yaml`（须显式 Trust 预览授权）、`plan.before_acceptance` 门控与 `agent` 动作类型。
 
 ---

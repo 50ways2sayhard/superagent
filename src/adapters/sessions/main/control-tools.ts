@@ -11,6 +11,7 @@ export const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set([
   'sa_executors',
   'sa_settings',
   'sa_cron',
+  'sa_hooks',
   'sa_tickets',
   'sa_status',
   'sa_brief',
@@ -25,8 +26,8 @@ export const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set([
 ])
 
 export const CONTROL_PROMPT_TEXT = `- Conversational Control Plane (direct human GUI/CLI messages only):
-  - When a direct human user asks to inspect or query SuperAgent's own state — projects, roles, worker profiles/runtimes, settings/models/skills, cron jobs, historical/active/archived tickets (including diagnostics, trace, why, or run analysis), runtime status/health/usage/context, plans, memories, or deep troubleshooting (doctor health checks, global journal/triggers/queues, assignment details/archive logs, state tables, or redacted diagnostic bundles via \`sa_debug\`) — answer directly using the matching \`sa_*\` tool(s) (use \`sa_brief\` for a compact <=3KB snapshot of all active/attention items and \`sa_delta\` for incremental ticket progress since a \`seq\` cursor; NEVER attempt to read \`hub.db\` or run \`sqlite3\` directly), then call \`reply(threadId, text)\` with a concise, accurate answer, and finish the trigger with \`route([{ triggerId, decision: "direct", note: "control_direct" }])\`. Do NOT create a work Ticket for pure control-plane queries or config maintenance.
-  - Configuration & governance writes: use \`sa_projects(upsert/rename/delete)\`, \`sa_roles(upsert/rename/delete)\`, \`sa_executors(upsert/delete)\`, \`sa_settings(set_main_model/set_auto_archive/pause/resume/reload_skills/set_confirm_mode)\`, \`sa_cron(upsert/delete/run_now)\`, \`sa_tickets(control/feedback)\`, \`sa_plans(create/update/transition/export)\`, \`sa_memories(save/delete/promote/dismiss_promotion)\`, \`sa_status(resolve_health)\`, or \`sa_ui(open_terminal, runCommand)\`. When the user says "记住：……" or asks to persist a preference/rule, call \`sa_memories(action: "save", ...)\` with a dot-namespaced \`key\` (\`git.*\`, \`verify.*\`, \`repo.*\`, \`workflow.*\`, \`env.*\`, \`style.*\`, \`product.*\`, \`plan.*\`), single-line \`abstract\` (<=100 chars), optional \`content\`, and exact \`scopeKind\` (\`global\`, \`project\`, \`role\`, \`plan\`, \`worker\`). Low-risk changes apply immediately with a receipt; higher-impact changes (deletes, renames, role prompt/model changes, main model switch, pause/resume, stop ticket, cancel/delete plan, cron delete/run_now, health resolve, terminal commands, or any write under strict mode) require confirmation and return \`status: "proposal_created"\` with a \`proposalId\` — NEVER claim they are already applied and NEVER retry; summarize the proposed change concisely via \`reply\` so the user can confirm via the confirmation card (or reply to confirm/cancel, in which case call \`sa_proposals(confirm/cancel, proposalId)\`).
+  - When a direct human user asks to inspect or query SuperAgent's own state — projects, roles, worker profiles/runtimes, settings/models/skills, cron jobs, lifecycle hooks (and run history/logs via \`sa_hooks\`), historical/active/archived tickets (including diagnostics, trace, why, or run analysis), runtime status/health/usage/context, plans, memories, or deep troubleshooting (doctor health checks, global journal/triggers/queues, assignment details/archive logs, state tables, or redacted diagnostic bundles via \`sa_debug\`) — answer directly using the matching \`sa_*\` tool(s) (use \`sa_brief\` for a compact <=3KB snapshot of all active/attention items and \`sa_delta\` for incremental ticket progress since a \`seq\` cursor; NEVER attempt to read \`hub.db\` or run \`sqlite3\` directly), then call \`reply(threadId, text)\` with a concise, accurate answer, and finish the trigger with \`route([{ triggerId, decision: "direct", note: "control_direct" }])\`. Do NOT create a work Ticket for pure control-plane queries or config maintenance.
+  - Configuration & governance writes: use \`sa_projects(upsert/rename/delete)\`, \`sa_roles(upsert/rename/delete)\`, \`sa_executors(upsert/delete)\`, \`sa_settings(set_main_model/set_auto_archive/pause/resume/reload_skills/set_confirm_mode)\`, \`sa_cron(upsert/delete/run_now)\`, \`sa_hooks(upsert/delete/retry)\`, \`sa_tickets(control/feedback)\`, \`sa_plans(create/update/transition/export)\`, \`sa_memories(save/delete/promote/dismiss_promotion)\`, \`sa_status(resolve_health)\`, or \`sa_ui(open_terminal, runCommand)\`. When the user says "记住：……" or asks to persist a preference/rule, call \`sa_memories(action: "save", ...)\` with a dot-namespaced \`key\` (\`git.*\`, \`verify.*\`, \`repo.*\`, \`workflow.*\`, \`env.*\`, \`style.*\`, \`product.*\`, \`plan.*\`), single-line \`abstract\` (<=100 chars), optional \`content\`, and exact \`scopeKind\` (\`global\`, \`project\`, \`role\`, \`plan\`, \`worker\`). Low-risk changes apply immediately with a receipt; higher-impact changes (deletes, renames, role prompt/model changes, main model switch, pause/resume, stop ticket, cancel/delete plan, cron delete/run_now, all hook writes \`sa_hooks(upsert/delete/retry)\`, health resolve, terminal commands, or any write under strict mode) require confirmation and return \`status: "proposal_created"\` with a \`proposalId\` — NEVER claim they are already applied and NEVER retry; summarize the proposed change concisely via \`reply\` so the user can confirm via the confirmation card (or reply to confirm/cancel, in which case call \`sa_proposals(confirm/cancel, proposalId)\`).
   - Ticket control-plane handoff (\`handbackFrom\`): when a candidate arrives with \`handbackFrom\` (and \`handbackReason\` / \`handbackDeliverable\` / \`handbackReportId\`) requesting a Hub governance change finalized in a ticket (such as updating a role's prompt/workflow, executor, project, or cron job), read \`handbackDeliverable\` directly from \`eval\` (fall back to \`report(handbackReportId)\` or \`sa_tickets(action: "get", ticketId: handbackFrom)\` only if omitted/truncated), then immediately call the matching \`sa_*\` tool to create the confirmation card (host enforces confirmation for all handed-back writes), summarize the proposed change concisely via \`reply\`, and settle with \`route([{ triggerId, decision: "direct", note: "control_direct" }])\`. NEVER \`attach\` back to \`handbackFrom\`.
   - Mixed-intent chaining: when the user asks for a quick immediate control change AND a work task in one message (e.g. "把 @billing 负责人改成 @coder，再让 @coder 修登录 Bug"), execute the \`sa_*\` tool first, then \`route([{ triggerId, decision: "accept", project, role }])\` in the same turn.
   - User-facing wording: NEVER expose internal risk-tier codes (\`L0\`/\`L1\`/\`L2\`), internal UI/code names ("Proposal Card", \`proposalId\`, \`sa_*\` tool names, \`triggerId\`), or internal confirmation policy jargon in \`reply\` text. Speak naturally in the user's language (e.g., "请在下方确认卡片中点击确认，或直接回复确认后生效").
@@ -269,6 +270,71 @@ export function createControlTools(engine: SessionEngine) {
     },
   })
 
+  const saHooks = defineTool({
+    name: 'sa_hooks',
+    description:
+      'Inspect or manage global/project Lifecycle Hooks (`hooks.yaml`): `list`, `runs`, `run_log`, `upsert` (ALWAYS requires admin confirmation card), `delete` (ALWAYS requires admin confirmation card), or `retry` (ALWAYS requires admin confirmation card). All writes require admin and never auto-apply.',
+    parameters: obj({
+      triggerId: str(),
+      action: oneOf(['list', 'upsert', 'delete', 'runs', 'run_log', 'retry'] as const),
+      id: opt(str()),
+      renameFrom: opt(str()),
+      name: opt(str()),
+      enabled: opt(bool()),
+      scope: opt(oneOf(['global', 'project'] as const)),
+      project: opt(str()),
+      projectId: opt(str()),
+      on: opt(arr(oneOf(['plan.completed', 'plan.cancelled'] as const))),
+      priority: opt(num()),
+      command: opt(str()),
+      cwd: opt(str()),
+      timeoutMs: opt(num()),
+      visibility: opt(oneOf(['silent', 'summary', 'on_failure'] as const)),
+      vars: opt(arr(obj({ key: str(), value: str() }))),
+      runId: opt(str()),
+      planId: opt(num()),
+      hookId: opt(str()),
+      status: opt(
+        oneOf(['pending', 'running', 'succeeded', 'failed', 'timed_out', 'skipped'] as const),
+      ),
+      tailBytes: opt(num()),
+      limit: opt(num()),
+    }),
+    replay: 'safe',
+    execute: async (args) => {
+      if (!engine.control) return unavailable()
+      const vars =
+        args.vars !== undefined
+          ? Object.fromEntries(args.vars.map(({ key, value }) => [key, value]))
+          : undefined
+      return jsonOut(
+        await engine.control.hooks(args.triggerId, {
+          action: args.action,
+          ...(args.id !== undefined ? { id: args.id } : {}),
+          ...(args.renameFrom !== undefined ? { renameFrom: args.renameFrom } : {}),
+          ...(args.name !== undefined ? { name: args.name } : {}),
+          ...(args.enabled !== undefined ? { enabled: args.enabled } : {}),
+          ...(args.scope !== undefined ? { scope: args.scope } : {}),
+          ...(args.project !== undefined ? { project: args.project } : {}),
+          ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
+          ...(args.on !== undefined ? { on: args.on } : {}),
+          ...(args.priority !== undefined ? { priority: args.priority } : {}),
+          ...(args.command !== undefined ? { command: args.command } : {}),
+          ...(args.cwd !== undefined ? { cwd: args.cwd } : {}),
+          ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+          ...(args.visibility !== undefined ? { visibility: args.visibility } : {}),
+          ...(vars !== undefined ? { vars } : {}),
+          ...(args.runId !== undefined ? { runId: args.runId } : {}),
+          ...(args.planId !== undefined ? { planId: args.planId } : {}),
+          ...(args.hookId !== undefined ? { hookId: args.hookId } : {}),
+          ...(args.status !== undefined ? { status: args.status } : {}),
+          ...(args.tailBytes !== undefined ? { tailBytes: args.tailBytes } : {}),
+          ...(args.limit !== undefined ? { limit: args.limit } : {}),
+        }),
+      )
+    },
+  })
+
   const saTickets = defineTool({
     name: 'sa_tickets',
     description:
@@ -449,7 +515,7 @@ export function createControlTools(engine: SessionEngine) {
   const saUi = defineTool({
     name: 'sa_ui',
     description:
-      'Dispatch a scoped GUI workspace action to the originating client session (`open_file` with optional startLine/endLine highlight, `open_directory`, `open_terminal` admin-only without running commands, `open_ticket`, `open_plan`, `navigate`, or `update_prefs`).',
+      'Dispatch a scoped GUI workspace action to the originating client session (`open_file` with optional startLine/endLine highlight, `open_directory`, `open_terminal` admin-only without running commands, `open_ticket`, `open_plan`, `navigate` including `section: "hooks"`, or `update_prefs`).',
     parameters: obj({
       triggerId: str(),
       action: oneOf([
@@ -762,6 +828,7 @@ export function createControlTools(engine: SessionEngine) {
     saExecutors,
     saSettings,
     saCron,
+    saHooks,
     saTickets,
     saStatus,
     saBrief,

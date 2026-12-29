@@ -10,6 +10,12 @@ import {
   orchestratorPromptSections,
   TOOL_PREFERENCES_PROMPT,
 } from '../../../src/adapters/sessions/main/tools.ts'
+import {
+  CONTROL_PROMPT_TEXT,
+  CONTROL_TOOL_NAMES,
+  createControlTools,
+} from '../../../src/adapters/sessions/main/control-tools.ts'
+import type { SessionEngine } from '../../../src/hub/session/types.ts'
 import type { RoleConfig } from '../../../src/config/defaults.ts'
 
 test('waiting shell commands are caught', () => {
@@ -94,15 +100,28 @@ test('embedded session prompts all include tool preferences', () => {
   assert.match(rolePlatform, /Tool Preferences \(Mandatory\)/)
 })
 
-test('orchestrator prompt documents lifecycle hooks and PlanSession hook tools', () => {
+test('orchestrator prompt documents lifecycle hooks, sa_hooks, and PlanSession hook tools', () => {
   const orch = orchestratorPromptSections().stable.find((s) => s.id === 'platform')?.text ?? ''
   assert.match(orch, /propose_plan_hook/)
   assert.match(orch, /register_plan_target/)
   assert.match(orch, /set_plan_hook_context/)
   assert.match(orch, /hooks\.yaml/)
+  assert.match(orch, /sa_hooks/)
+  assert.match(orch, /section: "hooks"/)
   assert.match(orch, /save_memory.*NEVER acts as a lifecycle hook/i)
   assert.match(orch, /does NOT wake `PlanSession`/i)
   assert.match(orch, /superagent daemon restart/)
+
+  assert.ok(CONTROL_TOOL_NAMES.has('sa_hooks'))
+  assert.match(CONTROL_PROMPT_TEXT, /sa_hooks/)
+  const tools = createControlTools({} as SessionEngine)
+  assert.ok(
+    tools.some((t) => t.name === 'sa_hooks'),
+    'createControlTools must include sa_hooks',
+  )
+  const uiTool = tools.find((t) => t.name === 'sa_ui')
+  assert.ok(uiTool)
+  assert.match(uiTool.description, /hooks/)
 })
 
 test('superagent state bash guard blocks hooks.yaml', () => {
