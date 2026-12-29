@@ -8,7 +8,7 @@ import {
   oneLineReceiptSummary,
   planConversationScope,
 } from '../store/conversation.ts'
-import { notePhase, resolveSource, ticketChannel, ticketPlacement, type Ctx } from './context.ts'
+import { notePhase, resolveSource, ticketChannels, ticketPlacement, type Ctx } from './context.ts'
 import { journal } from '../store/journal.ts'
 import { relayOriginKey, runRelayBatch } from './reports.ts'
 import { hasRouterConversationMessage } from '../repos/conversations.ts'
@@ -89,10 +89,15 @@ function recordRateWindowDelivery(c: Ctx, now: number, windowMs: number): void {
   setStateJson(c.db, RELAY_RATE_WINDOW_KEY, next)
 }
 
-function originKeyForRelay(c: Ctx, payload: RelayPayloadMeta): string {
+function originKeyFromChannels(
+  channelsByTicketId: ReadonlyMap<string, ChannelAddress>,
+  payload: RelayPayloadMeta,
+): string {
   if (typeof payload.ticketId !== 'string' || !payload.ticketId) return 'unknown'
+  const channel = channelsByTicketId.get(payload.ticketId)
+  if (!channel) return 'unknown'
   try {
-    return relayOriginKey(ticketChannel(c, payload.ticketId))
+    return relayOriginKey(channel)
   } catch {
     return 'unknown'
   }
@@ -135,6 +140,14 @@ function startEffectLeaseHeartbeat(
 interface RunnableRelay {
   row: DueEffectRow
   meta: RelayPayloadMeta
+  origin: string
+}
+
+interface PreparedRunnableRelays {
+  deferredIds: Set<number>
+  activeRunnableRelays: RunnableRelay[]
+  activeRelaysById: Map<number, RunnableRelay>
+  relaysByOrigin: Map<string, RunnableRelay[]>
 }
 
 function prepareRunnableRelays(
@@ -143,12 +156,14 @@ function prepareRunnableRelays(
   rateLimitEnabled: boolean,
   rateLimitMax: number,
   rateLimitWindowMs: number,
-): { deferredIds: Set<number>; activeRunnableRelays: RunnableRelay[] } {
+): PreparedRunnableRelays {
   const deferredIds = new Set<number>()
   const runnableRelays: RunnableRelay[] = []
+  const activeRelaysById = new Map<number, RunnableRelay>()
+  const relaysByOrigin = new Map<string, RunnableRelay[]>()
 
   if (relayEffects.length === 0) {
-    return { deferredIds, activeRunnableRelays: runnableRelays }
+    return { deferredIds, activeRunnableRelays: runnableRelays, activeRelaysById, relaysByOrigin }
   }
 
   const busy = Boolean(c.mainSession.isBusy?.())
@@ -164,7 +179,7 @@ function prepareRunnableRelays(
       })
       deferredIds.add(re.id)
     } else {
-      runnableRelays.push({ row: re, meta: parsed })
+      runnableRelays.push({ row: re, meta: parsed, origin: 'unknown' })
     }
   }
   if (deferredRelays.length > 0) {
@@ -209,7 +224,31 @@ function prepareRunnableRelays(
   }
 
   const activeRunnableRelays = runnableRelays.filter((r) => !deferredIds.has(r.row.id))
-  return { deferredIds, activeRunnableRelays }
+  for (const r of activeRunnableRelays) {
+    activeRelaysById.set(r.row.id, r)
+  }
+
+  if (activeRunnableRelays.length >= 2) {
+    const ticketIds: string[] = []
+    for (const r of activeRunnableRelays) {
+      if (typeof r.meta.ticketId === 'string' && r.meta.ticketId) {
+        ticketIds.push(r.meta.ticketId)
+      }
+    }
+    const channelsByTicketId = ticketChannels(c, ticketIds)
+    for (const r of activeRunnableRelays) {
+      const origin = originKeyFromChannels(channelsByTicketId, r.meta)
+      r.origin = origin
+      let group = relaysByOrigin.get(origin)
+      if (!group) {
+        group = []
+        relaysByOrigin.set(origin, group)
+      }
+      group.push(r)
+    }
+  }
+
+  return { deferredIds, activeRunnableRelays, activeRelaysById, relaysByOrigin }
 }
 
 function executeRelayBatchWork(
@@ -370,23 +409,15 @@ export function claimNextEffect(
   const checkHumanPriority = opts.respectHumanPriority ?? !opts.only
 
   const relayEffects = opts.skipRelay ? [] : due.filter((e) => e.kind === 'relay')
-  const { deferredIds, activeRunnableRelays } = prepareRunnableRelays(
-    c,
-    relayEffects,
-    rateLimitEnabled,
-    rateLimitMax,
-    rateLimitWindowMs,
-  )
+  const { deferredIds, activeRunnableRelays, activeRelaysById, relaysByOrigin } =
+    prepareRunnableRelays(c, relayEffects, rateLimitEnabled, rateLimitMax, rateLimitWindowMs)
 
   for (const e of due) {
     if (e.kind === 'relay') {
       if (deferredIds.has(e.id)) continue
       if (activeRunnableRelays.length >= 2) {
-        const currentMeta = parseRelayPayload(e.payload)
-        const origin = originKeyForRelay(c, currentMeta)
-        const sameOrigin = activeRunnableRelays.filter(
-          (r) => originKeyForRelay(c, r.meta) === origin,
-        )
+        const currentRelay = activeRelaysById.get(e.id)
+        const sameOrigin = currentRelay ? (relaysByOrigin.get(currentRelay.origin) ?? []) : []
         if (sameOrigin.length >= 2) {
           const allBackground = sameOrigin.every(
             (r) => r.row.priority >= EFFECT_PRIORITY.background,
@@ -494,13 +525,8 @@ export async function runEffects(
   const rateLimitEnabled = rateLimitMax > 0 && rateLimitWindowMs > 0
   const leaseMs = c.timing.effectLeaseMs ?? 5 * 60_000
 
-  const { deferredIds, activeRunnableRelays } = prepareRunnableRelays(
-    c,
-    relayEffects,
-    rateLimitEnabled,
-    rateLimitMax,
-    rateLimitWindowMs,
-  )
+  const { deferredIds, activeRunnableRelays, activeRelaysById, relaysByOrigin } =
+    prepareRunnableRelays(c, relayEffects, rateLimitEnabled, rateLimitMax, rateLimitWindowMs)
   const handledRelayIds = new Set<number>()
   let executed = false
 
@@ -508,11 +534,9 @@ export async function runEffects(
     if (e.kind === 'relay') {
       if (deferredIds.has(e.id) || handledRelayIds.has(e.id)) continue
       if (activeRunnableRelays.length >= 2) {
-        const currentMeta = parseRelayPayload(e.payload)
-        const origin = originKeyForRelay(c, currentMeta)
-        const sameOrigin = activeRunnableRelays.filter(
-          (r) => !handledRelayIds.has(r.row.id) && originKeyForRelay(c, r.meta) === origin,
-        )
+        const currentRelay = activeRelaysById.get(e.id)
+        const originGroup = currentRelay ? (relaysByOrigin.get(currentRelay.origin) ?? []) : []
+        const sameOrigin = originGroup.filter((r) => !handledRelayIds.has(r.row.id))
         if (sameOrigin.length >= 2) {
           const allBackground = sameOrigin.every(
             (r) => r.row.priority >= EFFECT_PRIORITY.background,
@@ -575,8 +599,8 @@ export async function runEffects(
     if (claimed.length === 0) continue
 
     executed = true
-    const consumesRateSlot =
-      e.kind === 'relay' && rateLimitEnabled && !parseRelayPayload(e.payload).urgent
+    const relayMeta = e.kind === 'relay' ? activeRelaysById.get(e.id)?.meta : undefined
+    const consumesRateSlot = e.kind === 'relay' && rateLimitEnabled && !relayMeta?.urgent
     await executeSingleEffectWork(
       c,
       e,
