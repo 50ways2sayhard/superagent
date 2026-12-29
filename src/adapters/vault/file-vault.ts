@@ -2,18 +2,7 @@
 // Binds each ciphertext to `sa-vault-v1:<integrationId>` via AAD so files cannot be swapped
 // across integrations. Zero `hub` imports (ADR-0001).
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { access, chmod, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   summarizeVaultRecord,
@@ -37,17 +26,26 @@ interface EncryptedEnvelope {
   ciphertext: string
 }
 
-function writeFileAtomic0600(targetPath: string, content: string): void {
+function isEnoent(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { code?: unknown }).code === 'ENOENT')
+}
+
+async function writeFileAtomic0600(targetPath: string, content: string): Promise<void> {
   const tmpPath = `${targetPath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
-  const fd = openSync(tmpPath, 'w', 0o600)
   try {
-    writeFileSync(fd, content, 'utf8')
-  } finally {
-    closeSync(fd)
+    const fh = await open(tmpPath, 'w', 0o600)
+    try {
+      await fh.writeFile(content, 'utf8')
+    } finally {
+      await fh.close()
+    }
+    await chmod(tmpPath, 0o600)
+    await rename(tmpPath, targetPath)
+    await chmod(targetPath, 0o600)
+  } catch (err) {
+    await rm(tmpPath, { force: true }).catch(() => {})
+    throw err
   }
-  chmodSync(tmpPath, 0o600)
-  renameSync(tmpPath, targetPath)
-  chmodSync(targetPath, 0o600)
 }
 
 export interface EncryptedFileVaultOptions {
@@ -59,6 +57,7 @@ export class EncryptedFileVault implements CredentialVault {
   readonly backend: VaultBackendKind = 'file'
   private readonly vaultDir: string
   private key?: Buffer
+  private keyPromise?: Promise<Buffer>
 
   constructor(opts: EncryptedFileVaultOptions) {
     this.vaultDir = resolve(opts.vaultDir)
@@ -70,25 +69,39 @@ export class EncryptedFileVault implements CredentialVault {
     }
   }
 
-  private ensureDir(): void {
-    mkdirSync(this.vaultDir, { recursive: true, mode: 0o700 })
-    chmodSync(this.vaultDir, 0o700)
+  private async ensureDir(): Promise<void> {
+    await mkdir(this.vaultDir, { recursive: true, mode: 0o700 })
+    await chmod(this.vaultDir, 0o700)
   }
 
-  private loadOrCreateKey(): Buffer {
+  private async loadOrCreateKey(): Promise<Buffer> {
     if (this.key) return this.key
-    this.ensureDir()
+    if (this.keyPromise) return this.keyPromise
+    const pending = this.loadOrCreateKeyUncached().finally(() => {
+      if (this.keyPromise === pending) {
+        this.keyPromise = undefined
+      }
+    })
+    this.keyPromise = pending
+    return pending
+  }
+
+  private async loadOrCreateKeyUncached(): Promise<Buffer> {
+    await this.ensureDir()
     const keyPath = join(this.vaultDir, KEY_FILE_NAME)
-    if (existsSync(keyPath)) {
-      const buf = Buffer.from(readFileSync(keyPath, 'utf8').trim(), 'base64')
+    try {
+      const raw = await readFile(keyPath, 'utf8')
+      const buf = Buffer.from(raw.trim(), 'base64')
       if (buf.byteLength !== 32) {
         throw new Error(`vault key file ${keyPath} is corrupted (expected 32 bytes)`)
       }
       this.key = buf
       return buf
+    } catch (err) {
+      if (!isEnoent(err)) throw err
     }
     const generated = randomBytes(32)
-    writeFileAtomic0600(keyPath, `${generated.toString('base64')}\n`)
+    await writeFileAtomic0600(keyPath, `${generated.toString('base64')}\n`)
     this.key = generated
     return generated
   }
@@ -104,8 +117,14 @@ export class EncryptedFileVault implements CredentialVault {
 
   async get(integrationId: string): Promise<VaultTokenRecord | null> {
     const { id, filePath } = this.recordPath(integrationId)
-    if (!existsSync(filePath)) return null
-    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<EncryptedEnvelope>
+    let text: string
+    try {
+      text = await readFile(filePath, 'utf8')
+    } catch (err) {
+      if (isEnoent(err)) return null
+      throw err
+    }
+    const raw = JSON.parse(text) as Partial<EncryptedEnvelope>
     if (
       raw.v !== ENVELOPE_VERSION ||
       raw.alg !== ALGORITHM ||
@@ -115,7 +134,7 @@ export class EncryptedFileVault implements CredentialVault {
     ) {
       throw new Error(`corrupted vault envelope for "${id}"`)
     }
-    const key = this.loadOrCreateKey()
+    const key = await this.loadOrCreateKey()
     const decipher = createDecipheriv(ALGORITHM, key, Buffer.from(raw.iv, 'base64'))
     decipher.setAAD(this.aadFor(id))
     decipher.setAuthTag(Buffer.from(raw.tag, 'base64'))
@@ -128,8 +147,8 @@ export class EncryptedFileVault implements CredentialVault {
 
   async set(integrationId: string, record: VaultTokenRecord): Promise<void> {
     const { id, filePath } = this.recordPath(integrationId)
-    const key = this.loadOrCreateKey()
-    this.ensureDir()
+    const key = await this.loadOrCreateKey()
+    await this.ensureDir()
     const iv = randomBytes(12)
     const cipher = createCipheriv(ALGORITHM, key, iv)
     cipher.setAAD(this.aadFor(id))
@@ -145,19 +164,29 @@ export class EncryptedFileVault implements CredentialVault {
       tag: tag.toString('base64'),
       ciphertext: ciphertext.toString('base64'),
     }
-    writeFileAtomic0600(filePath, `${JSON.stringify(envelope, null, 2)}\n`)
+    await writeFileAtomic0600(filePath, `${JSON.stringify(envelope, null, 2)}\n`)
   }
 
   async delete(integrationId: string): Promise<boolean> {
     const { filePath } = this.recordPath(integrationId)
-    if (!existsSync(filePath)) return false
-    rmSync(filePath, { force: true })
-    return true
+    try {
+      await rm(filePath)
+      return true
+    } catch (err) {
+      if (isEnoent(err)) return false
+      throw err
+    }
   }
 
   async has(integrationId: string): Promise<boolean> {
     const { filePath } = this.recordPath(integrationId)
-    return existsSync(filePath)
+    try {
+      await access(filePath)
+      return true
+    } catch (err) {
+      if (isEnoent(err)) return false
+      throw err
+    }
   }
 
   async summarize(integrationId: string, now = Date.now()): Promise<VaultCredentialSummary> {
@@ -165,8 +194,14 @@ export class EncryptedFileVault implements CredentialVault {
   }
 
   async listIds(): Promise<string[]> {
-    if (!existsSync(this.vaultDir)) return []
-    return readdirSync(this.vaultDir)
+    let entries: string[]
+    try {
+      entries = await readdir(this.vaultDir)
+    } catch (err) {
+      if (isEnoent(err)) return []
+      throw err
+    }
+    return entries
       .filter((name) => !name.startsWith('.') && name.endsWith(ENC_SUFFIX))
       .map((name) => name.slice(0, -ENC_SUFFIX.length))
       .sort()

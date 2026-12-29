@@ -2,7 +2,14 @@
 // macOS Keychain wrapper with mocked /usr/bin/security, and FallbackCredentialVault).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import {
   EncryptedFileVault,
@@ -196,4 +203,101 @@ test('FallbackCredentialVault falls back cleanly to EncryptedFileVault on Keycha
 
   const factoryVault = createCredentialVault({ vaultDir: dir, mode: 'file' })
   assert.equal(factoryVault.backend, 'file')
+})
+
+test('EncryptedFileVault handles concurrent set and get on an empty directory with one key file and no leftover temp files', async () => {
+  const dir = tempDir('sa-vault-file-conc-')
+  const vault = new EncryptedFileVault({ vaultDir: dir })
+
+  const ids = Array.from({ length: 25 }, (_, i) => `svc-${String(i).padStart(2, '0')}`)
+  // Mix concurrent sets and gets against an uninitialized vault directory.
+  await Promise.all([
+    ...ids.map((id, i) =>
+      vault.set(id, {
+        accessToken: `tok-${id}`,
+        refreshToken: `ref-${id}`,
+        updatedAt: 1_000 + i,
+      }),
+    ),
+    ...ids.map((id) => vault.get(id)),
+  ])
+
+  // Verify single key file with 0600 permissions and no leftover temp files.
+  const files = readdirSync(dir)
+  assert.ok(files.includes('.vault.key'))
+  assert.equal(
+    files.filter((f) => f.includes('.tmp-')).length,
+    0,
+    'no temporary files should remain after concurrent writes',
+  )
+  assert.equal(statSync(join(dir, '.vault.key')).mode & 0o777, 0o600)
+  assert.equal(statSync(dir).mode & 0o777, 0o700)
+
+  // Every written record must decrypt cleanly with the shared master key.
+  const loaded = await Promise.all(ids.map((id) => vault.get(id)))
+  for (let i = 0; i < ids.length; i += 1) {
+    assert.equal(loaded[i]?.accessToken, `tok-${ids[i]}`)
+    assert.equal(loaded[i]?.refreshToken, `ref-${ids[i]}`)
+  }
+  assert.deepEqual(await vault.listIds(), ids)
+  assert.equal(await vault.has(ids[0]), true)
+  assert.equal(await vault.has('missing-id'), false)
+})
+
+test('MacKeychainVault serializes concurrent set and delete updates to keychain-index.json', async () => {
+  const dir = tempDir('sa-vault-kc-conc-')
+  const store = new Map<string, string>()
+
+  const vault = new MacKeychainVault({
+    vaultDir: dir,
+    execSecurity: async (args) => {
+      // Simulate variable async subprocess latency so index updates overlap without serialization.
+      await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 5)))
+      const [cmd] = args
+      const sIdx = args.indexOf('-s')
+      const aIdx = args.indexOf('-a')
+      const key = `${args[sIdx + 1]}:${args[aIdx + 1]}`
+      if (cmd === 'add-generic-password') {
+        const wIdx = args.indexOf('-w')
+        store.set(key, args[wIdx + 1])
+        return { exitCode: 0, stdout: '', stderr: '' }
+      }
+      if (cmd === 'find-generic-password') {
+        const val = store.get(key)
+        if (!val) return { exitCode: 44, stdout: '', stderr: 'could not be found' }
+        return { exitCode: 0, stdout: `${val}\n`, stderr: '' }
+      }
+      if (cmd === 'delete-generic-password') {
+        const existed = store.delete(key)
+        return existed
+          ? { exitCode: 0, stdout: '', stderr: '' }
+          : { exitCode: 44, stdout: '', stderr: 'could not be found' }
+      }
+      return { exitCode: 1, stdout: '', stderr: 'unsupported' }
+    },
+  })
+
+  const toKeep = Array.from({ length: 15 }, (_, i) => `keep-${String(i).padStart(2, '0')}`)
+  const toDelete = Array.from({ length: 10 }, (_, i) => `drop-${String(i).padStart(2, '0')}`)
+
+  // Seed drop-* concurrently alongside some keep-* entries.
+  await Promise.all(
+    toDelete.map((id) => vault.set(id, { accessToken: `tok-${id}`, updatedAt: 100 })),
+  )
+
+  // Concurrently add all keep-* entries and delete all drop-* entries.
+  await Promise.all([
+    ...toKeep.map((id) => vault.set(id, { accessToken: `tok-${id}`, updatedAt: 200 })),
+    ...toDelete.map((id) => vault.delete(id)),
+  ])
+
+  const indexRaw = readFileSync(join(dir, 'keychain-index.json'), 'utf8')
+  assert.deepEqual(JSON.parse(indexRaw), { ids: toKeep })
+  assert.deepEqual(await vault.listIds(), toKeep)
+  assert.equal(statSync(join(dir, 'keychain-index.json')).mode & 0o777, 0o600)
+  assert.equal(
+    readdirSync(dir).filter((f) => f.includes('.tmp-')).length,
+    0,
+    'no temporary index files should remain',
+  )
 })

@@ -23,10 +23,11 @@ import {
   type WebhookHttpResponse,
 } from '../../../domain/integration.ts'
 import type { Source } from '../../../domain/source.ts'
-import type {
-  CredentialVault,
-  VaultCredentialSummary,
-  VaultTokenRecord,
+import {
+  summarizeVaultRecord,
+  type CredentialVault,
+  type VaultCredentialSummary,
+  type VaultTokenRecord,
 } from '../../../domain/vault.ts'
 import {
   SA_EXT_PROTOCOL_VERSION,
@@ -241,6 +242,23 @@ export class PluginDriverManager {
     return undefined
   }
 
+  private setVaultSummaryFromRecord(
+    id: string,
+    record: VaultTokenRecord | null,
+  ): VaultCredentialSummary | undefined {
+    if (!this.vault) {
+      this.vaultSummaries.delete(id)
+      return undefined
+    }
+    const summary = summarizeVaultRecord(record, this.vault.backend)
+    if (summary.configured) {
+      this.vaultSummaries.set(id, summary)
+    } else {
+      this.vaultSummaries.delete(id)
+    }
+    return summary
+  }
+
   private async refreshVaultSummary(id: string): Promise<VaultCredentialSummary | undefined> {
     if (!this.vault) {
       this.vaultSummaries.delete(id)
@@ -268,7 +286,7 @@ export class PluginDriverManager {
     if (!this.vault) return undefined
     try {
       const rec = await this.vault.get(id)
-      await this.refreshVaultSummary(id)
+      this.setVaultSummaryFromRecord(id, rec)
       return toPluginCredentials(rec)
     } catch (err) {
       this.log?.({
@@ -288,7 +306,7 @@ export class PluginDriverManager {
     if (!this.vault) return undefined
     const record: VaultTokenRecord = { ...credentials, updatedAt: Date.now() }
     await this.vault.set(id, record)
-    const summary = await this.refreshVaultSummary(id)
+    const summary = this.setVaultSummaryFromRecord(id, record)
     this.log?.({
       kind: opts?.notifySource === 'plugin_refresh' ? 'plugin.tokens_refreshed' : 'vault.saved',
       integrationId: id,
@@ -320,10 +338,11 @@ export class PluginDriverManager {
     if (!this.vault || fromId === toId) return
     const existing = await this.vault.get(fromId)
     if (!existing) return
-    await this.vault.set(toId, { ...existing, updatedAt: Date.now() })
+    const renamed: VaultTokenRecord = { ...existing, updatedAt: Date.now() }
+    await this.vault.set(toId, renamed)
     await this.vault.delete(fromId)
     this.vaultSummaries.delete(fromId)
-    await this.refreshVaultSummary(toId)
+    this.setVaultSummaryFromRecord(toId, renamed)
   }
 
   private pruneAuthSessions(now = Date.now()): void {

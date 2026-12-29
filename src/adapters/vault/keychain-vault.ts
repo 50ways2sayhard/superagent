@@ -2,8 +2,8 @@
 // wrapper (`FallbackCredentialVault`) when Keychain is locked or unavailable.
 // Stores ONLY a non-secret ID index in `<vaultDir>/keychain-index.json`. Zero `hub` imports.
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   summarizeVaultRecord,
@@ -64,6 +64,7 @@ export class MacKeychainVault implements CredentialVault {
   readonly serviceName: string
   private readonly vaultDir: string
   private readonly execSecurity: SecurityExecFn
+  private indexQueue: Promise<void> = Promise.resolve()
 
   constructor(opts: MacKeychainVaultOptions) {
     this.vaultDir = resolve(opts.vaultDir)
@@ -76,11 +77,11 @@ export class MacKeychainVault implements CredentialVault {
     return join(this.vaultDir, INDEX_FILE)
   }
 
-  private readIndex(): string[] {
+  private async readIndex(): Promise<string[]> {
     const p = this.indexPath()
-    if (!existsSync(p)) return []
     try {
-      const parsed = JSON.parse(readFileSync(p, 'utf8')) as { ids?: unknown }
+      const raw = await readFile(p, 'utf8')
+      const parsed = JSON.parse(raw) as { ids?: unknown }
       if (!Array.isArray(parsed.ids)) return []
       return [...new Set(parsed.ids.filter((x): x is string => typeof x === 'string'))].sort()
     } catch {
@@ -88,15 +89,39 @@ export class MacKeychainVault implements CredentialVault {
     }
   }
 
-  private writeIndex(ids: readonly string[]): void {
-    mkdirSync(this.vaultDir, { recursive: true, mode: 0o700 })
+  private async writeIndex(ids: readonly string[]): Promise<void> {
+    await mkdir(this.vaultDir, { recursive: true, mode: 0o700 })
     const p = this.indexPath()
     const unique = [...new Set(ids)].sort()
-    writeFileSync(p, `${JSON.stringify({ ids: unique }, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    })
-    chmodSync(p, 0o600)
+    const content = `${JSON.stringify({ ids: unique }, null, 2)}\n`
+    const tmpPath = `${p}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
+    try {
+      const fh = await open(tmpPath, 'w', 0o600)
+      try {
+        await fh.writeFile(content, 'utf8')
+      } finally {
+        await fh.close()
+      }
+      await chmod(tmpPath, 0o600)
+      await rename(tmpPath, p)
+      await chmod(p, 0o600)
+    } catch (err) {
+      await rm(tmpPath, { force: true }).catch(() => {})
+      throw err
+    }
+  }
+
+  private updateIndex(mutator: (ids: string[]) => string[] | null): Promise<void> {
+    const run = async (): Promise<void> => {
+      const ids = await this.readIndex()
+      const next = mutator(ids)
+      if (next !== null) {
+        await this.writeIndex(next)
+      }
+    }
+    const nextTask = this.indexQueue.then(run, run)
+    this.indexQueue = nextTask.catch(() => {})
+    return nextTask
   }
 
   async get(integrationId: string): Promise<VaultTokenRecord | null> {
@@ -139,11 +164,7 @@ export class MacKeychainVault implements CredentialVault {
         `keychain write failed (exit=${res.exitCode}): ${res.stderr.trim() || 'unknown error'}`,
       )
     }
-    const ids = this.readIndex()
-    if (!ids.includes(id)) {
-      ids.push(id)
-      this.writeIndex(ids)
-    }
+    await this.updateIndex((ids) => (ids.includes(id) ? null : [...ids, id]))
   }
 
   async delete(integrationId: string): Promise<boolean> {
@@ -163,10 +184,7 @@ export class MacKeychainVault implements CredentialVault {
           `keychain delete failed (exit=${res.exitCode}): ${res.stderr.trim() || 'unknown error'}`,
         )
     }
-    const ids = this.readIndex()
-    if (ids.includes(id)) {
-      this.writeIndex(ids.filter((x) => x !== id))
-    }
+    await this.updateIndex((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : null))
     return existed
   }
 
@@ -179,6 +197,7 @@ export class MacKeychainVault implements CredentialVault {
   }
 
   async listIds(): Promise<string[]> {
+    await this.indexQueue
     return this.readIndex()
   }
 }
