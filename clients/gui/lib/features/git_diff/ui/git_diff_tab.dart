@@ -108,13 +108,21 @@ class _ActiveCommentAnchor {
       startLine == endLine ? '第 $startLine 行' : '第 $startLine-$endLine 行';
 }
 
-class _DiffHighlightCache {
+@visibleForTesting
+class DiffHighlightCache {
+  static const int defaultMaxEntries = 1024;
+
+  final int maxEntries;
   List<DiffHunk>? _hunks;
   String? _language;
   TextStyle? _baseStyle;
   CodeHighlightPalette? _palette;
   DiffLineHighlighter? _highlighter;
   final Map<String, List<TextSpan>> _spansByContent = {};
+
+  DiffHighlightCache({this.maxEntries = defaultMaxEntries});
+
+  int get length => _spansByContent.length;
 
   void sync({
     required List<DiffHunk> hunks,
@@ -139,21 +147,33 @@ class _DiffHighlightCache {
   }
 
   List<TextSpan> spansFor(String content) {
-    final cached = _spansByContent[content];
-    if (cached != null) return cached;
+    final cached = _spansByContent.remove(content);
+    if (cached != null) {
+      _spansByContent[content] = cached;
+      return cached;
+    }
     final computed = (_highlighter ?? highlightCodeLine)(
       content,
       language: _language ?? 'plain',
       baseStyle: _baseStyle ?? const TextStyle(),
       palette: _palette ?? CodeHighlightPalette.forBrightness(Brightness.light),
     );
-    _spansByContent[content] = computed;
+    if (maxEntries > 0) {
+      while (_spansByContent.length >= maxEntries) {
+        _spansByContent.remove(_spansByContent.keys.first);
+      }
+      _spansByContent[content] = computed;
+    }
     return computed;
   }
 
   void clear() {
     _spansByContent.clear();
     _hunks = null;
+    _language = null;
+    _baseStyle = null;
+    _palette = null;
+    _highlighter = null;
   }
 }
 
@@ -226,10 +246,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
   final ScrollController _diffVerticalScrollController = ScrollController();
   final ScrollController _diffHorizontalScrollController = ScrollController();
   final FocusNode _tabFocusNode = FocusNode(debugLabel: 'shell.gitDiff.focus');
-  final _DiffHighlightCache _highlightCache = _DiffHighlightCache();
+  final DiffHighlightCache _highlightCache = DiffHighlightCache();
   bool _narrowShowingDiff = false;
   _ActiveCommentAnchor? _editingAnchor;
-  int _editingCardCount = 0;
+  String _editorDraftText = '';
+  final Map<String, String> _editingCardDrafts = {};
 
   List<DiffHunk>? _measuredHunks;
   TextStyle? _measuredBaseStyle;
@@ -237,12 +258,18 @@ class _GitDiffTabState extends State<GitDiffTab> {
   TextDirection? _measuredTextDirection;
   double _cachedUnifiedMaxLineWidth = 0.0;
 
+  TextStyle? _measuredSplitBaseStyle;
+  TextScaler? _measuredSplitTextScaler;
+  TextDirection? _measuredSplitTextDirection;
+  double _cachedSplitRowHeight = 22.0;
+
   List<DiffHunk>? _unifiedItemsHunks;
   List<ReviewCommentDraft>? _unifiedItemsComments;
   String? _unifiedItemsFilePath;
   String? _unifiedItemsTargetId;
   _ActiveCommentAnchor? _unifiedItemsAnchor;
   List<_UnifiedDiffItem> _cachedUnifiedItems = const [];
+  Map<String, int> _cachedUnifiedChildIndexByKey = const {};
 
   List<DiffHunk>? _splitItemsHunks;
   List<List<SplitDiffRow>>? _splitItemsRows;
@@ -251,9 +278,59 @@ class _GitDiffTabState extends State<GitDiffTab> {
   String? _splitItemsTargetId;
   _ActiveCommentAnchor? _splitItemsAnchor;
   List<_SplitDiffItem> _cachedSplitItems = const [];
+  Map<String, int> _cachedSplitChildIndexByKey = const {};
 
-  void _handleCardEditingChanged(bool editing) {
-    _editingCardCount = (_editingCardCount + (editing ? 1 : -1)).clamp(0, 999);
+  static String _commentEditorKeyValue(
+    String targetKey,
+    _ActiveCommentAnchor anchor,
+  ) =>
+      'commentEditor.$targetKey.${anchor.filePath}.${anchor.flatIndex}.${anchor.side}';
+
+  void _clearEditorDraft() {
+    _editingAnchor = null;
+    _editorDraftText = '';
+  }
+
+  void _clearFileEditState() {
+    _clearEditorDraft();
+    _editingCardDrafts.clear();
+  }
+
+  void _handleCardEditingChanged(
+    String commentId,
+    bool editing,
+    String fallbackBody,
+  ) {
+    if (editing) {
+      _editingCardDrafts.putIfAbsent(commentId, () => fallbackBody);
+    } else {
+      _editingCardDrafts.remove(commentId);
+    }
+  }
+
+  bool _hasEditingCard(GitDiffState state) => _editingCardDrafts.keys.any(
+    (id) => state.reviewComments.any((c) => c.id == id),
+  );
+
+  void _clearDiffViewCaches() {
+    _highlightCache.clear();
+    _measuredHunks = null;
+    _cachedUnifiedMaxLineWidth = 0.0;
+    _unifiedItemsHunks = null;
+    _unifiedItemsComments = null;
+    _unifiedItemsFilePath = null;
+    _unifiedItemsTargetId = null;
+    _unifiedItemsAnchor = null;
+    _cachedUnifiedItems = const [];
+    _cachedUnifiedChildIndexByKey = const {};
+    _splitItemsHunks = null;
+    _splitItemsRows = null;
+    _splitItemsComments = null;
+    _splitItemsFilePath = null;
+    _splitItemsTargetId = null;
+    _splitItemsAnchor = null;
+    _cachedSplitItems = const [];
+    _cachedSplitChildIndexByKey = const {};
   }
 
   bool _hasActiveTextInputFocus() {
@@ -399,6 +476,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     }
 
     setState(() {
+      _editorDraftText = '';
       _editingAnchor = _ActiveCommentAnchor(
         filePath: filePath,
         flatIndex: line.flatIndex,
@@ -434,7 +512,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
     if (delivered) {
       _cubit.clearReviewComments();
       if (mounted) {
-        setState(() => _editingAnchor = null);
+        setState(() {
+          _clearEditorDraft();
+          _editingCardDrafts.clear();
+        });
       }
     }
   }
@@ -864,7 +945,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               void tryShortcutSubmit() {
                 if (state.reviewComments.isNotEmpty &&
                     _editingAnchor == null &&
-                    _editingCardCount == 0 &&
+                    !_hasEditingCard(state) &&
                     !_hasActiveTextInputFocus()) {
                   _submitReviewBatch();
                 }
@@ -951,7 +1032,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             fileCount: state.reviewCommentFileCount,
                             targetLabel: reviewTarget.label,
                             onSubmit: _submitReviewBatch,
-                            onClear: _cubit.clearReviewComments,
+                            onClear: () {
+                              _editingCardDrafts.clear();
+                              _cubit.clearReviewComments();
+                            },
                           ),
                       ],
                     ),
@@ -1195,8 +1279,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       title: Text(scope.label),
                       onPress: () {
                         controller.hide();
-                        if (_editingAnchor != null) {
-                          setState(() => _editingAnchor = null);
+                        if (_editingAnchor != null ||
+                            _editingCardDrafts.isNotEmpty) {
+                          setState(_clearFileEditState);
                         }
                         unawaited(_cubit.setScope(scope));
                       },
@@ -1514,7 +1599,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     active: active,
                     commentCount: fileCommentCount,
                     onTap: () {
-                      setState(() => _editingAnchor = null);
+                      setState(_clearFileEditState);
                       unawaited(
                         _cubit.selectFile(file.path, targetId: activeEntryId),
                       );
@@ -1713,7 +1798,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         .commentsForFile(file.path, targetKey: entry.id)
                         .length,
                     onTap: () {
-                      setState(() => _editingAnchor = null);
+                      setState(_clearFileEditState);
                       unawaited(
                         _cubit.selectFile(file.path, targetId: entry.id),
                       );
@@ -2010,6 +2095,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     final diffError = state.diffError;
     if (diffError != null) {
+      _clearDiffViewCaches();
       return _DiffEmptyState(
         icon: FLucideIcons.triangleAlert,
         title: '无法加载差异',
@@ -2023,6 +2109,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     final diff = state.activeDiff;
     if (diff == null) {
+      _clearDiffViewCaches();
       return const _DiffEmptyState(
         icon: FLucideIcons.fileDiff,
         title: '选择文件',
@@ -2031,6 +2118,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     }
 
     if (diff.binary) {
+      _clearDiffViewCaches();
       return const _DiffEmptyState(
         key: Key('shell.gitDiff.binaryNotice'),
         icon: FLucideIcons.fileCode,
@@ -2040,6 +2128,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     }
 
     if (state.hunks.isEmpty) {
+      _clearDiffViewCaches();
       return const _DiffEmptyState(
         icon: FLucideIcons.fileDiff,
         title: '无文本变更',
@@ -2071,19 +2160,43 @@ class _GitDiffTabState extends State<GitDiffTab> {
     );
   }
 
-  static int _estimatedVisualLength(String text) {
+  static (int, bool) _estimatedVisualMetrics(String text) {
     var weight = 0;
+    var hasNonAscii = false;
     for (var i = 0; i < text.length; i++) {
       final code = text.codeUnitAt(i);
-      if (code == 0x09) {
-        weight += 4;
-      } else if (code > 0x7F) {
+      if (code > 0x7F) {
         weight += 2;
+        hasNonAscii = true;
       } else {
+        // Literal '\t' renders at ~1 space advance in Flutter TextPainter.
         weight += 1;
       }
     }
-    return weight;
+    return (weight, hasNonAscii);
+  }
+
+  static void _insertTopCandidate(
+    List<(int, String)> top,
+    int maxCandidates,
+    int weight,
+    String content,
+  ) {
+    if (top.length < maxCandidates) {
+      top.add((weight, content));
+      if (top.length == maxCandidates) {
+        top.sort((a, b) => a.$1.compareTo(b.$1));
+      }
+    } else if (weight > top.first.$1) {
+      top[0] = (weight, content);
+      var idx = 0;
+      while (idx + 1 < top.length && top[idx].$1 > top[idx + 1].$1) {
+        final tmp = top[idx];
+        top[idx] = top[idx + 1];
+        top[idx + 1] = tmp;
+        idx++;
+      }
+    }
   }
 
   double _ensureUnifiedMaxLineWidth({
@@ -2104,7 +2217,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       totalLines += hunk.lines.length;
     }
 
-    final candidates = <String>[];
+    final candidates = <String>{};
     if (totalLines <= 128) {
       for (final hunk in hunks) {
         for (final line in hunk.lines) {
@@ -2115,10 +2228,13 @@ class _GitDiffTabState extends State<GitDiffTab> {
       }
     } else {
       // Keep top candidates by weighted visual length (weighting wide/CJK
-      // characters as 2 columns) plus longest raw string so TextPainter
-      // measures the true widest line in O(1) layout calls.
-      const maxCandidates = 16;
+      // characters as 2 columns and literal tabs as 1 to match TextPainter),
+      // a dedicated non-ASCII bucket, and the longest raw string so
+      // TextPainter measures the true widest line in O(1) layout calls.
+      const maxCandidates = 32;
+      const maxNonAsciiCandidates = 16;
       final top = <(int, String)>[];
+      final topNonAscii = <(int, String)>[];
       var maxRawLen = 0;
       String? maxRawContent;
       for (final hunk in hunks) {
@@ -2129,28 +2245,20 @@ class _GitDiffTabState extends State<GitDiffTab> {
             maxRawLen = content.length;
             maxRawContent = content;
           }
-          final w = _estimatedVisualLength(content);
-          if (top.length < maxCandidates) {
-            top.add((w, content));
-            if (top.length == maxCandidates) {
-              top.sort((a, b) => a.$1.compareTo(b.$1));
-            }
-          } else if (w > top.first.$1) {
-            top[0] = (w, content);
-            var idx = 0;
-            while (idx + 1 < top.length && top[idx].$1 > top[idx + 1].$1) {
-              final tmp = top[idx];
-              top[idx] = top[idx + 1];
-              top[idx + 1] = tmp;
-              idx++;
-            }
+          final (w, hasNonAscii) = _estimatedVisualMetrics(content);
+          _insertTopCandidate(top, maxCandidates, w, content);
+          if (hasNonAscii) {
+            _insertTopCandidate(topNonAscii, maxNonAsciiCandidates, w, content);
           }
         }
       }
       for (final entry in top) {
         candidates.add(entry.$2);
       }
-      if (maxRawContent != null && !candidates.contains(maxRawContent)) {
+      for (final entry in topNonAscii) {
+        candidates.add(entry.$2);
+      }
+      if (maxRawContent != null) {
         candidates.add(maxRawContent);
       }
     }
@@ -2182,10 +2290,38 @@ class _GitDiffTabState extends State<GitDiffTab> {
     return _cachedUnifiedMaxLineWidth;
   }
 
-  static double _splitRowHeight(TextStyle baseStyle, TextScaler textScaler) {
+  double _ensureSplitRowHeight({
+    required TextStyle baseStyle,
+    required TextScaler textScaler,
+    required TextDirection textDirection,
+  }) {
+    if (_measuredSplitBaseStyle == baseStyle &&
+        _measuredSplitTextScaler == textScaler &&
+        _measuredSplitTextDirection == textDirection) {
+      return _cachedSplitRowHeight;
+    }
     final scaledFontSize = textScaler.scale(baseStyle.fontSize ?? 12.0);
-    final lineHeight = scaledFontSize * (baseStyle.height ?? 1.45);
-    return math.max(20.0, lineHeight).ceilToDouble() + 2.0;
+    final formulaHeight = scaledFontSize * (baseStyle.height ?? 1.45);
+    final painter = TextPainter(
+      text: TextSpan(text: 'Ag中文🚀', style: baseStyle),
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: 1,
+    );
+    double measuredHeight;
+    try {
+      painter.layout();
+      measuredHeight = painter.height;
+    } finally {
+      painter.dispose();
+    }
+    _measuredSplitBaseStyle = baseStyle;
+    _measuredSplitTextScaler = textScaler;
+    _measuredSplitTextDirection = textDirection;
+    _cachedSplitRowHeight =
+        math.max(20.0, math.max(formulaHeight, measuredHeight)).ceilToDouble() +
+        2.0;
+    return _cachedSplitRowHeight;
   }
 
   List<_UnifiedDiffItem> _ensureUnifiedItems(
@@ -2209,6 +2345,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
         ? activeAnchor.flatIndex
         : null;
     final items = <_UnifiedDiffItem>[];
+    final indexByKey = <String, int>{};
+    final seenCommentIds = <String>{};
     for (final hunk in state.hunks) {
       items.add(_UnifiedHunkHeaderItem(hunk.header));
       for (final line in hunk.lines) {
@@ -2224,10 +2362,15 @@ class _GitDiffTabState extends State<GitDiffTab> {
             side: side,
           );
           for (final draft in drafts) {
-            items.add(_UnifiedCommentCardItem(draft));
+            if (seenCommentIds.add(draft.id)) {
+              indexByKey['comment.${draft.id}'] = items.length;
+              items.add(_UnifiedCommentCardItem(draft));
+            }
           }
         }
         if (anchorFlatIndex == line.flatIndex && activeAnchor != null) {
+          indexByKey[_commentEditorKeyValue(activeTargetId, activeAnchor)] =
+              items.length;
           items.add(_UnifiedCommentEditorItem(activeAnchor));
         }
       }
@@ -2239,6 +2382,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     _unifiedItemsTargetId = activeTargetId;
     _unifiedItemsAnchor = activeAnchor;
     _cachedUnifiedItems = items;
+    _cachedUnifiedChildIndexByKey = indexByKey;
     return items;
   }
 
@@ -2262,6 +2406,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
         : null;
     final splitRowsByHunk = state.splitRowsByHunk;
     final items = <_SplitDiffItem>[];
+    final indexByKey = <String, int>{};
+    final seenCommentIds = <String>{};
     for (var hunkIndex = 0; hunkIndex < state.hunks.length; hunkIndex++) {
       final hunk = state.hunks[hunkIndex];
       items.add(_SplitHunkHeaderItem(hunk.header));
@@ -2274,7 +2420,6 @@ class _GitDiffTabState extends State<GitDiffTab> {
         items.add(_SplitDiffPairItem(hunk: hunk, pair: pair));
 
         // Render saved inline review comments anchored to either side of this row.
-        final seenIds = <String>{};
         if (left != null &&
             left.kind == DiffLineKind.removed &&
             left.oldLine != null) {
@@ -2283,7 +2428,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
             lineNumber: left.oldLine!,
             side: 'old',
           )) {
-            if (seenIds.add(draft.id)) {
+            if (seenCommentIds.add(draft.id)) {
+              indexByKey['comment.${draft.id}'] = items.length;
               items.add(_SplitCommentCardItem(draft));
             }
           }
@@ -2294,7 +2440,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
             lineNumber: right.newLine!,
             side: 'new',
           )) {
-            if (seenIds.add(draft.id)) {
+            if (seenCommentIds.add(draft.id)) {
+              indexByKey['comment.${draft.id}'] = items.length;
               items.add(_SplitCommentCardItem(draft));
             }
           }
@@ -2309,6 +2456,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
             right != null &&
             anchorFlatIndex == right.flatIndex;
         if ((matchesLeft || matchesRight) && activeAnchor != null) {
+          indexByKey[_commentEditorKeyValue(activeTargetId, activeAnchor)] =
+              items.length;
           items.add(_SplitCommentEditorItem(activeAnchor));
         }
       }
@@ -2321,6 +2470,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     _splitItemsTargetId = activeTargetId;
     _splitItemsAnchor = activeAnchor;
     _cachedSplitItems = items;
+    _cachedSplitChildIndexByKey = indexByKey;
     return items;
   }
 
@@ -2333,6 +2483,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }) {
     final tokens = context.visualTokens;
     final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
+    final activeTargetId = state.activeEntry?.id ?? '';
     _highlightCache.sync(
       hunks: state.hunks,
       language: language,
@@ -2341,6 +2492,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       highlighter: widget.highlightLine ?? highlightCodeLine,
     );
     final items = _ensureUnifiedItems(state, filePath);
+    final childIndexByKey = _cachedUnifiedChildIndexByKey;
     final textScaler = MediaQuery.textScalerOf(context);
     final textDirection = Directionality.of(context);
     final maxLineWidth = _ensureUnifiedMaxLineWidth(
@@ -2349,6 +2501,13 @@ class _GitDiffTabState extends State<GitDiffTab> {
       textScaler: textScaler,
       textDirection: textDirection,
     );
+    final dividerHeight =
+        _ensureSplitRowHeight(
+          baseStyle: baseStyle,
+          textScaler: textScaler,
+          textDirection: textDirection,
+        ) -
+        2.0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2368,20 +2527,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 key: const Key('shell.gitDiff.unifiedScroll'),
                 controller: _diffVerticalScrollController,
                 itemCount: items.length,
-                findChildIndexCallback: (key) {
-                  if (key is ValueKey<String> &&
-                      key.value.startsWith('comment.')) {
-                    final id = key.value.substring('comment.'.length);
-                    for (var i = 0; i < items.length; i++) {
-                      final item = items[i];
-                      if (item is _UnifiedCommentCardItem &&
-                          item.draft.id == id) {
-                        return i;
-                      }
-                    }
-                  }
-                  return null;
-                },
+                findChildIndexCallback: (key) =>
+                    key is ValueKey<String> ? childIndexByKey[key.value] : null,
                 itemBuilder: (context, index) {
                   final item = items[index];
                   return switch (item) {
@@ -2402,6 +2549,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           spans: _highlightCache.spansFor(line.content),
                           baseStyle: baseStyle,
                           tokens: tokens,
+                          dividerHeight: dividerHeight,
                           onTap: () {
                             final shift =
                                 HardwareKeyboard.instance.isShiftPressed;
@@ -2422,16 +2570,38 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       InlineReviewCommentCard(
                         key: ValueKey('comment.${draft.id}'),
                         draft: draft,
-                        onSaveEdit: (body) =>
-                            _cubit.updateReviewComment(draft.id, body),
-                        onDelete: () => _cubit.deleteReviewComment(draft.id),
-                        onEditingChanged: _handleCardEditingChanged,
+                        initialEditing: _editingCardDrafts.containsKey(
+                          draft.id,
+                        ),
+                        initialDraftText: _editingCardDrafts[draft.id],
+                        preserveEditingOnDispose: true,
+                        onDraftChanged: (text) =>
+                            _editingCardDrafts[draft.id] = text,
+                        onSaveEdit: (body) {
+                          _editingCardDrafts.remove(draft.id);
+                          _cubit.updateReviewComment(draft.id, body);
+                        },
+                        onDelete: () {
+                          _editingCardDrafts.remove(draft.id);
+                          _cubit.deleteReviewComment(draft.id);
+                        },
+                        onEditingChanged: (editing) =>
+                            _handleCardEditingChanged(
+                              draft.id,
+                              editing,
+                              draft.body,
+                            ),
                       ),
                     _UnifiedCommentEditorItem(:final anchor) =>
                       InlineReviewCommentEditor(
+                        key: ValueKey(
+                          _commentEditorKeyValue(activeTargetId, anchor),
+                        ),
                         lineLabel: anchor.lineLabel,
+                        initialText: _editorDraftText,
+                        onTextChanged: (text) => _editorDraftText = text,
                         onCancel: () {
-                          setState(() => _editingAnchor = null);
+                          setState(_clearEditorDraft);
                           _tabFocusNode.requestFocus();
                         },
                         onSubmit: (body) {
@@ -2444,7 +2614,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             codeSnippet: anchor.codeSnippet,
                             body: body,
                           );
-                          setState(() => _editingAnchor = null);
+                          setState(_clearEditorDraft);
                           _tabFocusNode.requestFocus();
                         },
                       ),
@@ -2467,6 +2637,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }) {
     final tokens = context.visualTokens;
     final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
+    final activeTargetId = state.activeEntry?.id ?? '';
     _highlightCache.sync(
       hunks: state.hunks,
       language: language,
@@ -2475,10 +2646,13 @@ class _GitDiffTabState extends State<GitDiffTab> {
       highlighter: widget.highlightLine ?? highlightCodeLine,
     );
     final items = _ensureSplitItems(state, filePath);
-    final rowHeight = _splitRowHeight(
-      baseStyle,
-      MediaQuery.textScalerOf(context),
+    final childIndexByKey = _cachedSplitChildIndexByKey;
+    final rowHeight = _ensureSplitRowHeight(
+      baseStyle: baseStyle,
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
     );
+    final dividerHeight = math.max(20.0, rowHeight - 2.0);
 
     return Scrollbar(
       controller: _diffVerticalScrollController,
@@ -2486,18 +2660,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
         key: const Key('shell.gitDiff.splitScroll'),
         controller: _diffVerticalScrollController,
         itemCount: items.length,
-        findChildIndexCallback: (key) {
-          if (key is ValueKey<String> && key.value.startsWith('comment.')) {
-            final id = key.value.substring('comment.'.length);
-            for (var i = 0; i < items.length; i++) {
-              final item = items[i];
-              if (item is _SplitCommentCardItem && item.draft.id == id) {
-                return i;
-              }
-            }
-          }
-          return null;
-        },
+        findChildIndexCallback: (key) =>
+            key is ValueKey<String> ? childIndexByKey[key.value] : null,
         itemBuilder: (context, index) {
           final item = items[index];
           return switch (item) {
@@ -2523,6 +2687,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             : _highlightCache.spansFor(left.content),
                         baseStyle: baseStyle,
                         tokens: tokens,
+                        dividerHeight: dividerHeight,
                         onTap: left == null
                             ? null
                             : () {
@@ -2555,6 +2720,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             : _highlightCache.spansFor(right.content),
                         baseStyle: baseStyle,
                         tokens: tokens,
+                        dividerHeight: dividerHeight,
                         onTap: right == null
                             ? null
                             : () {
@@ -2582,14 +2748,28 @@ class _GitDiffTabState extends State<GitDiffTab> {
             _SplitCommentCardItem(:final draft) => InlineReviewCommentCard(
               key: ValueKey('comment.${draft.id}'),
               draft: draft,
-              onSaveEdit: (body) => _cubit.updateReviewComment(draft.id, body),
-              onDelete: () => _cubit.deleteReviewComment(draft.id),
-              onEditingChanged: _handleCardEditingChanged,
+              initialEditing: _editingCardDrafts.containsKey(draft.id),
+              initialDraftText: _editingCardDrafts[draft.id],
+              preserveEditingOnDispose: true,
+              onDraftChanged: (text) => _editingCardDrafts[draft.id] = text,
+              onSaveEdit: (body) {
+                _editingCardDrafts.remove(draft.id);
+                _cubit.updateReviewComment(draft.id, body);
+              },
+              onDelete: () {
+                _editingCardDrafts.remove(draft.id);
+                _cubit.deleteReviewComment(draft.id);
+              },
+              onEditingChanged: (editing) =>
+                  _handleCardEditingChanged(draft.id, editing, draft.body),
             ),
             _SplitCommentEditorItem(:final anchor) => InlineReviewCommentEditor(
+              key: ValueKey(_commentEditorKeyValue(activeTargetId, anchor)),
               lineLabel: anchor.lineLabel,
+              initialText: _editorDraftText,
+              onTextChanged: (text) => _editorDraftText = text,
               onCancel: () {
-                setState(() => _editingAnchor = null);
+                setState(_clearEditorDraft);
                 _tabFocusNode.requestFocus();
               },
               onSubmit: (body) {
@@ -2602,7 +2782,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   codeSnippet: anchor.codeSnippet,
                   body: body,
                 );
-                setState(() => _editingAnchor = null);
+                setState(_clearEditorDraft);
                 _tabFocusNode.requestFocus();
               },
             ),
@@ -3122,6 +3302,7 @@ class _UnifiedDiffLineRow extends StatefulWidget {
   final List<TextSpan> spans;
   final TextStyle baseStyle;
   final AppVisualTokens tokens;
+  final double dividerHeight;
   final VoidCallback onTap;
   final VoidCallback onAddComment;
 
@@ -3131,6 +3312,7 @@ class _UnifiedDiffLineRow extends StatefulWidget {
     required this.spans,
     required this.baseStyle,
     required this.tokens,
+    required this.dividerHeight,
     required this.onTap,
     required this.onAddComment,
   });
@@ -3242,7 +3424,11 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
                   ],
                 ),
               ),
-              Container(width: 1, height: 20, color: tokens.hairline),
+              Container(
+                width: 1,
+                height: widget.dividerHeight,
+                color: tokens.hairline,
+              ),
               SizedBox(
                 width: 40,
                 child: Padding(
@@ -3254,7 +3440,11 @@ class _UnifiedDiffLineRowState extends State<_UnifiedDiffLineRow> {
                   ),
                 ),
               ),
-              Container(width: 1, height: 20, color: tokens.hairline),
+              Container(
+                width: 1,
+                height: widget.dividerHeight,
+                color: tokens.hairline,
+              ),
               SizedBox(
                 width: 20,
                 child: Text(
@@ -3289,6 +3479,7 @@ class _SplitHalfCell extends StatefulWidget {
   final List<TextSpan> spans;
   final TextStyle baseStyle;
   final AppVisualTokens tokens;
+  final double dividerHeight;
   final VoidCallback? onTap;
   final VoidCallback? onAddComment;
 
@@ -3298,6 +3489,7 @@ class _SplitHalfCell extends StatefulWidget {
     required this.spans,
     required this.baseStyle,
     required this.tokens,
+    required this.dividerHeight,
     required this.onTap,
     required this.onAddComment,
   });
@@ -3406,7 +3598,11 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
                   ],
                 ),
               ),
-              Container(width: 1, height: 20, color: tokens.hairline),
+              Container(
+                width: 1,
+                height: widget.dividerHeight,
+                color: tokens.hairline,
+              ),
               SizedBox(
                 width: 16,
                 child: Text(
@@ -3425,6 +3621,10 @@ class _SplitHalfCellState extends State<_SplitHalfCell> {
                     padding: const EdgeInsets.only(right: 8),
                     child: Text.rich(
                       TextSpan(children: widget.spans),
+                      strutStyle: StrutStyle.fromTextStyle(
+                        baseStyle,
+                        forceStrutHeight: true,
+                      ),
                       softWrap: false,
                     ),
                   ),

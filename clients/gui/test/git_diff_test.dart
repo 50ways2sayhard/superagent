@@ -2906,11 +2906,533 @@ index 1111111..2222222 100644
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
         await tester.pumpAndSettle();
         expect(highlightCalls, equals(callsAfterInitial));
+
+        // Split-mode hover isolation: hovering a split cell toggles gutter '+'
+        // button without triggering extra syntax highlight calls.
+        final splitScroll = find.byKey(const Key('shell.gitDiff.splitScroll'));
+        expect(splitScroll, findsOneWidget);
+        final splitRect = tester.getRect(splitScroll);
+        // Move over the first code row (below the hunk header) on the right half
+        final splitRowPos = Offset(
+          splitRect.left + splitRect.width * 0.75,
+          splitRect.top + 48,
+        );
+        await gesture.moveTo(splitRowPos);
+        await tester.pump();
+        expect(highlightCalls, equals(callsAfterInitial));
+        await gesture.moveTo(const Offset(1, 1));
+        await tester.pump();
+        expect(highlightCalls, equals(callsAfterInitial));
+      },
+    );
+
+    test('DiffHighlightCache enforces LRU eviction and invalidates on theme/font/language/hunks changes', () {
+      var calls = 0;
+      List<TextSpan> stubHighlight(
+        String line, {
+        required String language,
+        required TextStyle baseStyle,
+        required CodeHighlightPalette palette,
+      }) {
+        calls++;
+        return [TextSpan(text: line, style: baseStyle)];
+      }
+
+      final hunksA = parseUnifiedDiff(_sampleDiff);
+      final hunksB = parseUnifiedDiff(_sampleDiff);
+      final lightPalette = CodeHighlightPalette.forBrightness(Brightness.light);
+      final darkPalette = CodeHighlightPalette.forBrightness(Brightness.dark);
+      const style12 = TextStyle(fontSize: 12, height: 1.45);
+      const style16 = TextStyle(fontSize: 16, height: 1.45);
+
+      final cache = DiffHighlightCache(maxEntries: 3);
+      cache.sync(
+        hunks: hunksA,
+        language: 'dart',
+        baseStyle: style12,
+        palette: lightPalette,
+        highlighter: stubHighlight,
+      );
+
+      cache.spansFor('a');
+      cache.spansFor('b');
+      cache.spansFor('c');
+      expect(calls, 3);
+      expect(cache.length, 3);
+
+      // Touch 'a' so 'b' becomes LRU
+      cache.spansFor('a');
+      expect(calls, 3);
+
+      // Insert 'd' -> evicts 'b'
+      cache.spansFor('d');
+      expect(calls, 4);
+      expect(cache.length, 3);
+
+      // 'a', 'c', 'd' are still cached; 'b' misses
+      cache.spansFor('a');
+      cache.spansFor('c');
+      cache.spansFor('d');
+      expect(calls, 4);
+      cache.spansFor('b');
+      expect(calls, 5);
+
+      // Theme (palette) change invalidates cache
+      cache.sync(
+        hunks: hunksA,
+        language: 'dart',
+        baseStyle: style12,
+        palette: darkPalette,
+        highlighter: stubHighlight,
+      );
+      expect(cache.length, 0);
+      cache.spansFor('a');
+      expect(calls, 6);
+
+      // Font size (baseStyle) change invalidates cache
+      cache.sync(
+        hunks: hunksA,
+        language: 'dart',
+        baseStyle: style16,
+        palette: darkPalette,
+        highlighter: stubHighlight,
+      );
+      expect(cache.length, 0);
+      cache.spansFor('a');
+      expect(calls, 7);
+
+      // Hunks identity change invalidates cache
+      cache.sync(
+        hunks: hunksB,
+        language: 'dart',
+        baseStyle: style16,
+        palette: darkPalette,
+        highlighter: stubHighlight,
+      );
+      expect(cache.length, 0);
+
+      // clear() resets all fields
+      cache.spansFor('z');
+      expect(cache.length, 1);
+      cache.clear();
+      expect(cache.length, 0);
+    });
+
+    test('GitDiffState isolates multi-repo comments by targetKey, preserves legacy fallback order, counts repos/files, and guards selectedLineCount', () {
+      const entryA = GitDiffTargetEntry(
+        id: 'repo-a',
+        target: GitDiffTarget(repoPath: '/work/repo-a', key: 'repo-a'),
+      );
+      const entryB = GitDiffTargetEntry(
+        id: 'repo-b',
+        target: GitDiffTarget(repoPath: '/work/repo-b', key: 'repo-b'),
+      );
+
+      const cA1 = ReviewCommentDraft(
+        id: 'a1',
+        filePath: 'lib/shared.dart',
+        startLine: 10,
+        endLine: 10,
+        side: 'new',
+        codeSnippet: '+a1',
+        body: 'Repo A comment 1',
+        targetKey: 'repo-a',
+        repoPath: '/work/repo-a',
+      );
+      const cLegacy = ReviewCommentDraft(
+        id: 'legacy',
+        filePath: 'lib/shared.dart',
+        startLine: 10,
+        endLine: 10,
+        side: 'new',
+        codeSnippet: '+legacy',
+        body: 'Legacy unscoped comment',
+      );
+      const cA2 = ReviewCommentDraft(
+        id: 'a2',
+        filePath: 'lib/shared.dart',
+        startLine: 10,
+        endLine: 10,
+        side: 'new',
+        codeSnippet: '+a2',
+        body: 'Repo A comment 2',
+        targetKey: 'repo-a',
+        repoPath: '/work/repo-a',
+      );
+      const cB1 = ReviewCommentDraft(
+        id: 'b1',
+        filePath: 'lib/shared.dart',
+        startLine: 10,
+        endLine: 10,
+        side: 'new',
+        codeSnippet: '+b1',
+        body: 'Repo B comment 1',
+        targetKey: 'repo-b',
+        repoPath: '/work/repo-b',
+      );
+
+      final state = GitDiffState(
+        entries: const [entryA, entryB],
+        activeTargetId: 'repo-a',
+        reviewComments: const [cA1, cLegacy, cA2, cB1],
+        selectionStartIndex: 0,
+        selectionEndIndex: 4,
+      );
+
+      // Empty hunks guards selectedLineCount to 0
+      expect(state.selectedLines, isEmpty);
+      expect(state.selectedLineCount, 0);
+
+      // Distinct repo groups: '/work/repo-a', '' (legacy), '/work/repo-b' -> 3
+      expect(state.reviewCommentRepoCount, 3);
+      expect(state.reviewCommentFileCount, 3);
+
+      // Active target ('repo-a') with implicit targetKey includes legacy in
+      // original insertion order and excludes repo-b.
+      expect(state.commentsForFile('lib/shared.dart'), [cA1, cLegacy, cA2]);
+      expect(
+        state.commentsForLine('lib/shared.dart', lineNumber: 10, side: 'new'),
+        [cA1, cLegacy, cA2],
+      );
+
+      // Explicit targetKey is strictly scoped (no legacy leakage, no cross-repo leakage).
+      expect(state.commentsForFile('lib/shared.dart', targetKey: 'repo-a'), [
+        cA1,
+        cA2,
+      ]);
+      expect(state.commentsForFile('lib/shared.dart', targetKey: 'repo-b'), [
+        cB1,
+      ]);
+      expect(
+        state.commentsForLine(
+          'lib/shared.dart',
+          lineNumber: 10,
+          side: 'new',
+          targetKey: 'repo-b',
+        ),
+        [cB1],
+      );
+    });
+
+    testWidgets(
+      'preserves draft text in InlineReviewCommentEditor and editing InlineReviewCommentCard across virtualization scroll, mode toggle, and deleting comments above',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = buildLargeDiffFake(diffText: buildLargeDiff(400));
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 960,
+                    height: 600,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-draft-preserve',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: projPath,
+                        projectName: 'superagent',
+                        ordinal: 1,
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(projects: [projView]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final cubit = BlocProvider.of<GitDiffCubit>(
+          tester.element(find.byKey(const Key('shell.gitDiff.root'))),
+        );
+        // Add two saved comments above line 5
+        cubit.addReviewComment(
+          filePath: 'lib/large_file.dart',
+          startLine: 1,
+          side: 'new',
+          codeSnippet: '+line0',
+          body: 'Top comment to delete',
+        );
+        cubit.addReviewComment(
+          filePath: 'lib/large_file.dart',
+          startLine: 2,
+          side: 'new',
+          codeSnippet: '+line1',
+          body: 'Card to edit',
+        );
+        await tester.pumpAndSettle();
+
+        final firstCommentId = cubit.state.reviewComments[0].id;
+        final secondCommentId = cubit.state.reviewComments[1].id;
+
+        // Start editing the second comment card and type draft edit text
+        await tester.tap(
+          find.byKey(Key('shell.gitDiff.commentEdit.$secondCommentId')),
+        );
+        await tester.pumpAndSettle();
+        final editField = find.byKey(
+          Key('shell.gitDiff.commentEditField.$secondCommentId'),
+        );
+        expect(editField, findsOneWidget);
+        await tester.enterText(editField, 'Edited card draft text');
+        await tester.pump();
+
+        // Hover line 5 and open InlineReviewCommentEditor, then type draft text
+        final line5 = find.byKey(const Key('shell.gitDiff.line.5'));
+        final gesture = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        await gesture.addPointer(location: Offset.zero);
+        addTearDown(gesture.removePointer);
+        await gesture.moveTo(tester.getTopLeft(line5) + const Offset(20, 10));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.5')));
+        await tester.pumpAndSettle();
+
+        final editorField = find.byKey(
+          const Key('shell.gitDiff.commentEditorField'),
+        );
+        expect(editorField, findsOneWidget);
+        await tester.enterText(editorField, 'Unsaved inline editor draft');
+        await tester.pump();
+
+        // Delete the comment ABOVE the open editor -> editor draft must survive
+        final deleteFirstFinder = find.byKey(
+          Key('shell.gitDiff.commentDelete.$firstCommentId'),
+        );
+        await tester.ensureVisible(deleteFirstFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(deleteFirstFinder);
+        await tester.pumpAndSettle();
+        expect(cubit.state.reviewComments, hasLength(1));
+        expect(find.text('Unsaved inline editor draft'), findsOneWidget);
+
+        // Scroll far down so both the editing card and open editor are disposed
+        final listView = tester.widget<ListView>(
+          find.byKey(const Key('shell.gitDiff.unifiedScroll')),
+        );
+        final controller = listView.controller!;
+        controller.jumpTo(controller.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          findsNothing,
+        );
+        expect(editField, findsNothing);
+
+        // Scroll back to top -> both drafts and editing mode must be restored
+        controller.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(find.text('Unsaved inline editor draft'), findsOneWidget);
+        expect(editField, findsOneWidget);
+        expect(find.text('Edited card draft text'), findsOneWidget);
+
+        // Toggle Unified -> Split -> drafts must also survive mode switch
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
+        await tester.pumpAndSettle();
+        expect(find.text('Unsaved inline editor draft'), findsOneWidget);
+        expect(find.text('Edited card draft text'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'benchmark: 2,000-line diff with 50 inline comments stays under 16ms per selection and hover',
+      '>128-line tab-indented file does not crowd out wide CJK line width measurement',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final buf = StringBuffer()
+          ..writeln('diff --git a/lib/tab_cjk.dart b/lib/tab_cjk.dart')
+          ..writeln('--- a/lib/tab_cjk.dart')
+          ..writeln('+++ b/lib/tab_cjk.dart')
+          ..writeln('@@ -1,1 +1,160 @@');
+        // 150 short tab-heavy lines
+        for (var i = 0; i < 150; i++) {
+          buf.writeln('+\t\t\t\t\t\t\t\tshort_$i');
+        }
+        // One genuinely wide CJK line with fewer raw chars than 4x tab weight
+        final wideCjkLine = 'const title = "${'中文宽度测试字符' * 12}";';
+        buf.writeln('+$wideCjkLine');
+        for (var i = 0; i < 9; i++) {
+          buf.writeln('+final tail$i = $i;');
+        }
+
+        final fake = buildLargeDiffFake(diffText: buf.toString());
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 680,
+                    height: 600,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-tab-cjk',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: projPath,
+                        projectName: 'superagent',
+                        ordinal: 1,
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(projects: [projView]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final unifiedScrollFinder = find.byKey(
+          const Key('shell.gitDiff.unifiedScroll'),
+        );
+        final measuredWidth = tester.getSize(unifiedScrollFinder).width;
+        // Must expand well past viewport (~450px) to fit the wide CJK line
+        expect(measuredWidth, greaterThan(900));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'large-font CJK and emoji split rows render without vertical RenderFlex overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const cjkEmojiDiff = '''
+diff --git a/lib/cjk_split.dart b/lib/cjk_split.dart
+--- a/lib/cjk_split.dart
++++ b/lib/cjk_split.dart
+@@ -1,3 +1,3 @@
+-const oldMsg = '旧版本中文与表情 🚀🔥✅';
++const newMsg = '新版本中文与表情 🎉🌟💡';
+ const plain = 'ASCII line';
+ const mixed = 'Mixed 日本語 한국어 中文 🚀';
+''';
+
+        final fake = buildLargeDiffFake(diffText: cjkEmojiDiff);
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(1280, 800),
+                  textScaler: TextScaler.linear(1.5),
+                ),
+                child: FTheme(
+                  data: theme,
+                  child: Scaffold(
+                    body: SizedBox(
+                      width: 960,
+                      height: 700,
+                      child: GitDiffTab(
+                        tab: const RightPanelTab(
+                          id: 'diff-cjk-split',
+                          kind: RightPanelTabKind.diff,
+                          rootPath: projPath,
+                          projectName: 'superagent',
+                          ordinal: 1,
+                        ),
+                        layout: const ShellLayoutState(monoFontSize: 22),
+                        gov: const GovernanceState(projects: [projView]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.gitDiff.splitScroll')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '2,000-line diff with 50 inline comments preserves virtualization, highlight cache, and row rebuild isolation invariants',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1.0;
@@ -2933,8 +3455,24 @@ index 1111111..2222222 100644
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
 
+        var linesBuilt = 0;
+        var highlightCalls = 0;
+        List<TextSpan> countingHighlight(
+          String line, {
+          required String language,
+          required TextStyle baseStyle,
+          required CodeHighlightPalette palette,
+        }) {
+          highlightCalls++;
+          return highlightCodeLine(
+            line,
+            language: language,
+            baseStyle: baseStyle,
+            palette: palette,
+          );
+        }
+
         final theme = buildSystemCjkTheme(dark: false);
-        final swInitial = Stopwatch()..start();
         await tester.pumpWidget(
           BlocProvider<ConnectionBloc>.value(
             value: conn,
@@ -2950,7 +3488,7 @@ index 1111111..2222222 100644
                     height: 700,
                     child: GitDiffTab(
                       tab: const RightPanelTab(
-                        id: 'diff-bench',
+                        id: 'diff-invariants',
                         kind: RightPanelTabKind.diff,
                         rootPath: projPath,
                         projectName: 'superagent',
@@ -2958,6 +3496,8 @@ index 1111111..2222222 100644
                       ),
                       layout: const ShellLayoutState(),
                       gov: const GovernanceState(projects: [projView]),
+                      highlightLine: countingHighlight,
+                      onDiffLineBuilt: () => linesBuilt++,
                     ),
                   ),
                 ),
@@ -2966,7 +3506,11 @@ index 1111111..2222222 100644
           ),
         );
         await tester.pumpAndSettle();
-        swInitial.stop();
+
+        // Virtualized initial render builds only visible + cacheExtent rows
+        expect(linesBuilt, greaterThan(0));
+        expect(linesBuilt, lessThan(120));
+        expect(highlightCalls, lessThan(120));
 
         final cubit = BlocProvider.of<GitDiffCubit>(
           tester.element(find.byKey(const Key('shell.gitDiff.root'))),
@@ -2982,24 +3526,20 @@ index 1111111..2222222 100644
         }
         await tester.pumpAndSettle();
 
-        // Warm up JIT and layout caches before measuring interaction latencies
-        for (var i = 0; i < 5; i++) {
+        final linesBuiltBeforeInteractions = linesBuilt;
+        final highlightCallsBeforeInteractions = highlightCalls;
+
+        // 10 line selection toggles must not rebuild non-toggled rows via
+        // ListView.builder or re-run syntax highlighting.
+        for (var i = 0; i < 10; i++) {
           cubit.toggleLineSelection(2);
           await tester.pump();
         }
+        expect(linesBuilt, equals(linesBuiltBeforeInteractions));
+        expect(highlightCalls, equals(highlightCallsBeforeInteractions));
 
-        // Measure 10 line selection toggle frames
-        const selectIterations = 10;
-        final swSelect = Stopwatch()..start();
-        for (var i = 0; i < selectIterations; i++) {
-          cubit.toggleLineSelection(2);
-          await tester.pump();
-        }
-        swSelect.stop();
-        final avgSelectMs =
-            swSelect.elapsedMicroseconds / selectIterations / 1000;
-
-        // Measure 20 hover transitions on line 3
+        // 20 hover transitions on line 3 must not rebuild diff rows or re-run
+        // syntax highlighting.
         final line3 = find.byKey(const Key('shell.gitDiff.line.3'));
         final line3Point = tester.getTopLeft(line3) + const Offset(20, 10);
         final gesture = await tester.createGesture(
@@ -3008,30 +3548,12 @@ index 1111111..2222222 100644
         await gesture.addPointer(location: Offset.zero);
         addTearDown(gesture.removePointer);
 
-        // Warm up hover gesture path
-        await gesture.moveTo(line3Point);
-        await tester.pump();
-        await gesture.moveTo(const Offset(1, 1));
-        await tester.pump();
-
-        final swHover = Stopwatch()..start();
         for (var i = 0; i < 20; i++) {
           await gesture.moveTo(i.isEven ? line3Point : const Offset(1, 1));
           await tester.pump();
         }
-        swHover.stop();
-
-        final avgHoverMs = swHover.elapsedMicroseconds / 20 / 1000;
-        // ignore: avoid_print
-        print(
-          'POST_FIX_UNIFIED: initial=${swInitial.elapsedMilliseconds}ms, '
-          'select10_avg=${avgSelectMs.toStringAsFixed(2)}ms/toggle, '
-          'hover20_total=${swHover.elapsedMilliseconds}ms '
-          '(avg=${avgHoverMs.toStringAsFixed(2)}ms/hover)',
-        );
-
-        expect(avgSelectMs, lessThan(16));
-        expect(avgHoverMs, lessThan(16));
+        expect(linesBuilt, equals(linesBuiltBeforeInteractions));
+        expect(highlightCalls, equals(highlightCallsBeforeInteractions));
       },
     );
   });

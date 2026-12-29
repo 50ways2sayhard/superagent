@@ -231,7 +231,6 @@ class GitDiffState extends Equatable {
     String? diffError,
     GitFileDiffView? activeDiff,
     List<DiffHunk> hunks = const [],
-    List<List<SplitDiffRow>>? splitRowsByHunk,
     int? selectionStartIndex,
     int? selectionEndIndex,
     List<ReviewCommentDraft> reviewComments = const [],
@@ -257,7 +256,7 @@ class GitDiffState extends Equatable {
       diffError: diffError,
       activeDiff: activeDiff,
       hunks: hunks,
-      splitRowsByHunk: splitRowsByHunk ?? _buildSplitRowsByHunk(hunks),
+      splitRowsByHunk: _buildSplitRowsByHunk(hunks),
       selectionStartIndex: selectionStartIndex,
       selectionEndIndex: selectionEndIndex,
       reviewComments: reviewComments,
@@ -368,6 +367,7 @@ class GitDiffState extends Equatable {
       selectionStartIndex != null && selectionEndIndex != null;
 
   int get selectedLineCount {
+    if (hunks.isEmpty) return 0;
     final start = selectionStartIndex;
     final end = selectionEndIndex;
     if (start == null || end == null) return 0;
@@ -470,7 +470,6 @@ class GitDiffState extends Equatable {
     GitFileDiffView? activeDiff,
     bool clearActiveDiff = false,
     List<DiffHunk>? hunks,
-    List<List<SplitDiffRow>>? splitRowsByHunk,
     int? selectionStartIndex,
     int? selectionEndIndex,
     bool clearSelection = false,
@@ -496,9 +495,9 @@ class GitDiffState extends Equatable {
             _reviewCommentFileCount,
           );
     final nextHunks = hunks ?? this.hunks;
-    final nextSplitRows =
-        splitRowsByHunk ??
-        (hunks != null ? _buildSplitRowsByHunk(hunks) : this.splitRowsByHunk);
+    final nextSplitRows = hunks != null && !identical(hunks, this.hunks)
+        ? _buildSplitRowsByHunk(hunks)
+        : splitRowsByHunk;
     return GitDiffState._(
       nextCommentsByFile,
       nextCommentsByLine,
@@ -806,7 +805,6 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         clearSelectedFilePath: true,
         clearActiveDiff: true,
         hunks: const [],
-        splitRowsByHunk: const [],
         clearSelection: true,
         clearDiffError: true,
         reviewComments: state.reviewComments
@@ -856,7 +854,6 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       state.copyWith(
         clearActiveDiff: true,
         hunks: const [],
-        splitRowsByHunk: const [],
         clearSelection: true,
         clearDiffError: true,
         reviewComments: state.reviewComments
@@ -1140,9 +1137,6 @@ class GitDiffCubit extends Cubit<GitDiffState> {
             clearSelectedFilePath: nextSelected == null,
             clearActiveDiff: nextSelected == null,
             hunks: nextSelected == null ? const [] : state.hunks,
-            splitRowsByHunk: nextSelected == null
-                ? const []
-                : state.splitRowsByHunk,
             clearSelection: nextSelected != state.selectedFilePath,
           ),
         );
@@ -1214,7 +1208,6 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         selectedFilePath: filePath,
         clearActiveDiff: true,
         hunks: const [],
-        splitRowsByHunk: const [],
         clearSelection: true,
         clearDiffError: true,
       ),
@@ -1285,18 +1278,11 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       final parsed = result.binary
           ? const <DiffHunk>[]
           : parseUnifiedDiff(result.diff);
-      final splitRows = parsed.isEmpty
-          ? const <List<SplitDiffRow>>[]
-          : List<List<SplitDiffRow>>.unmodifiable([
-              for (final hunk in parsed)
-                List<SplitDiffRow>.unmodifiable(buildSplitDiffRows(hunk)),
-            ]);
       emit(
         state.copyWith(
           diffLoading: false,
           activeDiff: result,
           hunks: parsed,
-          splitRowsByHunk: splitRows,
           clearSelection: true,
         ),
       );

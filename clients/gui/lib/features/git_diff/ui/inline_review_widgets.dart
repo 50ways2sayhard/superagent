@@ -15,6 +15,10 @@ class InlineReviewCommentCard extends StatefulWidget {
   final void Function(String newBody) onSaveEdit;
   final VoidCallback onDelete;
   final ValueChanged<bool>? onEditingChanged;
+  final bool initialEditing;
+  final String? initialDraftText;
+  final ValueChanged<String>? onDraftChanged;
+  final bool preserveEditingOnDispose;
 
   const InlineReviewCommentCard({
     super.key,
@@ -22,6 +26,10 @@ class InlineReviewCommentCard extends StatefulWidget {
     required this.onSaveEdit,
     required this.onDelete,
     this.onEditingChanged,
+    this.initialEditing = false,
+    this.initialDraftText,
+    this.onDraftChanged,
+    this.preserveEditingOnDispose = false,
   });
 
   @override
@@ -36,7 +44,12 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: widget.draft.body);
+    _editing = widget.initialEditing;
+    _controller = TextEditingController(
+      text: widget.initialEditing
+          ? (widget.initialDraftText ?? widget.draft.body)
+          : widget.draft.body,
+    );
   }
 
   @override
@@ -49,7 +62,7 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
 
   @override
   void dispose() {
-    if (_editing) {
+    if (_editing && !widget.preserveEditingOnDispose) {
       widget.onEditingChanged?.call(false);
     }
     _controller.dispose();
@@ -159,6 +172,7 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                         onTap: () {
                           _controller.text = widget.draft.body;
                           _setEditing(true);
+                          widget.onDraftChanged?.call(_controller.text);
                         },
                         borderRadius: BorderRadius.circular(4),
                         child: Padding(
@@ -227,7 +241,10 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                             ),
                             control: FTextFieldControl.managed(
                               controller: _controller,
-                              onChange: (_) => setState(() {}),
+                              onChange: (value) {
+                                widget.onDraftChanged?.call(value.text);
+                                setState(() {});
+                              },
                             ),
                             autofocus: true,
                             maxLines: 3,
@@ -285,12 +302,16 @@ class InlineReviewCommentEditor extends StatefulWidget {
   final String lineLabel;
   final void Function(String body) onSubmit;
   final VoidCallback onCancel;
+  final String initialText;
+  final ValueChanged<String>? onTextChanged;
 
   const InlineReviewCommentEditor({
     super.key,
     required this.lineLabel,
     required this.onSubmit,
     required this.onCancel,
+    this.initialText = '',
+    this.onTextChanged,
   });
 
   @override
@@ -299,7 +320,13 @@ class InlineReviewCommentEditor extends StatefulWidget {
 }
 
 class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
-  final TextEditingController _controller = TextEditingController();
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialText);
+  }
 
   @override
   void dispose() {
@@ -366,7 +393,10 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                       key: const Key('shell.gitDiff.commentEditorField'),
                       control: FTextFieldControl.managed(
                         controller: _controller,
-                        onChange: (_) => setState(() {}),
+                        onChange: (value) {
+                          widget.onTextChanged?.call(value.text);
+                          setState(() {});
+                        },
                       ),
                       autofocus: true,
                       maxLines: 3,
