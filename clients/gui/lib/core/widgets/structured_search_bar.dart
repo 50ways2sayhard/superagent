@@ -4,7 +4,7 @@ import 'package:forui/forui.dart';
 
 import '../search/structured_search_query.dart';
 import '../theme/app_visual_tokens.dart';
-import 'app_tooltip.dart';
+import 'app_icon_button.dart';
 import 'completion_popup.dart';
 import 'layout_primitives.dart';
 
@@ -989,28 +989,16 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
                 ),
               ),
             ),
-            CompactInteractiveChip(
+            AppIconButton.compact(
               key: Key('${widget.chipKeyPrefix}.${token.rawText}.remove'),
+              semanticLabel: '移除筛选 $prefix$keyLabel: $displayValue',
+              showTooltip: false,
               borderRadius: const BorderRadius.horizontal(
                 right: Radius.circular(999),
               ),
-              semanticLabel: '移除筛选 $prefix$keyLabel: $displayValue',
-              onTap: () => _removeToken(token),
-              builder: (context, hovered, _) => Container(
-                constraints: const BoxConstraints(
-                  minWidth: AppVisualTokens.minTargetSize,
-                  minHeight: AppVisualTokens.minTargetSize,
-                ),
-                alignment: Alignment.center,
-                padding: const EdgeInsets.fromLTRB(2, 0, 7, 0),
-                decoration: BoxDecoration(
-                  color: hovered ? tokens.hover : Colors.transparent,
-                  borderRadius: const BorderRadius.horizontal(
-                    right: Radius.circular(999),
-                  ),
-                ),
-                child: Icon(FLucideIcons.x, size: 10, color: textColor),
-              ),
+              padding: const EdgeInsets.fromLTRB(2, 0, 7, 0),
+              onPress: () => _removeToken(token),
+              child: Icon(FLucideIcons.x, size: 10, color: textColor),
             ),
           ],
         ),
@@ -1044,122 +1032,103 @@ class _StructuredSearchBarState extends State<StructuredSearchBar> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            FTextField(
-              key: widget.fieldKey,
-              focusNode: _focusNode,
-              groupId: _tapGroupId,
-              control: FTextFieldControl.managed(controller: _controller),
-              hint: widget.hint,
-              onTap: _handleFieldTap,
-              onTapAlwaysCalled: true,
-              prefixBuilder: (_, _, _) => Padding(
-                padding: const EdgeInsets.only(left: 10, right: 6),
-                child: Icon(
-                  FLucideIcons.search,
-                  size: 14,
-                  color: parsed.hasActiveFilters
-                      ? theme.colors.primary
-                      : theme.colors.mutedForeground,
+            Semantics(
+              label: widget.hint.trim().isNotEmpty ? widget.hint : '搜索与筛选',
+              child: FTextField(
+                key: widget.fieldKey,
+                focusNode: _focusNode,
+                groupId: _tapGroupId,
+                control: FTextFieldControl.managed(controller: _controller),
+                hint: widget.hint,
+                onTap: _handleFieldTap,
+                onTapAlwaysCalled: true,
+                prefixBuilder: (_, _, _) => Padding(
+                  padding: const EdgeInsets.only(left: 10, right: 6),
+                  child: Icon(
+                    FLucideIcons.search,
+                    size: 14,
+                    color: parsed.hasActiveFilters
+                        ? theme.colors.primary
+                        : theme.colors.mutedForeground,
+                  ),
                 ),
-              ),
-              suffixBuilder: (_, _, _) => Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_controller.text.isNotEmpty)
-                      AppTooltip(
-                        message: '清空搜索与筛选',
-                        excludeFromSemantics: true,
-                        child: CompactInteractiveChip(
+                suffixBuilder: (_, _, _) => Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_controller.text.isNotEmpty)
+                        AppIconButton.compact(
                           key: widget.clearButtonKey,
-                          borderRadius: BorderRadius.circular(6),
                           semanticLabel: '清空搜索与筛选',
-                          onTap: _handleClearAll,
-                          builder: (context, hovered, _) => Container(
-                            padding: const EdgeInsets.all(5),
-                            decoration: BoxDecoration(
-                              color: hovered
-                                  ? tokens.hover
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Icon(
-                              FLucideIcons.x,
-                              size: 13,
-                              color: theme.colors.mutedForeground,
-                            ),
-                          ),
-                        ),
-                      )
-                    else if (shortcutHint != null && shortcutHint.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 2),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 5,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.hover,
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(color: tokens.borderSubtle),
-                          ),
-                          child: Text(
-                            shortcutHint,
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 10,
-                              color: theme.colors.mutedForeground,
-                              height: 1.1,
-                            ),
-                          ),
-                        ),
-                      ),
-                    AppTooltip(
-                      message: '筛选条件',
-                      excludeFromSemantics: true,
-                      child: CompactInteractiveChip(
-                        key: widget.filterToggleKey,
-                        borderRadius: BorderRadius.circular(6),
-                        semanticLabel: '筛选条件',
-                        onTap: _handleFilterToggle,
-                        builder: (context, hovered, _) => Container(
+                          borderRadius: BorderRadius.circular(6),
                           padding: const EdgeInsets.all(5),
-                          decoration: BoxDecoration(
-                            color: hovered ? tokens.hover : Colors.transparent,
-                            borderRadius: BorderRadius.circular(6),
+                          onPress: _handleClearAll,
+                          child: Icon(
+                            FLucideIcons.x,
+                            size: 13,
+                            color: theme.colors.mutedForeground,
                           ),
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Icon(
-                                FLucideIcons.slidersHorizontal,
-                                size: 13,
-                                color:
-                                    _portalController.isShowing ||
-                                        activeQualifiers.isNotEmpty
-                                    ? theme.colors.primary
-                                    : theme.colors.mutedForeground,
+                        )
+                      else if (shortcutHint != null && shortcutHint.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 2),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.hover,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: tokens.borderSubtle),
+                            ),
+                            child: Text(
+                              shortcutHint,
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 10,
+                                color: theme.colors.mutedForeground,
+                                height: 1.1,
                               ),
-                              if (activeQualifiers.isNotEmpty)
-                                Positioned(
-                                  right: -2,
-                                  top: -2,
-                                  child: Container(
-                                    width: 5,
-                                    height: 5,
-                                    decoration: BoxDecoration(
-                                      color: theme.colors.primary,
-                                      shape: BoxShape.circle,
-                                    ),
+                            ),
+                          ),
+                        ),
+                      AppIconButton.compact(
+                        key: widget.filterToggleKey,
+                        semanticLabel: '筛选条件',
+                        borderRadius: BorderRadius.circular(6),
+                        padding: const EdgeInsets.all(5),
+                        onPress: _handleFilterToggle,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(
+                              FLucideIcons.slidersHorizontal,
+                              size: 13,
+                              color:
+                                  _portalController.isShowing ||
+                                      activeQualifiers.isNotEmpty
+                                  ? theme.colors.primary
+                                  : theme.colors.mutedForeground,
+                            ),
+                            if (activeQualifiers.isNotEmpty)
+                              Positioned(
+                                right: -2,
+                                top: -2,
+                                child: Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: theme.colors.primary,
+                                    shape: BoxShape.circle,
                                   ),
                                 ),
-                            ],
-                          ),
+                              ),
+                          ],
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -554,6 +554,7 @@ class _McpRow extends StatelessWidget {
                 alignment: Alignment.centerRight,
                 child: FSwitch(
                   key: Key('shell.mcps.toggle.${item.id}'),
+                  semanticsLabel: '启用 ${item.name}',
                   value: item.enabled,
                   onChange: isAdmin && !isBusy ? onToggle : null,
                 ),

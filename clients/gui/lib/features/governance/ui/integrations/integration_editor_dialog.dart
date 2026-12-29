@@ -322,6 +322,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                     alignment: Alignment.centerRight,
                     child: FSwitch(
                       key: const Key('shell.integrations.editor.enabled'),
+                      semanticsLabel: '启用 MCP 集成',
                       value: _enabled,
                       onChange: (v) => setState(() => _enabled = v),
                     ),

@@ -5,9 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/board_shortcut_isolation_scope.dart';
-import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../adapter/terminal_adapter.dart';
 import '../state/terminal_session_registry.dart';
@@ -214,40 +214,32 @@ class _TerminalTabState extends State<TerminalTab> {
                       ),
                     ),
                   ),
-                  AppTooltip(
-                    message: '清屏',
-                    child: InkWell(
-                      key: const Key('shell.terminal.clearButton'),
-                      focusNode: _clearButtonFocusNode,
-                      onTap: kTerminalNativeSupported
-                          ? () => session.adapter.clear()
-                          : null,
-                      borderRadius: BorderRadius.circular(4),
-                      child: MinTargetBox(
-                        child: Icon(
-                          FLucideIcons.eraser,
-                          size: 13,
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
+                  AppIconButton.compact(
+                    key: const Key('shell.terminal.clearButton'),
+                    focusNode: _clearButtonFocusNode,
+                    semanticLabel: '清屏',
+                    borderRadius: BorderRadius.circular(4),
+                    onPress: kTerminalNativeSupported
+                        ? () => session.adapter.clear()
+                        : null,
+                    child: Icon(
+                      FLucideIcons.eraser,
+                      size: 13,
+                      color: theme.colors.mutedForeground,
                     ),
                   ),
                   const SizedBox(width: 2),
-                  AppTooltip(
-                    message: '重启终端',
-                    child: InkWell(
-                      key: const Key('shell.terminal.restartButton'),
-                      onTap: isBusy ? null : () => session.restart(),
-                      borderRadius: BorderRadius.circular(4),
-                      child: MinTargetBox(
-                        child: Icon(
-                          FLucideIcons.rotateCcw,
-                          size: 13,
-                          color: isBusy
-                              ? tokens.actionDisabledFg
-                              : theme.colors.mutedForeground,
-                        ),
-                      ),
+                  AppIconButton.compact(
+                    key: const Key('shell.terminal.restartButton'),
+                    semanticLabel: '重启终端',
+                    borderRadius: BorderRadius.circular(4),
+                    onPress: isBusy ? null : () => session.restart(),
+                    child: Icon(
+                      FLucideIcons.rotateCcw,
+                      size: 13,
+                      color: isBusy
+                          ? tokens.actionDisabledFg
+                          : theme.colors.mutedForeground,
                     ),
                   ),
                 ],

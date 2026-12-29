@@ -48,18 +48,21 @@ class PlanHooksPanel extends StatelessWidget {
               const SizedBox(height: 10),
               FTextField(
                 key: const Key('plans.hooks.addId'),
+                label: const Text('触发器标识'),
                 control: FTextFieldControl.managed(controller: idCtrl),
                 hint: 'hook-id（例如 clean-tmp）',
               ),
               const SizedBox(height: 8),
               FTextField(
                 key: const Key('plans.hooks.addName'),
+                label: const Text('名称'),
                 control: FTextFieldControl.managed(controller: nameCtrl),
                 hint: '名称（例如 清理联调临时目录）',
               ),
               const SizedBox(height: 8),
               FTextField.multiline(
                 key: const Key('plans.hooks.addCommand'),
+                label: const Text('Shell 命令'),
                 control: FTextFieldControl.managed(controller: cmdCtrl),
                 minLines: 2,
                 maxLines: 3,
@@ -67,6 +70,7 @@ class PlanHooksPanel extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               FTextField(
+                label: const Text('工作目录'),
                 control: FTextFieldControl.managed(controller: cwdCtrl),
                 hint: '工作目录（默认 project）',
               ),
@@ -145,11 +149,13 @@ class PlanHooksPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 FTextField(
+                  label: const Text('标识'),
                   control: FTextFieldControl.managed(controller: keyCtrl),
                   hint: '标识（例如 repo-a）',
                 ),
                 const SizedBox(height: 8),
                 FTextField(
+                  label: const Text('目录路径'),
                   control: FTextFieldControl.managed(controller: pathCtrl),
                   hint: '目录路径（绝对路径或 ~/...）',
                 ),
@@ -177,6 +183,7 @@ class PlanHooksPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 FTextField(
+                  label: const Text('备注'),
                   control: FTextFieldControl.managed(controller: noteCtrl),
                   hint: '备注（可选）',
                 ),

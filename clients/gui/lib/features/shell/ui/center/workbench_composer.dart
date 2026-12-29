@@ -1685,33 +1685,36 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                       );
                                       _composerFocus.requestFocus();
                                     },
-                              child: FTextField.multiline(
-                                key: const Key('shell.composerField'),
-                                control: FTextFieldControl.managed(
-                                  controller: _textController,
-                                ),
-                                focusNode: _composerFocus,
-                                enabled: !sending,
-                                minLines: 1,
-                                maxLines: 6,
-                                keyboardType: TextInputType.multiline,
-                                textInputAction: TextInputAction.newline,
-                                onTapOutside: (_) => _composerFocus.unfocus(),
-                                onSubmit: _handleComposerSubmit,
-                                hint: hint,
-                                style: .delta(
-                                  color: .delta([.base(null), .removeAll()]),
-                                  border: .delta([.all(InputBorder.none)]),
-                                  constraints: const BoxConstraints(),
-                                  contentPadding: const .value(
-                                    EdgeInsets.fromLTRB(18, 14, 18, 8),
+                              child: Semantics(
+                                label: '消息输入框',
+                                child: FTextField.multiline(
+                                  key: const Key('shell.composerField'),
+                                  control: FTextFieldControl.managed(
+                                    controller: _textController,
                                   ),
-                                  contentTextStyle: .delta([
-                                    .all(.delta(fontSize: 14.5, height: 1.5)),
-                                  ]),
-                                  hintTextStyle: .delta([
-                                    .all(.delta(fontSize: 14.5, height: 1.5)),
-                                  ]),
+                                  focusNode: _composerFocus,
+                                  enabled: !sending,
+                                  minLines: 1,
+                                  maxLines: 6,
+                                  keyboardType: TextInputType.multiline,
+                                  textInputAction: TextInputAction.newline,
+                                  onTapOutside: (_) => _composerFocus.unfocus(),
+                                  onSubmit: _handleComposerSubmit,
+                                  hint: hint,
+                                  style: .delta(
+                                    color: .delta([.base(null), .removeAll()]),
+                                    border: .delta([.all(InputBorder.none)]),
+                                    constraints: const BoxConstraints(),
+                                    contentPadding: const .value(
+                                      EdgeInsets.fromLTRB(18, 14, 18, 8),
+                                    ),
+                                    contentTextStyle: .delta([
+                                      .all(.delta(fontSize: 14.5, height: 1.5)),
+                                    ]),
+                                    hintTextStyle: .delta([
+                                      .all(.delta(fontSize: 14.5, height: 1.5)),
+                                    ]),
+                                  ),
                                 ),
                               ),
                             ),
@@ -1728,39 +1731,32 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                         crossAxisAlignment:
                                             CrossAxisAlignment.center,
                                         children: [
-                                          AppTooltip(
-                                            message: '插入图片、文件或 @提及',
-                                            child: MouseRegion(
-                                              cursor: sending
-                                                  ? SystemMouseCursors.basic
-                                                  : SystemMouseCursors.click,
-                                              child: InkWell(
-                                                key: const Key(
-                                                  'shell.composer.attachMenuButton',
-                                                ),
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                                onTap: sending
-                                                    ? null
-                                                    : () => unawaited(
-                                                        _attachPopoverController
-                                                            .toggle(),
-                                                      ),
-                                                child: SizedBox(
+                                          AppIconButton.compact(
+                                            key: const Key(
+                                              'shell.composer.attachMenuButton',
+                                            ),
+                                            semanticLabel: '插入图片、文件或 @提及',
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                            constraints:
+                                                const BoxConstraints.tightFor(
                                                   width: 32,
                                                   height: 32,
-                                                  child: Center(
-                                                    child: Icon(
-                                                      FLucideIcons.plus,
-                                                      size: 18,
-                                                      color: sending
-                                                          ? tokens.textTertiary
-                                                          : tokens
-                                                                .textSecondary,
-                                                    ),
-                                                  ),
                                                 ),
-                                              ),
+                                            padding: EdgeInsets.zero,
+                                            onPress: sending
+                                                ? null
+                                                : () => unawaited(
+                                                    _attachPopoverController
+                                                        .toggle(),
+                                                  ),
+                                            child: Icon(
+                                              FLucideIcons.plus,
+                                              size: 18,
+                                              color: sending
+                                                  ? tokens.textTertiary
+                                                  : tokens.textSecondary,
                                             ),
                                           ),
                                           if (widget.onSubmitOverride ==
@@ -1818,64 +1814,48 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  AppTooltip(
-                                    message: sending
+                                  AppIconButton.compact(
+                                    key: const Key('shell.composerSendButton'),
+                                    semanticLabel: sending ? '正在发送' : '发送消息',
+                                    tooltip: sending
                                         ? '正在发送…'
                                         : (hasText
                                               ? '发送消息 (Enter)'
                                               : '请输入消息内容'),
-                                    child: MouseRegion(
-                                      cursor: sending
-                                          ? SystemMouseCursors.basic
-                                          : SystemMouseCursors.click,
-                                      child: Material(
-                                        color: (sending || hasText)
-                                            ? tokens.actionBg
-                                            : tokens.actionDisabledBg,
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                        child: InkWell(
-                                          key: const Key(
-                                            'shell.composerSendButton',
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            999,
-                                          ),
-                                          onTap: sending ? null : _sendMessage,
-                                          child: SizedBox(
-                                            width: 32,
-                                            height: 32,
-                                            child: Center(
-                                              child: sending
-                                                  ? SizedBox(
-                                                      width: 14,
-                                                      height: 14,
-                                                      child: FCircularProgress(
-                                                        size:
-                                                            FCircularProgressSizeVariant
-                                                                .xs,
-                                                        style: .delta(
-                                                          iconStyle: .delta(
-                                                            color:
-                                                                tokens.actionFg,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    )
-                                                  : Icon(
-                                                      FLucideIcons.arrowUp,
-                                                      size: 16,
-                                                      color: hasText
-                                                          ? tokens.actionFg
-                                                          : tokens
-                                                                .actionDisabledFg,
-                                                    ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
+                                    borderRadius: BorderRadius.circular(999),
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 32,
+                                      height: 32,
                                     ),
+                                    padding: EdgeInsets.zero,
+                                    backgroundColor: (sending || hasText)
+                                        ? tokens.actionBg
+                                        : tokens.actionDisabledBg,
+                                    hoverBackgroundColor: (sending || hasText)
+                                        ? tokens.actionBg
+                                        : tokens.actionDisabledBg,
+                                    onPress: sending ? null : _sendMessage,
+                                    child: sending
+                                        ? SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: FCircularProgress(
+                                              size: FCircularProgressSizeVariant
+                                                  .xs,
+                                              style: .delta(
+                                                iconStyle: .delta(
+                                                  color: tokens.actionFg,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                        : Icon(
+                                            FLucideIcons.arrowUp,
+                                            size: 16,
+                                            color: hasText
+                                                ? tokens.actionFg
+                                                : tokens.actionDisabledFg,
+                                          ),
                                   ),
                                 ],
                               ),
