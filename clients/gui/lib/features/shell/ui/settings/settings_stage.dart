@@ -18,6 +18,7 @@ import '../../state/shell_layout_cubit.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/status_indicators.dart';
@@ -843,7 +844,9 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
   bool _autoArchiveConfigurable = false;
   bool _savingAutoArchive = false;
   bool _savingConfirmMode = false;
+  bool _loadingHubSettings = false;
   bool _loadedHubSettings = false;
+  String? _hubSettingsError;
   bool _showAdvancedLocal = false;
   late final TextEditingController _customExeController;
 
@@ -853,7 +856,18 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
     _customExeController = TextEditingController(
       text: widget.conn.localPreferences.customExecutablePath,
     );
-    _loadHubSettings();
+    _loadHubSettings(fromInit: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HubServiceSettingsStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.conn.isConnected &&
+        widget.conn.isConnected &&
+        !_loadedHubSettings &&
+        !_loadingHubSettings) {
+      _loadHubSettings();
+    }
   }
 
   @override
@@ -862,19 +876,44 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
     super.dispose();
   }
 
-  Future<void> _loadHubSettings() async {
+  Future<void> _loadHubSettings({
+    bool force = false,
+    bool fromInit = false,
+  }) async {
     final connBloc = context.read<ConnectionBloc>();
-    if (!connBloc.state.isConnected || _loadedHubSettings) return;
-    _loadedHubSettings = true;
+    if (!connBloc.state.isConnected) return;
+    if (!force && (_loadedHubSettings || _loadingHubSettings)) return;
+    if (fromInit) {
+      _loadingHubSettings = true;
+      _hubSettingsError = null;
+    } else if (mounted) {
+      setState(() {
+        _loadingHubSettings = true;
+        _hubSettingsError = null;
+      });
+    }
     try {
       final res = await context.read<GovernanceBloc>().fetchHubSettings();
-      if (!mounted || res == null) return;
+      if (!mounted) return;
+      if (res == null) {
+        setState(() => _loadingHubSettings = false);
+        return;
+      }
       setState(() {
         _autoArchiveDays = res.autoArchiveDays;
         _controlConfirmMode = res.controlConfirmMode;
         _autoArchiveConfigurable = res.configurable;
+        _loadedHubSettings = true;
+        _loadingHubSettings = false;
+        _hubSettingsError = null;
       });
-    } catch (_) {}
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingHubSettings = false;
+        _hubSettingsError = formatHubError(e, fallbackPrefix: '加载 Hub 设置失败');
+      });
+    }
   }
 
   Future<void> _saveAutoArchiveDays(int days) async {
@@ -940,135 +979,172 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
       maxWidth: 680,
       children: [
         const _SettingsSectionHeader('工作台与归档策略'),
-        // Row 1: auto-archive policy.
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '已结束工单自动归档',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: context.visualTokens.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      isAdmin
-                          ? '超过指定天数且无新跟进的已结束工单会自动归档，收到回复时自动激活。'
-                          : '仅管理员可修改 Hub 自动归档策略（当前：${_autoArchiveDays == 0 ? "已关闭" : "$_autoArchiveDays 天"}）。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: context.visualTokens.textSecondary,
-                      ),
-                    ),
-                  ],
+        if (_hubSettingsError != null && !_loadedHubSettings)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: AsyncErrorCard(
+              key: const Key('shell.settings.hubSettingsError'),
+              title: '加载 Hub 服务设置失败',
+              message: _hubSettingsError!,
+              inlineAction: true,
+              retryButtonKey: const Key('shell.settings.hubSettingsRetry'),
+              onRetry: () => _loadHubSettings(force: true),
+            ),
+          )
+        else if (_loadingHubSettings && !_loadedHubSettings)
+          Padding(
+            key: const Key('shell.settings.hubSettingsLoading'),
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            child: Row(
+              children: [
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: FCircularProgress(),
                 ),
-              ),
-              const SizedBox(width: 12),
-              if (isAdmin && _autoArchiveConfigurable)
-                SizedBox(
-                  width: 180,
-                  child: FSelect<int>(
-                    key: const Key('shell.settings.autoArchiveSelect'),
-                    hint: '选择归档周期',
-                    items: {
-                      ..._autoArchiveOptions,
-                      if (!_autoArchiveOptions.containsValue(_autoArchiveDays))
-                        '$_autoArchiveDays 天后归档': _autoArchiveDays,
-                    },
-                    control: FSelectControl.lifted(
-                      value: _autoArchiveDays,
-                      onChange: (v) {
-                        if (!_savingAutoArchive &&
-                            v != null &&
-                            v != _autoArchiveDays) {
-                          _saveAutoArchiveDays(v);
-                        }
+                const SizedBox(width: 10),
+                Text(
+                  '正在加载 Hub 服务设置…',
+                  style: theme.typography.body.xs.copyWith(
+                    color: context.visualTokens.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          // Row 1: auto-archive policy.
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '已结束工单自动归档',
+                        style: theme.typography.body.sm.copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: context.visualTokens.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        isAdmin
+                            ? '超过指定天数且无新跟进的已结束工单会自动归档，收到回复时自动激活。'
+                            : '仅管理员可修改 Hub 自动归档策略（当前：${_autoArchiveDays == 0 ? "已关闭" : "$_autoArchiveDays 天"}）。',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12.5,
+                          color: context.visualTokens.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                if (isAdmin && _autoArchiveConfigurable)
+                  SizedBox(
+                    width: 180,
+                    child: FSelect<int>(
+                      key: const Key('shell.settings.autoArchiveSelect'),
+                      hint: '选择归档周期',
+                      items: {
+                        ..._autoArchiveOptions,
+                        if (!_autoArchiveOptions.containsValue(
+                          _autoArchiveDays,
+                        ))
+                          '$_autoArchiveDays 天后归档': _autoArchiveDays,
                       },
-                    ),
-                  ),
-                )
-              else
-                FBadge(
-                  key: const Key('shell.settings.autoArchiveBadge'),
-                  variant: FBadgeVariant.outline,
-                  child: Text(
-                    _autoArchiveDays == 0 ? '已关闭' : '$_autoArchiveDays 天',
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const AppDivider(),
-        // Row 2: control confirm mode.
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '对话配置变更确认模式',
-                      style: theme.typography.body.sm.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: context.visualTokens.textPrimary,
+                      control: FSelectControl.lifted(
+                        value: _autoArchiveDays,
+                        onChange: (v) {
+                          if (!_savingAutoArchive &&
+                              v != null &&
+                              v != _autoArchiveDays) {
+                            _saveAutoArchiveDays(v);
+                          }
+                        },
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      isAdmin
-                          ? '分级确认：低风险可逆变更直接生效并附回执，高风险/删除/终端命令需确认；严格模式：所有对话写入变更均需确认。'
-                          : '仅管理员可修改对话配置变更确认模式（当前：${_controlConfirmMode == "strict" ? "严格模式" : "分级确认"}）。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 12.5,
-                        color: context.visualTokens.textSecondary,
+                  )
+                else
+                  FBadge(
+                    key: const Key('shell.settings.autoArchiveBadge'),
+                    variant: FBadgeVariant.outline,
+                    child: Text(
+                      _autoArchiveDays == 0 ? '已关闭' : '$_autoArchiveDays 天',
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const AppDivider(),
+          // Row 2: control confirm mode.
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '对话配置变更确认模式',
+                        style: theme.typography.body.sm.copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: context.visualTokens.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        isAdmin
+                            ? '分级确认：低风险可逆变更直接生效并附回执，高风险/删除/终端命令需确认；严格模式：所有对话写入变更均需确认。'
+                            : '仅管理员可修改对话配置变更确认模式（当前：${_controlConfirmMode == "strict" ? "严格模式" : "分级确认"}）。',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12.5,
+                          color: context.visualTokens.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                if (isAdmin && _autoArchiveConfigurable)
+                  SizedBox(
+                    width: 180,
+                    child: FSelect<String>(
+                      key: const Key('shell.settings.confirmModeSelect'),
+                      hint: '选择确认模式',
+                      items: _confirmModeOptions,
+                      control: FSelectControl.lifted(
+                        value: _controlConfirmMode,
+                        onChange: (v) {
+                          if (!_savingConfirmMode &&
+                              v != null &&
+                              v != _controlConfirmMode) {
+                            _saveConfirmMode(v);
+                          }
+                        },
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              if (isAdmin && _autoArchiveConfigurable)
-                SizedBox(
-                  width: 180,
-                  child: FSelect<String>(
-                    key: const Key('shell.settings.confirmModeSelect'),
-                    hint: '选择确认模式',
-                    items: _confirmModeOptions,
-                    control: FSelectControl.lifted(
-                      value: _controlConfirmMode,
-                      onChange: (v) {
-                        if (!_savingConfirmMode &&
-                            v != null &&
-                            v != _controlConfirmMode) {
-                          _saveConfirmMode(v);
-                        }
-                      },
+                  )
+                else
+                  FBadge(
+                    key: const Key('shell.settings.confirmModeBadge'),
+                    variant: FBadgeVariant.outline,
+                    child: Text(
+                      _controlConfirmMode == 'strict' ? '严格模式' : '分级确认',
                     ),
                   ),
-                )
-              else
-                FBadge(
-                  key: const Key('shell.settings.confirmModeBadge'),
-                  variant: FBadgeVariant.outline,
-                  child: Text(
-                    _controlConfirmMode == 'strict' ? '严格模式' : '分级确认',
-                  ),
-                ),
-            ],
+              ],
+            ),
           ),
-        ),
+        ],
         if (conn.localHubSupported) ...[
           const SizedBox(height: 28),
           const _SettingsSectionHeader('本机 SuperAgent 服务'),

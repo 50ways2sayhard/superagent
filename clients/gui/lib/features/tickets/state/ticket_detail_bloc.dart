@@ -89,6 +89,34 @@ class RunStreamState extends Equatable {
   ];
 }
 
+/// Lifecycle mutation kind recorded on [TicketDetailState.lastActionOutcome].
+enum TicketActionKind { close, archive, unarchive }
+
+/// Confirmed outcome of a ticket lifecycle mutation (`close` / `archive` /
+/// `unarchive`), surfaced to shell-level toast listeners via
+/// [TicketDetailState.actionOutcomeNonce].
+class TicketActionOutcome extends Equatable {
+  final TicketActionKind kind;
+  final String ticketId;
+  final bool succeeded;
+  final String? errorMessage;
+
+  const TicketActionOutcome.success({
+    required this.kind,
+    required this.ticketId,
+  }) : succeeded = true,
+       errorMessage = null;
+
+  const TicketActionOutcome.failure({
+    required this.kind,
+    required this.ticketId,
+    required String this.errorMessage,
+  }) : succeeded = false;
+
+  @override
+  List<Object?> get props => [kind, ticketId, succeeded, errorMessage];
+}
+
 /// The ticket open in the Right Panel, or none.
 class TicketDetailState extends Equatable {
   final String? openTicketId;
@@ -110,12 +138,20 @@ class TicketDetailState extends Equatable {
   final List<DeliverableView> deliverables;
   final List<DeliverableView> globalDeliverables;
   final bool loadingGlobalDeliverables;
+  final String? globalDeliverablesError;
   final WhyExplanation? why;
   final bool isLoading;
   final bool stopping;
   final bool retrying;
   final Set<String> submittedFeedbackLabels;
   final String? lastFeedbackLabel;
+
+  /// Monotonically increasing counter incremented whenever a ticket lifecycle
+  /// mutation (`close` / `archive` / `unarchive`) finishes (success or error).
+  final int actionOutcomeNonce;
+
+  /// Typed result corresponding to [actionOutcomeNonce].
+  final TicketActionOutcome? lastActionOutcome;
 
   const TicketDetailState({
     this.openTicketId,
@@ -135,12 +171,15 @@ class TicketDetailState extends Equatable {
     this.deliverables = const [],
     this.globalDeliverables = const [],
     this.loadingGlobalDeliverables = false,
+    this.globalDeliverablesError,
     this.why,
     this.isLoading = false,
     this.stopping = false,
     this.retrying = false,
     this.submittedFeedbackLabels = const {},
     this.lastFeedbackLabel,
+    this.actionOutcomeNonce = 0,
+    this.lastActionOutcome,
   });
 
   /// Run (`assignment.ended` or `assignment.started`) entries from the trace.
@@ -173,6 +212,8 @@ class TicketDetailState extends Equatable {
     List<DeliverableView>? deliverables,
     List<DeliverableView>? globalDeliverables,
     bool? loadingGlobalDeliverables,
+    String? globalDeliverablesError,
+    bool clearGlobalDeliverablesError = false,
     WhyExplanation? why,
     bool clearWhy = false,
     bool? isLoading,
@@ -181,6 +222,9 @@ class TicketDetailState extends Equatable {
     Set<String>? submittedFeedbackLabels,
     String? lastFeedbackLabel,
     bool clearLastFeedback = false,
+    int? actionOutcomeNonce,
+    TicketActionOutcome? lastActionOutcome,
+    bool clearLastActionOutcome = false,
   }) {
     return TicketDetailState(
       openTicketId: openTicketId,
@@ -203,6 +247,9 @@ class TicketDetailState extends Equatable {
       globalDeliverables: globalDeliverables ?? this.globalDeliverables,
       loadingGlobalDeliverables:
           loadingGlobalDeliverables ?? this.loadingGlobalDeliverables,
+      globalDeliverablesError: clearGlobalDeliverablesError
+          ? null
+          : (globalDeliverablesError ?? this.globalDeliverablesError),
       why: clearWhy ? null : (why ?? this.why),
       isLoading: isLoading ?? this.isLoading,
       stopping: stopping ?? this.stopping,
@@ -212,6 +259,10 @@ class TicketDetailState extends Equatable {
       lastFeedbackLabel: clearLastFeedback
           ? null
           : (lastFeedbackLabel ?? this.lastFeedbackLabel),
+      actionOutcomeNonce: actionOutcomeNonce ?? this.actionOutcomeNonce,
+      lastActionOutcome: clearLastActionOutcome
+          ? null
+          : (lastActionOutcome ?? this.lastActionOutcome),
     );
   }
 
@@ -234,12 +285,15 @@ class TicketDetailState extends Equatable {
     deliverables,
     globalDeliverables,
     loadingGlobalDeliverables,
+    globalDeliverablesError,
     why,
     isLoading,
     stopping,
     retrying,
     submittedFeedbackLabels,
     lastFeedbackLabel,
+    actionOutcomeNonce,
+    lastActionOutcome,
   ];
 }
 
@@ -463,6 +517,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   int _runArchiveEpoch = 0;
   int _nextRunArchiveSeq = 0;
   final Map<String, int> _runArchiveSeq = <String, int>{};
+  final Map<String, int> _inputsCursors = <String, int>{};
   late final HubSyncCoordinator _sync;
   late final StreamSubscription<TicketBoardState> _boardSub;
 
@@ -583,7 +638,6 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   _loadTicket(TicketRepository client, String ticketId) async {
     final results = await Future.wait<Object?>([
       client.messages(ticketId),
-      client.updates(ref: ticketId, after: 0, waitMs: 0),
       client
           .trace(ticketId)
           .then<List<TraceEntryView>?>((v) => v, onError: (_, _) => null),
@@ -595,15 +649,14 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null),
     ]);
     final conversation = results[0] as TicketConversation;
-    final snap = results[1] as TicketUpdatesSnapshot;
-    final trace = (results[2] as List<TraceEntryView>?) ?? const [];
-    final why = results[3] as WhyExplanation?;
-    final deliverables = (results[4] as List<DeliverableView>?) ?? const [];
+    final trace = (results[1] as List<TraceEntryView>?) ?? const [];
+    final why = results[2] as WhyExplanation?;
+    final deliverables = (results[3] as List<DeliverableView>?) ?? const [];
     return (
       msgs: conversation.messages,
       inputs: conversation.inputs,
       activity: conversation.activity,
-      assignee: snap.assignee,
+      assignee: conversation.assignee,
       trace: trace,
       deliverables: deliverables,
       why: why,
@@ -614,7 +667,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _snapshotCache.remove(ticketId);
     _snapshotCache[ticketId] = snapshot;
     while (_snapshotCache.length > _maxCachedTickets) {
-      _snapshotCache.remove(_snapshotCache.keys.first);
+      final evictedId = _snapshotCache.keys.first;
+      _snapshotCache.remove(evictedId);
+      if (evictedId != state.openTicketId) {
+        _inputsCursors.remove(evictedId);
+      }
     }
   }
 
@@ -693,6 +750,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Map<String, dynamic>? assigneeHint,
   }) async {
     final loaded = await _loadTicket(client, ticketId);
+    _inputsCursors[ticketId] = inputCursorFor(loaded.inputs);
     _board.mergeActivities(ticketId, loaded.activity, replace: true);
     final assignee = assigneeHint ?? loaded.assignee;
     _cacheSnapshot(
@@ -757,12 +815,15 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             : state.deliverables,
         globalDeliverables: state.globalDeliverables,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
+        globalDeliverablesError: state.globalDeliverablesError,
         why: switching ? cached?.why : state.why,
         isLoading: switching ? cached == null : state.messages.isEmpty,
         submittedFeedbackLabels: switching
             ? const {}
             : state.submittedFeedbackLabels,
         lastFeedbackLabel: switching ? null : state.lastFeedbackLabel,
+        actionOutcomeNonce: state.actionOutcomeNonce,
+        lastActionOutcome: state.lastActionOutcome,
       ),
     );
     _connection.clearError();
@@ -795,7 +856,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       TicketDetailState(
         globalDeliverables: state.globalDeliverables,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
+        globalDeliverablesError: state.globalDeliverablesError,
         contextTarget: 'main',
+        actionOutcomeNonce: state.actionOutcomeNonce,
+        lastActionOutcome: state.lastActionOutcome,
       ),
     );
   }
@@ -806,17 +870,30 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    emit(state.copyWith(loadingGlobalDeliverables: true));
+    emit(
+      state.copyWith(
+        loadingGlobalDeliverables: true,
+        clearGlobalDeliverablesError: true,
+      ),
+    );
     try {
       final items = await active.deliverables();
+      if (!identical(_client, active)) return;
       emit(
         state.copyWith(
           globalDeliverables: items,
           loadingGlobalDeliverables: false,
+          clearGlobalDeliverablesError: true,
         ),
       );
-    } catch (_) {
-      emit(state.copyWith(loadingGlobalDeliverables: false));
+    } catch (e) {
+      if (!identical(_client, active)) return;
+      emit(
+        state.copyWith(
+          loadingGlobalDeliverables: false,
+          globalDeliverablesError: formatHubError(e, fallbackPrefix: '加载产物库失败'),
+        ),
+      );
     }
   }
 
@@ -987,8 +1064,28 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         _reload(active, event.ticketId, emit),
       ]);
       _connection.clearError();
+      emit(
+        state.copyWith(
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.success(
+            kind: TicketActionKind.close,
+            ticketId: event.ticketId,
+          ),
+        ),
+      );
     } catch (e) {
-      _reportError(e, '关闭工单失败');
+      final msg = formatHubError(e, fallbackPrefix: '关闭工单失败');
+      _connection.reportError(msg);
+      emit(
+        state.copyWith(
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.failure(
+            kind: TicketActionKind.close,
+            ticketId: event.ticketId,
+            errorMessage: msg,
+          ),
+        ),
+      );
     }
   }
 
@@ -1009,8 +1106,28 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           _reload(active, event.ticketId, emit),
       ]);
       _connection.clearError();
+      emit(
+        state.copyWith(
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.success(
+            kind: TicketActionKind.archive,
+            ticketId: event.ticketId,
+          ),
+        ),
+      );
     } catch (e) {
-      _reportError(e, '归档工单失败');
+      final msg = formatHubError(e, fallbackPrefix: '归档工单失败');
+      _connection.reportError(msg);
+      emit(
+        state.copyWith(
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.failure(
+            kind: TicketActionKind.archive,
+            ticketId: event.ticketId,
+            errorMessage: msg,
+          ),
+        ),
+      );
     }
   }
 
@@ -1028,8 +1145,28 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           _reload(active, event.ticketId, emit),
       ]);
       _connection.clearError();
+      emit(
+        state.copyWith(
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.success(
+            kind: TicketActionKind.unarchive,
+            ticketId: event.ticketId,
+          ),
+        ),
+      );
     } catch (e) {
-      _reportError(e, '取消归档失败');
+      final msg = formatHubError(e, fallbackPrefix: '取消归档失败');
+      _connection.reportError(msg);
+      emit(
+        state.copyWith(
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.failure(
+            kind: TicketActionKind.unarchive,
+            ticketId: event.ticketId,
+            errorMessage: msg,
+          ),
+        ),
+      );
     }
   }
 
@@ -1092,8 +1229,13 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final globalItems = await active
             .deliverables()
             .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null);
-        if (globalItems != null && !emit.isDone) {
-          emit(state.copyWith(globalDeliverables: globalItems));
+        if (globalItems != null && !emit.isDone && identical(_client, active)) {
+          emit(
+            state.copyWith(
+              globalDeliverables: globalItems,
+              clearGlobalDeliverablesError: true,
+            ),
+          );
         }
       } catch (_) {}
     }
@@ -1117,7 +1259,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {
     _invalidateRunArchiveFetches();
     _snapshotCache.clear();
-    emit(const TicketDetailState());
+    _inputsCursors.clear();
+    emit(TicketDetailState(actionOutcomeNonce: state.actionOutcomeNonce));
   }
 
   /// Incremental pull while a ticket is open: appends new replies and run
@@ -1142,12 +1285,20 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final pollActivityAfter = firstRunningId != null
             ? (firstRunningId - 1).clamp(0, firstRunningId)
             : (state.activity.isEmpty ? 0 : state.activity.last.id);
+        final needsFullInputs =
+            state.inputs.isEmpty && !_inputsCursors.containsKey(ticketId);
+        final stateInputCursor = inputCursorFor(state.inputs);
+        final storedInputCursor = _inputsCursors[ticketId] ?? 0;
+        final pollInputsAfter = stateInputCursor > storedInputCursor
+            ? stateInputCursor
+            : storedInputCursor;
         final snap = await active.updates(
           ref: ticketId,
           after: state.messages.isEmpty ? 0 : state.messages.last.id,
           activityAfter: pollActivityAfter,
           waitMs: 0,
-          includeInputs: true,
+          includeInputs: needsFullInputs,
+          inputsAfter: needsFullInputs ? null : pollInputsAfter,
         );
         if (state.openTicketId != ticketId) return;
         final seenMsgIds = state.messages.map((m) => m.id).toSet();
@@ -1180,7 +1331,20 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final statusReasonChanged =
             snap.statusReason != null &&
             snap.statusReason != state.ticket?.statusReason;
-        var inputs = snap.inputs ?? state.inputs;
+        var inputs = snap.inputs != null
+            ? upsertInputList(state.inputs, snap.inputs!)
+            : state.inputs;
+        if (snap.inputs != null) {
+          var nextInputCursor = inputCursorFor(inputs);
+          if (snap.inputsCursor != null &&
+              snap.inputsCursor! > nextInputCursor) {
+            nextInputCursor = snap.inputsCursor!;
+          }
+          if (nextInputCursor > storedInputCursor ||
+              !_inputsCursors.containsKey(ticketId)) {
+            _inputsCursors[ticketId] = nextInputCursor;
+          }
+        }
         var trace = state.trace;
         String? runArchiveAssignmentId;
         if (snap.messages.isNotEmpty ||
@@ -1202,6 +1366,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
               if (state.openTicketId != ticketId) return;
               final conv = refreshResults[0] as TicketConversation;
               inputs = conv.inputs;
+              _inputsCursors[ticketId] = inputCursorFor(inputs);
               nextTrace = refreshResults[1] as List<TraceEntryView>?;
             } else {
               nextTrace = await active
@@ -1311,6 +1476,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   @override
   Future<void> close() async {
     _snapshotCache.clear();
+    _inputsCursors.clear();
     await _sync.dispose();
     await _boardSub.cancel();
     return super.close();

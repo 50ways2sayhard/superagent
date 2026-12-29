@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
 import 'package:superagent_gui/core/widgets/status_indicators.dart';
 import 'package:superagent_gui/features/file_browser/ui/code_syntax_highlighter.dart';
@@ -52,11 +53,12 @@ void main() {
       ];
 
   group('WCAG 2.2 AA contrast — AppVisualTokens', () {
-    test('borderFocus meets >= 3.0:1 non-text contrast on all surfaces', () {
+    test('borderFocus meets >= 3.0:1 non-text contrast on all surfaces (including minimap dots)', () {
       for (final mode in modes) {
         final t = mode.tokens;
         final surfaces = <(String, Color)>[
           ('canvas', t.canvas),
+          ('panel', t.panel),
           ('card', t.card),
           ('softCard', t.softCard),
           ('elevated', t.elevated),
@@ -69,6 +71,27 @@ void main() {
             reason:
                 '[${mode.name}] borderFocus on $surfaceName: '
                 '${ratio.toStringAsFixed(2)}:1 < 3.0:1',
+          );
+        }
+      }
+    });
+
+    test('dangerBadgeFg on dangerBadgeBg and qualifier pairs meet >= 4.5:1 contrast', () {
+      for (final mode in modes) {
+        final t = mode.tokens;
+        final pairs = <(String, Color, Color)>[
+          ('dangerBadgeFg on dangerBadgeBg', t.dangerBadgeFg, t.dangerBadgeBg),
+          ('link on statusInfoSurface', t.link, t.statusInfoSurface),
+          ('dangerText on dangerSurface', t.dangerText, t.dangerSurface),
+        ];
+        for (final (label, fg, bg) in pairs) {
+          final ratio = _contrastRatio(fg, bg);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(4.5),
+            reason:
+                '[${mode.name}] $label: '
+                '${ratio.toStringAsFixed(2)}:1 < 4.5:1',
           );
         }
       }
@@ -274,6 +297,130 @@ void main() {
         expect(
           text.style?.color,
           roleAccentColor('Coder', brightness: brightness),
+        );
+      }
+    });
+  });
+
+  group('WCAG 2.2 AA contrast — PersonSourceAvatar & sourceAccentColor', () {
+    test('all 8 hash palette and 5 built-in source colors meet >= 4.5:1 text and >= 3.0:1 icon contrast on 12% tints', () {
+      for (final mode in modes) {
+        final palette = sourceAccentPaletteForBrightness(mode.brightness);
+        expect(palette, hasLength(8));
+        final builtIns = builtInSourceAccentColorsForBrightness(
+          mode.brightness,
+        );
+        expect(
+          builtIns.keys,
+          containsAll(['lark', 'github', 'gitlab', 'webhook', 'cron']),
+        );
+        final surfaces = <(String, Color)>[
+          ('canvas', mode.tokens.canvas),
+          ('card', mode.tokens.card),
+          ('elevated', mode.tokens.elevated),
+        ];
+        final entries = <(String, Color)>[
+          for (var i = 0; i < palette.length; i++) ('palette[$i]', palette[i]),
+          for (final entry in builtIns.entries)
+            (
+              'builtIn(${entry.key})',
+              sourceAccentColor(entry.key, brightness: mode.brightness),
+            ),
+        ];
+        for (final (name, accent) in entries) {
+          for (final (surfaceName, surface) in surfaces) {
+            final avatarBg = Color.alphaBlend(
+              accent.withValues(alpha: 0.12),
+              surface,
+            );
+            final ratio = _contrastRatio(accent, avatarBg);
+            expect(
+              ratio,
+              greaterThanOrEqualTo(4.5),
+              reason:
+                  '[${mode.name}] SourceAvatar $name on 12% tint over '
+                  '$surfaceName: ${ratio.toStringAsFixed(2)}:1 < 4.5:1',
+            );
+          }
+        }
+      }
+    });
+
+    test('plugin-supplied accentColorHex overrides clamp to >= 4.5:1 and degrade safely on malformed hex', () {
+      const pluginHexSamples = <String>[
+        '#FFFFFF',
+        '#000000',
+        '#FFFF00',
+        '#FC6D26',
+        '#4F46E5',
+        '#808080',
+        '#10FF0000',
+      ];
+      for (final mode in modes) {
+        final surfaces = <(String, Color)>[
+          ('canvas', mode.tokens.canvas),
+          ('card', mode.tokens.card),
+          ('elevated', mode.tokens.elevated),
+        ];
+        for (final hex in pluginHexSamples) {
+          final accent = sourceAccentColor(
+            'custom_plugin',
+            accentColorHex: hex,
+            brightness: mode.brightness,
+          );
+          for (final (surfaceName, surface) in surfaces) {
+            final avatarBg = Color.alphaBlend(
+              accent.withValues(alpha: 0.12),
+              surface,
+            );
+            final ratio = _contrastRatio(accent, avatarBg);
+            expect(
+              ratio,
+              greaterThanOrEqualTo(4.5),
+              reason:
+                  '[${mode.name}] clamped plugin hex $hex on 12% tint over '
+                  '$surfaceName: ${ratio.toStringAsFixed(2)}:1 < 4.5:1',
+            );
+          }
+        }
+
+        // Malformed hex strings must fall back gracefully without throwing.
+        final fallback = sourceAccentColor(
+          'gitlab',
+          accentColorHex: 'not-a-hex',
+          brightness: mode.brightness,
+        );
+        expect(
+          fallback,
+          sourceAccentColor('gitlab', brightness: mode.brightness),
+        );
+      }
+    });
+
+    testWidgets('SourceAvatarBadge resolves brightness-specific accent color', (
+      tester,
+    ) async {
+      for (final entry in <(Brightness, FThemeData, AppVisualTokens)>[
+        (Brightness.light, systemCjkLightDesktopTheme, AppVisualTokens.light),
+        (Brightness.dark, systemCjkDarkDesktopTheme, AppVisualTokens.dark),
+      ]) {
+        final (brightness, fTheme, tokens) = entry;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(brightness: brightness, extensions: [tokens]),
+            home: FTheme(
+              data: fTheme,
+              child: const Scaffold(
+                body: SourceAvatarBadge(source: 'gitlab', avatar: 'GL'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final text = tester.widget<Text>(find.text('GL'));
+        expect(
+          text.style?.color,
+          sourceAccentColor('gitlab', brightness: brightness),
         );
       }
     });

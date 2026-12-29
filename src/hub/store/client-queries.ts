@@ -19,6 +19,7 @@ import {
 import { getLatestStartedAssignee } from '../repos/journal.ts'
 import {
   addSubscription,
+  getMaxTicketInputReceivedAt,
   getTicketMandateAndCreatedAt,
   getTicketPlacementRaw,
   listClientSubscribedThreads,
@@ -65,7 +66,7 @@ export interface ClientApiQueries {
     triggerId: string,
     after: number,
   ): { id: number; body: string; at: number }[]
-  listTicketInputs(ticketId: string): TicketInputEntry[]
+  listTicketInputs(ticketId: string, after?: number): TicketInputEntry[]
   hasPendingRetry(ticketId: string): boolean
   hasUnsentOutput(ticketId: string): boolean
   readConversationPage(opts?: ConversationPageOptions): ConversationPage
@@ -133,7 +134,7 @@ export function createClientApiQueries(
       return out
     },
 
-    listTicketInputs(ticketId: string): TicketInputEntry[] {
+    listTicketInputs(ticketId: string, after?: number): TicketInputEntry[] {
       const ticket = getTicketMandateAndCreatedAt(db, ticketId)
       if (!ticket) return []
       type InputImage = { data: string; mimeType: string; bytes: number }
@@ -156,26 +157,35 @@ export function createClientApiQueries(
         (Array.isArray(meta.images) ? (meta.images as InputImage[]) : [])
           .filter((img) => typeof img.data === 'string')
           .map(({ data, mimeType, bytes }) => ({ data, mimeType, bytes }))
-      const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
-      const origin = originId ? getTriggerDataAndReceivedAt(db, originId) : undefined
-      if (origin) {
-        const t = JSON.parse(origin.data) as Trigger
-        if (t.text || metaImages(t.meta).length) {
-          push(
-            `trigger:${originId}`,
-            {
-              source: t.source,
-              author: t.actor.login,
-              url: String(t.meta.url ?? t.threadUrl),
-              ...(typeof t.meta.title === 'string' ? { title: t.meta.title } : {}),
-              text: t.text,
-            },
-            origin.receivedAt,
-            metaImages(t.meta),
-          )
+      if (after === undefined) {
+        const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
+        const origin = originId ? getTriggerDataAndReceivedAt(db, originId) : undefined
+        if (origin) {
+          const t = JSON.parse(origin.data) as Trigger
+          if (t.text || metaImages(t.meta).length) {
+            push(
+              `trigger:${originId}`,
+              {
+                source: t.source,
+                author: t.actor.login,
+                url: String(t.meta.url ?? t.threadUrl),
+                ...(typeof t.meta.title === 'string' ? { title: t.meta.title } : {}),
+                text: t.text,
+              },
+              origin.receivedAt,
+              metaImages(t.meta),
+            )
+          }
         }
       }
-      const rows = listTicketInputsWithTriggers(db, ticketId)
+      const rows = listTicketInputsWithTriggers(db, ticketId, after)
+      if (after !== undefined && rows.some((r) => r.receivedAt === null)) {
+        const originId = (JSON.parse(ticket.mandate) as { triggerId?: string }).triggerId
+        const prevMaxAt = getMaxTicketInputReceivedAt(db, ticketId, after, originId)
+        if (prevMaxAt !== null) {
+          lastAt = Math.max(lastAt, prevMaxAt)
+        }
+      }
       for (const r of rows) {
         const images = r.triggerData
           ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)

@@ -2,11 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/stage_scaffold.dart';
 import '../shared/governance_editor_dialog.dart';
 import 'role_card.dart';
 import 'role_editor_card.dart';
@@ -114,7 +114,6 @@ class _RolesSectionState extends State<RolesSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
     final gov = widget.gov;
     final isAdmin = widget.conn.user?.admin == true;
 
@@ -145,21 +144,7 @@ class _RolesSectionState extends State<RolesSection> {
         ),
         if (!isAdmin) ...[
           const SizedBox(height: 8),
-          Container(
-            key: const Key('shell.readOnlyHint'),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: tokens.card,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Text(
-              '当前为只读视图（仅管理员可新建、修改或删除角色）',
-              style: theme.typography.body.xs.copyWith(
-                color: theme.colors.mutedForeground,
-              ),
-            ),
-          ),
+          const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除角色）'),
         ],
         const SizedBox(height: 8),
         if (gov.isLoading && gov.roles.isEmpty)
@@ -168,11 +153,13 @@ class _RolesSectionState extends State<RolesSection> {
             child: Center(child: FCircularProgress()),
           )
         else if (gov.roles.isEmpty)
-          Text(
-            '暂未配置团队角色',
-            style: theme.typography.body.sm.copyWith(
-              color: theme.colors.mutedForeground,
-            ),
+          StageEmptyCard.roleAware(
+            cardKey: const Key('shell.roles.empty'),
+            icon: FLucideIcons.users,
+            title: '暂未配置团队角色',
+            isAdmin: isAdmin,
+            adminDescription: '点击右上角「+ 新建角色」配置团队协作角色与职责分工。',
+            readOnlyDescription: '暂未配置团队角色，请联系管理员添加。',
           )
         else
           for (final role in gov.roles)

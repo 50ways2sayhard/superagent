@@ -8,12 +8,14 @@ import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/ui_labels.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/shared/main_session_activation_form.dart';
 import 'package:superagent_gui/features/governance/ui/stages/main_session_stage.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/chrome/banners.dart';
 
 import 'support/fake_transport.dart';
 
@@ -989,8 +991,95 @@ void main() {
           find.byKey(const Key('shell.mainSession.degradedWarning')),
           findsOneWidget,
         );
-        expect(find.textContaining('restore_failed'), findsOneWidget);
+        expect(find.textContaining('restore_failed'), findsNothing);
+        expect(
+          find.textContaining(degradedReasonCopy('restore_failed')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('shell.mainSession.card')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'MainSessionDegradedBanner and MainSessionSection map known and unknown degradedReasons to plain Chinese without raw snake_case tokens',
+      (tester) async {
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) =>
+              FakeTransport(user: const HubUser(login: 'alice', admin: true)),
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final layoutCubit = ShellLayoutCubit();
+        addTearDown(() async {
+          await layoutCubit.close();
+          await govBloc.close();
+          await connBloc.close();
+        });
+
+        for (final code in const [
+          'main_session_not_configured',
+          'main_session_activation_failed',
+          'restore_failed',
+        ]) {
+          final degradedConn = HubConnectionState(
+            phase: HubConnectionPhase.connected,
+            user: const HubUser(login: 'alice', admin: true),
+            hubBuild: HubBuildInfo(
+              commit: 'abcdef1',
+              mainSessionStatus: 'degraded',
+              degradedReasons: [code],
+            ),
+          );
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(extensions: const [AppVisualTokens.light]),
+              home: FTheme(
+                data: systemCjkLightDesktopTheme,
+                child: Scaffold(
+                  body: MultiBlocProvider(
+                    providers: [
+                      BlocProvider<ConnectionBloc>.value(value: connBloc),
+                      BlocProvider<GovernanceBloc>.value(value: govBloc),
+                      BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+                    ],
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          MainSessionDegradedBanner(conn: degradedConn),
+                          MainSessionSection(
+                            conn: degradedConn,
+                            gov: const GovernanceState(
+                              mainSessionConfigurable: false,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final expectedCopy = degradedReasonCopy(code);
+          expect(find.textContaining(code), findsNothing);
+          expect(find.textContaining('main_session'), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('shell.mainSessionDegradedBanner')),
+              matching: find.textContaining(expectedCopy),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('shell.mainSession.degradedWarning')),
+              matching: find.textContaining(expectedCopy),
+            ),
+            findsOneWidget,
+          );
+        }
       },
     );
 
@@ -1092,6 +1181,83 @@ void main() {
         expect(
           find.byKey(const Key('shell.workspaceReadinessBanner')),
           findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'WorkspaceReadinessBanner stays hidden whenever any global shell banner is visible',
+      (tester) async {
+        final fake = FakeTransport(
+          user: const HubUser(login: 'alice', admin: true),
+          initialTickets: const [],
+          initialProjects: const [],
+          initialProfiles: const [],
+        );
+
+        final (:bloc, :layout) = await pumpConnectedApp(tester, fake);
+        layout.selectSection(NavSection.work);
+        await tester.pumpAndSettle();
+
+        // Baseline: no global banner active -> WorkspaceReadinessBanner visible.
+        expect(
+          find.byKey(const Key('shell.workspaceReadinessBanner')),
+          findsOneWidget,
+        );
+
+        // 1) Pause banner suppresses WorkspaceReadinessBanner.
+        bloc.add(const ConnectionPauseToggled());
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.pauseBanner')), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.workspaceReadinessBanner')),
+          findsNothing,
+        );
+
+        // Resuming restores WorkspaceReadinessBanner.
+        bloc.add(const ConnectionPauseToggled());
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.pauseBanner')), findsNothing);
+        expect(
+          find.byKey(const Key('shell.workspaceReadinessBanner')),
+          findsOneWidget,
+        );
+
+        // 2) RealtimeDegradedBanner suppresses WorkspaceReadinessBanner.
+        fake.shouldFailWebSocketConnect = true;
+        fake.setWebSocketState(WebSocketConnectionState.degraded);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.realtimeDegradedBanner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.workspaceReadinessBanner')),
+          findsNothing,
+        );
+
+        fake.shouldFailWebSocketConnect = false;
+        fake.setWebSocketState(WebSocketConnectionState.connected);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.workspaceReadinessBanner')),
+          findsOneWidget,
+        );
+
+        // 3) ErrorNotificationBanner suppresses WorkspaceReadinessBanner.
+        bloc.add(const ConnectionErrorReported('临时请求失败'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.errorBanner')), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.workspaceReadinessBanner')),
+          findsNothing,
+        );
+
+        bloc.add(const ConnectionErrorCleared());
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.workspaceReadinessBanner')),
+          findsOneWidget,
         );
       },
     );

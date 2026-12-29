@@ -297,21 +297,7 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
         ],
         if (!isAdmin) ...[
           const SizedBox(height: 8),
-          Container(
-            key: const Key('shell.readOnlyHint'),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: tokens.card,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Text(
-              '当前为只读视图（仅管理员可新建、修改或删除本机执行器）',
-              style: theme.typography.body.xs.copyWith(
-                color: theme.colors.mutedForeground,
-              ),
-            ),
-          ),
+          const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除本机执行器）'),
         ],
         const SizedBox(height: 8),
         if (gov.isLoading && gov.profiles.isEmpty)
@@ -320,12 +306,14 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
             child: Center(child: FCircularProgress()),
           )
         else if (gov.profiles.isEmpty)
-          const StageEmptyCard(
-            cardKey: Key('shell.executors.emptyProfiles'),
+          StageEmptyCard.roleAware(
+            cardKey: const Key('shell.executors.emptyProfiles'),
             icon: FLucideIcons.cpu,
             title: '暂未配置本机执行器',
-            description:
+            isAdmin: isAdmin,
+            adminDescription:
                 '点击右上角「+ 新建执行器」添加配置，或在服务端目录运行 superagent init 生成 workers.yaml。',
+            readOnlyDescription: '暂未配置本机执行器，请联系管理员添加。',
           )
         else
           for (final p in gov.profiles)

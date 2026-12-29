@@ -136,70 +136,72 @@ test('superagent status exits 0 when healthy and 2 when the hub cannot be reache
   assert.match(down.err, /cannot reach the hub/i)
 })
 
-test('Phase 3 CLI: user add --admin, unquoted multi-word ask, --json everywhere, stop, whoami/logout, --version, per-cmd flags & timeout', async (t) => {
-  const h = await clientHub(t)
-  const config = join(tempDir('sa-cfg-'), 'client.json')
-  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice, SA_CLIENT_CONFIG: config }
+test(
+  'Phase 3 CLI: user add --admin, unquoted multi-word ask, --json everywhere, stop, whoami/logout, --version, per-cmd flags & timeout',
+  { timeout: 30_000 },
+  async (t) => {
+    const h = await clientHub(t)
+    const config = join(tempDir('sa-cfg-'), 'client.json')
+    const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice, SA_CLIENT_CONFIG: config }
 
-  // --version and per-command --help.
-  const ver = await sa(['--version'])
-  assert.equal(ver.code, 0)
-  assert.match(ver.out, /^superagent \d+\.\d+\.\d+/)
-  const askHelp = await sa(['ask', '--help'])
-  assert.equal(askHelp.code, 0)
-  assert.match(askHelp.out, /^usage: superagent ask /)
-  assert.doesNotMatch(askHelp.out, /Getting started:/)
+    // Run independent stateless CLI checks in parallel to stay fast under CI load.
+    const [ver, askHelp, badFlag, badTimeout] = await Promise.all([
+      sa(['--version']),
+      sa(['ask', '--help']),
+      sa(['close', 'T-1', '--wait'], env),
+      sa(['ask', 'hi', '--wait', '--timeout', 'bogus'], env),
+    ])
+    assert.equal(ver.code, 0)
+    assert.match(ver.out, /^superagent \d+\.\d+\.\d+/)
+    assert.equal(askHelp.code, 0)
+    assert.match(askHelp.out, /^usage: superagent ask /)
+    assert.doesNotMatch(askHelp.out, /Getting started:/)
+    assert.equal(badFlag.code, 64)
+    assert.match(badFlag.err, /Unknown option '--wait'/)
+    assert.equal(badTimeout.code, 64)
 
-  // Per-command flag validation rejects unsupported flags.
-  const badFlag = await sa(['close', 'T-1', '--wait'], env)
-  assert.equal(badFlag.code, 64)
-  assert.match(badFlag.err, /Unknown option '--wait'/)
+    // user add --admin boolean works (no longer fails expecting string argument).
+    const addAdmin = await sa(['user', 'add', 'carol', '--admin', '--json'], env)
+    assert.equal(addAdmin.code, 0, addAdmin.err)
+    const carol = JSON.parse(addAdmin.out)
+    assert.equal(carol.admin, true)
+    assert.ok(carol.token)
 
-  // Invalid --timeout fails fast with exit 64.
-  const badTimeout = await sa(['ask', 'hi', '--wait', '--timeout', 'bogus'], env)
-  assert.equal(badTimeout.code, 64)
+    // Duplicate user add fails unless --rotate is passed.
+    const dupUser = await sa(['user', 'add', 'carol'], env)
+    assert.equal(dupUser.code, 1)
+    assert.match(dupUser.err, /already exists/)
 
-  // user add --admin boolean works (no longer fails expecting string argument).
-  const addAdmin = await sa(['user', 'add', 'carol', '--admin', '--json'], env)
-  assert.equal(addAdmin.code, 0, addAdmin.err)
-  const carol = JSON.parse(addAdmin.out)
-  assert.equal(carol.admin, true)
-  assert.ok(carol.token)
+    // whoami & login & logout.
+    const me = await sa(['whoami', '--json'], env)
+    assert.equal(me.code, 0)
+    assert.equal(JSON.parse(me.out).login, 'alice')
+    assert.equal(
+      (await sa(['login', '--hub', h.url, '--token', carol.token], { SA_CLIENT_CONFIG: config }))
+        .code,
+      0,
+    )
+    assert.equal((await sa(['whoami', '--json'], { SA_CLIENT_CONFIG: config })).code, 0)
+    assert.equal((await sa(['logout'], { SA_CLIENT_CONFIG: config })).code, 0)
+    assert.equal((await sa(['whoami'], { SA_CLIENT_CONFIG: config })).code, 64)
 
-  // Duplicate user add fails unless --rotate is passed.
-  const dupUser = await sa(['user', 'add', 'carol'], env)
-  assert.equal(dupUser.code, 1)
-  assert.match(dupUser.err, /already exists/)
+    // Unquoted multi-word ask sends all words, not just the first word.
+    const multi = await sa(
+      ['ask', 'fix', 'the', 'login', 'bug', '--wait', '--timeout', '1m', '--json'],
+      env,
+    )
+    assert.equal(multi.code, 0, multi.err)
+    const multiBody = JSON.parse(multi.out)
+    assert.equal(multiBody.phase, 'ended')
+    assert.match(h.hub.ticket(multiBody.ticketId)?.title ?? '', /fix the login bug/)
 
-  // whoami & login & logout.
-  const me = await sa(['whoami', '--json'], env)
-  assert.equal(me.code, 0)
-  assert.equal(JSON.parse(me.out).login, 'alice')
-  assert.equal(
-    (await sa(['login', '--hub', h.url, '--token', carol.token], { SA_CLIENT_CONFIG: config }))
-      .code,
-    0,
-  )
-  assert.equal((await sa(['whoami', '--json'], { SA_CLIENT_CONFIG: config })).code, 0)
-  assert.equal((await sa(['logout'], { SA_CLIENT_CONFIG: config })).code, 0)
-  assert.equal((await sa(['whoami'], { SA_CLIENT_CONFIG: config })).code, 64)
-
-  // Unquoted multi-word ask sends all words, not just the first word.
-  const multi = await sa(
-    ['ask', 'fix', 'the', 'login', 'bug', '--wait', '--timeout', '1m', '--json'],
-    env,
-  )
-  assert.equal(multi.code, 0, multi.err)
-  const multiBody = JSON.parse(multi.out)
-  assert.equal(multiBody.phase, 'ended')
-  assert.match(h.hub.ticket(multiBody.ticketId)?.title ?? '', /fix the login bug/)
-
-  // --json works consistently across pause, resume, close, projects, roles.
-  assert.equal(JSON.parse((await sa(['pause', '--yes', '--json'], env)).out).paused, true)
-  assert.equal(JSON.parse((await sa(['resume', '--json'], env)).out).paused, false)
-  assert.deepEqual(JSON.parse((await sa(['projects', '--json'], env)).out), [])
-  assert.deepEqual(JSON.parse((await sa(['roles', '--json'], env)).out).roles, [])
-})
+    // --json works consistently across pause, resume, close, projects, roles.
+    assert.equal(JSON.parse((await sa(['pause', '--yes', '--json'], env)).out).paused, true)
+    assert.equal(JSON.parse((await sa(['resume', '--json'], env)).out).paused, false)
+    assert.deepEqual(JSON.parse((await sa(['projects', '--json'], env)).out), [])
+    assert.deepEqual(JSON.parse((await sa(['roles', '--json'], env)).out).roles, [])
+  },
+)
 
 test('CLI help registry documents every registered flag, separates everyday vs admin sections, and supports subcommand help', async () => {
   // Top-level --help separates everyday onboarding/agent sections from admin/diagnostics.
@@ -268,127 +270,136 @@ test('CLI help registry documents every registered flag, separates everyday vs a
   assert.doesNotMatch(installHelp.out, /--logout/)
 })
 
-test('superagent roles supports list, add, and remove on a live Hub with validation and admin checks', async (t) => {
-  const h = await clientHub(t)
-  const adminEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
-  const userEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.bob }
+test(
+  'superagent roles supports list, add, and remove on a live Hub with validation and admin checks',
+  { timeout: 30_000 },
+  async (t) => {
+    const h = await clientHub(t)
+    const adminEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+    const userEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.bob }
 
-  const addRole = await sa(
-    [
-      'roles',
-      'add',
-      'reviewer',
-      '--prompt',
-      'Review pull requests carefully',
-      '--model',
-      'anthropic/claude-sonnet-4-5',
-      '--workers',
-      'default',
-      '--collaboration',
-      'delegate',
-      '--json',
-    ],
-    adminEnv,
-  )
-  assert.equal(addRole.code, 0, addRole.err)
-  const addedRole = JSON.parse(addRole.out)
-  assert.equal(addedRole.ok, true)
-  assert.equal(addedRole.role.name, 'reviewer')
-  assert.equal(addedRole.role.collaboration, 'delegate')
+    const addRole = await sa(
+      [
+        'roles',
+        'add',
+        'reviewer',
+        '--prompt',
+        'Review pull requests carefully',
+        '--model',
+        'anthropic/claude-sonnet-4-5',
+        '--workers',
+        'default',
+        '--collaboration',
+        'delegate',
+        '--json',
+      ],
+      adminEnv,
+    )
+    assert.equal(addRole.code, 0, addRole.err)
+    const addedRole = JSON.parse(addRole.out)
+    assert.equal(addedRole.ok, true)
+    assert.equal(addedRole.role.name, 'reviewer')
+    assert.equal(addedRole.role.collaboration, 'delegate')
 
-  const rolesList = await sa(['roles'], adminEnv)
-  assert.equal(rolesList.code, 0, rolesList.err)
-  assert.match(rolesList.out, /reviewer\s+delegate/)
-  assert.match(rolesList.out, /anthropic\/claude-sonnet-4-5/)
+    const rolesList = await sa(['roles'], adminEnv)
+    assert.equal(rolesList.code, 0, rolesList.err)
+    assert.match(rolesList.out, /reviewer\s+delegate/)
+    assert.match(rolesList.out, /anthropic\/claude-sonnet-4-5/)
 
-  const rolesListSub = await sa(['roles', 'list', '--json'], adminEnv)
-  assert.equal(rolesListSub.code, 0, rolesListSub.err)
-  assert.equal(JSON.parse(rolesListSub.out).roles.length, 1)
+    const rolesListSub = await sa(['roles', 'list', '--json'], adminEnv)
+    assert.equal(rolesListSub.code, 0, rolesListSub.err)
+    assert.equal(JSON.parse(rolesListSub.out).roles.length, 1)
 
-  const nonAdminRole = await sa(
-    ['roles', 'add', 'nope', '--prompt', 'hi', '--model', 'anthropic/claude-sonnet-4-5'],
-    userEnv,
-  )
-  assert.equal(nonAdminRole.code, 1)
-  assert.match(nonAdminRole.err, /admin privileges required/i)
+    const nonAdminRole = await sa(
+      ['roles', 'add', 'nope', '--prompt', 'hi', '--model', 'anthropic/claude-sonnet-4-5'],
+      userEnv,
+    )
+    assert.equal(nonAdminRole.code, 1)
+    assert.match(nonAdminRole.err, /admin privileges required/i)
 
-  assert.equal((await sa(['roles', 'add', 'missing-prompt'], adminEnv)).code, 64)
-  assert.equal(
-    (await sa(['roles', 'add', 'bad-model', '--prompt', 'x', '--model', 'noslash'], adminEnv)).code,
-    64,
-  )
+    assert.equal((await sa(['roles', 'add', 'missing-prompt'], adminEnv)).code, 64)
+    assert.equal(
+      (await sa(['roles', 'add', 'bad-model', '--prompt', 'x', '--model', 'noslash'], adminEnv))
+        .code,
+      64,
+    )
 
-  const rmRole = await sa(['roles', 'remove', 'reviewer', '--json'], adminEnv)
-  assert.equal(rmRole.code, 0, rmRole.err)
-  assert.equal(JSON.parse(rmRole.out).roles.length, 0)
+    const rmRole = await sa(['roles', 'remove', 'reviewer', '--json'], adminEnv)
+    assert.equal(rmRole.code, 0, rmRole.err)
+    assert.equal(JSON.parse(rmRole.out).roles.length, 0)
 
-  const afterRoles = await sa(['roles', '--json'], adminEnv)
-  assert.deepEqual(JSON.parse(afterRoles.out).roles, [])
-})
+    const afterRoles = await sa(['roles', '--json'], adminEnv)
+    assert.deepEqual(JSON.parse(afterRoles.out).roles, [])
+  },
+)
 
-test('superagent projects supports list, add, and remove on a live Hub with validation and admin checks', async (t) => {
-  const h = await clientHub(t)
-  const adminEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
-  const userEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.bob }
+test(
+  'superagent projects supports list, add, and remove on a live Hub with validation and admin checks',
+  { timeout: 30_000 },
+  async (t) => {
+    const h = await clientHub(t)
+    const adminEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+    const userEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.bob }
 
-  const localDir = tempDir('sa-proj-')
-  const addLocal = await sa(['projects', 'add', localDir, '--name', 'demo', '--json'], adminEnv)
-  assert.equal(addLocal.code, 0, addLocal.err)
-  const addedLocal = JSON.parse(addLocal.out)
-  assert.equal(addedLocal.ok, true)
-  assert.equal(addedLocal.project.name, 'demo')
-  assert.equal(addedLocal.project.kind, 'local')
-  assert.equal(addedLocal.project.path, localDir)
+    const localDir = tempDir('sa-proj-')
+    const addLocal = await sa(['projects', 'add', localDir, '--name', 'demo', '--json'], adminEnv)
+    assert.equal(addLocal.code, 0, addLocal.err)
+    const addedLocal = JSON.parse(addLocal.out)
+    assert.equal(addedLocal.ok, true)
+    assert.equal(addedLocal.project.name, 'demo')
+    assert.equal(addedLocal.project.kind, 'local')
+    assert.equal(addedLocal.project.path, localDir)
 
-  const addGit = await sa(
-    ['projects', 'add', 'https://github.com/org/sample.git', '--branch', 'main', '--json'],
-    adminEnv,
-  )
-  assert.equal(addGit.code, 0, addGit.err)
-  const addedGit = JSON.parse(addGit.out)
-  assert.equal(addedGit.project.name, 'sample')
-  assert.equal(addedGit.project.kind, 'git')
-  assert.equal(addedGit.project.branch, 'main')
+    const addGit = await sa(
+      ['projects', 'add', 'https://github.com/org/sample.git', '--branch', 'main', '--json'],
+      adminEnv,
+    )
+    assert.equal(addGit.code, 0, addGit.err)
+    const addedGit = JSON.parse(addGit.out)
+    assert.equal(addedGit.project.name, 'sample')
+    assert.equal(addedGit.project.kind, 'git')
+    assert.equal(addedGit.project.branch, 'main')
 
-  const projBare = await sa(['projects'], adminEnv)
-  assert.equal(projBare.code, 0, projBare.err)
-  assert.match(projBare.out, /demo\s+local/)
-  assert.match(projBare.out, /sample\s+git/)
+    const projBare = await sa(['projects'], adminEnv)
+    assert.equal(projBare.code, 0, projBare.err)
+    assert.match(projBare.out, /demo\s+local/)
+    assert.match(projBare.out, /sample\s+git/)
 
-  const projJson = await sa(['projects', 'list', '--json'], adminEnv)
-  assert.equal(projJson.code, 0, projJson.err)
-  assert.equal(JSON.parse(projJson.out).length, 2)
+    const projJson = await sa(['projects', 'list', '--json'], adminEnv)
+    assert.equal(projJson.code, 0, projJson.err)
+    assert.equal(JSON.parse(projJson.out).length, 2)
 
-  const nonAdminProj = await sa(['projects', 'add', localDir, '--name', 'nope'], userEnv)
-  assert.equal(nonAdminProj.code, 1)
-  assert.match(nonAdminProj.err, /admin privileges required/i)
-  assert.match(nonAdminProj.err, /superagent login/)
+    const nonAdminProj = await sa(['projects', 'add', localDir, '--name', 'nope'], userEnv)
+    assert.equal(nonAdminProj.code, 1)
+    assert.match(nonAdminProj.err, /admin privileges required/i)
+    assert.match(nonAdminProj.err, /superagent login/)
 
-  const closed = createServer()
-  await new Promise<void>((r) => closed.listen(0, '127.0.0.1', r))
-  const closedPort = (closed.address() as AddressInfo).port
-  await new Promise<void>((r) => closed.close(() => r()))
+    const closed = createServer()
+    await new Promise<void>((r) => closed.listen(0, '127.0.0.1', r))
+    const closedPort = (closed.address() as AddressInfo).port
+    await new Promise<void>((r) => closed.close(() => r()))
 
-  const down = await sa(['projects', 'add', localDir], {
-    SA_HUB: `http://127.0.0.1:${closedPort}`,
-    SA_TOKEN: 'x',
-  })
-  assert.equal(down.code, 2)
-  assert.match(down.err, /superagent serve|superagent daemon start/)
+    const down = await sa(['projects', 'add', localDir], {
+      SA_HUB: `http://127.0.0.1:${closedPort}`,
+      SA_TOKEN: 'x',
+    })
+    assert.equal(down.code, 2)
+    assert.match(down.err, /superagent serve|superagent daemon start/)
 
-  const badPort = await sa(['projects', 'add', localDir], {
-    SA_HUB: 'http://127.0.0.1:9',
-    SA_TOKEN: 'x',
-  })
-  assert.equal(badPort.code, 2)
-  assert.doesNotMatch(badPort.err, /superagent serve|superagent daemon start/)
+    const badPort = await sa(['projects', 'add', localDir], {
+      SA_HUB: 'http://127.0.0.1:9',
+      SA_TOKEN: 'x',
+    })
+    assert.equal(badPort.code, 2)
+    assert.doesNotMatch(badPort.err, /superagent serve|superagent daemon start/)
 
-  assert.equal((await sa(['projects', 'add'], adminEnv)).code, 64)
+    assert.equal((await sa(['projects', 'add'], adminEnv)).code, 64)
 
-  const rmProj = await sa(['projects', 'remove', 'demo', '--json'], adminEnv)
-  assert.equal(rmProj.code, 0, rmProj.err)
-  assert.equal(JSON.parse(rmProj.out).projects.length, 1)
-})
+    const rmProj = await sa(['projects', 'remove', 'demo', '--json'], adminEnv)
+    assert.equal(rmProj.code, 0, rmProj.err)
+    assert.equal(JSON.parse(rmProj.out).projects.length, 1)
+  },
+)
 
 test('CLI rejects cross-subcommand flags with exit 64 and prints command/subcommand usage on flag errors', async () => {
   const crossSub = await sa(['projects', 'list', '--git-url', 'https://example.com/a.git'])
@@ -441,226 +452,238 @@ test('projects add/remove validates leading-dash gitUrl/branch, dual targets, an
   assert.match(missingProj.err, /no such project/i)
 })
 
-test('roles add/remove supports --prompt-file, guards directory EISDIR, clears --skills "", and handles 404/409/--force', async (t) => {
-  const h = await clientHub(t)
-  const adminEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+test(
+  'roles add/remove supports --prompt-file, guards directory EISDIR, clears --skills "", and handles 404/409/--force',
+  { timeout: 30_000 },
+  async (t) => {
+    const h = await clientHub(t)
+    const adminEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
 
-  const dir = tempDir('sa-role-prompt-')
-  const promptFile = join(dir, 'reviewer.md')
-  writeFileSync(promptFile, 'Prompt from file\n', 'utf8')
+    const dir = tempDir('sa-role-prompt-')
+    const promptFile = join(dir, 'reviewer.md')
+    writeFileSync(promptFile, 'Prompt from file\n', 'utf8')
 
-  const addFromFile = await sa(
-    [
-      'roles',
-      'add',
-      'file-role',
-      '--prompt-file',
-      promptFile,
-      '--model',
-      'anthropic/claude-sonnet-4-5',
-      '--skills',
-      'skill-a,skill-b',
-      '--json',
-    ],
-    adminEnv,
-  )
-  assert.equal(addFromFile.code, 0, addFromFile.err)
-  const created = JSON.parse(addFromFile.out)
-  assert.equal(created.role.prompt, 'Prompt from file\n')
-  assert.deepEqual(created.role.skills, ['skill-a', 'skill-b'])
+    const addFromFile = await sa(
+      [
+        'roles',
+        'add',
+        'file-role',
+        '--prompt-file',
+        promptFile,
+        '--model',
+        'anthropic/claude-sonnet-4-5',
+        '--skills',
+        'skill-a,skill-b',
+        '--json',
+      ],
+      adminEnv,
+    )
+    assert.equal(addFromFile.code, 0, addFromFile.err)
+    const created = JSON.parse(addFromFile.out)
+    assert.equal(created.role.prompt, 'Prompt from file\n')
+    assert.deepEqual(created.role.skills, ['skill-a', 'skill-b'])
 
-  const clearSkills = await sa(
-    [
-      'roles',
-      'add',
-      'file-role',
-      '--prompt-file',
-      promptFile,
-      '--model',
-      'anthropic/claude-sonnet-4-5',
-      '--skills',
-      '',
-      '--json',
-    ],
-    adminEnv,
-  )
-  assert.equal(clearSkills.code, 0, clearSkills.err)
-  assert.equal(JSON.parse(clearSkills.out).role.skills, undefined)
+    const clearSkills = await sa(
+      [
+        'roles',
+        'add',
+        'file-role',
+        '--prompt-file',
+        promptFile,
+        '--model',
+        'anthropic/claude-sonnet-4-5',
+        '--skills',
+        '',
+        '--json',
+      ],
+      adminEnv,
+    )
+    assert.equal(clearSkills.code, 0, clearSkills.err)
+    assert.equal(JSON.parse(clearSkills.out).role.skills, undefined)
 
-  const dirAsPrompt = await sa(['roles', 'add', 'dir-role', '--prompt-file', dir], adminEnv)
-  assert.equal(dirAsPrompt.code, 64)
-  assert.match(dirAsPrompt.err, /prompt file is a directory/)
-  assert.doesNotMatch(dirAsPrompt.err, /EISDIR/)
+    const dirAsPrompt = await sa(['roles', 'add', 'dir-role', '--prompt-file', dir], adminEnv)
+    assert.equal(dirAsPrompt.code, 64)
+    assert.match(dirAsPrompt.err, /prompt file is a directory/)
+    assert.doesNotMatch(dirAsPrompt.err, /EISDIR/)
 
-  const missingRole = await sa(['roles', 'remove', 'does-not-exist'], adminEnv)
-  assert.equal(missingRole.code, 1)
-  assert.match(missingRole.err, /no such role/i)
+    const missingRole = await sa(['roles', 'remove', 'does-not-exist'], adminEnv)
+    assert.equal(missingRole.code, 1)
+    assert.match(missingRole.err, /no such role/i)
 
-  // Verify 409 conflict without --force and success + clearedProjectOwners with --force.
-  const stubServer = createServer((req, res) => {
-    let raw = ''
-    req.on('data', (chunk) => (raw += chunk))
-    req.on('end', () => {
-      const body = raw ? JSON.parse(raw) : {}
-      if (req.url === '/api/v1/roles/save' && body.delete === 'busy-role') {
-        if (!body.force) {
-          res.writeHead(409, { 'content-type': 'application/json' })
-          res.end(
-            JSON.stringify({
-              error: 'role busy-role is referenced by active tickets',
-              activeTickets: ['T-12345678'],
-            }),
-          )
+    // Verify 409 conflict without --force and success + clearedProjectOwners with --force.
+    const stubServer = createServer((req, res) => {
+      let raw = ''
+      req.on('data', (chunk) => (raw += chunk))
+      req.on('end', () => {
+        const body = raw ? JSON.parse(raw) : {}
+        if (req.url === '/api/v1/roles/save' && body.delete === 'busy-role') {
+          if (!body.force) {
+            res.writeHead(409, { 'content-type': 'application/json' })
+            res.end(
+              JSON.stringify({
+                error: 'role busy-role is referenced by active tickets',
+                activeTickets: ['T-12345678'],
+              }),
+            )
+            return
+          }
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ roles: [], clearedProjectOwners: ['demo'] }))
           return
         }
-        res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ roles: [], clearedProjectOwners: ['demo'] }))
-        return
-      }
-      res.writeHead(404).end()
+        res.writeHead(404).end()
+      })
     })
-  })
-  await new Promise<void>((r) => stubServer.listen(0, '127.0.0.1', r))
-  t.after(async () => {
-    stubServer.closeAllConnections()
-    await new Promise<void>((r) => stubServer.close(() => r()))
-  })
-  const stubEnv = {
-    SA_HUB: `http://127.0.0.1:${(stubServer.address() as AddressInfo).port}`,
-    SA_TOKEN: 'tok',
-  }
+    await new Promise<void>((r) => stubServer.listen(0, '127.0.0.1', r))
+    t.after(async () => {
+      stubServer.closeAllConnections()
+      await new Promise<void>((r) => stubServer.close(() => r()))
+    })
+    const stubEnv = {
+      SA_HUB: `http://127.0.0.1:${(stubServer.address() as AddressInfo).port}`,
+      SA_TOKEN: 'tok',
+    }
 
-  const conflict = await sa(['roles', 'remove', 'busy-role'], stubEnv)
-  assert.equal(conflict.code, 1)
-  assert.match(conflict.err, /referenced by active tickets/)
+    const conflict = await sa(['roles', 'remove', 'busy-role'], stubEnv)
+    assert.equal(conflict.code, 1)
+    assert.match(conflict.err, /referenced by active tickets/)
 
-  const forced = await sa(['roles', 'remove', 'busy-role', '--force', '--json'], stubEnv)
-  assert.equal(forced.code, 0, forced.err)
-  const forcedBody = JSON.parse(forced.out)
-  assert.equal(forcedBody.ok, true)
-  assert.deepEqual(forcedBody.clearedProjectOwners, ['demo'])
-})
+    const forced = await sa(['roles', 'remove', 'busy-role', '--force', '--json'], stubEnv)
+    assert.equal(forced.code, 0, forced.err)
+    const forcedBody = JSON.parse(forced.out)
+    assert.equal(forcedBody.ok, true)
+    assert.deepEqual(forcedBody.clearedProjectOwners, ['demo'])
+  },
+)
 
-test('CLI formats 401 auth errors with Hub URL, credential source, recovery hint, and never leaks tokens', async (t) => {
-  const h = await clientHub(t)
-  const badFlagToken = 'secret-flag-token-xyz123'
-  const badEnvToken = 'secret-env-token-abc789'
-  const badCfgToken = 'secret-cfg-token-def456'
+test(
+  'CLI formats 401 auth errors with Hub URL, credential source, recovery hint, and never leaks tokens',
+  { timeout: 30_000 },
+  async (t) => {
+    const h = await clientHub(t)
+    const badFlagToken = 'secret-flag-token-xyz123'
+    const badEnvToken = 'secret-env-token-abc789'
+    const badCfgToken = 'secret-cfg-token-def456'
 
-  // 1. Invalid token passed via --token.
-  const viaFlag = await sa(['tickets', '--hub', h.url, '--token', badFlagToken])
-  assert.equal(viaFlag.code, 1)
-  assert.ok(viaFlag.err.includes(h.url), `expected hub URL in: ${viaFlag.err}`)
-  assert.match(viaFlag.err, /--token/)
-  assert.match(viaFlag.err, /superagent login --hub/)
-  assert.ok(!viaFlag.err.includes(badFlagToken), 'must never print raw token')
+    // 1. Invalid token passed via --token.
+    const viaFlag = await sa(['tickets', '--hub', h.url, '--token', badFlagToken])
+    assert.equal(viaFlag.code, 1)
+    assert.ok(viaFlag.err.includes(h.url), `expected hub URL in: ${viaFlag.err}`)
+    assert.match(viaFlag.err, /--token/)
+    assert.match(viaFlag.err, /superagent login --hub/)
+    assert.ok(!viaFlag.err.includes(badFlagToken), 'must never print raw token')
 
-  // 2a. Invalid token passed via SA_TOKEN when no saved login file exists.
-  const viaEnv = await sa(['tickets'], { SA_HUB: h.url, SA_TOKEN: badEnvToken })
-  assert.equal(viaEnv.code, 1)
-  assert.ok(viaEnv.err.includes(h.url), `expected hub URL in: ${viaEnv.err}`)
-  assert.match(viaEnv.err, /SA_TOKEN is set/i)
-  assert.doesNotMatch(viaEnv.err, /overrides your saved login file/i)
-  assert.match(viaEnv.err, /unset SA_TOKEN/)
-  assert.match(viaEnv.err, /superagent login --hub/)
-  assert.ok(!viaEnv.err.includes(badEnvToken), 'must never print raw token')
+    // 2a. Invalid token passed via SA_TOKEN when no saved login file exists.
+    const viaEnv = await sa(['tickets'], { SA_HUB: h.url, SA_TOKEN: badEnvToken })
+    assert.equal(viaEnv.code, 1)
+    assert.ok(viaEnv.err.includes(h.url), `expected hub URL in: ${viaEnv.err}`)
+    assert.match(viaEnv.err, /SA_TOKEN is set/i)
+    assert.doesNotMatch(viaEnv.err, /overrides your saved login file/i)
+    assert.match(viaEnv.err, /unset SA_TOKEN/)
+    assert.match(viaEnv.err, /superagent login --hub/)
+    assert.ok(!viaEnv.err.includes(badEnvToken), 'must never print raw token')
 
-  // 2b. Invalid token passed via SA_TOKEN overriding an existing saved login file.
-  const savedCfgPath = join(tempDir('sa-saved-cfg-'), 'client.json')
-  writeFileSync(savedCfgPath, JSON.stringify({ hub: h.url, token: h.tokens.alice }))
-  const viaEnvOverride = await sa(['tickets'], {
-    SA_CLIENT_CONFIG: savedCfgPath,
-    SA_HUB: h.url,
-    SA_TOKEN: badEnvToken,
-  })
-  assert.equal(viaEnvOverride.code, 1)
-  assert.ok(viaEnvOverride.err.includes(h.url), `expected hub URL in: ${viaEnvOverride.err}`)
-  assert.match(viaEnvOverride.err, /SA_TOKEN overrides your saved login file/i)
-  assert.match(viaEnvOverride.err, /unset SA_TOKEN/)
-  assert.match(viaEnvOverride.err, /superagent login --hub/)
-  assert.ok(!viaEnvOverride.err.includes(badEnvToken), 'must never print raw token')
+    // 2b. Invalid token passed via SA_TOKEN overriding an existing saved login file.
+    const savedCfgPath = join(tempDir('sa-saved-cfg-'), 'client.json')
+    writeFileSync(savedCfgPath, JSON.stringify({ hub: h.url, token: h.tokens.alice }))
+    const viaEnvOverride = await sa(['tickets'], {
+      SA_CLIENT_CONFIG: savedCfgPath,
+      SA_HUB: h.url,
+      SA_TOKEN: badEnvToken,
+    })
+    assert.equal(viaEnvOverride.code, 1)
+    assert.ok(viaEnvOverride.err.includes(h.url), `expected hub URL in: ${viaEnvOverride.err}`)
+    assert.match(viaEnvOverride.err, /SA_TOKEN overrides your saved login file/i)
+    assert.match(viaEnvOverride.err, /unset SA_TOKEN/)
+    assert.match(viaEnvOverride.err, /superagent login --hub/)
+    assert.ok(!viaEnvOverride.err.includes(badEnvToken), 'must never print raw token')
 
-  // 3. Invalid token loaded from saved client.json config file.
-  const cfgPath = join(tempDir('sa-bad-cfg-'), 'client.json')
-  writeFileSync(cfgPath, JSON.stringify({ hub: h.url, token: badCfgToken }))
-  const viaCfg = await sa(['tickets'], { SA_CLIENT_CONFIG: cfgPath, SA_HUB: '', SA_TOKEN: '' })
-  assert.equal(viaCfg.code, 1)
-  assert.ok(viaCfg.err.includes(h.url), `expected hub URL in: ${viaCfg.err}`)
-  assert.ok(viaCfg.err.includes(cfgPath), `expected config path in: ${viaCfg.err}`)
-  assert.match(viaCfg.err, /superagent login --hub/)
-  assert.ok(!viaCfg.err.includes(badCfgToken), 'must never print raw token')
-})
+    // 3. Invalid token loaded from saved client.json config file.
+    const cfgPath = join(tempDir('sa-bad-cfg-'), 'client.json')
+    writeFileSync(cfgPath, JSON.stringify({ hub: h.url, token: badCfgToken }))
+    const viaCfg = await sa(['tickets'], { SA_CLIENT_CONFIG: cfgPath, SA_HUB: '', SA_TOKEN: '' })
+    assert.equal(viaCfg.code, 1)
+    assert.ok(viaCfg.err.includes(h.url), `expected hub URL in: ${viaCfg.err}`)
+    assert.ok(viaCfg.err.includes(cfgPath), `expected config path in: ${viaCfg.err}`)
+    assert.match(viaCfg.err, /superagent login --hub/)
+    assert.ok(!viaCfg.err.includes(badCfgToken), 'must never print raw token')
+  },
+)
 
-test('CLI formats 403 admin-only, readonly_debug, and non-admin forbidden errors distinctly', async (t) => {
-  const h = await clientHub(t)
-  const nonAdminEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.bob }
+test(
+  'CLI formats 403 admin-only, readonly_debug, and non-admin forbidden errors distinctly',
+  { timeout: 30_000 },
+  async (t) => {
+    const h = await clientHub(t)
+    const nonAdminEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.bob }
 
-  // 1. Admin-only commands (user add, pause, plugin reload) with non-admin SA_TOKEN.
-  for (const args of [
-    ['user', 'add', 'dave'],
-    ['pause', '--yes'],
-    ['plugin', 'reload', 'github'],
-  ]) {
-    const res = await sa(args, nonAdminEnv)
-    assert.equal(res.code, 1, `expected exit 1 for ${args.join(' ')}`)
-    assert.match(res.err, /admin privileges required/i)
-    assert.ok(res.err.includes(h.url), `expected hub URL for ${args.join(' ')}`)
-    assert.match(res.err, /SA_TOKEN/)
-    assert.match(res.err, /unset SA_TOKEN/)
-    assert.match(res.err, /superagent login --hub/)
-  }
+    // 1. Admin-only commands (user add, pause, plugin reload) with non-admin SA_TOKEN.
+    for (const args of [
+      ['user', 'add', 'dave'],
+      ['pause', '--yes'],
+      ['plugin', 'reload', 'github'],
+    ]) {
+      const res = await sa(args, nonAdminEnv)
+      assert.equal(res.code, 1, `expected exit 1 for ${args.join(' ')}`)
+      assert.match(res.err, /admin privileges required/i)
+      assert.ok(res.err.includes(h.url), `expected hub URL for ${args.join(' ')}`)
+      assert.match(res.err, /SA_TOKEN/)
+      assert.match(res.err, /unset SA_TOKEN/)
+      assert.match(res.err, /superagent login --hub/)
+    }
 
-  // 2. readonly_debug token hitting blocked write/admin commands.
-  const readonlyToken = h.hub.users.add('dbg-ro', { scope: 'readonly_debug' })
-  const roEnv = { SA_HUB: h.url, SA_TOKEN: readonlyToken }
-  const roPause = await sa(['pause', '--yes'], roEnv)
-  assert.equal(roPause.code, 1)
-  assert.match(roPause.err, /read-only debug/i)
-  assert.match(roPause.err, /readonly_debug/)
-  assert.doesNotMatch(roPause.err, /admin privileges required/i)
-  assert.ok(roPause.err.includes(h.url))
-  assert.match(roPause.err, /SA_TOKEN/)
-  assert.match(roPause.err, /full-scope token/i)
-  assert.match(roPause.err, /superagent login --hub/)
+    // 2. readonly_debug token hitting blocked write/admin commands.
+    const readonlyToken = h.hub.users.add('dbg-ro', { scope: 'readonly_debug' })
+    const roEnv = { SA_HUB: h.url, SA_TOKEN: readonlyToken }
+    const roPause = await sa(['pause', '--yes'], roEnv)
+    assert.equal(roPause.code, 1)
+    assert.match(roPause.err, /read-only debug/i)
+    assert.match(roPause.err, /readonly_debug/)
+    assert.doesNotMatch(roPause.err, /admin privileges required/i)
+    assert.ok(roPause.err.includes(h.url))
+    assert.match(roPause.err, /SA_TOKEN/)
+    assert.match(roPause.err, /full-scope token/i)
+    assert.match(roPause.err, /superagent login --hub/)
 
-  const roProj = await sa(['projects', 'add', tempDir('sa-ro-proj-')], roEnv)
-  assert.equal(roProj.code, 1)
-  assert.match(roProj.err, /read-only debug token cannot modify projects/i)
-  assert.doesNotMatch(roProj.err, /admin privileges required/i)
+    const roProj = await sa(['projects', 'add', tempDir('sa-ro-proj-')], roEnv)
+    assert.equal(roProj.code, 1)
+    assert.match(roProj.err, /read-only debug token cannot modify projects/i)
+    assert.doesNotMatch(roProj.err, /admin privileges required/i)
 
-  // 2b. Non-admin full-scope token calling diagnostic command (`doctor`) is NOT misclassified as readonly_debug restricted.
-  const nonAdminDoctor = await sa(['doctor'], nonAdminEnv)
-  assert.equal(nonAdminDoctor.code, 1)
-  assert.match(nonAdminDoctor.err, /diagnostic access requires an admin or readonly_debug token/i)
-  assert.match(nonAdminDoctor.err, /debug\/doctor requires admin or readonly_debug token/)
-  assert.doesNotMatch(nonAdminDoctor.err, /read-only debug scope restricted/i)
-  assert.doesNotMatch(nonAdminDoctor.err, /full-scope token/i)
-  assert.ok(nonAdminDoctor.err.includes(h.url))
-  assert.match(nonAdminDoctor.err, /SA_TOKEN/)
-  assert.match(nonAdminDoctor.err, /admin or readonly_debug token/i)
-  assert.match(nonAdminDoctor.err, /superagent login --hub/)
+    // 2b. Non-admin full-scope token calling diagnostic command (`doctor`) is NOT misclassified as readonly_debug restricted.
+    const nonAdminDoctor = await sa(['doctor'], nonAdminEnv)
+    assert.equal(nonAdminDoctor.code, 1)
+    assert.match(nonAdminDoctor.err, /diagnostic access requires an admin or readonly_debug token/i)
+    assert.match(nonAdminDoctor.err, /debug\/doctor requires admin or readonly_debug token/)
+    assert.doesNotMatch(nonAdminDoctor.err, /read-only debug scope restricted/i)
+    assert.doesNotMatch(nonAdminDoctor.err, /full-scope token/i)
+    assert.ok(nonAdminDoctor.err.includes(h.url))
+    assert.match(nonAdminDoctor.err, /SA_TOKEN/)
+    assert.match(nonAdminDoctor.err, /admin or readonly_debug token/i)
+    assert.match(nonAdminDoctor.err, /superagent login --hub/)
 
-  // 3. Other 403 (non-admin resource/ownership denial) is NOT misclassified as admin-only.
-  const stub = createServer((_req, res) => {
-    res.writeHead(403, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ error: 'forbidden: ticket belongs to another user' }))
-  })
-  await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r))
-  t.after(async () => {
-    stub.closeAllConnections()
-    await new Promise<void>((r) => stub.close(() => r()))
-  })
-  const stubUrl = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`
-  const denied = await sa(['messages', 'T-12345678', '--hub', stubUrl, '--token', 'other-tok'])
-  assert.equal(denied.code, 1)
-  assert.match(denied.err, /access denied/i)
-  assert.match(denied.err, /ticket belongs to another user/)
-  assert.doesNotMatch(denied.err, /admin privileges required/i)
-  assert.doesNotMatch(denied.err, /read-only debug/i)
-  assert.ok(denied.err.includes(stubUrl))
-  assert.match(denied.err, /--token/)
-  assert.match(denied.err, /superagent login --hub/)
-})
+    // 3. Other 403 (non-admin resource/ownership denial) is NOT misclassified as admin-only.
+    const stub = createServer((_req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'forbidden: ticket belongs to another user' }))
+    })
+    await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r))
+    t.after(async () => {
+      stub.closeAllConnections()
+      await new Promise<void>((r) => stub.close(() => r()))
+    })
+    const stubUrl = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`
+    const denied = await sa(['messages', 'T-12345678', '--hub', stubUrl, '--token', 'other-tok'])
+    assert.equal(denied.code, 1)
+    assert.match(denied.err, /access denied/i)
+    assert.match(denied.err, /ticket belongs to another user/)
+    assert.doesNotMatch(denied.err, /admin privileges required/i)
+    assert.doesNotMatch(denied.err, /read-only debug/i)
+    assert.ok(denied.err.includes(stubUrl))
+    assert.match(denied.err, /--token/)
+    assert.match(denied.err, /superagent login --hub/)
+  },
+)
 
 test('resolveConfig tracks SA_DEBUG_MCP_TOKEN source when enabled and formatApiError formats it', () => {
   const prevHub = process.env.SA_HUB

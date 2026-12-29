@@ -119,7 +119,7 @@ class _BoardStageState extends State<BoardStage> {
       }
     } catch (e) {
       if (context.mounted) {
-        toast?.showInfo(formatHubError(e, fallbackPrefix: '更新暂缓状态失败'));
+        toast?.showError(formatHubError(e, fallbackPrefix: '更新暂缓状态失败'));
       }
     }
   }
@@ -145,7 +145,7 @@ class _BoardStageState extends State<BoardStage> {
       }
     } catch (e) {
       if (context.mounted) {
-        toast?.showInfo(formatHubError(e, fallbackPrefix: '更新暂缓状态失败'));
+        toast?.showError(formatHubError(e, fallbackPrefix: '更新暂缓状态失败'));
       }
     }
   }
@@ -174,7 +174,7 @@ class _BoardStageState extends State<BoardStage> {
       await boardCubit.startBacklogTicket(t.id);
       toast?.showInfo('已启动任务「${t.displayTitle}」');
     } catch (e) {
-      toast?.showInfo(formatHubError(e, fallbackPrefix: '启动任务失败'));
+      toast?.showError(formatHubError(e, fallbackPrefix: '启动任务失败'));
     }
   }
 

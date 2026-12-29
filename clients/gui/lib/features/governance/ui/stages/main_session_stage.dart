@@ -3,11 +3,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/config/model_presets.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../roles/role_card.dart';
 import '../shared/main_session_activation_form.dart';
@@ -276,9 +278,8 @@ class _MainSessionSectionState extends State<MainSessionSection> {
     final isUnconfigured = !gov.mainSessionConfigurable && current == null;
     final showDegradedWarning =
         widget.conn.isMainSessionDegraded || (!gov.isLoading && isUnconfigured);
-    final reasonSuffix = widget.conn.degradedReasons.isNotEmpty
-        ? '（原因：${widget.conn.degradedReasons.join(', ')}）'
-        : '';
+    final reasonText = formatDegradedReasons(widget.conn.degradedReasons);
+    final reasonSuffix = reasonText.isNotEmpty ? '（原因：$reasonText）' : '';
 
     return BlocListener<GovernanceBloc, GovernanceState>(
       listener: _onGovernanceState,
@@ -301,34 +302,14 @@ class _MainSessionSectionState extends State<MainSessionSection> {
           ),
           if (!isAdmin) ...[
             const SizedBox(height: 8),
-            Container(
-              key: const Key('shell.readOnlyHint'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: tokens.card,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Text(
-                '当前为只读视图（仅管理员可修改主会话模型）',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-            ),
+            const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可修改主会话模型）'),
           ],
           const SizedBox(height: 10),
           if (showDegradedWarning) ...[
-            Container(
+            ErrorCallout.custom(
               key: const Key('shell.mainSession.degradedWarning'),
               padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: theme.colors.destructive.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: theme.colors.destructive.withValues(alpha: 0.35),
-                ),
-              ),
+              borderRadius: AppVisualTokens.radiusMd,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -337,7 +318,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                       Icon(
                         FLucideIcons.triangleAlert,
                         size: 16,
-                        color: theme.colors.destructive,
+                        color: tokens.dangerText,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -345,7 +326,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                           '主会话未启用：对话路由、角色协作与 /plan 规划已停用',
                           style: theme.typography.body.sm.copyWith(
                             fontWeight: FontWeight.w600,
-                            color: theme.colors.destructive,
+                            color: tokens.dangerText,
                           ),
                         ),
                       ),
@@ -354,7 +335,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                   const SizedBox(height: 8),
                   Text(
                     isUnconfigured
-                        ? '当前 Hub 运行在显式接纳模式（未配置 main_session）。$reasonSuffix\n'
+                        ? '当前 Hub 运行在显式接纳模式（尚未配置主会话）。$reasonSuffix\n'
                               '${isAdmin ? '你可以在下方直接输入模型提供商 API Key 并选择默认模型，无需切换到终端即可立即热启用主会话。' : '请联系 Hub 管理员在应用内完成主会话模型与凭据配置。'}'
                         : '当前主会话处于降级状态。$reasonSuffix\n'
                               '${isAdmin ? '请检查下方主会话模型配置与凭据，或在修复后重启本机服务以恢复主会话。' : '请联系 Hub 管理员检查主会话模型与凭据配置。'}',
@@ -532,30 +513,9 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                               gov.lastSaveAction == 'main_session.save' &&
                               gov.saveError != null)) ...[
                         const SizedBox(height: 10),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colors.destructive.withValues(
-                              alpha: 0.08,
-                            ),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: theme.colors.destructive.withValues(
-                                alpha: 0.35,
-                              ),
-                            ),
-                          ),
-                          child: Text(
-                            _formError ?? gov.saveError!,
-                            key: const Key('shell.mainSession.formError'),
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.destructive,
-                            ),
-                          ),
+                        ErrorCallout(
+                          message: _formError ?? gov.saveError!,
+                          messageKey: const Key('shell.mainSession.formError'),
                         ),
                       ],
                       const SizedBox(height: 12),

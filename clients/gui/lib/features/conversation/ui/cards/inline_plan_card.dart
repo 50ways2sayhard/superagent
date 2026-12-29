@@ -23,39 +23,58 @@ class InlinePlanCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final plansBloc = context.read<PlansBloc?>();
     if (plansBloc != null) {
-      return BlocBuilder<PlansBloc, PlansState>(
+      return BlocSelector<
+        PlansBloc,
+        PlansState,
+        ({PlanSummary? live, bool isDeleted, bool mutating})
+      >(
         bloc: plansBloc,
-        builder: (ctx, plansState) => _buildCard(ctx, plansBloc, plansState),
+        selector: (state) => (
+          live: _findLivePlan(state),
+          isDeleted:
+              card.deleted ||
+              (card.planId > 0 && state.deletedPlanIds.contains(card.planId)),
+          mutating: state.mutating,
+        ),
+        builder: (ctx, slice) => _buildCard(
+          ctx,
+          plansBloc,
+          live: slice.live,
+          isDeleted: slice.isDeleted,
+          mutating: slice.mutating,
+        ),
       );
     }
-    return _buildCard(context, null, null);
+    return _buildCard(
+      context,
+      null,
+      live: null,
+      isDeleted: card.deleted,
+      mutating: false,
+    );
   }
 
-  PlanSummary? _findLivePlan(PlansState? state) {
-    if (state == null) return null;
-    for (final p in state.plans) {
-      if (card.planId > 0 && p.id == card.planId) return p;
+  PlanSummary? _findLivePlan(PlansState state) {
+    if (card.planId > 0) {
+      final byId = state.plansById[card.planId];
+      if (byId != null) return byId;
     }
-    for (final p in state.plans) {
-      if (card.slug.isNotEmpty && p.slug == card.slug) return p;
+    if (card.slug.isNotEmpty) {
+      return state.plansBySlug[card.slug];
     }
     return null;
   }
 
   Widget _buildCard(
     BuildContext context,
-    PlansBloc? plansBloc,
-    PlansState? plansState,
-  ) {
+    PlansBloc? plansBloc, {
+    required PlanSummary? live,
+    required bool isDeleted,
+    required bool mutating,
+  }) {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final layoutCubit = context.read<ShellLayoutCubit?>();
-    final live = _findLivePlan(plansState);
-    final isDeleted =
-        card.deleted ||
-        (plansState != null &&
-            card.planId > 0 &&
-            plansState.deletedPlanIds.contains(card.planId));
     final effectiveSlug = live?.slug ?? card.slug;
     final effectiveTitle = live?.title ?? card.title;
     final effectiveSummary = live?.summary ?? card.summary;
@@ -90,7 +109,6 @@ class InlinePlanCard extends StatelessWidget {
             ? live.hasUnexpandedSteps
             : (effectiveStatus == PlanStatus.pendingReview &&
                   effectiveStepCount > 0));
-    final mutating = plansState?.mutating ?? false;
     final canApproveReapproval = isPendingReapproval && plansBloc != null;
     final canExecute =
         !isDeleted &&

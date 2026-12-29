@@ -76,6 +76,8 @@ class _RejectedAskTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     calls.add('updates:$ref');
     if (ref.startsWith('gui:instruct:')) {
@@ -91,6 +93,8 @@ class _RejectedAskTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }
@@ -2690,6 +2694,8 @@ class _DelayedEvalFailTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     onUpdates();
     if (ref.startsWith('gui:instruct:')) {
@@ -2713,6 +2719,8 @@ class _DelayedEvalFailTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }
@@ -2757,6 +2765,8 @@ class _HubPersistedEvalFailTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     if (ref.startsWith('gui:instruct:')) {
       if (shouldFail()) {
@@ -2793,6 +2803,8 @@ class _HubPersistedEvalFailTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }
@@ -2837,6 +2849,8 @@ class _HubRouterClarifyTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     if (ref.startsWith('gui:instruct:')) {
       if (shouldClarify()) {
@@ -2871,6 +2885,8 @@ class _HubRouterClarifyTransport extends FakeTransport {
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: inputsAfter,
     );
   }
 }

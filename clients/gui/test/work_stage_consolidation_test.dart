@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -900,6 +901,307 @@ void main() {
         );
         expect(plansEditable.controller.text, 'Rollout');
         expect(plansEditable.focusNode.hasFocus, isTrue);
+      },
+    );
+
+    testWidgets(
+      'quick-search scrolls bidirectionally, handles wrap-around, resets scroll on query/clear, keeps focus on interior tap, and ignores stationary cursor during scroll',
+      (tester) async {
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              name: 'app',
+              kind: 'local',
+              path: '/tmp/app',
+              ownerRole: 'coder',
+            ),
+          ],
+          initialTickets: [
+            for (var i = 0; i < 5; i++)
+              TicketSummary(
+                id: 'T-qs-$i',
+                shortName: 'qs-$i',
+                title: 'Quick Search Ticket $i',
+                project: 'app',
+                role: 'coder',
+                phase: TicketPhase.working,
+              ),
+          ],
+        );
+        fake.currentPlans = [
+          for (var i = 0; i < 5; i++)
+            PlanDetailView(
+              id: 100 + i,
+              slug: 'qs-plan-$i',
+              title: 'Quick Search Plan $i',
+              status: PlanStatus.executing,
+              project: 'app',
+              completedTaskCount: 0,
+              totalTaskCount: 1,
+              updatedAt: 1700000010000 + i,
+            ),
+        ];
+        fake.currentDeliverables = [
+          for (var i = 0; i < 5; i++)
+            DeliverableView(
+              reportId: 500 + i,
+              ticketId: 'T-qs-0',
+              assignmentId: 'A-1',
+              project: 'app',
+              role: 'coder',
+              status: 'ready',
+              kind: 'document',
+              title: 'Quick Search Deliverable $i',
+              filePath: 'docs/qs-$i.md',
+              at: 1700000020000 + i,
+            ),
+        ];
+        final rowKeys = <Key>[
+          for (var i = 0; i < 5; i++)
+            Key('shell.quickSearch.item.ticket.T-qs-$i'),
+          for (var i = 0; i < 5; i++)
+            Key('shell.quickSearch.item.plan.${100 + i}'),
+          for (var i = 0; i < 5; i++)
+            Key('shell.quickSearch.item.deliverable.${500 + i}'),
+          const Key('shell.quickSearch.applyToWork'),
+        ];
+
+        bool isRowSelected(Key rowKey) {
+          final container = tester.widget<Container>(
+            find
+                .descendant(
+                  of: find.byKey(rowKey),
+                  matching: find.byType(Container),
+                )
+                .first,
+          );
+          final decoration = container.decoration as BoxDecoration?;
+          return decoration?.color != null &&
+              decoration!.color != Colors.transparent;
+        }
+
+        await _pumpWorkShell(tester, fake: fake);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+
+        final scrollableFinder = find.descendant(
+          of: find.byKey(const Key('shell.quickSearch.resultsScroll')),
+          matching: find.byType(Scrollable),
+        );
+        expect(scrollableFinder, findsOneWidget);
+        ScrollPosition scrollPos() =>
+            tester.state<ScrollableState>(scrollableFinder).position;
+        Rect scrollRect() => tester.getRect(scrollableFinder);
+
+        expect(scrollPos().maxScrollExtent, greaterThan(0));
+        expect(scrollPos().pixels, 0);
+        expect(isRowSelected(rowKeys[0]), isTrue);
+
+        // Downward navigation past viewport bottom scrolls selected row into view.
+        for (var i = 0; i < 10; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pumpAndSettle();
+        }
+        expect(isRowSelected(rowKeys[10]), isTrue);
+        expect(scrollPos().pixels, greaterThan(0));
+        final row10Rect = tester.getRect(find.byKey(rowKeys[10]));
+        expect(row10Rect.top, greaterThanOrEqualTo(scrollRect().top - 0.5));
+        expect(row10Rect.bottom, lessThanOrEqualTo(scrollRect().bottom + 0.5));
+
+        // Upward navigation step-by-step keeps every newly selected row inside viewport.
+        for (var i = 9; i >= 0; i--) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+          await tester.pumpAndSettle();
+          expect(isRowSelected(rowKeys[i]), isTrue);
+          final rect = tester.getRect(find.byKey(rowKeys[i]));
+          expect(
+            rect.top,
+            greaterThanOrEqualTo(scrollRect().top - 0.5),
+            reason: 'row $i top must remain visible above viewport top',
+          );
+          expect(
+            rect.bottom,
+            lessThanOrEqualTo(scrollRect().bottom + 0.5),
+            reason: 'row $i bottom must remain visible above viewport bottom',
+          );
+        }
+        expect(scrollPos().pixels, 0);
+
+        // Wrap-around: ArrowUp from first -> jumps to last (applyToWork).
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(isRowSelected(rowKeys.last), isTrue);
+        expect(scrollPos().pixels, scrollPos().maxScrollExtent);
+        final lastRect = tester.getRect(find.byKey(rowKeys.last));
+        expect(lastRect.bottom, lessThanOrEqualTo(scrollRect().bottom + 0.5));
+
+        // Wrap-around: ArrowDown from last -> jumps back to first.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(isRowSelected(rowKeys.first), isTrue);
+        expect(scrollPos().pixels, 0);
+        final firstRect = tester.getRect(find.byKey(rowKeys.first));
+        expect(firstRect.top, greaterThanOrEqualTo(scrollRect().top - 0.5));
+
+        // Typing a query and clearing resets scroll position back to top.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(scrollPos().pixels, scrollPos().maxScrollExtent);
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          'Quick',
+        );
+        await tester.pumpAndSettle();
+        expect(scrollPos().pixels, 0);
+        expect(isRowSelected(rowKeys.first), isTrue);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(scrollPos().pixels, greaterThan(0));
+        await tester.tap(find.byKey(const Key('shell.quickSearch.clear')));
+        await tester.pumpAndSettle();
+        expect(scrollPos().pixels, 0);
+        expect(isRowSelected(rowKeys.first), isTrue);
+
+        // Tapping non-interactive interior text keeps input focused for keyboard nav.
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('shell.quickSearch.overlay')),
+            matching: find.text('工单'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final searchEditable = tester.widget<EditableText>(
+          find.descendant(
+            of: find.byKey(const Key('shell.quickSearch.input')),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(searchEditable.focusNode.hasFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(isRowSelected(rowKeys[1]), isTrue);
+
+        // Stationary mouse cursor parked over a visible row must not steal selection during scroll.
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(
+          location: tester.getCenter(find.byKey(rowKeys[2])),
+        );
+        await mouse.moveTo(tester.getCenter(find.byKey(rowKeys[2])));
+        await tester.pumpAndSettle();
+        expect(isRowSelected(rowKeys[2]), isTrue);
+
+        for (var i = 3; i <= 10; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pumpAndSettle();
+          expect(
+            isRowSelected(rowKeys[i]),
+            isTrue,
+            reason: 'stationary cursor must not hijack selection on step $i',
+          );
+        }
+        expect(scrollPos().pixels, greaterThan(0));
+      },
+    );
+
+    testWidgets(
+      'Cmd+K works with no input focused, after composer unfocus, when focus escapes to route/root scope, and stays blocked behind modal dialogs',
+      (tester) async {
+        final env = await _pumpWorkShell(tester);
+        env.layoutCubit.selectSection(NavSection.workbench);
+        await tester.pumpAndSettle();
+
+        // Focus composer, then tap outside so onTapOutside unfocuses it.
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.tap(composerField);
+        await tester.pumpAndSettle();
+        final composerEditable = tester.widget<EditableText>(
+          find.descendant(
+            of: composerField,
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(composerEditable.focusNode.hasFocus, isTrue);
+
+        await tester.tap(find.byKey(const Key('shell.centerStageHeader')));
+        await tester.pumpAndSettle();
+        expect(composerEditable.focusNode.hasFocus, isFalse);
+
+        // Cmd+K opens quick-search with no input focused.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsOneWidget,
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsNothing,
+        );
+
+        // Explicitly unfocus out to route/root scope; late key handler still catches Cmd+K.
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsOneWidget,
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsNothing,
+        );
+
+        // Modal dialog above shell blocks Cmd+K until dismissed.
+        showDialog<void>(
+          context: env.shellContext,
+          builder: (ctx) => const AlertDialog(
+            key: Key('test.blockingModalDialog'),
+            content: Text('Modal'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('test.blockingModalDialog')),
+          findsOneWidget,
+        );
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsNothing,
+        );
+
+        Navigator.of(env.shellContext).pop();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('test.blockingModalDialog')), findsNothing);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsOneWidget,
+        );
       },
     );
 
