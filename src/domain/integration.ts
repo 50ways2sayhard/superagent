@@ -469,6 +469,7 @@ export interface IntegrationAuthCallbackResult {
 export interface IntegrationSaveOptions {
   renameFrom?: string
   clearSecrets?: string[]
+  replaceSecrets?: boolean
 }
 
 export type McpJsonImportConflictMode = 'skip' | 'overwrite'
@@ -578,6 +579,11 @@ export interface IntegrationManagerPort {
     config: IntegrationConfig,
     opts?: IntegrationSaveOptions,
   ): Promise<RedactedIntegrationView>
+  saveBatch?(
+    by: string,
+    configs: readonly IntegrationConfig[],
+    opts?: IntegrationSaveOptions,
+  ): Promise<RedactedIntegrationView[]>
   delete(by: string, id: string): Promise<boolean>
   testConnection(input: {
     id?: string

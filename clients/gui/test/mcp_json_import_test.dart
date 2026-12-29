@@ -260,4 +260,179 @@ void main() {
     );
     expect(submitButton.onPress, isNull);
   });
+
+  testWidgets(
+    'partial failure keeps dialog open, shows error banner, and refreshes saved integrations',
+    (tester) async {
+      final ctx = await pumpMcpStage(tester, isAdmin: true);
+
+      const savedIntegration = IntegrationView(
+        id: 'ok-srv',
+        kind: 'mcp',
+        name: 'ok-srv',
+        enabled: true,
+        settings: {'transport': 'stdio', 'command': 'npx'},
+      );
+
+      ctx.fake.onImportMcpJson =
+          ({
+            required String json,
+            required bool dryRun,
+            required String conflictMode,
+            List<String>? selectedIds,
+          }) async {
+            if (dryRun) {
+              return const McpJsonImportResultView(
+                ok: true,
+                dryRun: true,
+                conflictMode: 'skip',
+                valid: true,
+                summary: McpJsonImportSummaryView(
+                  total: 2,
+                  valid: 2,
+                  toCreate: 2,
+                ),
+                entries: [
+                  McpJsonImportEntryView(
+                    sourceKey: 'ok-srv',
+                    id: 'ok-srv',
+                    name: 'ok-srv',
+                    transport: 'stdio',
+                    endpoint: 'npx',
+                    action: 'create',
+                    status: 'preview',
+                  ),
+                  McpJsonImportEntryView(
+                    sourceKey: 'fail-srv',
+                    id: 'fail-srv',
+                    name: 'fail-srv',
+                    transport: 'stdio',
+                    endpoint: 'npx',
+                    action: 'create',
+                    status: 'preview',
+                  ),
+                ],
+              );
+            }
+            ctx.fake.currentIntegrations = [savedIntegration];
+            return const McpJsonImportResultView(
+              ok: false,
+              dryRun: false,
+              conflictMode: 'skip',
+              valid: true,
+              summary: McpJsonImportSummaryView(
+                total: 2,
+                valid: 2,
+                imported: 1,
+                failed: 1,
+              ),
+              entries: [
+                McpJsonImportEntryView(
+                  sourceKey: 'ok-srv',
+                  id: 'ok-srv',
+                  name: 'ok-srv',
+                  transport: 'stdio',
+                  endpoint: 'npx',
+                  action: 'create',
+                  status: 'imported',
+                ),
+                McpJsonImportEntryView(
+                  sourceKey: 'fail-srv',
+                  id: 'fail-srv',
+                  name: 'fail-srv',
+                  transport: 'stdio',
+                  endpoint: 'npx',
+                  action: 'create',
+                  status: 'error',
+                  error: 'disk write failed',
+                ),
+              ],
+              integrations: [savedIntegration],
+            );
+          };
+
+      await tester.tap(find.byKey(const Key('shell.mcps.importJsonButton')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('shell.mcps.importJson.input')),
+        '{"servers":{"ok-srv":{"command":"npx"},"fail-srv":{"command":"npx"}}}',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('shell.mcps.importJson.submit')));
+      await tester.pumpAndSettle();
+
+      // Dialog must stay open with an inline error banner (never emit success toast).
+      expect(
+        find.byKey(const Key('shell.mcps.importJson.dialog')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('shell.mcps.importJson.error')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('shell.mcps.importJson.error')),
+          matching: find.textContaining('部分 MCP 服务导入失败'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('已导入 MCP 服务'), findsNothing);
+      // Partially saved integration was still refreshed into GovernanceBloc state.
+      expect(
+        ctx.govBloc.state.integrations.any((i) => i.id == 'ok-srv'),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'editing JSON disables commit button during 220ms debounce window until new preview completes',
+    (tester) async {
+      final ctx = await pumpMcpStage(tester, isAdmin: true);
+
+      await tester.tap(find.byKey(const Key('shell.mcps.importJsonButton')));
+      await tester.pumpAndSettle();
+
+      // First valid preview completes (using VS Code "servers" format).
+      await tester.enterText(
+        find.byKey(const Key('shell.mcps.importJson.input')),
+        '{"servers":{"alpha":{"command":"npx","args":["-y","alpha"]}}}',
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      FButton submitBtn() => tester.widget<FButton>(
+        find.byKey(const Key('shell.mcps.importJson.submit')),
+      );
+      expect(submitBtn().onPress, isNotNull);
+
+      // Edit JSON to a different valid payload; within the 220ms debounce window,
+      // commit button MUST be disabled so unpreviewed JSON cannot be submitted.
+      await tester.enterText(
+        find.byKey(const Key('shell.mcps.importJson.input')),
+        '{"servers":{"beta":{"command":"npx","args":["-y","beta"]}}}',
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(submitBtn().onPress, isNull);
+      expect(
+        ctx.fake.calls.where(
+          (c) => c.startsWith('integrations/import-json:commit'),
+        ),
+        isEmpty,
+      );
+
+      // Once debounce fires and new preview completes, commit button re-enables.
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(submitBtn().onPress, isNotNull);
+      expect(
+        find.byKey(const Key('shell.mcps.importJson.row.beta')),
+        findsOneWidget,
+      );
+    },
+  );
 }

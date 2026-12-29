@@ -18,6 +18,10 @@ import type {
 } from '../domain/integration.ts'
 
 const INTEGRATION_ID_RE = /^[a-z0-9][a-z0-9._-]{0,47}$/
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+const UNSAFE_HEADER_VALUE_RE = /[\r\n\0]/
 const VALID_DEFAULT_TARGET_KINDS = new Set<WebhookDefaultTarget['kind']>([
   'watches_only',
   'main',
@@ -25,18 +29,24 @@ const VALID_DEFAULT_TARGET_KINDS = new Set<WebhookDefaultTarget['kind']>([
   'ticket',
 ])
 
+export function isForbiddenObjectKey(key: string): boolean {
+  return FORBIDDEN_OBJECT_KEYS.has(key.trim().toLowerCase())
+}
+
 export function isValidIntegrationId(id: string): boolean {
-  return INTEGRATION_ID_RE.test(id)
+  return !FORBIDDEN_OBJECT_KEYS.has(id) && INTEGRATION_ID_RE.test(id)
 }
 
 export function normalizeIntegrationId(raw: string): string {
-  const cleaned = raw
-    .trim()
-    .toLowerCase()
+  const lowered = raw.trim().toLowerCase()
+  if (FORBIDDEN_OBJECT_KEYS.has(lowered)) return ''
+  const cleaned = lowered
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/^[^a-z0-9]+/, '')
     .replace(/-+$/, '')
-  return cleaned.slice(0, 48).replace(/-+$/, '')
+  const normalized = cleaned.slice(0, 48).replace(/-+$/, '')
+  if (FORBIDDEN_OBJECT_KEYS.has(normalized)) return ''
+  return normalized
 }
 
 function asStringArray(raw: unknown, label: string): string[] | undefined {
@@ -48,7 +58,11 @@ function asStringArray(raw: unknown, label: string): string[] | undefined {
   return out.length > 0 ? out : undefined
 }
 
-function asStringMap(raw: unknown, label: string): Record<string, string> | undefined {
+function asStringMap(
+  raw: unknown,
+  label: string,
+  mode: 'generic' | 'env' | 'headers' = 'generic',
+): Record<string, string> | undefined {
   if (raw === undefined || raw === null) return undefined
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error(`${label} must be a string map`)
@@ -57,7 +71,28 @@ function asStringMap(raw: unknown, label: string): Record<string, string> | unde
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const key = k.trim()
     if (!key) continue
+    if (isForbiddenObjectKey(key)) {
+      throw new Error(`${label}: forbidden key "${key}"`)
+    }
     if (typeof v !== 'string') throw new Error(`${label}.${key} must be a string`)
+    if (mode === 'env') {
+      if (!ENV_KEY_RE.test(key)) {
+        throw new Error(`${label}: invalid env var name "${key}" (must match ${ENV_KEY_RE.source})`)
+      }
+      if (key.toUpperCase().startsWith('SA_')) {
+        throw new Error(`${label}: reserved env var prefix "SA_" is not allowed ("${key}")`)
+      }
+      if (v.includes('\0')) {
+        throw new Error(`${label}.${key}: env value must not contain NUL bytes`)
+      }
+    } else if (mode === 'headers') {
+      if (!HEADER_NAME_RE.test(key) || UNSAFE_HEADER_VALUE_RE.test(key)) {
+        throw new Error(`${label}: invalid HTTP header name "${key}"`)
+      }
+      if (UNSAFE_HEADER_VALUE_RE.test(v)) {
+        throw new Error(`${label}.${key}: header value must not contain CR, LF, or NUL characters`)
+      }
+    }
     out[key] = v
   }
   return Object.keys(out).length > 0 ? out : undefined
@@ -91,7 +126,7 @@ function parseMcpSettings(raw: Record<string, unknown>, id: string): McpIntegrat
     const command = typeof raw.command === 'string' ? raw.command.trim() : ''
     if (!command) throw new Error(`integration "${id}": mcp stdio transport requires command`)
     const args = asStringArray(raw.args, `integration "${id}".args`)
-    const env = asStringMap(raw.env, `integration "${id}".env`)
+    const env = asStringMap(raw.env, `integration "${id}".env`, 'env')
     const allowedTools = asStringArray(raw.allowedTools, `integration "${id}".allowedTools`)
     const blockedTools = asStringArray(raw.blockedTools, `integration "${id}".blockedTools`)
     return {
@@ -117,7 +152,7 @@ function parseMcpSettings(raw: Record<string, unknown>, id: string): McpIntegrat
       `integration "${id}": invalid mcp url "${url}" (${e instanceof Error ? e.message : String(e)})`,
     )
   }
-  const headers = asStringMap(raw.headers, `integration "${id}".headers`)
+  const headers = asStringMap(raw.headers, `integration "${id}".headers`, 'headers')
   const allowedTools = asStringArray(raw.allowedTools, `integration "${id}".allowedTools`)
   const blockedTools = asStringArray(raw.blockedTools, `integration "${id}".blockedTools`)
   return {
@@ -268,7 +303,7 @@ function parsePluginSettings(raw: Record<string, unknown>, id: string): PluginIn
   const command = typeof raw.command === 'string' ? raw.command.trim() : ''
   if (!command) throw new Error(`integration "${id}": plugin requires command`)
   const args = asStringArray(raw.args, `integration "${id}".args`)
-  const env = asStringMap(raw.env, `integration "${id}".env`)
+  const env = asStringMap(raw.env, `integration "${id}".env`, 'env')
   if (
     raw.config !== undefined &&
     raw.config !== null &&
@@ -418,11 +453,12 @@ function mergeSecretMap(
   const merged: Record<string, string> = {}
   const keys = new Set([...Object.keys(prevMap), ...Object.keys(rawNextMap ?? {})])
   for (const k of keys) {
+    if (isForbiddenObjectKey(k)) continue
     if (clearSet.has(`${field}.${k}`)) continue
-    const incoming = rawNextMap?.[k]
+    const incoming = rawNextMap && Object.hasOwn(rawNextMap, k) ? rawNextMap[k] : undefined
     if (incoming !== undefined && incoming !== '') {
       merged[k] = incoming
-    } else if (prevMap[k] !== undefined && prevMap[k] !== '') {
+    } else if (Object.hasOwn(prevMap, k) && prevMap[k] !== undefined && prevMap[k] !== '') {
       merged[k] = prevMap[k]
     }
   }
@@ -435,11 +471,21 @@ export function mergePreservingSecrets(
   prev: IntegrationConfig | undefined,
   next: IntegrationConfig,
   clearSecrets?: readonly string[],
+  opts?: { replaceSecrets?: boolean },
 ): IntegrationConfig {
   const clearSet = new Set((clearSecrets ?? []).map((s) => s.trim()).filter(Boolean))
   const settings: Record<string, unknown> = { ...next.settings }
 
+  if (opts?.replaceSecrets) {
+    return { ...next, settings }
+  }
+
   if (!prev || prev.kind !== next.kind) {
+    return { ...next, settings }
+  }
+
+  // Never copy secrets across an MCP transport switch (http <-> stdio).
+  if (next.kind === 'mcp' && prev.settings.transport !== next.settings.transport) {
     return { ...next, settings }
   }
 

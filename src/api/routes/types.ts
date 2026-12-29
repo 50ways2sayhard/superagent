@@ -335,6 +335,11 @@ export interface ClientApiDeps {
     cfg: IntegrationConfig,
     opts?: IntegrationSaveOptions,
   ): Promise<RedactedIntegrationView>
+  saveIntegrationsBatch?(
+    by: string,
+    cfgs: readonly IntegrationConfig[],
+    opts?: IntegrationSaveOptions,
+  ): Promise<RedactedIntegrationView[]>
   deleteIntegration?(
     by: string,
     id: string,

@@ -2163,6 +2163,39 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           res.integrations ??
           (await _fetchIntegrationsSafe(active)).integrations;
       if (isClosed || !identical(_client, active)) return;
+      if (!res.ok || res.summary.failed > 0) {
+        final failedDetails = res.entries
+            .where((e) => e.status == 'error' && (e.error?.isNotEmpty ?? false))
+            .map((e) => '${e.id.isNotEmpty ? e.id : e.sourceKey}: ${e.error}')
+            .take(3)
+            .join('；');
+        final String message;
+        if (res.summary.savedCount > 0) {
+          message =
+              '部分 MCP 服务导入失败（成功 ${res.summary.savedCount}，失败 ${res.summary.failed}）'
+              '${failedDetails.isNotEmpty ? '：$failedDetails' : ''}';
+        } else {
+          message =
+              '导入 MCP 服务失败'
+              '${failedDetails.isNotEmpty ? '：$failedDetails' : ''}';
+        }
+        emit(
+          state.copyWith(
+            integrations: nextIntegrations,
+            isSaving: false,
+            saveError: message,
+            saveErrorNonce: state.saveErrorNonce + 1,
+            lastSaveAction: 'integration.import',
+            clearLastSaveTargetId: true,
+          ),
+        );
+        if (res.summary.savedCount > 0) {
+          _connection.emitLocalChange(
+            const HubChangeEvent(kind: 'integrations'),
+          );
+        }
+        return;
+      }
       emit(
         state.copyWith(
           integrations: nextIntegrations,

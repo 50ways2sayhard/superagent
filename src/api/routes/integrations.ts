@@ -211,12 +211,22 @@ export const integrationRoutes: Record<string, RouteDef> = {
         return fail(400, 'conflictMode must be "skip" or "overwrite"')
       }
       const conflictMode: McpJsonImportConflictMode = rawConflictMode
+      if (b?.dryRun !== undefined && typeof b.dryRun !== 'boolean') {
+        return fail(400, 'dryRun must be a boolean')
+      }
       const dryRun = b?.dryRun === true
-      const selectedIds = Array.isArray(b?.selectedIds)
-        ? new Set(
-            b.selectedIds.map((id: unknown) => String(id).trim().toLowerCase()).filter(Boolean),
-          )
-        : undefined
+      let selectedIds: Set<string> | undefined
+      if (b?.selectedIds !== undefined && b?.selectedIds !== null) {
+        if (
+          !Array.isArray(b.selectedIds) ||
+          !b.selectedIds.every((id: unknown) => typeof id === 'string')
+        ) {
+          return fail(400, 'selectedIds must be an array of strings')
+        }
+        selectedIds = new Set(
+          b.selectedIds.map((id: string) => id.trim().toLowerCase()).filter(Boolean),
+        )
+      }
 
       const batch = parseMcpJsonImport(
         { json: b?.json, mcpServers: b?.mcpServers, servers: b?.servers },
@@ -268,28 +278,63 @@ export const integrationRoutes: Record<string, RouteDef> = {
 
       const summary = { ...batch.summary }
       const resultEntries: McpJsonImportEntryView[] = []
-      for (const entry of batch.entries) {
-        if (entry.view.action === 'skip' || !entry.config) {
-          summary.skipped++
-          resultEntries.push({ ...entry.view, status: 'skipped' })
-          continue
-        }
+      const entriesToSave = batch.entries.filter((e) => e.view.action !== 'skip' && e.config)
+
+      if (entriesToSave.length > 0 && d.saveIntegrationsBatch) {
         try {
-          await d.saveIntegration(user.login, entry.config)
-          if (entry.view.action === 'overwrite') {
-            summary.overwritten++
-            resultEntries.push({ ...entry.view, status: 'overwritten' })
-          } else {
-            summary.imported++
-            resultEntries.push({ ...entry.view, status: 'imported' })
+          await d.saveIntegrationsBatch(
+            user.login,
+            entriesToSave.map((e) => e.config!),
+            { replaceSecrets: true },
+          )
+          for (const entry of batch.entries) {
+            if (entry.view.action === 'skip' || !entry.config) {
+              summary.skipped++
+              resultEntries.push({ ...entry.view, status: 'skipped' })
+            } else if (entry.view.action === 'overwrite') {
+              summary.overwritten++
+              resultEntries.push({ ...entry.view, status: 'overwritten' })
+            } else {
+              summary.imported++
+              resultEntries.push({ ...entry.view, status: 'imported' })
+            }
           }
         } catch (e) {
-          summary.failed++
-          resultEntries.push({
-            ...entry.view,
-            status: 'error',
-            error: e instanceof Error ? e.message : String(e),
-          })
+          const errMsg = e instanceof Error ? e.message : String(e)
+          for (const entry of batch.entries) {
+            if (entry.view.action === 'skip' || !entry.config) {
+              summary.skipped++
+              resultEntries.push({ ...entry.view, status: 'skipped' })
+            } else {
+              summary.failed++
+              resultEntries.push({ ...entry.view, status: 'error', error: errMsg })
+            }
+          }
+        }
+      } else {
+        for (const entry of batch.entries) {
+          if (entry.view.action === 'skip' || !entry.config) {
+            summary.skipped++
+            resultEntries.push({ ...entry.view, status: 'skipped' })
+            continue
+          }
+          try {
+            await d.saveIntegration(user.login, entry.config, { replaceSecrets: true })
+            if (entry.view.action === 'overwrite') {
+              summary.overwritten++
+              resultEntries.push({ ...entry.view, status: 'overwritten' })
+            } else {
+              summary.imported++
+              resultEntries.push({ ...entry.view, status: 'imported' })
+            }
+          } catch (e) {
+            summary.failed++
+            resultEntries.push({
+              ...entry.view,
+              status: 'error',
+              error: e instanceof Error ? e.message : String(e),
+            })
+          }
         }
       }
 

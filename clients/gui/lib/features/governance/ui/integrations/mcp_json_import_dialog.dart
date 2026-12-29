@@ -78,6 +78,8 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
   String? _syntaxError;
   String? _previewError;
   McpJsonImportResultView? _preview;
+  String? _previewedJson;
+  String? _previewedConflictMode;
 
   @override
   void dispose() {
@@ -96,6 +98,8 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
         _syntaxError = null;
         _previewError = null;
         _preview = null;
+        _previewedJson = null;
+        _previewedConflictMode = null;
       });
       return;
     }
@@ -109,6 +113,8 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
           _syntaxError = 'JSON 根节点必须是对象（例如 { "mcpServers": { ... } }）';
           _previewError = null;
           _preview = null;
+          _previewedJson = null;
+          _previewedConflictMode = null;
         });
         return;
       }
@@ -119,6 +125,8 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
         _syntaxError = 'JSON 语法错误：${e.message}';
         _previewError = null;
         _preview = null;
+        _previewedJson = null;
+        _previewedConflictMode = null;
       });
       return;
     }
@@ -159,6 +167,8 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
       setState(() {
         _isPreviewing = false;
         _preview = res;
+        _previewedJson = jsonText;
+        _previewedConflictMode = conflictMode;
         _previewError = null;
       });
     } catch (e) {
@@ -166,6 +176,8 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
       setState(() {
         _isPreviewing = false;
         _preview = null;
+        _previewedJson = null;
+        _previewedConflictMode = null;
         _previewError = formatHubError(e, fallbackPrefix: '解析预览失败');
       });
     }
@@ -176,6 +188,11 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
     if (_syntaxError != null || _previewError != null) return false;
     final preview = _preview;
     if (preview == null || !preview.valid) return false;
+    final currentTrimmed = _jsonCtrl.text.trim();
+    if (_previewedJson != currentTrimmed ||
+        _previewedConflictMode != _conflictMode) {
+      return false;
+    }
     return preview.summary.actionableCount > 0;
   }
 
@@ -279,6 +296,14 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                       hint: _sampleHint,
                       minLines: 7,
                       maxLines: 10,
+                      style: .delta(
+                        contentTextStyle: .delta([
+                          .all(.delta(fontFamily: 'monospace')),
+                        ]),
+                        hintTextStyle: .delta([
+                          .all(.delta(fontFamily: 'monospace')),
+                        ]),
+                      ),
                     ),
                     if (_syntaxError != null || _previewError != null) ...[
                       const SizedBox(height: 10),
@@ -444,8 +469,8 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
                             mainAxisSize: MainAxisSize.min,
                             onPress: _canImport
                                 ? () => widget.onCommit(
-                                    _jsonCtrl.text.trim(),
-                                    _conflictMode,
+                                    _previewedJson!,
+                                    _previewedConflictMode!,
                                   )
                                 : null,
                             child: Text(_primaryButtonLabel()),

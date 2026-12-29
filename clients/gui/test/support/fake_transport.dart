@@ -4014,6 +4014,14 @@ class FakeTransport implements SuperAgentTransport {
     );
   }
 
+  Future<McpJsonImportResultView> Function({
+    required String json,
+    required bool dryRun,
+    required String conflictMode,
+    List<String>? selectedIds,
+  })?
+  onImportMcpJson;
+
   @override
   Future<McpJsonImportResultView> importMcpJson({
     required String json,
@@ -4024,6 +4032,14 @@ class FakeTransport implements SuperAgentTransport {
     calls.add(
       'integrations/import-json:${dryRun ? 'preview' : 'commit'}:$conflictMode',
     );
+    if (onImportMcpJson != null) {
+      return onImportMcpJson!(
+        json: json,
+        dryRun: dryRun,
+        conflictMode: conflictMode,
+        selectedIds: selectedIds,
+      );
+    }
     if (!user.admin) {
       throw const SuperAgentApiException(403, 'admin only');
     }
@@ -4047,6 +4063,12 @@ class FakeTransport implements SuperAgentTransport {
       final raw = decoded['mcpServers'];
       if (raw is! Map<String, dynamic>) {
         throw const SuperAgentApiException(400, 'mcpServers must be an object');
+      }
+      serverMap = raw;
+    } else if (decoded.containsKey('servers')) {
+      final raw = decoded['servers'];
+      if (raw is! Map<String, dynamic>) {
+        throw const SuperAgentApiException(400, 'servers must be an object');
       }
       serverMap = raw;
     } else {

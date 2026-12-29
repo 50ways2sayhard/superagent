@@ -10,11 +10,21 @@ import type {
   RedactedIntegrationView,
 } from '../domain/integration.ts'
 import {
+  isForbiddenObjectKey,
   isValidIntegrationId,
   normalizeIntegrationId,
   redactIntegrationConfig,
   validateIntegrationConfig,
 } from './integrations.ts'
+
+export const MAX_MCP_IMPORT_JSON_BYTES = 256 * 1024
+export const MAX_MCP_IMPORT_SERVERS = 64
+export const MAX_MCP_IMPORT_ARGS = 64
+export const MAX_MCP_IMPORT_ENV_ENTRIES = 64
+export const MAX_MCP_IMPORT_HEADER_ENTRIES = 32
+export const MAX_MCP_IMPORT_TOOL_RULES = 128
+export const MAX_MCP_IMPORT_STRING_LEN = 4096
+export const MAX_MCP_IMPORT_KEY_LEN = 128
 
 export interface ParsedMcpImportEntry {
   view: McpJsonImportEntryView
@@ -34,6 +44,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+function maskUrlEndpoint(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    const hasAuth = Boolean(parsed.username || parsed.password)
+    const authPrefix = hasAuth ? '***@' : ''
+    const querySuffix = parsed.search ? '?…' : ''
+    return `${parsed.protocol}//${authPrefix}${parsed.host}${parsed.pathname}${querySuffix}`
+  } catch {
+    return trimmed
+      .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@\s]+@/g, '$1***@')
+      .replace(/\?.*$/, '?…')
+  }
+}
+
 function formatEndpoint(settings: Record<string, unknown>, transport: 'stdio' | 'http'): string {
   if (transport === 'stdio') {
     const command = typeof settings.command === 'string' ? settings.command.trim() : ''
@@ -42,7 +68,66 @@ function formatEndpoint(settings: Record<string, unknown>, transport: 'stdio' | 
       : []
     return [command, ...args].filter(Boolean).join(' ')
   }
-  return typeof settings.url === 'string' ? settings.url.trim() : ''
+  return typeof settings.url === 'string' ? maskUrlEndpoint(settings.url) : ''
+}
+
+function validateEntryBounds(rawEntry: Record<string, unknown>): string | null {
+  const checkStrLen = (val: unknown, label: string): string | null => {
+    if (typeof val === 'string' && val.length > MAX_MCP_IMPORT_STRING_LEN) {
+      return `${label} exceeds maximum length of ${MAX_MCP_IMPORT_STRING_LEN} characters`
+    }
+    return null
+  }
+
+  for (const field of ['name', 'command', 'url'] as const) {
+    if (Object.hasOwn(rawEntry, field)) {
+      const err = checkStrLen(rawEntry[field], field)
+      if (err) return err
+    }
+  }
+
+  if (Object.hasOwn(rawEntry, 'args') && Array.isArray(rawEntry.args)) {
+    if (rawEntry.args.length > MAX_MCP_IMPORT_ARGS) {
+      return `args exceeds maximum count of ${MAX_MCP_IMPORT_ARGS}`
+    }
+    for (let i = 0; i < rawEntry.args.length; i++) {
+      const err = checkStrLen(rawEntry.args[i], `args[${i}]`)
+      if (err) return err
+    }
+  }
+
+  for (const [field, maxEntries] of [
+    ['env', MAX_MCP_IMPORT_ENV_ENTRIES],
+    ['headers', MAX_MCP_IMPORT_HEADER_ENTRIES],
+  ] as const) {
+    if (Object.hasOwn(rawEntry, field) && isPlainObject(rawEntry[field])) {
+      const mapEntries = Object.entries(rawEntry[field] as Record<string, unknown>)
+      if (mapEntries.length > maxEntries) {
+        return `${field} exceeds maximum count of ${maxEntries} entries`
+      }
+      for (const [k, v] of mapEntries) {
+        if (k.length > MAX_MCP_IMPORT_KEY_LEN) {
+          return `${field} key exceeds maximum length of ${MAX_MCP_IMPORT_KEY_LEN} characters`
+        }
+        const err = checkStrLen(v, `${field}.${k}`)
+        if (err) return err
+      }
+    }
+  }
+
+  for (const field of ['allowedTools', 'blockedTools'] as const) {
+    if (Object.hasOwn(rawEntry, field) && Array.isArray(rawEntry[field])) {
+      if (rawEntry[field].length > MAX_MCP_IMPORT_TOOL_RULES) {
+        return `${field} exceeds maximum count of ${MAX_MCP_IMPORT_TOOL_RULES}`
+      }
+      for (let i = 0; i < rawEntry[field].length; i++) {
+        const err = checkStrLen(rawEntry[field][i], `${field}[${i}]`)
+        if (err) return err
+      }
+    }
+  }
+
+  return null
 }
 
 function looksLikeSseUrl(rawUrl: unknown): boolean {
@@ -61,12 +146,12 @@ function resolveTransport(raw: Record<string, unknown>): {
   normalizedFrom?: 'sse'
   error?: string
 } {
-  const rawType =
-    typeof raw.type === 'string'
-      ? raw.type.trim().toLowerCase()
-      : typeof raw.transport === 'string'
-        ? raw.transport.trim().toLowerCase()
-        : ''
+  const rawTypeVal = Object.hasOwn(raw, 'type')
+    ? raw.type
+    : Object.hasOwn(raw, 'transport')
+      ? raw.transport
+      : undefined
+  const rawType = typeof rawTypeVal === 'string' ? rawTypeVal.trim().toLowerCase() : ''
 
   if (rawType === 'stdio') {
     return { transport: 'stdio' }
@@ -84,8 +169,12 @@ function resolveTransport(raw: Record<string, unknown>): {
     }
   }
 
-  const hasCommand = typeof raw.command === 'string' && raw.command.trim().length > 0
-  const hasUrl = typeof raw.url === 'string' && raw.url.trim().length > 0
+  const hasCommand =
+    Object.hasOwn(raw, 'command') &&
+    typeof raw.command === 'string' &&
+    raw.command.trim().length > 0
+  const hasUrl =
+    Object.hasOwn(raw, 'url') && typeof raw.url === 'string' && raw.url.trim().length > 0
   if (hasCommand) return { transport: 'stdio' }
   if (hasUrl) {
     return looksLikeSseUrl(raw.url)
@@ -106,6 +195,12 @@ function extractRawServerMap(input: {
   let root: unknown
 
   if (typeof input.json === 'string') {
+    if (Buffer.byteLength(input.json, 'utf8') > MAX_MCP_IMPORT_JSON_BYTES) {
+      return {
+        ok: false,
+        error: `JSON payload exceeds maximum size of ${MAX_MCP_IMPORT_JSON_BYTES} bytes (256 KiB)`,
+      }
+    }
     const trimmed = input.json.trim()
     if (!trimmed) {
       return { ok: false, error: 'json is required' }
@@ -127,7 +222,7 @@ function extractRawServerMap(input: {
     if (!isPlainObject(input.servers)) {
       return { ok: false, error: 'servers must be an object' }
     }
-    root = { mcpServers: input.servers }
+    root = { servers: input.servers }
   } else {
     return { ok: false, error: 'json or mcpServers object is required' }
   }
@@ -137,17 +232,29 @@ function extractRawServerMap(input: {
   }
 
   let serverMap: Record<string, unknown>
-  if ('mcpServers' in root) {
+  if (Object.hasOwn(root, 'mcpServers')) {
     if (!isPlainObject(root.mcpServers)) {
       return { ok: false, error: 'mcpServers must be an object' }
     }
     serverMap = root.mcpServers
+  } else if (Object.hasOwn(root, 'servers')) {
+    if (!isPlainObject(root.servers)) {
+      return { ok: false, error: 'servers must be an object' }
+    }
+    serverMap = root.servers
   } else {
     serverMap = root
   }
 
-  if (Object.keys(serverMap).length === 0) {
+  const serverKeys = Object.keys(serverMap)
+  if (serverKeys.length === 0) {
     return { ok: false, error: 'No MCP servers found in JSON' }
+  }
+  if (serverKeys.length > MAX_MCP_IMPORT_SERVERS) {
+    return {
+      ok: false,
+      error: `Too many MCP servers in import payload (${serverKeys.length}, max ${MAX_MCP_IMPORT_SERVERS})`,
+    }
   }
 
   return { ok: true, map: serverMap }
@@ -197,8 +304,29 @@ export function parseMcpJsonImport(
   const entries: ParsedMcpImportEntry[] = []
 
   for (const [sourceKey, rawEntry] of Object.entries(extracted.map)) {
-    const normalizedId = normalizeIntegrationId(sourceKey)
     const notices: string[] = []
+
+    if (isForbiddenObjectKey(sourceKey)) {
+      entries.push({
+        view: {
+          sourceKey,
+          id: '',
+          name: sourceKey.trim() || sourceKey,
+          transport: null,
+          endpoint: '',
+          envKeys: [],
+          headerKeys: [],
+          conflict: false,
+          action: 'error',
+          status: 'error',
+          notices,
+          error: `forbidden server ID "${sourceKey}"`,
+        },
+      })
+      continue
+    }
+
+    const normalizedId = normalizeIntegrationId(sourceKey)
 
     if (!isValidIntegrationId(normalizedId)) {
       entries.push({
@@ -271,9 +399,31 @@ export function parseMcpJsonImport(
     }
 
     const displayName =
-      typeof rawEntry.name === 'string' && rawEntry.name.trim()
+      Object.hasOwn(rawEntry, 'name') && typeof rawEntry.name === 'string' && rawEntry.name.trim()
         ? rawEntry.name.trim()
         : sourceKey.trim() || normalizedId
+
+    const boundsError = validateEntryBounds(rawEntry)
+    if (boundsError) {
+      entries.push({
+        view: {
+          sourceKey,
+          id: normalizedId,
+          name: displayName.slice(0, 128),
+          transport: null,
+          endpoint: '',
+          envKeys: [],
+          headerKeys: [],
+          conflict,
+          ...(existingKind ? { existingKind } : {}),
+          action: 'error',
+          status: 'error',
+          notices,
+          error: boundsError,
+        },
+      })
+      continue
+    }
 
     const resolvedTransport = resolveTransport(rawEntry)
     if (!resolvedTransport.transport) {
@@ -301,46 +451,87 @@ export function parseMcpJsonImport(
       notices.push('SSE transport mapped to HTTP')
     }
 
+    const rawEnabled = Object.hasOwn(rawEntry, 'enabled') ? rawEntry.enabled : undefined
+    const rawDisabled = Object.hasOwn(rawEntry, 'disabled') ? rawEntry.disabled : undefined
+    let entryValidationError: string | undefined
+
+    if (rawEnabled !== undefined && typeof rawEnabled !== 'boolean') {
+      entryValidationError = `integration "${normalizedId}": enabled must be a boolean`
+    } else if (rawDisabled !== undefined && typeof rawDisabled !== 'boolean') {
+      entryValidationError = `integration "${normalizedId}": disabled must be a boolean`
+    }
+
     const enabled =
-      rawEntry.enabled !== undefined
-        ? Boolean(rawEntry.enabled)
-        : rawEntry.disabled === true
-          ? false
+      typeof rawEnabled === 'boolean'
+        ? rawEnabled
+        : typeof rawDisabled === 'boolean'
+          ? !rawDisabled
           : true
 
-    const accessMode =
-      rawEntry.accessMode === undefined ||
-      rawEntry.accessMode === null ||
-      rawEntry.accessMode === ''
-        ? 'read_only'
-        : rawEntry.accessMode
+    // Bulk JSON import always enforces read_only access mode to prevent silent privilege escalation
+    // from pasted third-party snippets; admins can edit individual servers afterward if needed.
+    const rawAccessMode = Object.hasOwn(rawEntry, 'accessMode') ? rawEntry.accessMode : undefined
+    if (
+      !entryValidationError &&
+      rawAccessMode !== undefined &&
+      rawAccessMode !== null &&
+      rawAccessMode !== ''
+    ) {
+      if (rawAccessMode === 'read_write') {
+        notices.push('accessMode "read_write" is downgraded to "read_only" on bulk import')
+      } else if (rawAccessMode !== 'read_only') {
+        entryValidationError = `integration "${normalizedId}": mcp.accessMode must be "read_only" or "read_write"`
+      }
+    }
+    const accessMode = 'read_only' as const
 
-    const timeoutMs =
-      rawEntry.timeoutMs !== undefined
-        ? rawEntry.timeoutMs
-        : rawEntry.timeout !== undefined
-          ? rawEntry.timeout
-          : undefined
+    // Both `timeoutMs` and `timeout` are validated in milliseconds (1000..300000).
+    const rawTimeout = Object.hasOwn(rawEntry, 'timeoutMs')
+      ? rawEntry.timeoutMs
+      : Object.hasOwn(rawEntry, 'timeout')
+        ? rawEntry.timeout
+        : undefined
+    let timeoutMs: number | undefined
+    if (!entryValidationError && rawTimeout !== undefined && rawTimeout !== null) {
+      if (typeof rawTimeout !== 'number' || !Number.isFinite(rawTimeout)) {
+        entryValidationError = `integration "${normalizedId}": timeout/timeoutMs must be a finite number in milliseconds (1000-300000)`
+      } else {
+        timeoutMs = rawTimeout
+      }
+    }
 
     const rawSettings: Record<string, unknown> = {
       transport: resolvedTransport.transport,
       accessMode,
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-      ...(rawEntry.allowedTools !== undefined ? { allowedTools: rawEntry.allowedTools } : {}),
-      ...(rawEntry.blockedTools !== undefined ? { blockedTools: rawEntry.blockedTools } : {}),
+      ...(Object.hasOwn(rawEntry, 'allowedTools') && rawEntry.allowedTools !== undefined
+        ? { allowedTools: rawEntry.allowedTools }
+        : {}),
+      ...(Object.hasOwn(rawEntry, 'blockedTools') && rawEntry.blockedTools !== undefined
+        ? { blockedTools: rawEntry.blockedTools }
+        : {}),
     }
 
     if (resolvedTransport.transport === 'stdio') {
       rawSettings.command = rawEntry.command
-      if (rawEntry.args !== undefined) rawSettings.args = rawEntry.args
-      if (rawEntry.env !== undefined) rawSettings.env = rawEntry.env
+      if (Object.hasOwn(rawEntry, 'args') && rawEntry.args !== undefined) {
+        rawSettings.args = rawEntry.args
+      }
+      if (Object.hasOwn(rawEntry, 'env') && rawEntry.env !== undefined) {
+        rawSettings.env = rawEntry.env
+      }
     } else {
       rawSettings.url = rawEntry.url
-      if (rawEntry.headers !== undefined) rawSettings.headers = rawEntry.headers
+      if (Object.hasOwn(rawEntry, 'headers') && rawEntry.headers !== undefined) {
+        rawSettings.headers = rawEntry.headers
+      }
     }
 
     let validated: IntegrationConfig
     try {
+      if (entryValidationError) {
+        throw new Error(entryValidationError)
+      }
       validated = validateIntegrationConfig({
         id: normalizedId,
         kind: 'mcp',
@@ -359,16 +550,18 @@ export function parseMcpJsonImport(
             ? { normalizedFrom: resolvedTransport.normalizedFrom }
             : {}),
           endpoint: formatEndpoint(rawSettings, resolvedTransport.transport),
-          envKeys: isPlainObject(rawEntry.env)
-            ? Object.keys(rawEntry.env)
-                .map((k) => k.trim())
-                .filter(Boolean)
-            : [],
-          headerKeys: isPlainObject(rawEntry.headers)
-            ? Object.keys(rawEntry.headers)
-                .map((k) => k.trim())
-                .filter(Boolean)
-            : [],
+          envKeys:
+            Object.hasOwn(rawEntry, 'env') && isPlainObject(rawEntry.env)
+              ? Object.keys(rawEntry.env)
+                  .map((k) => k.trim())
+                  .filter(Boolean)
+              : [],
+          headerKeys:
+            Object.hasOwn(rawEntry, 'headers') && isPlainObject(rawEntry.headers)
+              ? Object.keys(rawEntry.headers)
+                  .map((k) => k.trim())
+                  .filter(Boolean)
+              : [],
           conflict,
           ...(existingKind ? { existingKind } : {}),
           action: 'error',

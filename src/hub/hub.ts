@@ -700,6 +700,11 @@ export interface Hub extends Inspector {
     cfg: IntegrationConfig,
     opts?: IntegrationSaveOptions,
   ): Promise<RedactedIntegrationView>
+  saveIntegrationsBatch(
+    by: string,
+    cfgs: readonly IntegrationConfig[],
+    opts?: IntegrationSaveOptions,
+  ): Promise<RedactedIntegrationView[]>
   deleteIntegration(
     by: string,
     id: string,
@@ -3150,6 +3155,34 @@ export function openHub(opts: HubOptions): Hub {
     return saved
   }
 
+  const saveIntegrationsBatch = async (
+    by: string,
+    cfgs: readonly IntegrationConfig[],
+    saveOpts?: IntegrationSaveOptions,
+  ) => {
+    if (!c.integrations) throw new Error('integrations are not enabled on this hub')
+    if (cfgs.length === 0) return []
+    const savedList = c.integrations.saveBatch
+      ? await c.integrations.saveBatch(by, cfgs, saveOpts)
+      : await (async () => {
+          const out: RedactedIntegrationView[] = []
+          for (const cfg of cfgs) {
+            out.push(await c.integrations!.save(by, cfg, saveOpts))
+          }
+          return out
+        })()
+    for (const saved of savedList) {
+      journal(
+        c,
+        'integration.saved',
+        { ref: saved.id },
+        { by, kind: saved.kind, enabled: saved.enabled },
+      )
+    }
+    // Note: c.integrations.saveBatch already emits a single subscribeChanged -> notifyChange({ kind: 'integrations' }).
+    return savedList
+  }
+
   const deleteIntegration = async (by: string, id: string, delOpts?: { force?: boolean }) => {
     if (!c.integrations)
       return { ok: false as const, status: 501, error: 'integrations are not enabled on this hub' }
@@ -4033,6 +4066,7 @@ export function openHub(opts: HubOptions): Hub {
     handleIntegrationAuthCallback,
     logoutIntegrationAuth,
     saveIntegration,
+    saveIntegrationsBatch,
     deleteIntegration,
     testIntegration,
     syncIntegrations,
@@ -4261,6 +4295,7 @@ export function openHub(opts: HubOptions): Hub {
     handleIntegrationAuthCallback,
     logoutIntegrationAuth,
     saveIntegration,
+    saveIntegrationsBatch,
     deleteIntegration,
     testIntegration,
     syncIntegrations,
