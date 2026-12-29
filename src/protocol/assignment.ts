@@ -64,6 +64,9 @@ export interface AssignmentSpec {
   prompt: string
   context: ContextItem[]
   resumeRef?: string
+  // Prior persisted cumulative session cost for `resumeRef`, used after Runner/Hub restart
+  // to compute per-run cost delta for cumulative adapters (e.g. Claude Code).
+  priorSessionCostUsd?: number
   // Which of the Executor's Profiles Placement chose (workers.yaml `profiles:`, §8.4).
   profileId?: string
   // Capability class for this run (e.g. coder.high, reviewer.readonly).

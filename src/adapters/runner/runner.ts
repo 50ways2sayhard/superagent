@@ -132,7 +132,17 @@ export class Runner implements Executor {
   cancelled = false
   events?: ExecutorEvents
   // Last observed cumulative session cost per session ref (used to compute per-run delta on --resume).
+  // Maintained in true LRU order (delete + set on read/write) capped at 500 entries.
   private sessionCostBaselines = new Map<string, number>()
+
+  private recordSessionCostBaseline(ref: string, costUsd: number): void {
+    this.sessionCostBaselines.delete(ref)
+    this.sessionCostBaselines.set(ref, costUsd)
+    if (this.sessionCostBaselines.size > 500) {
+      const oldest = this.sessionCostBaselines.keys().next().value
+      if (oldest !== undefined) this.sessionCostBaselines.delete(oldest)
+    }
+  }
 
   constructor(opts: RunnerOptions) {
     this.agents = opts.agents ?? {}
@@ -516,15 +526,34 @@ export class Runner implements Executor {
         const activeProfile = this.profiles?.find((p) => p.id === entry.profile)
         const maxCostUsd = activeProfile?.maxCostUsd
         const maxTurns = activeProfile?.maxTurns
-        const baselineCostUsd = spec.resumeRef
-          ? (this.sessionCostBaselines.get(spec.resumeRef) ?? 0)
-          : 0
+        let baselineCostUsd: number | undefined
+        if (spec.resumeRef) {
+          const cached = this.sessionCostBaselines.get(spec.resumeRef)
+          if (cached !== undefined) {
+            this.recordSessionCostBaseline(spec.resumeRef, cached)
+            baselineCostUsd = cached
+          } else if (
+            spec.priorSessionCostUsd !== undefined &&
+            Number.isFinite(spec.priorSessionCostUsd) &&
+            spec.priorSessionCostUsd >= 0
+          ) {
+            baselineCostUsd = spec.priorSessionCostUsd
+            this.recordSessionCostBaseline(spec.resumeRef, spec.priorSessionCostUsd)
+          }
+        } else {
+          baselineCostUsd = 0
+        }
         let turns = 0
         let sawUsageInTurn = false
         let currentSessionRef = handle.ref
         const effectiveRunCostUsd = (u: RunSummary['usage']): number | undefined => {
           if (u?.costUsd === undefined) return undefined
-          return u.cumulative ? Math.max(0, u.costUsd - baselineCostUsd) : u.costUsd
+          if (!u.cumulative) return u.costUsd
+          // On a cold Runner restart with no in-memory baseline or Hub-seeded priorSessionCostUsd,
+          // we cannot separate prior session spend from this run's spend; rely on the CLI's native
+          // `--max-budget-usd` for this invocation and record the cumulative baseline at run end.
+          if (baselineCostUsd === undefined) return undefined
+          return Math.max(0, u.costUsd - baselineCostUsd)
         }
         const enforceBudget = async (nextTurns = turns): Promise<boolean> => {
           const budgetError = checkBudgetExceeded({
@@ -706,11 +735,7 @@ export class Runner implements Executor {
         if (usage?.cumulative && usage.costUsd !== undefined) {
           const ref = currentSessionRef || handle.ref
           if (ref) {
-            this.sessionCostBaselines.set(ref, usage.costUsd)
-            if (this.sessionCostBaselines.size > 500) {
-              const oldest = this.sessionCostBaselines.keys().next().value
-              if (oldest !== undefined) this.sessionCostBaselines.delete(oldest)
-            }
+            this.recordSessionCostBaseline(ref, usage.costUsd)
           }
         }
       } catch (e) {

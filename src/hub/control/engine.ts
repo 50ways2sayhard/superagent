@@ -2882,7 +2882,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const profileArgs =
           args.args !== undefined ? args.args.filter((a) => a.length > 0) : existing?.args
         const piProvider =
-          args.piProvider !== undefined ? args.piProvider.trim() || undefined : existing?.piProvider
+          args.piProvider !== undefined
+            ? args.piProvider.trim() || undefined
+            : agent === 'pi'
+              ? existing?.piProvider
+              : undefined
 
         const candidateBase: ProfileInfo = {
           id,
@@ -2892,8 +2896,12 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           ...(capabilities?.length ? { capabilities } : {}),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
-          ...(existing?.permissionMode ? { permissionMode: existing.permissionMode } : {}),
-          ...(existing?.sandboxPolicy ? { sandboxPolicy: existing.sandboxPolicy } : {}),
+          ...(agent === 'claude_code' && existing?.permissionMode
+            ? { permissionMode: existing.permissionMode }
+            : {}),
+          ...(agent === 'codex' && existing?.sandboxPolicy
+            ? { sandboxPolicy: existing.sandboxPolicy }
+            : {}),
           ...(bin ? { bin } : {}),
           ...(profileArgs?.length ? { args: profileArgs } : {}),
           ...(piProvider ? { piProvider } : {}),

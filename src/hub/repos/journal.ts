@@ -429,6 +429,37 @@ export function listAssignmentEndedRowsSince(db: Db, afterSeq = 0): AssignmentEn
   }))
 }
 
+export function getLatestCumulativeSessionCostUsd(db: Db, sessionRef: string): number | undefined {
+  const row = db
+    .prepare(
+      `SELECT j.data
+         FROM journal j
+         JOIN assignment a ON a.id = j.assignment_id
+        WHERE j.kind = 'assignment.ended'
+          AND a.session_ref = ?
+          AND json_extract(j.data, '$.usage.cumulative') = 1
+          AND json_extract(j.data, '$.usage.costUsd') IS NOT NULL
+        ORDER BY j.seq DESC
+        LIMIT 1`,
+    )
+    .get(sessionRef) as { data: string } | undefined
+  if (!row) return undefined
+  try {
+    const parsed = JSON.parse(row.data) as { usage?: { costUsd?: unknown; cumulative?: unknown } }
+    if (
+      parsed.usage?.cumulative === true &&
+      typeof parsed.usage.costUsd === 'number' &&
+      Number.isFinite(parsed.usage.costUsd) &&
+      parsed.usage.costUsd >= 0
+    ) {
+      return parsed.usage.costUsd
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
 export function countJournalByKind(db: Db, kind: string): number {
   return (db.prepare('SELECT COUNT(*) AS n FROM journal WHERE kind = ?').get(kind) as { n: number })
     .n

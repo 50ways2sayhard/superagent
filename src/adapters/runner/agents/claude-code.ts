@@ -159,12 +159,14 @@ export class ClaudeCodeAdapter extends CliAgent {
         ? ['--permission-mode', this.permissionMode]
         : []
     // Budget caps (`--max-budget-usd <usd>`, `--max-turns <n>`) follow the Claude Code 2.1.332
-    // `-p --output-format stream-json` CLI contract: on limit hit, Claude emits a terminal `result`
-    // frame with `subtype: 'error_max_budget_usd'` or `'error_max_turns'` (often with
-    // `is_error: false` and empty `result` text) alongside `total_cost_usd`/`modelUsage`/`num_turns`.
-    // Note: `--max-budget-usd` caps the single CLI invocation while `total_cost_usd` in `result`
-    // is session-cumulative across `--resume` (verified on 2.1.311; Runner subtracts the prior
-    // session baseline when checking per-run `maxCostUsd`).
+    // `-p --output-format stream-json` CLI contract (live CLI smoke verification for
+    // `--max-budget-usd` / `--max-turns` still awaits a non-sandbox environment): on limit hit,
+    // Claude emits a terminal `result` frame with `subtype: 'error_max_budget_usd'` or
+    // `'error_max_turns'` (often with `is_error: false` and empty `result` text) alongside
+    // `total_cost_usd`/`modelUsage`/`num_turns`.
+    // Note: `--max-budget-usd` caps the single CLI invocation, while `total_cost_usd` in `result`
+    // is session-cumulative across `--resume` (cumulative reporting verified on 2.1.311; Runner
+    // subtracts the prior session baseline when checking per-run `maxCostUsd`).
     const budgetArgs = [
       ...(this.maxCostUsd !== undefined &&
       extractClaudeMaxBudgetUsdArg(effectiveExtraArgs) === undefined

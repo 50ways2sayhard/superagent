@@ -9,6 +9,7 @@ import type {
   ProfileInfo,
 } from '../../src/protocol/assignment.ts'
 import { ClaudeCodeAdapter } from '../../src/adapters/runner/agents/claude-code.ts'
+import { classifyError } from '../../src/adapters/runner/agents/cli-agent.ts'
 import { CodexAdapter } from '../../src/adapters/runner/agents/codex.ts'
 import { PiAdapter } from '../../src/adapters/runner/agents/pi.ts'
 import { Runner } from '../../src/adapters/runner/runner.ts'
@@ -16,7 +17,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { GuiEvent } from '../../src/adapters/sources/gui.ts'
 import { openHub } from '../../src/hub/hub.ts'
 import type { MainSession } from '../../src/hub/session/main-session.ts'
-import { ScriptedAgent, defaultClientSources, tempDbPath } from '../support/fakes.ts'
+import { defaultClientSources, tempDbPath } from '../support/fakes.ts'
 import { tempDir } from '../support/tmp.ts'
 
 const READY_REPORT = '```superagent-report\n{"status":"ready","summary":"Done"}\n```'
@@ -502,34 +503,157 @@ console.log(JSON.stringify({ type: 'message_end', message: { role: 'assistant', 
   assert.equal(reports.length, 1)
 })
 
-test('Hub does not schedule retries when a worker run fails with budget-exceeded environment error', async (t) => {
-  let launchCount = 0
-  const agent = new ScriptedAgent(() => {
-    launchCount++
-    return [
-      {
-        type: 'error',
-        kind: 'environment',
-        message: 'Budget exceeded for profile default: cost $2.5000 exceeded max_cost_usd ($2.00).',
-      },
-    ]
+test('Runner handles cold restart on resumed Claude sessions via priorSessionCostUsd or safe fallback, and uses true LRU eviction', async () => {
+  const outDir = tempDir('sa-claude-cold-restart-')
+  const stepFile = join(outDir, 'step.txt')
+  writeFileSync(stepFile, '0')
+  const bin = makeFakeStreamingCli(
+    `
+const fs = require('fs');
+const step = Number(fs.readFileSync(${JSON.stringify(stepFile)}, 'utf8')) + 1;
+fs.writeFileSync(${JSON.stringify(stepFile)}, String(step));
+// Step 1 (cold restart with priorSessionCostUsd=2.50): cumulative $2.55 -> delta $0.05 <= $2.00 -> succeeds.
+// Step 2 (follow-up on same cold runner): cumulative $4.80 -> delta $2.25 > $2.00 -> fails.
+// Step 3 (cold restart WITHOUT priorSessionCostUsd): cumulative $2.55 -> no baseline, does not falsely fail; seeds baseline $2.55.
+// Step 4 (next follow-up after step 3): cumulative $4.80 -> delta $2.25 > $2.00 -> fails.
+const totals = { 1: 2.55, 2: 4.80, 3: 2.55, 4: 4.80 };
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-cold-1' }));
+console.log(JSON.stringify({
+  type: 'result',
+  subtype: 'success',
+  is_error: false,
+  num_turns: 1,
+  result: ${JSON.stringify(READY_REPORT)},
+  modelUsage: { m1: { inputTokens: 1000, outputTokens: 200 } },
+  total_cost_usd: totals[step],
+}));
+`,
+    'claude',
+  )
+
+  const profile: ProfileInfo = {
+    id: 'claude-cold',
+    agent: 'claude_code',
+    provider: { name: 'anthropic', kind: 'approved_saas' },
+    satisfies: ['coder.high'],
+    bin,
+    maxCostUsd: 2.0,
+  }
+
+  // Cold Runner #1: seeded via Hub-persisted priorSessionCostUsd = 2.50.
+  const coldRunner1 = new Runner({
+    workRoot: tempDir('sa-workroot-cold1-'),
+    agents: { [profile.id]: new ClaudeCodeAdapter({ bin, maxCostUsd: 2.0 }) },
+    profiles: [profile],
   })
+  const r1 = await runWithRunner(
+    coldRunner1,
+    makeSpec(profile.id, 'A-cold-1', { resumeRef: 's-cold-1', priorSessionCostUsd: 2.5 }),
+  )
+  assert.equal(r1.outcome.reason, 'turn_end')
+  assert.equal(r1.reports.length, 1)
+
+  const r2 = await runWithRunner(
+    coldRunner1,
+    makeSpec(profile.id, 'A-cold-2', { resumeRef: 's-cold-1' }),
+  )
+  assert.equal(r2.outcome.reason, 'error')
+  assert.equal(r2.outcome.kind, 'environment')
+  assert.match(r2.outcome.message, /Budget exceeded.*\$2\.2500 exceeded max_cost_usd/)
+  assert.equal(r2.reports.length, 0)
+
+  // Cold Runner #2: no in-memory baseline and no priorSessionCostUsd -> must not falsely fail valid follow-up.
+  const coldRunner2 = new Runner({
+    workRoot: tempDir('sa-workroot-cold2-'),
+    agents: { [profile.id]: new ClaudeCodeAdapter({ bin, maxCostUsd: 2.0 }) },
+    profiles: [profile],
+  })
+  const r3 = await runWithRunner(
+    coldRunner2,
+    makeSpec(profile.id, 'A-cold-3', { resumeRef: 's-cold-1' }),
+  )
+  assert.equal(r3.outcome.reason, 'turn_end')
+  assert.equal(r3.reports.length, 1)
+
+  // Subsequent follow-up on coldRunner2 now has baseline 2.55 and catches delta 2.25 > 2.00.
+  const r4 = await runWithRunner(
+    coldRunner2,
+    makeSpec(profile.id, 'A-cold-4', { resumeRef: 's-cold-1' }),
+  )
+  assert.equal(r4.outcome.reason, 'error')
+  assert.equal(r4.outcome.kind, 'environment')
+  assert.match(r4.outcome.message, /Budget exceeded.*\$2\.2500 exceeded max_cost_usd/)
+  assert.equal(r4.reports.length, 0)
+
+  // True LRU check: updating an existing key moves it to most-recently-used so it is not evicted first.
+  const lruRunner = coldRunner2 as unknown as {
+    sessionCostBaselines: Map<string, number>
+    recordSessionCostBaseline: (ref: string, cost: number) => void
+  }
+  lruRunner.sessionCostBaselines.clear()
+  lruRunner.recordSessionCostBaseline('active-session', 1.0)
+  for (let i = 0; i < 499; i++) {
+    lruRunner.recordSessionCostBaseline(`other-${i}`, 0.1)
+  }
+  // Refresh active-session before adding 1 more session that triggers eviction at size > 500.
+  lruRunner.recordSessionCostBaseline('active-session', 1.25)
+  lruRunner.recordSessionCostBaseline('other-500', 0.1)
+  assert.equal(lruRunner.sessionCostBaselines.size, 500)
+  assert.equal(lruRunner.sessionCostBaselines.get('active-session'), 1.25)
+  assert.equal(lruRunner.sessionCostBaselines.has('other-0'), false)
+})
+
+test('classifyError prioritizes budget/turn limit patterns over quota', () => {
+  const budgetLimitReached = classifyError('Budget limit reached')
+  assert.equal(budgetLimitReached.kind, 'environment')
+
+  const reachedMaxBudget = classifyError('Reached maximum budget ($2.00)')
+  assert.equal(reachedMaxBudget.kind, 'environment')
+
+  const reachedMaxTurns = classifyError('Reached max turns (10)')
+  assert.equal(reachedMaxTurns.kind, 'environment')
+
+  const realQuota = classifyError('Usage limit reached|1700000000')
+  assert.equal(realQuota.kind, 'quota')
+  assert.equal(realQuota.retryAt, 1700000000 * 1000)
+})
+
+test('Hub does not schedule retries when a ClaudeCodeAdapter worker run hits max_budget_usd', async (t) => {
+  const countFile = join(tempDir('sa-hub-budget-count-'), 'launches.txt')
+  writeFileSync(countFile, '')
+  const bin = makeFakeStreamingCli(
+    `
+const fs = require('fs');
+fs.appendFileSync(${JSON.stringify(countFile)}, '1\\n');
+console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-hub-budget-1' }));
+console.log(JSON.stringify({
+  type: 'result',
+  subtype: 'error_max_budget_usd',
+  is_error: false,
+  num_turns: 3,
+  result: '',
+  modelUsage: { m1: { inputTokens: 1200, outputTokens: 300 } },
+  total_cost_usd: 2.50,
+}));
+`,
+    'claude',
+  )
   const dbPath = tempDbPath()
   const workRoot = tempDir('sa-hub-budget-')
+  const profile: ProfileInfo = {
+    id: 'default',
+    agent: 'claude_code',
+    provider: { name: 'anthropic', kind: 'approved_saas' },
+    capabilities: ['tools:write'],
+    model: 'claude-sonnet-4-5',
+    satisfies: ['coder.high'],
+    bin,
+    maxCostUsd: 2.0,
+  }
   const runner = new Runner({
     workRoot,
-    agent,
-    profiles: [
-      {
-        id: 'default',
-        agent: 'claude_code',
-        provider: { name: 'anthropic', kind: 'approved_saas' },
-        capabilities: ['tools:write'],
-        model: 'claude-sonnet-4-5',
-        satisfies: ['coder.high'],
-        maxCostUsd: 2.0,
-      },
-    ],
+    agents: { [profile.id]: new ClaudeCodeAdapter({ bin, maxCostUsd: 2.0 }) },
+    profiles: [profile],
   })
   let engineRef: Parameters<NonNullable<MainSession['bind']>>[0] | undefined
   const session: MainSession = {
@@ -571,7 +695,8 @@ test('Hub does not schedule retries when a worker run fails with budget-exceeded
   await runner.idle()
   await hub.drain()
 
-  assert.equal(launchCount, 1, 'budget-exceeded environment error must not trigger retries')
+  const launches = readFileSync(countFile, 'utf8').trim().split('\n').filter(Boolean).length
+  assert.equal(launches, 1, 'budget-exceeded Claude run must not trigger retries')
   const retryEffects = db.prepare("SELECT * FROM effect WHERE kind = 'retry'").all()
   assert.equal(
     retryEffects.length,

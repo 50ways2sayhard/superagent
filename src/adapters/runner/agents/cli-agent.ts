@@ -294,6 +294,11 @@ export abstract class CliAgent implements AgentAdapter {
     } finally {
       if (!recordedExit) {
         recordedExit = true
+        if (child.exitCode === null && child.signalCode === null && !h.cancelled) {
+          // Consumer exited abnormally (e.g. threw inside `for await`) without cancelling;
+          // terminate the child so awaiting exit cannot hang forever.
+          await this.cancel(h)
+        }
         const code =
           child.exitCode !== null || child.signalCode !== null ? child.exitCode : await exited
         archive?.exit(code)
@@ -344,8 +349,11 @@ export function parseReport(text: string): Extract<AgentEvent, { type: 'report' 
   }
 }
 
+const BUDGET_OR_TURN_LIMIT_ERROR =
+  /error_max_turns|error_max_budget_usd|exceeded (?:the )?max(?:imum)? (?:budget|turns)|reached max(?:imum)? (?:budget|turns)|budget (?:limit )?(?:exceeded|reached)|max(?:_budget_usd|_turns) exceeded/i
+
 const ENVIRONMENT_ERROR =
-  /model is no longer available|switch to a different model|model\s+\S+\s+not found|unsupported model|invalid model|not logged in|please log in|authentication_error|invalid[_ ]api[_ ]key|credit balance is too low|local directory not found|local path is not a directory|\bENOENT\b|\bEACCES\b|unknown option|unrecognized option|invalid_request_error|permission_error|not_found_error|invalid git clone arguments|repository not found|could not read from remote repository|authentication failed|error_max_turns|error_max_budget_usd|exceeded (?:the )?max(?:imum)? (?:budget|turns)|reached max(?:imum)? turns|budget (?:limit )?exceeded|max(?:_budget_usd|_turns) exceeded/i
+  /model is no longer available|switch to a different model|model\s+\S+\s+not found|unsupported model|invalid model|not logged in|please log in|authentication_error|invalid[_ ]api[_ ]key|credit balance is too low|local directory not found|local path is not a directory|\bENOENT\b|\bEACCES\b|unknown option|unrecognized option|invalid_request_error|permission_error|not_found_error|invalid git clone arguments|repository not found|could not read from remote repository|authentication failed/i
 
 // Usage / rate limits wait for the reset instead of burning retries (§12). Message shapes are
 // best-effort per CLI; "...|<epoch seconds>" carries a reset time.
@@ -353,6 +361,11 @@ export function classifyError(
   message: string,
   quota = /usage limit|limit reached|rate limit|\b429\b/i,
 ): Extract<AgentEvent, { type: 'error' }> {
+  // Check budget/turn limit errors before `quota` so messages like "Budget limit reached" or
+  // "Reached maximum budget ($2.00)" are never misclassified and retried as quota/rate limits.
+  if (BUDGET_OR_TURN_LIMIT_ERROR.test(message)) {
+    return { type: 'error', message, kind: 'environment' }
+  }
   if (quota.test(message)) {
     const epoch = /\|(\d{9,})\s*$/.exec(message)
     return {

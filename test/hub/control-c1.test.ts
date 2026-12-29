@@ -1114,3 +1114,101 @@ test('sa_executors masks env in delete/upsert proposals, never stores plaintext 
   assert.equal(afterL2.env?.ANTHROPIC_API_KEY, secretVal)
   assert.equal(afterL2.env?.CUSTOM_BASE, 'https://gw.internal')
 })
+
+test('sa_executors(upsert) strips incompatible permissionMode, sandboxPolicy, and piProvider when switching agent', async (t) => {
+  const { hub, db, session, runner } = makeHub()
+  t.after(async () => {
+    db.close()
+    await hub.close()
+  })
+
+  hub.setProfiles('alice', [
+    ...PROFILES,
+    {
+      id: 'switchable',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      model: 'claude-sonnet-4-5',
+      permissionMode: 'acceptEdits',
+      maxCostUsd: 4.0,
+      maxTurns: 25,
+    },
+  ])
+
+  hub.receive(guiDirect('alice', '切换执行器类型', 'req-exec-switch'))
+  const tid = (
+    db
+      .prepare(
+        "SELECT id FROM trigger WHERE disposition = 'queued' ORDER BY received_at DESC LIMIT 1",
+      )
+      .get() as { id: string }
+  ).id
+  const ctrl = session.engine.control!
+
+  // Switch claude_code (with permissionMode: 'acceptEdits') -> codex; confirm must pass validateProfiles().
+  const toCodex = (await ctrl.executors(tid, {
+    action: 'upsert',
+    id: 'switchable',
+    agent: 'codex',
+    providerName: 'openai',
+    model: 'o3',
+  })) as { ok: boolean; status: string; proposalId: string }
+  assert.equal(toCodex.ok, true)
+  assert.equal(toCodex.status, 'proposal_created')
+
+  const confirmedCodex = await ctrl.confirmProposal(toCodex.proposalId, {
+    login: 'alice',
+    admin: true,
+  })
+  assert.equal(confirmedCodex.ok, true)
+  const afterCodex = runner.profiles?.find((p) => p.id === 'switchable')
+  assert.ok(afterCodex)
+  assert.equal(afterCodex.agent, 'codex')
+  assert.equal(afterCodex.permissionMode, undefined)
+  assert.equal(afterCodex.maxCostUsd, 4.0)
+  assert.equal(afterCodex.maxTurns, 25)
+
+  // Seed sandboxPolicy on the codex profile, then switch codex -> pi (with piProvider) -> claude_code.
+  hub.setProfiles(
+    'alice',
+    (runner.profiles ?? []).map((p) =>
+      p.id === 'switchable' ? { ...p, sandboxPolicy: 'workspace-write' as const } : p,
+    ),
+  )
+  const toPi = (await ctrl.executors(tid, {
+    action: 'upsert',
+    id: 'switchable',
+    agent: 'pi',
+    providerName: 'corp-llm',
+    piProvider: 'openai-compat',
+    model: 'qwen-3',
+  })) as { ok: boolean; status: string; proposalId: string }
+  assert.equal(toPi.ok, true)
+  const confirmedPi = await ctrl.confirmProposal(toPi.proposalId, { login: 'alice', admin: true })
+  assert.equal(confirmedPi.ok, true)
+  const afterPi = runner.profiles?.find((p) => p.id === 'switchable')
+  assert.ok(afterPi)
+  assert.equal(afterPi.agent, 'pi')
+  assert.equal(afterPi.sandboxPolicy, undefined)
+  assert.equal(afterPi.piProvider, 'openai-compat')
+
+  const toClaude = (await ctrl.executors(tid, {
+    action: 'upsert',
+    id: 'switchable',
+    agent: 'claude_code',
+    providerName: 'anthropic',
+    model: 'claude-sonnet-4-5',
+  })) as { ok: boolean; status: string; proposalId: string }
+  assert.equal(toClaude.ok, true)
+  const confirmedClaude = await ctrl.confirmProposal(toClaude.proposalId, {
+    login: 'alice',
+    admin: true,
+  })
+  assert.equal(confirmedClaude.ok, true)
+  const afterClaude = runner.profiles?.find((p) => p.id === 'switchable')
+  assert.ok(afterClaude)
+  assert.equal(afterClaude.agent, 'claude_code')
+  assert.equal(afterClaude.piProvider, undefined)
+})
