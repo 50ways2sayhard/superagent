@@ -181,6 +181,7 @@ class FakeTransport implements SuperAgentTransport {
       bin: 'claude',
       available: true,
       version: '2.1.0',
+      authStatus: 'authenticated',
     ),
     RuntimeProbeView(
       agent: 'codex',
@@ -188,7 +189,13 @@ class FakeTransport implements SuperAgentTransport {
       available: false,
       error: 'not found',
     ),
-    RuntimeProbeView(agent: 'pi', bin: 'pi', available: true, version: '0.9.5'),
+    RuntimeProbeView(
+      agent: 'pi',
+      bin: 'pi',
+      available: true,
+      version: '0.9.5',
+      authStatus: 'unknown',
+    ),
   ];
   List<ProjectView> currentProjects;
   List<PlanDetailView> currentPlans = [];

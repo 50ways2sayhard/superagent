@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -855,35 +856,272 @@ class _DoctorCard extends StatelessWidget {
               ),
               if (data.checks.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                for (final c in data.checks)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                for (final c in data.checks) _DoctorCheckRow(check: c),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Extracts unique non-empty backticked CLI commands from a doctor [hint].
+List<String> extractDoctorHintCommands(String? hint) {
+  if (hint == null || hint.isEmpty) return const [];
+  final matches = RegExp(r'`([^`]+)`').allMatches(hint);
+  final seen = <String>{};
+  final result = <String>[];
+  for (final m in matches) {
+    final cmd = m.group(1)?.trim() ?? '';
+    if (cmd.isNotEmpty && seen.add(cmd)) {
+      result.add(cmd);
+    }
+  }
+  return result;
+}
+
+/// Formats structured doctor [details] into a compact single-line summary.
+String? formatDoctorDetailsSummary(Map<String, dynamic>? details) {
+  if (details == null || details.isEmpty) return null;
+  final parts = <String>[];
+  for (final entry in details.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (value == null) continue;
+    if (key == 'runtimes' && value is List) {
+      final runtimeParts = <String>[];
+      for (final item in value.whereType<Map>()) {
+        final agent = (item['agent'] as String?)?.trim();
+        if (agent == null || agent.isEmpty) continue;
+        final available = item['available'] == true;
+        final auth = (item['authStatus'] as String?)?.trim();
+        final err = (item['error'] as String?)?.trim();
+        if (!available) {
+          runtimeParts.add(
+            '$agent: ${err?.isNotEmpty == true ? err : "missing"}',
+          );
+        } else if (auth != null && auth.isNotEmpty) {
+          runtimeParts.add('$agent: $auth');
+        } else {
+          runtimeParts.add('$agent: available');
+        }
+      }
+      if (runtimeParts.isNotEmpty) {
+        parts.add('runtimes: ${runtimeParts.join(', ')}');
+      }
+    } else if (value is List) {
+      final items = value
+          .map((e) => e?.toString().trim() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (items.isNotEmpty) {
+        parts.add('$key: ${items.join(', ')}');
+      }
+    } else if (value is Map) {
+      if (value.isNotEmpty) {
+        parts.add('$key: ${value.length} items');
+      }
+    } else {
+      final str = value.toString().trim();
+      if (str.isNotEmpty) {
+        parts.add('$key: $str');
+      }
+    }
+    if (parts.length >= 4) break;
+  }
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+class _DoctorCheckRow extends StatelessWidget {
+  final DebugDoctorCheck check;
+
+  const _DoctorCheckRow({required this.check});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final isFail = check.severity == 'fail';
+    final isWarn = check.severity == 'warn';
+    final isOk = check.severity == 'ok';
+    final severityColor = isFail
+        ? theme.colors.destructive
+        : isWarn
+        ? tokens.statusWarning
+        : isOk
+        ? tokens.statusSuccess
+        : theme.colors.mutedForeground;
+    final hint = check.hint;
+    final showHint = !isOk && hint != null && hint.isNotEmpty;
+    final commands = showHint
+        ? extractDoctorHintCommands(hint)
+        : const <String>[];
+    final detailsSummary = formatDoctorDetailsSummary(check.details);
+
+    return Padding(
+      key: Key('shell.observability.doctor.check.${check.id}'),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '[${check.severity.toUpperCase()}] ',
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: severityColor,
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  '${check.id}: ${check.summary}',
+                  style: theme.typography.body.xs,
+                ),
+              ),
+            ],
+          ),
+          if (detailsSummary != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 16, top: 3),
+              child: Text(
+                detailsSummary,
+                key: Key('shell.observability.doctor.details.${check.id}'),
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 11,
+                  color: theme.colors.mutedForeground,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          if (showHint)
+            Container(
+              key: Key('shell.observability.doctor.hint.${check.id}'),
+              width: double.infinity,
+              margin: const EdgeInsets.only(left: 16, top: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: isFail
+                    ? tokens.dangerSurface
+                    : tokens.statusWarningSurface,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                border: Border(
+                  left: BorderSide(
+                    color: isFail
+                        ? theme.colors.destructive
+                        : tokens.statusWarning,
+                    width: 2.5,
+                  ),
+                ),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text.rich(
+                    TextSpan(
                       children: [
-                        Text(
-                          '[${c.severity.toUpperCase()}] ',
+                        TextSpan(
+                          text: '修复建议: ',
                           style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: c.severity == 'fail'
-                                ? theme.colors.destructive
-                                : c.severity == 'warn'
-                                ? theme.colors.foreground
-                                : theme.colors.mutedForeground,
+                            color: isFail
+                                ? tokens.dangerText
+                                : tokens.statusWarning,
                           ),
                         ),
-                        Expanded(
-                          child: Text(
-                            '${c.id}: ${c.summary}',
-                            style: theme.typography.body.xs,
+                        TextSpan(
+                          text: hint,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: isFail
+                                ? tokens.dangerText
+                                : tokens.statusWarning,
                           ),
                         ),
                       ],
                     ),
                   ),
-              ],
-            ],
-          ],
+                  if (commands.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (var i = 0; i < commands.length; i++)
+                          _DoctorCopyCommandChip(
+                            chipKey: Key(
+                              'shell.observability.doctor.copyCmd.${check.id}.$i',
+                            ),
+                            command: commands[i],
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DoctorCopyCommandChip extends StatefulWidget {
+  final Key chipKey;
+  final String command;
+
+  const _DoctorCopyCommandChip({required this.chipKey, required this.command});
+
+  @override
+  State<_DoctorCopyCommandChip> createState() => _DoctorCopyCommandChipState();
+}
+
+class _DoctorCopyCommandChipState extends State<_DoctorCopyCommandChip> {
+  bool _copied = false;
+  Timer? _revertTimer;
+
+  @override
+  void dispose() {
+    _revertTimer?.cancel();
+    super.dispose();
+  }
+
+  void _copy() {
+    Clipboard.setData(ClipboardData(text: widget.command));
+    setState(() => _copied = true);
+    _revertTimer?.cancel();
+    _revertTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) {
+        setState(() => _copied = false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return FButton(
+      key: widget.chipKey,
+      variant: FButtonVariant.outline,
+      size: FButtonSizeVariant.xs,
+      mainAxisSize: MainAxisSize.min,
+      suffix: Icon(
+        _copied ? FLucideIcons.check : FLucideIcons.copy,
+        size: 12,
+        color: _copied ? tokens.statusSuccess : theme.colors.mutedForeground,
+      ),
+      onPress: _copy,
+      child: Text(
+        widget.command,
+        style: theme.typography.body.xs.copyWith(
+          fontSize: 11,
+          fontFamily: 'monospace',
         ),
       ),
     );

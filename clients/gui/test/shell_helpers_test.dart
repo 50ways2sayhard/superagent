@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
 import 'package:flutter/rendering.dart' show RenderParagraph;
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show MethodChannel, SystemChannels;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -50,6 +50,7 @@ import 'package:superagent_gui/features/plans/ui/dependency_plan_view.dart';
 import 'package:superagent_gui/features/tickets/ui/board/board_stage.dart';
 import 'package:superagent_gui/features/governance/ui/executors/executor_card.dart';
 import 'package:superagent_gui/features/governance/ui/executors/executor_editor_card.dart';
+import 'package:superagent_gui/features/governance/ui/executors/executors_section.dart';
 import 'package:superagent_gui/features/governance/ui/projects/project_editor_card.dart';
 import 'package:superagent_gui/features/governance/ui/roles/role_card.dart';
 import 'package:superagent_gui/features/governance/ui/roles/role_editor_card.dart';
@@ -6986,6 +6987,237 @@ third_line
       },
     );
   });
+
+  group(
+    'RuntimeProbeView & DebugDoctorCheck models and ExecutorsSection auth UI',
+    () {
+      test('RuntimeProbeView.fromJson parses authStatus, authDetail, helpers, and Equatable props', () {
+        final claude = RuntimeProbeView.fromJson(const {
+          'agent': 'claude_code',
+          'bin': 'claude',
+          'available': true,
+          'version': ' 1.2.3 ',
+          'authStatus': ' authenticated ',
+          'authDetail': ' logged in as alice ',
+        });
+        expect(claude.isAuthenticated, isTrue);
+        expect(claude.isUnauthenticated, isFalse);
+        expect(claude.isAuthUnknown, isFalse);
+        expect(claude.authStatus, 'authenticated');
+        expect(claude.authDetail, 'logged in as alice');
+        expect(claude.loginCommand, 'claude auth login');
+
+        final codex = RuntimeProbeView.fromJson(const {
+          'agent': 'codex',
+          'bin': 'codex',
+          'available': true,
+          'version': '0.42.0',
+          'authStatus': 'unauthenticated',
+          'authDetail': 'Not logged in',
+        });
+        expect(codex.isAuthenticated, isFalse);
+        expect(codex.isUnauthenticated, isTrue);
+        expect(codex.loginCommand, 'codex login');
+        expect(codex.loginGuidance, contains('codex login'));
+
+        final pi = RuntimeProbeView.fromJson(const {
+          'agent': 'pi',
+          'bin': 'pi',
+          'available': true,
+          'version': '0.9.5',
+          'authStatus': 'unknown',
+          'authDetail': '   ',
+        });
+        expect(pi.isAuthUnknown, isTrue);
+        expect(pi.authDetail, isNull);
+        expect(pi.loginCommand, isNull);
+        expect(pi.loginGuidance, contains('~/.pi/agent/models.json'));
+
+        final legacy = RuntimeProbeView.fromJson(const {
+          'agent': 'claude_code',
+          'bin': 'claude',
+          'available': true,
+          'version': '1.2.3',
+        });
+        expect(legacy.authStatus, isNull);
+        expect(legacy.authDetail, isNull);
+        expect(legacy, isNot(equals(claude)));
+      });
+
+      test(
+        'DebugDoctorCheck.fromJson parses hint, details, and Equatable props',
+        () {
+          final check = DebugDoctorCheck.fromJson(const {
+            'id': 'runtime_clis',
+            'severity': 'warn',
+            'summary': 'Agent CLI auth required',
+            'hint': ' codex: run `codex login` (or set OPENAI_API_KEY) ',
+            'details': {
+              'runtimes': [
+                {
+                  'agent': 'codex',
+                  'available': true,
+                  'authStatus': 'unauthenticated',
+                },
+              ],
+            },
+          });
+          expect(
+            check.hint,
+            'codex: run `codex login` (or set OPENAI_API_KEY)',
+          );
+          expect(check.details, isNotNull);
+          expect(check.details!['runtimes'], isA<List<dynamic>>());
+
+          final withoutHint = DebugDoctorCheck.fromJson(const {
+            'id': 'runtime_clis',
+            'severity': 'warn',
+            'summary': 'Agent CLI auth required',
+            'hint': '   ',
+            'details': <String, dynamic>{},
+          });
+          expect(withoutHint.hint, isNull);
+          expect(withoutHint.details, isNull);
+          expect(withoutHint, isNot(equals(check)));
+        },
+      );
+
+      testWidgets(
+        'ExecutorsSection renders auth badges, warning authDetail, neutral unknown state, and copies login commands',
+        (tester) async {
+          String? copiedText;
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+                if (call.method == 'Clipboard.setData') {
+                  final args = call.arguments as Map<dynamic, dynamic>;
+                  copiedText = args['text'] as String?;
+                }
+                return null;
+              });
+          addTearDown(() {
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+                .setMockMethodCallHandler(SystemChannels.platform, null);
+          });
+
+          final transport = FakeTransport(
+            user: const HubUser(login: 'alice', admin: true),
+          );
+          final connBloc = ConnectionBloc(
+            clientFactory: ({required baseUrl, required token}) => transport,
+          );
+          final govBloc = GovernanceBloc(connection: connBloc);
+          addTearDown(() async {
+            await govBloc.close();
+            await connBloc.close();
+          });
+
+          const connState = HubConnectionState(
+            phase: HubConnectionPhase.connected,
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok',
+            user: HubUser(login: 'alice', admin: true),
+          );
+          const govState = GovernanceState(
+            hasLoaded: true,
+            runtimeProbes: [
+              RuntimeProbeView(
+                agent: 'claude_code',
+                bin: 'claude',
+                available: true,
+                version: '1.2.3',
+                authStatus: 'authenticated',
+              ),
+              RuntimeProbeView(
+                agent: 'codex',
+                bin: 'codex',
+                available: true,
+                version: '0.42.0',
+                authStatus: 'unauthenticated',
+                authDetail: '需要登录 CLI 后才能执行任务',
+              ),
+              RuntimeProbeView(
+                agent: 'pi',
+                bin: 'pi',
+                available: true,
+                version: '0.9.5',
+                authStatus: 'unknown',
+              ),
+              RuntimeProbeView(
+                agent: 'custom_missing',
+                bin: 'custom',
+                available: false,
+              ),
+            ],
+          );
+
+          await tester.pumpWidget(
+            BlocProvider<GovernanceBloc>.value(
+              value: govBloc,
+              child: MaterialApp(
+                theme: ThemeData(extensions: const [AppVisualTokens.light]),
+                builder: (context, child) =>
+                    FTheme(data: systemCjkLightDesktopTheme, child: child!),
+                home: const Scaffold(
+                  body: SingleChildScrollView(
+                    child: ExecutorsSection(conn: connState, gov: govState),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Authenticated claude_code shows 已登录 badge and one-click enable.
+          expect(
+            find.byKey(
+              const Key('shell.executors.runtime.claude_code.authBadge'),
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('已登录'), findsOneWidget);
+          expect(
+            find.byKey(const Key('shell.executors.quickCreate.claude_code')),
+            findsOneWidget,
+          );
+
+          // Unauthenticated codex shows 未登录 badge, authDetail, copyable codex login, and hides quickCreate.
+          expect(
+            find.byKey(const Key('shell.executors.runtime.codex.authBadge')),
+            findsOneWidget,
+          );
+          expect(find.text('未登录'), findsOneWidget);
+          expect(
+            find.byKey(const Key('shell.executors.runtime.codex.authDetail')),
+            findsOneWidget,
+          );
+          expect(find.text('需要登录 CLI 后才能执行任务'), findsOneWidget);
+          expect(
+            find.byKey(const Key('shell.executors.quickCreate.codex')),
+            findsNothing,
+          );
+
+          await tester.tap(
+            find.byKey(const Key('shell.executors.runtime.codex.copyLogin')),
+          );
+          await tester.pumpAndSettle();
+          expect(copiedText, 'codex login');
+
+          // Unknown authStatus (pi) displays neutral indicator without error badge and keeps quickCreate.
+          expect(
+            find.byKey(const Key('shell.executors.runtime.pi.authBadge')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(const Key('shell.executors.quickCreate.pi')),
+            findsOneWidget,
+          );
+
+          // Missing CLI displays muted label.
+          expect(find.text('custom_missing 未检测到'), findsOneWidget);
+        },
+      );
+    },
+  );
 }
 
 class _FakeXFile extends XFile {
