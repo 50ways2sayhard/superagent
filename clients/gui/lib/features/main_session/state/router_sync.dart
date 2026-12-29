@@ -15,6 +15,7 @@ class RouterSync {
 
   final int maxConcurrency;
   final Set<String> _finalActivityPolled = <String>{};
+  final Map<String, int> _entryMessageCursors = <String, int>{};
 
   RouterSync({this.maxConcurrency = defaultMaxConcurrency}) {
     if (maxConcurrency <= 0) {
@@ -26,11 +27,24 @@ class RouterSync {
     }
   }
 
-  /// Forgets all final-catch-up state (new connection or disconnect).
-  void reset() => _finalActivityPolled.clear();
+  /// Forgets all final-catch-up state and per-entry cursors (new connection or
+  /// disconnect).
+  void reset() {
+    _finalActivityPolled.clear();
+    _entryMessageCursors.clear();
+  }
 
   /// A reopened ticket is working again and needs a fresh final catch-up.
   void markLive(String ticketId) => _finalActivityPolled.remove(ticketId);
+
+  /// Drops cached per-entry message cursors for request IDs that are no longer
+  /// present in [activeRequestIds].
+  void pruneEntryCursors(Iterable<String> activeRequestIds) {
+    final active = activeRequestIds is Set<String>
+        ? activeRequestIds
+        : activeRequestIds.toSet();
+    _entryMessageCursors.removeWhere((id, _) => !active.contains(id));
+  }
 
   /// Runs [task] over [items] with at most [maxConcurrency] in-flight futures
   /// and returns results in the original order of [items].
@@ -106,6 +120,7 @@ class RouterSync {
             after: 0,
             activityAfter: activityCursorFor(activities, tid),
             waitMs: 0,
+            includeMessages: false,
           );
         } catch (_) {
           return null;
@@ -169,12 +184,20 @@ class RouterSync {
     int? activityAfter = 0,
   }) async {
     try {
+      final lastCursor = _entryMessageCursors[item.requestId] ?? 0;
       final snap = await active.updates(
         ref: item.triggerId ?? 'cli:ask:${item.requestId}',
-        after: 0,
+        after: lastCursor,
         activityAfter: activityAfter,
         waitMs: 0,
       );
+      var nextCursor = snap.cursor;
+      if (snap.messages.isNotEmpty && snap.messages.last.id > nextCursor) {
+        nextCursor = snap.messages.last.id;
+      }
+      if (nextCursor > lastCursor) {
+        _entryMessageCursors[item.requestId] = nextCursor;
+      }
       final resolvedId = snap.ticketId ?? item.ticketId;
       final existsOnHub =
           snap.ticketId != null ||
@@ -254,6 +277,7 @@ class RouterSync {
     Map<String, List<TicketActivity>> initialActivities,
   ) async {
     if (stored.isEmpty) {
+      _entryMessageCursors.clear();
       return (
         history: const <RouterChatEntry>[],
         activities: initialActivities,
@@ -348,6 +372,7 @@ class RouterSync {
       }
       out.add(r.entry);
     }
+    pruneEntryCursors({for (final item in out) item.requestId});
     return (
       history: out,
       activities: activities,
@@ -509,6 +534,7 @@ class RouterSync {
       updatedHistory = nextHistory;
     }
 
+    pruneEntryCursors({for (final item in updatedHistory) item.requestId});
     return (
       history: updatedHistory,
       tickets: polledTickets,

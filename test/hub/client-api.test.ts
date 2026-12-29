@@ -553,6 +553,314 @@ test('updates returns inputs only when includeInputs is true', async (t) => {
   assert.ok(Array.isArray(withInputs.body.messages))
 })
 
+test('updates supports includeMessages=false, inputsAfter cursoring, and messages returns assignee', async (t) => {
+  const h = await clientHub(t)
+
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'initial prompt with screenshot',
+    requestId: 'r-cur-0',
+    images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+  })
+  assert.equal(asked.status, 200)
+  const done = await follow(h, asked.body.triggerId)
+
+  // messages RPC includes assignee alongside messages, inputs, and activity.
+  const convo = await h.call('/api/v1/messages', { ticketId: done.ticketId })
+  assert.equal(convo.status, 200)
+  assert.ok(convo.body.assignee && typeof convo.body.assignee === 'object')
+  assert.ok(Array.isArray(convo.body.messages) && convo.body.messages.length >= 1)
+  assert.ok(Array.isArray(convo.body.inputs) && convo.body.inputs.length >= 1)
+
+  // includeMessages: false skips listTicketMessages completely and returns phase/assignee/activity/settled.
+  let listMessagesCalls = 0
+  const origListMessages = h.hub.apiDeps.queries.listTicketMessages
+  h.hub.apiDeps.queries.listTicketMessages = (ticketId: string, after: number) => {
+    listMessagesCalls++
+    return origListMessages(ticketId, after)
+  }
+  try {
+    const noMsgs = await h.call('/api/v1/updates', {
+      ref: done.ticketId,
+      after: 0,
+      activityAfter: 0,
+      waitMs: 0,
+      includeMessages: false,
+    })
+    assert.equal(noMsgs.status, 200)
+    assert.equal(listMessagesCalls, 0)
+    assert.deepEqual(noMsgs.body.messages, [])
+    assert.equal(noMsgs.body.cursor, 0)
+    assert.equal(noMsgs.body.ticketId, done.ticketId)
+    assert.ok(noMsgs.body.phase)
+    assert.deepEqual(noMsgs.body.assignee, convo.body.assignee)
+    assert.equal(noMsgs.body.settled, true)
+    assert.ok(Array.isArray(noMsgs.body.activity))
+  } finally {
+    h.hub.apiDeps.queries.listTicketMessages = origListMessages
+  }
+
+  // Invalid inputsAfter (negative, boolean, whitespace, non-integer) returns 400.
+  for (const invalid of [-1, true, false, '   ', 'abc', 1.5, []]) {
+    const badCursor = await h.call('/api/v1/updates', {
+      ref: done.ticketId,
+      inputsAfter: invalid,
+      waitMs: 0,
+    })
+    assert.equal(badCursor.status, 400, `expected 400 for inputsAfter=${JSON.stringify(invalid)}`)
+  }
+
+  // inputsAfter: 0 skips the origin trigger and returns empty inputs + inputsCursor: 0 before any follow-up.
+  const initialDelta = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: 0,
+    waitMs: 0,
+    includeMessages: false,
+    inputsAfter: 0,
+  })
+  assert.equal(initialDelta.status, 200)
+  assert.deepEqual(initialDelta.body.inputs, [])
+  assert.equal(initialDelta.body.inputsCursor, 0)
+
+  // Add two follow-up replies with images so input rows are created.
+  const rep1 = await h.call('/api/v1/reply', {
+    ticketId: done.ticketId,
+    text: 'follow-up one',
+    requestId: 'r-cur-1',
+    images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+  })
+  assert.equal(rep1.status, 200)
+  await follow(h, done.ticketId)
+
+  const afterZero = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    waitMs: 0,
+    includeMessages: false,
+    inputsAfter: 0,
+  })
+  assert.equal(afterZero.status, 200)
+  assert.equal(afterZero.body.inputs.length, 1)
+  assert.match(afterZero.body.inputs[0].id, /^input:\d+$/)
+  assert.equal(afterZero.body.inputs[0].text, 'follow-up one')
+  const cursor1 = afterZero.body.inputsCursor as number
+  assert.ok(Number.isInteger(cursor1) && cursor1 > 0)
+
+  // Polling again with inputsAfter: cursor1 returns 0 inputs.
+  const idleAfter1 = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    waitMs: 0,
+    includeMessages: false,
+    inputsAfter: cursor1,
+  })
+  assert.equal(idleAfter1.status, 200)
+  assert.deepEqual(idleAfter1.body.inputs, [])
+  assert.equal(idleAfter1.body.inputsCursor, cursor1)
+
+  // Second follow-up reply produces a higher numeric input ID.
+  const rep2 = await h.call('/api/v1/reply', {
+    ticketId: done.ticketId,
+    text: 'follow-up two',
+    requestId: 'r-cur-2',
+    images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+  })
+  assert.equal(rep2.status, 200)
+  await follow(h, done.ticketId)
+
+  const afterCursor1 = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    waitMs: 0,
+    includeMessages: false,
+    inputsAfter: cursor1,
+  })
+  assert.equal(afterCursor1.status, 200)
+  assert.equal(afterCursor1.body.inputs.length, 1)
+  assert.equal(afterCursor1.body.inputs[0].text, 'follow-up two')
+  const cursor2 = afterCursor1.body.inputsCursor as number
+  assert.ok(cursor2 > cursor1)
+
+  // Incremental listTicketInputs(ticketId, after) must preserve chronological `at` for
+  // trigger_id = NULL inputs (e.g. ask_user_question answers / notices) instead of
+  // falling back to ticket.createdAt.
+  const db = new DatabaseSync(h.dbPath)
+  try {
+    const row = db.prepare('SELECT created_at FROM ticket WHERE id = ?').get(done.ticketId) as {
+      created_at: number
+    }
+    const laterAt = row.created_at + 60_000
+    const laterTrigId = 'gui:reply:r-cur-later'
+    db.prepare(
+      'INSERT INTO trigger (id, thread_id, data, disposition, received_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(
+      laterTrigId,
+      'cli:ticket-thread',
+      JSON.stringify({
+        id: laterTrigId,
+        source: 'gui',
+        threadUrl: 'cli:ticket-thread',
+        actor: { login: 'alice' },
+        text: 'later trigger input',
+        meta: {},
+      }),
+      'accepted',
+      laterAt,
+    )
+    const insertedLater = db
+      .prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)')
+      .run(
+        done.ticketId,
+        laterTrigId,
+        JSON.stringify({
+          source: 'gui',
+          author: 'alice',
+          url: 'cli:ticket-thread',
+          text: 'later trigger input',
+        }),
+      )
+    const laterInputId = Number(insertedLater.lastInsertRowid)
+
+    db.prepare('INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, NULL, ?)').run(
+      done.ticketId,
+      JSON.stringify({
+        source: 'superagent',
+        author: 'alice',
+        url: '',
+        text: 'question answer without trigger',
+      }),
+    )
+
+    const deltaNullTrigger = await h.call('/api/v1/updates', {
+      ref: done.ticketId,
+      waitMs: 0,
+      includeMessages: false,
+      inputsAfter: laterInputId,
+    })
+    assert.equal(deltaNullTrigger.status, 200)
+    assert.equal(deltaNullTrigger.body.inputs.length, 1)
+    assert.equal(deltaNullTrigger.body.inputs[0].text, 'question answer without trigger')
+    assert.equal(deltaNullTrigger.body.inputs[0].at, laterAt)
+    assert.ok(deltaNullTrigger.body.inputs[0].at > row.created_at)
+
+    // Must match the full listTicketInputs(ticketId) timestamp for the same row.
+    const fullInputs = h.hub.apiDeps.queries.listTicketInputs(done.ticketId)
+    const fullMatch = fullInputs.find(
+      (i: { id: string; at: number }) => i.id === deltaNullTrigger.body.inputs[0].id,
+    )
+    assert.ok(fullMatch)
+    assert.equal(deltaNullTrigger.body.inputs[0].at, fullMatch.at)
+  } finally {
+    db.close()
+  }
+})
+
+test('idle cursored updates payload stays O(1) for a ticket with 100 messages and 5 image inputs', async (t) => {
+  const h = await clientHub(t)
+  const asked = await h.call('/api/v1/instruct', {
+    text: 'origin prompt',
+    requestId: 'r-bench-0',
+    images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+  })
+  assert.equal(asked.status, 200)
+  const done = await follow(h, asked.body.triggerId)
+
+  // Seed 100 historical messages and 5 follow-up inputs with base64 images directly into the ticket store.
+  const db = new DatabaseSync(h.dbPath)
+  try {
+    const thread = h.hub.apiDeps.queries.listClientThreads(done.ticketId)[0]
+    assert.ok(thread)
+    const msgBody = 'Historical agent update '.repeat(20)
+    const insertMsg = db.prepare('INSERT INTO cli_message (thread, body, at) VALUES (?, ?, ?)')
+    for (let i = 0; i < 100; i++) {
+      insertMsg.run(thread, `${msgBody}#${i}`, 10_000 + i)
+    }
+    const largeImageData = Buffer.alloc(12_000, 0x41).toString('base64')
+    const insertTrigger = db.prepare(
+      'INSERT INTO trigger (id, thread_id, data, disposition, received_at) VALUES (?, ?, ?, ?, ?)',
+    )
+    const insertInput = db.prepare(
+      'INSERT INTO input (ticket_id, trigger_id, item) VALUES (?, ?, ?)',
+    )
+    for (let i = 1; i <= 5; i++) {
+      const trigId = `gui:reply:bench-img-${i}`
+      insertTrigger.run(
+        trigId,
+        thread,
+        JSON.stringify({
+          id: trigId,
+          source: 'gui',
+          threadUrl: thread,
+          actor: { login: 'alice' },
+          text: `image input ${i}`,
+          meta: {
+            images: [{ data: largeImageData, mimeType: 'image/png', bytes: 12_000 }],
+          },
+        }),
+        'accepted',
+        20_000 + i,
+      )
+      insertInput.run(
+        done.ticketId,
+        trigId,
+        JSON.stringify({
+          source: 'gui',
+          author: 'alice',
+          url: thread,
+          text: `image input ${i}`,
+        }),
+      )
+    }
+  } finally {
+    db.close()
+  }
+
+  // Baseline (before): uncursored after=0 + includeInputs=true transfers all 100+ messages and all 5+ image inputs.
+  const fullPoll = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: 0,
+    waitMs: 0,
+    includeInputs: true,
+  })
+  assert.equal(fullPoll.status, 200)
+  assert.ok(fullPoll.body.messages.length >= 100)
+  assert.ok(fullPoll.body.inputs.length >= 5)
+  const fullPayloadBytes = Buffer.byteLength(JSON.stringify(fullPoll.body), 'utf8')
+
+  // After: cursored idle poll transfers zero historical messages and zero prior inputs/images.
+  const idlePoll = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: fullPoll.body.cursor,
+    activityAfter: 0,
+    waitMs: 0,
+    inputsAfter: fullPoll.body.inputsCursor,
+  })
+  assert.equal(idlePoll.status, 200)
+  assert.deepEqual(idlePoll.body.messages, [])
+  assert.deepEqual(idlePoll.body.inputs, [])
+  const idlePayloadBytes = Buffer.byteLength(JSON.stringify(idlePoll.body), 'utf8')
+
+  // Router status-only poll with includeMessages: false also stays O(1).
+  const statusOnlyPoll = await h.call('/api/v1/updates', {
+    ref: done.ticketId,
+    after: 0,
+    waitMs: 0,
+    includeMessages: false,
+  })
+  assert.equal(statusOnlyPoll.status, 200)
+  assert.deepEqual(statusOnlyPoll.body.messages, [])
+  const statusOnlyBytes = Buffer.byteLength(JSON.stringify(statusOnlyPoll.body), 'utf8')
+
+  assert.ok(
+    fullPayloadBytes > 100_000,
+    `expected uncursored payload > 100KB, got ${fullPayloadBytes}`,
+  )
+  assert.ok(
+    idlePayloadBytes < 2_048,
+    `expected cursored idle payload < 2KB, got ${idlePayloadBytes}`,
+  )
+  assert.ok(
+    statusOnlyBytes < 2_048,
+    `expected includeMessages=false payload < 2KB, got ${statusOnlyBytes}`,
+  )
+})
+
 test('activity arriving after a run ended is dropped, not shown', async (t) => {
   // An Executor whose stream is still flushing when the run closes can report late.
   const ex: Executor = new (class implements Executor {

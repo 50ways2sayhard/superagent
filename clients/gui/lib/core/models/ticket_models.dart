@@ -701,11 +701,13 @@ class TicketConversation extends Equatable {
   final List<TicketMessage> messages;
   final List<TicketInput> inputs;
   final List<TicketActivity> activity;
+  final Map<String, dynamic>? assignee;
 
   const TicketConversation({
     this.messages = const [],
     this.inputs = const [],
     this.activity = const [],
+    this.assignee,
   });
 
   factory TicketConversation.fromJson(Map<String, dynamic> json) {
@@ -725,11 +727,14 @@ class TicketConversation extends Equatable {
           .whereType<Map<String, dynamic>>()
           .map(TicketActivity.fromJson)
           .toList(),
+      assignee: json['assignee'] is Map<String, dynamic>
+          ? json['assignee'] as Map<String, dynamic>
+          : null,
     );
   }
 
   @override
-  List<Object?> get props => [messages, inputs, activity];
+  List<Object?> get props => [messages, inputs, activity, assignee];
 }
 
 class AskResult extends Equatable {
@@ -781,6 +786,7 @@ class TicketUpdatesSnapshot extends Equatable {
   final String? detail;
   final List<TicketMessage> messages;
   final List<TicketInput>? inputs;
+  final int? inputsCursor;
   final int cursor;
   final List<TicketActivity> activity;
   final int? activityCursor;
@@ -799,6 +805,7 @@ class TicketUpdatesSnapshot extends Equatable {
     this.detail,
     this.messages = const [],
     this.inputs,
+    this.inputsCursor,
     this.cursor = 0,
     this.activity = const [],
     this.activityCursor,
@@ -835,6 +842,7 @@ class TicketUpdatesSnapshot extends Equatable {
                 .map(TicketInput.fromJson)
                 .toList()
           : null,
+      inputsCursor: (json['inputsCursor'] as num?)?.toInt(),
       cursor: (json['cursor'] as num?)?.toInt() ?? 0,
       activity: rawActivity
           .whereType<Map<String, dynamic>>()
@@ -859,6 +867,7 @@ class TicketUpdatesSnapshot extends Equatable {
     detail,
     messages,
     inputs,
+    inputsCursor,
     cursor,
     activity,
     activityCursor,

@@ -1144,12 +1144,19 @@ export function listFirstTicketInputSummaries(
 export function listTicketInputsWithTriggers(
   db: Db,
   ticketId: string,
+  afterId?: number,
 ): { id: number; item: ContextItem; receivedAt: number | null; triggerData: string | null }[] {
-  const rows = db
-    .prepare(
-      'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
-    )
-    .all(ticketId) as unknown as {
+  const rows = (afterId !== undefined
+    ? db
+        .prepare(
+          'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
+        )
+        .all(ticketId, afterId)
+    : db
+        .prepare(
+          'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
+        )
+        .all(ticketId)) as unknown as {
     id: number
     item: string
     received_at: number | null
@@ -1161,6 +1168,29 @@ export function listTicketInputsWithTriggers(
     receivedAt: r.received_at,
     triggerData: r.trigger_data,
   }))
+}
+
+export function getMaxTicketInputReceivedAt(
+  db: Db,
+  ticketId: string,
+  upToId: number,
+  originTriggerId?: string,
+): number | null {
+  const inputMax = db
+    .prepare(
+      'SELECT MAX(t.received_at) AS max_at FROM input i JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id <= ?',
+    )
+    .get(ticketId, upToId) as { max_at: number | null } | undefined
+  let maxAt = inputMax?.max_at ?? null
+  if (originTriggerId) {
+    const originRow = db
+      .prepare('SELECT received_at FROM trigger WHERE id = ?')
+      .get(originTriggerId) as { received_at: number | null } | undefined
+    if (originRow?.received_at != null && (maxAt === null || originRow.received_at > maxAt)) {
+      maxAt = originRow.received_at
+    }
+  }
+  return maxAt
 }
 
 export function listRecentTicketInputs(

@@ -12,6 +12,8 @@ abstract interface class TicketRepository {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   });
   Future<AskResult> ask({
     required String text,
@@ -87,12 +89,16 @@ class TransportTicketRepository implements TicketRepository {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) => _transport.updates(
     ref: ref,
     after: after,
     activityAfter: activityAfter,
     waitMs: waitMs,
     includeInputs: includeInputs,
+    includeMessages: includeMessages,
+    inputsAfter: inputsAfter,
   );
 
   @override

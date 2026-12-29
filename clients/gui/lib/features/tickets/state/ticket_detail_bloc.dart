@@ -517,6 +517,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   int _runArchiveEpoch = 0;
   int _nextRunArchiveSeq = 0;
   final Map<String, int> _runArchiveSeq = <String, int>{};
+  final Map<String, int> _inputsCursors = <String, int>{};
   late final HubSyncCoordinator _sync;
   late final StreamSubscription<TicketBoardState> _boardSub;
 
@@ -637,7 +638,6 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   _loadTicket(TicketRepository client, String ticketId) async {
     final results = await Future.wait<Object?>([
       client.messages(ticketId),
-      client.updates(ref: ticketId, after: 0, waitMs: 0),
       client
           .trace(ticketId)
           .then<List<TraceEntryView>?>((v) => v, onError: (_, _) => null),
@@ -649,15 +649,14 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null),
     ]);
     final conversation = results[0] as TicketConversation;
-    final snap = results[1] as TicketUpdatesSnapshot;
-    final trace = (results[2] as List<TraceEntryView>?) ?? const [];
-    final why = results[3] as WhyExplanation?;
-    final deliverables = (results[4] as List<DeliverableView>?) ?? const [];
+    final trace = (results[1] as List<TraceEntryView>?) ?? const [];
+    final why = results[2] as WhyExplanation?;
+    final deliverables = (results[3] as List<DeliverableView>?) ?? const [];
     return (
       msgs: conversation.messages,
       inputs: conversation.inputs,
       activity: conversation.activity,
-      assignee: snap.assignee,
+      assignee: conversation.assignee,
       trace: trace,
       deliverables: deliverables,
       why: why,
@@ -668,7 +667,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _snapshotCache.remove(ticketId);
     _snapshotCache[ticketId] = snapshot;
     while (_snapshotCache.length > _maxCachedTickets) {
-      _snapshotCache.remove(_snapshotCache.keys.first);
+      final evictedId = _snapshotCache.keys.first;
+      _snapshotCache.remove(evictedId);
+      if (evictedId != state.openTicketId) {
+        _inputsCursors.remove(evictedId);
+      }
     }
   }
 
@@ -747,6 +750,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Map<String, dynamic>? assigneeHint,
   }) async {
     final loaded = await _loadTicket(client, ticketId);
+    _inputsCursors[ticketId] = inputCursorFor(loaded.inputs);
     _board.mergeActivities(ticketId, loaded.activity, replace: true);
     final assignee = assigneeHint ?? loaded.assignee;
     _cacheSnapshot(
@@ -1255,6 +1259,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {
     _invalidateRunArchiveFetches();
     _snapshotCache.clear();
+    _inputsCursors.clear();
     emit(TicketDetailState(actionOutcomeNonce: state.actionOutcomeNonce));
   }
 
@@ -1280,12 +1285,20 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final pollActivityAfter = firstRunningId != null
             ? (firstRunningId - 1).clamp(0, firstRunningId)
             : (state.activity.isEmpty ? 0 : state.activity.last.id);
+        final needsFullInputs =
+            state.inputs.isEmpty && !_inputsCursors.containsKey(ticketId);
+        final stateInputCursor = inputCursorFor(state.inputs);
+        final storedInputCursor = _inputsCursors[ticketId] ?? 0;
+        final pollInputsAfter = stateInputCursor > storedInputCursor
+            ? stateInputCursor
+            : storedInputCursor;
         final snap = await active.updates(
           ref: ticketId,
           after: state.messages.isEmpty ? 0 : state.messages.last.id,
           activityAfter: pollActivityAfter,
           waitMs: 0,
-          includeInputs: true,
+          includeInputs: needsFullInputs,
+          inputsAfter: needsFullInputs ? null : pollInputsAfter,
         );
         if (state.openTicketId != ticketId) return;
         final seenMsgIds = state.messages.map((m) => m.id).toSet();
@@ -1318,7 +1331,20 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         final statusReasonChanged =
             snap.statusReason != null &&
             snap.statusReason != state.ticket?.statusReason;
-        var inputs = snap.inputs ?? state.inputs;
+        var inputs = snap.inputs != null
+            ? upsertInputList(state.inputs, snap.inputs!)
+            : state.inputs;
+        if (snap.inputs != null) {
+          var nextInputCursor = inputCursorFor(inputs);
+          if (snap.inputsCursor != null &&
+              snap.inputsCursor! > nextInputCursor) {
+            nextInputCursor = snap.inputsCursor!;
+          }
+          if (nextInputCursor > storedInputCursor ||
+              !_inputsCursors.containsKey(ticketId)) {
+            _inputsCursors[ticketId] = nextInputCursor;
+          }
+        }
         var trace = state.trace;
         String? runArchiveAssignmentId;
         if (snap.messages.isNotEmpty ||
@@ -1340,6 +1366,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
               if (state.openTicketId != ticketId) return;
               final conv = refreshResults[0] as TicketConversation;
               inputs = conv.inputs;
+              _inputsCursors[ticketId] = inputCursorFor(inputs);
               nextTrace = refreshResults[1] as List<TraceEntryView>?;
             } else {
               nextTrace = await active
@@ -1449,6 +1476,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   @override
   Future<void> close() async {
     _snapshotCache.clear();
+    _inputsCursors.clear();
     await _sync.dispose();
     await _boardSub.cancel();
     return super.close();

@@ -472,6 +472,7 @@ class FakeTransport implements SuperAgentTransport {
       messages: List.unmodifiable(ticketMessages[ticketId] ?? const []),
       inputs: List.unmodifiable(ticketInputs[ticketId] ?? const []),
       activity: List.unmodifiable(ticketActivity[ticketId] ?? const []),
+      assignee: const {'agent': 'claude_code', 'profile': 'claude'},
     );
   }
 
@@ -482,6 +483,8 @@ class FakeTransport implements SuperAgentTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
     calls.add('updates:$ref');
     String? targetId;
@@ -506,16 +509,45 @@ class FakeTransport implements SuperAgentTransport {
     if (targetId == null) {
       return TicketUpdatesSnapshot(
         outcome: 'unknown',
-        inputs: includeInputs ? const [] : null,
+        inputs: (inputsAfter != null || includeInputs) ? const [] : null,
+        inputsCursor: inputsAfter ?? (includeInputs ? 0 : null),
         settled: true,
       );
     }
     final all = ticketMessages[targetId] ?? const [];
-    final newer = all.where((m) => m.id > after).toList();
+    final newer = includeMessages
+        ? all.where((m) => m.id > after).toList()
+        : const <TicketMessage>[];
     final allActivity = ticketActivity[targetId] ?? const [];
     final newerActivity = activityAfter == null
         ? const <TicketActivity>[]
         : allActivity.where((a) => a.id > activityAfter).toList();
+    final allInputs = ticketInputs[targetId] ?? const [];
+    List<TicketInput>? resolvedInputs;
+    int? resolvedInputsCursor;
+    if (inputsAfter != null) {
+      final filtered = <TicketInput>[];
+      var maxId = inputsAfter;
+      for (final input in allInputs) {
+        if (!input.id.startsWith('input:')) continue;
+        final id = int.tryParse(input.id.substring('input:'.length));
+        if (id != null && id > inputsAfter) {
+          filtered.add(input);
+          if (id > maxId) maxId = id;
+        }
+      }
+      resolvedInputs = List.unmodifiable(filtered);
+      resolvedInputsCursor = maxId;
+    } else if (includeInputs) {
+      var maxId = 0;
+      for (final input in allInputs) {
+        if (!input.id.startsWith('input:')) continue;
+        final id = int.tryParse(input.id.substring('input:'.length));
+        if (id != null && id > maxId) maxId = id;
+      }
+      resolvedInputs = List.unmodifiable(allInputs);
+      resolvedInputsCursor = maxId;
+    }
     final ticket = currentTickets.where((t) => t.id == targetId).firstOrNull;
     return TicketUpdatesSnapshot(
       ticketId: targetId,
@@ -526,10 +558,9 @@ class FakeTransport implements SuperAgentTransport {
       retryAt: ticket?.retryAt,
       assignee: const {'agent': 'claude_code', 'profile': 'claude'},
       messages: newer,
-      inputs: includeInputs
-          ? List.unmodifiable(ticketInputs[targetId] ?? const [])
-          : null,
-      cursor: all.isEmpty ? after : all.last.id,
+      inputs: resolvedInputs,
+      inputsCursor: resolvedInputsCursor,
+      cursor: newer.isEmpty ? after : newer.last.id,
       activity: newerActivity,
       activityCursor: activityAfter == null
           ? null

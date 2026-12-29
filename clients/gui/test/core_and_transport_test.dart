@@ -708,6 +708,76 @@ void main() {
       },
     );
 
+    test('updates sends includeMessages=false and inputsAfter, parses inputsCursor, and messages parses assignee', () async {
+      final sentBodies = <Map<String, dynamic>>[];
+      final mockHttp = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        sentBodies.add(body);
+        if (req.url.path.endsWith('/messages')) {
+          return http.Response(
+            jsonEncode({
+              'messages': const <dynamic>[],
+              'inputs': const <dynamic>[],
+              'activity': const <dynamic>[],
+              'assignee': const {'agent': 'claude_code', 'profile': 'claude'},
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'ticketId': 'T-1',
+            'messages': const <dynamic>[],
+            'cursor': 4,
+            'activity': const <dynamic>[],
+            'inputs': const [
+              {
+                'id': 'input:7',
+                'source': 'gui',
+                'author': 'alice',
+                'text': 'delta input',
+                'at': 2000,
+              },
+            ],
+            'inputsCursor': 7,
+            'settled': true,
+          }),
+          200,
+        );
+      });
+      final client = SuperAgentClient(
+        baseUrl: 'http://127.0.0.1:7788',
+        token: 'tok-alice',
+        httpClient: mockHttp,
+      );
+      addTearDown(client.close);
+
+      final snap = await client.updates(
+        ref: 'T-1',
+        after: 4,
+        waitMs: 0,
+        includeMessages: false,
+        inputsAfter: 5,
+      );
+      expect(sentBodies[0]['includeMessages'], isFalse);
+      expect(sentBodies[0]['inputsAfter'], 5);
+      expect(sentBodies[0].containsKey('includeInputs'), isFalse);
+      expect(snap.inputsCursor, 7);
+      expect(snap.inputs, hasLength(1));
+      expect(snap.inputs!.first.id, 'input:7');
+
+      final defaultSnap = await client.updates(ref: 'T-1', waitMs: 0);
+      expect(sentBodies[1].containsKey('includeMessages'), isFalse);
+      expect(sentBodies[1].containsKey('inputsAfter'), isFalse);
+      expect(defaultSnap.inputsCursor, 7);
+
+      final conv = await client.messages('T-1');
+      expect(conv.assignee, const {
+        'agent': 'claude_code',
+        'profile': 'claude',
+      });
+    });
+
     test('isWebSocketConnected gates on channel.ready and flips false immediately on reset', () async {
       final readyCompleter = Completer<void>();
       final channel = _FakeWsChannel(ready: readyCompleter.future);
