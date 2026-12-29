@@ -995,21 +995,14 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
           Padding(
             key: const Key('shell.settings.hubSettingsLoading'),
             padding: const EdgeInsets.symmetric(vertical: 20),
-            child: Row(
-              children: [
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: FCircularProgress(),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  '正在加载 Hub 服务设置…',
-                  style: theme.typography.body.xs.copyWith(
-                    color: context.visualTokens.textSecondary,
-                  ),
-                ),
-              ],
+            child: AsyncLoadingIndicator(
+              label: '正在加载 Hub 服务设置…',
+              dimension: 16,
+              showLabel: true,
+              spacing: 10,
+              labelStyle: theme.typography.body.xs.copyWith(
+                color: context.visualTokens.textSecondary,
+              ),
             ),
           )
         else ...[

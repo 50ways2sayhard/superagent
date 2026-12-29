@@ -267,6 +267,7 @@ class ShellBannerHost extends StatelessWidget {
     ShellGlobalAlertKind.realtimeDegraded => RealtimeDegradedBanner(
       conn: conn,
       overflowTrigger: overflowTrigger,
+      announceLiveRegion: announceLiveRegion,
       showBottomBorder: showBottomBorder,
       padding: padding,
       onActionTriggered: onActionTriggered,
@@ -487,6 +488,7 @@ class HubUnreachableBanner extends StatelessWidget {
 class RealtimeDegradedBanner extends StatelessWidget {
   final HubConnectionState conn;
   final Widget? overflowTrigger;
+  final bool announceLiveRegion;
   final bool showBottomBorder;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onActionTriggered;
@@ -495,6 +497,7 @@ class RealtimeDegradedBanner extends StatelessWidget {
     super.key,
     required this.conn,
     this.overflowTrigger,
+    this.announceLiveRegion = true,
     this.showBottomBorder = true,
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
     this.onActionTriggered,
@@ -502,11 +505,14 @@ class RealtimeDegradedBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const message = '实时更新已暂停，正在后台自动重连（仍可正常操作，可手动刷新获取最新状态）';
     return ShellStatusBanner(
       containerKey: const Key('shell.realtimeDegradedBanner'),
       severity: ShellBannerSeverity.warning,
       icon: FLucideIcons.wifiOff,
-      message: '实时更新已暂停，正在后台自动重连（仍可正常操作，可手动刷新获取最新状态）',
+      message: message,
+      liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
+      liveStatusLabel: message,
       showBottomBorder: showBottomBorder,
       padding: padding,
       overflowTrigger: overflowTrigger,

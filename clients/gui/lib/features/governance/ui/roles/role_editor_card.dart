@@ -9,7 +9,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/error_callout.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import 'role_card.dart';
@@ -854,7 +854,7 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
         ),
         if (_formError != null || widget.gov.saveError != null) ...[
           const SizedBox(height: 10),
-          ErrorCallout(
+          FormErrorBanner(
             message: _formError ?? widget.gov.saveError!,
             messageKey: const Key('shell.roles.formError'),
           ),

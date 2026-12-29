@@ -19,6 +19,7 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/search_result_status.dart';
 import '../../../core/widgets/uniform_selection_area.dart';
 import '../../../core/widgets/markdown_message_body.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
@@ -1245,8 +1246,8 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     }
     if (state.searchResults.isEmpty) {
       return Center(
-        child: Text(
-          '无匹配文件',
+        child: SearchResultStatus(
+          message: '无匹配文件',
           style: theme.typography.body.sm.copyWith(
             color: theme.colors.mutedForeground,
           ),

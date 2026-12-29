@@ -8,8 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
@@ -322,8 +324,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                         if (!hasEntityMatches && _query.trim().isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-                            child: Text(
-                              loadingDeliverables
+                            child: SearchResultStatus(
+                              message: loadingDeliverables
                                   ? '未找到匹配的工单或计划，正在加载产物…'
                                   : '未找到匹配的工单、计划或产物',
                               style: theme.typography.body.xs.copyWith(
@@ -354,10 +356,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                           QuickSearchResultKind.deliverable &&
                                       loadingDeliverables) ...[
                                     const SizedBox(width: 6),
-                                    const SizedBox(
-                                      width: 10,
-                                      height: 10,
-                                      child: FCircularProgress(),
+                                    const AsyncLoadingIndicator(
+                                      label: '正在加载产物…',
+                                      dimension: 10,
                                     ),
                                   ],
                                 ],
@@ -401,8 +402,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                       ),
                       const Spacer(),
                       if (loadingDeliverables)
-                        Text(
-                          '正在加载产物…',
+                        SearchResultStatus(
+                          message: '正在加载产物…',
                           style: theme.typography.body.xs.copyWith(
                             fontSize: 11,
                             color: tokens.textSecondary,

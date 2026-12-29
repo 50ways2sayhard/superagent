@@ -17,6 +17,7 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/quote_intent_scope.dart';
@@ -1241,9 +1242,9 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         ],
         if (_error != null) ...[
           const SizedBox(height: 8),
-          Text(
-            _error!,
-            key: Key('shell.questionCard.error.${card.questionId}'),
+          FormErrorBanner.inline(
+            message: _error!,
+            messageKey: Key('shell.questionCard.error.${card.questionId}'),
             style: theme.typography.body.xs.copyWith(color: tokens.dangerText),
           ),
         ],

@@ -5,6 +5,84 @@ import '../theme/app_visual_tokens.dart';
 import 'live_status_region.dart';
 import 'motion_preferences.dart';
 
+/// Shared inline async loading indicator backed by [FCircularProgress] and
+/// [LiveStatusRegion] (`LiveStatusKind.status`) so screen readers announce
+/// loading states programmatically without shifting keyboard focus (WCAG 2.2
+/// SC 4.1.3).
+///
+/// Do not wrap small decorative spinners inside already-labeled buttons (such
+/// as retry or save buttons), whose button labels already announce busy state.
+class AsyncLoadingIndicator extends StatelessWidget {
+  /// Localized status message announced to assistive technologies (and shown
+  /// visually when [showLabel] is `true`).
+  final String label;
+
+  /// Optional [FCircularProgress] size variant.
+  final FCircularProgressSizeVariant? size;
+
+  /// Optional fixed square dimension wrapping the progress indicator.
+  final double? dimension;
+
+  /// When `true`, renders [label] visually beside the spinner.
+  final bool showLabel;
+
+  /// Optional text style used when [showLabel] is `true`.
+  final TextStyle? labelStyle;
+
+  /// Horizontal gap between spinner and text when [showLabel] is `true`.
+  final double spacing;
+
+  /// Optional callback invoked when the live-region label is announced.
+  final ValueChanged<String>? onAnnounced;
+
+  const AsyncLoadingIndicator({
+    super.key,
+    required this.label,
+    this.size,
+    this.dimension,
+    this.showLabel = false,
+    this.labelStyle,
+    this.spacing = 8,
+    this.onAnnounced,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final Widget progress = size == null
+        ? const FCircularProgress()
+        : FCircularProgress(size: size!);
+    final Widget spinner = dimension == null
+        ? progress
+        : SizedBox(width: dimension, height: dimension, child: progress);
+
+    final Widget visualChild = showLabel
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              spinner,
+              SizedBox(width: spacing),
+              Text(
+                label,
+                style:
+                    labelStyle ??
+                    theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+              ),
+            ],
+          )
+        : spinner;
+
+    return LiveStatusRegion(
+      label: label,
+      kind: LiveStatusKind.status,
+      onAnnounced: onAnnounced,
+      child: visualChild,
+    );
+  }
+}
+
 /// Semantic visual tone for [AsyncErrorCard].
 enum AsyncCardTone {
   /// Destructive/error tone for failed async fetches.

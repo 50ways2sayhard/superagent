@@ -11,6 +11,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../state/governance_bloc.dart';
 
 Future<bool?> showPluginAuthDialog(
@@ -312,21 +313,11 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
               ],
               const SizedBox(height: 12),
               if (_error != null) ...[
-                Container(
+                FormErrorBanner(
+                  message: _error!,
                   padding: const EdgeInsets.all(10),
                   margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: tokens.dangerSurface,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusMd,
-                    ),
-                  ),
-                  child: Text(
-                    _error!,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.dangerText,
-                    ),
-                  ),
+                  borderRadius: AppVisualTokens.radiusMd,
                 ),
               ],
               if (_completed) ...[

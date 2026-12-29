@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'search_result_status.dart';
 import 'semantic_heading.dart';
 
 /// Shared scrollable shell for secondary stages (`maxWidth: 920`, centered,
@@ -84,6 +85,7 @@ class StageEmptyCard extends StatelessWidget {
   final String title;
   final String? description;
   final Widget? action;
+  final bool liveStatus;
 
   const StageEmptyCard({
     super.key,
@@ -92,6 +94,7 @@ class StageEmptyCard extends StatelessWidget {
     required this.title,
     this.description,
     this.action,
+    this.liveStatus = false,
   });
 
   /// Role-aware empty card that requires separate [adminDescription] and
@@ -107,6 +110,7 @@ class StageEmptyCard extends StatelessWidget {
     required String readOnlyDescription,
     Widget? adminAction,
     Widget? readOnlyAction,
+    this.liveStatus = false,
   }) : description = isAdmin ? adminDescription : readOnlyDescription,
        action = isAdmin ? adminAction : readOnlyAction;
 
@@ -114,6 +118,35 @@ class StageEmptyCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final trimmedDescription = description?.trim();
+    final hasDescription =
+        trimmedDescription != null && trimmedDescription.isNotEmpty;
+    final textBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SemanticHeading(
+          level: 3,
+          child: Text(
+            title,
+            style: theme.typography.body.sm.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        if (hasDescription) ...[
+          const SizedBox(height: 4),
+          Text(
+            description!,
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+        ],
+      ],
+    );
+    final announcement = hasDescription ? '$title：$trimmedDescription' : title;
+
     return Container(
       key: cardKey,
       decoration: BoxDecoration(
@@ -134,25 +167,10 @@ class StageEmptyCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SemanticHeading(
-                    level: 3,
-                    child: Text(
-                      title,
-                      style: theme.typography.body.sm.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  if (description != null &&
-                      description!.trim().isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      description!,
-                      style: theme.typography.body.xs.copyWith(
-                        color: theme.colors.mutedForeground,
-                      ),
-                    ),
-                  ],
+                  if (liveStatus)
+                    SearchResultStatus(message: announcement, child: textBlock)
+                  else
+                    textBlock,
                   if (action != null) ...[const SizedBox(height: 10), action!],
                 ],
               ),

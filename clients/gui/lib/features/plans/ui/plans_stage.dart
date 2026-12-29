@@ -16,6 +16,7 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/role_avatar.dart';
+import '../../../core/widgets/search_result_status.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../../../core/widgets/structured_search_bar.dart';
 import 'plan_detail_view.dart';
@@ -244,14 +245,14 @@ class _PlansStageState extends State<PlansStage> {
           ),
           Expanded(
             child: plansState.loading && plansState.plans.isEmpty
-                ? const Center(child: FCircularProgress())
+                ? const Center(child: AsyncLoadingIndicator(label: '正在加载计划…'))
                 : filtered.isEmpty
                 ? Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          hasActiveFilter ? '没有匹配当前筛选条件的计划' : '暂无计划',
+                        SearchResultStatus(
+                          message: hasActiveFilter ? '没有匹配当前筛选条件的计划' : '暂无计划',
                           style: theme.typography.body.md.copyWith(
                             fontWeight: FontWeight.w600,
                           ),

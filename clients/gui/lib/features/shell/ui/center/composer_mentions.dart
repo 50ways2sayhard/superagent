@@ -13,6 +13,7 @@ import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/live_status_region.dart';
+import '../../../../core/widgets/search_result_status.dart';
 
 /// Removable chips for the contextual @project / @file mentions in the composer.
 /// Role mentions are intentionally represented by the routing selector in the
@@ -303,8 +304,8 @@ class ComposerMentionPopup extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    headerText,
+                  child: SearchResultStatus(
+                    message: headerText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.typography.body.xs.copyWith(
@@ -331,8 +332,8 @@ class ComposerMentionPopup extends StatelessWidget {
                   horizontal: 12,
                   vertical: 10,
                 ),
-                child: Text(
-                  '正在搜索文件…',
+                child: SearchResultStatus(
+                  message: '正在搜索文件…',
                   style: theme.typography.body.xs.copyWith(
                     color: theme.colors.mutedForeground,
                   ),
@@ -347,8 +348,10 @@ class ComposerMentionPopup extends StatelessWidget {
                   horizontal: 12,
                   vertical: 10,
                 ),
-                child: Text(
-                  fileMode ? '未找到匹配文件，可继续输入路径或按 Esc 关闭' : '未找到匹配上下文，按 Esc 关闭',
+                child: SearchResultStatus(
+                  message: fileMode
+                      ? '未找到匹配文件，可继续输入路径或按 Esc 关闭'
+                      : '未找到匹配上下文，按 Esc 关闭',
                   style: theme.typography.body.xs.copyWith(
                     color: theme.colors.mutedForeground,
                   ),

@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
@@ -386,8 +387,8 @@ class _McpStageState extends State<McpStage> {
                       border: Border.all(color: tokens.borderSubtle),
                     ),
                     child: Center(
-                      child: Text(
-                        '未找到匹配的 MCP 服务',
+                      child: SearchResultStatus(
+                        message: '未找到匹配的 MCP 服务',
                         style: theme.typography.body.xs.copyWith(
                           color: tokens.textTertiary,
                         ),

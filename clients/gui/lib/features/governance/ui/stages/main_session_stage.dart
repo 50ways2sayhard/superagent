@@ -9,7 +9,9 @@ import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/error_callout.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../roles/role_card.dart';
 import '../shared/main_session_activation_form.dart';
@@ -366,7 +368,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
           if (gov.isLoading && isUnconfigured)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
-              child: Center(child: FCircularProgress()),
+              child: Center(child: AsyncLoadingIndicator(label: '正在加载主会话配置…')),
             )
           else if (isUnconfigured) ...[
             if (isAdmin)
@@ -513,7 +515,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                               gov.lastSaveAction == 'main_session.save' &&
                               gov.saveError != null)) ...[
                         const SizedBox(height: 10),
-                        ErrorCallout(
+                        FormErrorBanner(
                           message: _formError ?? gov.saveError!,
                           messageKey: const Key('shell.mainSession.formError'),
                         ),
