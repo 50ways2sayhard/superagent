@@ -12,6 +12,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
+import 'hook_test_result_panel.dart';
 
 /// Opens a modal dialog to create or edit a global/project lifecycle Hook.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
@@ -87,6 +88,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
   late bool _onCancelled;
   late String _visibility;
   late bool _advancedOpen;
+  bool _testedInDialog = false;
   String? _error;
 
   @override
@@ -145,7 +147,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     _ => '回执摘要',
   };
 
-  void _submit() {
+  HookConfigView? _buildDraft() {
     final id = _idCtrl.text.trim();
     final name = _nameCtrl.text.trim();
     final command = _commandCtrl.text.trim();
@@ -159,26 +161,26 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     if (id.isEmpty ||
         !RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$').hasMatch(id)) {
       setState(() => _error = '$hookIdLabel仅支持字母、数字、点、下划线和短横线（1-64 字符）');
-      return;
+      return null;
     }
     if (name.isEmpty) {
       setState(() => _error = '请输入名称');
-      return;
+      return null;
     }
     if (command.isEmpty) {
       setState(() => _error = '请输入执行命令');
-      return;
+      return null;
     }
     if (on.isEmpty) {
       setState(() => _error = '请至少选择一个触发时机');
-      return;
+      return null;
     }
     if (timeoutSec == null || timeoutSec < 1 || timeoutSec > 600) {
       setState(() {
         _advancedOpen = true;
         _error = '超时时间需在 1 ~ 600 秒之间';
       });
-      return;
+      return null;
     }
     ProjectView? matched;
     if (_scope == 'project') {
@@ -191,28 +193,45 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
       }
       if (matched == null && (key == null || key.isEmpty)) {
         setState(() => _error = '项目级 Hook 必须绑定一个项目');
-        return;
+        return null;
       }
     }
 
     setState(() => _error = null);
-    widget.onSubmit(
-      HookConfigView(
-        id: id,
-        name: name,
-        enabled: _enabled,
-        scope: _scope,
-        projectId: _scope == 'project' ? matched?.id : null,
-        project: _scope == 'project' ? (matched?.name ?? _projectKey) : null,
-        on: on,
-        priority: priority,
-        action: HookCommandActionView(
-          command: command,
-          cwd: cwd,
-          timeoutMs: timeoutSec * 1000,
-        ),
-        visibility: _visibility,
-        vars: widget.existing?.vars ?? const {},
+    return HookConfigView(
+      id: id,
+      name: name,
+      enabled: _enabled,
+      scope: _scope,
+      projectId: _scope == 'project' ? matched?.id : null,
+      project: _scope == 'project' ? (matched?.name ?? _projectKey) : null,
+      on: on,
+      priority: priority,
+      action: HookCommandActionView(
+        command: command,
+        cwd: cwd,
+        timeoutMs: timeoutSec * 1000,
+      ),
+      visibility: _visibility,
+      vars: widget.existing?.vars ?? const {},
+    );
+  }
+
+  void _submit() {
+    final draft = _buildDraft();
+    if (draft == null) return;
+    widget.onSubmit(draft);
+  }
+
+  void _runTest() {
+    final draft = _buildDraft();
+    if (draft == null) return;
+    setState(() => _testedInDialog = true);
+    context.read<GovernanceBloc>().add(
+      GovernanceHookTested(
+        id: widget.existing?.id,
+        hook: draft,
+        event: draft.on.first,
       ),
     );
   }
@@ -285,6 +304,8 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     final existing = widget.existing;
     final isEdit = existing != null;
     final isSaving = widget.gov.isSaving;
+    final isTesting = widget.gov.testingHookId != null;
+    final testRes = _testedInDialog ? widget.gov.lastHookTestResult : null;
     final errorText = _error ?? widget.gov.saveError;
     final projectOptions = _buildProjectOptions();
     final effectiveProjectKey = _resolveEffectiveProjectKey(projectOptions);
@@ -769,6 +790,49 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             ),
                           ),
                         ),
+                        if (_testedInDialog && isTesting) ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            key: const Key('hooks.editor.testingBanner'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.softCard,
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusSm,
+                              ),
+                              border: Border.all(color: tokens.borderSubtle),
+                            ),
+                            child: Row(
+                              children: [
+                                const ExcludeSemantics(
+                                  child: SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '正在试运行$hookTabLabel…',
+                                  style: theme.typography.body.xs.copyWith(
+                                    color: tokens.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else if (testRes != null) ...[
+                          const SizedBox(height: 14),
+                          HookTestResultPanel(
+                            key: const Key('hooks.editor.testResult'),
+                            result: testRes,
+                          ),
+                        ],
                       ],
                     );
                   },
@@ -824,8 +888,17 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                     const SizedBox(height: 10),
                   ],
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
+                      FButton(
+                        key: const Key('hooks.editor.test'),
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: (isTesting || isSaving) ? null : _runTest,
+                        prefix: const Icon(FLucideIcons.play, size: 13),
+                        child: Text(isTesting ? '测试中…' : '测试$hookTabLabel'),
+                      ),
+                      const Spacer(),
                       FButton(
                         key: const Key('hooks.editor.cancel'),
                         variant: FButtonVariant.outline,

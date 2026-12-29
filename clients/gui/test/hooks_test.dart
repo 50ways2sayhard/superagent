@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -2227,6 +2229,289 @@ void main() {
       expect(find.byType(SelectableText), findsNothing);
     },
   );
+
+  group('Hook dry-run test controls & inline result panel', () {
+    test(
+      'HookTestResultView.fromJson parses pass, fail, and timeout payloads',
+      () {
+        final pass = HookTestResultView.fromJson({
+          'ok': true,
+          'hookId': 'post-plan-cleanup',
+          'hookName': '清理工作区',
+          'event': 'plan.completed',
+          'cwd': '/workspace/superagent-core',
+          'status': 'succeeded',
+          'exitCode': 0,
+          'durationMs': 142,
+          'timedOut': false,
+          'stdout': 'OK: hook script verified\n',
+          'stderr': '',
+        });
+        expect(pass.ok, isTrue);
+        expect(pass.exitCode, 0);
+        expect(pass.durationMs, 142);
+        expect(pass.timedOut, isFalse);
+        expect(pass.stdout, contains('OK: hook script verified'));
+
+        final timeout = HookTestResultView.fromJson({
+          'ok': false,
+          'hookId': 'slow-hook',
+          'hookName': '慢速钩子',
+          'event': 'plan.cancelled',
+          'cwd': '/workspace/superagent-core',
+          'status': 'timed_out',
+          'durationMs': 30000,
+          'timedOut': true,
+          'error': 'hook timed out after 30000ms',
+        });
+        expect(timeout.ok, isFalse);
+        expect(timeout.timedOut, isTrue);
+        expect(timeout.status, 'timed_out');
+        expect(timeout.error, contains('30000ms'));
+      },
+    );
+
+    testWidgets(
+      'HooksStage card and HookEditorDialog show loading state and pass/fail/timeout inline result panels',
+      (tester) async {
+        final fake = FakeTransport();
+        fake.currentProjects = const [
+          ProjectView(
+            id: 'prj_1',
+            name: 'driver',
+            kind: 'local',
+            path: '/workspace/superagent-core',
+          ),
+        ];
+        fake.currentHooks = [
+          const HookConfigView(
+            id: 'post-plan-cleanup',
+            name: '清理工作区',
+            enabled: true,
+            scope: 'project',
+            projectId: 'prj_1',
+            project: 'driver',
+            on: ['plan.completed'],
+            action: HookCommandActionView(
+              command: './scripts/cleanup-worktree.sh --check',
+              cwd: 'project',
+              timeoutMs: 30000,
+            ),
+          ),
+        ];
+
+        Completer<HookTestResultView>? pendingCompleter;
+        fake.onTestHook = ({id, hook, event}) {
+          final completer = pendingCompleter;
+          if (completer != null) {
+            pendingCompleter = null;
+            return completer.future;
+          }
+          return Future.value(
+            fake.nextHookTestResult ??
+                const HookTestResultView(
+                  ok: true,
+                  hookId: 'post-plan-cleanup',
+                  hookName: '清理工作区',
+                  event: 'plan.completed',
+                  cwd: '/workspace/superagent-core',
+                  status: 'succeeded',
+                  exitCode: 0,
+                  durationMs: 142,
+                  timedOut: false,
+                  stdout: 'OK: hook script verified\n',
+                ),
+          );
+        };
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final scroll = ScrollController();
+
+        tester.view.physicalSize = const Size(1280, 1000);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          scroll.dispose();
+          unawaited(govBloc.close());
+          unawaited(connBloc.close());
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                  ],
+                  child: Scaffold(
+                    body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                      builder: (_, conn) =>
+                          BlocBuilder<GovernanceBloc, GovernanceState>(
+                            builder: (_, gov) => HooksStage(
+                              conn: conn,
+                              gov: gov,
+                              scrollController: scroll,
+                            ),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Test Hook from card in HooksStage: verify loading state then pass panel.
+        final cardTestCompleter = Completer<HookTestResultView>();
+        pendingCompleter = cardTestCompleter;
+        await tester.tap(
+          find.byKey(const Key('shell.hooks.card.post-plan-cleanup.test')),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.hooks.card.post-plan-cleanup.testing')),
+          findsOneWidget,
+        );
+        expect(find.text('测试中…'), findsOneWidget);
+
+        cardTestCompleter.complete(
+          const HookTestResultView(
+            ok: true,
+            hookId: 'post-plan-cleanup',
+            hookName: '清理工作区',
+            event: 'plan.completed',
+            cwd: '/workspace/superagent-core',
+            status: 'succeeded',
+            exitCode: 0,
+            durationMs: 142,
+            timedOut: false,
+            stdout: '[dry-run] Validating plan.completed payload (plan #0 dry-run-sample)\nOK: hook script verified\n',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(fake.calls, contains('hooks/test:post-plan-cleanup'));
+        final cardResult = find.byKey(
+          const Key('shell.hooks.card.post-plan-cleanup.testResult'),
+        );
+        expect(cardResult, findsOneWidget);
+        expect(
+          find.descendant(of: cardResult, matching: find.text('试运行通过')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: cardResult,
+            matching: find.text('Exit 0 · 142ms'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: cardResult,
+            matching: find.text('cwd: /workspace/superagent-core'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: cardResult,
+            matching: find.textContaining('OK: hook script verified'),
+          ),
+          findsOneWidget,
+        );
+
+        // 2. Open HookEditorDialog and test failure outcome (non-zero exit + stderr).
+        await tester.tap(find.text('编辑'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsOneWidget);
+        expect(find.byKey(const Key('hooks.editor.test')), findsOneWidget);
+
+        fake.nextHookTestResult = const HookTestResultView(
+          ok: false,
+          hookId: 'post-plan-cleanup',
+          hookName: '清理工作区',
+          event: 'plan.completed',
+          cwd: '/workspace/superagent-core',
+          status: 'failed',
+          exitCode: 2,
+          durationMs: 85,
+          timedOut: false,
+          stderr: 'fatal: worktree path missing\n',
+          error: 'exited with code 2',
+        );
+        await tester.tap(find.byKey(const Key('hooks.editor.test')));
+        await tester.pumpAndSettle();
+
+        final dialogResult = find.byKey(const Key('hooks.editor.testResult'));
+        expect(dialogResult, findsOneWidget);
+        expect(
+          find.descendant(of: dialogResult, matching: find.text('试运行失败')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: dialogResult,
+            matching: find.text('Exit 2 · 85ms'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: dialogResult,
+            matching: find.textContaining('fatal: worktree path missing'),
+          ),
+          findsOneWidget,
+        );
+
+        // 3. Test timeout outcome inside HookEditorDialog.
+        fake.nextHookTestResult = const HookTestResultView(
+          ok: false,
+          hookId: 'post-plan-cleanup',
+          hookName: '清理工作区',
+          event: 'plan.completed',
+          cwd: '/workspace/superagent-core',
+          status: 'timed_out',
+          durationMs: 30000,
+          timedOut: true,
+          error: 'hook timed out after 30000ms',
+        );
+        await tester.tap(find.byKey(const Key('hooks.editor.test')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.descendant(of: dialogResult, matching: find.text('试运行超时')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: dialogResult, matching: find.text('已超时 · 30s')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: dialogResult,
+            matching: find.text('hook timed out after 30000ms'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+  });
 }
 
 class _RecordingAcceptTransport extends FakeTransport {

@@ -18,6 +18,7 @@ import { cleanEnv } from '../runner/agents/cli-agent.ts'
 
 const MAX_CAPTURE_BYTES = 128 * 1024
 const HALF_CAPTURE_BYTES = Math.floor(MAX_CAPTURE_BYTES / 2)
+const MAX_STREAM_CAPTURE_BYTES = 32 * 1024
 const KILL_GRACE_MS = 1_500
 const SUMMARY_MAX_CHARS = 1_200
 
@@ -44,6 +45,9 @@ function buildHookEnv(req: HookExecutionRequest, contextPath: string): NodeJS.Pr
   for (const key of SECRET_ENV_VARS) delete env[key]
   for (const key of Object.keys(env)) {
     if (key.startsWith('SUPERAGENT_')) delete env[key]
+  }
+  if (req.dryRun) {
+    env.SUPERAGENT_HOOK_DRY_RUN = '1'
   }
   env.SA_HOOK_ID = req.hookId
   env.SA_HOOK_RUN_ID = req.runId
@@ -98,6 +102,70 @@ function trimUtf8Trail(buf: Buffer): Buffer {
   return len - lead < expected ? buf.subarray(0, lead) : buf
 }
 
+function createBoundedStreamCapture(maxBytes: number) {
+  const half = Math.max(1, Math.floor(maxBytes / 2))
+  const headChunks: Buffer[] = []
+  let headBytes = 0
+  const tailRing = Buffer.alloc(half)
+  let tailPos = 0
+  let tailFilled = 0
+  let totalBytes = 0
+
+  const appendTail = (chunk: Buffer) => {
+    const len = chunk.length
+    if (len === 0) return
+    if (len >= half) {
+      chunk.copy(tailRing, 0, len - half, len)
+      tailPos = 0
+      tailFilled = half
+      return
+    }
+    const firstPart = Math.min(len, half - tailPos)
+    chunk.copy(tailRing, tailPos, 0, firstPart)
+    if (firstPart < len) {
+      chunk.copy(tailRing, 0, firstPart, len)
+    }
+    tailPos = (tailPos + len) % half
+    tailFilled = Math.min(half, tailFilled + len)
+  }
+
+  const getTailBuffer = (): Buffer => {
+    if (tailFilled === 0) return Buffer.alloc(0)
+    if (tailFilled < half) return tailRing.subarray(0, tailFilled)
+    if (tailPos === 0) return tailRing
+    return Buffer.concat([tailRing.subarray(tailPos), tailRing.subarray(0, tailPos)])
+  }
+
+  return {
+    push(chunk: Buffer) {
+      if (chunk.length === 0) return
+      totalBytes += chunk.length
+      if (headBytes < half) {
+        const take = Math.min(chunk.length, half - headBytes)
+        headChunks.push(chunk.subarray(0, take))
+        headBytes += take
+      }
+      appendTail(chunk)
+    },
+    toString(): string {
+      if (totalBytes === 0) return ''
+      const tailBuf = getTailBuffer()
+      const combined =
+        totalBytes <= maxBytes
+          ? Buffer.concat([
+              ...headChunks,
+              tailBuf.subarray(Math.max(0, tailBuf.length - Math.max(0, totalBytes - headBytes))),
+            ])
+          : Buffer.concat([
+              trimUtf8Trail(Buffer.concat(headChunks)),
+              Buffer.from('\n... (output truncated) ...\n'),
+              trimUtf8Lead(tailBuf),
+            ])
+      return combined.toString('utf8')
+    },
+  }
+}
+
 export interface ShellHookRunnerOptions {
   hooksDir: string
 }
@@ -149,6 +217,9 @@ export class ShellHookRunner implements HookRunnerPort {
         status: 'failed',
         durationMs: Math.max(0, Date.now() - startedAt),
         error: msg,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
         logPath,
         contextPath,
       }
@@ -287,6 +358,8 @@ export class ShellHookRunner implements HookRunnerPort {
       let settled = false
       let timedOut = false
       let killTimer: NodeJS.Timeout | undefined
+      const stdoutCapture = createBoundedStreamCapture(MAX_STREAM_CAPTURE_BYTES)
+      const stderrCapture = createBoundedStreamCapture(MAX_STREAM_CAPTURE_BYTES)
 
       let child: ChildProcess
       try {
@@ -305,6 +378,9 @@ export class ShellHookRunner implements HookRunnerPort {
             durationMs: Math.max(0, Date.now() - startedAt),
             summary: buildSummary(),
             error: message,
+            stdout: stdoutCapture.toString(),
+            stderr: stderrCapture.toString(),
+            timedOut: false,
             logPath,
             contextPath,
           }),
@@ -335,12 +411,16 @@ export class ShellHookRunner implements HookRunnerPort {
       }, timeoutMs)
       timeoutTimer.unref?.()
 
-      child.stdout?.on('data', (d: Buffer | string) =>
-        capture(Buffer.isBuffer(d) ? d : Buffer.from(d)),
-      )
-      child.stderr?.on('data', (d: Buffer | string) =>
-        capture(Buffer.isBuffer(d) ? d : Buffer.from(d)),
-      )
+      child.stdout?.on('data', (d: Buffer | string) => {
+        const buf = Buffer.isBuffer(d) ? d : Buffer.from(d)
+        capture(buf)
+        stdoutCapture.push(buf)
+      })
+      child.stderr?.on('data', (d: Buffer | string) => {
+        const buf = Buffer.isBuffer(d) ? d : Buffer.from(d)
+        capture(buf)
+        stderrCapture.push(buf)
+      })
 
       child.on('error', (err) => {
         capture(Buffer.from(`spawn error: ${err.message}\n`))
@@ -349,6 +429,9 @@ export class ShellHookRunner implements HookRunnerPort {
           durationMs: Math.max(0, Date.now() - startedAt),
           summary: buildSummary(),
           error: err.message,
+          stdout: stdoutCapture.toString(),
+          stderr: stderrCapture.toString(),
+          timedOut: false,
           logPath,
           contextPath,
         })
@@ -357,6 +440,8 @@ export class ShellHookRunner implements HookRunnerPort {
       child.on('close', (code, signal) => {
         const durationMs = Math.max(0, Date.now() - startedAt)
         const summary = buildSummary()
+        const stdout = stdoutCapture.toString()
+        const stderr = stderrCapture.toString()
         if (timedOut) {
           finish({
             status: 'timed_out',
@@ -364,6 +449,9 @@ export class ShellHookRunner implements HookRunnerPort {
             durationMs,
             ...(summary ? { summary } : {}),
             error: `hook timed out after ${timeoutMs}ms`,
+            stdout,
+            stderr,
+            timedOut: true,
             logPath,
             contextPath,
           })
@@ -375,6 +463,9 @@ export class ShellHookRunner implements HookRunnerPort {
             exitCode: 0,
             durationMs,
             ...(summary ? { summary } : {}),
+            stdout,
+            stderr,
+            timedOut: false,
             logPath,
             contextPath,
           })
@@ -394,6 +485,9 @@ export class ShellHookRunner implements HookRunnerPort {
           durationMs,
           ...(summary ? { summary } : {}),
           error: errText,
+          stdout,
+          stderr,
+          timedOut: false,
           logPath,
           contextPath,
         })

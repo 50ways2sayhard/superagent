@@ -26,6 +26,7 @@ export type PlanTargetKind = (typeof PLAN_TARGET_KINDS)[number]
 export const DEFAULT_HOOK_TIMEOUT_MS = 60_000
 export const MIN_HOOK_TIMEOUT_MS = 1_000
 export const MAX_HOOK_TIMEOUT_MS = 600_000
+export const MAX_HOOK_DRY_RUN_TIMEOUT_MS = 30_000
 export const DEFAULT_HOOK_PRIORITY = 100
 
 export interface HookCommandAction {
@@ -185,6 +186,7 @@ export interface HookExecutionRequest {
   cwd: string
   timeoutMs: number
   context: HookContextPayload
+  dryRun?: boolean
 }
 
 export interface HookExecutionResult {
@@ -193,8 +195,27 @@ export interface HookExecutionResult {
   durationMs: number
   summary?: string
   error?: string
+  stdout?: string
+  stderr?: string
+  timedOut?: boolean
   logPath: string
   contextPath: string
+}
+
+export interface HookTestResult {
+  ok: boolean
+  hookId: string
+  hookName: string
+  event: HookEvent
+  cwd: string
+  status: 'succeeded' | 'failed' | 'timed_out'
+  exitCode?: number
+  durationMs: number
+  timedOut: boolean
+  stdout: string
+  stderr: string
+  summary?: string
+  error?: string
 }
 
 export interface HookRunnerPort {

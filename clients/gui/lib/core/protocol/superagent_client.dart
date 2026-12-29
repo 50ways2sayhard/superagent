@@ -322,6 +322,11 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   });
   Future<HookRunLogView> hookRunLog(String runId, {int? tailBytes});
   Future<HookRunView> retryHookRun(String runId);
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  });
   Future<({List<ResolvedPlanHookView> hooks})> savePlanHook({
     required Object planRef,
     required String hookId,
@@ -2039,6 +2044,23 @@ class SuperAgentClient implements SuperAgentTransport {
     final data = await call('hooks/retry', {'runId': runId});
     return HookRunView.fromJson(
       data['run'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  @override
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  }) async {
+    final data = await call('hooks/test', {
+      if (id != null && id.trim().isNotEmpty) 'id': id.trim(),
+      if (hook != null) 'hook': hook.toJson(),
+      if (event != null && event.trim().isNotEmpty) 'event': event.trim(),
+    });
+    final raw = data['result'];
+    return HookTestResultView.fromJson(
+      raw is Map<String, dynamic> ? raw : data,
     );
   }
 

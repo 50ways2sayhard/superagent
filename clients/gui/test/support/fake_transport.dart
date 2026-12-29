@@ -163,6 +163,13 @@ class FakeTransport implements SuperAgentTransport {
   List<ExternalWatchView> currentWatches = [];
   List<ScheduledWakeupView> currentWakeups = [];
   IntegrationTestResultView? nextIntegrationTestResult;
+  HookTestResultView? nextHookTestResult;
+  Future<HookTestResultView> Function({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  })?
+  onTestHook;
   Map<String, dynamic>? nextPluginPreview;
   Map<String, dynamic>? nextPluginInstallResult;
   Map<String, dynamic>? nextPluginSetupResult;
@@ -2662,6 +2669,31 @@ class FakeTransport implements SuperAgentTransport {
     );
     currentHookRuns = [retried, ...currentHookRuns];
     return retried;
+  }
+
+  @override
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  }) async {
+    calls.add('hooks/test:${id ?? hook?.id ?? ''}');
+    if (onTestHook != null) {
+      return onTestHook!(id: id, hook: hook, event: event);
+    }
+    return nextHookTestResult ??
+        HookTestResultView(
+          ok: true,
+          hookId: id ?? hook?.id ?? 'dry-run-hook',
+          hookName: hook?.name ?? id ?? 'Dry-run Hook',
+          event: event ?? hook?.on.firstOrNull ?? 'plan.completed',
+          cwd: '/tmp/driver',
+          status: 'succeeded',
+          exitCode: 0,
+          durationMs: 142,
+          timedOut: false,
+          stdout: 'OK: hook script verified\n',
+        );
   }
 
   @override
