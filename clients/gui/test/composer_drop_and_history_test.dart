@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +13,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/modal_overlay_shell.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
@@ -170,6 +173,74 @@ void main() {
       expect(controller.recallNextPrompt(), isFalse);
       expect(controller.textController.text, 'p1');
     });
+
+    test('manual text edit resets history navigation and caret move exits direct cycling inside controller', () {
+      controller.recordSentPrompt('line1\nline2');
+      controller.textController.text = 'draft';
+
+      expect(controller.recallPreviousPrompt(), isTrue);
+      expect(controller.isNavigatingHistory, isTrue);
+      expect(controller.canCycleHistoryDirectly, isTrue);
+
+      // Moving caret without changing text keeps isNavigatingHistory but
+      // disables direct multiline cycling so arrow keys move within the entry.
+      controller.textController.selection = const TextSelection.collapsed(
+        offset: 2,
+      );
+      expect(controller.isNavigatingHistory, isTrue);
+      expect(controller.canCycleHistoryDirectly, isFalse);
+
+      // Editing text resets history navigation completely.
+      controller.textController.text = 'line1\nline2 edited';
+      expect(controller.isNavigatingHistory, isFalse);
+      expect(controller.canCycleHistoryDirectly, isFalse);
+    });
+
+    test('canInsertDroppedLocalFilePath and isUsableDroppedLocalFilePath guard Web, mobile, remote Hub, and URI schemes', () {
+      expect(
+        canInsertDroppedLocalFilePath(
+          hubUrl: 'http://127.0.0.1:7788',
+          isWebOverride: false,
+          platformOverride: TargetPlatform.macOS,
+        ),
+        isTrue,
+      );
+      expect(
+        canInsertDroppedLocalFilePath(
+          hubUrl: 'http://localhost:7788',
+          isWebOverride: true,
+          platformOverride: TargetPlatform.macOS,
+        ),
+        isFalse,
+      );
+      expect(
+        canInsertDroppedLocalFilePath(
+          hubUrl: 'http://127.0.0.1:7788',
+          isWebOverride: false,
+          platformOverride: TargetPlatform.android,
+        ),
+        isFalse,
+      );
+      expect(
+        canInsertDroppedLocalFilePath(
+          hubUrl: 'https://hub.example.com',
+          isWebOverride: false,
+          platformOverride: TargetPlatform.linux,
+        ),
+        isFalse,
+      );
+
+      expect(isUsableDroppedLocalFilePath('/tmp/readme.md'), isTrue);
+      expect(
+        isUsableDroppedLocalFilePath('blob:http://localhost:7788/1234'),
+        isFalse,
+      );
+      expect(
+        isUsableDroppedLocalFilePath('content://media/external/file/1'),
+        isFalse,
+      );
+      expect(isUsableDroppedLocalFilePath('   '), isFalse);
+    });
   });
 
   group('WorkbenchComposer keyboard history & mention precedence', () {
@@ -242,7 +313,11 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      if (sendingOverride) {
+        await tester.pump();
+      } else {
+        await tester.pumpAndSettle();
+      }
       return (
         controller: controller,
         connBloc: connBloc,
@@ -498,6 +573,188 @@ void main() {
         expect(env.controller.textController.text, 'ni');
       },
     );
+
+    testWidgets(
+      'soft-wrapped prose without newlines does not hijack ArrowUp from wrapped visual lines',
+      (tester) async {
+        final env = await mountComposer(tester);
+        env.controller.recordSentPrompt('earlier prompt');
+        await _focusComposer(tester);
+
+        // Long single-paragraph draft (no '\n') that soft-wraps across multiple
+        // visual lines inside the 680px composer card.
+        final longParagraph = List.filled(24, 'wrappedword').join(' ');
+        env.controller.textController.value = TextEditingValue(
+          text: longParagraph,
+          selection: TextSelection.collapsed(offset: longParagraph.length),
+        );
+        await tester.pump();
+
+        // Caret is on the last visual line -> ArrowUp must NOT replace draft.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        expect(env.controller.textController.text, longParagraph);
+        expect(env.controller.isNavigatingHistory, isFalse);
+
+        // Move caret to offset 0 (first visual line) -> ArrowUp recalls history.
+        env.controller.textController.value = TextEditingValue(
+          text: longParagraph,
+          selection: const TextSelection.collapsed(offset: 0),
+        );
+        await tester.pump();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        expect(env.controller.textController.text, 'earlier prompt');
+        expect(env.controller.isNavigatingHistory, isTrue);
+      },
+    );
+
+    testWidgets(
+      'cycles symmetrically backward and forward across multiline history entries',
+      (tester) async {
+        final env = await mountComposer(tester);
+        env.controller.recordSentPrompt('first line 1\nfirst line 2');
+        env.controller.recordSentPrompt('second line 1\nsecond line 2');
+        await _focusComposer(tester);
+
+        await tester.enterText(
+          find.byKey(const Key('shell.composerField')),
+          'current draft',
+        );
+        await tester.pump();
+
+        // First Up recalls newest multiline entry.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        expect(
+          env.controller.textController.text,
+          'second line 1\nsecond line 2',
+        );
+
+        // Second Up immediately cycles to older multiline entry (not trapped).
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        expect(
+          env.controller.textController.text,
+          'first line 1\nfirst line 2',
+        );
+
+        // Down cycles forward symmetrically.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        expect(
+          env.controller.textController.text,
+          'second line 1\nsecond line 2',
+        );
+
+        // Down again restores stashed draft.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+        expect(env.controller.textController.text, 'current draft');
+        expect(env.controller.isNavigatingHistory, isFalse);
+      },
+    );
+
+    testWidgets('ignores history recall keys while sending', (tester) async {
+      final env = await mountComposer(tester, sendingOverride: true);
+      env.controller.recordSentPrompt('previous prompt');
+      env.controller.textController.text = '';
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(env.controller.textController.text, isEmpty);
+      expect(env.controller.isNavigatingHistory, isFalse);
+    });
+
+    testWidgets(
+      'restoring a failed send removes the failed prompt from promptHistory',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final storage = ConnectionStorage(prefs);
+        final fake = FakeTransport();
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final controller = WorkbenchComposerController();
+        controller.recordSentPrompt('succeeded prompt');
+        addTearDown(() async {
+          controller.dispose();
+          await mainSessionBloc.close();
+          await detailBloc.close();
+          await boardCubit.close();
+          await connBloc.close();
+        });
+
+        Widget buildTree(MainSessionState session) => MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: connBloc),
+            BlocProvider.value(value: mainSessionBloc),
+            BlocProvider.value(value: boardCubit),
+          ],
+          child: _wrapComposer(
+            WorkbenchComposer(
+              controller: controller,
+              conn: const HubConnectionState(
+                phase: HubConnectionPhase.connected,
+                hubUrl: 'http://127.0.0.1:7788',
+                token: 'tok-test',
+              ),
+              gov: _testGov,
+              board: const TicketBoardState(),
+              detail: const TicketDetailState(),
+              session: session,
+              onJumpToMessage: (_) {},
+              onMessageSent: () {},
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(buildTree(const MainSessionState()));
+        await tester.pumpAndSettle();
+
+        await _focusComposer(tester);
+        await tester.enterText(
+          find.byKey(const Key('shell.composerField')),
+          'failing prompt',
+        );
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+
+        expect(controller.promptHistoryFor('router'), [
+          'succeeded prompt',
+          'failing prompt',
+        ]);
+
+        // Simulate MainSessionBloc failing and emitting failedDraft.
+        await tester.pumpWidget(
+          buildTree(
+            const MainSessionState(
+              failedDraftNonce: 1,
+              failedDraftText: 'failing prompt',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(controller.textController.text, 'failing prompt');
+        expect(controller.promptHistoryFor('router'), ['succeeded prompt']);
+      },
+    );
   });
 
   group('WorkbenchComposer desktop DropTarget', () {
@@ -505,6 +762,7 @@ void main() {
       WidgetTester tester, {
       String hubUrl = 'http://127.0.0.1:7788',
       bool sendingOverride = false,
+      bool? isWebOverride,
     }) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
@@ -555,6 +813,7 @@ void main() {
               onJumpToMessage: (_) {},
               onMessageSent: () {},
               sendingOverride: sendingOverride,
+              isWebOverride: isWebOverride,
             ),
           ),
         ),
@@ -737,6 +996,7 @@ void main() {
         expect(remoteController.textController.text, isEmpty);
         expect(find.textContaining('远程 Hub'), findsOneWidget);
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
 
     testWidgets(
@@ -767,6 +1027,300 @@ void main() {
         expect(controller.stagedImages.length, 1);
         expect(controller.textController.text, '@file:/tmp/report.pdf ');
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets(
+      'rejects Web and non-desktop loopback non-image drops and blob:/content:/empty paths',
+      (tester) async {
+        try {
+          // 1. Flutter Web + loopback Hub: must NOT insert @file:blob:...
+          debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+          final webController = await mountDropComposer(
+            tester,
+            hubUrl: 'http://127.0.0.1:7788',
+            isWebOverride: true,
+          );
+          final webDropTarget = tester.widget<DropTarget>(
+            find.byType(DropTarget),
+          );
+          webDropTarget.onDragDone?.call(
+            DropDoneDetails(
+              files: [
+                DropItemFile(
+                  'blob:http://localhost:7788/7f3b-abc',
+                  name: 'notes.md',
+                ),
+              ],
+              localPosition: Offset.zero,
+              globalPosition: Offset.zero,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(webController.textController.text, isEmpty);
+          expect(find.textContaining('@file:'), findsOneWidget);
+
+          // 2. Non-desktop mobile (Android) + loopback Hub: rejected with @file: guidance.
+          debugDefaultTargetPlatformOverride = TargetPlatform.android;
+          final mobileController = await mountDropComposer(
+            tester,
+            hubUrl: 'http://127.0.0.1:7788',
+          );
+          final mobileDropTarget = tester.widget<DropTarget>(
+            find.byType(DropTarget),
+          );
+          mobileDropTarget.onDragDone?.call(
+            DropDoneDetails(
+              files: [DropItemFile('/sdcard/notes.md', name: 'notes.md')],
+              localPosition: Offset.zero,
+              globalPosition: Offset.zero,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(mobileController.textController.text, isEmpty);
+          expect(find.textContaining('当前环境不支持直接拖入本地文件'), findsOneWidget);
+
+          // 3. Desktop + loopback Hub with unusable blob:/content:/empty paths.
+          debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+          final desktopController = await mountDropComposer(
+            tester,
+            hubUrl: 'http://127.0.0.1:7788',
+          );
+          final desktopDropTarget = tester.widget<DropTarget>(
+            find.byType(DropTarget),
+          );
+          desktopDropTarget.onDragDone?.call(
+            DropDoneDetails(
+              files: [
+                DropItemFile('blob:http://localhost:7788/1', name: 'a.txt'),
+                DropItemFile('content://provider/doc/2', name: 'b.txt'),
+                DropItemFile('', name: 'c.txt'),
+              ],
+              localPosition: Offset.zero,
+              globalPosition: Offset.zero,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(desktopController.textController.text, isEmpty);
+          expect(find.textContaining('缺少可用本地路径'), findsOneWidget);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
+
+    testWidgets(
+      'rejects dropped directories (including .png-suffixed folders) with clear error',
+      (tester) async {
+        final controller = await mountDropComposer(
+          tester,
+          hubUrl: 'http://127.0.0.1:7788',
+        );
+        final dropTarget = tester.widget<DropTarget>(find.byType(DropTarget));
+
+        dropTarget.onDragDone?.call(
+          DropDoneDetails(
+            files: [
+              DropItemDirectory('/tmp/my-folder', const [], name: 'my-folder'),
+              DropItemDirectory('/tmp/fake.png', const [], name: 'fake.png'),
+            ],
+            localPosition: Offset.zero,
+            globalPosition: Offset.zero,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(controller.textController.text, isEmpty);
+        expect(controller.stagedImages, isEmpty);
+        expect(find.textContaining('暂不支持直接拖入文件夹'), findsOneWidget);
+        expect(find.textContaining('无法读取所选图片'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'disables DropTarget and clears hover overlay behind modal dialog routes and ModalOverlayShell',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final storage = ConnectionStorage(prefs);
+        final fake = FakeTransport();
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final controller = WorkbenchComposerController();
+        addTearDown(() async {
+          controller.dispose();
+          await mainSessionBloc.close();
+          await detailBloc.close();
+          await boardCubit.close();
+          await connBloc.close();
+        });
+
+        var overlayActive = false;
+        late StateSetter setOverlayState;
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: mainSessionBloc),
+              BlocProvider.value(value: boardCubit),
+            ],
+            child: StatefulBuilder(
+              builder: (context, setState) {
+                setOverlayState = setState;
+                return _wrapComposer(
+                  ModalOverlayShell(
+                    active: overlayActive,
+                    debugLabel: 'test.quickSearch',
+                    overlay: const Center(child: Text('Quick Search')),
+                    child: WorkbenchComposer(
+                      controller: controller,
+                      conn: const HubConnectionState(
+                        phase: HubConnectionPhase.connected,
+                        hubUrl: 'http://127.0.0.1:7788',
+                        token: 'tok-test',
+                      ),
+                      gov: _testGov,
+                      board: const TicketBoardState(),
+                      detail: const TicketDetailState(),
+                      session: const MainSessionState(),
+                      onJumpToMessage: (_) {},
+                      onMessageSent: () {},
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Initially enabled.
+        expect(
+          tester.widget<DropTarget>(find.byType(DropTarget)).enable,
+          isTrue,
+        );
+
+        // Simulate active drag hover.
+        tester
+            .widget<DropTarget>(find.byType(DropTarget))
+            .onDragEntered
+            ?.call(
+              DropEventDetails(
+                localPosition: Offset.zero,
+                globalPosition: Offset.zero,
+              ),
+            );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composerDropOverlay')),
+          findsOneWidget,
+        );
+
+        // Activate ModalOverlayShell (e.g. Quick Search / overlay Dock).
+        setOverlayState(() => overlayActive = true);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<DropTarget>(find.byType(DropTarget)).enable,
+          isFalse,
+        );
+        expect(
+          find.byKey(const Key('shell.composerDropOverlay')),
+          findsNothing,
+        );
+
+        // Dismiss overlay -> re-enabled.
+        setOverlayState(() => overlayActive = false);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<DropTarget>(find.byType(DropTarget)).enable,
+          isTrue,
+        );
+
+        // Push a modal dialog route -> DropTarget disabled without throwing.
+        final navigator = Navigator.of(
+          tester.element(find.byType(WorkbenchComposer)),
+        );
+        unawaited(
+          showDialog<void>(
+            context: navigator.context,
+            builder: (_) => const AlertDialog(title: Text('Modal Dialog')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<DropTarget>(find.byType(DropTarget)).enable,
+          isFalse,
+        );
+
+        // Pop dialog -> re-enabled.
+        navigator.pop();
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<DropTarget>(find.byType(DropTarget)).enable,
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'ignores dropped image read result if session switches mid-read',
+      (tester) async {
+        final controller = await mountDropComposer(
+          tester,
+          hubUrl: 'http://127.0.0.1:7788',
+        );
+        final dropTarget = tester.widget<DropTarget>(find.byType(DropTarget));
+
+        final completer = Completer<Uint8List>();
+        final delayedImage = _DelayedDropItemFile(
+          completer.future,
+          name: 'slow.png',
+          mimeType: 'image/png',
+        );
+
+        dropTarget.onDragDone?.call(
+          DropDoneDetails(
+            files: [delayedImage],
+            localPosition: Offset.zero,
+            globalPosition: Offset.zero,
+          ),
+        );
+        await tester.pump();
+
+        // Switch session before read completes.
+        controller.switchSession('ticket-99');
+        completer.complete(_validPngBytes);
+        await tester.pumpAndSettle();
+
+        expect(controller.stagedImagesFor('ticket-99'), isEmpty);
+        expect(controller.stagedImagesFor('router'), isEmpty);
+      },
     );
   });
+}
+
+class _DelayedDropItemFile extends DropItemFile {
+  final Future<Uint8List> _bytesFuture;
+
+  _DelayedDropItemFile(this._bytesFuture, {required super.name, super.mimeType})
+    : super('/tmp/$name');
+
+  @override
+  Future<int> length() async => _validPngBytes.length;
+
+  @override
+  Future<Uint8List> readAsBytes() => _bytesFuture;
 }

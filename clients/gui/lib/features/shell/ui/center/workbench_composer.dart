@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -31,6 +33,7 @@ import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/message_image_thumbnails.dart';
+import '../../../../core/widgets/modal_overlay_shell.dart';
 
 /// Holds composer draft state across section switches (so prefill/focus from
 /// `ProjectsStage` survives mounting `WorkbenchComposer`) and exposes the
@@ -38,15 +41,17 @@ import '../../../../core/widgets/message_image_thumbnails.dart';
 class WorkbenchComposerController extends ChangeNotifier {
   static const int maxPromptHistory = 50;
 
-  final Map<String, TextEditingController> _textControllers = {
-    'router': TextEditingController(),
-  };
+  final Map<String, TextEditingController> _textControllers = {};
+  final Map<String, VoidCallback> _textControllerListeners = {};
+  final Map<String, String> _lastObservedTextBySession = {};
+  final Map<String, TextSelection> _lastObservedSelectionBySession = {};
   final Map<String, List<ImageAttachmentView>> _stagedImagesBySession = {};
   final Map<String, ComposerReplyTarget?> _replyTargetsBySession = {};
   final Map<String, int> _consumedFailedDraftNonceBySession = {};
   final Map<String, List<String>> _promptHistoryBySession = {};
   final Map<String, int> _historyIndexBySession = {};
   final Map<String, String> _stashedDraftBySession = {};
+  final Map<String, bool> _historySelectionUntouchedBySession = {};
   String _currentSessionId = 'router';
   List<ImageAttachmentView> _stagedImages = <ImageAttachmentView>[];
   ComposerReplyTarget? _replyTarget;
@@ -54,10 +59,41 @@ class WorkbenchComposerController extends ChangeNotifier {
   bool _pendingPrefillReset = false;
   bool _applyingHistory = false;
 
-  TextEditingController get textController => _textControllers.putIfAbsent(
-    _currentSessionId,
-    () => TextEditingController(),
-  );
+  WorkbenchComposerController() {
+    _ensureTextController('router');
+  }
+
+  TextEditingController _ensureTextController(String sessionId) {
+    final existing = _textControllers[sessionId];
+    if (existing != null) return existing;
+    final ctrl = TextEditingController();
+    _lastObservedTextBySession[sessionId] = ctrl.text;
+    _lastObservedSelectionBySession[sessionId] = ctrl.selection;
+    void listener() => _onSessionTextChanged(sessionId, ctrl);
+    ctrl.addListener(listener);
+    _textControllers[sessionId] = ctrl;
+    _textControllerListeners[sessionId] = listener;
+    return ctrl;
+  }
+
+  void _onSessionTextChanged(String sessionId, TextEditingController ctrl) {
+    final text = ctrl.text;
+    final selection = ctrl.selection;
+    final prevText = _lastObservedTextBySession[sessionId] ?? '';
+    final prevSelection = _lastObservedSelectionBySession[sessionId];
+    _lastObservedTextBySession[sessionId] = text;
+    _lastObservedSelectionBySession[sessionId] = selection;
+    if (_applyingHistory) return;
+    if (text != prevText) {
+      resetHistoryNavigation(sessionId: sessionId);
+    } else if (selection != prevSelection &&
+        _historySelectionUntouchedBySession[sessionId] == true) {
+      _historySelectionUntouchedBySession.remove(sessionId);
+    }
+  }
+
+  TextEditingController get textController =>
+      _ensureTextController(_currentSessionId);
   ComposerReplyTarget? get replyTarget => _replyTarget;
   String get currentSessionId => _currentSessionId;
   List<ImageAttachmentView> get stagedImages =>
@@ -68,7 +104,13 @@ class WorkbenchComposerController extends ChangeNotifier {
   );
   bool get isNavigatingHistory =>
       _historyIndexBySession.containsKey(_currentSessionId);
-  bool get isApplyingHistory => _applyingHistory;
+
+  /// True while actively cycling through recalled history entries without any
+  /// manual text edit or manual caret movement since the last recall, allowing
+  /// symmetric Up/Down cycling across multiline entries.
+  bool get canCycleHistoryDirectly =>
+      isNavigatingHistory &&
+      _historySelectionUntouchedBySession[_currentSessionId] == true;
   List<ImageAttachmentView> stagedImagesFor(String sessionId) =>
       List<ImageAttachmentView>.unmodifiable(
         sessionId == _currentSessionId
@@ -99,7 +141,7 @@ class WorkbenchComposerController extends ChangeNotifier {
     resetHistoryNavigation(sessionId: _currentSessionId);
     _currentSessionId = nextSessionId;
     resetHistoryNavigation(sessionId: nextSessionId);
-    _textControllers.putIfAbsent(nextSessionId, () => TextEditingController());
+    _ensureTextController(nextSessionId);
     _stagedImages = List<ImageAttachmentView>.from(
       _stagedImagesBySession[nextSessionId] ?? const [],
     );
@@ -185,16 +227,36 @@ class WorkbenchComposerController extends ChangeNotifier {
 
   /// Records a sent prompt in the bounded per-session history list, suppressing
   /// consecutive duplicates and resetting any active history navigation.
-  void recordSentPrompt(String prompt, {String? sessionId}) {
+  /// Returns `true` if a new entry was appended (as opposed to empty or
+  /// deduplicated against the most recent entry).
+  bool recordSentPrompt(String prompt, {String? sessionId}) {
     final trimmed = prompt.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty) return false;
     final slot = sessionId ?? _currentSessionId;
     final history = _promptHistoryBySession.putIfAbsent(slot, () => <String>[]);
+    var added = false;
     if (history.isEmpty || history.last != trimmed) {
       history.add(trimmed);
+      added = true;
       if (history.length > maxPromptHistory) {
         history.removeRange(0, history.length - maxPromptHistory);
       }
+    }
+    resetHistoryNavigation(sessionId: slot);
+    return added;
+  }
+
+  /// Removes the most recent prompt from [sessionId]'s history if it matches
+  /// [prompt] (used when an optimistic send fails and restores the draft).
+  void removeLastRecordedPrompt(String prompt, {String? sessionId}) {
+    final trimmed = prompt.trim();
+    if (trimmed.isEmpty) return;
+    final slot = sessionId ?? _currentSessionId;
+    final history = _promptHistoryBySession[slot];
+    if (history == null || history.isEmpty || history.last != trimmed) return;
+    history.removeLast();
+    if (history.isEmpty) {
+      _promptHistoryBySession.remove(slot);
     }
     resetHistoryNavigation(sessionId: slot);
   }
@@ -216,6 +278,7 @@ class WorkbenchComposerController extends ChangeNotifier {
       return false;
     }
     _historyIndexBySession[_currentSessionId] = nextIdx;
+    _historySelectionUntouchedBySession[_currentSessionId] = true;
     _applyHistoryText(history[nextIdx]);
     return true;
   }
@@ -230,11 +293,13 @@ class WorkbenchComposerController extends ChangeNotifier {
     if (currentIdx + 1 < history.length) {
       final nextIdx = currentIdx + 1;
       _historyIndexBySession[_currentSessionId] = nextIdx;
+      _historySelectionUntouchedBySession[_currentSessionId] = true;
       _applyHistoryText(history[nextIdx]);
       return true;
     }
     final draft = _stashedDraftBySession.remove(_currentSessionId) ?? '';
     _historyIndexBySession.remove(_currentSessionId);
+    _historySelectionUntouchedBySession.remove(_currentSessionId);
     _applyHistoryText(draft);
     return true;
   }
@@ -245,6 +310,7 @@ class WorkbenchComposerController extends ChangeNotifier {
     final slot = sessionId ?? _currentSessionId;
     _historyIndexBySession.remove(slot);
     _stashedDraftBySession.remove(slot);
+    _historySelectionUntouchedBySession.remove(slot);
   }
 
   void _applyHistoryText(String text) {
@@ -402,12 +468,54 @@ class WorkbenchComposerController extends ChangeNotifier {
 
   @override
   void dispose() {
-    for (final c in _textControllers.values) {
-      c.dispose();
+    for (final entry in _textControllers.entries) {
+      final listener = _textControllerListeners[entry.key];
+      if (listener != null) {
+        entry.value.removeListener(listener);
+      }
+      entry.value.dispose();
     }
     _textControllers.clear();
+    _textControllerListeners.clear();
+    _lastObservedTextBySession.clear();
+    _lastObservedSelectionBySession.clear();
+    _stagedImagesBySession.clear();
+    _replyTargetsBySession.clear();
+    _consumedFailedDraftNonceBySession.clear();
+    _promptHistoryBySession.clear();
+    _historyIndexBySession.clear();
+    _stashedDraftBySession.clear();
+    _historySelectionUntouchedBySession.clear();
     super.dispose();
   }
+}
+
+/// Returns `true` when the current runtime is a non-Web desktop OS connected
+/// to a loopback Hub, so dropped local filesystem paths match Hub paths.
+@visibleForTesting
+bool canInsertDroppedLocalFilePath({
+  required String hubUrl,
+  bool? isWebOverride,
+  TargetPlatform? platformOverride,
+}) {
+  final isWeb = isWebOverride ?? kIsWeb;
+  if (isWeb) return false;
+  final platform = platformOverride ?? defaultTargetPlatform;
+  final isDesktop =
+      platform == TargetPlatform.macOS ||
+      platform == TargetPlatform.linux ||
+      platform == TargetPlatform.windows;
+  return isDesktop && NativeDirectoryPicker.isLoopbackHubUrl(hubUrl);
+}
+
+/// Returns `true` when [rawPath] is a usable local filesystem path (non-empty
+/// and not a browser/mobile URI such as `blob:` or `content:`).
+@visibleForTesting
+bool isUsableDroppedLocalFilePath(String rawPath) {
+  final trimmed = rawPath.trim();
+  if (trimmed.isEmpty) return false;
+  final lower = trimmed.toLowerCase();
+  return !lower.startsWith('blob:') && !lower.startsWith('content:');
 }
 
 /// Result of validating and staging a batch of picked or pasted images.
@@ -560,6 +668,10 @@ class WorkbenchComposer extends StatefulWidget {
   /// [ImagePickerPort] from the widget tree or [FileSelectorImagePickerPort].
   final ImagePickerPort? imagePicker;
 
+  /// Test-only override for `kIsWeb` when validating local file drop guards.
+  @visibleForTesting
+  final bool? isWebOverride;
+
   const WorkbenchComposer({
     super.key,
     required this.controller,
@@ -583,6 +695,7 @@ class WorkbenchComposer extends StatefulWidget {
     this.destinationNote,
     this.maxWidth,
     this.imagePicker,
+    this.isWebOverride,
   });
 
   @override
@@ -592,6 +705,9 @@ class WorkbenchComposer extends StatefulWidget {
 class _WorkbenchComposerState extends State<WorkbenchComposer>
     with TickerProviderStateMixin {
   final FocusNode _composerFocus = FocusNode();
+  final GlobalKey _composerFieldContainerKey = GlobalKey(
+    debugLabel: 'shell.composerFieldContainer',
+  );
   late final FPopoverController _attachPopoverController;
   final ScrollController _mentionScrollController = ScrollController();
   final Map<String, GlobalKey> _mentionItemKeys = {};
@@ -611,10 +727,13 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   ComposerReplyTarget? _lastSentReplyTarget;
   int _lastSeenFailedDraftNonce = 0;
   List<ImageAttachmentView>? _lastSentImages;
+  String? _pendingSendHistoryPrompt;
+  bool _pendingSendHistoryAdded = false;
   String? _pasteError;
   bool _isDraggingFiles = false;
+  bool _isCurrentRoute = true;
+  bool _isBackgroundBlocked = false;
   TextEditingController? _attachedTextController;
-  String _lastObservedText = '';
 
   TextEditingController get _textController => widget.controller.textController;
 
@@ -624,7 +743,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _attachedTextController?.removeListener(_onComposerChanged);
     _attachedTextController = current;
     current.addListener(_onComposerChanged);
-    _lastObservedText = current.text;
     _hasNonEmptyText = current.text.trim().isNotEmpty;
   }
 
@@ -711,6 +829,13 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         if (mounted) _composerFocus.requestFocus();
       });
     }
+    if (hasTextToRestore &&
+        _pendingSendHistoryAdded &&
+        _pendingSendHistoryPrompt == restoreText.trim()) {
+      widget.controller.removeLastRecordedPrompt(restoreText, sessionId: slot);
+    }
+    _pendingSendHistoryPrompt = null;
+    _pendingSendHistoryAdded = false;
     _lastSentReplyTarget = null;
     _lastSentImages = null;
   }
@@ -740,6 +865,16 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _composerFocus.requestFocus();
       });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isCurrentRoute = ModalRoute.isCurrentOf(context) ?? true;
+    _isBackgroundBlocked = ModalOverlayShell.isBackgroundBlockedOf(context);
+    if ((!_isCurrentRoute || _isBackgroundBlocked) && _isDraggingFiles) {
+      _isDraggingFiles = false;
     }
   }
 
@@ -783,6 +918,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         currentFailedNonce == _lastSeenFailedDraftNonce) {
       _lastSentReplyTarget = null;
       _lastSentImages = null;
+      _pendingSendHistoryPrompt = null;
+      _pendingSendHistoryAdded = false;
     }
   }
 
@@ -1022,12 +1159,6 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
 
   void _onComposerChanged() {
     final value = _textController.value;
-    if (value.text != _lastObservedText) {
-      _lastObservedText = value.text;
-      if (!widget.controller.isApplyingHistory) {
-        widget.controller.resetHistoryNavigation();
-      }
-    }
     final cursor = value.selection.isValid && value.selection.isCollapsed
         ? value.selection.extentOffset
         : value.text.length;
@@ -1181,24 +1312,46 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     return result;
   }
 
-  Future<void> _handleDroppedFiles(List<XFile> files) async {
+  void _clearDraggingFiles() {
+    if (!_isDraggingFiles) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      _isDraggingFiles = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+      return;
+    }
+    setState(() => _isDraggingFiles = false);
+  }
+
+  Future<void> _handleDroppedFiles(List<DropItem> files) async {
     if (files.isEmpty || _isSending) return;
+    final targetSessionId = widget.controller.currentSessionId;
+    var skippedDirectory = false;
     final imageFiles = <XFile>[];
-    final nonImageFiles = <XFile>[];
-    for (final file in files) {
-      final candidateName = file.name.isNotEmpty ? file.name : file.path;
+    final nonImageFiles = <DropItem>[];
+    for (final item in files) {
+      if (item is DropItemDirectory) {
+        skippedDirectory = true;
+        continue;
+      }
+      final candidateName = item.name.isNotEmpty ? item.name : item.path;
       final imageMime = normalizeSupportedImageMimeType(
-        mimeType: file.mimeType,
+        mimeType: item.mimeType,
         fileName: candidateName,
       );
       if (imageMime != null) {
-        imageFiles.add(file);
+        imageFiles.add(item);
       } else {
-        nonImageFiles.add(file);
+        nonImageFiles.add(item);
       }
     }
 
     final errors = <String>[];
+    if (skippedDirectory) {
+      errors.add('暂不支持直接拖入文件夹，请拖入单个文件或使用 @file: 搜索工作区文件');
+    }
     var stagedAny = false;
     var insertedAny = false;
 
@@ -1207,7 +1360,11 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         imageFiles,
         maxImageBytes: maxStagedImageBytes,
       );
-      if (!mounted || _isSending) return;
+      if (!mounted ||
+          _isSending ||
+          widget.controller.currentSessionId != targetSessionId) {
+        return;
+      }
       final result = _stagePickedImages(picked);
       stagedAny = result.staged.isNotEmpty;
       if (result.error != null) {
@@ -1216,20 +1373,42 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     }
 
     if (nonImageFiles.isNotEmpty) {
-      if (!NativeDirectoryPicker.isLoopbackHubUrl(widget.conn.hubUrl)) {
+      final isWeb = widget.isWebOverride ?? kIsWeb;
+      final isDesktop =
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows;
+      if (isWeb || !isDesktop) {
+        errors.add('当前环境不支持直接拖入本地文件，请使用 @file: 搜索工作区文件');
+      } else if (!canInsertDroppedLocalFilePath(
+        hubUrl: widget.conn.hubUrl,
+        isWebOverride: widget.isWebOverride,
+      )) {
         errors.add('当前连接的是远程 Hub，不支持直接拖入本地文件，请使用 @file: 搜索工作区文件');
       } else {
+        var skippedUnusablePath = false;
         for (final file in nonImageFiles) {
+          if (!isUsableDroppedLocalFilePath(file.path)) {
+            skippedUnusablePath = true;
+            continue;
+          }
           final token = formatFileMentionToken(file.path);
           if (token.isNotEmpty) {
             widget.controller.insertToken('$token ');
             insertedAny = true;
+          } else {
+            skippedUnusablePath = true;
           }
+        }
+        if (skippedUnusablePath) {
+          errors.add('部分拖入文件缺少可用本地路径，请使用 @file: 搜索工作区文件');
         }
       }
     }
 
-    if (!mounted) return;
+    if (!mounted || widget.controller.currentSessionId != targetSessionId) {
+      return;
+    }
     if (errors.isNotEmpty) {
       setState(() => _pasteError = errors.join('；'));
     } else if ((stagedAny || insertedAny) && _pasteError != null) {
@@ -1289,7 +1468,48 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     return KeyEventResult.handled;
   }
 
+  RenderEditable? _findComposerRenderEditable() {
+    final root = _composerFieldContainerKey.currentContext?.findRenderObject();
+    if (root == null) return null;
+    RenderEditable? found;
+    void visit(RenderObject child) {
+      if (found != null) return;
+      if (child is RenderEditable) {
+        found = child;
+        return;
+      }
+      child.visitChildren(visit);
+    }
+
+    visit(root);
+    return found;
+  }
+
+  bool _isCaretOnVisualBoundary({
+    required String text,
+    required int offset,
+    required TextAffinity affinity,
+    required bool checkFirstLine,
+  }) {
+    if (text.isEmpty) return true;
+    final editable = _findComposerRenderEditable();
+    if (editable != null && editable.hasSize) {
+      final currentRect = editable.getLocalRectForCaret(
+        TextPosition(offset: offset, affinity: affinity),
+      );
+      final boundaryPos = checkFirstLine
+          ? const TextPosition(offset: 0)
+          : TextPosition(offset: text.length);
+      final boundaryRect = editable.getLocalRectForCaret(boundaryPos);
+      return (currentRect.top - boundaryRect.top).abs() < 1.0;
+    }
+    return checkFirstLine
+        ? !text.substring(0, offset).contains('\n')
+        : !text.substring(offset).contains('\n');
+  }
+
   KeyEventResult _handleComposerHistoryKey(LogicalKeyboardKey key) {
+    if (_isSending) return KeyEventResult.ignored;
     if (HardwareKeyboard.instance.isShiftPressed ||
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isAltPressed ||
@@ -1304,19 +1524,43 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     if (sel.isValid && !sel.isCollapsed) {
       return KeyEventResult.ignored;
     }
+    if (widget.controller.canCycleHistoryDirectly) {
+      if (key == LogicalKeyboardKey.arrowUp) {
+        return widget.controller.recallPreviousPrompt()
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
+      if (key == LogicalKeyboardKey.arrowDown) {
+        return widget.controller.recallNextPrompt()
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
+      return KeyEventResult.ignored;
+    }
     final text = value.text;
     final offset = sel.isValid
         ? sel.extentOffset.clamp(0, text.length)
         : text.length;
+    final affinity = sel.isValid ? sel.affinity : TextAffinity.downstream;
     if (key == LogicalKeyboardKey.arrowUp) {
-      final onFirstLine = !text.substring(0, offset).contains('\n');
+      final onFirstLine = _isCaretOnVisualBoundary(
+        text: text,
+        offset: offset,
+        affinity: affinity,
+        checkFirstLine: true,
+      );
       if (!onFirstLine) return KeyEventResult.ignored;
       return widget.controller.recallPreviousPrompt()
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      final onLastLine = !text.substring(offset).contains('\n');
+      final onLastLine = _isCaretOnVisualBoundary(
+        text: text,
+        offset: offset,
+        affinity: affinity,
+        checkFirstLine: false,
+      );
       if (!onLastLine) return KeyEventResult.ignored;
       return widget.controller.recallNextPrompt()
           ? KeyEventResult.handled
@@ -1429,7 +1673,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     if (override != null) {
       final handled = override(text: text, images: images, replyTarget: target);
       if (handled) {
-        widget.controller.recordSentPrompt(text);
+        _pendingSendHistoryPrompt = text;
+        _pendingSendHistoryAdded = widget.controller.recordSentPrompt(text);
         if (target != null) widget.controller.clearReplyTarget(notify: false);
         widget.controller.clearStagedImages(notify: false);
         _textController.clear();
@@ -1489,7 +1734,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         ),
       );
     }
-    widget.controller.recordSentPrompt(text);
+    _pendingSendHistoryPrompt = text;
+    _pendingSendHistoryAdded = widget.controller.recordSentPrompt(text);
     widget.controller.clearStagedImages(notify: false);
     _textController.clear();
     setState(() {
@@ -1694,7 +1940,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   : '说说你想做什么（Enter 发送 · Shift+Enter 换行）…'));
 
     final tokens = context.visualTokens;
-    final showDropOverlay = _isDraggingFiles && !sending;
+    final dropEnabled = !sending && _isCurrentRoute && !_isBackgroundBlocked;
+    final showDropOverlay = _isDraggingFiles && dropEnabled;
     final borderColor = showDropOverlay
         ? tokens.statusInfoBorder
         : (_isFocused ? tokens.borderFocus : tokens.borderSubtle);
@@ -1823,20 +2070,17 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     DropTarget(
-                      enable: !sending,
+                      enable: dropEnabled,
                       onDragEntered: (_) {
-                        if (_isSending || _isDraggingFiles) return;
+                        if (!dropEnabled || _isDraggingFiles) return;
                         setState(() => _isDraggingFiles = true);
                       },
                       onDragExited: (_) {
-                        if (!_isDraggingFiles) return;
-                        setState(() => _isDraggingFiles = false);
+                        _clearDraggingFiles();
                       },
                       onDragDone: (details) {
-                        if (_isDraggingFiles) {
-                          setState(() => _isDraggingFiles = false);
-                        }
-                        if (_isSending) return;
+                        _clearDraggingFiles();
+                        if (!dropEnabled) return;
                         unawaited(_handleDroppedFiles(details.files));
                       },
                       child: AnimatedContainer(
@@ -1931,6 +2175,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                                 _composerFocus.requestFocus();
                                               },
                                         child: Semantics(
+                                          key: _composerFieldContainerKey,
                                           label: '消息输入框',
                                           child: FTextField.multiline(
                                             key: const Key(
@@ -2639,7 +2884,6 @@ class _ComposerDropOverlay extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.statusInfoSurface.withValues(alpha: 0.82),
           borderRadius: BorderRadius.circular(AppVisualTokens.radius2xl),
-          border: Border.all(color: tokens.statusInfoBorder, width: 1.5),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Center(
