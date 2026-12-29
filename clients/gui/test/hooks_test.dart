@@ -7,6 +7,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
+import 'package:superagent_gui/core/widgets/error_callout.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/hooks/hooks_stage.dart';
@@ -1056,6 +1057,500 @@ void main() {
         expect(find.textContaining('PlanSession'), findsNothing);
         expect(find.textContaining('SA_HOOK_CONTEXT_FILE'), findsOneWidget);
         expect(find.textContaining('Hooks'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'tapping plans.detail.hooksLink scrolls PlanHooksPanel into view from both Execution and Blueprint modes with long body and 480px step graph',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport();
+        final longBody = List<String>.generate(
+          40,
+          (i) =>
+              '## Section ${i + 1}\n\nParagraph ${i + 1} with enough content to push the 480px step graph and PlanHooksPanel well below the initial viewport cache extent.',
+        ).join('\n\n');
+        final plan = PlanDetailView(
+          id: 15,
+          slug: 'long-body-hooks-scroll',
+          title: 'Long Body Hooks Scroll Plan',
+          status: PlanStatus.executing,
+          initiator: 'alice',
+          bodyMarkdown: longBody,
+          steps: const [
+            PlanStepView(
+              id: 1,
+              stepKey: 'S1',
+              order: 0,
+              title: 'Step 1',
+              description: 'First step',
+              role: 'coder',
+            ),
+            PlanStepView(
+              id: 2,
+              stepKey: 'S2',
+              order: 1,
+              title: 'Step 2',
+              description: 'Second step',
+              role: 'coder',
+              dependsOn: ['S1'],
+            ),
+          ],
+          hooks: const [
+            ResolvedPlanHookView(
+              id: 'proj-clean',
+              name: '清理工作区',
+              sourceScope: 'project',
+              enabled: true,
+              command: './clean.sh',
+            ),
+          ],
+        );
+        fake.currentPlans = [plan];
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final plansBloc = PlansBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+
+        tester.view.physicalSize = const Size(900, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          await mainSessionBloc.close();
+          await detailBloc.close();
+          await boardCubit.close();
+          await plansBloc.close();
+          await govBloc.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                    BlocProvider.value(value: plansBloc),
+                    BlocProvider.value(value: boardCubit),
+                    BlocProvider.value(value: detailBloc),
+                    BlocProvider.value(value: mainSessionBloc),
+                  ],
+                  child: Scaffold(
+                    body: BlocBuilder<PlansBloc, PlansState>(
+                      builder: (_, ps) => PlanDetailPane(
+                        data: PlanDetailPaneData(
+                          detail: ps.detail ?? plan,
+                          mutating: ps.mutating,
+                        ),
+                        gov: govBloc.state,
+                        board: boardCubit.state,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+        plansBloc.add(const PlanSelected(15));
+        await tester.pumpAndSettle();
+
+        bool isHooksPanelVisible() {
+          final viewportRect = tester.getRect(
+            find.byKey(const Key('plans.detail.blueprintView')),
+          );
+          final panelFinder = find.byKey(const Key('plans.hooks.panel.15'));
+          if (panelFinder.evaluate().isEmpty) return false;
+          final panelRect = tester.getRect(panelFinder);
+          return panelRect.top < viewportRect.bottom &&
+              panelRect.bottom > viewportRect.top;
+        }
+
+        // 1. From Execution mode -> tap hooksLink -> switches to Blueprint,
+        //    expands hooks, and scrolls PlanHooksPanel into the viewport.
+        await tester.tap(find.byKey(const Key('plans.detail.hooksLink')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('plans.detail.blueprintView')),
+          findsOneWidget,
+        );
+        expect(isHooksPanelVisible(), isTrue);
+
+        // Collapse hooks and scroll back to the top of Blueprint mode.
+        await tester.tap(
+          find.byKey(const Key('plans.detail.blueprint.hooksToggle')),
+        );
+        await tester.pumpAndSettle();
+        final listView = tester.widget<ListView>(
+          find.byKey(const Key('plans.detail.blueprintView')),
+        );
+        expect(listView.controller, isNotNull);
+        listView.controller!.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('plans.hooks.panel.15')), findsNothing);
+
+        // 2. While already in Blueprint mode (collapsed, at top) -> tap
+        //    hooksLink -> expands hooks and scrolls PlanHooksPanel into view.
+        await tester.tap(find.byKey(const Key('plans.detail.hooksLink')));
+        await tester.pumpAndSettle();
+        expect(isHooksPanelVisible(), isTrue);
+        expect(
+          find.byKey(const Key('plans.hooks.item.proj-clean')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'PlanHooksPanel _addCustomHook validates required fields inline, preserves inputs, clears error on edit, and saves when valid',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport();
+        const plan = PlanDetailView(
+          id: 16,
+          slug: 'hook-dialog-validation',
+          title: 'Hook Dialog Validation Plan',
+          status: PlanStatus.executing,
+          initiator: 'alice',
+        );
+        fake.currentPlans = [plan];
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final plansBloc = PlansBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+
+        tester.view.physicalSize = const Size(900, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          await mainSessionBloc.close();
+          await detailBloc.close();
+          await boardCubit.close();
+          await plansBloc.close();
+          await govBloc.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                    BlocProvider.value(value: plansBloc),
+                    BlocProvider.value(value: boardCubit),
+                    BlocProvider.value(value: detailBloc),
+                    BlocProvider.value(value: mainSessionBloc),
+                  ],
+                  child: Scaffold(
+                    body: PlanDetailPane(
+                      data: const PlanDetailPaneData(
+                        detail: plan,
+                        mutating: false,
+                      ),
+                      gov: govBloc.state,
+                      board: boardCubit.state,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('plans.detail.hooksLink')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('plans.hooks.addButton')));
+        await tester.pumpAndSettle();
+
+        // Fill name, command, cwd but leave ID blank.
+        await tester.enterText(
+          find.byKey(const Key('plans.hooks.addName')),
+          '清理缓存',
+        );
+        await tester.enterText(
+          find.byKey(const Key('plans.hooks.addCommand')),
+          'rm -rf .cache',
+        );
+        await tester.enterText(
+          find.byKey(const Key('plans.hooks.addCwd')),
+          'workspace',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('plans.hooks.addConfirm')));
+        await tester.pumpAndSettle();
+
+        // Dialog remains open with ErrorCallout and preserves all four fields.
+        expect(find.byKey(const Key('plans.hooks.addConfirm')), findsOneWidget);
+        expect(find.byKey(const Key('plans.hooks.addError')), findsOneWidget);
+        expect(find.byType(ErrorCallout), findsOneWidget);
+        expect(find.text('清理缓存'), findsOneWidget);
+        expect(find.text('rm -rf .cache'), findsOneWidget);
+        expect(find.text('workspace'), findsOneWidget);
+        expect(
+          fake.calls.where((c) => c.startsWith('plans/hooks/save:')),
+          isEmpty,
+        );
+
+        // Editing required ID field clears the inline error.
+        await tester.enterText(
+          find.byKey(const Key('plans.hooks.addId')),
+          'clean-cache',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('plans.hooks.addError')), findsNothing);
+
+        // Clear required command field and confirm -> stays open with error and
+        // retains ID, name, and cwd.
+        await tester.enterText(
+          find.byKey(const Key('plans.hooks.addCommand')),
+          '   ',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('plans.hooks.addConfirm')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('plans.hooks.addConfirm')), findsOneWidget);
+        expect(find.byKey(const Key('plans.hooks.addError')), findsOneWidget);
+        expect(find.text('clean-cache'), findsOneWidget);
+        expect(find.text('清理缓存'), findsOneWidget);
+        expect(find.text('workspace'), findsOneWidget);
+        expect(
+          fake.calls.where((c) => c.startsWith('plans/hooks/save:')),
+          isEmpty,
+        );
+
+        // Fix command -> clears error -> confirm closes dialog and dispatches.
+        await tester.enterText(
+          find.byKey(const Key('plans.hooks.addCommand')),
+          'rm -rf .cache',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('plans.hooks.addError')), findsNothing);
+
+        await tester.tap(find.byKey(const Key('plans.hooks.addConfirm')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('plans.hooks.addConfirm')), findsNothing);
+        expect(fake.calls, contains('plans/hooks/save:16:clean-cache'));
+      },
+    );
+
+    testWidgets(
+      'PlanHooksPanel _addTarget validates required fields inline, preserves inputs and kind, clears error on edit, and saves when valid',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport();
+        const plan = PlanDetailView(
+          id: 17,
+          slug: 'target-dialog-validation',
+          title: 'Target Dialog Validation Plan',
+          status: PlanStatus.executing,
+          initiator: 'alice',
+        );
+        fake.currentPlans = [plan];
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final plansBloc = PlansBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+
+        tester.view.physicalSize = const Size(900, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          await mainSessionBloc.close();
+          await detailBloc.close();
+          await boardCubit.close();
+          await plansBloc.close();
+          await govBloc.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                    BlocProvider.value(value: plansBloc),
+                    BlocProvider.value(value: boardCubit),
+                    BlocProvider.value(value: detailBloc),
+                    BlocProvider.value(value: mainSessionBloc),
+                  ],
+                  child: Scaffold(
+                    body: PlanDetailPane(
+                      data: const PlanDetailPaneData(
+                        detail: plan,
+                        mutating: false,
+                      ),
+                      gov: govBloc.state,
+                      board: boardCubit.state,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('plans.detail.hooksLink')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('plans.targets.addButton')));
+        await tester.pumpAndSettle();
+
+        // Select 'temp' kind, fill path and note, leave key blank.
+        await tester.tap(find.byKey(const Key('plans.targets.addKind.temp')));
+        await tester.enterText(
+          find.byKey(const Key('plans.targets.addPath')),
+          '/tmp/build-artifacts',
+        );
+        await tester.enterText(
+          find.byKey(const Key('plans.targets.addNote')),
+          '临时构建目录',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('plans.targets.addConfirm')));
+        await tester.pumpAndSettle();
+
+        // Dialog stays open, shows ErrorCallout, preserves path, note, and kind.
+        expect(
+          find.byKey(const Key('plans.targets.addConfirm')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('plans.targets.addError')), findsOneWidget);
+        expect(find.byType(ErrorCallout), findsOneWidget);
+        expect(find.text('/tmp/build-artifacts'), findsOneWidget);
+        expect(find.text('临时构建目录'), findsOneWidget);
+        final tempBtn = tester.widget<FButton>(
+          find.byKey(const Key('plans.targets.addKind.temp')),
+        );
+        expect(tempBtn.variant, FButtonVariant.secondary);
+        expect(
+          fake.calls.where((c) => c.startsWith('plans/targets/save:')),
+          isEmpty,
+        );
+
+        // Editing required key field clears ErrorCallout.
+        await tester.enterText(
+          find.byKey(const Key('plans.targets.addKey')),
+          'build-tmp',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('plans.targets.addError')), findsNothing);
+
+        // Clear required path -> stays open with error and preserves key/note/kind.
+        await tester.enterText(
+          find.byKey(const Key('plans.targets.addPath')),
+          '',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('plans.targets.addConfirm')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('plans.targets.addConfirm')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('plans.targets.addError')), findsOneWidget);
+        expect(find.text('build-tmp'), findsOneWidget);
+        expect(find.text('临时构建目录'), findsOneWidget);
+        final tempBtnAfter = tester.widget<FButton>(
+          find.byKey(const Key('plans.targets.addKind.temp')),
+        );
+        expect(tempBtnAfter.variant, FButtonVariant.secondary);
+
+        // Restore path -> clears error -> confirm closes dialog and dispatches.
+        await tester.enterText(
+          find.byKey(const Key('plans.targets.addPath')),
+          '/tmp/build-artifacts',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('plans.targets.addError')), findsNothing);
+
+        await tester.tap(find.byKey(const Key('plans.targets.addConfirm')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('plans.targets.addConfirm')), findsNothing);
+        expect(fake.calls, contains('plans/targets/save:17:build-tmp'));
       },
     );
   });
