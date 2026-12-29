@@ -139,6 +139,9 @@ class TicketDetailState extends Equatable {
   final List<DeliverableView> globalDeliverables;
   final bool loadingGlobalDeliverables;
   final String? globalDeliverablesError;
+  final Map<int, String> deliverableBodies;
+  final Set<int> loadingDeliverableBodyIds;
+  final Map<int, String> deliverableBodyErrors;
   final WhyExplanation? why;
   final bool isLoading;
   final bool stopping;
@@ -178,6 +181,9 @@ class TicketDetailState extends Equatable {
     this.globalDeliverables = const [],
     this.loadingGlobalDeliverables = false,
     this.globalDeliverablesError,
+    this.deliverableBodies = const {},
+    this.loadingDeliverableBodyIds = const {},
+    this.deliverableBodyErrors = const {},
     this.why,
     this.isLoading = false,
     this.stopping = false,
@@ -226,6 +232,9 @@ class TicketDetailState extends Equatable {
     bool? loadingGlobalDeliverables,
     String? globalDeliverablesError,
     bool clearGlobalDeliverablesError = false,
+    Map<int, String>? deliverableBodies,
+    Set<int>? loadingDeliverableBodyIds,
+    Map<int, String>? deliverableBodyErrors,
     WhyExplanation? why,
     bool clearWhy = false,
     bool? isLoading,
@@ -269,6 +278,11 @@ class TicketDetailState extends Equatable {
       globalDeliverablesError: clearGlobalDeliverablesError
           ? null
           : (globalDeliverablesError ?? this.globalDeliverablesError),
+      deliverableBodies: deliverableBodies ?? this.deliverableBodies,
+      loadingDeliverableBodyIds:
+          loadingDeliverableBodyIds ?? this.loadingDeliverableBodyIds,
+      deliverableBodyErrors:
+          deliverableBodyErrors ?? this.deliverableBodyErrors,
       why: clearWhy ? null : (why ?? this.why),
       isLoading: isLoading ?? this.isLoading,
       stopping: stopping ?? this.stopping,
@@ -316,6 +330,9 @@ class TicketDetailState extends Equatable {
     globalDeliverables,
     loadingGlobalDeliverables,
     globalDeliverablesError,
+    deliverableBodies,
+    loadingDeliverableBodyIds,
+    deliverableBodyErrors,
     why,
     isLoading,
     stopping,
@@ -355,9 +372,19 @@ final class TicketPanelClosed extends TicketDetailEvent {
   const TicketPanelClosed();
 }
 
-/// Loads all deliverables across tickets for the Main Session Workspace Overview.
+/// Loads bounded deliverable summaries across tickets for the Deliverables Library / Quick Search.
 final class GlobalDeliverablesRequested extends TicketDetailEvent {
   const GlobalDeliverablesRequested();
+}
+
+/// Lazily fetches the full Markdown body for a single deliverable summary.
+final class DeliverableBodyRequested extends TicketDetailEvent {
+  final int reportId;
+
+  const DeliverableBodyRequested(this.reportId);
+
+  @override
+  List<Object?> get props => [reportId];
 }
 
 final class TicketStopRequested extends TicketDetailEvent {
@@ -572,6 +599,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
 
   /// Relaxed catch-up interval used when the WebSocket is connected.
   final Duration? connectedPollInterval;
+  static const int globalDeliverablesLimit = 200;
   static const int _maxCachedTickets = 30;
   final LinkedHashMap<String, _TicketDetailSnapshot> _snapshotCache =
       LinkedHashMap<String, _TicketDetailSnapshot>();
@@ -598,6 +626,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<TicketPanelOpened>(_onPanelOpened);
     on<TicketPanelClosed>(_onPanelClosed);
     on<GlobalDeliverablesRequested>(_onGlobalDeliverablesRequested);
+    on<DeliverableBodyRequested>(_onDeliverableBodyRequested);
     on<TicketStopRequested>(_onStopRequested);
     on<TicketRetryRequested>(_onRetryRequested);
     on<TicketRunDetailRequested>(_onRunDetailRequested);
@@ -920,6 +949,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         globalDeliverables: state.globalDeliverables,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
         globalDeliverablesError: state.globalDeliverablesError,
+        deliverableBodies: state.deliverableBodies,
+        loadingDeliverableBodyIds: state.loadingDeliverableBodyIds,
+        deliverableBodyErrors: state.deliverableBodyErrors,
         contextTarget: 'main',
         actionOutcomeNonce: state.actionOutcomeNonce,
         lastActionOutcome: state.lastActionOutcome,
@@ -940,13 +972,18 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       ),
     );
     try {
-      final items = await active.deliverables();
+      final items = await active.deliverables(
+        limit: globalDeliverablesLimit,
+        includeBody: false,
+      );
       if (!identical(_client, active)) return;
       emit(
         state.copyWith(
           globalDeliverables: items,
           loadingGlobalDeliverables: false,
           clearGlobalDeliverablesError: true,
+          deliverableBodies: const {},
+          deliverableBodyErrors: const {},
         ),
       );
     } catch (e) {
@@ -955,6 +992,77 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         state.copyWith(
           loadingGlobalDeliverables: false,
           globalDeliverablesError: formatHubError(e, fallbackPrefix: '加载产物库失败'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _onDeliverableBodyRequested(
+    DeliverableBodyRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final reportId = event.reportId;
+    if (state.deliverableBodies.containsKey(reportId)) return;
+    for (final item in state.globalDeliverables) {
+      if (item.reportId == reportId && item.body != null) return;
+    }
+    if (state.loadingDeliverableBodyIds.contains(reportId)) return;
+
+    final nextErrors = Map<int, String>.from(state.deliverableBodyErrors)
+      ..remove(reportId);
+    emit(
+      state.copyWith(
+        loadingDeliverableBodyIds: {
+          ...state.loadingDeliverableBodyIds,
+          reportId,
+        },
+        deliverableBodyErrors: nextErrors,
+      ),
+    );
+    try {
+      final items = await active.deliverables(
+        reportId: reportId,
+        includeBody: true,
+        limit: 1,
+      );
+      if (!identical(_client, active)) return;
+      final loadedBody = items.isNotEmpty ? items.first.body : null;
+      final resolvedBody = loadedBody ?? '';
+      final hasNonEmptyBody =
+          loadedBody != null && loadedBody.trim().isNotEmpty;
+      final nextLoading = Set<int>.from(state.loadingDeliverableBodyIds)
+        ..remove(reportId);
+      final nextBodies = Map<int, String>.from(state.deliverableBodies)
+        ..[reportId] = resolvedBody;
+      final nextGlobal = state.globalDeliverables
+          .map(
+            (d) => d.reportId == reportId
+                ? d.copyWithBody(loadedBody, hasBody: hasNonEmptyBody)
+                : d,
+          )
+          .toList();
+      final clearedErrors = Map<int, String>.from(state.deliverableBodyErrors)
+        ..remove(reportId);
+      emit(
+        state.copyWith(
+          globalDeliverables: nextGlobal,
+          deliverableBodies: nextBodies,
+          loadingDeliverableBodyIds: nextLoading,
+          deliverableBodyErrors: clearedErrors,
+        ),
+      );
+    } catch (e) {
+      if (!identical(_client, active)) return;
+      final nextLoading = Set<int>.from(state.loadingDeliverableBodyIds)
+        ..remove(reportId);
+      final nextErrors = Map<int, String>.from(state.deliverableBodyErrors)
+        ..[reportId] = formatHubError(e, fallbackPrefix: '加载产物内容失败');
+      emit(
+        state.copyWith(
+          loadingDeliverableBodyIds: nextLoading,
+          deliverableBodyErrors: nextErrors,
         ),
       );
     }
@@ -1371,36 +1479,12 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     final active = _client;
     if (active == null) return;
     final ticketId = state.openTicketId;
-    Future<void> loadGlobalDeliverables() async {
-      try {
-        final globalItems = await active
-            .deliverables()
-            .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null);
-        if (globalItems != null && !emit.isDone && identical(_client, active)) {
-          emit(
-            state.copyWith(
-              globalDeliverables: globalItems,
-              clearGlobalDeliverablesError: true,
-            ),
-          );
-        }
-      } catch (_) {}
+    if (ticketId == null) return;
+    try {
+      await _reload(active, ticketId, emit);
+    } catch (e) {
+      _reportError(e, '刷新工单失败');
     }
-
-    if (ticketId == null) {
-      await loadGlobalDeliverables();
-      return;
-    }
-
-    Future<void> reloadOpenTicket() async {
-      try {
-        await _reload(active, ticketId, emit);
-      } catch (e) {
-        _reportError(e, '刷新工单失败');
-      }
-    }
-
-    await Future.wait([loadGlobalDeliverables(), reloadOpenTicket()]);
   }
 
   void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {

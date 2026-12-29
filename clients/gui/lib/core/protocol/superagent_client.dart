@@ -229,7 +229,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     required String targetId,
     int? snoozedUntil,
   });
-  Future<List<DeliverableView>> deliverables({String? ticketId});
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  });
   Future<({int autoArchiveDays, String controlConfirmMode, bool configurable})>
   hubSettings();
   Future<({int autoArchiveDays, String controlConfirmMode})> saveHubSettings({
@@ -1600,9 +1605,17 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<List<DeliverableView>> deliverables({String? ticketId}) async {
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  }) async {
     final data = await call('deliverables', {
       if (ticketId != null && ticketId.trim().isNotEmpty) 'ticketId': ticketId,
+      'limit': ?limit,
+      'includeBody': ?includeBody,
+      'reportId': ?reportId,
     });
     final list = data['deliverables'] as List<dynamic>? ?? const [];
     return list

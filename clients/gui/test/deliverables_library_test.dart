@@ -823,6 +823,177 @@ void main() {
       expect(detail.state.loadingGlobalDeliverables, isFalse);
     });
   });
+
+  testWidgets(
+    'DeliverablesLibraryView requests bounded summaries, renders via ListView.builder, and lazily loads & caches body in ArtifactDetailDialog',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final bodyCompleter = Completer<List<DeliverableView>>();
+      final recordedCalls =
+          <
+            ({String? ticketId, int? limit, bool? includeBody, int? reportId})
+          >[];
+      final fake = _LazyBodyTestTransport(
+        recordedCalls: recordedCalls,
+        bodyCompleter: bodyCompleter,
+      );
+      fake.currentDeliverables = const [
+        DeliverableView(
+          reportId: 501,
+          ticketId: 'T-501',
+          ticketTitle: 'Lazy Body Ticket',
+          assignmentId: 'A-501',
+          role: 'coder',
+          status: 'ready',
+          kind: 'report',
+          title: 'Lazy Markdown Report',
+          body: 'Full lazy markdown content from Hub.',
+          at: 5000,
+        ),
+        DeliverableView(
+          reportId: 502,
+          ticketId: 'T-502',
+          ticketTitle: 'PR Only Ticket',
+          assignmentId: 'A-502',
+          role: 'coder',
+          status: 'ready',
+          kind: 'pr',
+          title: 'PR Only Deliverable',
+          pr: 'https://github.com/acme/app/pull/42',
+          at: 4000,
+        ),
+      ];
+
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:4242',
+          token: 'test-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Hub connect must not send global deliverables RPC while library is closed.
+      expect(recordedCalls, isEmpty);
+
+      // Open Deliverables Library.
+      layoutCubit.openWork(mode: 'artifacts');
+      await tester.pumpAndSettle();
+
+      // Confirm bounded summary request: limit: 200, includeBody: false.
+      expect(recordedCalls.length, 1);
+      expect(recordedCalls.single.ticketId, isNull);
+      expect(
+        recordedCalls.single.limit,
+        TicketDetailBloc.globalDeliverablesLimit,
+      );
+      expect(recordedCalls.single.includeBody, isFalse);
+      expect(recordedCalls.single.reportId, isNull);
+
+      // Confirm ListView uses SliverChildBuilderDelegate (ListView.builder).
+      final listViewFinder = find.descendant(
+        of: find.byKey(const Key('shell.rightPanel.artifactsTab')),
+        matching: find.byType(ListView),
+      );
+      expect(listViewFinder, findsOneWidget);
+      final listView = tester.widget<ListView>(listViewFinder);
+      expect(listView.childrenDelegate, isA<SliverChildBuilderDelegate>());
+
+      // Tap row to open ArtifactDetailDialog -> triggers lazy body fetch.
+      await tester.tap(find.text('Lazy Markdown Report'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('shell.artifactDialog')), findsOneWidget);
+      expect(
+        find.byKey(const Key('shell.artifactDialog.loadingBody')),
+        findsOneWidget,
+      );
+      expect(recordedCalls.length, 2);
+      expect(recordedCalls.last.reportId, 501);
+      expect(recordedCalls.last.includeBody, isTrue);
+      expect(recordedCalls.last.limit, 1);
+
+      // Complete lazy body fetch -> dialog renders full body.
+      bodyCompleter.complete([fake.currentDeliverables.first]);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('shell.artifactDialog.loadingBody')),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Full lazy markdown content from Hub.'),
+        findsOneWidget,
+      );
+
+      // Close and reopen the same dialog -> cached in TicketDetailBloc, zero extra RPC calls.
+      await tester.tap(find.byKey(const Key('shell.artifactDialog.close')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Lazy Markdown Report'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Full lazy markdown content from Hub.'),
+        findsOneWidget,
+      );
+      expect(recordedCalls.length, 2);
+    },
+  );
+}
+
+class _LazyBodyTestTransport extends FakeTransport {
+  final List<({String? ticketId, int? limit, bool? includeBody, int? reportId})>
+  recordedCalls;
+  final Completer<List<DeliverableView>> bodyCompleter;
+
+  _LazyBodyTestTransport({
+    required this.recordedCalls,
+    required this.bodyCompleter,
+  });
+
+  @override
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  }) async {
+    recordedCalls.add((
+      ticketId: ticketId,
+      limit: limit,
+      includeBody: includeBody,
+      reportId: reportId,
+    ));
+    if (reportId != null && includeBody == true) {
+      return bodyCompleter.future;
+    }
+    return super.deliverables(
+      ticketId: ticketId,
+      limit: limit,
+      includeBody: includeBody,
+      reportId: reportId,
+    );
+  }
 }
 
 class _ControlledDeliverablesTransport extends FakeTransport {
@@ -833,12 +1004,8 @@ class _ControlledDeliverablesTransport extends FakeTransport {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
-    String? role,
-    String? projectId,
-    String? planSlug,
-    String? status,
-    String? kind,
-    String? query,
-    bool curatedOnly = false,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
   }) => onDeliverables();
 }

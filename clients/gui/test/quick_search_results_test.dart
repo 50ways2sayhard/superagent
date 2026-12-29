@@ -1,6 +1,16 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/storage/connection_storage.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/shell/state/quick_search_results.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+
+import 'support/fake_transport.dart';
 
 void main() {
   group('buildQuickSearchItems', () {
@@ -110,4 +120,86 @@ void main() {
       expect(items.single.kind, QuickSearchResultKind.applyToWork);
     });
   });
+
+  testWidgets(
+    'opening Quick Search triggers GlobalDeliverablesRequested on demand and displays deliverable matches',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = FakeTransport();
+      fake.currentDeliverables = const [
+        DeliverableView(
+          reportId: 701,
+          ticketId: 'T-701',
+          ticketTitle: 'OAuth Login',
+          assignmentId: 'A-701',
+          role: 'coder',
+          project: 'app',
+          status: 'ready',
+          kind: 'document',
+          title: 'OAuth Architecture Spec',
+          body: 'Detailed architecture notes.',
+          at: 7000,
+        ),
+      ];
+
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:4242',
+          token: 'test-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Hub connect must not fetch global deliverables before Quick Search or library opens.
+      expect(fake.deliverablesCalls, isEmpty);
+
+      // Open Quick Search via Cmd+K -> triggers bounded summary fetch.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('shell.quickSearch.overlay')),
+        findsOneWidget,
+      );
+      expect(fake.deliverablesCalls.length, 1);
+      expect(
+        fake.deliverablesCalls.single.limit,
+        TicketDetailBloc.globalDeliverablesLimit,
+      );
+      expect(fake.deliverablesCalls.single.includeBody, isFalse);
+
+      // Typing query displays matching deliverable summary.
+      await tester.enterText(
+        find.byKey(const Key('shell.quickSearch.input')),
+        'OAuth',
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('shell.quickSearch.item.deliverable.701')),
+        findsOneWidget,
+      );
+    },
+  );
 }

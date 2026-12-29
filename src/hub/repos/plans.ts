@@ -1437,3 +1437,52 @@ export function listAllPlanArtifacts(
     planInitiator: r.plan_initiator ?? null,
   }))
 }
+
+export function getPlanArtifactById(
+  db: Db,
+  artifactId: number,
+  opts?: { planId?: number; initiator?: string; excludeHandoff?: boolean },
+): PlanArtifactWithPlanRecord | null {
+  if (!Number.isInteger(artifactId) || artifactId <= 0) return null
+  const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return null
+  if (!tableExists(db, 'plan_artifact')) return null
+  type RawWithPlan = RawPlanArtifactRow & {
+    plan_slug: string
+    plan_title: string
+    plan_project: string | null
+    plan_project_id: string | null
+    plan_initiator: string | null
+  }
+  const clauses: string[] = ['pa.id = ?']
+  const params: (string | number)[] = [artifactId]
+  if (typeof opts?.planId === 'number') {
+    clauses.push('pa.plan_id = ?')
+    params.push(opts.planId)
+  }
+  if (trimmedInitiator !== undefined) {
+    clauses.push('trim(p.initiator) = ?')
+    params.push(trimmedInitiator)
+  }
+  if (opts?.excludeHandoff) {
+    clauses.push("pa.kind != 'handoff'")
+  }
+  const row = db
+    .prepare(
+      `SELECT pa.*, p.slug AS plan_slug, p.title AS plan_title, p.project_name AS plan_project, p.project_id AS plan_project_id, p.initiator AS plan_initiator
+         FROM plan_artifact pa
+         JOIN plan p ON p.id = pa.plan_id
+        WHERE ${clauses.join(' AND ')}
+        LIMIT 1`,
+    )
+    .get(...params) as unknown as RawWithPlan | undefined
+  if (!row) return null
+  return {
+    ...mapPlanArtifactRow(row),
+    planSlug: row.plan_slug,
+    planTitle: row.plan_title,
+    planProject: row.plan_project ?? null,
+    planProjectId: row.plan_project_id ?? null,
+    planInitiator: row.plan_initiator ?? null,
+  }
+}

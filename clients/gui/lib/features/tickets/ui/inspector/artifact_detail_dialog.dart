@@ -1,3 +1,4 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
@@ -7,11 +8,13 @@ import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../shell/ui/ui_action_coordinator.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../state/ticket_detail_bloc.dart';
 
 String artifactFileBasename(String path) {
   final trimmed = path.trim();
@@ -317,6 +320,7 @@ Future<void> showArtifactDetailDialog(
   VoidCallback? onJumpToPlan,
 }) async {
   final toast = ActionToastScope.maybeOf(context);
+  final detailBloc = context.read<TicketDetailBloc?>();
   await showFDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -330,6 +334,7 @@ Future<void> showArtifactDetailDialog(
       ),
       builder: (_, _) => _ArtifactDetailDialogBody(
         deliverable: deliverable,
+        detailBloc: detailBloc,
         toast: toast,
         onOpenFilePath: onOpenFilePath,
         onJumpToSource: onJumpToSource,
@@ -339,8 +344,9 @@ Future<void> showArtifactDetailDialog(
   );
 }
 
-class _ArtifactDetailDialogBody extends StatelessWidget {
+class _ArtifactDetailDialogBody extends StatefulWidget {
   final DeliverableView deliverable;
+  final TicketDetailBloc? detailBloc;
   final ActionToastController? toast;
   final ValueChanged<String>? onOpenFilePath;
   final VoidCallback? onJumpToSource;
@@ -348,6 +354,7 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
 
   const _ArtifactDetailDialogBody({
     required this.deliverable,
+    required this.detailBloc,
     required this.toast,
     this.onOpenFilePath,
     this.onJumpToSource,
@@ -355,12 +362,71 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
   });
 
   @override
+  State<_ArtifactDetailDialogBody> createState() =>
+      _ArtifactDetailDialogBodyState();
+}
+
+class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.deliverable;
+    if (d.body == null && d.hasBody && widget.detailBloc != null) {
+      widget.detailBloc!.add(DeliverableBodyRequested(d.reportId));
+    }
+  }
+
+  DeliverableView _resolveDeliverable(TicketDetailState? state) {
+    final base = widget.deliverable;
+    if (base.body != null || state == null) return base;
+    for (final item in state.globalDeliverables) {
+      if (item.reportId == base.reportId && item.body != null) {
+        return item;
+      }
+    }
+    if (state.deliverableBodies.containsKey(base.reportId)) {
+      final cached = state.deliverableBodies[base.reportId]!;
+      return base.copyWithBody(
+        cached.trim().isNotEmpty ? cached : null,
+        hasBody: cached.trim().isNotEmpty,
+      );
+    }
+    return base;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final bloc = widget.detailBloc;
+    if (bloc == null) {
+      return _buildContent(context, widget.deliverable, null);
+    }
+    return BlocBuilder<TicketDetailBloc, TicketDetailState>(
+      bloc: bloc,
+      builder: (context, state) {
+        final resolved = _resolveDeliverable(state);
+        return _buildContent(context, resolved, state);
+      },
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    DeliverableView d,
+    TicketDetailState? state,
+  ) {
     final theme = context.theme;
-    final d = deliverable;
     final files = d.allFilePaths;
     final kindLabel = _deliverableKindLabel(d.kind);
     final statusBadge = d.status != 'ready' ? _statusBadgeInfo(d.status) : null;
+    final bodyError = state?.deliverableBodyErrors[d.reportId];
+    final bodyFetched =
+        state?.deliverableBodies.containsKey(d.reportId) ?? false;
+    final isLoadingBody =
+        d.body == null &&
+        d.hasBody &&
+        widget.detailBloc != null &&
+        bodyError == null &&
+        !bodyFetched;
     final copyable = (d.body != null && d.body!.trim().isNotEmpty)
         ? d.body!.trim()
         : (d.pr ?? (files.isNotEmpty ? files.join('\n') : d.links.join('\n')));
@@ -466,7 +532,27 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (d.body != null && d.body!.trim().isNotEmpty)
+                    if (isLoadingBody)
+                      const Padding(
+                        key: Key('shell.artifactDialog.loadingBody'),
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(
+                          child: AsyncLoadingIndicator(label: '正在加载产物内容…'),
+                        ),
+                      )
+                    else if (bodyError != null && d.body == null)
+                      AsyncErrorCard(
+                        key: const Key('shell.artifactDialog.bodyError'),
+                        title: '加载产物内容失败',
+                        message: bodyError,
+                        retryButtonKey: const Key(
+                          'shell.artifactDialog.bodyRetry',
+                        ),
+                        onRetry: () => widget.detailBloc?.add(
+                          DeliverableBodyRequested(d.reportId),
+                        ),
+                      )
+                    else if (d.body != null && d.body!.trim().isNotEmpty)
                       MarkdownMessageBody(
                         data: d.body!,
                         style: theme.typography.body.sm.copyWith(height: 1.55),
@@ -497,7 +583,7 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                               ),
                               onPress: () {
                                 Clipboard.setData(ClipboardData(text: d.pr!));
-                                toast?.showInfo('已复制 PR 链接');
+                                widget.toast?.showInfo('已复制 PR 链接');
                               },
                               child: Text(d.pr!),
                             ),
@@ -513,12 +599,12 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                               ),
                               onPress: () {
                                 final path = files[i];
-                                if (onOpenFilePath != null) {
+                                if (widget.onOpenFilePath != null) {
                                   Navigator.of(context).pop();
-                                  onOpenFilePath!(path);
+                                  widget.onOpenFilePath!(path);
                                 } else {
                                   Clipboard.setData(ClipboardData(text: path));
-                                  toast?.showInfo('已复制文件路径');
+                                  widget.toast?.showInfo('已复制文件路径');
                                 }
                               },
                               child: Text(artifactFileBasename(files[i])),
@@ -534,7 +620,7 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                               ),
                               onPress: () {
                                 Clipboard.setData(ClipboardData(text: link));
-                                toast?.showInfo('已复制链接');
+                                widget.toast?.showInfo('已复制链接');
                               },
                               child: Text(link),
                             ),
@@ -557,7 +643,7 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (onJumpToSource != null)
+                  if (widget.onJumpToSource != null)
                     FButton(
                       key: const Key('shell.artifactDialog.jumpToSource'),
                       variant: FButtonVariant.outline,
@@ -566,11 +652,11 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                       prefix: const Icon(FLucideIcons.arrowUpRight, size: 13),
                       onPress: () {
                         Navigator.of(context).pop();
-                        onJumpToSource!();
+                        widget.onJumpToSource!();
                       },
                       child: Text(d.hasSourceTicket ? '查看原会话' : '查看所属计划'),
                     ),
-                  if (onJumpToPlan != null &&
+                  if (widget.onJumpToPlan != null &&
                       d.hasSourceTicket &&
                       d.hasSourcePlan)
                     FButton(
@@ -581,7 +667,7 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                       prefix: const Icon(FLucideIcons.layers, size: 13),
                       onPress: () {
                         Navigator.of(context).pop();
-                        onJumpToPlan!();
+                        widget.onJumpToPlan!();
                       },
                       child: const Text('查看所属计划'),
                     ),
@@ -593,7 +679,7 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                       prefix: const Icon(FLucideIcons.copy, size: 13),
                       onPress: () {
                         Clipboard.setData(ClipboardData(text: copyable));
-                        toast?.showInfo('已复制产物内容');
+                        widget.toast?.showInfo('已复制产物内容');
                       },
                       child: const Text('复制内容'),
                     ),

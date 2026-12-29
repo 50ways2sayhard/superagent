@@ -2084,4 +2084,36 @@ test('Layer 3: verified workspace report.files, PlanDetailView.stepReports dedup
   assert.ok(!('error' in pCtx))
   assert.equal('artifacts' in pCtx.plan, false)
   assert.equal('stepReports' in pCtx.plan, false)
+
+  // Summary mode (includeBody: false) omits body while setting hasBody, and reportId fetches full body.
+  const summaryRes = await api('deliverables', token, { limit: 10, includeBody: false }, 'POST')
+  assert.equal(summaryRes.status, 200)
+  const summaryItems = summaryRes.data.deliverables as {
+    reportId: number
+    body?: string
+    hasBody?: boolean
+  }[]
+  assert.ok(summaryItems.length > 0)
+  for (const item of summaryItems) {
+    assert.equal('body' in item, false)
+    assert.equal(typeof item.hasBody, 'boolean')
+  }
+  const withBodyItem = summaryItems.find((item) => item.hasBody === true)
+  assert.ok(withBodyItem)
+  const detailRes = await api(
+    'deliverables',
+    token,
+    { reportId: withBodyItem.reportId, includeBody: true, limit: 1 },
+    'POST',
+  )
+  assert.equal(detailRes.status, 200)
+  const detailItems = detailRes.data.deliverables as {
+    reportId: number
+    body?: string
+    hasBody?: boolean
+  }[]
+  assert.equal(detailItems.length, 1)
+  assert.equal(detailItems[0].reportId, withBodyItem.reportId)
+  assert.ok(typeof detailItems[0].body === 'string' && detailItems[0].body.length > 0)
+  assert.equal(detailItems[0].hasBody, true)
 })

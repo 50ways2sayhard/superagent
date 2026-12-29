@@ -59,11 +59,21 @@ class _TicketDetailTestTransport extends FakeTransport {
   }
 
   @override
-  Future<List<DeliverableView>> deliverables({String? ticketId}) async {
-    if (ticketId == null && syncBarrier != null) {
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  }) async {
+    if (ticketId == null && reportId == null && syncBarrier != null) {
       await syncBarrier!.arrive('global_deliverables');
     }
-    return super.deliverables(ticketId: ticketId);
+    return super.deliverables(
+      ticketId: ticketId,
+      limit: limit,
+      includeBody: includeBody,
+      reportId: reportId,
+    );
   }
 
   @override
@@ -381,31 +391,47 @@ void main() {
   });
 
   group('TicketDetailBloc concurrency & parallelization', () {
-    test(
-      '_onSynced runs global deliverables() concurrently with _reload()',
-      () async {
-        final transport = _TicketDetailTestTransport();
-        final (:conn, :board, :detail) = await _setupConnected(transport);
+    test('_onSynced does not call global deliverables() on Hub connect or reconnect', () async {
+      final transport = _TicketDetailTestTransport();
+      final (:conn, :board, :detail) = await _setupConnected(transport);
 
-        detail.add(const TicketPanelOpened('T-101'));
-        await detail.stream.firstWhere(
-          (s) => s.openTicketId == 'T-101' && !s.isLoading,
-        );
+      // Initial connect with no open ticket sends zero deliverables calls.
+      expect(transport.deliverablesCalls, isEmpty);
 
-        // Install a 2-party barrier so _onSynced only finishes if global
-        // deliverables() and _reload() (messages) overlap concurrently.
-        final barrier = _ConcurrencyBarrier(2);
-        transport.syncBarrier = barrier;
+      // Reconnect / refresh with no open ticket also sends zero deliverables calls.
+      conn.add(const ConnectionRefreshed());
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(transport.deliverablesCalls, isEmpty);
 
-        conn.add(const ConnectionRefreshed());
-        await barrier.done;
-        expect(
-          barrier.arrived,
-          containsAll(<String>['global_deliverables', 'reload_messages']),
-        );
-        transport.syncBarrier = null;
-      },
-    );
+      // Opening a ticket loads only per-ticket deliverables.
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+      expect(
+        transport.deliverablesCalls.where((c) => c.ticketId == null),
+        isEmpty,
+      );
+      expect(
+        transport.deliverablesCalls.where((c) => c.ticketId == 'T-101'),
+        isNotEmpty,
+      );
+
+      // Reconnect / refresh while a ticket is open reloads the ticket without global deliverables().
+      transport.deliverablesCalls.clear();
+      final prevMessagesCount = transport.messagesCallCount;
+      conn.add(const ConnectionRefreshed());
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(transport.messagesCallCount, greaterThan(prevMessagesCount));
+      expect(
+        transport.deliverablesCalls.where((c) => c.ticketId == null),
+        isEmpty,
+      );
+      expect(
+        transport.deliverablesCalls.where((c) => c.ticketId == 'T-101'),
+        isNotEmpty,
+      );
+    });
 
     final mutationCases = <({String name, TicketDetailEvent event})>[
       (

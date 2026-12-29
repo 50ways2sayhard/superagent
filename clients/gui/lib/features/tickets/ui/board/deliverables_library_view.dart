@@ -171,84 +171,116 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
           ),
         ),
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            children: [
-              if (widget.detail.loadingGlobalDeliverables &&
-                  libraryArtifacts.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 28),
-                  child: Center(
-                    child: AsyncLoadingIndicator(label: '正在加载产物库…'),
-                  ),
-                )
-              else if (deliverablesError != null && libraryArtifacts.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: AsyncErrorCard(
-                    key: const Key('shell.rightPanel.artifactsError'),
-                    title: '加载产物库失败',
-                    message: deliverablesError,
-                    retryButtonKey: const Key(
-                      'shell.rightPanel.artifactsRetry',
-                    ),
-                    onRetry: retryDeliverables,
-                  ),
-                )
-              else ...[
-                if (deliverablesError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: AsyncErrorCard(
-                      key: const Key('shell.rightPanel.artifactsError'),
-                      title: '刷新产物库失败',
-                      message: deliverablesError,
-                      inlineAction: true,
-                      retryButtonKey: const Key(
-                        'shell.rightPanel.artifactsRetry',
+          child:
+              widget.detail.loadingGlobalDeliverables &&
+                  libraryArtifacts.isEmpty
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: const [
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                        child: AsyncLoadingIndicator(label: '正在加载产物库…'),
                       ),
-                      onRetry: retryDeliverables,
                     ),
-                  ),
-                if (filtered.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (libraryArtifacts.isEmpty)
-                          Text(
-                            '还没有产物',
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.mutedForeground,
-                            ),
-                          )
-                        else
-                          SearchResultStatus(
-                            message: '没有匹配当前筛选条件的产物',
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.mutedForeground,
-                            ),
+                  ],
+                )
+              : deliverablesError != null && libraryArtifacts.isEmpty
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: AsyncErrorCard(
+                        key: const Key('shell.rightPanel.artifactsError'),
+                        title: '加载产物库失败',
+                        message: deliverablesError,
+                        retryButtonKey: const Key(
+                          'shell.rightPanel.artifactsRetry',
+                        ),
+                        onRetry: retryDeliverables,
+                      ),
+                    ),
+                  ],
+                )
+              : filtered.isEmpty
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: [
+                    if (deliverablesError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: AsyncErrorCard(
+                          key: const Key('shell.rightPanel.artifactsError'),
+                          title: '刷新产物库失败',
+                          message: deliverablesError,
+                          inlineAction: true,
+                          retryButtonKey: const Key(
+                            'shell.rightPanel.artifactsRetry',
                           ),
-                        if (libraryArtifacts.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          FButton(
-                            key: const Key(
-                              'shell.rightPanel.artifactsClearFilters',
+                          onRetry: retryDeliverables,
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (libraryArtifacts.isEmpty)
+                            Text(
+                              '还没有产物',
+                              style: theme.typography.body.xs.copyWith(
+                                color: theme.colors.mutedForeground,
+                              ),
+                            )
+                          else
+                            SearchResultStatus(
+                              message: '没有匹配当前筛选条件的产物',
+                              style: theme.typography.body.xs.copyWith(
+                                color: theme.colors.mutedForeground,
+                              ),
                             ),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => updateQuery(''),
-                            child: const Text('清除筛选'),
-                          ),
+                          if (libraryArtifacts.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            FButton(
+                              key: const Key(
+                                'shell.rightPanel.artifactsClearFilters',
+                              ),
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: () => updateQuery(''),
+                              child: const Text('清除筛选'),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  )
-                else
-                  for (final d in filtered)
-                    ArtifactListRow(
+                  ],
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  itemCount:
+                      filtered.length + (deliverablesError != null ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (deliverablesError != null && index == 0) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: AsyncErrorCard(
+                          key: const Key('shell.rightPanel.artifactsError'),
+                          title: '刷新产物库失败',
+                          message: deliverablesError,
+                          inlineAction: true,
+                          retryButtonKey: const Key(
+                            'shell.rightPanel.artifactsRetry',
+                          ),
+                          onRetry: retryDeliverables,
+                        ),
+                      );
+                    }
+                    final d =
+                        filtered[index - (deliverablesError != null ? 1 : 0)];
+                    return ArtifactListRow(
                       deliverable: d,
                       showTicketId: true,
                       onOpenFilePath: (p) => openArtifactFileInDock(
@@ -276,10 +308,9 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                             ? () => jumpToArtifactPlan(context, d)
                             : null,
                       ),
-                    ),
-              ],
-            ],
-          ),
+                    );
+                  },
+                ),
         ),
       ],
     );

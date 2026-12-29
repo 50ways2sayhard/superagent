@@ -20,6 +20,7 @@ import type { Candidate } from '../session/main-session.ts'
 import { findProjectByRef } from '../shared/projects.ts'
 import {
   getAssignmentStatusAndRole,
+  getDeliverableReportRowById,
   getLatestAssignmentSummary,
   hasActiveAssignment,
   listDeliverableReportRows,
@@ -52,6 +53,7 @@ import {
 } from '../repos/journal.ts'
 import { getState, getStatesByKeys, hasState, listStateByPrefixes } from '../repos/kv.ts'
 import {
+  getPlanArtifactById,
   listAllPlanArtifacts,
   listPlanArtifactDedupRefs,
   type PlanArtifactCountRow,
@@ -141,6 +143,8 @@ export interface DeliverableFilter {
   query?: string
   initiator?: string
   limit?: number
+  includeBody?: boolean
+  reportId?: number
 }
 
 export interface DeliverableView {
@@ -162,6 +166,7 @@ export interface DeliverableView {
   filePath?: string
   title?: string
   body?: string
+  hasBody?: boolean
   links: string[]
   files?: string[]
   pr?: string
@@ -666,6 +671,7 @@ function mergeDeliverableInto(target: DeliverableView, source: DeliverableView):
   mergeStringLists(target, source)
   target.title ??= source.title
   target.body ??= source.body
+  if (source.hasBody) target.hasBody = true
   target.project ??= source.project
   target.projectId ??= source.projectId
   target.planId ??= source.planId
@@ -762,6 +768,7 @@ function buildDeliverableView(
   ticketTitle: string,
   allowHandoffWithoutPr: boolean,
   meta?: DeliverableMeta,
+  includeBody = true,
 ): DeliverableView | null {
   let parsed: Report
   try {
@@ -771,6 +778,7 @@ function buildDeliverableView(
   }
   const fields = parseDeliverableFields(parsed, allowHandoffWithoutPr)
   if (!fields) return null
+  const hasBody = Boolean(fields.body)
   return {
     reportId: row.id,
     ticketId: row.ticketId,
@@ -786,7 +794,8 @@ function buildDeliverableView(
     status: row.status,
     ...(fields.kind ? { kind: fields.kind } : {}),
     ...(fields.title ? { title: fields.title } : {}),
-    ...(fields.body ? { body: fields.body } : {}),
+    ...(includeBody && fields.body ? { body: fields.body } : {}),
+    hasBody,
     links: fields.links,
     ...(fields.files.length ? { files: fields.files } : {}),
     ...(fields.pr ? { pr: fields.pr } : {}),
@@ -799,8 +808,9 @@ function parseDeliverableRow(
   role: string | undefined,
   ticketTitle: string,
   meta?: DeliverableMeta,
+  includeBody = true,
 ): DeliverableView | null {
-  return buildDeliverableView(row, role, ticketTitle, false, meta)
+  return buildDeliverableView(row, role, ticketTitle, false, meta, includeBody)
 }
 
 export function planArtifactToDeliverableView(
@@ -814,6 +824,7 @@ export function planArtifactToDeliverableView(
     projectId?: string | null
   },
   titleState?: ReadonlyMap<string, string>,
+  includeBody = true,
 ): DeliverableView {
   const planId = planMeta.id ?? row.planId
   const ticketId = row.sourceTicketId ?? `plan:${planMeta.slug}`
@@ -823,6 +834,7 @@ export function planArtifactToDeliverableView(
         : getState(db, `ticket_title:${row.sourceTicketId}`)) ?? row.sourceTicketId)
     : planMeta.title
   const body = row.body ?? (row.filePath ? `\`${row.filePath}\`` : undefined)
+  const hasBody = Boolean(body)
   const project = planMeta.project?.trim() || undefined
   const projectId = planMeta.projectId?.trim() || undefined
   const sourceSession: DeliverableSourceSession = row.sourceTicketId
@@ -846,7 +858,8 @@ export function planArtifactToDeliverableView(
     artifactKey: row.key,
     ...(row.filePath ? { filePath: row.filePath } : {}),
     title: row.title,
-    ...(body ? { body } : {}),
+    ...(includeBody && body ? { body } : {}),
+    hasBody,
     links: [...row.links],
     ...(row.pr ? { pr: row.pr } : {}),
     at: row.updatedAt,
@@ -988,24 +1001,39 @@ function selectAuthoritativeTicketRows(
   return authoritativeRows
 }
 
-function extractTicketDeliverables(ticket: {
-  role: string | undefined
-  longLived: boolean
-  ticketTitle: string
-  meta: DeliverableMeta
-  rows: readonly DeliverableReportRow[]
-}): { deliverables: DeliverableView[]; missingPr: boolean } {
+function extractTicketDeliverables(
+  ticket: {
+    role: string | undefined
+    longLived: boolean
+    ticketTitle: string
+    meta: DeliverableMeta
+    rows: readonly DeliverableReportRow[]
+  },
+  includeBody = true,
+): { deliverables: DeliverableView[]; missingPr: boolean } {
   const deliverables: DeliverableView[] = []
   if (ticket.longLived) {
     for (const row of ticket.rows) {
-      const parsed = parseDeliverableRow(row, ticket.role, ticket.ticketTitle, ticket.meta)
+      const parsed = parseDeliverableRow(
+        row,
+        ticket.role,
+        ticket.ticketTitle,
+        ticket.meta,
+        includeBody,
+      )
       if (parsed) deliverables.push(parsed)
     }
     return { deliverables, missingPr: false }
   }
 
   for (let i = 0; i < ticket.rows.length; i++) {
-    const picked = parseDeliverableRow(ticket.rows[i], ticket.role, ticket.ticketTitle, ticket.meta)
+    const picked = parseDeliverableRow(
+      ticket.rows[i],
+      ticket.role,
+      ticket.ticketTitle,
+      ticket.meta,
+      includeBody,
+    )
     if (!picked) continue
     let missingPr = false
     if (!picked.pr) {
@@ -1062,11 +1090,12 @@ function collectAuthoritativeTicketRows(
 function extractDeliverablesWithPendingPr(
   c: InspectCtx,
   rows: DeliverableReportRow[],
+  includeBody = true,
 ): { deliverables: DeliverableView[]; ticketsMissingPr: string[] } {
   const collected: DeliverableView[] = []
   const ticketsMissingPr: string[] = []
   for (const ticket of collectAuthoritativeTicketRows(c, rows)) {
-    const extracted = extractTicketDeliverables(ticket)
+    const extracted = extractTicketDeliverables(ticket, includeBody)
     for (const d of extracted.deliverables) collected.push(d)
     if (extracted.missingPr) ticketsMissingPr.push(ticket.ticketId)
   }
@@ -1078,8 +1107,9 @@ function extractDeliverablesWithPendingPr(
 function extractDeliverablesFromRows(
   c: InspectCtx,
   rows: DeliverableReportRow[],
+  includeBody = true,
 ): DeliverableView[] {
-  return extractDeliverablesWithPendingPr(c, rows).deliverables
+  return extractDeliverablesWithPendingPr(c, rows, includeBody).deliverables
 }
 
 function matchesDeliverableFilter(d: DeliverableView, filter: DeliverableFilter): boolean {
@@ -1142,6 +1172,7 @@ function loadCuratedTicketTitleState(
 function mapCuratedArtifactsToViews(
   db: InspectCtx['db'],
   curatedRows: readonly PlanArtifactWithPlanRecord[],
+  includeBody = true,
 ): DeliverableView[] {
   if (curatedRows.length === 0) return []
   const titleState = loadCuratedTicketTitleState(db, curatedRows)
@@ -1157,6 +1188,7 @@ function mapCuratedArtifactsToViews(
         projectId: r.planProjectId,
       },
       titleState,
+      includeBody,
     ),
   )
 }
@@ -1261,6 +1293,7 @@ function deliverablesWithBoundedBatches(
   curatedContext:
     | { mode: 'exclude'; reportIds: Set<number>; prs: Set<string> }
     | { mode: 'include'; rows: PlanArtifactWithPlanRecord[]; views: DeliverableView[] },
+  includeBody = true,
 ): DeliverableView[] {
   const ticketStates = new Map<string, TicketDeliverableState>()
   const seenReportIds = new Set<number>()
@@ -1547,13 +1580,16 @@ function deliverablesWithBoundedBatches(
       }
 
       const authoritativeRows = selectAuthoritativeTicketRows(st.rows, Boolean(st.role))
-      const extracted = extractTicketDeliverables({
-        role: st.role,
-        longLived: st.longLived,
-        ticketTitle: st.ticketTitle,
-        meta: st.meta,
-        rows: authoritativeRows,
-      })
+      const extracted = extractTicketDeliverables(
+        {
+          role: st.role,
+          longLived: st.longLived,
+          ticketTitle: st.ticketTitle,
+          meta: st.meta,
+          rows: authoritativeRows,
+        },
+        includeBody,
+      )
 
       st.missingPr = extracted.missingPr
       if (extracted.missingPr && !hydratedTicketIds.has(ticketId)) {
@@ -1816,6 +1852,73 @@ export function deliverables(
       : undefined
   if (rawLimit === 0) return []
   const effectiveLimit = rawLimit
+  const includeBody = filter.includeBody !== false
+
+  if (filter.reportId !== undefined) {
+    if (!Number.isInteger(filter.reportId) || filter.reportId === 0) {
+      return []
+    }
+    if (filter.reportId < 0) {
+      if (filter.curated === false) return []
+      const artifactId = -filter.reportId - 1_000_000
+      if (artifactId <= 0) return []
+      const artifactRow = getPlanArtifactById(c.db, artifactId, {
+        planId: filter.planId,
+        initiator: scopedInitiator,
+        excludeHandoff: true,
+      })
+      if (!artifactRow) return []
+      const rows = [artifactRow]
+      const curatedViews = mapCuratedArtifactsToViews(c.db, rows, includeBody)
+      const enrichmentRows = loadEnrichmentReportRowsForCurated(c, rows, {
+        planId: filter.planId,
+        initiator: scopedInitiator,
+      })
+      const ticketDeliverables =
+        enrichmentRows.length > 0 ? extractDeliverablesFromRows(c, enrichmentRows, includeBody) : []
+      return combineCuratedAndTicketDeliverables(rows, curatedViews, ticketDeliverables, {
+        curatedHidesUntyped: false,
+      })
+        .filter(
+          (d) =>
+            d.reportId === filter.reportId &&
+            (filter.ticketId === undefined || d.ticketId === filter.ticketId) &&
+            matchesDeliverableFilter(d, filter),
+        )
+        .slice(0, effectiveLimit ?? 1)
+    }
+
+    if (filter.curated === true) return []
+    const targetRow = getDeliverableReportRowById(c.db, filter.reportId, {
+      ticketId: filter.ticketId,
+      planId: filter.planId,
+      initiator: scopedInitiator,
+    })
+    if (!targetRow) return []
+    const ticketRows = listDeliverableReportRows(c.db, {
+      ticketId: targetRow.ticketId,
+      planId: filter.planId,
+      initiator: scopedInitiator,
+    })
+    let extracted = extractDeliverablesFromRows(c, ticketRows, includeBody)
+    const directMatch = extracted.find((d) => d.reportId === filter.reportId)
+    if (directMatch?.pr) {
+      const siblingRows = listDeliverableReportRowsForPrs(c.db, [normalizePrUrl(directMatch.pr)], {
+        planId: filter.planId,
+        initiator: scopedInitiator,
+        excludeTicketIds: [targetRow.ticketId],
+      })
+      if (siblingRows.length > 0) {
+        const combinedRows = [...ticketRows, ...siblingRows].sort(
+          (a, b) => b.at - a.at || b.id - a.id,
+        )
+        extracted = extractDeliverablesFromRows(c, combinedRows, includeBody)
+      }
+    }
+    return extracted
+      .filter((d) => d.reportId === filter.reportId && matchesDeliverableFilter(d, filter))
+      .slice(0, effectiveLimit ?? 1)
+  }
 
   if (filter.ticketId !== undefined) {
     if (filter.curated === true) return []
@@ -1824,7 +1927,7 @@ export function deliverables(
       planId: filter.planId,
       initiator: scopedInitiator,
     })
-    const filtered = extractDeliverablesFromRows(c, reportRows).filter((d) =>
+    const filtered = extractDeliverablesFromRows(c, reportRows, includeBody).filter((d) =>
       matchesDeliverableFilter(d, filter),
     )
     return effectiveLimit !== undefined ? filtered.slice(0, effectiveLimit) : filtered
@@ -1841,13 +1944,13 @@ export function deliverables(
     if (curatedRows.length === 0) return []
 
     const buildCuratedFiltered = (rows: PlanArtifactWithPlanRecord[]): DeliverableView[] => {
-      const curatedViews = mapCuratedArtifactsToViews(c.db, rows)
+      const curatedViews = mapCuratedArtifactsToViews(c.db, rows, includeBody)
       const enrichmentRows = loadEnrichmentReportRowsForCurated(c, rows, {
         planId: filter.planId,
         initiator: scopedInitiator,
       })
       const ticketDeliverables =
-        enrichmentRows.length > 0 ? extractDeliverablesFromRows(c, enrichmentRows) : []
+        enrichmentRows.length > 0 ? extractDeliverablesFromRows(c, enrichmentRows, includeBody) : []
       return combineCuratedAndTicketDeliverables(rows, curatedViews, ticketDeliverables, {
         curatedHidesUntyped: false,
       }).filter((d) => matchesDeliverableFilter(d, filter))
@@ -1883,17 +1986,24 @@ export function deliverables(
       if (ref.pr) curatedPrs.add(normalizePrUrl(ref.pr))
     }
     if (effectiveLimit !== undefined) {
-      return deliverablesWithBoundedBatches(c, filter, scopedInitiator, effectiveLimit, {
-        mode: 'exclude',
-        reportIds: curatedReportIds,
-        prs: curatedPrs,
-      })
+      return deliverablesWithBoundedBatches(
+        c,
+        filter,
+        scopedInitiator,
+        effectiveLimit,
+        {
+          mode: 'exclude',
+          reportIds: curatedReportIds,
+          prs: curatedPrs,
+        },
+        includeBody,
+      )
     }
     const reportRows = listDeliverableReportRows(c.db, {
       planId: filter.planId,
       initiator: scopedInitiator,
     })
-    return extractDeliverablesFromRows(c, reportRows)
+    return extractDeliverablesFromRows(c, reportRows, includeBody)
       .filter((d) => {
         if (curatedReportIds.has(d.reportId)) return false
         if (d.pr && curatedPrs.has(normalizePrUrl(d.pr))) return false
@@ -1907,21 +2017,28 @@ export function deliverables(
     initiator: scopedInitiator,
     excludeHandoff: true,
   })
-  const curatedViews = mapCuratedArtifactsToViews(c.db, curatedRows)
+  const curatedViews = mapCuratedArtifactsToViews(c.db, curatedRows, includeBody)
 
   if (effectiveLimit !== undefined) {
-    return deliverablesWithBoundedBatches(c, filter, scopedInitiator, effectiveLimit, {
-      mode: 'include',
-      rows: curatedRows,
-      views: curatedViews,
-    })
+    return deliverablesWithBoundedBatches(
+      c,
+      filter,
+      scopedInitiator,
+      effectiveLimit,
+      {
+        mode: 'include',
+        rows: curatedRows,
+        views: curatedViews,
+      },
+      includeBody,
+    )
   }
 
   const reportRows = listDeliverableReportRows(c.db, {
     planId: filter.planId,
     initiator: scopedInitiator,
   })
-  const ticketDeliverables = extractDeliverablesFromRows(c, reportRows)
+  const ticketDeliverables = extractDeliverablesFromRows(c, reportRows, includeBody)
   const items =
     curatedRows.length === 0
       ? ticketDeliverables

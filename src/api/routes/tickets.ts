@@ -212,7 +212,9 @@ export const ticketRoutes: Record<string, RouteDef> = {
         b?.kind !== undefined ||
         b?.planId !== undefined ||
         b?.curated !== undefined ||
-        b?.limit !== undefined
+        b?.limit !== undefined ||
+        b?.includeBody !== undefined ||
+        b?.reportId !== undefined
       if (!hasExtra) {
         return { deliverables: d.inspect.deliverables(ticketId) }
       }
@@ -254,6 +256,22 @@ export const ticketRoutes: Record<string, RouteDef> = {
         const n = Number(b.limit)
         if (!Number.isInteger(n) || n <= 0) return fail(400, 'limit must be a positive integer')
         filter.limit = n
+      }
+      if (b?.includeBody !== undefined && b.includeBody !== null && b.includeBody !== '') {
+        if (typeof b.includeBody === 'boolean') {
+          filter.includeBody = b.includeBody
+        } else if (b.includeBody === 'true' || b.includeBody === 'false') {
+          filter.includeBody = b.includeBody === 'true'
+        } else {
+          return fail(400, 'includeBody must be a boolean')
+        }
+      }
+      if (b?.reportId !== undefined && b.reportId !== null && b.reportId !== '') {
+        const n = Number(b.reportId)
+        if (!Number.isInteger(n) || n === 0) {
+          return fail(400, 'reportId must be a non-zero integer')
+        }
+        filter.reportId = n
       }
       return { deliverables: d.inspect.deliverables(filter) }
     },
