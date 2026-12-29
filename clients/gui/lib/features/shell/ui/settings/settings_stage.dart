@@ -30,6 +30,7 @@ import '../../../governance/ui/roles/fleet_stage.dart';
 import '../../../governance/ui/stages/main_session_stage.dart';
 import '../../../governance/ui/hooks/hooks_stage.dart';
 import '../../../governance/ui/projects/projects_stage.dart';
+import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../../governance/ui/stages/skills_stage.dart';
 import '../../../../core/widgets/app_divider.dart';
 
@@ -83,6 +84,17 @@ class SettingsStage extends StatelessWidget {
     required this.scrollControllerFor,
     required this.onStartChatWithProject,
   });
+
+  Future<void> _selectSection(
+    BuildContext context,
+    NavSection activeSection,
+    NavSection target,
+  ) async {
+    if (activeSection == target) return;
+    final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
+    if (!proceed || !context.mounted) return;
+    context.read<ShellLayoutCubit>().selectSection(target);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -157,110 +169,129 @@ class SettingsStage extends StatelessWidget {
     };
 
     if (sizeClass == WindowSizeClass.compact) {
-      return Column(
-        key: const Key('shell.settingsStage'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: context.visualTokens.sidebar,
-              border: Border(
-                bottom: BorderSide(color: context.visualTokens.hairline),
+      return GovernanceEditorGuardHost(
+        child: Builder(
+          builder: (guardCtx) => Column(
+            key: const Key('shell.settingsStage'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: guardCtx.visualTokens.sidebar,
+                  border: Border(
+                    bottom: BorderSide(color: guardCtx.visualTokens.hairline),
+                  ),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final item in [
+                        ..._kWorkspaceSettingsItems,
+                        ..._kExtensionsSettingsItems,
+                        ..._kAppAndHubSettingsItems,
+                      ]) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: _CompactNavPill(
+                            key: Key('shell.nav.${item.section.name}'),
+                            icon: item.icon,
+                            label: item.label,
+                            selected: activeSection == item.section,
+                            onTap: () => _selectSection(
+                              guardCtx,
+                              activeSection,
+                              item.section,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
-            ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final item in [
-                    ..._kWorkspaceSettingsItems,
-                    ..._kExtensionsSettingsItems,
-                    ..._kAppAndHubSettingsItems,
-                  ]) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: _CompactNavPill(
-                        key: Key('shell.nav.${item.section.name}'),
-                        icon: item.icon,
-                        label: item.label,
-                        selected: activeSection == item.section,
-                        onTap: () => context
-                            .read<ShellLayoutCubit>()
-                            .selectSection(item.section),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+              Expanded(child: body),
+            ],
           ),
-          Expanded(child: body),
-        ],
+        ),
       );
     }
 
-    return Row(
-      key: const Key('shell.settingsStage'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          role: SemanticsRole.navigation,
-          container: true,
-          explicitChildNodes: true,
-          label: '设置导航',
-          child: Container(
-            width: 240,
-            decoration: BoxDecoration(
-              color: context.visualTokens.canvas,
-              border: BorderDirectional(
-                end: BorderSide(color: context.visualTokens.hairline),
+    return GovernanceEditorGuardHost(
+      child: Builder(
+        builder: (guardCtx) => Row(
+          key: const Key('shell.settingsStage'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              role: SemanticsRole.navigation,
+              container: true,
+              explicitChildNodes: true,
+              label: '设置导航',
+              child: Container(
+                width: 240,
+                decoration: BoxDecoration(
+                  color: guardCtx.visualTokens.canvas,
+                  border: BorderDirectional(
+                    end: BorderSide(color: guardCtx.visualTokens.hairline),
+                  ),
+                ),
+                child: ListView(
+                  padding: const EdgeInsetsDirectional.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  children: [
+                    _SettingsNavGroupLabel('工作区'),
+                    const SizedBox(height: 4),
+                    for (final item in _kWorkspaceSettingsItems)
+                      _SettingsNavRow(
+                        item: item,
+                        selected: activeSection == item.section,
+                        onTap: () => _selectSection(
+                          guardCtx,
+                          activeSection,
+                          item.section,
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    _SettingsNavGroupLabel('扩展与运行'),
+                    const SizedBox(height: 4),
+                    for (final item in _kExtensionsSettingsItems)
+                      _SettingsNavRow(
+                        item: item,
+                        selected: activeSection == item.section,
+                        onTap: () => _selectSection(
+                          guardCtx,
+                          activeSection,
+                          item.section,
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    _SettingsNavGroupLabel('应用与 Hub'),
+                    const SizedBox(height: 4),
+                    for (final item in _kAppAndHubSettingsItems)
+                      _SettingsNavRow(
+                        item: item,
+                        selected: activeSection == item.section,
+                        onTap: () => _selectSection(
+                          guardCtx,
+                          activeSection,
+                          item.section,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-            child: ListView(
-              padding: const EdgeInsetsDirectional.symmetric(
-                horizontal: 16,
-                vertical: 14,
-              ),
-              children: [
-                _SettingsNavGroupLabel('工作区'),
-                const SizedBox(height: 4),
-                for (final item in _kWorkspaceSettingsItems)
-                  _SettingsNavRow(
-                    item: item,
-                    selected: activeSection == item.section,
-                    onTap: () => context.read<ShellLayoutCubit>().selectSection(
-                      item.section,
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                _SettingsNavGroupLabel('扩展与运行'),
-                const SizedBox(height: 4),
-                for (final item in _kExtensionsSettingsItems)
-                  _SettingsNavRow(
-                    item: item,
-                    selected: activeSection == item.section,
-                    onTap: () => context.read<ShellLayoutCubit>().selectSection(
-                      item.section,
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                _SettingsNavGroupLabel('应用与 Hub'),
-                const SizedBox(height: 4),
-                for (final item in _kAppAndHubSettingsItems)
-                  _SettingsNavRow(
-                    item: item,
-                    selected: activeSection == item.section,
-                    onTap: () => context.read<ShellLayoutCubit>().selectSection(
-                      item.section,
-                    ),
-                  ),
-              ],
-            ),
-          ),
+            Expanded(child: body),
+          ],
         ),
-        Expanded(child: body),
-      ],
+      ),
     );
   }
 }

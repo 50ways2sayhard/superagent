@@ -10,10 +10,10 @@ import '../../../../core/ui_labels.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../../shell/ui/dialogs/directory_picker_dialog.dart';
-import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
+import '../shared/governance_unsaved_guard.dart';
 
 /// Validates project editor fields and returns a localized error message, or `null` when valid.
 String? validateProjectForm({
@@ -93,6 +93,9 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   bool _pickingDir = false;
   bool _nameManuallyEdited = false;
   bool _settingNameProgrammatically = false;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
+
+  bool _checkDirty() => _isDirty;
 
   void _setAutoSuggestedName(String suggested) {
     if (suggested.isEmpty) return;
@@ -119,10 +122,27 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     }
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的项目修改？',
+        description: '当前项目配置有尚未保存的更改，关闭后将丢失。',
+      );
+    }
+  }
+
   bool get _isDirty {
     final p = widget.initialProject;
     if (p == null) {
-      return _nameController.text.trim().isNotEmpty ||
+      return _kind != 'local' ||
+          (_kind == 'local' && _isolation != 'worktree') ||
+          _nameController.text.trim().isNotEmpty ||
           _pathController.text.trim().isNotEmpty ||
           _gitUrlController.text.trim().isNotEmpty ||
           _branchController.text.trim().isNotEmpty ||
@@ -141,15 +161,17 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   }
 
   Future<void> _handleCancel() async {
-    if (_isDirty && _editingOriginalName != null) {
-      final discard = await showConfirmActionDialog(
+    if (_dirtyRegistry != null) {
+      widget.onCancel();
+      return;
+    }
+    if (_isDirty) {
+      final discard = await confirmDiscardGovernanceChanges(
         context,
-        title: '放弃未保存的修改？',
+        title: '放弃未保存的项目修改？',
         description: '当前项目配置有尚未保存的更改，关闭后将丢失。',
-        confirmLabel: '放弃修改',
-        destructive: true,
       );
-      if (!discard) return;
+      if (!discard || !mounted) return;
     }
     widget.onCancel();
   }
@@ -169,6 +191,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
 
   @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _nameController.dispose();
     _pathController.dispose();
     _gitUrlController.dispose();
@@ -338,7 +361,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
               semanticLabel: '关闭编辑器',
               variant: FButtonVariant.ghost,
               size: FButtonSizeVariant.xs,
-              onPress: _handleCancel,
+              onPress: widget.gov.isSaving ? null : _handleCancel,
               child: const Icon(FLucideIcons.x, size: 15),
             ),
           ],
