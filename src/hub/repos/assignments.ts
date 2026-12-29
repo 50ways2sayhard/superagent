@@ -1274,7 +1274,14 @@ function mapDeliverableRow(r: RawDeliverableRow): DeliverableReportRow {
 const INITIATOR_PLACEMENT_SQL =
   "t.placement IS NOT NULL AND json_valid(t.placement) AND json_type(t.placement, '$.initiator') = 'text' AND trim(json_extract(t.placement, '$.initiator')) = ?"
 
-const REPORT_PRODUCIBLE_DELIVERABLE_KINDS = new Set(['document', 'report', 'pr', 'file', 'link'])
+const REPORT_PRODUCIBLE_DELIVERABLE_KINDS = new Set([
+  'document',
+  'report',
+  'pr',
+  'diff',
+  'file',
+  'link',
+])
 
 function isSqlLikeAsciiSafe(value: string): boolean {
   return /^[\x20-\x7e]+$/.test(value)
@@ -1291,6 +1298,10 @@ function buildDeliverableKindsSqlClause(kinds: readonly string[]): string | null
       parts.push("json_extract(r.data, '$.deliverable.kind') = 'document'")
     } else if (kind === 'report') {
       parts.push("json_extract(r.data, '$.deliverable.kind') = 'report'")
+    } else if (kind === 'diff') {
+      parts.push(
+        "((json_extract(r.data, '$.deliverable.kind') IS NULL OR json_extract(r.data, '$.deliverable.kind') NOT IN ('document', 'report')) AND json_type(r.data, '$.diffTargets') = 'array' AND json_array_length(r.data, '$.diffTargets') > 0)",
+      )
     } else if (kind === 'file') {
       parts.push(
         `(${nonTypedGuard} AND json_type(r.data, '$.files') = 'array' AND json_array_length(r.data, '$.files') > 0)`,
@@ -1389,8 +1400,8 @@ export function listDeliverableReportRows(
     clauses.push(`(${queryParts.join(' OR ')})`)
   }
   if (typeof filter.beforeAt === 'number' && typeof filter.beforeId === 'number') {
-    clauses.push('(r.at < ? OR (r.at = ? AND r.id < ?))')
-    params.push(filter.beforeAt, filter.beforeAt, filter.beforeId)
+    clauses.push('(r.at, r.id) < (?, ?)')
+    params.push(filter.beforeAt, filter.beforeId)
   }
 
   const extraWhere = clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : ''

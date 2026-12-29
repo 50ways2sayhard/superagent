@@ -4,6 +4,7 @@
 import { arr, bool, num, obj, oneOf, opt, str } from '@earendil-works/pi-schema'
 import { defineTool } from '@earendil-works/pi-durable'
 import type { SessionEngine } from '../../../hub/session/types.ts'
+import { GIT_COMPARE_MODES, GIT_DIFF_SCOPES } from '../../../protocol/git-diff.ts'
 import { HOOK_COMMAND_CONTRACT_BRIEF } from '../shared/hook-contract.ts'
 
 export const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -32,7 +33,7 @@ export const CONTROL_PROMPT_TEXT = `- Conversational Control Plane (direct human
   - Ticket control-plane handoff (\`handbackFrom\`): when a candidate arrives with \`handbackFrom\` (and \`handbackReason\` / \`handbackDeliverable\` / \`handbackReportId\`) requesting a Hub governance change finalized in a ticket (such as updating a role's prompt/workflow, executor, project, or cron job), read \`handbackDeliverable\` directly from \`eval\` (fall back to \`report(handbackReportId)\` or \`sa_tickets(action: "get", ticketId: handbackFrom)\` only if omitted/truncated), then immediately call the matching \`sa_*\` tool to create the confirmation card (host enforces confirmation for all handed-back writes), summarize the proposed change concisely via \`reply\`, and settle with \`route([{ triggerId, decision: "direct", note: "control_direct" }])\`. NEVER \`attach\` back to \`handbackFrom\`.
   - Mixed-intent chaining: when the user asks for a quick immediate control change AND a work task in one message (e.g. "把 @billing 负责人改成 @coder，再让 @coder 修登录 Bug"), execute the \`sa_*\` tool first, then \`route([{ triggerId, decision: "accept", project, role }])\` in the same turn.
   - User-facing wording: NEVER expose internal risk-tier codes (\`L0\`/\`L1\`/\`L2\`), internal UI/code names ("Proposal Card", \`proposalId\`, \`sa_*\` tool names, \`triggerId\`), or internal confirmation policy jargon in \`reply\` text. Speak naturally in the user's language (e.g., "请在下方确认卡片中点击确认，或直接回复确认后生效").
-  - Opening files & workspace navigation: when the user asks to open a file (with optional line numbers), directory, terminal, ticket, plan, or view in the GUI — or to explain a specific file while viewing it — use \`sa_files(search / read_snippet)\` and \`sa_ui(open_file / open_directory / open_terminal / open_ticket / open_plan / navigate / update_prefs)\`, then summarize via \`reply\` and finish with \`route(decision: "direct")\`. If \`open_file\` returns \`status: "ambiguous"\`, present the candidate list for the user to click rather than guessing.
+  - Opening files & workspace navigation: when the user asks to open a file (with optional line numbers), directory, git diff (including multi-repo \`targets\` or explicit \`repoPath\` + \`sourceRef\` + \`targetRef\`), terminal, ticket, plan, or view in the GUI — or to explain a specific file while viewing it — use \`sa_files(search / read_snippet)\` and \`sa_ui(open_file / open_directory / open_diff / open_terminal / open_ticket / open_plan / navigate / update_prefs)\`, then summarize via \`reply\` and finish with \`route(decision: "direct")\`. If \`open_file\` returns \`status: "ambiguous"\`, present the candidate list for the user to click rather than guessing. When opening diffs for a Plan or Ticket in an orchestrator project, read \`diffTargets\` from \`sa_plans(get)\` / \`sa_tickets(get)\` and pass them via \`sa_ui(action: "open_diff", targets: [...])\`.
   - \`@\` mention disambiguation (prevent mis-dispatching): when a message contains \`@role\`, \`@project\`, or \`@plan:<slug>\` and the user's intent is to inspect, maintain, rename, delete, or open that entity (e.g. "看看 @coder 现在的配置", "把 @coder 的模型换成 claude-opus-4-6", "把 @billing 负责人改成 @coder", "查看 @plan:auth-refactor 进度", "打开 @superagent 里的 hub.ts"), treat the \`@\` mention as the target parameter of the \`sa_*\` tool — NEVER call \`route(accept)\` to create a work Ticket just because \`@role\` was mentioned. Only \`route(accept)\` when the user is delegating engineering, research, or deliverable work.
   - Never fabricate live status, ticket history, usage numbers, role/project configs, file contents, or plans: always call the relevant \`sa_*\` tool first.`
 
@@ -517,15 +518,28 @@ export function createControlTools(engine: SessionEngine) {
     },
   })
 
+  const diffTargetSchema = obj({
+    key: opt(str()),
+    label: opt(str()),
+    repoPath: str(),
+    scope: opt(oneOf(GIT_DIFF_SCOPES)),
+    sourceRef: opt(str()),
+    targetRef: opt(str()),
+    compareMode: opt(oneOf(GIT_COMPARE_MODES)),
+    prUrl: opt(str()),
+    note: opt(str()),
+  })
+
   const saUi = defineTool({
     name: 'sa_ui',
     description:
-      'Dispatch a scoped GUI workspace action to the originating client session (`open_file` with optional startLine/endLine highlight, `open_directory`, `open_terminal` admin-only without running commands, `open_ticket`, `open_plan`, `navigate` including `section: "hooks"`, or `update_prefs`).',
+      'Dispatch a scoped GUI workspace action to the originating client session (`open_file` with optional startLine/endLine highlight, `open_directory`, `open_diff` for single or multi-repo `targets` with explicit `repoPath`/`sourceRef`/`targetRef`/`compareMode`, `open_terminal` admin-only without running commands, `open_ticket`, `open_plan`, `navigate` including `section: "hooks"`, or `update_prefs`).',
     parameters: obj({
       triggerId: str(),
       action: oneOf([
         'open_file',
         'open_directory',
+        'open_diff',
         'open_terminal',
         'open_ticket',
         'open_plan',
@@ -538,6 +552,13 @@ export function createControlTools(engine: SessionEngine) {
       endLine: opt(num()),
       cwd: opt(str()),
       runCommand: opt(str()),
+      scope: opt(oneOf(GIT_DIFF_SCOPES)),
+      sourceRef: opt(str()),
+      targetRef: opt(str()),
+      compareMode: opt(oneOf(GIT_COMPARE_MODES)),
+      label: opt(str()),
+      prUrl: opt(str()),
+      targets: opt(arr(diffTargetSchema)),
       ticketId: opt(str()),
       openInspector: opt(bool()),
       inspectorTab: opt(oneOf(['tasks', 'artifacts', 'roles', 'context'] as const)),
@@ -576,6 +597,13 @@ export function createControlTools(engine: SessionEngine) {
           ...(args.endLine !== undefined ? { endLine: args.endLine } : {}),
           ...(args.cwd ? { cwd: args.cwd } : {}),
           ...(args.runCommand ? { runCommand: args.runCommand } : {}),
+          ...(args.scope ? { scope: args.scope } : {}),
+          ...(args.sourceRef ? { sourceRef: args.sourceRef } : {}),
+          ...(args.targetRef ? { targetRef: args.targetRef } : {}),
+          ...(args.compareMode ? { compareMode: args.compareMode } : {}),
+          ...(args.label ? { label: args.label } : {}),
+          ...(args.prUrl ? { prUrl: args.prUrl } : {}),
+          ...(args.targets?.length ? { targets: args.targets } : {}),
           ...(args.ticketId ? { ticketId: args.ticketId } : {}),
           ...(args.openInspector !== undefined ? { openInspector: args.openInspector } : {}),
           ...(args.inspectorTab ? { inspectorTab: args.inspectorTab } : {}),

@@ -2313,6 +2313,22 @@ test('SQLite pre-filter with candidate hydration matches unfiltered-then-filtere
     at: (now += 100),
   })
 
+  addTicket('T-DIFF', 't-diff', { initiator: 'alice', role: 'coder' })
+  addAssign('A-DIFF', 'T-DIFF', 'coder')
+  insertReport(db, {
+    ticketId: 'T-DIFF',
+    assignmentId: 'A-DIFF',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'diff ready',
+      diffTargets: [{ repoPath: '/tmp/repo-a', sourceRef: 'feat/diff', targetRef: 'master' }],
+      deliverable: { kind: 'handoff', title: 'Branch Diff Review', body: 'Inspect branch diff' },
+    },
+    at: (now += 100),
+  })
+
   // 6. Long-lived ticket with two distinct bodies and empty titles (tests includeBody: false dedup).
   addTicket('T-LL-BODY', 't-ll-body', { initiator: 'alice', role: 'coder' }, { longLived: true })
   addAssign('A-LL-1', 'T-LL-BODY', 'coder')
@@ -2466,7 +2482,10 @@ test('SQLite pre-filter with candidate hydration matches unfiltered-then-filtere
     { kind: 'report', includeBody: false, limit: 10 },
     { kind: 'file', includeBody: false },
     { kind: 'link', includeBody: false },
+    { kind: 'diff', includeBody: false },
+    { kind: 'diff', includeBody: false, limit: 10 },
     { kind: ['file', 'link'], limit: 10 },
+    { kind: ['diff', 'link'], limit: 10 },
     { kind: 'summary' },
     { kind: 'summary', limit: 10 },
     { query: 'Executive Rollout Summary' },
@@ -2499,6 +2518,13 @@ test('SQLite pre-filter with candidate hydration matches unfiltered-then-filtere
   assert.equal(curatedSummary.length, 1)
   assert.deepEqual(curatedSummary[0].files, ['reports/curated-enrichment.csv'])
   assert.equal(curatedSummary[0].project, 'Apollo Frontend')
+
+  const diffItems = deliverables(ctx, { kind: 'diff', includeBody: false, limit: 10 })
+  assert.equal(diffItems.length, 1)
+  assert.equal(diffItems[0].ticketId, 'T-DIFF')
+  assert.equal(diffItems[0].kind, 'diff')
+  assert.equal(diffItems[0].hasBody, true)
+  assert.equal(diffItems[0].body, undefined)
 })
 
 test('Non-matching query over multi-hundred-report DB returns zero rows from listDeliverableReportRows and skips hub_state ticket_title lookups and JSON.parse', (t) => {

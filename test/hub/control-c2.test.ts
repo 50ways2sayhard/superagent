@@ -7,7 +7,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -559,4 +560,198 @@ test('C2 WS isolation: ui.action and hub.changed do not leak across users or to 
   debugSameSidWs.ws.close()
   await new Promise<void>((r) => server.close(() => r()))
   await hub.close()
+})
+
+test('C2 sa_ui open_diff: multi-repo scoped WS delivery, admin external git repo, validation, and non-admin planRef authorization', async (t) => {
+  const { projDir, scratchRoot } = makeWorkspaceFixture()
+  const extRepoA = mkdtempSync(join(tmpdir(), 'sa-c2-diff-a-'))
+  const extRepoB = mkdtempSync(join(tmpdir(), 'sa-c2-diff-b-'))
+  const monorepo = mkdtempSync(join(tmpdir(), 'sa-c2-mono-'))
+  const monorepoSub = join(monorepo, 'packages', 'allowed-pkg')
+  const nonGitDir = mkdtempSync(join(tmpdir(), 'sa-c2-nongit-'))
+  mkdirSync(monorepoSub, { recursive: true })
+  t.after(() => {
+    rmSync(extRepoA, { recursive: true, force: true })
+    rmSync(extRepoB, { recursive: true, force: true })
+    rmSync(monorepo, { recursive: true, force: true })
+    rmSync(nonGitDir, { recursive: true, force: true })
+  })
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  }
+  for (const dir of [extRepoA, extRepoB, monorepo]) {
+    execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+    writeFileSync(join(dir, 'README.md'), 'hi\n')
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+  }
+  const realA = realpathSync(extRepoA)
+  const realB = realpathSync(extRepoB)
+  const realMonoSub = realpathSync(monorepoSub)
+
+  const session = new ToolCallingSession()
+  const { hub, aliceToken, bobToken } = makeHub({ projDir, scratchRoot, session })
+  const api = createClientApi(hub.apiDeps)
+  const server = createServer(api.clientApi)
+  server.on('upgrade', api.clientWs)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const openSockets: WebSocket[] = []
+  t.after(async () => {
+    for (const ws of openSockets) ws.close()
+    server.closeAllConnections?.()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+  })
+
+  // Create a plan owned by Bob with a workspace target pointing at monorepoSub (not monorepo root)
+  const bobPlanRes = await fetch(`http://127.0.0.1:${port}/api/v1/plans/create`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${bobToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      title: 'Bob Plan',
+      slug: 'bob-plan',
+      steps: [{ stepKey: 'S1', title: 'Diff' }],
+    }),
+  })
+  assert.equal(bobPlanRes.status, 200)
+  const bobPlanId = ((await bobPlanRes.json()) as { plan: { id: number } }).plan.id
+  const saveTargetRes = await fetch(`http://127.0.0.1:${port}/api/v1/plans/targets/save`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${aliceToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      planId: bobPlanId,
+      key: 'pkg',
+      kind: 'workspace',
+      path: monorepoSub,
+    }),
+  })
+  assert.equal(saveTargetRes.status, 200)
+  await saveTargetRes.text()
+
+  const aliceWinA: Record<string, unknown>[] = []
+  const aliceWinB: Record<string, unknown>[] = []
+  const bobWin: Record<string, unknown>[] = []
+  const connect = async (token: string, sid: string, sink: Record<string, unknown>[]) => {
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/api/v1/ws?token=${encodeURIComponent(token)}&clientSessionId=${sid}`,
+    )
+    await new Promise<void>((r) => ws.addEventListener('open', () => r()))
+    ws.addEventListener('message', (ev) => {
+      const m = JSON.parse(String(ev.data)) as Record<string, unknown>
+      if (m.event === 'ui.action') sink.push(m)
+    })
+    return ws
+  }
+  const wsA = await connect(aliceToken, 'diff-win-A', aliceWinA)
+  const wsB = await connect(aliceToken, 'diff-win-B', aliceWinB)
+  const wsBob = await connect(bobToken, 'diff-win-Bob', bobWin)
+  openSockets.push(wsA, wsB, wsBob)
+
+  // 1. Admin opens multi-repo external git repos with planRef + verifies validation errors
+  let nonGitErr: Record<string, unknown> | undefined
+  let badRefErr: Record<string, unknown> | undefined
+  let adminOpenRes: Record<string, unknown> | undefined
+  session.onRoute = async (cand, engine) => {
+    if (cand.text.includes('admin-open-diff')) {
+      nonGitErr = await engine.control!.ui(cand.triggerId, {
+        action: 'open_diff',
+        targets: [{ repoPath: nonGitDir, scope: 'working' }],
+      })
+      badRefErr = await engine.control!.ui(cand.triggerId, {
+        action: 'open_diff',
+        targets: [
+          { repoPath: extRepoA, scope: 'compare', sourceRef: 'bad..ref', targetRef: 'main' },
+        ],
+      })
+      adminOpenRes = await engine.control!.ui(cand.triggerId, {
+        action: 'open_diff',
+        planRef: String(bobPlanId),
+        targets: [
+          {
+            label: 'A',
+            repoPath: extRepoA,
+            scope: 'compare',
+            sourceRef: 'feat/a',
+            targetRef: 'main',
+          },
+          {
+            label: 'B',
+            repoPath: extRepoB,
+            scope: 'compare',
+            sourceRef: 'feat/b',
+            targetRef: 'main',
+          },
+        ],
+      })
+      engine.reply(cand.threadId, 'Opened diffs')
+      return [{ triggerId: cand.triggerId, decision: 'direct', note: 'control_direct' }]
+    }
+    if (cand.text.includes('bob-open-diff')) {
+      const denied = await engine.control!.ui(cand.triggerId, {
+        action: 'open_diff',
+        targets: [{ repoPath: extRepoA, scope: 'working' }],
+      })
+      assert.equal(denied.ok, false)
+
+      const allowed = await engine.control!.ui(cand.triggerId, {
+        action: 'open_diff',
+        planRef: String(bobPlanId),
+        targets: [{ repoPath: monorepoSub, scope: 'working' }],
+      })
+      assert.equal(allowed.ok, true)
+      // Must NOT expand monorepoSub up to monorepo root for non-admin
+      assert.equal((allowed.targets as { repoPath: string }[])[0].repoPath, realMonoSub)
+      engine.reply(cand.threadId, 'Opened Bob pkg diff')
+      return [{ triggerId: cand.triggerId, decision: 'direct', note: 'control_direct' }]
+    }
+    return [{ triggerId: cand.triggerId, decision: 'accept' }]
+  }
+
+  const adminInstructRes = await fetch(`http://127.0.0.1:${port}/api/v1/instruct`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${aliceToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      text: 'admin-open-diff',
+      requestId: 'req-admin-diff-1',
+      clientSessionId: 'diff-win-A',
+    }),
+  })
+  await adminInstructRes.text()
+  const bobInstructRes = await fetch(`http://127.0.0.1:${port}/api/v1/instruct`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${bobToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      text: 'bob-open-diff',
+      requestId: 'req-bob-diff-1',
+      clientSessionId: 'diff-win-Bob',
+    }),
+  })
+  await bobInstructRes.text()
+  await hub.drain()
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.equal(nonGitErr?.ok, false)
+  assert.equal(badRefErr?.ok, false)
+  assert.equal(adminOpenRes?.ok, true)
+  assert.equal(adminOpenRes?.delivered, 1)
+  assert.deepEqual(
+    (adminOpenRes?.targets as { repoPath: string }[] | undefined)?.map((x) => x.repoPath),
+    [realA, realB],
+  )
+  assert.equal(aliceWinA.length, 1)
+  assert.equal(aliceWinB.length, 0)
+  assert.equal(aliceWinA[0].kind, 'open_diff')
+  const payloadA = aliceWinA[0].payload as { targets: unknown[]; planId?: number }
+  assert.equal(payloadA.targets.length, 2)
+  assert.equal(payloadA.planId, bobPlanId)
+
+  assert.equal(bobWin.length, 1)
+  const payloadBob = bobWin[0].payload as { targets: { repoPath: string }[]; planId?: number }
+  assert.equal(payloadBob.planId, bobPlanId)
+  assert.equal(payloadBob.targets[0].repoPath, realMonoSub)
 })

@@ -151,17 +151,36 @@ abstract class SuperAgentTransport implements HubRpcChannel {
 
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
 
+  Future<GitRefsView> gitRefs({
+    required String path,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  });
+
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   });
 
   Future<GitFileDiffView> gitDiff({
     required String path,
     required String filePath,
+    String? oldPath,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   });
 
   Future<GitMutationResultView> gitStage({
@@ -1416,16 +1435,49 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<GitRefsView> gitRefs({
+    required String path,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) async {
+    final data = await call('fs/git-refs', {
+      'path': path.trim(),
+      if (query != null && query.trim().isNotEmpty) 'query': query.trim(),
+      'limit': ?limit,
+      'planId': ?planId,
+      if (ticketId != null && ticketId.trim().isNotEmpty)
+        'ticketId': ticketId.trim(),
+    });
+    return GitRefsView.fromJson(data);
+  }
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) async {
     final data = await call('fs/git-status', {
       if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
       'scope': scope,
       if (baseRef != null && baseRef.trim().isNotEmpty)
         'baseRef': baseRef.trim(),
+      if (sourceRef != null && sourceRef.trim().isNotEmpty)
+        'sourceRef': sourceRef.trim(),
+      if (targetRef != null && targetRef.trim().isNotEmpty)
+        'targetRef': targetRef.trim(),
+      if (compareMode != null && compareMode.trim().isNotEmpty)
+        'compareMode': compareMode.trim(),
+      'planId': ?planId,
+      if (ticketId != null && ticketId.trim().isNotEmpty)
+        'ticketId': ticketId.trim(),
     });
     return GitStatusView.fromJson(data);
   }
@@ -1434,15 +1486,32 @@ class SuperAgentClient implements SuperAgentTransport {
   Future<GitFileDiffView> gitDiff({
     required String path,
     required String filePath,
+    String? oldPath,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) async {
     final data = await call('fs/diff', {
       'path': path.trim(),
       'filePath': filePath.trim(),
+      if (oldPath != null && oldPath.trim().isNotEmpty)
+        'oldPath': oldPath.trim(),
       'scope': scope,
       if (baseRef != null && baseRef.trim().isNotEmpty)
         'baseRef': baseRef.trim(),
+      if (sourceRef != null && sourceRef.trim().isNotEmpty)
+        'sourceRef': sourceRef.trim(),
+      if (targetRef != null && targetRef.trim().isNotEmpty)
+        'targetRef': targetRef.trim(),
+      if (compareMode != null && compareMode.trim().isNotEmpty)
+        'compareMode': compareMode.trim(),
+      'planId': ?planId,
+      if (ticketId != null && ticketId.trim().isNotEmpty)
+        'ticketId': ticketId.trim(),
     });
     return GitFileDiffView.fromJson(data);
   }

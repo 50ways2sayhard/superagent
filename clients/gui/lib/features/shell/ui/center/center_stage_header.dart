@@ -9,6 +9,7 @@ import '../../../../core/ui_labels.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/ui/integrations/plugin_entry_model.dart';
 import '../../../governance/state/governance_bloc.dart';
+import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../../insights/state/insights_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../plans/ui/plan_header_actions.dart';
@@ -294,9 +295,16 @@ class CenterStageHeader extends StatelessWidget {
                           size: FButtonSizeVariant.xs,
                           mainAxisSize: MainAxisSize.min,
                           prefix: const Icon(FLucideIcons.arrowLeft, size: 14),
-                          onPress: () => context
-                              .read<ShellLayoutCubit>()
-                              .selectSection(NavSection.workbench),
+                          onPress: () async {
+                            final proceed =
+                                await confirmDiscardBeforeGovernanceNavigation(
+                                  context,
+                                );
+                            if (!proceed || !context.mounted) return;
+                            context.read<ShellLayoutCubit>().selectSection(
+                              NavSection.workbench,
+                            );
+                          },
                           child: const Text('返回对话'),
                         ),
                       ),
@@ -313,9 +321,16 @@ class CenterStageHeader extends StatelessWidget {
                       onSelectScope: (scope) => context
                           .read<TicketBoardCubit>()
                           .projectScopeChanged(scope),
-                      onOpenProjectsSettings: () => context
-                          .read<ShellLayoutCubit>()
-                          .openSettings(NavSection.projects),
+                      onOpenProjectsSettings: () async {
+                        final proceed =
+                            await confirmDiscardBeforeGovernanceNavigation(
+                              context,
+                            );
+                        if (!proceed || !context.mounted) return;
+                        context.read<ShellLayoutCubit>().openSettings(
+                          NavSection.projects,
+                        );
+                      },
                     ),
                     SizedBox(width: isCompact ? 6 : 10),
                   ],

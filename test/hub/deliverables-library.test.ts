@@ -2599,3 +2599,135 @@ test('Multi-batch sparse project, role, and query scans skip disqualified report
   }
   assert.ok(queryScan.parseCountByRowId.size <= ticketCount * reportsPerTicket)
 })
+
+test('listDeliverableReportRows paginates identical timestamps in exact descending (at, id) order', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const timestamps = [
+    1_700_000_001_000, 1_700_000_001_000, 1_700_000_001_000, 1_700_000_002_000, 1_700_000_002_000,
+    1_700_000_002_000, 1_700_000_002_000, 1_700_000_003_000,
+  ]
+  const insertedIds: number[] = []
+
+  for (let i = 0; i < timestamps.length; i++) {
+    const ticketId = `T-TIE-${i}`
+    const assignmentId = `A-TIE-${i}`
+    const at = timestamps[i]
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+       VALUES (?, ?, '{}', '[]', '{}', NULL, ?)`,
+    ).run(ticketId, ticketId.toLowerCase(), at)
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, 'work', 'done', '', ?)`,
+    ).run(assignmentId, ticketId, at)
+    const id = insertReport(db, {
+      ticketId,
+      assignmentId,
+      origin: 'role',
+      status: 'ready',
+      data: {
+        status: 'ready',
+        summary: `Summary ${i}`,
+        deliverable: { kind: 'document', title: `Doc ${i}`, body: `Body ${i}` },
+      },
+      at,
+    })
+    insertedIds.push(id)
+  }
+
+  const expected = listDeliverableReportRows(db)
+  assert.equal(expected.length, insertedIds.length)
+  for (let i = 1; i < expected.length; i++) {
+    const prev = expected[i - 1]
+    const curr = expected[i]
+    assert.ok(
+      prev.at > curr.at || (prev.at === curr.at && prev.id > curr.id),
+      `expected descending (at, id) order at index ${i}`,
+    )
+  }
+
+  for (const pageSize of [1, 2, 3, 5]) {
+    const paginated: typeof expected = []
+    let beforeAt: number | undefined
+    let beforeId: number | undefined
+    while (true) {
+      const batch = listDeliverableReportRows(db, { beforeAt, beforeId, limit: pageSize })
+      paginated.push(...batch)
+      if (batch.length < pageSize) break
+      const last = batch[batch.length - 1]
+      beforeAt = last.at
+      beforeId = last.id
+    }
+    assert.deepEqual(
+      paginated.map((r) => ({ id: r.id, at: r.at })),
+      expected.map((r) => ({ id: r.id, at: r.at })),
+      `paginated results with limit=${pageSize} must match full scan`,
+    )
+  }
+})
+
+test('listDeliverableReportRows cursor query seeks report_status_at index on (status, at)', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const at = 1_700_000_000_000
+  db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+     VALUES ('T-PLAN', 't-plan', '{}', '[]', '{}', NULL, ?)`,
+  ).run(at)
+  db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES ('A-PLAN', 'T-PLAN', 'work', 'done', '', ?)`,
+  ).run(at)
+  const reportId = insertReport(db, {
+    ticketId: 'T-PLAN',
+    assignmentId: 'A-PLAN',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: { kind: 'document', title: 'Plan Test', body: 'Body' },
+    },
+    at,
+  })
+
+  let capturedSql: string | undefined
+  let capturedParams: unknown[] = []
+  const origPrepare = db.prepare.bind(db)
+  db.prepare = ((sql: string) => {
+    const stmt = origPrepare(sql)
+    const origAll = stmt.all.bind(stmt)
+    stmt.all = ((...params: unknown[]) => {
+      if (/\bFROM\s+report\s+r\b/i.test(sql)) {
+        capturedSql = sql
+        capturedParams = params
+      }
+      return origAll(...(params as Parameters<typeof origAll>))
+    }) as typeof stmt.all
+    return stmt
+  }) as Db['prepare']
+
+  try {
+    listDeliverableReportRows(db, { beforeAt: at + 1000, beforeId: reportId + 1, limit: 50 })
+  } finally {
+    db.prepare = origPrepare
+  }
+
+  assert.ok(capturedSql, 'expected listDeliverableReportRows to query report table')
+  const planRows = db
+    .prepare(`EXPLAIN QUERY PLAN ${capturedSql}`)
+    .all(...(capturedParams as Array<string | number>)) as Array<{ detail: string }>
+  const reportStep = planRows.find((row) => row.detail.includes('report_status_at'))
+  assert.ok(
+    reportStep,
+    `expected query plan to use report_status_at index, got: ${JSON.stringify(planRows)}`,
+  )
+  assert.match(
+    reportStep.detail,
+    /USING INDEX report_status_at \(status=\? AND at<\?\)/,
+    `expected report_status_at index to bind both status=? and at<?, got: ${reportStep.detail}`,
+  )
+})
