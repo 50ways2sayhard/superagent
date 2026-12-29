@@ -108,6 +108,37 @@ export const ticketRoutes: Record<string, RouteDef> = {
       return {}
     },
   },
+  'tickets/checkpoints': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!d.listCheckpoints) return fail(501, 'checkpoints are not enabled on this hub')
+      const res = await d.listCheckpoints(ticketId, user)
+      if (!res.ok) return fail(res.status, res.error)
+      return {
+        ticketId: res.ticketId,
+        isGitWorkspace: res.isGitWorkspace,
+        hasUncommittedChanges: res.hasUncommittedChanges,
+        checkpoints: res.checkpoints,
+      }
+    },
+  },
+  'tickets/rewind': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!d.rewindTicket) return fail(501, 'checkpoints are not enabled on this hub')
+      const checkpointId = requireNonEmpty(b?.checkpointId)
+      const res = await d.rewindTicket(ticketId, checkpointId, user)
+      if (!res.ok) return fail(res.status, res.error)
+      return {
+        ok: true,
+        ticketId: res.ticketId,
+        restoredCheckpoint: res.restoredCheckpoint,
+        safetyCheckpoint: res.safetyCheckpoint,
+      }
+    },
+  },
   tickets: {
     run: async (d, user) => ({
       tickets: d.inspect.tickets(canGlobalDebug(user) ? undefined : { initiator: user.login }),

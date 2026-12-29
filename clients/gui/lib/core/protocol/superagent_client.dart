@@ -185,6 +185,11 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   Future<void> closeTicket({required String ticketId, String? reason});
   Future<void> archiveTicket({required String ticketId, String? reason});
   Future<void> unarchiveTicket({required String ticketId});
+  Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId);
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  });
   Future<void> addFeedback({
     required String ref,
     required String label,
@@ -1420,6 +1425,25 @@ class SuperAgentClient implements SuperAgentTransport {
   @override
   Future<void> unarchiveTicket({required String ticketId}) async {
     await call('unarchive', {'ticketId': ticketId});
+  }
+
+  @override
+  Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId) async {
+    final json = await call('tickets/checkpoints', {'ticketId': ticketId});
+    return TicketCheckpointsSnapshot.fromJson(json);
+  }
+
+  @override
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  }) async {
+    final json = await call('tickets/rewind', {
+      'ticketId': ticketId,
+      if (checkpointId != null && checkpointId.trim().isNotEmpty)
+        'checkpointId': checkpointId.trim(),
+    });
+    return TicketRewindResult.fromJson(json);
   }
 
   @override
