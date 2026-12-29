@@ -6204,11 +6204,19 @@ void main() {
 
         await tester.tap(find.byKey(const Key('shell.nav.observability')));
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.health')),
+        );
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.health.retry.51')), findsOneWidget);
         await tester.tap(find.byKey(const Key('shell.health.retry.51')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('health/retry:effect:51'));
 
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.overview')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.observability.jumpTicket.T-101')),
         );
