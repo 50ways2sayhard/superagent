@@ -337,37 +337,41 @@ class CenterStageHeader extends StatelessWidget {
                                   ),
                                 )
                               else ...[
-                                Material(
-                                  type: MaterialType.transparency,
+                                FocusableInteractiveControl(
+                                  key: const Key('plans.detail.backButton'),
+                                  semanticLabel: '返回计划列表',
                                   borderRadius: BorderRadius.circular(
                                     AppVisualTokens.radiusXs,
                                   ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    key: const Key('plans.detail.backButton'),
-                                    hoverColor: tokens.hover,
-                                    borderRadius: BorderRadius.circular(
-                                      AppVisualTokens.radiusXs,
-                                    ),
-                                    onTap: () => context.read<PlansBloc>().add(
-                                      const PlanCleared(),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 4,
-                                      ),
-                                      child: Text(
-                                        '计划',
-                                        style: theme.typography.body.sm
-                                            .copyWith(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w500,
-                                              color: tokens.textTertiary,
-                                            ),
-                                      ),
-                                    ),
+                                  onTap: () => context.read<PlansBloc>().add(
+                                    const PlanCleared(),
                                   ),
+                                  builder: (context, hovered, focused) =>
+                                      DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: hovered
+                                              ? tokens.hover
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(
+                                            AppVisualTokens.radiusXs,
+                                          ),
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 4,
+                                          ),
+                                          child: Text(
+                                            '计划',
+                                            style: theme.typography.body.sm
+                                                .copyWith(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: tokens.textTertiary,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
                                 ),
                                 Text(
                                   '/',

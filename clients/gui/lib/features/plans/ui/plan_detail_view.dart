@@ -21,6 +21,7 @@ import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/markdown_message_body.dart';
+import '../../../core/widgets/modal_overlay_shell.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
@@ -82,16 +83,15 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   String? _selectedStepKey;
   bool _metaExpanded = false;
   bool? _drawerOpenOverride;
+  bool _drawerRestoreFocusOnClose = true;
   bool _hooksExpanded = false;
   bool _timelineExpanded = false;
-  final FocusNode _drawerFocusNode = FocusNode(
-    debugLabel: 'planExecutionDrawer',
-  );
 
-  @override
-  void dispose() {
-    _drawerFocusNode.dispose();
-    super.dispose();
+  void _closeDrawer({bool restoreFocus = true}) {
+    setState(() {
+      _drawerRestoreFocusOnClose = restoreFocus;
+      _drawerOpenOverride = false;
+    });
   }
 
   static bool _hasCompletionSummary(PlanDetailView plan) =>
@@ -429,17 +429,10 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                   size: FButtonSizeVariant.xs,
                                   onPress: () {
                                     final nextOpen = !drawerOpen;
-                                    setState(
-                                      () => _drawerOpenOverride = nextOpen,
-                                    );
-                                    if (nextOpen && !isWideInlineDrawer) {
-                                      WidgetsBinding.instance
-                                          .addPostFrameCallback((_) {
-                                            if (mounted) {
-                                              _drawerFocusNode.requestFocus();
-                                            }
-                                          });
-                                    }
+                                    setState(() {
+                                      _drawerRestoreFocusOnClose = true;
+                                      _drawerOpenOverride = nextOpen;
+                                    });
                                   },
                                   child: const Icon(
                                     FLucideIcons.panelRight,
@@ -531,53 +524,32 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
             ? constraints.maxWidth
             : 800.0;
         final sheetWidth = math.min(300.0, math.max(240.0, maxWidth - 28.0));
-        final scrimColor = Theme.of(ctx).colorScheme.scrim;
-        return CallbackShortcuts(
-          bindings: <ShortcutActivator, VoidCallback>{
-            if (drawerOpen)
-              const SingleActivator(LogicalKeyboardKey.escape): () =>
-                  setState(() => _drawerOpenOverride = false),
-          },
-          child: Stack(
-            children: [
-              Positioned.fill(child: conversation),
-              if (drawerOpen) ...[
-                Positioned.fill(
-                  child: FocusableInteractiveControl(
-                    key: const Key('plans.detail.executionDrawer.scrim'),
-                    semanticLabel: '关闭计划产出与任务抽屉',
-                    onTap: () => setState(() => _drawerOpenOverride = false),
-                    child: Opacity(
-                      opacity: 0.18,
-                      child: ColoredBox(color: scrimColor),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  bottom: 0,
-                  width: sheetWidth,
-                  child: Focus(
-                    focusNode: _drawerFocusNode,
-                    autofocus: true,
-                    child: PlanExecutionDrawer(
-                      plan: plan,
-                      isSheet: true,
-                      onClose: () =>
-                          setState(() => _drawerOpenOverride = false),
-                      onOpenTicket: (ticketId) {
-                        setState(() => _drawerOpenOverride = false);
-                        openTicketInRightPanel(context, ticketId);
-                      },
-                      onStartBacklogTicket: (t) =>
-                          _startSingleBacklogTicket(context, t),
-                    ),
-                  ),
-                ),
-              ],
-            ],
+        return ModalOverlayShell(
+          active: drawerOpen,
+          debugLabel: 'plans.executionDrawer',
+          scrimKey: const Key('plans.detail.executionDrawer.scrim'),
+          restoreFocusOnClose: _drawerRestoreFocusOnClose,
+          onDismiss: _closeDrawer,
+          overlayBuilder: (context, wrapFocusTrap) => Positioned(
+            top: 0,
+            right: 0,
+            bottom: 0,
+            width: sheetWidth,
+            child: wrapFocusTrap(
+              PlanExecutionDrawer(
+                plan: plan,
+                isSheet: true,
+                onClose: _closeDrawer,
+                onOpenTicket: (ticketId) {
+                  _closeDrawer(restoreFocus: false);
+                  openTicketInRightPanel(context, ticketId);
+                },
+                onStartBacklogTicket: (t) =>
+                    _startSingleBacklogTicket(context, t),
+              ),
+            ),
           ),
+          child: conversation,
         );
       },
     );
@@ -1347,49 +1319,49 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
               .reversed
               .toList();
 
-          floatingSheet = Positioned(
+          floatingSheet = _buildStepDetailSheet(
+            context,
+            plan: plan,
+            selected: selected,
+            selectedIdx: selectedIdx,
+            orderedSteps: orderedSteps,
+            upstreamSteps: upstreamSteps,
+            downstreamSteps: downstreamSteps,
+            boundTicket: boundTicket,
+            effectivePhase: effectivePhase,
+            stepCoreArtifacts: stepCoreArtifacts,
+            stepProcessReports: stepProcessReports,
+            stepTimeline: stepTimeline,
+          );
+        }
+
+        return ModalOverlayShell(
+          active: selected != null,
+          debugLabel: 'plans.stepDetailSheet',
+          blockBackground: false,
+          showScrim: false,
+          onDismiss: () => setState(() => _selectedStepKey = null),
+          overlayBuilder: (context, wrapFocusTrap) => Positioned(
             top: 64,
             right: 26,
             bottom: 26,
             width: drawerWidth,
-            child: _buildStepDetailSheet(
-              context,
-              plan: plan,
-              selected: selected,
-              selectedIdx: selectedIdx,
-              orderedSteps: orderedSteps,
-              upstreamSteps: upstreamSteps,
-              downstreamSteps: downstreamSteps,
-              boundTicket: boundTicket,
-              effectivePhase: effectivePhase,
-              stepCoreArtifacts: stepCoreArtifacts,
-              stepProcessReports: stepProcessReports,
-              stepTimeline: stepTimeline,
-            ),
-          );
-        }
-
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: PlanStepsGraphView(
-                  steps: orderedSteps,
-                  selectedStepKey: selected?.stepKey,
-                  fillAvailableSpace: true,
-                  onTapBackground: selected != null
-                      ? () => setState(() => _selectedStepKey = null)
-                      : null,
-                  onSelectStep: (key) => setState(
-                    () =>
-                        _selectedStepKey = _selectedStepKey == key ? null : key,
-                  ),
-                ),
+            child: wrapFocusTrap(floatingSheet!),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: PlanStepsGraphView(
+              steps: orderedSteps,
+              selectedStepKey: selected?.stepKey,
+              fillAvailableSpace: true,
+              onTapBackground: selected != null
+                  ? () => setState(() => _selectedStepKey = null)
+                  : null,
+              onSelectStep: (key) => setState(
+                () => _selectedStepKey = _selectedStepKey == key ? null : key,
               ),
             ),
-            ?floatingSheet,
-          ],
+          ),
         );
       },
     );
