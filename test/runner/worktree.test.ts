@@ -1,0 +1,451 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Runner } from '../../src/adapters/runner/runner.ts'
+import {
+  bareMirrorDirFor,
+  worktreeBranchName,
+  worktreeDirFor,
+} from '../../src/adapters/runner/worktree.ts'
+import { openHub } from '../../src/hub/hub.ts'
+import type { GuiEvent } from '../../src/adapters/sources/gui.ts'
+import type { ActivityItem, Outcome, ProjectWorkspace } from '../../src/protocol/assignment.ts'
+import { defaultClientSources, ScriptedAgent, tempDbPath } from '../support/fakes.ts'
+import { tempDir } from '../support/tmp.ts'
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  }).trim()
+}
+
+function initGitRepo(dir: string, files: Record<string, string> = { 'README.md': 'initial\n' }) {
+  mkdirSync(dir, { recursive: true })
+  git(dir, 'init')
+  git(dir, 'config', 'user.email', 'test@example.com')
+  git(dir, 'config', 'user.name', 'Test User')
+  for (const [rel, content] of Object.entries(files)) {
+    const abs = join(dir, rel)
+    mkdirSync(join(abs, '..'), { recursive: true })
+    writeFileSync(abs, content, 'utf8')
+  }
+  git(dir, 'add', '.')
+  git(dir, 'commit', '-m', 'initial commit')
+}
+
+test('two concurrent tickets on the same local git project get distinct worktrees and branches without touching the live checkout', async () => {
+  const root = tempDir('sa-wt-concurrent-')
+  const repoDir = join(root, 'my-repo')
+  const workRoot = join(root, 'work')
+  initGitRepo(repoDir, { 'app.txt': 'v1\n' })
+  const liveHeadBefore = git(repoDir, 'rev-parse', 'HEAD')
+  const liveBranchBefore = git(repoDir, 'rev-parse', '--abbrev-ref', 'HEAD')
+
+  const startedDirs = new Map<string, string>()
+  const agent = new ScriptedAgent((ctx) => {
+    startedDirs.set(ctx.shortName, ctx.dir)
+    writeFileSync(join(ctx.dir, `${ctx.shortName}.txt`), `from ${ctx.shortName}\n`, 'utf8')
+    return [{ type: 'report', status: 'ready', summary: `Done ${ctx.shortName}` }]
+  })
+
+  const runner = new Runner({ agent, workRoot })
+  const outcomes: { id: string; outcome: Outcome }[] = []
+  runner.attach({
+    started() {},
+    accepted() {},
+    report() {},
+    ended(id, outcome) {
+      outcomes.push({ id, outcome })
+    },
+  })
+
+  const workspace: ProjectWorkspace = {
+    kind: 'local',
+    name: 'my-repo',
+    path: repoDir,
+    isolation: 'worktree',
+  }
+
+  // Launch both concurrently.
+  runner.launch({
+    assignmentId: 'A-1',
+    ticketId: 'T-1',
+    shortName: 'ticket-one',
+    prompt: 'Work on ticket one',
+    context: [],
+    workspace,
+  })
+  runner.launch({
+    assignmentId: 'A-2',
+    ticketId: 'T-2',
+    shortName: 'ticket-two',
+    prompt: 'Work on ticket two',
+    context: [],
+    workspace,
+  })
+  await runner.idle()
+
+  assert.equal(outcomes.length, 2)
+  assert.ok(outcomes.every((o) => o.outcome.reason === 'turn_end'))
+
+  const dir1 = startedDirs.get('ticket-one')!
+  const dir2 = startedDirs.get('ticket-two')!
+  assert.equal(dir1, worktreeDirFor(workRoot, 'my-repo', 'ticket-one'))
+  assert.equal(dir2, worktreeDirFor(workRoot, 'my-repo', 'ticket-two'))
+  assert.notEqual(dir1, dir2)
+  assert.notEqual(dir1, repoDir)
+  assert.notEqual(dir2, repoDir)
+
+  assert.equal(git(dir1, 'rev-parse', '--abbrev-ref', 'HEAD'), worktreeBranchName('ticket-one'))
+  assert.equal(git(dir2, 'rev-parse', '--abbrev-ref', 'HEAD'), worktreeBranchName('ticket-two'))
+  assert.equal(readFileSync(join(dir1, 'ticket-one.txt'), 'utf8'), 'from ticket-one\n')
+  assert.equal(existsSync(join(dir1, 'ticket-two.txt')), false)
+  assert.equal(readFileSync(join(dir2, 'ticket-two.txt'), 'utf8'), 'from ticket-two\n')
+  assert.equal(existsSync(join(dir2, 'ticket-one.txt')), false)
+
+  // Live checkout stays completely clean and untouched.
+  assert.equal(git(repoDir, 'rev-parse', 'HEAD'), liveHeadBefore)
+  assert.equal(git(repoDir, 'rev-parse', '--abbrev-ref', 'HEAD'), liveBranchBefore)
+  assert.equal(git(repoDir, 'status', '--porcelain'), '')
+  assert.equal(existsSync(join(repoDir, 'ticket-one.txt')), false)
+  assert.equal(existsSync(join(repoDir, 'ticket-two.txt')), false)
+
+  await runner.close()
+})
+
+test('follow-up turns reuse the exact same worktree directory across claude_code, codex, and pi profiles', async () => {
+  const root = tempDir('sa-wt-resume-')
+  const repoDir = join(root, 'repo')
+  const workRoot = join(root, 'work')
+  initGitRepo(repoDir)
+
+  for (const agentKind of ['claude_code', 'codex', 'pi'] as const) {
+    const agent = new ScriptedAgent((ctx) => {
+      if (!ctx.resumeRef) {
+        writeFileSync(join(ctx.dir, 'turn1.txt'), 'first turn edit\n', 'utf8')
+      }
+      return [{ type: 'report', status: 'ready', summary: `${agentKind} ok` }]
+    })
+    agent.kind = agentKind
+
+    const runner = new Runner({ agent, workRoot })
+    const outcomes: Outcome[] = []
+    runner.attach({
+      started() {},
+      accepted() {},
+      report() {},
+      ended(_id, outcome) {
+        outcomes.push(outcome)
+      },
+    })
+
+    const shortName = `resume-${agentKind}`
+    const workspace: ProjectWorkspace = { kind: 'local', name: 'repo', path: repoDir }
+    runner.launch({
+      assignmentId: `A-${agentKind}-1`,
+      ticketId: `T-${agentKind}`,
+      shortName,
+      prompt: 'First turn',
+      context: [],
+      workspace,
+    })
+    await runner.idle()
+
+    runner.launch({
+      assignmentId: `A-${agentKind}-2`,
+      ticketId: `T-${agentKind}`,
+      shortName,
+      prompt: 'Follow-up turn',
+      context: [],
+      resumeRef: `sess-${agentKind}`,
+      workspace,
+    })
+    await runner.idle()
+
+    assert.equal(outcomes.length, 2)
+    assert.equal(outcomes[0].reason, 'turn_end')
+    assert.equal(outcomes[1].reason, 'turn_end')
+    assert.equal(agent.starts.length, 2)
+    assert.equal(agent.starts[0].dir, agent.starts[1].dir)
+    assert.equal(agent.starts[1].resumeRef, `sess-${agentKind}`)
+    assert.equal(readFileSync(join(agent.starts[1].dir, 'turn1.txt'), 'utf8'), 'first turn edit\n')
+    await runner.close()
+  }
+})
+
+test('non-git local directories fall back to direct execution and explicit direct isolation runs in live directory', async () => {
+  const root = tempDir('sa-wt-direct-')
+  const plainDir = join(root, 'plain-folder')
+  const gitDir = join(root, 'git-folder')
+  const workRoot = join(root, 'work')
+  mkdirSync(plainDir, { recursive: true })
+  writeFileSync(join(plainDir, 'notes.txt'), 'hello\n', 'utf8')
+  initGitRepo(gitDir)
+
+  const agent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'ok' }])
+  const runner = new Runner({ agent, workRoot })
+  const outcomes: Outcome[] = []
+  runner.attach({
+    started() {},
+    accepted() {},
+    report() {},
+    ended(_id, outcome) {
+      outcomes.push(outcome)
+    },
+  })
+
+  // Non-git directory with worktree isolation requested falls back to direct cleanly.
+  runner.launch({
+    assignmentId: 'A-plain',
+    ticketId: 'T-plain',
+    shortName: 't-plain',
+    prompt: 'Check plain dir',
+    context: [],
+    workspace: { kind: 'local', name: 'plain', path: plainDir, isolation: 'worktree' },
+  })
+  // Git directory with explicit direct isolation runs in live checkout.
+  runner.launch({
+    assignmentId: 'A-direct',
+    ticketId: 'T-direct',
+    shortName: 't-direct',
+    prompt: 'Check direct git dir',
+    context: [],
+    workspace: { kind: 'local', name: 'git-direct', path: gitDir, isolation: 'direct' },
+  })
+  await runner.idle()
+
+  assert.equal(outcomes.length, 2)
+  assert.ok(outcomes.every((o) => o.reason === 'turn_end'))
+  assert.equal(agent.starts.find((s) => s.shortName === 't-plain')?.dir, plainDir)
+  assert.equal(agent.starts.find((s) => s.shortName === 't-direct')?.dir, gitDir)
+  assert.equal(existsSync(join(workRoot, 'worktrees')), false)
+  await runner.close()
+})
+
+test('.worktreeinclude copies matched files, workspace.prepare runs in new worktree, and dirty checkouts warn without being modified', async () => {
+  const root = tempDir('sa-wt-include-')
+  const repoDir = join(root, 'app')
+  const workRoot = join(root, 'work')
+  initGitRepo(repoDir, {
+    '.gitignore': '.env\n.env.*\nsecrets/\nignored.tmp\n',
+    '.worktreeinclude': '# local dev secrets\n.env\n.env.local\nsecrets/\n!secrets/skip.txt\n',
+    'README.md': 'hello\n',
+  })
+  // Create gitignored files matching .worktreeinclude and one excluded file.
+  writeFileSync(join(repoDir, '.env'), 'API_KEY=123\n', 'utf8')
+  writeFileSync(join(repoDir, '.env.local'), 'LOCAL=true\n', 'utf8')
+  writeFileSync(join(repoDir, 'ignored.tmp'), 'should-not-copy\n', 'utf8')
+  mkdirSync(join(repoDir, 'secrets'), { recursive: true })
+  writeFileSync(join(repoDir, 'secrets', 'token.json'), '{"ok":true}\n', 'utf8')
+  writeFileSync(join(repoDir, 'secrets', 'skip.txt'), 'nope\n', 'utf8')
+  // Dirty uncommitted edit on tracked file in live checkout.
+  writeFileSync(join(repoDir, 'README.md'), 'dirty local edit\n', 'utf8')
+
+  const agent = new ScriptedAgent((ctx) => {
+    // Assert copied files and prepare output exist before agent runs.
+    assert.equal(readFileSync(join(ctx.dir, '.env'), 'utf8'), 'API_KEY=123\n')
+    assert.equal(readFileSync(join(ctx.dir, '.env.local'), 'utf8'), 'LOCAL=true\n')
+    assert.equal(readFileSync(join(ctx.dir, 'secrets', 'token.json'), 'utf8'), '{"ok":true}\n')
+    assert.equal(existsSync(join(ctx.dir, 'secrets', 'skip.txt')), false)
+    assert.equal(existsSync(join(ctx.dir, 'ignored.tmp')), false)
+    assert.equal(readFileSync(join(ctx.dir, 'prepared.marker'), 'utf8').trim(), 'ran-prepare')
+    // Worktree branched from HEAD, not dirty working tree.
+    assert.equal(readFileSync(join(ctx.dir, 'README.md'), 'utf8'), 'hello\n')
+    return [{ type: 'report', status: 'ready', summary: 'verified' }]
+  })
+
+  const activities: ActivityItem[] = []
+  const outcomes: Outcome[] = []
+  const runner = new Runner({
+    agent,
+    workRoot,
+    prepare: 'echo ran-prepare > "$SA_DIR/prepared.marker"',
+  })
+  runner.attach({
+    started() {},
+    accepted() {},
+    report() {},
+    activity(_id, item) {
+      activities.push(item)
+    },
+    ended(_id, outcome) {
+      outcomes.push(outcome)
+    },
+  })
+
+  runner.launch({
+    assignmentId: 'A-inc-1',
+    ticketId: 'T-inc-1',
+    shortName: 't-inc-1',
+    prompt: 'Verify include',
+    context: [],
+    workspace: { kind: 'local', name: 'app', path: repoDir, isolation: 'worktree' },
+  })
+  await runner.idle()
+
+  assert.equal(outcomes[0]?.reason, 'turn_end')
+  assert.ok(
+    activities.some((a) => /uncommitted changes/i.test(a.text)),
+    `expected dirty checkout warning, got: ${JSON.stringify(activities)}`,
+  )
+  // Live checkout's uncommitted edit was preserved intact.
+  assert.equal(readFileSync(join(repoDir, 'README.md'), 'utf8'), 'dirty local edit\n')
+
+  await runner.close()
+})
+
+test('remote git project clones bare mirror once under workRoot/repos/ and creates subsequent ticket worktrees via fetch + worktree add', async () => {
+  const root = tempDir('sa-wt-remote-')
+  const bareRemote = join(root, 'remote.git')
+  const seedDir = join(root, 'seed')
+  const workRoot = join(root, 'work')
+
+  execFileSync('git', ['init', '--bare', bareRemote], { stdio: 'ignore' })
+  execFileSync('git', ['clone', bareRemote, seedDir], { stdio: 'ignore' })
+  git(seedDir, 'config', 'user.email', 'test@example.com')
+  git(seedDir, 'config', 'user.name', 'Test User')
+  git(seedDir, 'checkout', '-b', 'main')
+  writeFileSync(join(seedDir, 'README.md'), 'v1\n', 'utf8')
+  git(seedDir, 'add', 'README.md')
+  git(seedDir, 'commit', '-m', 'v1')
+  git(seedDir, 'push', '-u', 'origin', 'main')
+
+  const agent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'ok' }])
+  const runner = new Runner({ agent, workRoot })
+  const outcomes: Outcome[] = []
+  runner.attach({
+    started() {},
+    accepted() {},
+    report() {},
+    ended(_id, outcome) {
+      outcomes.push(outcome)
+    },
+  })
+
+  const gitUrl = `file://${bareRemote}`
+  const workspace: ProjectWorkspace = { kind: 'git', name: 'remote-app', gitUrl, branch: 'main' }
+
+  // First ticket creates the bare mirror and first worktree.
+  runner.launch({
+    assignmentId: 'A-r1',
+    ticketId: 'T-r1',
+    shortName: 'remote-t1',
+    prompt: 'First remote ticket',
+    context: [],
+    workspace,
+  })
+  await runner.idle()
+
+  const mirrorDir = bareMirrorDirFor(workRoot, gitUrl)
+  assert.ok(existsSync(join(mirrorDir, 'HEAD')), 'bare mirror should exist under workRoot/repos/')
+  assert.equal(readdirSync(join(workRoot, 'repos')).length, 1)
+  assert.equal(agent.starts[0].dir, worktreeDirFor(workRoot, 'remote-app', 'remote-t1'))
+  assert.equal(readFileSync(join(agent.starts[0].dir, 'README.md'), 'utf8'), 'v1\n')
+
+  // Push a new commit to the remote; second ticket must fetch into the same bare mirror and see v2.
+  writeFileSync(join(seedDir, 'README.md'), 'v2\n', 'utf8')
+  git(seedDir, 'add', 'README.md')
+  git(seedDir, 'commit', '-m', 'v2')
+  git(seedDir, 'push', 'origin', 'main')
+
+  runner.launch({
+    assignmentId: 'A-r2',
+    ticketId: 'T-r2',
+    shortName: 'remote-t2',
+    prompt: 'Second remote ticket',
+    context: [],
+    workspace,
+  })
+  await runner.idle()
+
+  assert.equal(outcomes.length, 2)
+  assert.ok(outcomes.every((o) => o.reason === 'turn_end'))
+  assert.equal(readdirSync(join(workRoot, 'repos')).length, 1, 'must reuse single bare mirror')
+  assert.equal(agent.starts[1].dir, worktreeDirFor(workRoot, 'remote-app', 'remote-t2'))
+  assert.equal(readFileSync(join(agent.starts[1].dir, 'README.md'), 'utf8'), 'v2\n')
+  assert.equal(
+    git(agent.starts[1].dir, 'rev-parse', '--abbrev-ref', 'HEAD'),
+    worktreeBranchName('remote-t2'),
+  )
+  // First ticket's worktree still has v1 untouched.
+  assert.equal(readFileSync(join(agent.starts[0].dir, 'README.md'), 'utf8'), 'v1\n')
+
+  await runner.close()
+})
+
+test('archiving a completed ticket removes its managed worktree and prunes metadata while preserving unmerged branches', async () => {
+  const root = tempDir('sa-wt-archive-')
+  const repoDir = join(root, 'proj')
+  const workRoot = join(root, 'work')
+  initGitRepo(repoDir, { 'README.md': 'base\n' })
+
+  const agent = new ScriptedAgent((ctx) => {
+    // Make an unmerged commit on the ticket's worktree branch.
+    writeFileSync(join(ctx.dir, 'feature.txt'), 'unmerged feature\n', 'utf8')
+    git(ctx.dir, 'add', 'feature.txt')
+    git(ctx.dir, 'commit', '-m', 'add unmerged feature')
+    return [{ type: 'report', status: 'ready', summary: 'Feature committed' }]
+  })
+
+  const runner = new Runner({ agent, workRoot })
+  const mainSession = {
+    bind() {},
+    async route(candidates: { triggerId: string }[]) {
+      return candidates.map((c) => ({ triggerId: c.triggerId, decision: 'accept' as const }))
+    },
+  }
+  const hub = openHub({
+    clientSources: defaultClientSources(),
+    dbPath: tempDbPath(),
+    allowlist: ['alice'],
+    sources: [],
+    mainSession,
+    executor: runner,
+    projects: [{ name: 'proj', kind: 'local', path: repoDir, isolation: 'worktree' }],
+  })
+
+  try {
+    const ev: GuiEvent = {
+      source: 'gui',
+      kind: 'instruct',
+      requestId: 'req-wt-1',
+      login: 'alice',
+      text: '@proj build feature',
+    }
+    hub.receive(ev)
+    await hub.drain()
+    const tickets = hub.tickets()
+    assert.equal(tickets.length, 1)
+    const ticketId = tickets[0].id
+
+    assert.equal(agent.starts.length, 1)
+    const wtDir = agent.starts[0].dir
+    assert.ok(wtDir.startsWith(join(workRoot, 'worktrees', 'proj')))
+    assert.equal(existsSync(wtDir), true)
+    const branch = git(wtDir, 'rev-parse', '--abbrev-ref', 'HEAD')
+    assert.match(branch, /^superagent\//)
+
+    // Archive the completed ticket via Hub.
+    const archived = hub.archiveTicket(ticketId, { login: 'alice', admin: true }, 'done')
+    assert.equal(archived, 'archived')
+    await runner.idle()
+
+    // Worktree directory is removed and pruned from `git worktree list`.
+    assert.equal(existsSync(wtDir), false)
+    const worktreeList = git(repoDir, 'worktree', 'list', '--porcelain')
+    assert.doesNotMatch(worktreeList, new RegExp(wtDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+
+    // Unmerged branch is preserved in the repository.
+    const branchRef = git(repoDir, 'show-ref', '--verify', `refs/heads/${branch}`)
+    assert.ok(branchRef.length > 0, 'unmerged branch must be preserved after archive cleanup')
+
+    // Live checkout remains clean on its original commit.
+    assert.equal(existsSync(join(repoDir, 'feature.txt')), false)
+    assert.equal(git(repoDir, 'status', '--porcelain'), '')
+  } finally {
+    await hub.close()
+  }
+})

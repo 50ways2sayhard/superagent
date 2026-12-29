@@ -827,6 +827,7 @@ void main() {
                             conn: conn,
                             insights: insights,
                             scrollController: scrollCtrl,
+                            initialTab: ObservabilitySubTab.health,
                           ),
                         ),
                   );

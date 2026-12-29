@@ -1,17 +1,23 @@
 // Tests for P6: deleted memory forgetting tombstones (blocking automated agent writes & promotion
-// proposals while allowing explicit human resurrection), idle 30m self-consolidation (`capture -> lint`)
-// with daily cap & busy skip, high-trust human-only extraction into pending proposals (never auto-confirm),
-// note deduplication & stale short-memory archiving, and exponential failure backoff with graceful degradation.
+// proposals while allowing explicit human resurrection), persistent promotion dismissal
+// (`promotion_dismissed_at`), idle 30m pure 0-token structural lint (no regex/question capture),
+// note deduplication & stale short-memory archiving, daily cap & busy skip, and exponential failure
+// backoff with graceful degradation.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DEFAULT_TIMING } from '../../src/config/defaults.ts'
 import { openStore } from '../../src/hub/store/db.ts'
 import { appendConversation } from '../../src/hub/store/conversation.ts'
-import { deleteMemory, proposeMemoryPromotion, saveMemory } from '../../src/hub/services/memory.ts'
+import {
+  deleteMemory,
+  dismissMemoryPromotion,
+  promoteMemory,
+  proposeMemoryPromotion,
+  saveMemory,
+} from '../../src/hub/services/memory.ts'
 import {
   CONSOLIDATION_BASE_BACKOFF_MS,
   MEMORY_CONSOLIDATION_STATE_KEY,
-  extractHighTrustHumanCandidates,
   maybeRunIdleMemoryConsolidation,
   runMemoryConsolidation,
   type MemoryConsolidationState,
@@ -94,7 +100,7 @@ test('P6: deleted memory acts as a forgetting tombstone against agent writes and
     })
     assert.equal(resurrected.ok, true)
 
-    // Subsequent agent note no longer sees an active tombstone (only confirmed-overwrite 409).
+    // Subsequent agent note no longer sees an active tombstone.
     const afterResurrect = proposeMemoryPromotion(c, {
       sourceMemoryId: planNote.memory.id,
       planId: 1,
@@ -148,7 +154,7 @@ test('P6: idle gate, busy skip, and max-once-per-day cap gate self-consolidation
   }
 })
 
-test('P6: high-trust capture stages pending proposals only, ignores assistant text, respects tombstones, and lint merges/archives', () => {
+test('P6: idle consolidation is pure language-agnostic lint — emits zero proposals and merges/archives notes', () => {
   const db = openStore(tempDbPath())
   const baseTime = Date.parse('2026-12-25T10:00:00Z')
   let now = baseTime
@@ -158,20 +164,7 @@ test('P6: high-trust capture stages pending proposals only, ignores assistant te
     timing: { ...DEFAULT_TIMING, memoryShortStaleMs: 14 * 24 * 60 * 60_000 },
   }
   try {
-    // Tombstone verify.device so capture skips it.
-    const oldDevice = saveMemory(c, {
-      horizon: 'long',
-      scopeKind: 'global',
-      trust: 'confirmed',
-      key: 'verify.device',
-      abstract: 'old device rule',
-      sourceKind: 'human',
-      createdBy: 'alice',
-    })
-    assert.ok(oldDevice.ok)
-    deleteMemory(c, oldDevice.memory.id, 'alice')
-
-    // Human utterances (high-trust) vs router/role prose (must be ignored).
+    // Human utterances (Chinese & English) and Plan Q&A short memories must NEVER become proposals.
     appendConversation(db, () => baseTime, {
       speaker: 'person',
       author: 'alice',
@@ -180,18 +173,42 @@ test('P6: high-trust capture stages pending proposals only, ignores assistant te
     appendConversation(db, () => baseTime + 1_000, {
       speaker: 'person',
       author: 'alice',
-      text: '真机 iPhone 16 优先验证',
+      text: '记住：部署前先跑 smoke test',
     })
     appendConversation(db, () => baseTime + 2_000, {
+      speaker: 'person',
+      author: 'alice',
+      text: 'Never push without explicit approval from me',
+    })
+    appendConversation(db, () => baseTime + 3_000, {
       speaker: 'router',
       author: 'router',
       text: '记住：这条来自助手的话绝不能被抽取为偏好',
     })
-
-    assert.equal(
-      extractHighTrustHumanCandidates([{ id: 1, text: '记住：部署前先跑 smoke test' }]).length,
-      1,
-    )
+    const planQaMem = saveMemory(c, {
+      horizon: 'short',
+      scopeKind: 'plan',
+      scopeId: '18',
+      trust: 'confirmed',
+      key: 'plan.q_next_q-ee1eb49b',
+      abstract: '先把排查的结论告诉我，是什么原因导致如此大量的hang',
+      sourceKind: 'question',
+      sourceRef: 'Q-ee1eb49b',
+      createdBy: 'alice',
+    })
+    assert.ok(planQaMem.ok)
+    const humanShortMem = saveMemory(c, {
+      horizon: 'short',
+      scopeKind: 'plan',
+      scopeId: '18',
+      trust: 'confirmed',
+      key: 'git.push_policy',
+      abstract: '先不 push，本地 A1 暂挂',
+      sourceKind: 'human',
+      sourceRef: 'Q-742e8cae',
+      createdBy: 'alice',
+    })
+    assert.ok(humanShortMem.ok)
 
     // Confirmed memory + duplicate note -> note gets superseded.
     saveMemory(c, {
@@ -203,17 +220,6 @@ test('P6: high-trust capture stages pending proposals only, ignores assistant te
       sourceKind: 'human',
       createdBy: 'alice',
     })
-    const dupConfirmedNote = saveMemory(c, {
-      horizon: 'long',
-      scopeKind: 'global',
-      trust: 'note',
-      key: 'git.commit_style',
-      abstract: 'Use conventional commits!',
-      sourceKind: 'agent',
-      createdBy: 'coder',
-    })
-    // Wait: saveMemory blocks overwriting confirmed with note on the same key -> seed in project scope or different key.
-    assert.equal(dupConfirmedNote.ok, false)
     const projRedundant = saveMemory(c, {
       horizon: 'long',
       scopeKind: 'project',
@@ -283,20 +289,12 @@ test('P6: high-trust capture stages pending proposals only, ignores assistant te
 
     now = baseTime + 40 * 60_000
     const res = runMemoryConsolidation(c)
-    assert.equal(
-      res.capturedProposals,
-      1,
-      'only git.push_policy captured; verify.device tombstoned; assistant ignored',
-    )
-    assert.equal(res.tombstoneSkipped, 1)
     assert.equal(res.archivedShort, 2)
     assert.equal(res.mergedNotes, 2)
 
-    // Captured proposal stays pending (never auto-confirmed).
+    // Zero pending proposals created from conversation text or Plan Q&A short memories.
     const pending = listMemoryRecords(db, { pendingPromotionOnly: true })
-    assert.equal(pending.length, 1)
-    assert.equal(pending[0]!.trust, 'note')
-    assert.equal(pending[0]!.promotionProposal?.key, 'git.push_policy')
+    assert.equal(pending.length, 0)
 
     // Redundant note & older duplicate superseded; keeper carries merged content.
     assert.equal(getMemoryById(db, projRedundant.memory.id)?.status, 'superseded')
@@ -307,9 +305,120 @@ test('P6: high-trust capture stages pending proposals only, ignores assistant te
       kept?.content?.includes('newer detail') && kept?.content?.includes('older extra detail'),
     )
 
-    // Expired & stale short memories archived.
+    // Expired & stale short memories archived; fresh Plan Q&A short memories untouched.
     assert.equal(getMemoryById(db, expiredMem.memory.id)?.status, 'archived')
     assert.equal(getMemoryById(db, staleShort.memory.id)?.status, 'archived')
+    assert.equal(getMemoryById(db, planQaMem.memory.id)?.status, 'active')
+    assert.equal(getMemoryById(db, humanShortMem.memory.id)?.status, 'active')
+  } finally {
+    db.close()
+  }
+})
+
+test('P6: dismissMemoryPromotion persists promotion_dismissed_at, blocks re-proposal, keeps manual promote working, and deletes legacy consolidation notes', () => {
+  const db = openStore(tempDbPath())
+  let now = Date.parse('2026-12-29T10:00:00Z')
+  const c = { db, now: () => (now += 1_000) }
+  try {
+    const planNote = saveMemory(c, {
+      horizon: 'short',
+      scopeKind: 'plan',
+      scopeId: '20',
+      trust: 'note',
+      key: 'workflow.ci_wait',
+      abstract: 'Use schedule_wakeup instead of sleep polling',
+      sourceKind: 'agent',
+      createdBy: 'FtcOrchestrator',
+    })
+    assert.ok(planNote.ok)
+
+    const proposed = proposeMemoryPromotion(c, {
+      sourceMemoryId: planNote.memory.id,
+      planId: 20,
+      targetScopeKind: 'role',
+      targetScopeId: 'FtcOrchestrator',
+      key: 'workflow.ci_wait',
+      abstract: 'Use schedule_wakeup instead of sleep polling',
+      reason: 'Reusable CI wait workflow',
+      by: 'FtcOrchestrator',
+    })
+    assert.ok(proposed.ok)
+
+    const dismissed = dismissMemoryPromotion(c, planNote.memory.id, 'alice')
+    assert.ok(dismissed.ok)
+    assert.equal(dismissed.memory.promotionProposal, undefined)
+    assert.ok(typeof dismissed.memory.promotionDismissedAt === 'number')
+    assert.equal(dismissed.memory.status, 'active')
+
+    // Re-proposing on the same sourceMemoryId is blocked with 409.
+    const reproposeById = proposeMemoryPromotion(c, {
+      sourceMemoryId: planNote.memory.id,
+      planId: 20,
+      targetScopeKind: 'role',
+      targetScopeId: 'FtcOrchestrator',
+      key: 'workflow.ci_wait',
+      abstract: 'Retry proposal',
+      by: 'FtcOrchestrator',
+    })
+    assert.equal(reproposeById.ok, false)
+    if (!reproposeById.ok) {
+      assert.equal(reproposeById.status, 409)
+      assert.match(reproposeById.error, /already dismissed/)
+    }
+
+    // Re-proposing via planId + same key (resolving the dismissed source row) is also blocked.
+    const reproposeByKey = proposeMemoryPromotion(c, {
+      planId: 20,
+      targetScopeKind: 'role',
+      targetScopeId: 'FtcOrchestrator',
+      key: 'workflow.ci_wait',
+      abstract: 'Retry proposal by key',
+      by: 'FtcOrchestrator',
+    })
+    assert.equal(reproposeByKey.ok, false)
+    if (!reproposeByKey.ok) {
+      assert.equal(reproposeByKey.status, 409)
+      assert.match(reproposeByKey.error, /already dismissed/)
+    }
+
+    // Explicit human promotion still succeeds.
+    const promoted = promoteMemory(
+      c,
+      planNote.memory.id,
+      { scopeKind: 'role', scopeId: 'FtcOrchestrator' },
+      'alice',
+    )
+    assert.ok(promoted.ok)
+    assert.equal(promoted.promoted.trust, 'confirmed')
+    assert.equal(promoted.source.status, 'promoted')
+
+    // Dismissing a legacy consolidation staging note deletes it so it does not stay active.
+    const legacyStaging = saveMemory(c, {
+      horizon: 'short',
+      scopeKind: 'global',
+      scopeId: '',
+      trust: 'note',
+      key: 'git.push_policy',
+      abstract: 'old regex capture',
+      sourceKind: 'human',
+      sourceRef: 'conversation:123',
+      createdBy: 'consolidation',
+    })
+    assert.ok(legacyStaging.ok)
+    const legacyProp = proposeMemoryPromotion(c, {
+      sourceMemoryId: legacyStaging.memory.id,
+      targetScopeKind: 'global',
+      targetScopeId: '',
+      key: 'git.push_policy',
+      abstract: 'old regex capture',
+      reason: 'idle consolidation (conversation:123)',
+      by: 'consolidation',
+    })
+    assert.ok(legacyProp.ok)
+    const dismissedLegacy = dismissMemoryPromotion(c, legacyStaging.memory.id, 'alice')
+    assert.ok(dismissedLegacy.ok)
+    assert.equal(dismissedLegacy.memory.status, 'deleted')
+    assert.ok(typeof dismissedLegacy.memory.promotionDismissedAt === 'number')
   } finally {
     db.close()
   }

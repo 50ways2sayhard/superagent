@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -6,6 +8,8 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/error_callout.dart';
+import '../../../../core/widgets/stage_scaffold.dart';
 import '../state/plans_bloc.dart';
 
 /// Plan-scoped panel for a Plan's effective Hooks, registered external
@@ -13,12 +17,16 @@ import '../state/plans_bloc.dart';
 class PlanHooksPanel extends StatelessWidget {
   final PlanDetailView plan;
   final bool embedded;
+  final bool hooksSupported;
+  final VoidCallback? onRetryHooksCheck;
   final VoidCallback? onOpenHooksSettings;
 
   const PlanHooksPanel({
     super.key,
     required this.plan,
     this.embedded = false,
+    this.hooksSupported = true,
+    this.onRetryHooksCheck,
     this.onOpenHooksSettings,
   });
 
@@ -27,77 +35,125 @@ class PlanHooksPanel extends StatelessWidget {
     final nameCtrl = TextEditingController();
     final cmdCtrl = TextEditingController();
     final cwdCtrl = TextEditingController(text: 'project');
+    String? validationError;
+    Future<dynamic>? routeCompleted;
     final bloc = context.read<PlansBloc>();
     final confirmed = await showFDialog<bool>(
       context: context,
-      builder: (dialogCtx, style, animation) => FDialog(
-        animation: animation,
-        constraints: const BoxConstraints(maxWidth: 480, minWidth: 340),
-        builder: (innerCtx, _) => Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '新增计划专属 Hook',
-                style: innerCtx.theme.typography.body.md.copyWith(
-                  fontWeight: FontWeight.w700,
+      builder: (dialogCtx, style, animation) {
+        routeCompleted ??= ModalRoute.of(dialogCtx)?.completed;
+        return FDialog(
+          animation: animation,
+          constraints: const BoxConstraints(maxWidth: 480, minWidth: 340),
+          builder: (innerCtx, _) => StatefulBuilder(
+            builder: (ctx, setState) {
+              void clearError() {
+                if (validationError != null) {
+                  setState(() => validationError = null);
+                }
+              }
+
+              return Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '新增计划专属 Hook',
+                      style: ctx.theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    FTextField(
+                      key: const Key('plans.hooks.addId'),
+                      label: const Text('触发器标识'),
+                      control: FTextFieldControl.managed(
+                        controller: idCtrl,
+                        onChange: (_) => clearError(),
+                      ),
+                      hint: 'hook-id（例如 clean-tmp）',
+                    ),
+                    const SizedBox(height: 8),
+                    FTextField(
+                      key: const Key('plans.hooks.addName'),
+                      label: const Text('名称'),
+                      control: FTextFieldControl.managed(controller: nameCtrl),
+                      hint: '名称（例如 清理联调临时目录）',
+                    ),
+                    const SizedBox(height: 8),
+                    FTextField.multiline(
+                      key: const Key('plans.hooks.addCommand'),
+                      label: const Text('Shell 命令'),
+                      control: FTextFieldControl.managed(
+                        controller: cmdCtrl,
+                        onChange: (_) => clearError(),
+                      ),
+                      minLines: 2,
+                      maxLines: 3,
+                      hint: '要执行的 Shell 命令',
+                    ),
+                    const SizedBox(height: 8),
+                    FTextField(
+                      key: const Key('plans.hooks.addCwd'),
+                      label: const Text('工作目录'),
+                      control: FTextFieldControl.managed(controller: cwdCtrl),
+                      hint: '工作目录（默认 project）',
+                    ),
+                    if (validationError != null) ...[
+                      const SizedBox(height: 10),
+                      ErrorCallout(
+                        key: const Key('plans.hooks.addError'),
+                        message: validationError!,
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        FButton(
+                          variant: FButtonVariant.outline,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => Navigator.of(dialogCtx).pop(false),
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: 8),
+                        FButton(
+                          key: const Key('plans.hooks.addConfirm'),
+                          variant: FButtonVariant.primary,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () {
+                            final id = idCtrl.text.trim();
+                            final cmd = cmdCtrl.text.trim();
+                            if (id.isEmpty && cmd.isEmpty) {
+                              setState(
+                                () => validationError = '请填写触发器标识和 Shell 命令',
+                              );
+                              return;
+                            }
+                            if (id.isEmpty) {
+                              setState(() => validationError = '请填写触发器标识');
+                              return;
+                            }
+                            if (cmd.isEmpty) {
+                              setState(() => validationError = '请填写 Shell 命令');
+                              return;
+                            }
+                            clearError();
+                            Navigator.of(dialogCtx).pop(true);
+                          },
+                          child: const Text('添加'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 10),
-              FTextField(
-                key: const Key('plans.hooks.addId'),
-                label: const Text('触发器标识'),
-                control: FTextFieldControl.managed(controller: idCtrl),
-                hint: 'hook-id（例如 clean-tmp）',
-              ),
-              const SizedBox(height: 8),
-              FTextField(
-                key: const Key('plans.hooks.addName'),
-                label: const Text('名称'),
-                control: FTextFieldControl.managed(controller: nameCtrl),
-                hint: '名称（例如 清理联调临时目录）',
-              ),
-              const SizedBox(height: 8),
-              FTextField.multiline(
-                key: const Key('plans.hooks.addCommand'),
-                label: const Text('Shell 命令'),
-                control: FTextFieldControl.managed(controller: cmdCtrl),
-                minLines: 2,
-                maxLines: 3,
-                hint: '要执行的 Shell 命令',
-              ),
-              const SizedBox(height: 8),
-              FTextField(
-                label: const Text('工作目录'),
-                control: FTextFieldControl.managed(controller: cwdCtrl),
-                hint: '工作目录（默认 project）',
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  FButton(
-                    variant: FButtonVariant.outline,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(dialogCtx).pop(false),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: 8),
-                  FButton(
-                    key: const Key('plans.hooks.addConfirm'),
-                    variant: FButtonVariant.primary,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => Navigator.of(dialogCtx).pop(true),
-                    child: const Text('添加'),
-                  ),
-                ],
-              ),
-            ],
+              );
+            },
           ),
-        ),
-      ),
+        );
+      },
     );
     if (confirmed == true &&
         idCtrl.text.trim().isNotEmpty &&
@@ -117,10 +173,18 @@ class PlanHooksPanel extends StatelessWidget {
         ),
       );
     }
-    idCtrl.dispose();
-    nameCtrl.dispose();
-    cmdCtrl.dispose();
-    cwdCtrl.dispose();
+    void disposeControllers() {
+      idCtrl.dispose();
+      nameCtrl.dispose();
+      cmdCtrl.dispose();
+      cwdCtrl.dispose();
+    }
+
+    if (routeCompleted != null) {
+      unawaited(routeCompleted!.whenComplete(disposeControllers));
+    } else {
+      disposeControllers();
+    }
   }
 
   Future<void> _addTarget(BuildContext context) async {
@@ -128,89 +192,137 @@ class PlanHooksPanel extends StatelessWidget {
     final pathCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     String kind = 'workspace';
+    String? validationError;
+    Future<dynamic>? routeCompleted;
     final bloc = context.read<PlansBloc>();
     final confirmed = await showFDialog<bool>(
       context: context,
-      builder: (dialogCtx, style, animation) => FDialog(
-        animation: animation,
-        constraints: const BoxConstraints(maxWidth: 460, minWidth: 320),
-        builder: (innerCtx, _) => StatefulBuilder(
-          builder: (ctx, setState) => Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '登记目标工作区 / 临时目录',
-                  style: ctx.theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FTextField(
-                  label: const Text('标识'),
-                  control: FTextFieldControl.managed(controller: keyCtrl),
-                  hint: '标识（例如 repo-a）',
-                ),
-                const SizedBox(height: 8),
-                FTextField(
-                  label: const Text('目录路径'),
-                  control: FTextFieldControl.managed(controller: pathCtrl),
-                  hint: '目录路径（绝对路径或 ~/...）',
-                ),
-                const SizedBox(height: 8),
-                Row(
+      builder: (dialogCtx, style, animation) {
+        routeCompleted ??= ModalRoute.of(dialogCtx)?.completed;
+        return FDialog(
+          animation: animation,
+          constraints: const BoxConstraints(maxWidth: 460, minWidth: 320),
+          builder: (innerCtx, _) => StatefulBuilder(
+            builder: (ctx, setState) {
+              void clearError() {
+                if (validationError != null) {
+                  setState(() => validationError = null);
+                }
+              }
+
+              return Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final opt in const [
-                      ('workspace', '工作区'),
-                      ('temp', '临时目录'),
-                      ('output', '输出目录'),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: FButton(
-                          variant: kind == opt.$1
-                              ? FButtonVariant.secondary
-                              : FButtonVariant.outline,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          onPress: () => setState(() => kind = opt.$1),
-                          child: Text(opt.$2),
-                        ),
+                    Text(
+                      '登记目标工作区 / 临时目录',
+                      style: ctx.theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    FTextField(
+                      key: const Key('plans.targets.addKey'),
+                      label: const Text('标识'),
+                      control: FTextFieldControl.managed(
+                        controller: keyCtrl,
+                        onChange: (_) => clearError(),
+                      ),
+                      hint: '标识（例如 repo-a）',
+                    ),
+                    const SizedBox(height: 8),
+                    FTextField(
+                      key: const Key('plans.targets.addPath'),
+                      label: const Text('目录路径'),
+                      control: FTextFieldControl.managed(
+                        controller: pathCtrl,
+                        onChange: (_) => clearError(),
+                      ),
+                      hint: '目录路径（绝对路径或 ~/...）',
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        for (final opt in const [
+                          ('workspace', '工作区'),
+                          ('temp', '临时目录'),
+                          ('output', '输出目录'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: FButton(
+                              key: Key('plans.targets.addKind.${opt.$1}'),
+                              variant: kind == opt.$1
+                                  ? FButtonVariant.secondary
+                                  : FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: () => setState(() => kind = opt.$1),
+                              child: Text(opt.$2),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    FTextField(
+                      key: const Key('plans.targets.addNote'),
+                      label: const Text('备注'),
+                      control: FTextFieldControl.managed(controller: noteCtrl),
+                      hint: '备注（可选）',
+                    ),
+                    if (validationError != null) ...[
+                      const SizedBox(height: 10),
+                      ErrorCallout(
+                        key: const Key('plans.targets.addError'),
+                        message: validationError!,
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        FButton(
+                          variant: FButtonVariant.outline,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => Navigator.of(dialogCtx).pop(false),
+                          child: const Text('取消'),
+                        ),
+                        const SizedBox(width: 8),
+                        FButton(
+                          key: const Key('plans.targets.addConfirm'),
+                          variant: FButtonVariant.primary,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () {
+                            final targetKey = keyCtrl.text.trim();
+                            final targetPath = pathCtrl.text.trim();
+                            if (targetKey.isEmpty && targetPath.isEmpty) {
+                              setState(() => validationError = '请填写标识和目录路径');
+                              return;
+                            }
+                            if (targetKey.isEmpty) {
+                              setState(() => validationError = '请填写标识');
+                              return;
+                            }
+                            if (targetPath.isEmpty) {
+                              setState(() => validationError = '请填写目录路径');
+                              return;
+                            }
+                            clearError();
+                            Navigator.of(dialogCtx).pop(true);
+                          },
+                          child: const Text('登记'),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                FTextField(
-                  label: const Text('备注'),
-                  control: FTextFieldControl.managed(controller: noteCtrl),
-                  hint: '备注（可选）',
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(false),
-                      child: const Text('取消'),
-                    ),
-                    const SizedBox(width: 8),
-                    FButton(
-                      variant: FButtonVariant.primary,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(true),
-                      child: const Text('登记'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              );
+            },
           ),
-        ),
-      ),
+        );
+      },
     );
     if (confirmed == true &&
         keyCtrl.text.trim().isNotEmpty &&
@@ -225,9 +337,17 @@ class PlanHooksPanel extends StatelessWidget {
         ),
       );
     }
-    keyCtrl.dispose();
-    pathCtrl.dispose();
-    noteCtrl.dispose();
+    void disposeControllers() {
+      keyCtrl.dispose();
+      pathCtrl.dispose();
+      noteCtrl.dispose();
+    }
+
+    if (routeCompleted != null) {
+      unawaited(routeCompleted!.whenComplete(disposeControllers));
+    } else {
+      disposeControllers();
+    }
   }
 
   Future<void> _showLog(BuildContext context, HookRunView run) async {
@@ -336,6 +456,16 @@ class PlanHooksPanel extends StatelessWidget {
     final runs = plan.hookRuns;
 
     final children = <Widget>[
+      if (!hooksSupported) ...[
+        StageWarningBanner(
+          key: const Key('plans.hooks.unsupportedBanner'),
+          message:
+              '当前连接的 Hub 不支持$lifecycleHooksLabel，无法读取或触发计划$hookTabLabel与目标工作区。请升级并重启 Hub（superagent daemon restart）后重新检测。',
+          retryKey: const Key('plans.hooks.unsupportedBanner.retry'),
+          onRetry: onRetryHooksCheck,
+        ),
+        const SizedBox(height: 12),
+      ],
       Row(
         children: [
           Expanded(
@@ -358,21 +488,24 @@ class PlanHooksPanel extends StatelessWidget {
             ),
             const SizedBox(width: 4),
           ],
-          FButton(
-            key: const Key('plans.hooks.addButton'),
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            prefix: const Icon(FLucideIcons.plus, size: 12),
-            onPress: () => _addCustomHook(context),
-            child: const Text('新增'),
-          ),
+          if (hooksSupported)
+            FButton(
+              key: const Key('plans.hooks.addButton'),
+              variant: FButtonVariant.ghost,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              prefix: const Icon(FLucideIcons.plus, size: 12),
+              onPress: () => _addCustomHook(context),
+              child: const Text('新增'),
+            ),
         ],
       ),
       const SizedBox(height: 6),
       if (hooks.isEmpty)
         Text(
-          '当前计划无生效$hookTabLabel。可在「设置 → $lifecycleHooksLabel」为项目配置，或在此新增计划专属$hookTabLabel。',
+          hooksSupported
+              ? '当前计划无生效$hookTabLabel。可在「设置 → $lifecycleHooksLabel」为项目配置，或在此新增计划专属$hookTabLabel。'
+              : 'Hub 升级并重启后即可查看和配置计划$hookTabLabel。',
           style: theme.typography.body.xs.copyWith(
             color: theme.colors.mutedForeground,
           ),
@@ -473,14 +606,16 @@ class PlanHooksPanel extends StatelessWidget {
               ),
             ),
           ),
-          FButton(
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            prefix: const Icon(FLucideIcons.plus, size: 12),
-            onPress: () => _addTarget(context),
-            child: const Text('登记'),
-          ),
+          if (hooksSupported)
+            FButton(
+              key: const Key('plans.targets.addButton'),
+              variant: FButtonVariant.ghost,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              prefix: const Icon(FLucideIcons.plus, size: 12),
+              onPress: () => _addTarget(context),
+              child: const Text('登记'),
+            ),
         ],
       ),
       const SizedBox(height: 6),

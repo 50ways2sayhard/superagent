@@ -18,7 +18,7 @@
 | **P3** | 持久化 State-Delta 基线同步 | Wave 1 | ✅ | `src/hub/store/db.ts`（新增 `session_delivery_baseline`）、`src/hub/repos/delivery-baseline.ts`、`src/hub/inspect/brief.ts`、`src/adapters/sessions/main/pi.ts` | 后台状态变化下轮自动差量同步、自写 `absorb` 防回声、提交后推进基线、压缩后全量对齐 |
 | **P2** | 长会话全文回查与低水位压缩 | Wave 2 | ✅ | `src/hub/store/db.ts`（新增 `conversation_fts`）、`src/hub/repos/conversations.ts`、`src/hub/inspect/conversation-search.ts`、`src/adapters/sessions/shared/pi-host.ts`、`src/adapters/sessions/{main,plan}/*` | 跨 compaction 周期检索与回读历史原话；评估将自动压缩水位降至 `0.6–0.7 L_max` |
 | **P5** | 执行槽位池与防失控守卫 | Wave 2 | ✅ | `src/hub/engine/assignments.ts`、`src/hub/engine/stall.ts`、`src/adapters/sessions/shared/dispatch-guard.ts`、`src/config/{defaults,workers}.ts` | Worker 并发上限 + 等人工让槽；重复报错静默标 `[stalled]`；Router 首轮防抢活软拦截 |
-| **P6** | 记忆遗忘墓碑与空闲期自蒸馏 | Wave 3 | ✅ | `src/hub/services/memory.ts`、`src/hub/services/memory-consolidation.ts`、`src/hub/repos/memory.ts` | `deleted` 记忆作遗忘墓碑防复发；空闲 30 分钟后无锁 `capture -> lint` 生成待确认晋升提案 |
+| **P6** | 记忆遗忘墓碑与空闲期结构化整理 | Wave 3 | ✅ | `src/hub/services/memory.ts`、`src/hub/services/memory-consolidation.ts`、`src/hub/repos/memory.ts` | `deleted` 记忆作遗忘墓碑防复发；忽略提炼提案持久化 `promotion_dismissed_at`；空闲 30 分钟后无锁 0-token `lint` 合并重复 `note` 与归档过期短记忆（语义捕获与提炼保持由语言无关的 `sa_memories` / 问答「记住」 / `propose_memory_promotion` 驱动） |
 | **P8a** | 技能目录预算与按需加载 | Wave 3 | ✅ | `src/protocol/skills.ts`、`src/hub/services/skill-budget.ts`、`src/hub/orchestration/roles.ts`、`src/adapters/sessions/role/role-tools.ts`、`src/hub/hub.ts` | 收紧 `directSolo` 内联 16KB Skill，按 30 天衰减频次控制目录预算 |
 | **P8b** | 跨工单 Deliverables Library | Wave 3 | ✅ | `src/hub/repos/{assignments,plans}.ts`、`src/hub/inspect/{views,index}.ts`、`src/api/routes/tickets.ts`、`clients/gui/lib/core/models/insights_models.dart`、`clients/gui/lib/features/tickets/ui/inspector/artifact_detail_dialog.dart`、`clients/gui/lib/features/tickets/ui/board/deliverables_library_view.dart` | 汇总正式产出（排除 `handoff`），衔接 [`design/artifacts-list-demo.html`](design/artifacts-list-demo.html) 反跳原会话 |
 
@@ -65,9 +65,9 @@
 - 基于重复错误/无进展窗口的轻量静默 `stalled` 打标（进 L0 Brief，不弹窗打扰人）。
 - 复用 `prose-question-guard` 的“首拦次放”模式，为 Router 增加 `first-lookup` 防抢活软拦截与 `round-budget` 提示。
 
-### P6 — 记忆遗忘墓碑与空闲期自蒸馏（Wave 3）
-- `deleted` 记忆作为遗忘墓碑约束后续抽取，防止已删除偏好复发。
-- 主会话空闲 30 分钟后触发每日最多一次的无锁 `capture -> lint`：仅认用户原话/确认作高信任依据，自动合并 `note`、归档过期短记忆并生成待人工确认的 `MemoryPromotionProposal`，异常指数退避且启动可降级。
+### P6 — 记忆遗忘墓碑与空闲期结构化整理（Wave 3）
+- `deleted` 记忆作为遗忘墓碑约束后续写入与提炼，防止已删除偏好复发；用户忽略提炼建议后持久化 `promotion_dismissed_at` 防止重复提议。
+- 主会话空闲 30 分钟后触发每日最多一次的无锁 0-token `lint`（语言无关）：自动合并重复 `note`、归档过期/超期短记忆，异常指数退避且启动可降级；语义偏好捕获与晋升提案统一由语言无关的 `sa_memories`、问答卡「记住」与 `propose_memory_promotion` 入口发起。
 
 ### P8a / P8b — 技能目录预算与交付物库（Wave 3）
 - **P8a**：收紧 `role-tools.ts` `directSolo` 内联全文，按 30 天衰减频次配额目录描述并按需加载（对接 `ARCHITECTURE.md` §9）。

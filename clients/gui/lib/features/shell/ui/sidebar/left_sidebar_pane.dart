@@ -1,5 +1,4 @@
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, ValueListenable, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart' show HardwareKeyboard, KeyEvent;
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +8,7 @@ import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
+import '../../../../core/platform/shortcut_platform.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_tooltip.dart';
@@ -36,8 +36,8 @@ const double _kIconSize = 18.0;
 const double _kIconInnerPad = 9.0; // 16 + 9 + 9 = 34px = 68px rail / 2
 const double _kGroupHeaderHeight = 32.0;
 
-String _foldShortcutLabel() =>
-    defaultTargetPlatform == TargetPlatform.macOS ? '⌘\\' : 'Ctrl+\\';
+String _foldShortcutLabel(BuildContext context) =>
+    isMacOsShortcutPlatform(context) ? '⌘\\' : 'Ctrl+\\';
 
 /// Left global navigation & workspace project switcher sidebar (Divided style):
 /// - Same background (`tokens.canvas`) as the main page, single trailing hairline
@@ -75,10 +75,11 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
   final ValueNotifier<bool> _shortcutHintsVisible = ValueNotifier<bool>(false);
   late final AppLifecycleListener _lifecycleListener;
 
+  bool _useMacShortcuts = false;
+
   @override
   void initState() {
     super.initState();
-    _shortcutHintsVisible.value = _isPrimaryShortcutModifierPressed();
     HardwareKeyboard.instance.addHandler(_handleHardwareKey);
     _lifecycleListener = AppLifecycleListener(
       onInactive: _hideShortcutHints,
@@ -88,9 +89,20 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
     );
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _useMacShortcuts = isMacOsShortcutPlatform(context);
+    _shortcutHintsVisible.value = _isPrimaryShortcutModifierPressed(
+      useMacShortcuts: _useMacShortcuts,
+    );
+  }
+
   bool _handleHardwareKey(KeyEvent event) {
     if (!mounted) return false;
-    final pressed = _isPrimaryShortcutModifierPressed();
+    final pressed = _isPrimaryShortcutModifierPressed(
+      useMacShortcuts: _useMacShortcuts,
+    );
     if (_shortcutHintsVisible.value != pressed) {
       _shortcutHintsVisible.value = pressed;
     }
@@ -199,7 +211,8 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
       600.0,
     );
     final topPad = isMacOsDesktopChrome && !isCompact ? 44.0 : _kEdgeGap;
-    final foldShortcut = _foldShortcutLabel();
+    final foldShortcut = _foldShortcutLabel(context);
+    final shortcutPrefix = _shortcutPrefix(context);
     final showAttentionOnFoldBtn =
         !isCompact && railOpacity > 0.01 && needsPersonCount > 0;
     final isRtl = Directionality.of(context) == TextDirection.rtl;
@@ -463,7 +476,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 tileKey: const Key('shell.routerEntryTile'),
                 icon: FLucideIcons.sparkles,
                 label: '主会话',
-                shortcutHint: isCompact ? null : '${_shortcutPrefix()}1',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}1',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 selected: layout.section == NavSection.workbench,
                 rowHeight: rowHeight,
@@ -487,7 +500,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 scopedTicketCount: scopedNonArchivedTickets.length,
                 plansNeedsAttention: plansNeedsAttention,
                 plansUnreadTotal: plansUnreadTotal,
-                shortcutHint: isCompact ? null : '${_shortcutPrefix()}2',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}2',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 rowHeight: rowHeight,
                 expandedInnerWidth: expandedInnerWidth,
@@ -503,7 +516,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 icon: FLucideIcons.clock,
                 label: '定时任务',
                 count: gov.cronJobs.length,
-                shortcutHint: isCompact ? null : '${_shortcutPrefix()}3',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}3',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 selected: layout.section == NavSection.cron,
                 rowHeight: rowHeight,
@@ -526,7 +539,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 badgeCount: pendingPromotionCount,
                 badgeKey: const Key('shell.nav.decisionsBadge'),
                 badgeSemanticSuffix: '项待晋升',
-                shortcutHint: isCompact ? null : '${_shortcutPrefix()}4',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}4',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 selected: layout.section == NavSection.decisions,
                 rowHeight: rowHeight,
@@ -551,7 +564,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 badgeKey: const Key('shell.nav.observabilityBadge'),
                 badgeSemanticSuffix: '项健康告警',
                 railDotKey: const Key('shell.nav.observabilityRailDot'),
-                shortcutHint: isCompact ? null : '${_shortcutPrefix()}5',
+                shortcutHint: isCompact ? null : '${shortcutPrefix}5',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 selected: layout.section == NavSection.observability,
                 rowHeight: rowHeight,
@@ -961,11 +974,16 @@ class _FocusableSidebarControl extends StatelessWidget {
       semanticLabel: semanticLabel,
       showFocusRing: false,
       builder: (context, hovered, focused) {
+        // The resting fill is the sidebar's own canvas rather than
+        // `Colors.transparent`: lerping from transparent black towards the
+        // hover tone drags the RGB channels through a darker midpoint
+        // (`242t² + 255(1-t)` dips to ~188 at t=0.5), so the row flashed darker
+        // than its hover fill before settling.
         final fill = selected
             ? tokens.active
             : hovered
             ? tokens.hover
-            : Colors.transparent;
+            : tokens.canvas;
         final strokeColor = focused ? tokens.borderFocus : null;
         final strokeWidth = focused ? 2.0 : 0.0;
         return AnimatedContainer(
@@ -990,11 +1008,11 @@ class _FocusableSidebarControl extends StatelessWidget {
   }
 }
 
-String _shortcutPrefix() =>
-    defaultTargetPlatform == TargetPlatform.macOS ? '⌘' : 'Ctrl+';
+String _shortcutPrefix(BuildContext context) =>
+    isMacOsShortcutPlatform(context) ? '⌘' : 'Ctrl+';
 
-bool _isPrimaryShortcutModifierPressed() =>
-    defaultTargetPlatform == TargetPlatform.macOS
+bool _isPrimaryShortcutModifierPressed({required bool useMacShortcuts}) =>
+    useMacShortcuts
     ? HardwareKeyboard.instance.isMetaPressed
     : HardwareKeyboard.instance.isControlPressed;
 

@@ -40,6 +40,8 @@ class TicketBoardState extends Equatable {
   final String searchQuery;
   final String artifactsSearchQuery;
   final String? selectedProjectScope;
+  final Set<String> selectedTicketIds;
+  final String? lastToggledTicketId;
 
   const TicketBoardState({
     this.tickets = const [],
@@ -48,6 +50,8 @@ class TicketBoardState extends Equatable {
     this.searchQuery = '',
     this.artifactsSearchQuery = '',
     this.selectedProjectScope,
+    this.selectedTicketIds = const {},
+    this.lastToggledTicketId,
   });
 
   StructuredSearchQuery get parsedSearchQuery =>
@@ -196,6 +200,9 @@ class TicketBoardState extends Equatable {
     String? artifactsSearchQuery,
     String? selectedProjectScope,
     bool clearProjectScope = false,
+    Set<String>? selectedTicketIds,
+    String? lastToggledTicketId,
+    bool clearLastToggledTicketId = false,
   }) {
     return TicketBoardState(
       tickets: tickets ?? this.tickets,
@@ -206,6 +213,10 @@ class TicketBoardState extends Equatable {
       selectedProjectScope: clearProjectScope
           ? null
           : (selectedProjectScope ?? this.selectedProjectScope),
+      selectedTicketIds: selectedTicketIds ?? this.selectedTicketIds,
+      lastToggledTicketId: clearLastToggledTicketId
+          ? null
+          : (lastToggledTicketId ?? this.lastToggledTicketId),
     );
   }
 
@@ -217,7 +228,31 @@ class TicketBoardState extends Equatable {
     searchQuery,
     artifactsSearchQuery,
     selectedProjectScope,
+    selectedTicketIds,
+    lastToggledTicketId,
   ];
+}
+
+/// Summary of a bulk ticket action (archive, close, or snooze), capturing both
+/// succeeded IDs and per-ticket errors for partial-failure reporting.
+class BulkTicketActionResult extends Equatable {
+  final List<String> succeededIds;
+  final Map<String, Object> failedErrors;
+
+  const BulkTicketActionResult({
+    this.succeededIds = const [],
+    this.failedErrors = const {},
+  });
+
+  int get totalCount => succeededIds.length + failedErrors.length;
+  int get succeededCount => succeededIds.length;
+  int get failedCount => failedErrors.length;
+  bool get hasFailures => failedErrors.isNotEmpty;
+  bool get isPartialFailure =>
+      succeededIds.isNotEmpty && failedErrors.isNotEmpty;
+
+  @override
+  List<Object?> get props => [succeededIds, failedErrors];
 }
 
 class _FilteredTicketsCacheEntry {
@@ -394,7 +429,31 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     );
   }
 
-  void searchChanged(String query) => emit(state.copyWith(searchQuery: query));
+  TicketBoardState _pruneSelection(TicketBoardState candidate) {
+    if (candidate.selectedTicketIds.isEmpty &&
+        candidate.lastToggledTicketId == null) {
+      return candidate;
+    }
+    final visibleIds = {for (final t in candidate.filteredTickets) t.id};
+    final pruned = candidate.selectedTicketIds.isEmpty
+        ? candidate.selectedTicketIds
+        : Set<String>.unmodifiable(
+            candidate.selectedTicketIds.where(visibleIds.contains),
+          );
+    final clearAnchor =
+        candidate.lastToggledTicketId != null &&
+        !visibleIds.contains(candidate.lastToggledTicketId);
+    if (pruned.length == candidate.selectedTicketIds.length && !clearAnchor) {
+      return candidate;
+    }
+    return candidate.copyWith(
+      selectedTicketIds: pruned,
+      clearLastToggledTicketId: clearAnchor,
+    );
+  }
+
+  void searchChanged(String query) =>
+      emit(_pruneSelection(state.copyWith(searchQuery: query)));
 
   void artifactsSearchChanged(String query) =>
       emit(state.copyWith(artifactsSearchQuery: query));
@@ -402,9 +461,11 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   void projectScopeChanged(String? scope) {
     final s = scope?.trim();
     emit(
-      state.copyWith(
-        selectedProjectScope: s,
-        clearProjectScope: s == null || s.isEmpty,
+      _pruneSelection(
+        state.copyWith(
+          selectedProjectScope: s,
+          clearProjectScope: s == null || s.isEmpty,
+        ),
       ),
     );
   }
@@ -430,6 +491,21 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     return started;
   }
 
+  /// Whether [ticket] is eligible to be snoozed.
+  ///
+  /// Only active `needsPerson` tickets can be snoozed because non-`needsPerson`
+  /// columns do not render an unsnooze affordance.
+  static bool canSnoozeTicket(TicketSummary ticket) =>
+      !ticket.phase.isInactive && ticket.phase.needsPerson;
+
+  void _assertTicketSnoozeable(String ticketId, int? snoozedUntil) {
+    if (snoozedUntil == null) return;
+    final ticket = state.summaryById(ticketId);
+    if (ticket != null && !canSnoozeTicket(ticket)) {
+      throw const SuperAgentApiException(409, '仅「待你决定」中的工单支持暂缓提醒');
+    }
+  }
+
   /// Sets or clears snooze on a ticket/plan/question and notifies subscribers.
   Future<void> setSnooze({
     required String targetKind,
@@ -438,6 +514,9 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   }) async {
     final repo = _repo;
     if (repo == null) return;
+    if (targetKind == 'ticket') {
+      _assertTicketSnoozeable(targetId, snoozedUntil);
+    }
     await repo.setSnooze(
       targetKind: targetKind,
       targetId: targetId,
@@ -452,6 +531,178 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     );
   }
 
+  void toggleTicketSelection(String ticketId) {
+    final next = Set<String>.of(state.selectedTicketIds);
+    if (!next.remove(ticketId)) {
+      next.add(ticketId);
+    }
+    emit(
+      state.copyWith(
+        selectedTicketIds: Set<String>.unmodifiable(next),
+        lastToggledTicketId: ticketId,
+      ),
+    );
+  }
+
+  void selectTicketRange(
+    String ticketId,
+    List<String> orderedVisibleTicketIds,
+  ) {
+    final anchor = state.lastToggledTicketId;
+    if (anchor == null || orderedVisibleTicketIds.isEmpty) {
+      toggleTicketSelection(ticketId);
+      return;
+    }
+    final startIdx = orderedVisibleTicketIds.indexOf(anchor);
+    final endIdx = orderedVisibleTicketIds.indexOf(ticketId);
+    if (startIdx < 0 || endIdx < 0) {
+      toggleTicketSelection(ticketId);
+      return;
+    }
+    final lo = startIdx < endIdx ? startIdx : endIdx;
+    final hi = startIdx < endIdx ? endIdx : startIdx;
+    final next = Set<String>.of(state.selectedTicketIds);
+    for (var i = lo; i <= hi; i++) {
+      next.add(orderedVisibleTicketIds[i]);
+    }
+    emit(
+      state.copyWith(
+        selectedTicketIds: Set<String>.unmodifiable(next),
+        lastToggledTicketId: ticketId,
+      ),
+    );
+  }
+
+  void selectAllVisibleTickets(Iterable<String> visibleTicketIds) {
+    final ids = visibleTicketIds.toSet();
+    if (ids.isEmpty) return;
+    emit(
+      state.copyWith(
+        selectedTicketIds: Set<String>.unmodifiable(ids),
+        lastToggledTicketId: ids.last,
+      ),
+    );
+  }
+
+  void clearTicketSelection() {
+    if (state.selectedTicketIds.isEmpty && state.lastToggledTicketId == null) {
+      return;
+    }
+    emit(
+      state.copyWith(
+        selectedTicketIds: const <String>{},
+        clearLastToggledTicketId: true,
+      ),
+    );
+  }
+
+  Future<BulkTicketActionResult> _runBulkTicketAction(
+    Iterable<String> ticketIds,
+    Future<void> Function(TicketRepository repo, String ticketId) operation, {
+    String? localChangeKind,
+  }) async {
+    final repo = _repo;
+    final uniqueIds = <String>[];
+    final seen = <String>{};
+    for (final id in ticketIds) {
+      if (id.isNotEmpty && seen.add(id)) {
+        uniqueIds.add(id);
+      }
+    }
+    if (repo == null || uniqueIds.isEmpty) {
+      return const BulkTicketActionResult();
+    }
+
+    final succeeded = <String>[];
+    final failed = <String, Object>{};
+    for (final id in uniqueIds) {
+      try {
+        await operation(repo, id);
+        succeeded.add(id);
+      } catch (e) {
+        failed[id] = e;
+      }
+    }
+
+    if (!isClosed && succeeded.isNotEmpty) {
+      final remaining = Set<String>.of(state.selectedTicketIds)
+        ..removeAll(succeeded);
+      final clearAnchor =
+          state.lastToggledTicketId != null &&
+          !remaining.contains(state.lastToggledTicketId);
+      emit(
+        state.copyWith(
+          selectedTicketIds: Set<String>.unmodifiable(remaining),
+          clearLastToggledTicketId: clearAnchor,
+        ),
+      );
+      if (localChangeKind != null) {
+        _connection.emitLocalChange(HubChangeEvent(kind: localChangeKind));
+      }
+      try {
+        await refresh(repo);
+      } catch (_) {
+        // Best-effort refresh; callers still get accurate per-ticket outcomes.
+      }
+    }
+
+    return BulkTicketActionResult(
+      succeededIds: List<String>.unmodifiable(succeeded),
+      failedErrors: Map<String, Object>.unmodifiable(failed),
+    );
+  }
+
+  /// Archives [ticketIds] in bulk, continuing past individual failures and
+  /// returning succeeded and failed ticket outcomes.
+  Future<BulkTicketActionResult> bulkArchiveTickets(
+    Iterable<String> ticketIds, {
+    String? reason,
+  }) => _runBulkTicketAction(
+    ticketIds,
+    (repo, id) => repo.archiveTicket(ticketId: id, reason: reason),
+    localChangeKind: 'ticket',
+  );
+
+  /// Unarchives [ticketIds] in bulk (for example, from an Undo toast),
+  /// continuing past individual failures and returning succeeded and failed
+  /// ticket outcomes.
+  Future<BulkTicketActionResult> bulkUnarchiveTickets(
+    Iterable<String> ticketIds,
+  ) => _runBulkTicketAction(
+    ticketIds,
+    (repo, id) => repo.unarchiveTicket(ticketId: id),
+    localChangeKind: 'ticket',
+  );
+
+  /// Closes [ticketIds] in bulk, continuing past individual failures and
+  /// returning succeeded and failed ticket outcomes.
+  Future<BulkTicketActionResult> bulkCloseTickets(
+    Iterable<String> ticketIds, {
+    String? reason,
+  }) => _runBulkTicketAction(
+    ticketIds,
+    (repo, id) => repo.closeTicket(ticketId: id, reason: reason),
+    localChangeKind: 'ticket',
+  );
+
+  /// Snoozes (or unsnoozes when [snoozedUntil] is null) [ticketIds] in bulk,
+  /// continuing past individual failures and returning succeeded and failed
+  /// ticket outcomes.
+  ///
+  /// Only active `needsPerson` tickets can be snoozed because non-`needsPerson`
+  /// columns do not render an unsnooze affordance.
+  Future<BulkTicketActionResult> bulkSnoozeTickets(
+    Iterable<String> ticketIds, {
+    required int? snoozedUntil,
+  }) => _runBulkTicketAction(ticketIds, (repo, id) async {
+    _assertTicketSnoozeable(id, snoozedUntil);
+    await repo.setSnooze(
+      targetKind: 'ticket',
+      targetId: id,
+      snoozedUntil: snoozedUntil,
+    );
+  }, localChangeKind: 'snooze');
+
   /// Count of full-list writes; a poll captures it and hands it to
   /// [replaceTickets] so a list derived from an older snapshot never
   /// overwrites one written meanwhile (by a push refresh or another loader).
@@ -459,7 +710,7 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
 
   void _storeTickets(List<TicketSummary> tickets) {
     _listVersion++;
-    emit(state.copyWith(tickets: tickets));
+    emit(_pruneSelection(state.copyWith(tickets: tickets)));
   }
 
   /// Applies a full list a poll derived from the [listVersion] snapshot.
@@ -484,21 +735,23 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     int? retryAt,
   }) {
     emit(
-      state.copyWith(
-        tickets: [
-          for (final t in state.tickets)
-            t.id == ticketId
-                ? ticketWithPhase(
-                    t,
-                    phase,
-                    endedReason,
-                    archivedReason: archivedReason,
-                    statusReason: statusReason,
-                    clearStatusReason: clearStatusReason,
-                    retryAt: retryAt,
-                  )
-                : t,
-        ],
+      _pruneSelection(
+        state.copyWith(
+          tickets: [
+            for (final t in state.tickets)
+              t.id == ticketId
+                  ? ticketWithPhase(
+                      t,
+                      phase,
+                      endedReason,
+                      archivedReason: archivedReason,
+                      statusReason: statusReason,
+                      clearStatusReason: clearStatusReason,
+                      retryAt: retryAt,
+                    )
+                  : t,
+          ],
+        ),
       ),
     );
   }

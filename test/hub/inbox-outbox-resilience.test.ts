@@ -9,7 +9,8 @@ import type { Source, SourceEvent } from '../../src/domain/source.ts'
 import type { ChannelAddress } from '../../src/domain/trigger.ts'
 import { DEFAULT_SETTINGS, DEFAULT_TIMING } from '../../src/config/defaults.ts'
 import { openHub } from '../../src/hub/hub.ts'
-import { runEffects } from '../../src/hub/engine/effects.ts'
+import { claimNextEffect, runEffects } from '../../src/hub/engine/effects.ts'
+import { listTicketChannelsByIds } from '../../src/hub/repos/tickets.ts'
 import {
   BACKSTOP_GRACE_MS,
   MAX_BACKSTOP_RETRIES,
@@ -682,5 +683,230 @@ test('P4: effect claim leases skip active claims, reclaim on restart, and backst
     assert.equal(gaveUp.length, 1)
   } finally {
     bDb.close()
+  }
+})
+
+test('P4: runEffects pre-indexes 50 distinct-origin relays with at most one batched ticket-channel SQLite query', async () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+
+  try {
+    const count = 50
+    const insertTicketStmt = db.prepare(
+      "INSERT INTO ticket (id, short_name, mandate, channel, follows, phase, created_at) VALUES (?, ?, '{}', ?, '[]', 'working', ?)",
+    )
+    for (let i = 0; i < count; i++) {
+      const ticketId = `T-DIST-${i}`
+      insertTicketStmt.run(
+        ticketId,
+        `dist-${i}`,
+        JSON.stringify({ source: 'github', repo: 'acme/app', issue: i + 1 }),
+        now,
+      )
+      insertEffect(
+        db,
+        'relay',
+        { reportId: i + 1, ticketId, enqueuedAt: now },
+        now,
+        EFFECT_PRIORITY.background,
+      )
+    }
+
+    let ticketChannelQueries = 0
+    const origPrepare = db.prepare.bind(db)
+    db.prepare = ((sql: string) => {
+      if (/\bFROM\s+ticket\b/i.test(sql) && /\bchannel\b/i.test(sql)) {
+        ticketChannelQueries++
+      }
+      return origPrepare(sql)
+    }) as typeof db.prepare
+
+    const dispatched: string[] = []
+    const c: Ctx = {
+      db,
+      now: () => now,
+      allowlist: ['alice'],
+      roles: [],
+      projects: [],
+      rules: [],
+      policyVersion: 'v1',
+      settings: DEFAULT_SETTINGS,
+      timing: { ...DEFAULT_TIMING },
+      sources: new Map(),
+      mainSession: { route: async () => [] },
+      executor: {
+        profiles: [],
+        attach() {},
+        launch() {},
+        cancel() {},
+        busy: () => false,
+        idle: async () => {},
+        close: async () => {},
+      },
+    }
+
+    const ran = await runEffects(c, {
+      async relay(_ctx, payload: { ticketId: string }) {
+        dispatched.push(payload.ticketId)
+      },
+    })
+
+    assert.equal(ran, true)
+    assert.equal(dispatched.length, count)
+    assert.equal(dispatched[0], 'T-DIST-0')
+    assert.equal(dispatched[count - 1], `T-DIST-${count - 1}`)
+    assert.ok(
+      ticketChannelQueries <= 1,
+      `expected at most 1 batched ticket-channel query for ${count} distinct-origin relays, got ${ticketChannelQueries}`,
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('P4: pre-indexed relay grouping preserves unknown fallback, batch ordering, and chunked ticket channel lookups', async () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+
+  try {
+    // 1. Chunked listTicketChannelsByIds (>400 unique IDs, duplicates, missing ID, malformed JSON).
+    const insertTicketStmt = db.prepare(
+      "INSERT INTO ticket (id, short_name, mandate, channel, follows, phase, created_at) VALUES (?, ?, '{}', ?, '[]', 'working', ?)",
+    )
+    const ids: string[] = []
+    for (let i = 0; i < 450; i++) {
+      const id = `T-CHUNK-${i}`
+      insertTicketStmt.run(id, `c-${i}`, JSON.stringify({ source: 'gui', thread: `gui:${i}` }), now)
+      ids.push(id)
+    }
+    // Add a ticket with malformed channel JSON and a duplicate + missing ID.
+    insertTicketStmt.run('T-BAD-JSON', 'bad', '{not-valid-json', now)
+    ids.push('T-BAD-JSON', 'T-MISSING', 'T-CHUNK-0')
+
+    let chunkQueries = 0
+    const origPrepare = db.prepare.bind(db)
+    db.prepare = ((sql: string) => {
+      if (/\bFROM\s+ticket\b/i.test(sql) && /\bchannel\b/i.test(sql)) {
+        chunkQueries++
+      }
+      return origPrepare(sql)
+    }) as typeof db.prepare
+
+    const channelMap = listTicketChannelsByIds(db, ids)
+    assert.equal(channelMap.size, 450)
+    assert.equal(channelMap.get('T-CHUNK-0')?.source, 'gui')
+    assert.equal(channelMap.get('T-CHUNK-449')?.thread, 'gui:449')
+    assert.equal(channelMap.has('T-BAD-JSON'), false)
+    assert.equal(channelMap.has('T-MISSING'), false)
+    assert.equal(chunkQueries, 2, '452 unique IDs should execute 2 chunked IN queries')
+
+    // 2. claimNextEffect batches missing-ticket / malformed-channel / missing-ticketId relays under 'unknown'
+    //    using at most one batched channel query per call, while preserving ordering.
+    insertTicketStmt.run(
+      'T-FEISHU-1',
+      'f-1',
+      JSON.stringify({
+        source: 'feishu',
+        integrationId: 'fs1',
+        pluginAddress: { chatId: 'c1', threadId: 'th1' },
+      }),
+      now,
+    )
+    insertTicketStmt.run(
+      'T-FEISHU-2',
+      'f-2',
+      JSON.stringify({
+        source: 'feishu',
+        integrationId: 'fs1',
+        pluginAddress: { chatId: 'c1', threadId: 'th1' },
+      }),
+      now,
+    )
+
+    const idUnknownMissingTicket = insertEffect(
+      db,
+      'relay',
+      { reportId: 1, ticketId: 'T-NO-SUCH-TICKET', enqueuedAt: now },
+      now,
+      EFFECT_PRIORITY.normal,
+    )
+    const idFeishu1 = insertEffect(
+      db,
+      'relay',
+      { reportId: 2, ticketId: 'T-FEISHU-1', enqueuedAt: now },
+      now,
+      EFFECT_PRIORITY.background,
+    )
+    const idUnknownBadJson = insertEffect(
+      db,
+      'relay',
+      { reportId: 3, ticketId: 'T-BAD-JSON', enqueuedAt: now },
+      now,
+      EFFECT_PRIORITY.background,
+    )
+    const idFeishu2 = insertEffect(
+      db,
+      'relay',
+      { reportId: 4, ticketId: 'T-FEISHU-2', enqueuedAt: now },
+      now,
+      EFFECT_PRIORITY.background,
+    )
+    const idUnknownNoTicketId = insertEffect(
+      db,
+      'relay',
+      { reportId: 5, enqueuedAt: now },
+      now,
+      EFFECT_PRIORITY.background,
+    )
+
+    const c: Ctx = {
+      db,
+      now: () => now,
+      allowlist: ['alice'],
+      roles: [],
+      projects: [],
+      rules: [],
+      policyVersion: 'v1',
+      settings: DEFAULT_SETTINGS,
+      timing: { ...DEFAULT_TIMING },
+      sources: new Map(),
+      mainSession: { route: async () => [] },
+      executor: {
+        profiles: [],
+        attach() {},
+        launch() {},
+        cancel() {},
+        busy: () => false,
+        idle: async () => {},
+        close: async () => {},
+      },
+    }
+
+    chunkQueries = 0
+    const first = claimNextEffect(c, { relay: async () => {} })
+    assert.equal(first.kind, 'claimed')
+    if (first.kind === 'claimed') {
+      assert.deepEqual(first.work.ids, [
+        idUnknownMissingTicket,
+        idUnknownBadJson,
+        idUnknownNoTicketId,
+      ])
+    }
+    assert.equal(chunkQueries, 1, 'first claimNextEffect call must run 1 batched channel query')
+
+    chunkQueries = 0
+    const second = claimNextEffect(c, { relay: async () => {} })
+    assert.equal(second.kind, 'claimed')
+    if (second.kind === 'claimed') {
+      assert.deepEqual(second.work.ids, [idFeishu1, idFeishu2])
+    }
+    assert.equal(chunkQueries, 1, 'second claimNextEffect call must run 1 batched channel query')
+
+    chunkQueries = 0
+    const third = claimNextEffect(c, { relay: async () => {} })
+    assert.equal(third.kind, 'none')
+    assert.equal(chunkQueries, 0)
+  } finally {
+    db.close()
   }
 })

@@ -54,8 +54,10 @@ test('superagent checkpoints and rewind list checkpoints and restore a Git works
   const asked = await sa(['ask', '@repo edit main.txt', '--wait'], env)
   assert.equal(asked.code, 0, asked.err)
   const ticketId = /T-[0-9a-f]{8}/.exec(asked.out)![0]
-  assert.equal(readFileSync(join(repo, 'main.txt'), 'utf8'), 'modified-by-agent\n')
-  assert.equal(existsSync(join(repo, 'extra.txt')), true)
+  const workDir = agent.starts[0].dir
+  assert.equal(readFileSync(join(workDir, 'main.txt'), 'utf8'), 'modified-by-agent\n')
+  assert.equal(existsSync(join(workDir, 'extra.txt')), true)
+  assert.equal(readFileSync(join(repo, 'main.txt'), 'utf8'), 'original\n')
 
   const listed = await sa(['checkpoints', ticketId, '--json'], env)
   assert.equal(listed.code, 0, listed.err)
@@ -78,8 +80,8 @@ test('superagent checkpoints and rewind list checkpoints and restore a Git works
   assert.equal(rewindJson.restoredCheckpoint.id, parsed.checkpoints[0].id)
   assert.equal(rewindJson.safetyCheckpoint.kind, 'pre_rewind')
 
-  assert.equal(readFileSync(join(repo, 'main.txt'), 'utf8'), 'original\n')
-  assert.equal(existsSync(join(repo, 'extra.txt')), false)
+  assert.equal(readFileSync(join(workDir, 'main.txt'), 'utf8'), 'original\n')
+  assert.equal(existsSync(join(workDir, 'extra.txt')), false)
 })
 
 test('superagent checkpoints and rewind clearly explain that non-Git workspaces require Git', async (t) => {

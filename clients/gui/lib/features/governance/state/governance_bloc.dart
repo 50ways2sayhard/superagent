@@ -20,6 +20,7 @@ class GovernanceState extends Equatable {
   final Set<String> runningCronJobs;
   final List<HookConfigView> hooks;
   final bool hooksConfigurable;
+  final bool hooksSupported;
   final List<HookRunView> hookRuns;
   final List<IntegrationView> integrations;
   final List<IntegrationDriverView> integrationDrivers;
@@ -58,6 +59,7 @@ class GovernanceState extends Equatable {
     this.runningCronJobs = const {},
     this.hooks = const [],
     this.hooksConfigurable = false,
+    this.hooksSupported = true,
     this.hookRuns = const [],
     this.integrations = const [],
     this.integrationDrivers = const [],
@@ -145,6 +147,7 @@ class GovernanceState extends Equatable {
     Set<String>? runningCronJobs,
     List<HookConfigView>? hooks,
     bool? hooksConfigurable,
+    bool? hooksSupported,
     List<HookRunView>? hookRuns,
     List<IntegrationView>? integrations,
     List<IntegrationDriverView>? integrationDrivers,
@@ -190,6 +193,7 @@ class GovernanceState extends Equatable {
       runningCronJobs: runningCronJobs ?? this.runningCronJobs,
       hooks: hooks ?? this.hooks,
       hooksConfigurable: hooksConfigurable ?? this.hooksConfigurable,
+      hooksSupported: hooksSupported ?? this.hooksSupported,
       hookRuns: hookRuns ?? this.hookRuns,
       integrations: integrations ?? this.integrations,
       integrationDrivers: integrationDrivers ?? this.integrationDrivers,
@@ -247,6 +251,7 @@ class GovernanceState extends Equatable {
     runningCronJobs,
     hooks,
     hooksConfigurable,
+    hooksSupported,
     hookRuns,
     integrations,
     integrationDrivers,
@@ -457,6 +462,10 @@ final class GovernanceHookRunRetried extends GovernanceEvent {
   List<Object?> get props => [runId];
 }
 
+final class GovernanceHooksReloadRequested extends GovernanceEvent {
+  const GovernanceHooksReloadRequested();
+}
+
 final class GovernanceIntegrationSaved extends GovernanceEvent {
   final IntegrationView integration;
   final String? renameFrom;
@@ -616,6 +625,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     on<GovernanceHookDeleted>(_onHookDeleted);
     on<GovernanceHookRunsRequested>(_onHookRunsRequested);
     on<GovernanceHookRunRetried>(_onHookRunRetried);
+    on<GovernanceHooksReloadRequested>(_onHooksReloadRequested);
     on<GovernanceIntegrationSaved>(_onIntegrationSaved);
     on<GovernanceIntegrationDeleted>(_onIntegrationDeleted);
     on<GovernanceIntegrationTested>(_onIntegrationTested);
@@ -1025,7 +1035,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     })?
     mainRes;
     ({List<CronJobView> jobs, bool configurable})? cronRes;
-    ({List<HookConfigView> hooks, bool configurable})? hooksRes;
+    ({List<HookConfigView> hooks, bool configurable, bool supported})? hooksRes;
     List<HookRunView>? hookRuns;
     ({List<LocalSkillSummaryView> skills, bool reloadable})? skillsRes;
     ({
@@ -1069,6 +1079,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           cronConfigurable: cronRes?.configurable,
           hooks: hooksRes?.hooks,
           hooksConfigurable: hooksRes?.configurable,
+          hooksSupported: hooksRes?.supported,
           hookRuns: hookRuns,
           integrations: integrationsRes?.integrations,
           integrationDrivers: integrationsRes?.drivers,
@@ -1170,7 +1181,12 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
                 List<ScheduledWakeupView> wakeups,
               });
       final hooksRes =
-          results[7] as ({List<HookConfigView> hooks, bool configurable});
+          results[7]
+              as ({
+                List<HookConfigView> hooks,
+                bool configurable,
+                bool supported,
+              });
       final hookRuns = results[8] as List<HookRunView>;
       emit(
         state.copyWith(
@@ -1187,6 +1203,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           cronConfigurable: cronRes.configurable,
           hooks: hooksRes.hooks,
           hooksConfigurable: hooksRes.configurable,
+          hooksSupported: hooksRes.supported,
           hookRuns: hookRuns,
           integrations: integrationsRes.integrations,
           integrationDrivers: integrationsRes.drivers,
@@ -1601,14 +1618,31 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     }
   }
 
-  Future<({List<HookConfigView> hooks, bool configurable})> _fetchHooksSafe(
-    GovernanceRepository client,
-  ) async {
+  Future<({List<HookConfigView> hooks, bool configurable, bool supported})>
+  _fetchHooksSafe(GovernanceRepository client) async {
     try {
-      return await client.hooks();
+      final res = await client.hooks();
+      return (
+        hooks: res.hooks,
+        configurable: res.configurable,
+        supported: true,
+      );
     } on SuperAgentApiException catch (e) {
-      if (e.status != 404 && e.status != 409 && e.status != 501) rethrow;
-      return (hooks: const <HookConfigView>[], configurable: false);
+      if (e.status == 404 || e.status == 501) {
+        return (
+          hooks: const <HookConfigView>[],
+          configurable: false,
+          supported: false,
+        );
+      }
+      if (e.status == 409) {
+        return (
+          hooks: const <HookConfigView>[],
+          configurable: false,
+          supported: true,
+        );
+      }
+      rethrow;
     }
   }
 
@@ -1705,6 +1739,40 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     }
   }
 
+  Future<void> _onHooksReloadRequested(
+    GovernanceHooksReloadRequested event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    try {
+      final results = await Future.wait([
+        _fetchHooksSafe(active),
+        _fetchHookRunsSafe(active),
+      ]);
+      if (isClosed || _client != active) return;
+      final hooksRes =
+          results[0]
+              as ({
+                List<HookConfigView> hooks,
+                bool configurable,
+                bool supported,
+              });
+      final hookRuns = results[1] as List<HookRunView>;
+      emit(
+        state.copyWith(
+          hooks: hooksRes.hooks,
+          hooksConfigurable: hooksRes.configurable,
+          hooksSupported: hooksRes.supported,
+          hookRuns: hookRuns,
+        ),
+      );
+    } catch (e) {
+      if (isClosed || _client != active) return;
+      _reportError(e, '加载$hookTabLabel失败');
+    }
+  }
+
   Future<void> _onHookRunsRequested(
     GovernanceHookRunsRequested event,
     Emitter<GovernanceState> emit,
@@ -1720,6 +1788,19 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         limit: 50,
       );
       emit(state.copyWith(hookRuns: runs));
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501) {
+        emit(
+          state.copyWith(
+            hooks: const [],
+            hooksConfigurable: false,
+            hooksSupported: false,
+            hookRuns: const [],
+          ),
+        );
+        return;
+      }
+      _reportError(e, '加载 Hook 执行记录失败');
     } catch (e) {
       _reportError(e, '加载 Hook 执行记录失败');
     }

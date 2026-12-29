@@ -109,5 +109,83 @@ void main() {
       expect(items.length, 1);
       expect(items.single.kind, QuickSearchResultKind.applyToWork);
     });
+
+    test('lists only commands when query starts with >', () {
+      final commands = defaultShellQuickSearchCommands(isMacOs: true);
+      final items = buildQuickSearchItems(
+        query: '>',
+        tickets: tickets,
+        plans: plans,
+        deliverables: deliverables,
+        commands: commands,
+      );
+
+      expect(items.length, commands.length);
+      expect(
+        items.every((e) => e.kind == QuickSearchResultKind.command),
+        isTrue,
+      );
+      expect(items.first.command?.id, QuickSearchCommandId.toggleRightDock);
+      expect(items.first.badge, '⌘⌥B');
+    });
+
+    test('filters > commands by Chinese and English keywords', () {
+      final commands = defaultShellQuickSearchCommands(isMacOs: false);
+
+      final terminalItems = buildQuickSearchItems(
+        query: '> 终端',
+        tickets: tickets,
+        plans: plans,
+        deliverables: deliverables,
+        commands: commands,
+      );
+      expect(terminalItems.map((e) => e.command?.id).toList(), [
+        QuickSearchCommandId.newTerminalTab,
+      ]);
+      expect(terminalItems.single.badge, 'Ctrl+J');
+
+      final dockItems = buildQuickSearchItems(
+        query: '> right dock',
+        tickets: tickets,
+        plans: plans,
+        deliverables: deliverables,
+        commands: commands,
+      );
+      expect(dockItems.map((e) => e.command?.id).toList(), [
+        QuickSearchCommandId.toggleRightDock,
+      ]);
+    });
+
+    test('omits newTerminalTab command when canCreateTerminal is false', () {
+      final commands = defaultShellQuickSearchCommands(
+        isMacOs: false,
+        canCreateTerminal: false,
+      );
+      expect(
+        commands.any((c) => c.id == QuickSearchCommandId.newTerminalTab),
+        isFalse,
+      );
+    });
+
+    test('matches command keywords in normal search queries too', () {
+      final commands = defaultShellQuickSearchCommands(isMacOs: true);
+      final items = buildQuickSearchItems(
+        query: 'theme',
+        tickets: tickets,
+        plans: plans,
+        deliverables: deliverables,
+        commands: commands,
+      );
+
+      expect(
+        items.any(
+          (e) =>
+              e.kind == QuickSearchResultKind.command &&
+              e.command?.id == QuickSearchCommandId.toggleTheme,
+        ),
+        isTrue,
+      );
+      expect(items.any((e) => e.id == 'ticket:T-web-2'), isTrue);
+    });
   });
 }

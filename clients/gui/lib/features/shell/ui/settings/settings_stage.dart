@@ -311,11 +311,16 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
         semanticLabel: item.label,
         borderRadius: radius,
         builder: (context, hovered, focused) {
+          // The resting fill is the nav column's own canvas rather than
+          // `Colors.transparent`: lerping from transparent black towards the
+          // hover tone drags the RGB channels through a darker midpoint
+          // (`242t² + 255(1-t)` dips to ~188 at t=0.5), so the row flashed darker
+          // than its hover fill before settling.
           final filled = selected
               ? tokens.active
               : hovered
               ? tokens.hover
-              : Colors.transparent;
+              : tokens.canvas;
           return AnimatedContainer(
             duration: FocusableInteractiveControl.transitionDuration(context),
             constraints: const BoxConstraints(minHeight: 36),
@@ -1458,11 +1463,13 @@ class _CompactNavPillState extends State<_CompactNavPill> {
         duration: FocusableInteractiveControl.transitionDuration(context),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
+          // Rest on the host bar's own `tokens.sidebar` fill; see
+          // `_SettingsNavRow` for why `Colors.transparent` flashes darker.
           color: selected
               ? tokens.active
               : hovered
               ? tokens.hover
-              : Colors.transparent,
+              : tokens.sidebar,
           borderRadius: radius,
         ),
         child: Row(

@@ -682,6 +682,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.health')),
+        );
+        await tester.pumpAndSettle();
 
         expect(
           find.byKey(const Key('shell.observability.doctorCard.loading')),
@@ -882,6 +886,10 @@ void main() {
               ),
             ),
           ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.health')),
         );
         await tester.pumpAndSettle();
 
