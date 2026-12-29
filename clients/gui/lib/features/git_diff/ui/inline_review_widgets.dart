@@ -117,7 +117,7 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '${widget.draft.lineLabel} · Pending',
+                        '${widget.draft.lineLabel} · Draft',
                         style: theme.typography.body.xs.copyWith(
                           fontSize: 11,
                           color: tokens.textSecondary,
@@ -404,7 +404,7 @@ class StickyReviewBar extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '$commentCount pending $commentWord across $fileCount $fileWord',
+              '$commentCount draft $commentWord across $fileCount $fileWord',
               key: const Key('shell.gitDiff.pendingCommentsSummary'),
               style: theme.typography.body.xs.copyWith(
                 fontSize: 12,

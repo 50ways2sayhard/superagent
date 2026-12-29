@@ -768,7 +768,7 @@ index 3333333..4444444 100644
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Line 15 · Pending'), findsOneWidget);
+        expect(find.text('Line 15 · Draft'), findsOneWidget);
         expect(find.text('Submit Review (1)'), findsOneWidget);
 
         // Switch to second file and add a second comment
