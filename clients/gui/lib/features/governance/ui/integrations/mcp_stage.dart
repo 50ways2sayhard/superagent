@@ -17,6 +17,7 @@ import '../../state/governance_search_query.dart';
 import 'integration_editor_dialog.dart';
 import 'integration_stage_feedback.dart';
 import 'mcp_detail_view.dart';
+import 'mcp_json_import_dialog.dart';
 import 'watches_summary_card.dart';
 
 /// Paseo-inspired MCP tools stage: unified grouped card list with search,
@@ -67,6 +68,15 @@ class _McpStageState extends State<McpStage> {
 
   Future<void> _openAddDialog(BuildContext context) {
     return showIntegrationEditorDialog(context);
+  }
+
+  Future<void> _openImportJsonDialog(BuildContext context) {
+    return showMcpJsonImportDialog(
+      context,
+      onImportSubmitted: () {
+        _feedback.trackPendingAction('integration.import', '已导入 MCP 服务');
+      },
+    );
   }
 
   void _handleToggle(
@@ -242,6 +252,14 @@ class _McpStageState extends State<McpStage> {
           // Header: shared StageHeader with promoted primary CTA + overflow menu
           StageHeader(
             title: 'MCP 工具',
+            secondaryAction: isAdmin
+                ? StageHeaderAction(
+                    key: const Key('shell.mcps.importJsonButton'),
+                    label: '导入 JSON',
+                    icon: FLucideIcons.braces,
+                    onPress: () => _openImportJsonDialog(context),
+                  )
+                : null,
             primaryAction: isAdmin
                 ? StageHeaderAction(
                     key: const Key('shell.mcps.addButton'),
@@ -382,8 +400,17 @@ class _McpStageState extends State<McpStage> {
               icon: FLucideIcons.globe,
               title: '暂无 MCP 服务',
               isAdmin: isAdmin,
-              adminDescription: '点击右上角「添加服务」配置新的 MCP 服务。',
+              adminDescription: '点击右上角「添加服务」手动配置，或点击「导入 JSON」批量导入来自 Claude Code / Cursor 的配置。',
               readOnlyDescription: '暂未配置 MCP 服务，请联系管理员添加。',
+              adminAction: FButton(
+                key: const Key('shell.mcps.empty.importJson'),
+                variant: FButtonVariant.outline,
+                size: FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                prefix: const Icon(FLucideIcons.braces, size: 14),
+                onPress: () => _openImportJsonDialog(context),
+                child: const Text('导入 JSON'),
+              ),
             ),
             contentBuilder: (_) => filtered.isEmpty
                 ? Container(

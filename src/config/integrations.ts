@@ -29,6 +29,16 @@ export function isValidIntegrationId(id: string): boolean {
   return INTEGRATION_ID_RE.test(id)
 }
 
+export function normalizeIntegrationId(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/-+$/, '')
+  return cleaned.slice(0, 48).replace(/-+$/, '')
+}
+
 function asStringArray(raw: unknown, label: string): string[] | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!Array.isArray(raw) || !raw.every((x) => typeof x === 'string')) {

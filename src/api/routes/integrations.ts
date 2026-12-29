@@ -1,9 +1,12 @@
 // External Integrations (MCP / Webhook), External Watches, Scheduled Wakeups,
 // and universal SessionNotice API routes. Zero direct SQLite / repository imports.
 import { validateIntegrationConfig } from '../../config/integrations.ts'
+import { parseMcpJsonImport } from '../../config/mcp-json-import.ts'
 import type {
   IntegrationAuthMode,
   IntegrationConfig,
+  McpJsonImportConflictMode,
+  McpJsonImportEntryView,
   PluginInstallMode,
   SessionTarget,
 } from '../../domain/integration.ts'
@@ -193,6 +196,111 @@ export const integrationRoutes: Record<string, RouteDef> = {
         return { integration: saved, integrations: d.listIntegrations?.() ?? [] }
       } catch (e) {
         return fail(400, e instanceof Error ? e.message : String(e))
+      }
+    },
+  },
+  'integrations/import-json': {
+    admin: true,
+    run: async (d, user, b) => {
+      if (!d.saveIntegration) return fail(501, 'integrations editing is not enabled on this hub')
+      const rawConflictMode =
+        b?.conflictMode === undefined || b?.conflictMode === null || b?.conflictMode === ''
+          ? 'skip'
+          : b.conflictMode
+      if (rawConflictMode !== 'skip' && rawConflictMode !== 'overwrite') {
+        return fail(400, 'conflictMode must be "skip" or "overwrite"')
+      }
+      const conflictMode: McpJsonImportConflictMode = rawConflictMode
+      const dryRun = b?.dryRun === true
+      const selectedIds = Array.isArray(b?.selectedIds)
+        ? new Set(
+            b.selectedIds.map((id: unknown) => String(id).trim().toLowerCase()).filter(Boolean),
+          )
+        : undefined
+
+      const batch = parseMcpJsonImport(
+        { json: b?.json, mcpServers: b?.mcpServers, servers: b?.servers },
+        d.listIntegrations?.() ?? [],
+        conflictMode,
+      )
+      if (!batch.ok) {
+        return fail(400, batch.error ?? 'invalid MCP JSON payload')
+      }
+
+      if (selectedIds) {
+        let toCreate = 0
+        let toOverwrite = 0
+        let toSkip = 0
+        for (const entry of batch.entries) {
+          if (entry.view.action === 'error') continue
+          if (!selectedIds.has(entry.view.id)) {
+            entry.view = { ...entry.view, action: 'skip' }
+          }
+          if (entry.view.action === 'create') toCreate++
+          else if (entry.view.action === 'overwrite') toOverwrite++
+          else if (entry.view.action === 'skip') toSkip++
+        }
+        batch.summary.toCreate = toCreate
+        batch.summary.toOverwrite = toOverwrite
+        batch.summary.toSkip = toSkip
+      }
+
+      if (dryRun) {
+        return {
+          ok: true,
+          dryRun: true,
+          conflictMode,
+          valid: batch.valid,
+          summary: batch.summary,
+          entries: batch.entries.map((e) => e.view),
+        }
+      }
+
+      if (!batch.valid) {
+        return fail(400, 'import batch contains invalid MCP server entries', {
+          dryRun: false,
+          conflictMode,
+          valid: false,
+          summary: batch.summary,
+          entries: batch.entries.map((e) => e.view),
+        })
+      }
+
+      const summary = { ...batch.summary }
+      const resultEntries: McpJsonImportEntryView[] = []
+      for (const entry of batch.entries) {
+        if (entry.view.action === 'skip' || !entry.config) {
+          summary.skipped++
+          resultEntries.push({ ...entry.view, status: 'skipped' })
+          continue
+        }
+        try {
+          await d.saveIntegration(user.login, entry.config)
+          if (entry.view.action === 'overwrite') {
+            summary.overwritten++
+            resultEntries.push({ ...entry.view, status: 'overwritten' })
+          } else {
+            summary.imported++
+            resultEntries.push({ ...entry.view, status: 'imported' })
+          }
+        } catch (e) {
+          summary.failed++
+          resultEntries.push({
+            ...entry.view,
+            status: 'error',
+            error: e instanceof Error ? e.message : String(e),
+          })
+        }
+      }
+
+      return {
+        ok: summary.failed === 0,
+        dryRun: false,
+        conflictMode,
+        valid: true,
+        summary,
+        entries: resultEntries,
+        integrations: d.listIntegrations?.() ?? [],
       }
     },
   },
