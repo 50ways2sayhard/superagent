@@ -1190,21 +1190,39 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ticketId: event.ticketId,
         reason: event.reason,
       );
+      if (isClosed || !identical(_client, active)) return;
+      _board.patchPhase(
+        event.ticketId,
+        TicketPhase.archived,
+        _board.state.summaryById(event.ticketId)?.endedReason,
+        archivedReason: event.reason,
+      );
       await Future.wait([
         _board.refresh(active),
         if (state.openTicketId == event.ticketId)
           _reload(active, event.ticketId, emit),
       ]);
+      if (isClosed || !identical(_client, active)) return;
       TicketSummary? archivedSummary;
-      if (state.openTicketId == event.ticketId &&
-          _board.state.summaryById(event.ticketId)?.phase.isArchived != true) {
+      final currentSummary = _board.state.summaryById(event.ticketId);
+      final needsHydration =
+          currentSummary?.phase.isArchived != true ||
+          (currentSummary?.archivedAt == null &&
+              currentSummary?.archivedBy == null);
+      if ((state.openTicketId == event.ticketId ||
+              _board.isTicketPinned(event.ticketId)) &&
+          needsHydration) {
         final fetched = await active.tickets(ticketIds: [event.ticketId]);
         if (!isClosed &&
             identical(_client, active) &&
-            state.openTicketId == event.ticketId &&
+            (state.openTicketId == event.ticketId ||
+                _board.isTicketPinned(event.ticketId)) &&
             fetched.isNotEmpty) {
           _board.upsertTickets(fetched);
-          archivedSummary = _board.state.byId(event.ticketId) ?? fetched.first;
+          if (state.openTicketId == event.ticketId) {
+            archivedSummary =
+                _board.state.byId(event.ticketId) ?? fetched.first;
+          }
         }
       }
       if (isClosed || !identical(_client, active)) return;

@@ -1486,6 +1486,18 @@ void main() {
       expect(reconciled.history, const [storedEntry]);
       expect(reconciled.tickets, [activeTicket]);
 
+      // 1b. reconcile() also preserves unverified stored entry when updates returns outcome: 'unknown'.
+      transport.onUpdates = (ref, after, activityAfter, waitMs) async =>
+          const TicketUpdatesSnapshot(outcome: 'unknown', settled: false);
+      final reconciledUnknown = await sync.reconcile(
+        repo,
+        const [storedEntry],
+        [activeTicket],
+        const {},
+      );
+      expect(reconciledUnknown.history, const [storedEntry]);
+      expect(reconciledUnknown.tickets, [activeTicket]);
+
       // 2. pollHistory() catches active.tickets(ticketIds:) error and preserves existing polledTickets.
       transport.onUpdates = (ref, after, activityAfter, waitMs) async =>
           const TicketUpdatesSnapshot(
@@ -1502,6 +1514,146 @@ void main() {
       );
       expect(polled.tickets, [activeTicket]);
       expect(polled.history.single.ticketId, 'T-ARC-ERR');
+    });
+
+    test('archiving a routerHistory ticket directly from Main Session keeps it archived on board and hides its RouterHistoryCard immediately', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = ConnectionStorage(prefs);
+      const hubUrl = 'http://127.0.0.1:7788';
+      await storage.saveRouterHistory(hubUrl, const [
+        RouterChatEntry(
+          requestId: 'req-end-1',
+          triggerId: 'gui:instruct:req-end-1',
+          text: 'finish task',
+          disposition: 'queued',
+          ticketId: 'T-END-1',
+          replyPreview: 'all done',
+          at: 1000,
+        ),
+        RouterChatEntry(
+          requestId: 'req-need-1',
+          triggerId: 'gui:instruct:req-need-1',
+          text: 'need approval',
+          disposition: 'queued',
+          ticketId: 'T-NEED-1',
+          replyPreview: 'waiting for you',
+          at: 1001,
+        ),
+      ]);
+
+      const endedTicket = TicketSummary(
+        id: 'T-END-1',
+        shortName: 't-end-1',
+        title: 'Ended router history ticket',
+        phase: TicketPhase.ended,
+        endedReason: 'merged',
+      );
+      const needsPersonTicket = TicketSummary(
+        id: 'T-NEED-1',
+        shortName: 't-need-1',
+        title: 'Needs person router history ticket',
+        phase: TicketPhase.personReview,
+      );
+      final otherTicket = _workingTicket('T-OTHER-1');
+
+      final transport = _TrackedUpdatesTransport()
+        ..currentTickets = [endedTicket, needsPersonTicket, otherTicket]
+        ..currentConversation = const [
+          ConversationItemView(
+            id: 1,
+            speaker: 'person',
+            author: 'alice',
+            triggerId: 'gui:instruct:req-end-1',
+            text: 'finish task',
+            at: 1000,
+          ),
+        ];
+
+      final conn = ConnectionBloc(
+        storage: storage,
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+      final session = MainSessionBloc(
+        connection: conn,
+        board: board,
+        detail: detail,
+      );
+      addTearDown(() {
+        session.close();
+        detail.close();
+        board.close();
+        conn.close();
+      });
+
+      conn.add(const ConnectionRequested(hubUrl: hubUrl, token: 'tok-alice'));
+      await _until(session, (s) => s.initialLoaded);
+
+      expect(board.shouldIncludeArchived, isFalse);
+      expect(board.isTicketPinned('T-END-1'), isTrue);
+      expect(board.isTicketPinned('T-NEED-1'), isTrue);
+      expect(detail.state.openTicketId, isNull);
+
+      // 1. Archive ended ticket directly from Main Session while Inspector is closed.
+      final nonce1 = detail.state.actionOutcomeNonce;
+      detail.add(
+        const TicketArchiveRequested(ticketId: 'T-END-1', reason: 'done'),
+      );
+      await _until(detail, (s) => s.actionOutcomeNonce > nonce1);
+
+      expect(board.state.summaryById('T-END-1')?.phase, TicketPhase.archived);
+      expect(detail.state.openTicketId, isNull);
+      expect(detail.state.ticket, isNull);
+      final planAfterEndArchive = buildRouterTimelinePlan(
+        tickets: board.state.tickets,
+        routerHistory: session.state.routerHistory,
+        conversationItems: session.state.conversationItems,
+        activitiesByTicket: board.state.activities,
+      );
+      expect(planAfterEndArchive.activeHistory.map((e) => e.ticketId), [
+        'T-NEED-1',
+      ]);
+
+      // 2. Open a different ticket in Inspector, then archive the needsPerson RouterHistoryCard.
+      detail.add(const TicketPanelOpened('T-OTHER-1'));
+      await _until(
+        detail,
+        (s) => s.openTicketId == 'T-OTHER-1' && !s.isLoading,
+      );
+
+      final nonce2 = detail.state.actionOutcomeNonce;
+      detail.add(
+        const TicketArchiveRequested(ticketId: 'T-NEED-1', reason: 'dismissed'),
+      );
+      await _until(detail, (s) => s.actionOutcomeNonce > nonce2);
+
+      // Immediately after archive (without MainSessionPolled), board keeps both
+      // tickets as archived, Inspector stays on T-OTHER-1, and activeHistory is empty.
+      expect(board.state.summaryById('T-NEED-1')?.phase, TicketPhase.archived);
+      expect(detail.state.openTicketId, 'T-OTHER-1');
+      expect(detail.state.ticket?.id, 'T-OTHER-1');
+      final planAfterNeedArchive = buildRouterTimelinePlan(
+        tickets: board.state.tickets,
+        routerHistory: session.state.routerHistory,
+        conversationItems: session.state.conversationItems,
+        activitiesByTicket: board.state.activities,
+      );
+      expect(planAfterNeedArchive.activeHistory, isEmpty);
+
+      // Subsequent hub.changed push (includeArchived: false) continues preserving both.
+      transport.emitHubChange('ticket', ticketId: 'T-OTHER-1');
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(board.state.summaryById('T-END-1')?.phase, TicketPhase.archived);
+      expect(board.state.summaryById('T-NEED-1')?.phase, TicketPhase.archived);
+      final planAfterPush = buildRouterTimelinePlan(
+        tickets: board.state.tickets,
+        routerHistory: session.state.routerHistory,
+        conversationItems: session.state.conversationItems,
+        activitiesByTicket: board.state.activities,
+      );
+      expect(planAfterPush.activeHistory, isEmpty);
     });
   });
 }

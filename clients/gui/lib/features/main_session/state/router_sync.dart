@@ -421,7 +421,9 @@ class RouterSync {
         continue;
       }
       if (!r.existsOnHub &&
-          (item.ticketId == null || !ticketIds.contains(item.ticketId))) {
+          (item.ticketId == null ||
+              (!ticketIds.contains(item.ticketId) &&
+                  !unverifiedTicketIds.contains(item.ticketId)))) {
         continue;
       }
       if (r.entry.ticketId != null &&

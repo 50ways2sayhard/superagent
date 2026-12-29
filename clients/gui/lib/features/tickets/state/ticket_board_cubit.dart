@@ -359,6 +359,7 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
         _syncEpoch++;
         _resetEpoch++;
         _archivedLoaded = false;
+        _currentRefreshIncludeArchived = false;
         _batchIncludeArchived = false;
         _queuedRefreshIncludeArchived = null;
         _queuedRefreshHasExplicit = false;
@@ -428,6 +429,16 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
       ticketId == null ? const <String>[] : <String>[ticketId],
       owner: _defaultPinnedTicketOwner,
     );
+  }
+
+  /// Whether [ticketId] is currently pinned by any owner (for example, the open
+  /// detail inspector or Main Session's `routerHistory`).
+  bool isTicketPinned(String ticketId) {
+    if (ticketId.isEmpty) return false;
+    for (final ids in _pinnedTicketIdsByOwner.values) {
+      if (ids.contains(ticketId)) return true;
+    }
+    return false;
   }
 
   /// Registers [ticketIds] pinned by [owner] so subsequent
