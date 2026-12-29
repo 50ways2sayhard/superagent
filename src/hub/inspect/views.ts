@@ -494,9 +494,11 @@ function buildTicketViewsFromRows(
   })
   const phases = phasesOf(c, rows, phasePreload)
   const hasLiveRows = rows.some((r) => !r.ended && !r.archived)
-  const firstInputs = rows.some((r) => !state.get(`ticket_title:${r.id}`))
-    ? listFirstTicketInputSummaries(c.db, scopedTicketIds)
-    : new Map<string, { title: string | null; text: string | null }>()
+  const missingTitleIds = rows.filter((r) => !state.get(`ticket_title:${r.id}`)).map((r) => r.id)
+  const firstInputs =
+    missingTitleIds.length > 0
+      ? listFirstTicketInputSummaries(c.db, missingTitleIds)
+      : new Map<string, { title: string | null; text: string | null }>()
   const maxJournalAt = maxJournalAtByTicket(c.db, scopedTicketIds)
   const retryEffects = hasLiveRows
     ? listNextPendingRetryEffectsByTicket(c.db)

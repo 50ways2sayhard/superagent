@@ -34,9 +34,11 @@ CREATE TABLE IF NOT EXISTS journal (
 );
 CREATE INDEX IF NOT EXISTS journal_trigger ON journal (trigger_id);
 CREATE INDEX IF NOT EXISTS journal_ticket ON journal (ticket_id);
+CREATE INDEX IF NOT EXISTS journal_ticket_at ON journal (ticket_id, at);
 CREATE INDEX IF NOT EXISTS journal_assignment ON journal (assignment_id);
 CREATE INDEX IF NOT EXISTS journal_kind ON journal (kind, seq);
 CREATE INDEX IF NOT EXISTS journal_plan ON journal (json_extract(data, '$.planId'), seq);
+CREATE INDEX IF NOT EXISTS journal_assignment_started_assignee ON journal (kind, ticket_id, seq) WHERE kind = 'assignment.started' AND ticket_id IS NOT NULL AND json_extract(data, '$.assignee') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS decision (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   trigger_id TEXT NOT NULL,
@@ -64,6 +66,7 @@ CREATE TABLE IF NOT EXISTS ticket (
   placement TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ticket_created_id ON ticket (created_at, id);
 CREATE TABLE IF NOT EXISTS subscription (
   ticket_id TEXT NOT NULL,
   thread_id TEXT NOT NULL,
@@ -84,6 +87,7 @@ CREATE TABLE IF NOT EXISTS assignment (
   ended_reason TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS assignment_ticket_latest ON assignment (ticket_id DESC, created_at ASC);
 CREATE INDEX IF NOT EXISTS assignment_ticket_created ON assignment (ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS assignment_ticket_status ON assignment (ticket_id, status);
 CREATE INDEX IF NOT EXISTS assignment_status_created ON assignment (status, created_at);
