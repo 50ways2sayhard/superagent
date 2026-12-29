@@ -7,6 +7,7 @@ import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../adapter/terminal_adapter.dart';
@@ -43,7 +44,7 @@ class TerminalTab extends StatefulWidget {
 }
 
 class _TerminalTabState extends State<TerminalTab> {
-  final FocusNode _focusNode = FocusNode();
+  final FocusNode _focusNode = FocusNode(debugLabel: 'shell.terminal.input');
   final FocusNode _clearButtonFocusNode = FocusNode();
   TerminalTabSession? _session;
 
@@ -158,57 +159,40 @@ class _TerminalTabState extends State<TerminalTab> {
     final isBusy =
         session.isRestarting ||
         session.status == TerminalSessionStatus.connecting;
-    return Material(
-      type: MaterialType.transparency,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            key: const Key('shell.terminal.toolbar'),
-            constraints: const BoxConstraints(minHeight: 32),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: tokens.hairline)),
-            ),
-            child: Row(
-              children: [
-                _statusDot(tokens, session.status),
-                const SizedBox(width: 6),
-                LiveStatusRegion(
-                  label: _liveStatusLabel(session),
-                  kind: _statusKind(session.status),
-                  child: Text(
-                    _statusLabel(session),
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: AppTooltip(
-                    message: session.cwd,
+    return BoardShortcutIsolationScope(
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              key: const Key('shell.terminal.toolbar'),
+              constraints: const BoxConstraints(minHeight: 32),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: tokens.hairline)),
+              ),
+              child: Row(
+                children: [
+                  _statusDot(tokens, session.status),
+                  const SizedBox(width: 6),
+                  LiveStatusRegion(
+                    label: _liveStatusLabel(session),
+                    kind: _statusKind(session.status),
                     child: Text(
-                      session.cwd,
-                      overflow: TextOverflow.ellipsis,
+                      _statusLabel(session),
                       style: theme.typography.body.xs.copyWith(
                         color: theme.colors.mutedForeground,
-                        fontSize: 10,
                       ),
                     ),
                   ),
-                ),
-                Semantics(
-                  container: true,
-                  label: '按 F6 退出终端焦点',
-                  excludeSemantics: true,
-                  child: AppTooltip(
-                    message: '按 F6 退出终端焦点',
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: AppTooltip(
+                      message: session.cwd,
                       child: Text(
-                        'F6 退出',
-                        key: const Key('shell.terminal.focusExitHint'),
+                        session.cwd,
+                        overflow: TextOverflow.ellipsis,
                         style: theme.typography.body.xs.copyWith(
                           color: theme.colors.mutedForeground,
                           fontSize: 10,
@@ -216,40 +200,59 @@ class _TerminalTabState extends State<TerminalTab> {
                       ),
                     ),
                   ),
-                ),
-                AppIconButton.compact(
-                  key: const Key('shell.terminal.clearButton'),
-                  focusNode: _clearButtonFocusNode,
-                  semanticLabel: '清屏',
-                  borderRadius: BorderRadius.circular(4),
-                  onPress: kTerminalNativeSupported
-                      ? () => session.adapter.clear()
-                      : null,
-                  child: Icon(
-                    FLucideIcons.eraser,
-                    size: 13,
-                    color: theme.colors.mutedForeground,
+                  Semantics(
+                    container: true,
+                    label: '按 F6 退出终端焦点',
+                    excludeSemantics: true,
+                    child: AppTooltip(
+                      message: '按 F6 退出终端焦点',
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text(
+                          'F6 退出',
+                          key: const Key('shell.terminal.focusExitHint'),
+                          style: theme.typography.body.xs.copyWith(
+                            color: theme.colors.mutedForeground,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 2),
-                AppIconButton.compact(
-                  key: const Key('shell.terminal.restartButton'),
-                  semanticLabel: '重启终端',
-                  borderRadius: BorderRadius.circular(4),
-                  onPress: isBusy ? null : () => session.restart(),
-                  child: Icon(
-                    FLucideIcons.rotateCcw,
-                    size: 13,
-                    color: isBusy
-                        ? tokens.actionDisabledFg
-                        : theme.colors.mutedForeground,
+                  AppIconButton.compact(
+                    key: const Key('shell.terminal.clearButton'),
+                    focusNode: _clearButtonFocusNode,
+                    semanticLabel: '清屏',
+                    borderRadius: BorderRadius.circular(4),
+                    onPress: kTerminalNativeSupported
+                        ? () => session.adapter.clear()
+                        : null,
+                    child: Icon(
+                      FLucideIcons.eraser,
+                      size: 13,
+                      color: theme.colors.mutedForeground,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 2),
+                  AppIconButton.compact(
+                    key: const Key('shell.terminal.restartButton'),
+                    semanticLabel: '重启终端',
+                    borderRadius: BorderRadius.circular(4),
+                    onPress: isBusy ? null : () => session.restart(),
+                    child: Icon(
+                      FLucideIcons.rotateCcw,
+                      size: 13,
+                      color: isBusy
+                          ? tokens.actionDisabledFg
+                          : theme.colors.mutedForeground,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Expanded(child: _buildBody(theme, session)),
-        ],
+            Expanded(child: _buildBody(theme, session)),
+          ],
+        ),
       ),
     );
   }

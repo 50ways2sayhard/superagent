@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'board_shortcut_isolation_scope.dart';
 import 'focusable_interactive_control.dart';
 
 /// Builder callback provided to [ModalOverlayShell.overlayBuilder] that wraps
@@ -176,7 +177,7 @@ class _ModalOverlayShellState extends State<ModalOverlayShell> {
       );
     }
 
-    return inner;
+    return BoardShortcutIsolationScope(child: inner);
   }
 
   @override
@@ -210,16 +211,18 @@ class _ModalOverlayShellState extends State<ModalOverlayShell> {
         background,
         if (showOverlay && widget.showScrim)
           Positioned.fill(
-            child: ExcludeSemantics(
-              child: ExcludeFocus(
-                child: IgnorePointer(
-                  ignoring: !widget.active,
-                  child: FocusableInteractiveControl(
-                    key: widget.scrimKey,
-                    onTap: widget.active ? widget.onDismiss : null,
-                    showFocusRing: false,
-                    borderRadius: BorderRadius.zero,
-                    child: ColoredBox(color: scrimColor),
+            child: BoardShortcutIsolationScope(
+              child: ExcludeSemantics(
+                child: ExcludeFocus(
+                  child: IgnorePointer(
+                    ignoring: !widget.active,
+                    child: FocusableInteractiveControl(
+                      key: widget.scrimKey,
+                      onTap: widget.active ? widget.onDismiss : null,
+                      showFocusRing: false,
+                      borderRadius: BorderRadius.zero,
+                      child: ColoredBox(color: scrimColor),
+                    ),
                   ),
                 ),
               ),

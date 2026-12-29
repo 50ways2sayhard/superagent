@@ -43,7 +43,7 @@ Future<void> closeTicketWithGuard(
   String? reason,
 }) async {
   final bloc = context.read<TicketDetailBloc>();
-  if (ticket?.phase.isWorking == true) {
+  if (ticket?.phase.isInProgress == true) {
     final confirmed = await showConfirmActionDialog(
       context,
       title: '确定直接结束运行中的工单？',
