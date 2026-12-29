@@ -12,6 +12,7 @@ import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/owner_watch_chips.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
@@ -183,6 +184,22 @@ class TicketInspectorPane extends StatelessWidget {
     final visibleDeliverables = detail.deliverables
         .where((d) => d.kind != 'handoff')
         .toList();
+    final ticketActiveWatches = gov.watches
+        .where(
+          (w) =>
+              w.ownerKind == 'ticket' &&
+              w.ownerId == selected.id &&
+              w.status == 'active',
+        )
+        .toList();
+    final ticketPendingWakeups = gov.wakeups
+        .where(
+          (w) =>
+              w.ownerKind == 'ticket' &&
+              w.ownerId == selected.id &&
+              w.status == 'pending',
+        )
+        .toList();
 
     String tabLabel(InspectorTab tab) => switch (tab) {
       InspectorTab.tasks => '对话',
@@ -334,6 +351,35 @@ class TicketInspectorPane extends StatelessWidget {
                                 }(),
                             ],
                           ),
+                          if (ticketActiveWatches.isNotEmpty ||
+                              ticketPendingWakeups.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            OwnerWatchChips(
+                              stripKey: Key(
+                                'tickets.inspector.watches.${selected.id}',
+                              ),
+                              watches: ticketActiveWatches,
+                              wakeups: ticketPendingWakeups,
+                              cancelWatchKeyPrefix:
+                                  'tickets.inspector.cancelWatch',
+                              cancelWakeupKeyPrefix:
+                                  'tickets.inspector.cancelWakeup',
+                              onCancelWatch: (id) =>
+                                  context.read<GovernanceBloc?>()?.add(
+                                    GovernanceWatchCancelled(
+                                      id: id,
+                                      kind: 'watch',
+                                    ),
+                                  ),
+                              onCancelWakeup: (id) =>
+                                  context.read<GovernanceBloc?>()?.add(
+                                    GovernanceWatchCancelled(
+                                      id: id,
+                                      kind: 'wakeup',
+                                    ),
+                                  ),
+                            ),
+                          ],
                         ],
                       ),
                     ),

@@ -869,12 +869,15 @@ export function isTicketLongLived(db: Db, ticketId: string): boolean {
   return !!row?.l
 }
 
-export function listTicketInspectRows(db: Db): TicketInspectRow[] {
-  const rows = db
-    .prepare(
-      "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket ORDER BY created_at, id",
-    )
-    .all() as unknown as RawInspectTicketRow[]
+export function listTicketInspectRows(
+  db: Db,
+  opts?: { includeArchived?: boolean },
+): TicketInspectRow[] {
+  const sql =
+    opts?.includeArchived === true
+      ? "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket ORDER BY created_at, id"
+      : "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket WHERE archived IS NULL ORDER BY created_at, id"
+  const rows = db.prepare(sql).all() as unknown as RawInspectTicketRow[]
   return rows.map(mapInspectTicketRow)
 }
 

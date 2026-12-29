@@ -46,7 +46,10 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   /// before authenticating.
   @override
   Future<HubBuildInfo> health();
-  Future<List<TicketSummary>> tickets();
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  });
   Future<TicketConversation> messages(String ticketId);
   Future<TicketUpdatesSnapshot> updates({
     required String ref,
@@ -276,7 +279,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     required String targetId,
     int? snoozedUntil,
   });
-  Future<List<DeliverableView>> deliverables({String? ticketId});
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  });
   Future<({int autoArchiveDays, String controlConfirmMode, bool configurable})>
   hubSettings();
   Future<({int autoArchiveDays, String controlConfirmMode})> saveHubSettings({
@@ -974,8 +982,15 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<List<TicketSummary>> tickets() async {
-    final data = await call('tickets');
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
+    final body = <String, dynamic>{
+      if (includeArchived) 'includeArchived': true,
+      'ticketIds': ?ticketIds,
+    };
+    final data = await call('tickets', body);
     final list = data['tickets'] as List<dynamic>? ?? const [];
     return list
         .whereType<Map<String, dynamic>>()
@@ -1758,9 +1773,17 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<List<DeliverableView>> deliverables({String? ticketId}) async {
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  }) async {
     final data = await call('deliverables', {
       if (ticketId != null && ticketId.trim().isNotEmpty) 'ticketId': ticketId,
+      'limit': ?limit,
+      'includeBody': ?includeBody,
+      'reportId': ?reportId,
     });
     final list = data['deliverables'] as List<dynamic>? ?? const [];
     return list

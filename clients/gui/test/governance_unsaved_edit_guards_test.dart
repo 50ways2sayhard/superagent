@@ -150,7 +150,7 @@ void main() {
     testWidgets(
       'guards job switch and New button when dirty, allows clean/reverted switch, resets after save, and stays dirty on validation or RPC error',
       (tester) async {
-        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.physicalSize = const Size(1280, 1400);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() {
           tester.view.resetPhysicalSize();
@@ -206,13 +206,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1) Clean switch between jobs -> no confirm dialog.
+        // 1) Clean drill-down and Back -> no confirm dialog.
         await tester.tap(
           find.byKey(const Key('shell.cron.item.daily-standup')),
         );
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
         expect(find.text('Daily standup summary'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('shell.cron.detail.back')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
 
         await tester.tap(
           find.byKey(const Key('shell.cron.item.nightly-audit')),
@@ -221,31 +225,32 @@ void main() {
         expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
         expect(find.text('Nightly audit report'), findsOneWidget);
 
-        // 2) Dirty edit -> switching job prompts; Keep Editing preserves draft.
+        // 2) Dirty edit -> Back prompts; Keep Editing preserves draft.
         await tester.enterText(
           find.byKey(const Key('shell.cron.promptField')),
           'Edited audit prompt',
         );
         await tester.pump();
 
-        await tester.tap(
-          find.byKey(const Key('shell.cron.item.daily-standup')),
-        );
+        await tester.tap(find.byKey(const Key('shell.cron.detail.back')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
         await tester.pumpAndSettle();
         expect(find.text('Edited audit prompt'), findsOneWidget);
 
-        // 3) Dirty edit -> clicking New prompts; Confirm Discard switches to New.
-        await tester.tap(find.byKey(const Key('shell.cron.newButton')));
+        // 3) Dirty edit -> Back + Confirm Discard returns to list, then New opens create view.
+        await tester.tap(find.byKey(const Key('shell.cron.detail.back')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(find.text('Edited audit prompt'), findsNothing);
 
-        // 4) Reverting edit back to baseline switches cleanly with no prompt.
+        await tester.tap(find.byKey(const Key('shell.cron.newButton')));
+        await tester.pumpAndSettle();
+
+        // 4) Reverting edit back to baseline returns cleanly with no prompt.
         await tester.enterText(
           find.byKey(const Key('shell.cron.nameField')),
           'temp-draft',
@@ -256,11 +261,14 @@ void main() {
           '',
         );
         await tester.pump();
+        await tester.tap(find.byKey(const Key('shell.cron.detail.back')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+
         await tester.tap(
           find.byKey(const Key('shell.cron.item.daily-standup')),
         );
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
 
         // 5) Validation failure keeps form dirty.
         await tester.enterText(
@@ -272,9 +280,9 @@ void main() {
         await tester.ensureVisible(saveBtn);
         await tester.tap(saveBtn);
         await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.cron.item.nightly-audit')),
-        );
+        final backBtn = find.byKey(const Key('shell.cron.detail.back'));
+        await tester.ensureVisible(backBtn);
+        await tester.tap(backBtn);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
@@ -296,26 +304,27 @@ void main() {
         await tester.tap(saveBtn);
         await tester.pumpAndSettle();
 
-        // Still dirty after RPC failure -> prompts on switch.
-        await tester.tap(
-          find.byKey(const Key('shell.cron.item.nightly-audit')),
-        );
+        // Still dirty after RPC failure -> prompts on Back.
+        await tester.ensureVisible(backBtn);
+        await tester.tap(backBtn);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
         await tester.pumpAndSettle();
 
-        // Retry save succeeds -> resets dirty baseline -> switch has no prompt.
+        // Retry save succeeds -> resets dirty baseline -> Back has no prompt.
         await tester.ensureVisible(saveBtn);
         await tester.tap(saveBtn);
         await tester.pumpAndSettle();
 
-        await tester.tap(
-          find.byKey(const Key('shell.cron.item.nightly-audit')),
-        );
+        await tester.ensureVisible(backBtn);
+        await tester.tap(backBtn);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
-        expect(find.text('Nightly audit report'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.cron.item.nightly-audit')),
+          findsOneWidget,
+        );
       },
     );
   });
@@ -1736,7 +1745,7 @@ void main() {
     testWidgets(
       'CronStage handles quick-toggle failure, create-mode name collision, and concurrent cron.save without corrupting drafts or dirty state',
       (tester) async {
-        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.physicalSize = const Size(1280, 1400);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() {
           tester.view.resetPhysicalSize();
@@ -1794,20 +1803,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1) Quick-toggle failure on selected job must NOT mutate editor
-        // _enabled or _baselineSnapshot.
-        fake.failNextSaveCronJob = true;
-        await tester.tap(
-          find.byKey(const Key('shell.cron.toggle.daily-standup')),
-        );
-        await tester.pumpAndSettle();
-        final enabledSwitch = tester.widget<FSwitch>(
-          find.byKey(const Key('shell.cron.enabledSwitch')),
-        );
-        expect(enabledSwitch.value, isTrue);
-
-        // 2) Create-mode collision: typing existing job name 'daily-standup'
-        // and quick-toggling 'weekly-report' must NOT clobber the create draft.
+        // 1) Create-mode collision: typing existing job name 'daily-standup'
+        // and an unrelated concurrent cron.save on 'weekly-report' must NOT
+        // clobber the create draft.
         await tester.tap(find.byKey(const Key('shell.cron.newButton')));
         await tester.pumpAndSettle();
         await tester.enterText(
@@ -1820,25 +1818,30 @@ void main() {
         );
         await tester.pump();
 
-        await tester.tap(
-          find.byKey(const Key('shell.cron.toggle.weekly-report')),
+        blocs.gov.add(
+          GovernanceCronJobSaved(
+            job: fake.currentCronJobs[1].copyWith(enabled: true),
+          ),
         );
         await tester.pumpAndSettle();
 
         expect(find.text('新建定时任务'), findsOneWidget);
         expect(find.text('My new create draft prompt'), findsOneWidget);
 
-        // Discard create draft to switch to daily-standup.
-        await tester.tap(
-          find.byKey(const Key('shell.cron.item.daily-standup')),
-        );
+        // Discard create draft to return to list and open daily-standup.
+        await tester.tap(find.byKey(const Key('shell.cron.detail.back')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
 
-        // 3) Concurrent cron.save: form save on daily-standup is in flight
-        // while quick-toggle on weekly-report completes first.
+        await tester.tap(
+          find.byKey(const Key('shell.cron.item.daily-standup')),
+        );
+        await tester.pumpAndSettle();
+
+        // 2) Concurrent cron.save: form save on daily-standup is in flight
+        // while an unrelated save on weekly-report completes first.
         await tester.enterText(
           find.byKey(const Key('shell.cron.promptField')),
           'Updated standup in flight',
@@ -1852,9 +1855,11 @@ void main() {
         await tester.tap(saveBtn);
         await tester.pump();
 
-        // Quick-toggle on weekly-report completes immediately.
-        await tester.tap(
-          find.byKey(const Key('shell.cron.toggle.weekly-report')),
+        // Unrelated save on weekly-report completes immediately.
+        blocs.gov.add(
+          GovernanceCronJobSaved(
+            job: fake.currentCronJobs[1].copyWith(enabled: false),
+          ),
         );
         await tester.pumpAndSettle();
 
@@ -1869,13 +1874,16 @@ void main() {
         standupCompleter.complete(List<CronJobView>.from(fake.currentCronJobs));
         await tester.pumpAndSettle();
 
-        // Now switching to weekly-report succeeds with no discard prompt.
-        await tester.tap(
-          find.byKey(const Key('shell.cron.item.weekly-report')),
-        );
+        // Now Back returns to list with no discard prompt.
+        final backBtn = find.byKey(const Key('shell.cron.detail.back'));
+        await tester.ensureVisible(backBtn);
+        await tester.tap(backBtn);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
-        expect(find.text('编辑定时任务 · weekly-report'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.cron.item.weekly-report')),
+          findsOneWidget,
+        );
       },
     );
 
@@ -2193,7 +2201,7 @@ void main() {
     testWidgets(
       'CronStage clears in-flight save tracking on job switch so stale save does not reload the newly selected job',
       (tester) async {
-        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.physicalSize = const Size(1280, 1400);
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() {
           tester.view.resetPhysicalSize();
@@ -2251,6 +2259,10 @@ void main() {
         await tester.pumpAndSettle();
 
         // Start Save A on daily-standup (pending).
+        await tester.tap(
+          find.byKey(const Key('shell.cron.item.daily-standup')),
+        );
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('shell.cron.promptField')),
           'Edited standup',
@@ -2263,13 +2275,18 @@ void main() {
         await tester.tap(saveBtn);
         await tester.pump();
 
-        // Switch to weekly-report while Save A is still in flight (confirm discard).
-        await tester.tap(
-          find.byKey(const Key('shell.cron.item.weekly-report')),
-        );
+        // Back out and open weekly-report while Save A is still in flight (confirm discard).
+        final backBtn = find.byKey(const Key('shell.cron.detail.back'));
+        await tester.ensureVisible(backBtn);
+        await tester.tap(backBtn);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
         await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.cron.item.weekly-report')),
+        );
         await tester.pumpAndSettle();
 
         // Edit weekly-report locally.
@@ -2454,7 +2471,11 @@ void main() {
         layout.selectSection(NavSection.cron);
         await tester.pumpAndSettle();
 
-        // Make CronStage dirty.
+        // Open daily-standup detail view and make CronJobDetailView dirty.
+        await tester.tap(
+          find.byKey(const Key('shell.cron.item.daily-standup')),
+        );
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('shell.cron.promptField')),
           'Unsaved cron prompt',

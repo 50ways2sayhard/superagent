@@ -234,6 +234,10 @@ void main() {
         );
         expect(find.text('Plan ID'), findsNothing);
 
+        // Return to list before creating a new job.
+        await tester.tap(find.byKey(const Key('shell.cron.detail.back')));
+        await tester.pumpAndSettle();
+
         // Switch to creating a new job targeting a plan without picking one -> localized error.
         await tester.tap(find.byKey(const Key('shell.cron.newButton')));
         await tester.pumpAndSettle();
@@ -248,6 +252,7 @@ void main() {
 
         final saveBtn = find.byKey(const Key('shell.cron.saveButton'));
         await tester.ensureVisible(saveBtn);
+        await tester.pumpAndSettle();
         await tester.tap(saveBtn);
         await tester.pumpAndSettle();
 
@@ -259,12 +264,14 @@ void main() {
           const Key('shell.cron.targetPlanIdField'),
         );
         await tester.ensureVisible(planPicker);
+        await tester.pumpAndSettle();
         await tester.tap(planPicker);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('planSelector.item.22')));
         await tester.pumpAndSettle();
 
         await tester.ensureVisible(saveBtn);
+        await tester.pumpAndSettle();
         await tester.tap(saveBtn);
         await tester.pumpAndSettle();
 
@@ -305,6 +312,9 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('shell.cron.item.readonly-job')));
       await tester.pumpAndSettle();
 
       final selector = tester.widget<PlanSelectorField>(

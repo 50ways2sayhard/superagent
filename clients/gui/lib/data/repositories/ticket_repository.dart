@@ -4,7 +4,10 @@ import '../../core/protocol/superagent_client.dart';
 /// Narrow repository port for Ticket lifecycle, detail polling, deliverables,
 /// diagnostics (`trace` / `why` / `run` / `context`), and snooze.
 abstract interface class TicketRepository {
-  Future<List<TicketSummary>> tickets();
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  });
   Future<TicketConversation> messages(String ticketId);
   Future<TicketUpdatesSnapshot> updates({
     required String ref,
@@ -71,7 +74,12 @@ abstract interface class TicketRepository {
     int? maxLines,
   });
   Future<SessionContextView> fetchContext({String target = 'main'});
-  Future<List<DeliverableView>> deliverables({String? ticketId});
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  });
   Future<void> setSnooze({
     required String targetKind,
     required String targetId,
@@ -85,7 +93,13 @@ class TransportTicketRepository implements TicketRepository {
   const TransportTicketRepository(this._transport);
 
   @override
-  Future<List<TicketSummary>> tickets() => _transport.tickets();
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) => _transport.tickets(
+    includeArchived: includeArchived,
+    ticketIds: ticketIds,
+  );
 
   @override
   Future<TicketConversation> messages(String ticketId) =>
@@ -235,8 +249,17 @@ class TransportTicketRepository implements TicketRepository {
       _transport.fetchContext(target: target);
 
   @override
-  Future<List<DeliverableView>> deliverables({String? ticketId}) =>
-      _transport.deliverables(ticketId: ticketId);
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  }) => _transport.deliverables(
+    ticketId: ticketId,
+    limit: limit,
+    includeBody: includeBody,
+    reportId: reportId,
+  );
 
   @override
   Future<void> setSnooze({

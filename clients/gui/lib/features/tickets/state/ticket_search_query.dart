@@ -144,6 +144,25 @@ bool ticketSearchQueryDependsOnNow(StructuredSearchQuery query) {
   return false;
 }
 
+/// Returns whether [query] explicitly filters for archived tickets via
+/// `is:archived` or `status:archived` / `phase:archived`.
+bool ticketSearchQueryRequestsArchived(StructuredSearchQuery query) {
+  for (final token in query.tokens) {
+    if (token.kind != StructuredTokenKind.qualifier || token.negated) continue;
+    if (token.qualifierKey == 'is') {
+      for (final rawVal in token.values) {
+        final v = rawVal.trim().toLowerCase();
+        if (v == 'archived' || v == '已归档') return true;
+      }
+    } else if (token.qualifierKey == 'status') {
+      for (final rawVal in token.values) {
+        if (_normalizeTicketStatus(rawVal) == 'archived') return true;
+      }
+    }
+  }
+  return false;
+}
+
 bool _matchesTicketStatus(TicketSummary t, String rawValue) {
   final v = _normalizeTicketStatus(rawValue);
   return switch (v) {

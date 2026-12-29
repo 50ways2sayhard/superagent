@@ -371,10 +371,12 @@ test('an agent that needs a human gets its question posted, and one with nothing
   quiet.hub.receive(issueComment({ body: '@superagent please fix this' }))
   await quiet.hub.drain()
   assert.equal(quiet.github.comments.length, 1)
-  assert.equal(quiet.hub.tickets()[0].phase, 'archived')
-  assert.deepEqual(quiet.hub.tickets()[0].ended, { reason: 'dropped' })
-  assert.equal(quiet.hub.tickets()[0].archived?.by, 'system')
-  assert.equal(quiet.hub.tickets()[0].archived?.reason, 'dropped')
+  assert.equal(quiet.hub.tickets().length, 0)
+  const [quietTicket] = quiet.hub.tickets({ includeArchived: true })
+  assert.equal(quietTicket.phase, 'archived')
+  assert.deepEqual(quietTicket.ended, { reason: 'dropped' })
+  assert.equal(quietTicket.archived?.by, 'system')
+  assert.equal(quietTicket.archived?.reason, 'dropped')
   await quiet.hub.close()
 })
 
@@ -525,9 +527,11 @@ test('archiveTicket / unarchiveTicket decouple archived from ended and enforce s
   assert.equal(hub.archiveTicket(id, { login: 'mallory', admin: false }), 'forbidden')
   // Archiving from person/* implicitly closes and archives.
   assert.equal(hub.archiveTicket(id, { login: 'alice', admin: false }, 'done'), 'archived')
-  assert.equal(hub.tickets()[0].phase, 'archived')
-  assert.deepEqual(hub.tickets()[0].ended, { reason: 'done' })
-  assert.deepEqual(hub.tickets()[0].archived, { by: 'alice', at: 5_000, reason: 'done' })
+  assert.equal(hub.tickets().length, 0)
+  const [archivedTicket] = hub.tickets({ includeArchived: true })
+  assert.equal(archivedTicket.phase, 'archived')
+  assert.deepEqual(archivedTicket.ended, { reason: 'done' })
+  assert.deepEqual(archivedTicket.archived, { by: 'alice', at: 5_000, reason: 'done' })
   assert.equal(hub.archiveTicket(id, { login: 'alice', admin: false }), 'already_archived')
 
   // Unarchiving restores to ended while preserving ended.reason.

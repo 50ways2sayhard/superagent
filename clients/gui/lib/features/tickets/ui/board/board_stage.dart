@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:equatable/equatable.dart';
@@ -79,7 +80,11 @@ class BoardStage extends StatefulWidget {
 }
 
 class _BoardStageState extends State<BoardStage> {
+  final Object _archiveViewOwner = Object();
   ScrollController? _ownedPlansScrollController;
+  TicketBoardCubit? _boardCubit;
+  ShellLayoutCubit? _layoutCubit;
+  StreamSubscription<ShellLayoutState>? _layoutSub;
   bool _bulkActionInProgress = false;
   bool _allowBoardShortcuts = false;
   bool _isCurrentRoute = true;
@@ -89,6 +94,16 @@ class _BoardStageState extends State<BoardStage> {
   ScrollController get _plansScrollController =>
       widget.plansScrollController ??
       (_ownedPlansScrollController ??= ScrollController());
+
+  static bool _modeNeedsArchive(String? mode) =>
+      mode != 'plans' && mode != 'artifacts';
+
+  void _syncArchiveViewForMode(String? boardViewMode) {
+    _boardCubit?.setArchiveViewActive(
+      _modeNeedsArchive(boardViewMode),
+      owner: _archiveViewOwner,
+    );
+  }
 
   @override
   void initState() {
@@ -100,10 +115,28 @@ class _BoardStageState extends State<BoardStage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _isCurrentRoute = ModalRoute.isCurrentOf(context) ?? true;
+    final nextBoardCubit = context.read<TicketBoardCubit?>();
+    if (!identical(nextBoardCubit, _boardCubit)) {
+      _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
+      _boardCubit = nextBoardCubit;
+    }
+    final nextLayoutCubit = context.read<ShellLayoutCubit?>();
+    if (!identical(nextLayoutCubit, _layoutCubit)) {
+      _layoutSub?.cancel();
+      _layoutCubit = nextLayoutCubit;
+      _layoutSub = nextLayoutCubit?.stream.listen((layoutState) {
+        if (!mounted) return;
+        _syncArchiveViewForMode(layoutState.boardViewMode);
+      });
+    }
+    _syncArchiveViewForMode(_layoutCubit?.state.boardViewMode);
   }
 
   @override
   void dispose() {
+    _layoutSub?.cancel();
+    _layoutSub = null;
+    _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
     FocusManager.instance.removeLateKeyEventHandler(_handleBoardKeyEvent);
     _ownedPlansScrollController?.dispose();
     super.dispose();

@@ -55,6 +55,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     onKeyEvent: _handleInputKeyEvent,
   );
   final Map<String, GlobalKey> _itemKeys = <String, GlobalKey>{};
+  final Object _archiveViewOwner = Object();
+  TicketBoardCubit? _boardCubit;
+  bool _archiveOwnerActive = false;
 
   String _query = '';
   int _selectedIndex = 0;
@@ -72,7 +75,27 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextBoard = context.read<TicketBoardCubit?>();
+    if (!identical(_boardCubit, nextBoard)) {
+      if (_archiveOwnerActive) {
+        _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
+        nextBoard?.setArchiveViewActive(true, owner: _archiveViewOwner);
+      }
+      _boardCubit = nextBoard;
+    }
+  }
+
+  void _setArchiveSearchActive(bool active) {
+    if (_archiveOwnerActive == active) return;
+    _archiveOwnerActive = active;
+    _boardCubit?.setArchiveViewActive(active, owner: _archiveViewOwner);
+  }
+
+  @override
   void dispose() {
+    _setArchiveSearchActive(false);
     _controller.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -256,6 +279,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       _scrollSelectedIntoView();
     }
     final loadingDeliverables = detail?.loadingGlobalDeliverables == true;
+    final deliverablesTruncated = detail?.globalDeliverablesHasMore == true;
+    final loadedDeliverablesCount = detail?.globalDeliverables.length ?? 0;
     final hasEntityMatches = items.any(
       (i) => i.kind != QuickSearchResultKind.applyToWork,
     );
@@ -336,10 +361,16 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                     control: FTextFieldControl.managed(
                                       controller: _controller,
                                       onChange: (value) {
+                                        final nextQuery = value.text;
                                         setState(() {
-                                          _query = value.text;
+                                          _query = nextQuery;
                                           _selectedIndex = 0;
                                         });
+                                        final trimmed = nextQuery.trim();
+                                        _setArchiveSearchActive(
+                                          trimmed.isNotEmpty &&
+                                              !trimmed.startsWith('>'),
+                                        );
                                         _scrollSelectedIntoView();
                                       },
                                     ),
@@ -358,6 +389,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                   size: FButtonSizeVariant.xs,
                                   onPress: () {
                                     _controller.clear();
+                                    _setArchiveSearchActive(false);
                                     setState(() {
                                       _query = '';
                                       _selectedIndex = 0;
@@ -414,7 +446,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                           ? '未找到匹配的命令'
                                           : (loadingDeliverables
                                                 ? '未找到匹配的工单或计划，正在加载产物…'
-                                                : '未找到匹配的工单、计划或产物'),
+                                                : (deliverablesTruncated
+                                                      ? '未找到匹配的工单、计划或产物（产物仅含最近 $loadedDeliverablesCount 条）'
+                                                      : '未找到匹配的工单、计划或产物')),
                                       style: theme.typography.body.xs.copyWith(
                                         color: tokens.textSecondary,
                                       ),
@@ -518,6 +552,23 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                               color: tokens.textSecondary,
                                             ),
                                       ),
+                              ] else if (!isCommandMode &&
+                                  deliverablesTruncated) ...[
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    '产物仅含最近 $loadedDeliverablesCount 条',
+                                    key: const Key(
+                                      'shell.quickSearch.deliverablesTruncated',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontSize: 11,
+                                      color: tokens.textSecondary,
+                                    ),
+                                  ),
+                                ),
                               ] else if (cardWidth >= 360) ...[
                                 const SizedBox(width: 8),
                                 Text(

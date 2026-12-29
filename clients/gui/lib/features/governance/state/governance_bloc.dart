@@ -566,6 +566,10 @@ final class GovernanceWatchCancelled extends GovernanceEvent {
   List<Object?> get props => [id, kind];
 }
 
+final class GovernanceWatchesReloadRequested extends GovernanceEvent {
+  const GovernanceWatchesReloadRequested();
+}
+
 final class GovernanceSkillsReloadRequested extends GovernanceEvent {
   const GovernanceSkillsReloadRequested();
 }
@@ -674,6 +678,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     on<GovernanceIntegrationsSynced>(_onIntegrationsSynced);
     on<GovernanceIntegrationsReloadRequested>(_onIntegrationsReloadRequested);
     on<GovernanceWatchCancelled>(_onWatchCancelled);
+    on<GovernanceWatchesReloadRequested>(_onWatchesReloadRequested);
     on<GovernanceSkillsReloadRequested>(_onSkillsReloadRequested);
     on<GovernanceRuntimesProbeRequested>(_onRuntimesProbeRequested);
     _sync = HubSyncCoordinator(
@@ -2238,14 +2243,13 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     }
   }
 
-  Future<void> _onWatchCancelled(
-    GovernanceWatchCancelled event,
+  Future<void> _onWatchesReloadRequested(
+    GovernanceWatchesReloadRequested event,
     Emitter<GovernanceState> emit,
   ) async {
     final active = _client;
     if (active == null) return;
     try {
-      await active.cancelWatch(id: event.id, kind: event.kind);
       final watchesRes = await _fetchWatchesSafe(active);
       emit(
         state.copyWith(
@@ -2255,7 +2259,43 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       );
       _connection.clearError();
     } catch (e) {
-      _reportError(e, '取消监听失败');
+      _reportError(e, '刷新监听与复查失败');
+    }
+  }
+
+  Future<void> _onWatchCancelled(
+    GovernanceWatchCancelled event,
+    Emitter<GovernanceState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final action = event.kind == 'wakeup' ? 'wakeup.cancel' : 'watch.cancel';
+    final fallback = event.kind == 'wakeup' ? '取消复查失败' : '取消监听失败';
+    try {
+      await active.cancelWatch(id: event.id, kind: event.kind);
+      final watchesRes = await _fetchWatchesSafe(active);
+      emit(
+        state.copyWith(
+          watches: watchesRes.watches,
+          wakeups: watchesRes.wakeups,
+          saveSuccessNonce: state.saveSuccessNonce + 1,
+          lastSaveAction: action,
+          lastSaveTargetId: event.id,
+          clearSaveError: true,
+        ),
+      );
+      _connection.clearError();
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: fallback);
+      emit(
+        state.copyWith(
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: action,
+          lastSaveTargetId: event.id,
+        ),
+      );
+      _reportError(e, fallback);
     }
   }
 

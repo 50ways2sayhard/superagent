@@ -40,7 +40,7 @@ class DeliverablesLibraryView extends StatefulWidget {
 
 class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
   String _searchQuery = '';
-  bool _autoRequested = false;
+  bool _requestScheduled = false;
 
   @override
   void initState() {
@@ -48,20 +48,76 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
     _maybeRequestGlobalDeliverables();
   }
 
+  @override
+  void didUpdateWidget(covariant DeliverablesLibraryView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _maybeRequestGlobalDeliverables();
+  }
+
   void _maybeRequestGlobalDeliverables() {
-    if (_autoRequested ||
-        widget.detail.loadingGlobalDeliverables ||
-        widget.detail.globalDeliverables.isNotEmpty ||
-        widget.detail.globalDeliverablesError != null) {
+    final detail = widget.detail;
+    final hasLoaded =
+        detail.globalDeliverablesLoaded || detail.globalDeliverables.isNotEmpty;
+    final needsLoad = !hasLoaded || detail.globalDeliverablesStale;
+    if (_requestScheduled ||
+        detail.loadingGlobalDeliverables ||
+        detail.globalDeliverablesError != null ||
+        !needsLoad) {
       return;
     }
-    _autoRequested = true;
+    _requestScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _requestScheduled = false;
       if (!mounted) return;
+      final d = widget.detail;
+      final loaded =
+          d.globalDeliverablesLoaded || d.globalDeliverables.isNotEmpty;
+      if (d.loadingGlobalDeliverables ||
+          d.globalDeliverablesError != null ||
+          (loaded && !d.globalDeliverablesStale)) {
+        return;
+      }
       context.read<TicketDetailBloc?>()?.add(
         const GlobalDeliverablesRequested(),
       );
     });
+  }
+
+  Widget _buildTruncationFooter(BuildContext context, FThemeData theme) {
+    return Padding(
+      key: const Key('shell.rightPanel.artifactsTruncated'),
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              '仅显示最近 ${widget.detail.globalDeliverables.length} 条产物',
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FButton(
+            key: const Key('shell.rightPanel.artifactsLoadMore'),
+            variant: FButtonVariant.outline,
+            size: FButtonSizeVariant.xs,
+            mainAxisSize: MainAxisSize.min,
+            onPress: widget.detail.loadingGlobalDeliverables
+                ? null
+                : () => context.read<TicketDetailBloc?>()?.add(
+                    GlobalDeliverablesRequested(
+                      limit:
+                          widget.detail.globalDeliverables.length +
+                          TicketDetailBloc.globalDeliverablesLimit,
+                    ),
+                  ),
+            child: const Text('加载更多'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -156,8 +212,9 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
                   child: SearchResultStatus(
-                    message:
-                        '匹配 ${filtered.length} / ${libraryArtifacts.length}',
+                    message: widget.detail.globalDeliverablesHasMore
+                        ? '匹配 ${filtered.length} / ${libraryArtifacts.length}（仅含最近 ${widget.detail.globalDeliverables.length} 条）'
+                        : '匹配 ${filtered.length} / ${libraryArtifacts.length}',
                     textKey: const Key('shell.rightPanel.artifactsMatchCount'),
                     style: theme.typography.body.xs.copyWith(
                       fontSize: 11,
@@ -171,84 +228,135 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
           ),
         ),
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            children: [
-              if (widget.detail.loadingGlobalDeliverables &&
-                  libraryArtifacts.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 28),
-                  child: Center(
-                    child: AsyncLoadingIndicator(label: '正在加载产物库…'),
-                  ),
-                )
-              else if (deliverablesError != null && libraryArtifacts.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: AsyncErrorCard(
-                    key: const Key('shell.rightPanel.artifactsError'),
-                    title: '加载产物库失败',
-                    message: deliverablesError,
-                    retryButtonKey: const Key(
-                      'shell.rightPanel.artifactsRetry',
-                    ),
-                    onRetry: retryDeliverables,
-                  ),
-                )
-              else ...[
-                if (deliverablesError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: AsyncErrorCard(
-                      key: const Key('shell.rightPanel.artifactsError'),
-                      title: '刷新产物库失败',
-                      message: deliverablesError,
-                      inlineAction: true,
-                      retryButtonKey: const Key(
-                        'shell.rightPanel.artifactsRetry',
+          child:
+              widget.detail.loadingGlobalDeliverables &&
+                  libraryArtifacts.isEmpty
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: const [
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                        child: AsyncLoadingIndicator(label: '正在加载产物库…'),
                       ),
-                      onRetry: retryDeliverables,
                     ),
-                  ),
-                if (filtered.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (libraryArtifacts.isEmpty)
-                          Text(
-                            '还没有产物',
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.mutedForeground,
-                            ),
-                          )
-                        else
-                          SearchResultStatus(
-                            message: '没有匹配当前筛选条件的产物',
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.mutedForeground,
-                            ),
+                  ],
+                )
+              : deliverablesError != null && libraryArtifacts.isEmpty
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: AsyncErrorCard(
+                        key: const Key('shell.rightPanel.artifactsError'),
+                        title: '加载产物库失败',
+                        message: deliverablesError,
+                        retryButtonKey: const Key(
+                          'shell.rightPanel.artifactsRetry',
+                        ),
+                        onRetry: retryDeliverables,
+                      ),
+                    ),
+                  ],
+                )
+              : filtered.isEmpty
+              ? ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  children: [
+                    if (deliverablesError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: AsyncErrorCard(
+                          key: const Key('shell.rightPanel.artifactsError'),
+                          title: '刷新产物库失败',
+                          message: deliverablesError,
+                          inlineAction: true,
+                          retryButtonKey: const Key(
+                            'shell.rightPanel.artifactsRetry',
                           ),
-                        if (libraryArtifacts.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          FButton(
-                            key: const Key(
-                              'shell.rightPanel.artifactsClearFilters',
+                          onRetry: retryDeliverables,
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (libraryArtifacts.isEmpty)
+                            widget.detail.globalDeliverablesHasMore
+                                ? SearchResultStatus(
+                                    message:
+                                        '最近 ${widget.detail.globalDeliverables.length} 条产物中暂无匹配项',
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                  )
+                                : Text(
+                                    '还没有产物',
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                  )
+                          else
+                            SearchResultStatus(
+                              message: widget.detail.globalDeliverablesHasMore
+                                  ? '最近 ${widget.detail.globalDeliverables.length} 条产物中暂无匹配项'
+                                  : '没有匹配当前筛选条件的产物',
+                              style: theme.typography.body.xs.copyWith(
+                                color: theme.colors.mutedForeground,
+                              ),
                             ),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => updateQuery(''),
-                            child: const Text('清除筛选'),
-                          ),
+                          if (libraryArtifacts.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            FButton(
+                              key: const Key(
+                                'shell.rightPanel.artifactsClearFilters',
+                              ),
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: () => updateQuery(''),
+                              child: const Text('清除筛选'),
+                            ),
+                          ],
+                          if (widget.detail.globalDeliverablesHasMore)
+                            _buildTruncationFooter(context, theme),
                         ],
-                      ],
+                      ),
                     ),
-                  )
-                else
-                  for (final d in filtered)
-                    ArtifactListRow(
+                  ],
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  itemCount:
+                      filtered.length +
+                      (deliverablesError != null ? 1 : 0) +
+                      (widget.detail.globalDeliverablesHasMore ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (deliverablesError != null && index == 0) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: AsyncErrorCard(
+                          key: const Key('shell.rightPanel.artifactsError'),
+                          title: '刷新产物库失败',
+                          message: deliverablesError,
+                          inlineAction: true,
+                          retryButtonKey: const Key(
+                            'shell.rightPanel.artifactsRetry',
+                          ),
+                          onRetry: retryDeliverables,
+                        ),
+                      );
+                    }
+                    final itemIndex =
+                        index - (deliverablesError != null ? 1 : 0);
+                    if (itemIndex == filtered.length) {
+                      return _buildTruncationFooter(context, theme);
+                    }
+                    final d = filtered[itemIndex];
+                    return ArtifactListRow(
+                      key: ValueKey(d.reportId),
                       deliverable: d,
                       showTicketId: true,
                       onOpenFilePath: (p) => openArtifactFileInDock(
@@ -276,10 +384,9 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                             ? () => jumpToArtifactPlan(context, d)
                             : null,
                       ),
-                    ),
-              ],
-            ],
-          ),
+                    );
+                  },
+                ),
         ),
       ],
     );

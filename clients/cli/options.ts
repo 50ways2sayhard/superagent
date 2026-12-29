@@ -327,6 +327,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Filters',
         description: 'Show only active tickets (exclude ended and archived)',
       },
+      all: {
+        type: 'boolean',
+        default: false,
+        group: 'Filters',
+        description: 'Include archived tickets',
+      },
       project: {
         type: 'string',
         valueHint: '<name>',
@@ -418,10 +424,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     subcommands: {
       list: {
         summary: 'List tickets with optional filters (default when no subcommand is given)',
-        optionNames: ['active', 'project', 'phase', 'search', 'limit'],
+        optionNames: ['active', 'all', 'project', 'phase', 'search', 'limit'],
         examples: [
           'superagent ticket list --active --project backend --limit 20',
           'superagent ticket list --phase working,person/answer --json',
+          'superagent ticket list --all --json',
         ],
       },
       reply: {
@@ -994,6 +1001,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         type: 'boolean',
         default: false,
         description: 'Show only active tickets (exclude ended and archived)',
+      },
+      all: {
+        type: 'boolean',
+        default: false,
+        description: 'Include archived tickets',
       },
       project: {
         type: 'string',

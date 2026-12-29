@@ -27,6 +27,11 @@ class WatchesSummaryCard extends StatelessWidget {
     if (watches.isEmpty && wakeups.isEmpty) {
       return const SizedBox.shrink();
     }
+    final heading = watches.isNotEmpty && wakeups.isNotEmpty
+        ? '活跃监听与定时复查（${watches.length + wakeups.length}）'
+        : wakeups.isNotEmpty
+        ? '待触发复查（${wakeups.length}）'
+        : '活跃监听（${watches.length}）';
     return Container(
       key: const Key('shell.integrations.watchesSummary'),
       padding: const EdgeInsets.all(14),
@@ -47,7 +52,7 @@ class WatchesSummaryCard extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                '活跃监听与定时复查（${watches.length + wakeups.length}）',
+                heading,
                 style: theme.typography.body.sm.copyWith(
                   fontWeight: FontWeight.w600,
                 ),

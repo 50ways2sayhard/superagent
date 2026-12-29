@@ -46,24 +46,48 @@ class _TicketDetailTestTransport extends FakeTransport {
 
   Completer<TraceEntryView>? runArchiveGate;
   Future<TraceEntryView> Function(String assignmentId)? onRunArchive;
+  Completer<void>? ticketsByIdsStarted;
+  Completer<void>? ticketsByIdsGate;
   final List<String> runArchiveCalls = [];
   int messagesCallCount = 0;
   bool failNextMessages = false;
 
   @override
-  Future<List<TicketSummary>> tickets() async {
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
     if (mutationRefreshBarrier != null) {
       await mutationRefreshBarrier!.arrive('tickets');
     }
-    return super.tickets();
+    if (ticketIds != null && ticketsByIdsGate != null) {
+      if (ticketsByIdsStarted != null && !ticketsByIdsStarted!.isCompleted) {
+        ticketsByIdsStarted!.complete();
+      }
+      await ticketsByIdsGate!.future;
+    }
+    return super.tickets(
+      includeArchived: includeArchived,
+      ticketIds: ticketIds,
+    );
   }
 
   @override
-  Future<List<DeliverableView>> deliverables({String? ticketId}) async {
-    if (ticketId == null && syncBarrier != null) {
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  }) async {
+    if (ticketId == null && reportId == null && syncBarrier != null) {
       await syncBarrier!.arrive('global_deliverables');
     }
-    return super.deliverables(ticketId: ticketId);
+    return super.deliverables(
+      ticketId: ticketId,
+      limit: limit,
+      includeBody: includeBody,
+      reportId: reportId,
+    );
   }
 
   @override
@@ -381,31 +405,47 @@ void main() {
   });
 
   group('TicketDetailBloc concurrency & parallelization', () {
-    test(
-      '_onSynced runs global deliverables() concurrently with _reload()',
-      () async {
-        final transport = _TicketDetailTestTransport();
-        final (:conn, :board, :detail) = await _setupConnected(transport);
+    test('_onSynced does not call global deliverables() on Hub connect or reconnect', () async {
+      final transport = _TicketDetailTestTransport();
+      final (:conn, :board, :detail) = await _setupConnected(transport);
 
-        detail.add(const TicketPanelOpened('T-101'));
-        await detail.stream.firstWhere(
-          (s) => s.openTicketId == 'T-101' && !s.isLoading,
-        );
+      // Initial connect with no open ticket sends zero deliverables calls.
+      expect(transport.deliverablesCalls, isEmpty);
 
-        // Install a 2-party barrier so _onSynced only finishes if global
-        // deliverables() and _reload() (messages) overlap concurrently.
-        final barrier = _ConcurrencyBarrier(2);
-        transport.syncBarrier = barrier;
+      // Reconnect / refresh with no open ticket also sends zero deliverables calls.
+      conn.add(const ConnectionRefreshed());
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(transport.deliverablesCalls, isEmpty);
 
-        conn.add(const ConnectionRefreshed());
-        await barrier.done;
-        expect(
-          barrier.arrived,
-          containsAll(<String>['global_deliverables', 'reload_messages']),
-        );
-        transport.syncBarrier = null;
-      },
-    );
+      // Opening a ticket loads only per-ticket deliverables.
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+      expect(
+        transport.deliverablesCalls.where((c) => c.ticketId == null),
+        isEmpty,
+      );
+      expect(
+        transport.deliverablesCalls.where((c) => c.ticketId == 'T-101'),
+        isNotEmpty,
+      );
+
+      // Reconnect / refresh while a ticket is open reloads the ticket without global deliverables().
+      transport.deliverablesCalls.clear();
+      final prevMessagesCount = transport.messagesCallCount;
+      conn.add(const ConnectionRefreshed());
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(transport.messagesCallCount, greaterThan(prevMessagesCount));
+      expect(
+        transport.deliverablesCalls.where((c) => c.ticketId == null),
+        isEmpty,
+      );
+      expect(
+        transport.deliverablesCalls.where((c) => c.ticketId == 'T-101'),
+        isNotEmpty,
+      );
+    });
 
     final mutationCases = <({String name, TicketDetailEvent event})>[
       (
@@ -800,6 +840,86 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
       expect(detail.state.runDetails['A-manual-1'], manualEntry);
+    });
+
+    test('_onArchiveRequested does not overwrite state.ticket when user switches tickets or closes inspector while tickets(ticketIds:) is in flight', () async {
+      final transport = _TicketDetailTestTransport()
+        ..currentTickets = const [
+          TicketSummary(
+            id: 'T-101',
+            shortName: 't-101',
+            title: 'Ended ticket A',
+            phase: TicketPhase.ended,
+            endedReason: 'done',
+          ),
+          TicketSummary(
+            id: 'T-102',
+            shortName: 't-102',
+            title: 'Ended ticket B',
+            phase: TicketPhase.ended,
+            endedReason: 'done',
+          ),
+        ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+      await board.refresh();
+
+      // Case 1: Switch from T-101 to T-102 while T-101's post-archive tickets(ticketIds:) is in flight.
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+
+      final switchStarted = Completer<void>();
+      final switchGate = Completer<void>();
+      transport.ticketsByIdsStarted = switchStarted;
+      transport.ticketsByIdsGate = switchGate;
+
+      final nonceBeforeSwitchArchive = detail.state.actionOutcomeNonce;
+      detail.add(
+        const TicketArchiveRequested(ticketId: 'T-101', reason: 'done'),
+      );
+      await switchStarted.future.timeout(const Duration(seconds: 3));
+
+      // User switches inspector to T-102 while T-101 hydration is still pending.
+      detail.add(const TicketPanelOpened('T-102'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-102' && !s.isLoading,
+      );
+      expect(detail.state.ticket?.id, 'T-102');
+
+      // Release T-101 hydration; state.ticket must remain T-102 (not T-101).
+      transport.ticketsByIdsGate = null;
+      switchGate.complete();
+      await detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce > nonceBeforeSwitchArchive,
+      );
+      expect(detail.state.openTicketId, 'T-102');
+      expect(detail.state.ticket?.id, 'T-102');
+
+      // Case 2: Close inspector while T-102's post-archive tickets(ticketIds:) is in flight.
+      final closeStarted = Completer<void>();
+      final closeGate = Completer<void>();
+      transport.ticketsByIdsStarted = closeStarted;
+      transport.ticketsByIdsGate = closeGate;
+
+      final nonceBeforeCloseArchive = detail.state.actionOutcomeNonce;
+      detail.add(
+        const TicketArchiveRequested(ticketId: 'T-102', reason: 'done'),
+      );
+      await closeStarted.future.timeout(const Duration(seconds: 3));
+
+      detail.add(const TicketPanelClosed());
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == null && s.ticket == null,
+      );
+
+      transport.ticketsByIdsGate = null;
+      closeGate.complete();
+      await detail.stream.firstWhere(
+        (s) => s.actionOutcomeNonce > nonceBeforeCloseArchive,
+      );
+      expect(detail.state.openTicketId, isNull);
+      expect(detail.state.ticket, isNull);
     });
   });
 }

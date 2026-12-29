@@ -642,13 +642,16 @@ void main() {
         await tester.pumpAndSettle();
         _expectErrorToast(tester, 'Cron 触发失败');
 
-        // 2) Tap editor Run Now -> confirm dialog -> no toast while in-flight.
+        // 2) Open detail view and tap editor Run Now -> confirm dialog -> no toast while in-flight.
         await tester.tap(find.byKey(const Key('shell.actionToast.dismiss')));
         await tester.pump();
+        await tester.tap(find.byKey(const Key('shell.cron.item.daily-digest')));
+        await tester.pumpAndSettle();
         runCompleter = Completer<({String triggerId, String job})>();
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.editorRunNow')),
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.editorRunNow')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
@@ -731,6 +734,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Enter detail view for daily-digest.
+        await tester.tap(find.byKey(const Key('shell.cron.item.daily-digest')));
+        await tester.pumpAndSettle();
+
         // Attempt to rename daily-digest -> renamed-digest, which fails.
         await tester.enterText(
           find.byKey(const Key('shell.cron.nameField')),
@@ -740,6 +747,7 @@ void main() {
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.saveButton')),
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.saveButton')));
         await tester.pumpAndSettle();
 
@@ -750,6 +758,7 @@ void main() {
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.editorRunNow')),
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.editorRunNow')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
@@ -761,6 +770,7 @@ void main() {
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.deleteButton')),
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.deleteButton')));
         await tester.pumpAndSettle();
         expect(find.text('删除定时任务「daily-digest」？'), findsOneWidget);
@@ -772,6 +782,7 @@ void main() {
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.saveButton')),
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.saveButton')));
         await tester.pumpAndSettle();
         _expectInfoToast(tester, '已保存定时任务：renamed-digest');

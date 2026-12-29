@@ -15,6 +15,7 @@ import {
   type DeliverableViewKind,
   type TicketFilter,
   type TicketPollState,
+  type TicketsInspectOptions,
   type TicketView,
 } from './views.ts'
 import { why, type WhyView } from './why.ts'
@@ -80,6 +81,7 @@ export type {
   DeliverableViewKind,
   TicketFilter,
   TicketPollState,
+  TicketsInspectOptions,
 }
 
 export interface Inspector {

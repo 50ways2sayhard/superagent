@@ -188,6 +188,10 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
     final nonArchivedTickets = boardTickets
         .where((t) => !t.phase.isArchived)
         .toList();
+    final cronActiveCount =
+        gov.cronJobs.length +
+        gov.wakeups.where((w) => w.status == 'pending').length +
+        gov.watches.where((w) => w.status == 'active').length;
     final healthAlertCount = conn.hubStatus?.items.length ?? 0;
     final pendingPromotionCount = context.select<InsightsBloc?, int>(
       (b) => b?.state.pendingPromotionCount ?? 0,
@@ -532,7 +536,7 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 tileKey: const Key('shell.nav.cron'),
                 icon: FLucideIcons.clock,
                 label: '定时任务',
-                count: gov.cronJobs.length,
+                count: cronActiveCount,
                 shortcutHint: isCompact ? null : '${shortcutPrefix}3',
                 revealShortcutHintsListenable: _shortcutHintsVisible,
                 selected: layout.section == NavSection.cron,

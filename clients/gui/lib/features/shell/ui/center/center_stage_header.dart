@@ -166,7 +166,8 @@ class CenterStageHeader extends StatelessWidget {
       NavSection.hooks => '设置 · $lifecycleHooksLabel (${gov.hooks.length})',
       NavSection.decisions =>
         '记忆 (${insights.memories.where((m) => m.status == 'active').length + insights.decisionLog.length})',
-      NavSection.cron => '定时任务 (${gov.cronJobs.length})',
+      NavSection.cron =>
+        '定时任务 (${gov.cronJobs.length + gov.wakeups.where((w) => w.status == 'pending').length + gov.watches.where((w) => w.status == 'active').length})',
       NavSection.observability => '健康与用量',
       NavSection.appearance => '设置 · 外观',
       NavSection.general => '设置 · 连接与账号',

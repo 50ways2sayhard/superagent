@@ -21,6 +21,7 @@ import { listTicketInspectRows } from '../../src/hub/repos/tickets.ts'
 import { setState } from '../../src/hub/repos/kv.ts'
 import { createClientApiQueries } from '../../src/hub/store/client-queries.ts'
 import { conversationRoutes } from '../../src/api/routes/conversation.ts'
+import { ticketRoutes } from '../../src/api/routes/tickets.ts'
 import type { ClientApiDeps } from '../../src/api/routes/types.ts'
 
 function countPrepares<T>(db: Db, fn: () => T): { result: T; queries: number; sqls: string[] } {
@@ -322,7 +323,7 @@ test('tickets(), status(), usage(), usageSummaryByTicket(), and buildL0Brief() r
     try {
       seedDiverseTickets(db, count, now)
       const c = { db, now: () => now, roles: [], projects: [] }
-      const ticketsRun = countPrepares(db, () => tickets(c))
+      const ticketsRun = countPrepares(db, () => tickets(c, { includeArchived: true }))
       const statusRun = countPrepares(db, () => status(c))
       const usageRun = countPrepares(db, () => usage(c))
       const usageSummaryRun = countPrepares(db, () => usageSummaryByTicket(c))
@@ -598,7 +599,7 @@ test('phasesOf() matches phaseOf() across every Phase branch and evaluates time-
     insertTicketRow(db, { id: 'p-nr-queued', placement: { source: 'cli' } })
     expected.set('p-nr-queued', 'working/queued')
 
-    const rows = listTicketInspectRows(db)
+    const rows = listTicketInspectRows(db, { includeArchived: true })
     const bulkPhases = phasesOf(ctx, rows)
     const fallbackPhases = phasesOf(
       ctx,
@@ -649,8 +650,8 @@ test('tickets(), usage(), usageSummaryByTicket(), status(), and buildL0Brief() p
     const c = { db, now: () => now, roles: [], projects: [] }
 
     // 1. tickets() === per-ticket ticket(c, id) byte-for-byte
-    const allViews = tickets(c)
-    const rows = listTicketInspectRows(db)
+    const allViews = tickets(c, { includeArchived: true })
+    const rows = listTicketInspectRows(db, { includeArchived: true })
     assert.equal(allViews.length, rows.length)
     const singleViews = rows.map((r) => ticket(c, r.id)!)
     assert.deepStrictEqual(allViews, singleViews)
@@ -920,7 +921,7 @@ test('ticketPollState() matches ticket() poll fields across all phases and skips
     assert.equal(ticket(c, 'no-such-ticket'), undefined)
 
     // Exact field parity across every seeded ticket
-    const ids = listTicketInspectRows(db).map((r) => r.id)
+    const ids = listTicketInspectRows(db, { includeArchived: true }).map((r) => r.id)
     assert.equal(ids.length, 16)
     for (const id of ids) {
       const full = ticket(c, id)!
@@ -1122,6 +1123,170 @@ test('ticketPollState() and /api/v1/updates stay bounded and faster than full ti
     assert.equal(retryRes.settled, false)
 
     assert.equal(fullTicketCalls, 0, 'updates route must not call inspect.ticket()')
+  } finally {
+    db.close()
+  }
+})
+
+test('listTicketInspectRows, inspect.tickets, and POST /api/v1/tickets exclude archived by default and support includeArchived, ticketIds, and initiator scoping', async () => {
+  const db = openStore(':memory:')
+  try {
+    const now = 3_000_000
+    insertTicketRow(db, {
+      id: 'T-ACT-ALICE',
+      placement: { source: 'gui', initiator: 'alice' },
+      createdAt: 1_000,
+    })
+    insertTicketRow(db, {
+      id: 'T-END-ALICE',
+      placement: { source: 'gui', initiator: 'alice' },
+      ended: { reason: 'done' },
+      createdAt: 2_000,
+    })
+    insertTicketRow(db, {
+      id: 'T-ARC-ALICE',
+      placement: { source: 'gui', initiator: 'alice' },
+      ended: { reason: 'done' },
+      archived: { by: 'alice', at: 2_500, reason: 'old' },
+      createdAt: 3_000,
+    })
+    insertTicketRow(db, {
+      id: 'T-ACT-BOB',
+      placement: { source: 'gui', initiator: 'bob' },
+      createdAt: 4_000,
+    })
+    insertTicketRow(db, {
+      id: 'T-ARC-BOB',
+      placement: { source: 'gui', initiator: 'bob' },
+      ended: { reason: 'done' },
+      archived: { by: 'bob', at: 4_500, reason: 'old' },
+      createdAt: 5_000,
+    })
+
+    // Regression check: default listTicketInspectRows MUST filter WHERE archived IS NULL in SQL.
+    const defaultRowRun = countPrepares(db, () => listTicketInspectRows(db))
+    assert.ok(
+      defaultRowRun.sqls.some((s) => /WHERE\s+archived\s+IS\s+NULL/i.test(s)),
+      `Expected listTicketInspectRows SQL to contain WHERE archived IS NULL, got: ${defaultRowRun.sqls.join(' | ')}`,
+    )
+    assert.deepEqual(
+      defaultRowRun.result.map((r) => r.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ACT-BOB'],
+    )
+
+    // includeArchived: true returns all rows in created_at, id order.
+    const allRows = listTicketInspectRows(db, { includeArchived: true })
+    assert.deepEqual(
+      allRows.map((r) => r.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ARC-ALICE', 'T-ACT-BOB', 'T-ARC-BOB'],
+    )
+
+    const insp = inspector({ db, now: () => now, projects: [] })
+
+    // Default inspect.tickets() omits archived rows and scopes preload queries with IN (...).
+    const defaultInspectRun = countPrepares(db, () => insp.tickets())
+    assert.deepEqual(
+      defaultInspectRun.result.map((t) => t.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ACT-BOB'],
+    )
+    assert.ok(
+      defaultInspectRun.sqls.some((s) => /ticket_id\s+IN\s*\(/i.test(s)),
+      'Expected preload queries to be scoped by returned non-archived ticket IDs',
+    )
+
+    // includeArchived: true returns both non-archived and archived in created_at, id order.
+    assert.deepEqual(
+      insp.tickets({ includeArchived: true }).map((t) => t.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ARC-ALICE', 'T-ACT-BOB', 'T-ARC-BOB'],
+    )
+
+    // ticketIds returns only requested tickets, including archived ones when explicitly requested.
+    assert.deepEqual(
+      insp.tickets({ ticketIds: ['T-ARC-ALICE', 'T-ACT-BOB'] }).map((t) => t.id),
+      ['T-ARC-ALICE', 'T-ACT-BOB'],
+    )
+    assert.deepEqual(insp.tickets({ ticketIds: [] }), [])
+
+    // Initiator scoping applies to default, includeArchived, and ticketIds.
+    assert.deepEqual(
+      insp.tickets({ initiator: 'alice' }).map((t) => t.id),
+      ['T-ACT-ALICE', 'T-END-ALICE'],
+    )
+    assert.deepEqual(
+      insp.tickets({ initiator: 'alice', includeArchived: true }).map((t) => t.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ARC-ALICE'],
+    )
+    assert.deepEqual(
+      insp
+        .tickets({ initiator: 'alice', ticketIds: ['T-ARC-ALICE', 'T-ACT-BOB'] })
+        .map((t) => t.id),
+      ['T-ARC-ALICE'],
+    )
+
+    // POST /api/v1/tickets route contract tests
+    const deps = { inspect: insp } as unknown as ClientApiDeps
+    const admin = { login: 'admin', admin: true, scope: 'full' as const }
+    const alice = { login: 'alice', admin: false, scope: 'full' as const }
+
+    const emptyBodyRes = (await ticketRoutes.tickets.run(deps, admin, {})) as {
+      tickets: { id: string }[]
+    }
+    assert.deepEqual(
+      emptyBodyRes.tickets.map((t) => t.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ACT-BOB'],
+    )
+
+    const incArchivedRes = (await ticketRoutes.tickets.run(deps, admin, {
+      includeArchived: true,
+    })) as { tickets: { id: string }[] }
+    assert.deepEqual(
+      incArchivedRes.tickets.map((t) => t.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ARC-ALICE', 'T-ACT-BOB', 'T-ARC-BOB'],
+    )
+
+    const byIdRes = (await ticketRoutes.tickets.run(deps, admin, {
+      ticketIds: ['T-ARC-BOB'],
+    })) as { tickets: { id: string }[] }
+    assert.deepEqual(
+      byIdRes.tickets.map((t) => t.id),
+      ['T-ARC-BOB'],
+    )
+
+    const aliceByIdRes = (await ticketRoutes.tickets.run(deps, alice, {
+      ticketIds: ['T-ARC-ALICE', 'T-ARC-BOB'],
+    })) as { tickets: { id: string }[] }
+    assert.deepEqual(
+      aliceByIdRes.tickets.map((t) => t.id),
+      ['T-ARC-ALICE'],
+    )
+
+    const badIds = (await ticketRoutes.tickets.run(deps, admin, {
+      ticketIds: 'T-ACT-ALICE',
+    })) as { status: number; body: { error: string } }
+    assert.equal(badIds.status, 400)
+
+    const badElement = (await ticketRoutes.tickets.run(deps, admin, {
+      ticketIds: [123],
+    })) as { status: number; body: { error: string } }
+    assert.equal(badElement.status, 400)
+
+    const nullIdsRes = (await ticketRoutes.tickets.run(deps, admin, {
+      ticketIds: null,
+    })) as { tickets: { id: string }[] }
+    assert.deepEqual(
+      nullIdsRes.tickets.map((t) => t.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ACT-BOB'],
+    )
+
+    const tooManyIds = (await ticketRoutes.tickets.run(deps, admin, {
+      ticketIds: Array.from({ length: 501 }, (_, i) => `T-${i}`),
+    })) as { status: number; error: string }
+    assert.equal(tooManyIds.status, 400)
+
+    const badIncludeArchived = (await ticketRoutes.tickets.run(deps, admin, {
+      includeArchived: 'yes',
+    })) as { status: number; error: string }
+    assert.equal(badIncludeArchived.status, 400)
   } finally {
     db.close()
   }

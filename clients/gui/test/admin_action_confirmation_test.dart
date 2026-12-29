@@ -740,8 +740,6 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.cron.item.daily-digest')));
-        await tester.pumpAndSettle();
         fake.calls.clear();
 
         // Spacing between play button and enable switch is >= 8px.
@@ -764,7 +762,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(fake.calls, isEmpty);
 
-        // 2) Confirm -> in-flight lock disables both list play and editor run-now.
+        // 2) Confirm -> in-flight lock disables list play button.
         runCompleter = Completer<({String triggerId, String job})>();
         await tester.tap(
           find.byKey(const Key('shell.cron.runNow.daily-digest')),
@@ -775,7 +773,6 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
 
         expect(govBloc.state.runningCronJobs, contains('daily-digest'));
-        expect(find.text('执行中…'), findsOneWidget);
 
         // Tapping disabled play button while in flight does not open dialog or dispatch again.
         await tester.tap(
@@ -793,13 +790,15 @@ void main() {
         runCompleter.complete((triggerId: 'trig-1', job: 'daily-digest'));
         await tester.pumpAndSettle();
         expect(govBloc.state.runningCronJobs, isEmpty);
-        expect(find.text('立即执行'), findsOneWidget);
 
-        // 3) Editor run-now: confirm -> error -> re-enabled.
+        // 3) Drill into detail view -> editor run-now: confirm -> in-flight -> error -> re-enabled.
+        await tester.tap(find.byKey(const Key('shell.cron.item.daily-digest')));
+        await tester.pumpAndSettle();
         runCompleter = Completer<({String triggerId, String job})>();
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.editorRunNow')),
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.editorRunNow')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
@@ -807,6 +806,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
         expect(govBloc.state.runningCronJobs, contains('daily-digest'));
+        expect(find.text('执行中…'), findsOneWidget);
 
         runCompleter.completeError(
           const SuperAgentApiException(500, 'cron failed'),

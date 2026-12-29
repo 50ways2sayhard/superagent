@@ -177,6 +177,41 @@ export const ticketRoutes: Record<string, RouteDef> = {
   },
   tickets: {
     run: async (d, user, b) => {
+      const MAX_TICKET_IDS = 500
+      let includeArchived = false
+      if (
+        b?.includeArchived !== undefined &&
+        b.includeArchived !== null &&
+        b.includeArchived !== ''
+      ) {
+        if (typeof b.includeArchived === 'boolean') {
+          includeArchived = b.includeArchived
+        } else if (b.includeArchived === 'true' || b.includeArchived === '1') {
+          includeArchived = true
+        } else if (b.includeArchived === 'false' || b.includeArchived === '0') {
+          includeArchived = false
+        } else {
+          return fail(400, 'includeArchived must be a boolean')
+        }
+      }
+      let ticketIds: string[] | undefined
+      if (b?.ticketIds !== undefined && b.ticketIds !== null) {
+        if (!Array.isArray(b.ticketIds)) {
+          return fail(400, 'ticketIds must be an array of ticket IDs')
+        }
+        if (b.ticketIds.length > MAX_TICKET_IDS) {
+          return fail(400, `ticketIds must contain at most ${MAX_TICKET_IDS} IDs`)
+        }
+        const normalized: string[] = []
+        for (const raw of b.ticketIds) {
+          if (typeof raw !== 'string') {
+            return fail(400, 'ticketIds must contain only strings')
+          }
+          const trimmed = raw.trim()
+          if (trimmed) normalized.push(trimmed)
+        }
+        ticketIds = normalized
+      }
       const phase = requireNonEmpty(b?.phase)
       const project = requireNonEmpty(b?.project)
       const search = requireNonEmpty(b?.search)
@@ -188,6 +223,8 @@ export const ticketRoutes: Record<string, RouteDef> = {
       }
       const filter: TicketFilter = {
         ...(canGlobalDebug(user) ? {} : { initiator: user.login }),
+        ...(includeArchived ? { includeArchived: true } : {}),
+        ...(ticketIds !== undefined ? { ticketIds } : {}),
         ...(phase ? { phase } : {}),
         ...(project ? { project } : {}),
         ...(search ? { search } : {}),
@@ -234,7 +271,9 @@ export const ticketRoutes: Record<string, RouteDef> = {
         b?.kind !== undefined ||
         b?.planId !== undefined ||
         b?.curated !== undefined ||
-        b?.limit !== undefined
+        b?.limit !== undefined ||
+        b?.includeBody !== undefined ||
+        b?.reportId !== undefined
       if (!hasExtra) {
         return { deliverables: d.inspect.deliverables(ticketId) }
       }
@@ -276,6 +315,24 @@ export const ticketRoutes: Record<string, RouteDef> = {
         const n = Number(b.limit)
         if (!Number.isInteger(n) || n <= 0) return fail(400, 'limit must be a positive integer')
         filter.limit = n
+      }
+      if (b?.includeBody !== undefined && b.includeBody !== null && b.includeBody !== '') {
+        if (typeof b.includeBody === 'boolean') {
+          filter.includeBody = b.includeBody
+        } else if (b.includeBody === 'true' || b.includeBody === 'false') {
+          filter.includeBody = b.includeBody === 'true'
+        } else {
+          return fail(400, 'includeBody must be a boolean')
+        }
+      }
+      if (b?.reportId !== undefined && b.reportId !== null && b.reportId !== '') {
+        const raw = b.reportId
+        const validType = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')
+        const n = validType ? Number(raw) : Number.NaN
+        if (!Number.isSafeInteger(n) || n === 0) {
+          return fail(400, 'reportId must be a non-zero integer')
+        }
+        filter.reportId = n
       }
       return { deliverables: d.inspect.deliverables(filter) }
     },

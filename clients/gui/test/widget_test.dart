@@ -9181,11 +9181,6 @@ void main() {
           find.byKey(const Key('shell.cron.item.daily-digest')),
           findsOneWidget,
         );
-        expect(
-          find.byKey(const Key('shell.cron.nextRunsPreview')),
-          findsOneWidget,
-        );
-        expect(find.textContaining('1. '), findsOneWidget);
 
         // Trigger run-now from list tile and confirm dialog.
         await tester.tap(
@@ -9196,6 +9191,17 @@ void main() {
         await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('cron/run-now:daily-digest'));
+
+        // Open detail view to verify next-runs preview, then go back to list.
+        await tester.tap(find.byKey(const Key('shell.cron.item.daily-digest')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.cron.nextRunsPreview')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('1. '), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.cron.detail.back')));
+        await tester.pumpAndSettle();
 
         // Create a new custom Cron job.
         await tester.tap(find.byKey(const Key('shell.cron.newButton')));
@@ -9218,6 +9224,7 @@ void main() {
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.saveButton')),
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.saveButton')));
         await tester.pumpAndSettle();
 
@@ -9227,10 +9234,13 @@ void main() {
           findsOneWidget,
         );
 
-        // Delete ci-watch via shared confirmation dialog (cancel first, then confirm).
+        // Open ci-watch detail and delete via shared confirmation dialog (cancel first, then confirm).
+        await tester.tap(find.byKey(const Key('shell.cron.item.ci-watch')));
+        await tester.pumpAndSettle();
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.deleteButton')),
         );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.deleteButton')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
@@ -9247,10 +9257,14 @@ void main() {
         expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
         expect(fake.calls, isNot(contains('cron/delete:ci-watch')));
         expect(
-          find.byKey(const Key('shell.cron.item.ci-watch')),
+          find.byKey(const Key('shell.cron.detail.ci-watch')),
           findsOneWidget,
         );
 
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.cron.deleteButton')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.cron.deleteButton')));
         await tester.pumpAndSettle();
         await tester.tap(

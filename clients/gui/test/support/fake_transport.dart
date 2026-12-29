@@ -467,9 +467,32 @@ class FakeTransport implements SuperAgentTransport {
     return currentHealth;
   }
 
+  final List<({bool includeArchived, List<String>? ticketIds})> ticketQueryLog =
+      [];
+
   @override
-  Future<List<TicketSummary>> tickets() async {
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
     calls.add('tickets');
+    ticketQueryLog.add((
+      includeArchived: includeArchived,
+      ticketIds: ticketIds == null
+          ? null
+          : List<String>.unmodifiable(ticketIds),
+    ));
+    if (ticketIds != null) {
+      final wanted = ticketIds.toSet();
+      return List.unmodifiable(
+        currentTickets.where((t) => wanted.contains(t.id)),
+      );
+    }
+    if (!includeArchived) {
+      return List.unmodifiable(
+        currentTickets.where((t) => !t.phase.isArchived),
+      );
+    }
     return List.unmodifiable(currentTickets);
   }
 
@@ -2278,16 +2301,47 @@ class FakeTransport implements SuperAgentTransport {
     }
   }
 
+  final List<({String? ticketId, int? limit, bool? includeBody, int? reportId})>
+  deliverablesCalls = [];
+
   @override
-  Future<List<DeliverableView>> deliverables({String? ticketId}) async {
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  }) async {
     calls.add('deliverables:${ticketId ?? '*'}');
+    deliverablesCalls.add((
+      ticketId: ticketId,
+      limit: limit,
+      includeBody: includeBody,
+      reportId: reportId,
+    ));
     if (deliverablesError != null) {
       throw deliverablesError!;
     }
-    if (ticketId == null || ticketId.isEmpty) {
-      return List.unmodifiable(currentDeliverables);
+    Iterable<DeliverableView> items = currentDeliverables;
+    if (reportId != null) {
+      items = items.where((d) => d.reportId == reportId);
+    } else if (ticketId != null && ticketId.isNotEmpty) {
+      items = items.where((d) => d.ticketId == ticketId);
     }
-    return currentDeliverables.where((d) => d.ticketId == ticketId).toList();
+    if (limit != null && limit > 0) {
+      items = items.take(limit);
+    }
+    if (includeBody == false) {
+      return items
+          .map(
+            (d) => d.copyWithBody(
+              null,
+              hasBody:
+                  d.hasBody || (d.body != null && d.body!.trim().isNotEmpty),
+            ),
+          )
+          .toList();
+    }
+    return List.unmodifiable(items.toList());
   }
 
   @override
