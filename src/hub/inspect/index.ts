@@ -13,6 +13,7 @@ import {
   type DeliverableSourceSession,
   type DeliverableView,
   type DeliverableViewKind,
+  type TicketFilter,
   type TicketPollState,
   type TicketView,
 } from './views.ts'
@@ -66,10 +67,16 @@ export interface InspectCtx {
   projects?: ProjectConfig[]
 }
 
-export type { DeliverableFilter, DeliverableSourceSession, DeliverableViewKind, TicketPollState }
+export type {
+  DeliverableFilter,
+  DeliverableSourceSession,
+  DeliverableViewKind,
+  TicketFilter,
+  TicketPollState,
+}
 
 export interface Inspector {
-  tickets(opts?: { initiator?: string }): TicketView[]
+  tickets(opts?: TicketFilter): TicketView[]
   ticket(id: string): TicketView | undefined
   ticketPollState(id: string): TicketPollState | undefined
   deliverables(ticketIdOrFilter?: string | DeliverableFilter): DeliverableView[]
