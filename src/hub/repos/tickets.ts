@@ -1172,26 +1172,34 @@ export function listTicketInputsWithTriggers(
   db: Db,
   ticketId: string,
   afterId?: number,
-): { id: number; item: ContextItem; receivedAt: number | null; triggerData: string | null }[] {
+): {
+  id: number
+  item: ContextItem
+  assignmentId: string | null
+  receivedAt: number | null
+  triggerData: string | null
+}[] {
   const rows = (afterId !== undefined
     ? db
         .prepare(
-          'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
+          'SELECT i.id, i.item, i.assignment_id, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? AND i.id > ? ORDER BY i.id',
         )
         .all(ticketId, afterId)
     : db
         .prepare(
-          'SELECT i.id, i.item, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
+          'SELECT i.id, i.item, i.assignment_id, t.received_at, t.data AS trigger_data FROM input i LEFT JOIN trigger t ON t.id = i.trigger_id WHERE i.ticket_id = ? ORDER BY i.id',
         )
         .all(ticketId)) as unknown as {
     id: number
     item: string
+    assignment_id: string | null
     received_at: number | null
     trigger_data: string | null
   }[]
   return rows.map((r) => ({
     id: r.id,
     item: JSON.parse(r.item) as ContextItem,
+    assignmentId: r.assignment_id,
     receivedAt: r.received_at,
     triggerData: r.trigger_data,
   }))

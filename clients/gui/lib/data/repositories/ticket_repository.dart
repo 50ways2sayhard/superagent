@@ -49,6 +49,10 @@ abstract interface class TicketRepository {
   Future<void> archiveTicket({required String ticketId, String? reason});
   Future<void> unarchiveTicket({required String ticketId});
   Future<TicketCheckpointsSnapshot> checkpoints(String ticketId);
+  Future<TicketCheckpointDiff> checkpointDiff({
+    required String ticketId,
+    required String checkpointId,
+  });
   Future<TicketRewindResult> rewindTicket({
     required String ticketId,
     String? checkpointId,
@@ -195,6 +199,15 @@ class TransportTicketRepository implements TicketRepository {
   @override
   Future<TicketCheckpointsSnapshot> checkpoints(String ticketId) =>
       _transport.ticketCheckpoints(ticketId);
+
+  @override
+  Future<TicketCheckpointDiff> checkpointDiff({
+    required String ticketId,
+    required String checkpointId,
+  }) => _transport.ticketCheckpointDiff(
+    ticketId: ticketId,
+    checkpointId: checkpointId,
+  );
 
   @override
   Future<TicketRewindResult> rewindTicket({

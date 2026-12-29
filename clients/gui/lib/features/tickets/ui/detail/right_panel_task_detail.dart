@@ -201,6 +201,54 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     return widget.gov.avatarForRole(roleName);
   }
 
+  /// Resolves the turn checkpoint captured when [item] triggered an agent turn,
+  /// using exact `assignmentId` linkage when available and falling back to
+  /// chronological turn window matching.
+  TicketCheckpointView? _checkpointForUserMessage(
+    ConversationItemView item,
+    List<ConversationItemView> items,
+    TicketDetailState detail,
+  ) {
+    if (!item.isPerson || !detail.checkpointsIsGitWorkspace) return null;
+    final turnCheckpoints =
+        detail.checkpoints.where((cp) => !cp.isPreRewind).toList()
+          ..sort((a, b) {
+            final cmp = a.createdAt.compareTo(b.createdAt);
+            return cmp != 0 ? cmp : a.id.compareTo(b.id);
+          });
+    if (turnCheckpoints.isEmpty) return null;
+
+    // 1. Direct match via TicketInput.assignmentId.
+    final trimmed = item.text.trim();
+    for (final input in detail.inputs) {
+      if (input.at == item.at && input.text.trim() == trimmed) {
+        final aid = input.assignmentId;
+        if (aid != null && aid.isNotEmpty) {
+          for (final cp in turnCheckpoints) {
+            if (cp.assignmentId == aid) return cp;
+          }
+        }
+        break;
+      }
+    }
+
+    // 2. Chronological turn window match: earliest turn checkpoint captured
+    //    between this user message and the next user message.
+    final personItems = items.where((i) => i.isPerson).toList();
+    final idx = personItems.indexWhere((i) => i.id == item.id);
+    if (idx == -1) return null;
+    final nextPersonAt = idx + 1 < personItems.length
+        ? personItems[idx + 1].at
+        : null;
+    for (final cp in turnCheckpoints) {
+      if (cp.createdAt >= item.at - 1000 &&
+          (nextPersonAt == null || cp.createdAt < nextPersonAt)) {
+        return cp;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
@@ -402,6 +450,11 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                   ),
             itemBuilder: (itemCtx, item, _) {
               final replyTarget = _replyTargetFor(item);
+              final matchedCheckpoint = _checkpointForUserMessage(
+                item,
+                items,
+                detail,
+              );
               final bubble = ConversationBubble(
                 item: item,
                 avatar: _roleAvatarFor(item.role),
@@ -413,6 +466,14 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     _composerController.selectReplyTarget(replyTarget),
                 quoteTarget: replyTarget,
                 replyButtonKey: Key('shell.rightPanel.reply.${item.id}'),
+                rewindButtonKey: Key('shell.rightPanel.rewind.${item.id}'),
+                onRewindToHere: matchedCheckpoint == null || detail.rewinding
+                    ? null
+                    : () => showCheckpointRewindDialog(
+                        context,
+                        ticket: t,
+                        initialCheckpointId: matchedCheckpoint.id,
+                      ),
               );
               final turnSteps = turns.byItem[item.id];
               return _scrollCoordinator.wrapTarget(

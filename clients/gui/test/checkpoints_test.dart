@@ -6,6 +6,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/conversation/ui/conversation_bubble.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/checkpoint_rewind_dialog.dart';
@@ -66,6 +67,43 @@ void main() {
       });
       expect(rewind.restoredCheckpoint.id, 'cp_1');
       expect(rewind.safetyCheckpoint.isPreRewind, true);
+
+      final diff = TicketCheckpointDiff.fromJson({
+        'ticketId': 'T-1234abcd',
+        'checkpointId': 'cp_1',
+        'totalAdditions': 14,
+        'totalDeletions': 3,
+        'truncated': true,
+        'files': [
+          {
+            'path': 'src/auth/client.ts',
+            'status': 'modified',
+            'additions': 14,
+            'deletions': 3,
+            'binary': false,
+            'diff': '@@ -1,2 +1,2 @@\n-old\n+new\n',
+            'truncated': false,
+          },
+          {
+            'path': 'assets/logo.png',
+            'status': 'added',
+            'additions': 0,
+            'deletions': 0,
+            'binary': true,
+            'diff': '',
+            'truncated': false,
+          },
+        ],
+      });
+      expect(diff.ticketId, 'T-1234abcd');
+      expect(diff.checkpointId, 'cp_1');
+      expect(diff.totalAdditions, 14);
+      expect(diff.totalDeletions, 3);
+      expect(diff.truncated, true);
+      expect(diff.files, hasLength(2));
+      expect(diff.files[0].statusCode, 'M');
+      expect(diff.files[1].statusCode, 'A');
+      expect(diff.files[1].binary, true);
     });
   });
 
@@ -254,5 +292,174 @@ void main() {
       // Confirm dialog must not open because restore button is disabled while working.
       expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
     });
+
+    testWidgets(
+      'pre-selects initialCheckpointId, renders two-pane diff preview, switches files, and shows binary & truncation notices',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        const ticket = TicketSummary(
+          id: 'T-diff1',
+          shortName: 'diff-demo',
+          phase: TicketPhase.personReview,
+        );
+        final env = await setupBlocs(tester, ticket: ticket);
+        env.fake.checkpointsByTicket['T-diff1'] =
+            const TicketCheckpointsSnapshot(
+              ticketId: 'T-diff1',
+              isGitWorkspace: true,
+              hasUncommittedChanges: true,
+              checkpoints: [
+                TicketCheckpointView(
+                  id: 'cp_latest',
+                  ticketId: 'T-diff1',
+                  assignmentId: 'A-2',
+                  ref: 'refs/superagent/checkpoints/T-diff1/cp_latest',
+                  kind: 'turn',
+                  filesChanged: true,
+                  changedFileCount: 1,
+                  promptSnippet: 'Fix OAuth token refresh loop',
+                  createdAt: 1730000100000,
+                ),
+                TicketCheckpointView(
+                  id: 'cp_earlier',
+                  ticketId: 'T-diff1',
+                  assignmentId: 'A-1',
+                  ref: 'refs/superagent/checkpoints/T-diff1/cp_earlier',
+                  kind: 'turn',
+                  filesChanged: true,
+                  changedFileCount: 2,
+                  promptSnippet: 'Add retry backoff to API client',
+                  createdAt: 1730000000000,
+                ),
+              ],
+            );
+        env.fake.checkpointDiffsByKey['T-diff1:cp_earlier'] =
+            const TicketCheckpointDiff(
+              ticketId: 'T-diff1',
+              checkpointId: 'cp_earlier',
+              totalAdditions: 2,
+              totalDeletions: 1,
+              truncated: true,
+              files: [
+                CheckpointDiffFile(
+                  path: 'src/auth/client.ts',
+                  status: 'modified',
+                  additions: 2,
+                  deletions: 1,
+                  diff:
+                      '@@ -42,2 +42,3 @@\n'
+                      ' async request() {\n'
+                      '-  return fetch();\n'
+                      '+  return withBackoff(fetch);\n'
+                      '+  // retried\n',
+                ),
+                CheckpointDiffFile(
+                  path: 'assets/icon.png',
+                  status: 'added',
+                  additions: 0,
+                  deletions: 0,
+                  binary: true,
+                ),
+              ],
+            );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: BlocProvider<TicketDetailBloc>.value(
+                value: env.detail,
+                child: Builder(
+                  builder: (ctx) => Center(
+                    child: FButton(
+                      key: const Key('test.openRewindPreselected'),
+                      onPress: () => showCheckpointRewindDialog(
+                        ctx,
+                        ticket: ticket,
+                        initialCheckpointId: 'cp_earlier',
+                      ),
+                      child: const Text('回退到此'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.byKey(const Key('test.openRewindPreselected')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('shell.rewindDialog')), findsOneWidget);
+        expect(find.text('Fix OAuth token refresh loop'), findsOneWidget);
+        expect(find.text('Add retry backoff to API client'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.rewindDialog.restore.cp_earlier')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.rewindDialog.diffTruncated')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.rewindDialog.codeOnlyNotice')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('withBackoff(fetch)'), findsOneWidget);
+
+        // Clicking binary file switches right-pane preview to binary notice.
+        await tester.tap(
+          find.byKey(const Key('shell.rewindDialog.diffFile.assets/icon.png')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.rewindDialog.binaryNotice')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'ConversationBubble exposes optional inline rewind action button',
+      (tester) async {
+        var rewindTapped = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: Scaffold(
+                body: Center(
+                  child: ConversationBubble(
+                    item: const ConversationItemView(
+                      id: 1,
+                      author: 'alice',
+                      speaker: 'person',
+                      text: 'Add retry backoff to API client',
+                      at: 1730000000000,
+                    ),
+                    rewindButtonKey: const Key('test.inlineRewind'),
+                    onRewindToHere: () => rewindTapped = true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final btn = find.byKey(const Key('test.inlineRewind'));
+        expect(btn, findsOneWidget);
+        await tester.tap(btn);
+        await tester.pumpAndSettle();
+        expect(rewindTapped, isTrue);
+      },
+    );
   });
 }

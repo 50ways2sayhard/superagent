@@ -7,12 +7,19 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, rmdirSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import type { CheckpointCaptured, CheckpointKind } from '../../protocol/assignment.ts'
+import type {
+  CheckpointCaptured,
+  CheckpointDiffFile,
+  CheckpointFileStatus,
+  CheckpointKind,
+} from '../../protocol/assignment.ts'
 import { cleanEnv } from './agents/cli-agent.ts'
 
 const execFileAsync = promisify(execFile)
 
 export const CHECKPOINT_REF_PREFIX = 'refs/superagent/checkpoints/'
+
+export const DEFAULT_CHECKPOINT_DIFF_MAX_BYTES = 256 * 1024
 
 const GIT_MAX_BUFFER = 32 * 1024 * 1024
 
@@ -101,6 +108,371 @@ export async function computeWorkingTreeSha(dir: string): Promise<string | null>
     const treeSha = (await runGit(repoRoot, ['write-tree'], { GIT_INDEX_FILE: indexFile })).trim()
     return treeSha || null
   })
+}
+
+export async function countTreeChangedFiles(
+  dir: string,
+  fromTreeSha: string,
+  toTreeSha: string,
+): Promise<number | null> {
+  if (fromTreeSha === toTreeSha) return 0
+  const repoRoot = await resolveGitRepoRoot(dir)
+  if (!repoRoot) return null
+  try {
+    const out = await runGit(repoRoot, [
+      'diff-tree',
+      '--no-commit-id',
+      '--name-only',
+      '-r',
+      '-z',
+      '--no-renames',
+      fromTreeSha,
+      toTreeSha,
+    ])
+    if (!out) return 0
+    return out.split('\0').filter((p) => p.length > 0).length
+  } catch {
+    return null
+  }
+}
+
+function mapGitStatus(code: string): CheckpointFileStatus {
+  const ch = code.charAt(0).toUpperCase()
+  if (ch === 'A') return 'added'
+  if (ch === 'D') return 'deleted'
+  return 'modified'
+}
+
+function parseNameStatusZ(raw: string): Map<string, CheckpointFileStatus> {
+  const map = new Map<string, CheckpointFileStatus>()
+  if (!raw) return map
+  const parts = raw.split('\0')
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const status = parts[i]
+    const path = parts[i + 1]
+    if (!status || !path) continue
+    map.set(path, mapGitStatus(status))
+  }
+  return map
+}
+
+interface NumstatEntry {
+  path: string
+  additions: number
+  deletions: number
+  binary: boolean
+}
+
+function parseNumstatZ(raw: string): NumstatEntry[] {
+  const entries: NumstatEntry[] = []
+  if (!raw) return entries
+  const parts = raw.split('\0')
+  for (const part of parts) {
+    if (!part) continue
+    const firstTab = part.indexOf('\t')
+    if (firstTab === -1) continue
+    const secondTab = part.indexOf('\t', firstTab + 1)
+    if (secondTab === -1) continue
+    const addRaw = part.slice(0, firstTab)
+    const delRaw = part.slice(firstTab + 1, secondTab)
+    const path = part.slice(secondTab + 1)
+    if (!path) continue
+    const binary = addRaw === '-' && delRaw === '-'
+    entries.push({
+      path,
+      additions: binary ? 0 : Math.max(0, Number.parseInt(addRaw, 10) || 0),
+      deletions: binary ? 0 : Math.max(0, Number.parseInt(delRaw, 10) || 0),
+      binary,
+    })
+  }
+  return entries
+}
+
+function extractHunksFromFileDiff(rawFileDiff: string): string {
+  const normalized = rawFileDiff.replace(/\r\n/g, '\n')
+  const hunkIdx = normalized.indexOf('\n@@ ')
+  if (hunkIdx !== -1) {
+    return normalized.slice(hunkIdx + 1).trimEnd()
+  }
+  if (normalized.startsWith('@@ ')) {
+    return normalized.trimEnd()
+  }
+  return ''
+}
+
+function splitBatchUnifiedDiff(raw: string): Map<string, string> {
+  const out = new Map<string, string>()
+  if (!raw) return out
+  const sections = raw.split(/^diff --git /m)
+  for (const section of sections) {
+    if (!section.trim()) continue
+    const nl = section.indexOf('\n')
+    const header = nl === -1 ? section : section.slice(0, nl)
+    // With core.quotePath=false and --no-renames, header is `a/<path> b/<path>`.
+    const match = /^a\/(.+) b\/(.+)$/.exec(header)
+    if (!match) continue
+    // Split on the midpoint if paths match: a/<p> b/<p>
+    const full = header
+    const sep = ' b/'
+    let path: string | null = null
+    let searchFrom = 2
+    while (searchFrom < full.length) {
+      const idx = full.indexOf(sep, searchFrom)
+      if (idx === -1) break
+      const left = full.slice(2, idx)
+      const right = full.slice(idx + sep.length)
+      if (left === right) {
+        path = left
+        break
+      }
+      searchFrom = idx + 1
+    }
+    if (!path) path = match[2]
+    out.set(path, extractHunksFromFileDiff(section))
+  }
+  return out
+}
+
+function truncateUtf8ByLine(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  if (maxBytes <= 0) return { text: '', truncated: text.length > 0 }
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return { text, truncated: false }
+  const lines = text.split('\n')
+  const kept: string[] = []
+  let used = 0
+  for (const line of lines) {
+    const lineBytes = Buffer.byteLength(kept.length > 0 ? `\n${line}` : line, 'utf8')
+    if (used + lineBytes > maxBytes) {
+      break
+    }
+    kept.push(line)
+    used += lineBytes
+  }
+  return { text: kept.join('\n'), truncated: true }
+}
+
+export async function diffGitCheckpoint(args: {
+  workspaceDir: string
+  ref: string
+  maxBytes?: number
+}): Promise<
+  | {
+      ok: true
+      files: CheckpointDiffFile[]
+      totalAdditions: number
+      totalDeletions: number
+      truncated: boolean
+    }
+  | { ok: false; error: string }
+> {
+  if (!isValidCheckpointRef(args.ref)) {
+    return { ok: false, error: `invalid checkpoint ref: ${args.ref}` }
+  }
+  const repoRoot = await resolveGitRepoRoot(args.workspaceDir)
+  if (!repoRoot) {
+    return { ok: false, error: `workspace is not a Git repository: ${args.workspaceDir}` }
+  }
+  let targetTreeSha: string
+  try {
+    targetTreeSha = (await runGit(repoRoot, ['rev-parse', '--verify', `${args.ref}^{tree}`])).trim()
+  } catch {
+    return { ok: false, error: `checkpoint ref not found: ${args.ref}` }
+  }
+
+  const maxBytes =
+    args.maxBytes !== undefined && Number.isFinite(args.maxBytes) && args.maxBytes >= 0
+      ? Math.floor(args.maxBytes)
+      : DEFAULT_CHECKPOINT_DIFF_MAX_BYTES
+
+  try {
+    return await withTempIndex(async (currentIndex) => {
+      await populateWorkingTreeIndex(repoRoot, currentIndex)
+      const currentTreeSha = (
+        await runGit(repoRoot, ['write-tree'], { GIT_INDEX_FILE: currentIndex })
+      ).trim()
+
+      if (targetTreeSha === currentTreeSha) {
+        return {
+          ok: true as const,
+          files: [],
+          totalAdditions: 0,
+          totalDeletions: 0,
+          truncated: false,
+        }
+      }
+
+      const [nameStatusRaw, numstatRaw] = await Promise.all([
+        runGit(repoRoot, [
+          'diff-tree',
+          '-r',
+          '--no-commit-id',
+          '--name-status',
+          '-z',
+          '--no-renames',
+          targetTreeSha,
+          currentTreeSha,
+        ]),
+        runGit(repoRoot, [
+          'diff-tree',
+          '-r',
+          '--no-commit-id',
+          '--numstat',
+          '-z',
+          '--no-renames',
+          targetTreeSha,
+          currentTreeSha,
+        ]),
+      ])
+
+      const statusMap = parseNameStatusZ(nameStatusRaw)
+      const numstats = parseNumstatZ(numstatRaw)
+      const numstatByPath = new Map(numstats.map((n) => [n.path, n]))
+
+      // Preserve deterministic order from name-status (sorted by path).
+      const orderedPaths =
+        statusMap.size > 0 ? Array.from(statusMap.keys()) : numstats.map((n) => n.path)
+
+      const nonBinaryPaths: string[] = []
+      let estimatedChangedLines = 0
+      for (const p of orderedPaths) {
+        const ns = numstatByPath.get(p)
+        if (!ns?.binary) {
+          nonBinaryPaths.push(p)
+          estimatedChangedLines += (ns?.additions ?? 0) + (ns?.deletions ?? 0)
+        }
+      }
+
+      let batchDiffs: Map<string, string> | null = null
+      if (
+        nonBinaryPaths.length > 0 &&
+        nonBinaryPaths.length <= 100 &&
+        estimatedChangedLines <= 12000
+      ) {
+        try {
+          const rawBatch = await runGit(repoRoot, [
+            '-c',
+            'core.quotePath=false',
+            'diff',
+            '--no-ext-diff',
+            '--no-color',
+            '--no-renames',
+            '-U3',
+            targetTreeSha,
+            currentTreeSha,
+            '--',
+            ...nonBinaryPaths,
+          ])
+          batchDiffs = splitBatchUnifiedDiff(rawBatch)
+        } catch {
+          batchDiffs = null
+        }
+      }
+
+      let remainingBytes = maxBytes
+      let overallTruncated = false
+      let totalAdditions = 0
+      let totalDeletions = 0
+      const files: CheckpointDiffFile[] = []
+
+      for (const path of orderedPaths) {
+        const status = statusMap.get(path) ?? 'modified'
+        const ns = numstatByPath.get(path)
+        const binary = ns?.binary ?? false
+        const additions = ns?.additions ?? 0
+        const deletions = ns?.deletions ?? 0
+        totalAdditions += additions
+        totalDeletions += deletions
+
+        if (binary) {
+          files.push({
+            path,
+            status,
+            additions: 0,
+            deletions: 0,
+            binary: true,
+            diff: '',
+            truncated: false,
+          })
+          continue
+        }
+
+        if (remainingBytes <= 0) {
+          overallTruncated = true
+          files.push({
+            path,
+            status,
+            additions,
+            deletions,
+            binary: false,
+            diff: '',
+            truncated: true,
+          })
+          continue
+        }
+
+        let fileDiff: string
+        if (batchDiffs !== null && batchDiffs.has(path)) {
+          fileDiff = batchDiffs.get(path) ?? ''
+        } else {
+          try {
+            const rawSingle = await runGit(repoRoot, [
+              '-c',
+              'core.quotePath=false',
+              'diff',
+              '--no-ext-diff',
+              '--no-color',
+              '--no-renames',
+              '-U3',
+              targetTreeSha,
+              currentTreeSha,
+              '--',
+              path,
+            ])
+            fileDiff = extractHunksFromFileDiff(rawSingle)
+          } catch {
+            overallTruncated = true
+            files.push({
+              path,
+              status,
+              additions,
+              deletions,
+              binary: false,
+              diff: '',
+              truncated: true,
+            })
+            continue
+          }
+        }
+
+        const bounded = truncateUtf8ByLine(fileDiff, remainingBytes)
+        const usedBytes = Buffer.byteLength(bounded.text, 'utf8')
+        remainingBytes = Math.max(0, remainingBytes - usedBytes)
+        if (bounded.truncated) {
+          overallTruncated = true
+          remainingBytes = 0
+        }
+
+        files.push({
+          path,
+          status,
+          additions,
+          deletions,
+          binary: false,
+          diff: bounded.text,
+          truncated: bounded.truncated,
+        })
+      }
+
+      return {
+        ok: true as const,
+        files,
+        totalAdditions,
+        totalDeletions,
+        truncated: overallTruncated,
+      }
+    })
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
 }
 
 export async function hasGitUncommittedChanges(dir: string): Promise<boolean> {

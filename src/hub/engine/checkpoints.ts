@@ -1,5 +1,9 @@
 // Hub checkpoint listing, retention cleanup, and workspace rewind orchestration.
-import type { CheckpointView, ProjectWorkspace } from '../../protocol/assignment.ts'
+import type {
+  CheckpointDiffFile,
+  CheckpointView,
+  ProjectWorkspace,
+} from '../../protocol/assignment.ts'
 import { hasActiveAssignment } from '../repos/assignments.ts'
 import {
   MAX_CHECKPOINTS_PER_TICKET,
@@ -32,6 +36,18 @@ export type RewindTicketResult =
       ticketId: string
       restoredCheckpoint: CheckpointView
       safetyCheckpoint: CheckpointView
+    }
+  | { ok: false; status: number; error: string }
+
+export type DiffCheckpointResult =
+  | {
+      ok: true
+      ticketId: string
+      checkpointId: string
+      files: CheckpointDiffFile[]
+      totalAdditions: number
+      totalDeletions: number
+      truncated: boolean
     }
   | { ok: false; status: number; error: string }
 
@@ -108,6 +124,59 @@ export async function listTicketCheckpointsView(
     isGitWorkspace: gitInfo.isGitWorkspace,
     hasUncommittedChanges: gitInfo.hasUncommittedChanges,
     checkpoints: snapshot.rows.map(toCheckpointView),
+  }
+}
+
+export async function diffTicketCheckpoint(
+  c: Ctx,
+  ticketId: string,
+  checkpointId: string,
+  by: { login: string; admin: boolean; scope?: string },
+): Promise<DiffCheckpointResult> {
+  const precheck = tx(c.db, () => {
+    const row = getTicketMeta(c.db, ticketId)
+    if (!row) return { ok: false as const, status: 404, error: 'no such ticket' }
+    const placement = getTicketPlacementRaw<TicketPlacement>(c.db, ticketId) ?? undefined
+    const canRead = by.admin || by.scope === 'readonly_debug' || placement?.initiator === by.login
+    if (!canRead) {
+      return {
+        ok: false as const,
+        status: 403,
+        error: 'only the person who asked or an admin can view checkpoints',
+      }
+    }
+    const target = getTicketCheckpoint(c.db, ticketId, checkpointId)
+    if (!target) {
+      return {
+        ok: false as const,
+        status: 404,
+        error: `checkpoint not found: ${checkpointId}`,
+      }
+    }
+    return { ok: true as const, target }
+  })
+  if (!precheck.ok) return precheck
+
+  if (!c.executor.diffCheckpoint) {
+    return { ok: false, status: 501, error: 'checkpoint diff is not supported by this executor' }
+  }
+
+  const diffRes = await c.executor.diffCheckpoint({
+    workspaceDir: precheck.target.workspaceDir,
+    ref: precheck.target.ref,
+  })
+  if (!diffRes.ok) {
+    return { ok: false, status: 500, error: diffRes.error }
+  }
+
+  return {
+    ok: true,
+    ticketId,
+    checkpointId: precheck.target.id,
+    files: diffRes.files,
+    totalAdditions: diffRes.totalAdditions,
+    totalDeletions: diffRes.totalDeletions,
+    truncated: diffRes.truncated,
   }
 }
 
@@ -210,6 +279,8 @@ export async function rewindTicketWorkspace(
     workspaceDir: safety.workspaceDir,
     kind: 'pre_rewind',
     filesChanged: null,
+    changedFileCount: null,
+    promptSnippet: null,
     createdAt: safety.createdAt,
   }
 

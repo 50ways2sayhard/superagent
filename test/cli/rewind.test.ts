@@ -63,11 +63,54 @@ test('superagent checkpoints and rewind list checkpoints and restore a Git works
   assert.equal(listed.code, 0, listed.err)
   const parsed = JSON.parse(listed.out) as {
     isGitWorkspace: boolean
-    checkpoints: { id: string; kind: string; filesChanged?: boolean }[]
+    checkpoints: {
+      id: string
+      kind: string
+      filesChanged?: boolean
+      changedFileCount?: number
+      promptSnippet?: string
+    }[]
   }
   assert.equal(parsed.isGitWorkspace, true)
   assert.equal(parsed.checkpoints.length, 1)
   assert.equal(parsed.checkpoints[0].filesChanged, true)
+  assert.equal(parsed.checkpoints[0].changedFileCount, 2)
+  assert.match(parsed.checkpoints[0].promptSnippet ?? '', /edit main\.txt/)
+
+  const listedHuman = await sa(['checkpoints', ticketId], env)
+  assert.equal(listedHuman.code, 0, listedHuman.err)
+  assert.match(listedHuman.out, /files=2 files/)
+  assert.match(listedHuman.out, /edit main\.txt/)
+
+  const diffJsonRes = await sa(
+    ['checkpoints', ticketId, '--diff', parsed.checkpoints[0].id, '--json'],
+    env,
+  )
+  assert.equal(diffJsonRes.code, 0, diffJsonRes.err)
+  const diffJson = JSON.parse(diffJsonRes.out) as {
+    ticketId: string
+    checkpointId: string
+    files: { path: string; status: string; additions: number; deletions: number; diff: string }[]
+    totalAdditions: number
+    totalDeletions: number
+    truncated: boolean
+  }
+  assert.equal(diffJson.ticketId, ticketId)
+  assert.equal(diffJson.checkpointId, parsed.checkpoints[0].id)
+  assert.equal(diffJson.files.length, 2)
+  const mainFile = diffJson.files.find((f) => f.path === 'main.txt')
+  const extraFile = diffJson.files.find((f) => f.path === 'extra.txt')
+  assert.ok(mainFile)
+  assert.equal(mainFile.status, 'modified')
+  assert.ok(extraFile)
+  assert.equal(extraFile.status, 'added')
+
+  const diffHuman = await sa(['checkpoints', ticketId, '--diff', parsed.checkpoints[0].id], env)
+  assert.equal(diffHuman.code, 0, diffHuman.err)
+  assert.match(diffHuman.out, /M main\.txt/)
+  assert.match(diffHuman.out, /A extra\.txt/)
+  assert.match(diffHuman.out, /-original/)
+  assert.match(diffHuman.out, /\+modified-by-agent/)
 
   const rewound = await sa(['rewind', ticketId, '--yes', '--json'], env)
   assert.equal(rewound.code, 0, rewound.err)

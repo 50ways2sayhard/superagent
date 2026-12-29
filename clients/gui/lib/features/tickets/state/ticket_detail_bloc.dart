@@ -156,6 +156,10 @@ class TicketDetailState extends Equatable {
   final bool loadingCheckpoints;
   final bool rewinding;
   final String? checkpointsError;
+  final Map<String, TicketCheckpointDiff> checkpointDiffs;
+  final String? loadingCheckpointDiffId;
+  final String? checkpointDiffError;
+  final String? checkpointDiffErrorId;
   final Set<String> submittedFeedbackLabels;
   final String? lastFeedbackLabel;
 
@@ -201,6 +205,10 @@ class TicketDetailState extends Equatable {
     this.loadingCheckpoints = false,
     this.rewinding = false,
     this.checkpointsError,
+    this.checkpointDiffs = const {},
+    this.loadingCheckpointDiffId,
+    this.checkpointDiffError,
+    this.checkpointDiffErrorId,
     this.submittedFeedbackLabels = const {},
     this.lastFeedbackLabel,
     this.actionOutcomeNonce = 0,
@@ -257,6 +265,12 @@ class TicketDetailState extends Equatable {
     bool? rewinding,
     String? checkpointsError,
     bool clearCheckpointsError = false,
+    Map<String, TicketCheckpointDiff>? checkpointDiffs,
+    String? loadingCheckpointDiffId,
+    bool clearLoadingCheckpointDiffId = false,
+    String? checkpointDiffError,
+    String? checkpointDiffErrorId,
+    bool clearCheckpointDiffError = false,
     Set<String>? submittedFeedbackLabels,
     String? lastFeedbackLabel,
     bool clearLastFeedback = false,
@@ -314,6 +328,16 @@ class TicketDetailState extends Equatable {
       checkpointsError: clearCheckpointsError
           ? null
           : (checkpointsError ?? this.checkpointsError),
+      checkpointDiffs: checkpointDiffs ?? this.checkpointDiffs,
+      loadingCheckpointDiffId: clearLoadingCheckpointDiffId
+          ? null
+          : (loadingCheckpointDiffId ?? this.loadingCheckpointDiffId),
+      checkpointDiffError: clearCheckpointDiffError
+          ? null
+          : (checkpointDiffError ?? this.checkpointDiffError),
+      checkpointDiffErrorId: clearCheckpointDiffError
+          ? null
+          : (checkpointDiffErrorId ?? this.checkpointDiffErrorId),
       submittedFeedbackLabels:
           submittedFeedbackLabels ?? this.submittedFeedbackLabels,
       lastFeedbackLabel: clearLastFeedback
@@ -362,6 +386,10 @@ class TicketDetailState extends Equatable {
     loadingCheckpoints,
     rewinding,
     checkpointsError,
+    checkpointDiffs,
+    loadingCheckpointDiffId,
+    checkpointDiffError,
+    checkpointDiffErrorId,
     submittedFeedbackLabels,
     lastFeedbackLabel,
     actionOutcomeNonce,
@@ -515,6 +543,21 @@ final class TicketCheckpointsRequested extends TicketDetailEvent {
 
   @override
   List<Object?> get props => [ticketId];
+}
+
+final class TicketCheckpointDiffRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String checkpointId;
+  final bool forceRefresh;
+
+  const TicketCheckpointDiffRequested({
+    required this.ticketId,
+    required this.checkpointId,
+    this.forceRefresh = false,
+  });
+
+  @override
+  List<Object?> get props => [ticketId, checkpointId, forceRefresh];
 }
 
 final class TicketRewindRequested extends TicketDetailEvent {
@@ -701,6 +744,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<TicketArchiveRequested>(_onArchiveRequested);
     on<TicketUnarchiveRequested>(_onUnarchiveRequested);
     on<TicketCheckpointsRequested>(_onCheckpointsRequested);
+    on<TicketCheckpointDiffRequested>(_onCheckpointDiffRequested);
     on<TicketRewindRequested>(_onRewindRequested);
     on<TicketFeedbackSubmitted>(_onFeedbackSubmitted);
     on<TicketRefreshRequested>(_onRefreshRequested);
@@ -797,6 +841,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       List<TraceEntryView> trace,
       List<DeliverableView> deliverables,
       WhyExplanation? why,
+      TicketCheckpointsSnapshot? checkpointsSnapshot,
     })
   >
   _loadTicket(TicketRepository client, String ticketId) async {
@@ -811,11 +856,15 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       client
           .deliverables(ticketId: ticketId)
           .then<List<DeliverableView>?>((v) => v, onError: (_, _) => null),
+      client
+          .checkpoints(ticketId)
+          .then<TicketCheckpointsSnapshot?>((v) => v, onError: (_, _) => null),
     ]);
     final conversation = results[0] as TicketConversation;
     final trace = (results[1] as List<TraceEntryView>?) ?? const [];
     final why = results[2] as WhyExplanation?;
     final deliverables = (results[3] as List<DeliverableView>?) ?? const [];
+    final checkpointsSnapshot = results[4] as TicketCheckpointsSnapshot?;
     return (
       msgs: conversation.messages,
       inputs: conversation.inputs,
@@ -824,6 +873,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       trace: trace,
       deliverables: deliverables,
       why: why,
+      checkpointsSnapshot: checkpointsSnapshot,
     );
   }
 
@@ -963,6 +1013,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         deliverables: loaded.deliverables,
         why: loaded.why,
         clearWhy: loaded.why == null,
+        checkpoints: loaded.checkpointsSnapshot?.checkpoints,
+        checkpointsIsGitWorkspace: loaded.checkpointsSnapshot?.isGitWorkspace,
+        checkpointsHasUncommittedChanges:
+            loaded.checkpointsSnapshot?.hasUncommittedChanges,
         isLoading: false,
       ),
     );
@@ -1549,9 +1603,18 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    emit(state.copyWith(loadingCheckpoints: true, clearCheckpointsError: true));
+    emit(
+      state.copyWith(
+        loadingCheckpoints: true,
+        clearCheckpointsError: true,
+        checkpointDiffs: const {},
+        clearLoadingCheckpointDiffId: true,
+        clearCheckpointDiffError: true,
+      ),
+    );
     try {
       final snapshot = await active.checkpoints(event.ticketId);
+      if (isClosed || !identical(_client, active)) return;
       if (state.openTicketId != event.ticketId) return;
       emit(
         state.copyWith(
@@ -1563,11 +1626,60 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ),
       );
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       if (state.openTicketId != event.ticketId) return;
       emit(
         state.copyWith(
           loadingCheckpoints: false,
           checkpointsError: formatHubError(e, fallbackPrefix: '加载检查点失败'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _onCheckpointDiffRequested(
+    TicketCheckpointDiffRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    if (!event.forceRefresh &&
+        state.checkpointDiffs.containsKey(event.checkpointId)) {
+      return;
+    }
+    emit(
+      state.copyWith(
+        loadingCheckpointDiffId: event.checkpointId,
+        clearCheckpointDiffError: true,
+      ),
+    );
+    try {
+      final diff = await active.checkpointDiff(
+        ticketId: event.ticketId,
+        checkpointId: event.checkpointId,
+      );
+      if (isClosed || !identical(_client, active)) return;
+      if (state.openTicketId != event.ticketId) return;
+      final nextDiffs = Map<String, TicketCheckpointDiff>.from(
+        state.checkpointDiffs,
+      )..[event.checkpointId] = diff;
+      emit(
+        state.copyWith(
+          checkpointDiffs: nextDiffs,
+          clearLoadingCheckpointDiffId:
+              state.loadingCheckpointDiffId == event.checkpointId,
+          clearCheckpointDiffError: true,
+        ),
+      );
+    } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
+      if (state.openTicketId != event.ticketId) return;
+      emit(
+        state.copyWith(
+          clearLoadingCheckpointDiffId:
+              state.loadingCheckpointDiffId == event.checkpointId,
+          checkpointDiffError: formatHubError(e, fallbackPrefix: '加载变更预览失败'),
+          checkpointDiffErrorId: event.checkpointId,
         ),
       );
     }
@@ -1586,11 +1698,13 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         checkpointId: event.checkpointId,
       );
       final snapshot = await active.checkpoints(event.ticketId);
+      if (isClosed || !identical(_client, active)) return;
       await Future.wait([
         _board.refresh(active),
         if (state.openTicketId == event.ticketId)
           _reload(active, event.ticketId, emit),
       ]);
+      if (isClosed || !identical(_client, active)) return;
       _connection.clearError();
       emit(
         state.copyWith(
@@ -1598,6 +1712,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           checkpoints: snapshot.checkpoints,
           checkpointsIsGitWorkspace: snapshot.isGitWorkspace,
           checkpointsHasUncommittedChanges: snapshot.hasUncommittedChanges,
+          checkpointDiffs: const {},
+          clearLoadingCheckpointDiffId: true,
+          clearCheckpointDiffError: true,
           actionOutcomeNonce: state.actionOutcomeNonce + 1,
           lastActionOutcome: TicketActionOutcome.success(
             kind: TicketActionKind.rewind,

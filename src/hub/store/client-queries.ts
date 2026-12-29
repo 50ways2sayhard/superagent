@@ -44,6 +44,7 @@ export interface TicketInputEntry {
   text: string
   url: string
   title?: string
+  assignmentId?: string
   images?: { data: string; mimeType: string; bytes: number }[]
   at: number
 }
@@ -140,7 +141,13 @@ export function createClientApiQueries(
       type InputImage = { data: string; mimeType: string; bytes: number }
       const inputs: TicketInputEntry[] = []
       let lastAt = ticket.createdAt
-      const push = (id: string, item: ContextItem, at: number, images?: InputImage[]) => {
+      const push = (
+        id: string,
+        item: ContextItem,
+        at: number,
+        images?: InputImage[],
+        assignmentId?: string | null,
+      ) => {
         inputs.push({
           id,
           author: item.author,
@@ -148,6 +155,7 @@ export function createClientApiQueries(
           text: item.text,
           url: item.url,
           ...(item.title ? { title: item.title } : {}),
+          ...(assignmentId ? { assignmentId } : {}),
           ...(images?.length ? { images } : {}),
           at,
         })
@@ -190,7 +198,7 @@ export function createClientApiQueries(
         const images = r.triggerData
           ? metaImages((JSON.parse(r.triggerData) as Trigger).meta)
           : undefined
-        push(`input:${r.id}`, r.item, r.receivedAt ?? lastAt, images)
+        push(`input:${r.id}`, r.item, r.receivedAt ?? lastAt, images, r.assignmentId)
       }
       return inputs.sort((a, b) => a.at - b.at)
     },

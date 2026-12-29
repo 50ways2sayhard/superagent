@@ -159,6 +159,25 @@ export const ticketRoutes: Record<string, RouteDef> = {
       }
     },
   },
+  'tickets/checkpoint-diff': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      const checkpointId = requireNonEmpty(b?.checkpointId)
+      if (!checkpointId) return fail(400, 'checkpointId is required')
+      if (!d.diffCheckpoint) return fail(501, 'checkpoint diff is not enabled on this hub')
+      const res = await d.diffCheckpoint(ticketId, checkpointId, user)
+      if (!res.ok) return fail(res.status, res.error)
+      return {
+        ticketId: res.ticketId,
+        checkpointId: res.checkpointId,
+        files: res.files,
+        totalAdditions: res.totalAdditions,
+        totalDeletions: res.totalDeletions,
+        truncated: res.truncated,
+      }
+    },
+  },
   'tickets/rewind': {
     run: async (d, user, b) => {
       const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)

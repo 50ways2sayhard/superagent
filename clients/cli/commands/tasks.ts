@@ -458,6 +458,8 @@ interface CliCheckpointView {
   ref: string
   kind: 'turn' | 'pre_rewind'
   filesChanged?: boolean
+  changedFileCount?: number
+  promptSnippet?: string
   createdAt: number
 }
 
@@ -468,6 +470,25 @@ interface CliCheckpointsResponse {
   checkpoints: CliCheckpointView[]
 }
 
+interface CliCheckpointDiffFile {
+  path: string
+  status: 'added' | 'modified' | 'deleted'
+  additions: number
+  deletions: number
+  binary: boolean
+  diff: string
+  truncated: boolean
+}
+
+interface CliCheckpointDiffResponse {
+  ticketId: string
+  checkpointId: string
+  files: CliCheckpointDiffFile[]
+  totalAdditions: number
+  totalDeletions: number
+  truncated: boolean
+}
+
 interface CliRewindResponse {
   ok: true
   ticketId: string
@@ -475,9 +496,96 @@ interface CliRewindResponse {
   safetyCheckpoint: CliCheckpointView
 }
 
+function resolveCheckpointByIdOrPrefix(
+  ticketId: string,
+  checkpoints: CliCheckpointView[],
+  requestedId: string,
+): { ok: true; checkpoint: CliCheckpointView } | { ok: false; error: string } {
+  const exact = checkpoints.find((cp) => cp.id === requestedId)
+  if (exact) return { ok: true, checkpoint: exact }
+  const prefixMatches = checkpoints.filter((cp) => cp.id.startsWith(requestedId))
+  if (prefixMatches.length === 1) return { ok: true, checkpoint: prefixMatches[0] }
+  if (prefixMatches.length > 1) {
+    return {
+      ok: false,
+      error: `${ticketId}: ambiguous checkpoint prefix "${requestedId}" (${prefixMatches.length} matches)`,
+    }
+  }
+  return { ok: false, error: `${ticketId}: checkpoint not found: ${requestedId}` }
+}
+
+function formatDiffStatusCode(status: CliCheckpointDiffFile['status']): string {
+  if (status === 'added') return 'A'
+  if (status === 'deleted') return 'D'
+  return 'M'
+}
+
 export async function checkpoints(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent checkpoints <ticket>')
+  if (rest.length !== 1) throw new UsageError('superagent checkpoints <ticket> [--diff <id>]')
   const ticketId = rest[0]
+  if (o.diff !== undefined) {
+    const requestedId = o.diff.trim()
+    if (!requestedId) throw new UsageError('superagent checkpoints <ticket> --diff <checkpointId>')
+    let targetId = requestedId
+    const list = await api.call<CliCheckpointsResponse>('tickets/checkpoints', { ticketId })
+    if (!list.isGitWorkspace) {
+      if (o.json) {
+        print({ ok: false, ticketId, error: 'checkpoints require a Git workspace' })
+        return 1
+      }
+      console.error(`${ticketId}: checkpoints require a Git workspace`)
+      return 1
+    }
+    const resolved = resolveCheckpointByIdOrPrefix(ticketId, list.checkpoints, requestedId)
+    if (!resolved.ok) {
+      if (o.json) {
+        print({ ok: false, ticketId, error: resolved.error })
+        return 1
+      }
+      console.error(resolved.error)
+      return 1
+    }
+    targetId = resolved.checkpoint.id
+    const diff = await api.call<CliCheckpointDiffResponse>('tickets/checkpoint-diff', {
+      ticketId,
+      checkpointId: targetId,
+    })
+    if (o.json) return print(diff)
+    console.log(
+      line([ticketId, targetId], {
+        files: String(diff.files.length),
+        delta: `+${diff.totalAdditions} -${diff.totalDeletions}`,
+      }),
+    )
+    if (diff.files.length === 0) {
+      console.log('  (no file changes compared to current workspace)')
+      return 0
+    }
+    for (const f of diff.files) {
+      const stats = f.binary ? '(binary)' : `(+${f.additions} -${f.deletions})`
+      console.log(`  ${formatDiffStatusCode(f.status)} ${f.path} ${stats}`)
+    }
+    for (const f of diff.files) {
+      console.log('')
+      console.log(`--- ${f.path} (${f.status}) ---`)
+      if (f.binary) {
+        console.log('  [binary file omitted]')
+        continue
+      }
+      if (f.diff) {
+        console.log(f.diff)
+      }
+      if (f.truncated) {
+        console.log('  [diff truncated due to size limit]')
+      }
+    }
+    if (diff.truncated) {
+      console.log('')
+      console.log('Note: unified diff output was truncated to fit the response size cap.')
+    }
+    return 0
+  }
+
   const res = await api.call<CliCheckpointsResponse>('tickets/checkpoints', { ticketId })
   if (o.json) return print(res)
   if (!res.isGitWorkspace) {
@@ -491,11 +599,20 @@ export async function checkpoints(api: Client, o: Opts, rest: string[]): Promise
   for (const [idx, cp] of res.checkpoints.entries()) {
     const kindLabel = cp.kind === 'pre_rewind' ? 'pre-rewind' : 'turn'
     const changeLabel =
-      cp.filesChanged === true ? 'changed' : cp.filesChanged === false ? 'unchanged' : '-'
+      typeof cp.changedFileCount === 'number'
+        ? cp.changedFileCount === 0
+          ? '0 files'
+          : `${cp.changedFileCount} ${cp.changedFileCount === 1 ? 'file' : 'files'}`
+        : cp.filesChanged === true
+          ? 'changed'
+          : cp.filesChanged === false
+            ? 'unchanged'
+            : '-'
     console.log(
       line([`#${idx + 1}`, cp.id, kindLabel, formatTimestamp(cp.createdAt)], {
         files: changeLabel,
         assignment: cp.assignmentId,
+        prompt: cp.promptSnippet,
       }),
     )
   }

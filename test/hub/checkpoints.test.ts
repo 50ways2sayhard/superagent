@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Runner } from '../../src/adapters/runner/runner.ts'
-import { captureGitCheckpoint } from '../../src/adapters/runner/checkpoints.ts'
+import { captureGitCheckpoint, diffGitCheckpoint } from '../../src/adapters/runner/checkpoints.ts'
 import { insertCheckpoint, pruneExcessCheckpoints } from '../../src/hub/repos/checkpoints.ts'
 import { openStore } from '../../src/hub/store/db.ts'
 import type { AgentEvent } from '../../src/adapters/runner/agents/adapter.ts'
@@ -251,4 +251,152 @@ test('Retention cap retains at most 100 checkpoints per ticket and prunes older 
     assert.ok(!remainingRefs.includes(oldRef))
   }
   assert.ok(git(repo, 'log', '--oneline').includes('init'))
+})
+
+test('diffGitCheckpoint computes structured diff, omits binary contents, enforces maxBytes cap, and leaves HEAD/.git/index untouched', async () => {
+  const repo = initRepo('sa-cp-diff-')
+  writeFileSync(join(repo, 'keep-and-restore.txt'), 'will-be-deleted-later\n')
+  writeFileSync(join(repo, 'asset.bin'), Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe]))
+  git(repo, 'add', '-A')
+  git(repo, 'commit', '-m', 'seed')
+
+  const cp = await captureGitCheckpoint({
+    dir: repo,
+    ticketId: 'T-diff',
+    kind: 'turn',
+    now: 1_700_000_000_000,
+  })
+  assert.ok(cp)
+
+  // Modify working tree after checkpoint:
+  // - modify app.txt
+  // - add extra.txt (so restoring checkpoint deletes extra.txt)
+  // - delete keep-and-restore.txt (so restoring checkpoint adds keep-and-restore.txt)
+  // - modify binary asset.bin
+  writeFileSync(join(repo, 'app.txt'), 'changed-line-1\nchanged-line-2\n')
+  writeFileSync(join(repo, 'extra.txt'), 'new-file-content\n')
+  unlinkSync(join(repo, 'keep-and-restore.txt'))
+  writeFileSync(join(repo, 'asset.bin'), Buffer.from([0x00, 0x09, 0x08, 0x07, 0x00, 0xaa]))
+
+  const headBefore = git(repo, 'rev-parse', 'HEAD')
+  const indexBefore = readFileSync(join(repo, '.git', 'index'))
+
+  const diff = await diffGitCheckpoint({
+    workspaceDir: repo,
+    ref: cp.ref,
+  })
+
+  // HEAD and .git/index must be completely untouched.
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), headBefore)
+  assert.deepEqual(readFileSync(join(repo, '.git', 'index')), indexBefore)
+
+  assert.equal(diff.ok, true)
+  assert.equal(diff.truncated, false)
+
+  const byPath = new Map(diff.files.map((f) => [f.path, f]))
+  assert.equal(byPath.get('app.txt')?.status, 'modified')
+  assert.equal(byPath.get('app.txt')?.binary, false)
+  assert.match(byPath.get('app.txt')?.diff ?? '', /-initial/)
+  assert.match(byPath.get('app.txt')?.diff ?? '', /\+changed-line-1/)
+
+  assert.equal(byPath.get('extra.txt')?.status, 'added')
+  assert.equal(byPath.get('keep-and-restore.txt')?.status, 'deleted')
+
+  const bin = byPath.get('asset.bin')
+  assert.ok(bin)
+  assert.equal(bin.binary, true)
+  assert.equal(bin.diff, '')
+  assert.equal(bin.additions, 0)
+  assert.equal(bin.deletions, 0)
+
+  // Verify bounded payload truncation.
+  writeFileSync(join(repo, 'big.txt'), `${'x'.repeat(200)}\n`.repeat(30))
+  const truncated = await diffGitCheckpoint({
+    workspaceDir: repo,
+    ref: cp.ref,
+    maxBytes: 256,
+  })
+  assert.equal(truncated.ok, true)
+  assert.equal(truncated.truncated, true)
+  const totalDiffBytes = truncated.files.reduce(
+    (sum, f) => sum + Buffer.byteLength(f.diff, 'utf8'),
+    0,
+  )
+  assert.ok(totalDiffBytes <= 256, `expected <= 256 bytes, got ${totalDiffBytes}`)
+})
+
+test('Hub HTTP API tickets/checkpoint-diff returns structured diff, prompt metadata, and enforces authz', async (t) => {
+  const repo = initRepo('sa-hub-cp-diff-')
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repo }]
+  const agent = new ScriptedAgent((ctx) => {
+    writeFileSync(join(ctx.dir, 'app.txt'), 'updated-by-agent\nsecond-line\n')
+    writeFileSync(join(ctx.dir, 'created.txt'), 'hello\n')
+    return [{ type: 'report', status: 'ready', summary: 'Updated app.txt' }]
+  })
+
+  const h = await clientHub(t, { agent, overrides: { projects } })
+  const carolToken = h.hub.users.add('carol')
+
+  const askRes = await h.call('/api/v1/ask', {
+    text: '@demo add retry backoff to API client',
+    requestId: 'req-cp-diff-1',
+  })
+  assert.equal(askRes.status, 200)
+
+  let ticketId = ''
+  const deadline = Date.now() + 5000
+  while (!ticketId && Date.now() < deadline) {
+    const list = await h.call('/api/v1/tickets', {})
+    const first = (list.body.tickets as { id: string }[])[0]
+    if (first) ticketId = first.id
+    else await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.ok(ticketId)
+  await waitForTicketPhase(h.call, ticketId, (p) => p !== 'working' && p !== 'working/queued')
+  await h.hub.drain()
+
+  const listed = await h.call('/api/v1/tickets/checkpoints', { ticketId }, h.tokens.alice)
+  assert.equal(listed.status, 200)
+  const cp = listed.body.checkpoints[0]
+  assert.equal(cp.changedFileCount, 2)
+  assert.match(cp.promptSnippet, /add retry backoff to API client/)
+
+  // Missing checkpointId -> 400
+  const missing = await h.call('/api/v1/tickets/checkpoint-diff', { ticketId }, h.tokens.alice)
+  assert.equal(missing.status, 400)
+
+  // Unknown checkpointId -> 404
+  const notFound = await h.call(
+    '/api/v1/tickets/checkpoint-diff',
+    { ticketId, checkpointId: 'cp_does_not_exist' },
+    h.tokens.alice,
+  )
+  assert.equal(notFound.status, 404)
+
+  // Non-initiator non-admin -> 403
+  const denied = await h.call(
+    '/api/v1/tickets/checkpoint-diff',
+    { ticketId, checkpointId: cp.id },
+    carolToken,
+  )
+  assert.equal(denied.status, 403)
+
+  // Initiator -> 200 with structured diff
+  const diffRes = await h.call(
+    '/api/v1/tickets/checkpoint-diff',
+    { ticketId, checkpointId: cp.id },
+    h.tokens.alice,
+  )
+  assert.equal(diffRes.status, 200)
+  assert.equal(diffRes.body.ticketId, ticketId)
+  assert.equal(diffRes.body.checkpointId, cp.id)
+  assert.equal(diffRes.body.truncated, false)
+  assert.equal(diffRes.body.files.length, 2)
+  const appDiff = (diffRes.body.files as { path: string; status: string; diff: string }[]).find(
+    (f) => f.path === 'app.txt',
+  )
+  assert.ok(appDiff)
+  assert.equal(appDiff.status, 'modified')
+  assert.match(appDiff.diff, /-initial/)
+  assert.match(appDiff.diff, /\+updated-by-agent/)
 })
