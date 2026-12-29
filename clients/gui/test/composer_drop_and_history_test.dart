@@ -10,6 +10,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/pasteboard_images.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
@@ -1310,6 +1311,369 @@ void main() {
       },
     );
   });
+
+  group('WorkbenchComposer Web paste adapter and key pass-through', () {
+    Future<
+      ({
+        WorkbenchComposerController controller,
+        List<LogicalKeyboardKey> parentSeenKeys,
+      })
+    >
+    mountPasteComposer(
+      WidgetTester tester, {
+      PasteboardImagesPort? pasteboardImages,
+      bool? isWebOverride,
+      bool sendingOverride = false,
+      bool wrapInModalOverlay = false,
+      ValueNotifier<bool>? overlayActive,
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = ConnectionStorage(prefs);
+      final fake = FakeTransport();
+      final connBloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final boardCubit = TicketBoardCubit(connection: connBloc);
+      final detailBloc = TicketDetailBloc(
+        connection: connBloc,
+        board: boardCubit,
+      );
+      final mainSessionBloc = MainSessionBloc(
+        connection: connBloc,
+        board: boardCubit,
+        detail: detailBloc,
+      );
+      final controller = WorkbenchComposerController();
+      final parentSeenKeys = <LogicalKeyboardKey>[];
+      addTearDown(() async {
+        controller.dispose();
+        await mainSessionBloc.close();
+        await detailBloc.close();
+        await boardCubit.close();
+        await connBloc.close();
+      });
+
+      Widget buildComposer() => Focus(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent) {
+            parentSeenKeys.add(event.logicalKey);
+          }
+          return KeyEventResult.ignored;
+        },
+        child: WorkbenchComposer(
+          controller: controller,
+          conn: const HubConnectionState(
+            phase: HubConnectionPhase.connected,
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-test',
+          ),
+          gov: _testGov,
+          board: const TicketBoardState(),
+          detail: const TicketDetailState(),
+          session: const MainSessionState(),
+          onJumpToMessage: (_) {},
+          onMessageSent: () {},
+          sendingOverride: sendingOverride,
+          pasteboardImages: pasteboardImages,
+          isWebOverride: isWebOverride,
+        ),
+      );
+
+      Widget body = buildComposer();
+      if (wrapInModalOverlay) {
+        final activeNotifier = overlayActive ?? ValueNotifier<bool>(false);
+        body = ValueListenableBuilder<bool>(
+          valueListenable: activeNotifier,
+          builder: (context, active, child) => ModalOverlayShell(
+            active: active,
+            debugLabel: 'test.webPasteOverlay',
+            overlay: const Center(child: Text('Overlay Active')),
+            child: child!,
+          ),
+          child: body,
+        );
+      }
+
+      await tester.pumpWidget(
+        MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: connBloc),
+            BlocProvider.value(value: mainSessionBloc),
+            BlocProvider.value(value: boardCubit),
+          ],
+          child: _wrapComposer(body),
+        ),
+      );
+      if (sendingOverride) {
+        await tester.pump();
+      } else {
+        await tester.pumpAndSettle();
+      }
+      return (controller: controller, parentSeenKeys: parentSeenKeys);
+    }
+
+    testWidgets(
+      'passes Cmd/Ctrl+V through on Web without invoking native readImages',
+      (tester) async {
+        final fakePasteboard = _FakePasteboardImagesPort();
+        final env = await mountPasteComposer(
+          tester,
+          pasteboardImages: fakePasteboard,
+          isWebOverride: true,
+        );
+
+        await _focusComposer(tester);
+
+        // Cmd+V on Web: returns KeyEventResult.ignored so browser paste fires.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pump();
+
+        // Ctrl+V on Web: also ignored.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+
+        expect(fakePasteboard.readImagesCalls, 0);
+        expect(
+          env.parentSeenKeys.where((k) => k == LogicalKeyboardKey.keyV).length,
+          2,
+        );
+      },
+    );
+
+    testWidgets(
+      'stages images from Web paste listener and enforces count and byte limits',
+      (tester) async {
+        final fakePasteboard = _FakePasteboardImagesPort();
+        final env = await mountPasteComposer(
+          tester,
+          pasteboardImages: fakePasteboard,
+          isWebOverride: true,
+        );
+
+        expect(fakePasteboard.listenCalls, 1);
+        expect(fakePasteboard.cancelCalls, 0);
+
+        await _focusComposer(tester);
+        expect(fakePasteboard.canHandleNow, isTrue);
+
+        // 1. Valid PNG paste stages thumbnail.
+        fakePasteboard.emitImages([
+          PasteboardImage(bytes: _validPngBytes, mimeType: 'image/png'),
+        ]);
+        await tester.pumpAndSettle();
+
+        expect(env.controller.stagedImages.length, 1);
+        expect(env.controller.stagedImages.first.mimeType, 'image/png');
+        expect(
+          find.byKey(const Key('shell.composerImageStaging')),
+          findsOneWidget,
+        );
+
+        // 2. Exceeding maxStagedImages (6) clamps and surfaces limit error.
+        fakePasteboard.emitImages([
+          for (var i = 0; i < 6; i++)
+            PasteboardImage(bytes: _validPngBytes, mimeType: 'image/png'),
+        ]);
+        await tester.pumpAndSettle();
+
+        expect(env.controller.stagedImages.length, 6);
+        expect(find.textContaining('最多 6 张图片'), findsOneWidget);
+
+        // 3. Oversized image (> 4 MiB) is rejected via stageComposerImages.
+        env.controller.clearStagedImages();
+        await tester.pumpAndSettle();
+        final oversizedPng = Uint8List((4 << 20) + 1);
+        oversizedPng.setRange(0, _validPngBytes.length, _validPngBytes);
+        fakePasteboard.emitImages([
+          PasteboardImage(bytes: oversizedPng, mimeType: 'image/png'),
+        ]);
+        await tester.pumpAndSettle();
+
+        expect(env.controller.stagedImages, isEmpty);
+        expect(find.textContaining('不超过 4 MiB'), findsOneWidget);
+
+        // 4. Unmounting cancels the paste listener.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        expect(fakePasteboard.cancelCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'gates Web paste events on focus, modal overlays, dialog routes, and sending state',
+      (tester) async {
+        final fakePasteboard = _FakePasteboardImagesPort();
+        final overlayActive = ValueNotifier<bool>(false);
+        addTearDown(overlayActive.dispose);
+
+        final env = await mountPasteComposer(
+          tester,
+          pasteboardImages: fakePasteboard,
+          isWebOverride: true,
+          wrapInModalOverlay: true,
+          overlayActive: overlayActive,
+        );
+
+        // 1. Unfocused composer ignores paste events.
+        expect(fakePasteboard.canHandleNow, isFalse);
+        fakePasteboard.emitImages([
+          PasteboardImage(bytes: _validPngBytes, mimeType: 'image/png'),
+        ]);
+        await tester.pump();
+        expect(env.controller.stagedImages, isEmpty);
+
+        // 2. Focused composer accepts paste events.
+        await _focusComposer(tester);
+        expect(fakePasteboard.canHandleNow, isTrue);
+
+        // 3. Active ModalOverlayShell blocks paste events.
+        overlayActive.value = true;
+        await tester.pumpAndSettle();
+        expect(fakePasteboard.canHandleNow, isFalse);
+        fakePasteboard.emitImages([
+          PasteboardImage(bytes: _validPngBytes, mimeType: 'image/png'),
+        ]);
+        await tester.pump();
+        expect(env.controller.stagedImages, isEmpty);
+
+        // Dismiss overlay and re-focus.
+        overlayActive.value = false;
+        await tester.pumpAndSettle();
+        await _focusComposer(tester);
+        expect(fakePasteboard.canHandleNow, isTrue);
+
+        // 4. Modal dialog route blocks paste events.
+        final navigator = Navigator.of(
+          tester.element(find.byType(WorkbenchComposer)),
+        );
+        unawaited(
+          showDialog<void>(
+            context: navigator.context,
+            builder: (_) => const AlertDialog(title: Text('Blocking Dialog')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(fakePasteboard.canHandleNow, isFalse);
+        fakePasteboard.emitImages([
+          PasteboardImage(bytes: _validPngBytes, mimeType: 'image/png'),
+        ]);
+        await tester.pump();
+        expect(env.controller.stagedImages, isEmpty);
+
+        navigator.pop();
+        await tester.pumpAndSettle();
+
+        // 5. Sending state blocks paste events.
+        final sendingPasteboard = _FakePasteboardImagesPort();
+        final sendingEnv = await mountPasteComposer(
+          tester,
+          pasteboardImages: sendingPasteboard,
+          isWebOverride: true,
+          sendingOverride: true,
+        );
+        expect(sendingPasteboard.canHandleNow, isFalse);
+        sendingPasteboard.emitImages([
+          PasteboardImage(bytes: _validPngBytes, mimeType: 'image/png'),
+        ]);
+        await tester.pump();
+        expect(sendingEnv.controller.stagedImages, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'preserves macOS MethodChannel paste behavior when not on Web',
+      (tester) async {
+        var readImagesCalls = 0;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(NativePasteboardImages.channel, (
+              call,
+            ) async {
+              if (call.method == 'readImages') {
+                readImagesCalls++;
+                return <dynamic>[
+                  <String, dynamic>{
+                    'bytes': _validPngBytes,
+                    'mimeType': 'image/png',
+                  },
+                ];
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(NativePasteboardImages.channel, null);
+        });
+
+        final env = await mountPasteComposer(tester, isWebOverride: false);
+        await _focusComposer(tester);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+
+        expect(readImagesCalls, 1);
+        expect(env.controller.stagedImages.length, 1);
+        expect(env.controller.stagedImages.first.mimeType, 'image/png');
+        // On desktop, Cmd+V is claimed by the composer and does not bubble.
+        expect(
+          env.parentSeenKeys.where((k) => k == LogicalKeyboardKey.keyV),
+          isEmpty,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  });
+}
+
+class _FakePasteboardImagesPort implements PasteboardImagesPort {
+  int readImagesCalls = 0;
+  int listenCalls = 0;
+  int cancelCalls = 0;
+  PasteImagesCallback? _onImages;
+  bool Function()? _shouldHandle;
+
+  bool get canHandleNow => _shouldHandle?.call() ?? true;
+
+  void emitImages(List<PasteboardImage> images) {
+    _onImages?.call(images);
+  }
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<List<PasteboardImage>> readImages() async {
+    readImagesCalls++;
+    return const [];
+  }
+
+  @override
+  VoidCallback listenForPasteImages(
+    PasteImagesCallback onImages, {
+    bool Function()? shouldHandle,
+  }) {
+    listenCalls++;
+    _onImages = onImages;
+    _shouldHandle = shouldHandle;
+    var cancelled = false;
+    return () {
+      if (cancelled) return;
+      cancelled = true;
+      cancelCalls++;
+      _onImages = null;
+      _shouldHandle = null;
+    };
+  }
 }
 
 class _DelayedDropItemFile extends DropItemFile {
