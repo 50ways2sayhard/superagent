@@ -4,44 +4,9 @@ import 'package:forui/forui.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../shared/thinking_level_options.dart';
-
-/// Display labels for local executor agent adapters.
-const Map<String, String> kExecutorAgentLabels = <String, String>{
-  'claude_code': 'Claude Code',
-  'codex': 'Codex CLI',
-  'pi': 'pi Agent',
-};
-
-/// Display labels for executor provider data-safety kinds.
-const Map<String, String> kExecutorProviderKindLabels = <String, String>{
-  'approved_saas': '受信任云端 SaaS（approved_saas）',
-  'private': '私有部署（private）',
-  'local': '本机模型（local）',
-  'any': '任意服务（any）',
-};
-
-/// Display labels for Claude Code permission modes.
-const Map<String, String> kClaudePermissionModeLabels = <String, String>{
-  'default': 'default（默认询问）',
-  'acceptEdits': 'acceptEdits（自动允许编辑）',
-  'plan': 'plan（仅规划 / 只读）',
-  'auto': 'auto（自动模式）',
-  'dontAsk': 'dontAsk（拒绝需确认工具）',
-  'bypassPermissions': 'bypassPermissions（跳过所有审批）',
-};
-
-/// Display labels for Codex sandbox policies.
-const Map<String, String> kCodexSandboxPolicyLabels = <String, String>{
-  'read-only': 'read-only（只读）',
-  'workspace-write': 'workspace-write（仅工作区可写）',
-  'danger-full-access': 'danger-full-access（完全访问）',
-};
-
-bool isDangerousPermissionMode(String? mode) => mode == 'bypassPermissions';
-
-bool isDangerousSandboxPolicy(String? policy) => policy == 'danger-full-access';
 
 /// Read-only card displaying a configured local executor (`workers.yaml` profile).
 class ExecutorCard extends StatelessWidget {
@@ -113,7 +78,7 @@ class ExecutorCard extends StatelessWidget {
     final theme = context.theme;
     final permissionChip = _buildPermissionChip(context);
     final details = <String>[
-      '模型服务：${profile.providerName} (${profile.providerKind})${profile.model != null && profile.model!.isNotEmpty ? ' / ${profile.model}' : ''}',
+      '模型服务：${profile.providerName}（${executorProviderKindLabel(profile.providerKind)}）${profile.model != null && profile.model!.isNotEmpty ? ' / ${profile.model}' : ''}',
       if (profile.effort != null && profile.effort!.isNotEmpty)
         '思考强度：${thinkingLevelLabel(profile.effort!)}',
       if (profile.satisfies.isNotEmpty) '适用能力：${profile.satisfies.join("、")}',
@@ -155,7 +120,7 @@ class ExecutorCard extends StatelessWidget {
                       ),
                       FBadge(
                         variant: FBadgeVariant.secondary,
-                        child: Text(profile.agent),
+                        child: Text(executorAgentLabel(profile.agent)),
                       ),
                     ],
                   ),

@@ -1026,7 +1026,7 @@ test('instruct, conversation, and roles API stream human, role, and router bubbl
     items.filter((i) => i.speaker === 'router').length === 1,
     'Router adds no prose, only the dispatch card',
   )
-  assert.ok(!items.some((i) => /^On it — tracking as T-/.test(i.text)))
+  assert.ok(!items.some((i) => /^(On it — tracking as T-|已接单，工单号 T-)/.test(i.text)))
 
   // Reply quoting a specific conversation item stays on the same ticket and injects quote context.
   const rep = await h.call('/api/v1/reply', {
@@ -2689,7 +2689,11 @@ test('failEval and roleUnplaced surface visible failure/blocked bubbles in conve
   // Must NOT mis-attribute to T-old12345 just because the text matches!
   assert.equal(personContinue.ticketId, undefined)
   const failedBubble = items.find(
-    (i) => i.speaker === 'router' && i.status === 'failed' && i.text.includes('model_error'),
+    (i) =>
+      i.speaker === 'router' &&
+      i.status === 'failed' &&
+      i.text.includes('模型服务异常') &&
+      !i.text.includes('model_error'),
   )
   assert.ok(failedBubble)
   assert.equal(failedBubble.triggerId, asked.body.triggerId)

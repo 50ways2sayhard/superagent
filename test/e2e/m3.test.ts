@@ -140,8 +140,9 @@ test(
     assert.equal(asked.code, 0, asked.out + asked.err + hub.log())
     assert.match(
       asked.out,
-      /No reviewer could take the review of T-[0-9a-f]{8} \(provider_not_allowed\)[\s\S]*person\/review/,
+      /暂时没有可用的审核执行器承接工单 T-[0-9a-f]{8} 的审核（模型服务商不符合当前数据安全级别要求）[\s\S]*person\/review/,
     )
+    assert.doesNotMatch(asked.out, /provider_not_allowed/)
     const ticket = ticketIn(asked.out)!
     assert.match((await sa(['trace', ticket], m.env)).out, /review\.unplaced/)
     assert.equal(agentCalls(m).length, 1)

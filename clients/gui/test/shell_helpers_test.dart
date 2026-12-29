@@ -5292,7 +5292,7 @@ third_line
           settled: true,
         ),
       ),
-      '请求未被接纳: not_admitted (not_allowlisted)',
+      '请求未被接纳（当前账号暂无执行任务权限）',
     );
     expect(
       formatOutcomeError(
@@ -5302,7 +5302,38 @@ third_line
           settled: true,
         ),
       ),
-      '主会话分单失败 (no_decision)',
+      '主会话分单失败（未得出分单决策）',
+    );
+    expect(
+      formatOutcomeError(
+        const TicketUpdatesSnapshot(
+          outcome: 'eval_failed',
+          reason: 'model_error',
+          detail: '429 quota exceeded',
+          settled: true,
+        ),
+      ),
+      '主会话分单失败（模型服务异常）：429 quota exceeded',
+    );
+    expect(
+      formatOutcomeError(
+        const TicketUpdatesSnapshot(
+          outcome: 'filtered',
+          reason: 'not_addressed',
+          settled: true,
+        ),
+      ),
+      '请求已被过滤（未提及机器人）',
+    );
+    expect(
+      formatOutcomeError(
+        const TicketUpdatesSnapshot(
+          outcome: 'custom_outcome',
+          reason: 'custom_reason',
+          settled: true,
+        ),
+      ),
+      '请求未被接纳：custom_outcome（custom_reason）',
     );
   });
 
