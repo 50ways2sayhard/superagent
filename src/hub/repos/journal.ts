@@ -492,53 +492,62 @@ export function listLatestStartedAssigneesByTicket(
   db: Db,
   ticketIds?: readonly string[],
 ): Map<string, { assigneeJson: string; kind: string }> {
-  type RawAssigneeRow = { ticket_id: string; assignee: string; kind: string }
+  type RawAssigneeRow = { ticket_id: string; assignee: string; kind: string | null }
   const out = new Map<string, { assigneeJson: string; kind: string }>()
+  const addRows = (rows: RawAssigneeRow[]) => {
+    for (const r of rows) {
+      if (r.kind !== null) {
+        out.set(r.ticket_id, { assigneeJson: r.assignee, kind: r.kind })
+      } else {
+        // Rare edge case: latest assignment.started references a missing assignment row.
+        // Fall back to the single-ticket inner-join query to preserve exact parity.
+        const fallback = getLatestStartedAssignee(db, r.ticket_id)
+        if (fallback) out.set(r.ticket_id, fallback)
+      }
+    }
+  }
   if (ticketIds !== undefined) {
     forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
       const rows = db
         .prepare(
-          `SELECT ticket_id, assignee, kind
+          `SELECT j.ticket_id,
+                  json_extract(j.data, '$.assignee') AS assignee,
+                  x.role AS kind
              FROM (
-               SELECT j.ticket_id,
-                      json_extract(j.data, '$.assignee') AS assignee,
-                      x.role AS kind,
-                      ROW_NUMBER() OVER (PARTITION BY j.ticket_id ORDER BY j.seq DESC) AS rn
-                 FROM journal j
-                 JOIN assignment x ON x.id = j.assignment_id
-                WHERE j.kind = 'assignment.started'
-                  AND j.ticket_id IN (${placeholders})
-                  AND json_extract(j.data, '$.assignee') IS NOT NULL
-             )
-            WHERE rn = 1`,
+               SELECT ticket_id, MAX(seq) AS max_seq
+                 FROM journal
+                WHERE kind = 'assignment.started'
+                  AND ticket_id IS NOT NULL
+                  AND ticket_id IN (${placeholders})
+                  AND json_extract(data, '$.assignee') IS NOT NULL
+                GROUP BY ticket_id
+             ) latest
+             JOIN journal j ON j.seq = latest.max_seq
+             LEFT JOIN assignment x ON x.id = j.assignment_id`,
         )
         .all(...chunk) as unknown as RawAssigneeRow[]
-      for (const r of rows) {
-        out.set(r.ticket_id, { assigneeJson: r.assignee, kind: r.kind })
-      }
+      addRows(rows)
     })
     return out
   }
   const rows = db
     .prepare(
-      `SELECT ticket_id, assignee, kind
+      `SELECT j.ticket_id,
+              json_extract(j.data, '$.assignee') AS assignee,
+              x.role AS kind
          FROM (
-           SELECT j.ticket_id,
-                  json_extract(j.data, '$.assignee') AS assignee,
-                  x.role AS kind,
-                  ROW_NUMBER() OVER (PARTITION BY j.ticket_id ORDER BY j.seq DESC) AS rn
-             FROM journal j
-             JOIN assignment x ON x.id = j.assignment_id
-            WHERE j.kind = 'assignment.started'
-              AND j.ticket_id IS NOT NULL
-              AND json_extract(j.data, '$.assignee') IS NOT NULL
-         )
-        WHERE rn = 1`,
+           SELECT ticket_id, MAX(seq) AS max_seq
+             FROM journal
+            WHERE kind = 'assignment.started'
+              AND ticket_id IS NOT NULL
+              AND json_extract(data, '$.assignee') IS NOT NULL
+            GROUP BY ticket_id
+         ) latest
+         JOIN journal j ON j.seq = latest.max_seq
+         LEFT JOIN assignment x ON x.id = j.assignment_id`,
     )
     .all() as unknown as RawAssigneeRow[]
-  for (const r of rows) {
-    out.set(r.ticket_id, { assigneeJson: r.assignee, kind: r.kind })
-  }
+  addRows(rows)
   return out
 }
 

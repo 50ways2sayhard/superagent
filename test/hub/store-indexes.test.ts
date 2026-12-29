@@ -7,6 +7,7 @@ import { tempDir } from '../support/tmp.ts'
 
 const REQUIRED_INDEXES = [
   'assignment_ticket_created',
+  'assignment_ticket_latest',
   'assignment_ticket_status',
   'assignment_status_created',
   'report_assignment',
@@ -21,11 +22,14 @@ const REQUIRED_INDEXES = [
   'outbox_due',
   'outbox_ticket_sent',
   'subscription_thread',
+  'journal_ticket_at',
   'journal_kind',
   'journal_plan',
+  'journal_assignment_started_assignee',
   'conversation_by_to',
   'conversation_by_speaker_ticket',
   'conversation_by_trigger_speaker',
+  'ticket_created_id',
   'ticket_live',
 ] as const
 
@@ -550,21 +554,180 @@ test('live ticket queries use partial index ticket_live without temp B-tree and 
       `expected filtered listFirstTicketInputSummaries to use input_ticket covering index, got: ${firstInputDetails.join(' | ')}`,
     )
 
-    // Dropping ticket_live should revert both live-ticket queries to an unindexed SCAN + temp B-tree sort.
+    // Dropping ticket_live should stop using ticket_live; dropping ticket_created_id as well
+    // should revert both live-ticket queries to an unindexed SCAN + temp B-tree sort.
     db.exec('DROP INDEX ticket_live')
     for (const q of liveTicketQueries) {
-      const unindexedDetails = explainDetails(db, q.sql, [])
+      const afterDropLive = explainDetails(db, q.sql, [])
       assert.equal(
-        unindexedDetails.some((d) => d.includes('ticket_live')),
+        afterDropLive.some((d) => d.includes('ticket_live')),
         false,
         `dropped index ticket_live should not appear in "${q.name}" plan`,
       )
+    }
+    db.exec('DROP INDEX ticket_created_id')
+    for (const q of liveTicketQueries) {
+      const unindexedDetails = explainDetails(db, q.sql, [])
       assert.ok(
         unindexedDetails.some((d) => d.includes('USE TEMP B-TREE FOR ORDER BY')),
-        `expected "${q.name}" without ticket_live to require temp B-tree sort, got: ${unindexedDetails.join(' | ')}`,
+        `expected "${q.name}" without ticket_live or ticket_created_id to require temp B-tree sort, got: ${unindexedDetails.join(' | ')}`,
       )
     }
   } finally {
     db.close()
+  }
+})
+
+test('ticket list preload queries use targeted indexes without temp B-trees and fail if any new index is dropped', () => {
+  const queries: {
+    name: string
+    requiredIndex: string
+    requireCovering?: boolean
+    requireTempBTreeWhenDropped?: boolean
+    sql: string
+    params: (string | number)[]
+  }[] = [
+    {
+      name: 'listTicketInspectRows',
+      requiredIndex: 'ticket_created_id',
+      requireTempBTreeWhenDropped: true,
+      sql: "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket ORDER BY created_at, id",
+      params: [],
+    },
+    {
+      name: 'listLatestAssignmentSummariesByTicket (unscoped)',
+      requiredIndex: 'assignment_ticket_latest',
+      requireTempBTreeWhenDropped: true,
+      sql: `SELECT id, ticket_id, status, role, ended_reason, failure, created_at
+              FROM (
+                SELECT id, ticket_id, status, role, ended_reason, failure, created_at,
+                       ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, rowid DESC) AS rn
+                  FROM assignment
+              )
+             WHERE rn = 1`,
+      params: [],
+    },
+    {
+      name: 'listLatestAssignmentSummariesByTicket (scoped)',
+      requiredIndex: 'assignment_ticket_latest',
+      requireTempBTreeWhenDropped: true,
+      sql: `SELECT id, ticket_id, status, role, ended_reason, failure, created_at
+              FROM (
+                SELECT id, ticket_id, status, role, ended_reason, failure, created_at,
+                       ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, rowid DESC) AS rn
+                  FROM assignment
+                 WHERE ticket_id IN (?, ?)
+              )
+             WHERE rn = 1`,
+      params: ['T-1', 'T-2'],
+    },
+    {
+      name: 'maxJournalAtByTicket (unscoped)',
+      requiredIndex: 'journal_ticket_at',
+      requireCovering: true,
+      sql: 'SELECT ticket_id, MAX(at) AS at FROM journal WHERE ticket_id IS NOT NULL GROUP BY ticket_id',
+      params: [],
+    },
+    {
+      name: 'maxJournalAtByTicket (scoped)',
+      requiredIndex: 'journal_ticket_at',
+      requireCovering: true,
+      sql: 'SELECT ticket_id, MAX(at) AS at FROM journal WHERE ticket_id IN (?, ?) GROUP BY ticket_id',
+      params: ['T-1', 'T-2'],
+    },
+    {
+      name: 'listLatestStartedAssigneesByTicket (unscoped)',
+      requiredIndex: 'journal_assignment_started_assignee',
+      requireTempBTreeWhenDropped: true,
+      sql: `SELECT j.ticket_id,
+                   json_extract(j.data, '$.assignee') AS assignee,
+                   x.role AS kind
+              FROM (
+                SELECT ticket_id, MAX(seq) AS max_seq
+                  FROM journal
+                 WHERE kind = 'assignment.started'
+                   AND ticket_id IS NOT NULL
+                   AND json_extract(data, '$.assignee') IS NOT NULL
+                 GROUP BY ticket_id
+              ) latest
+              JOIN journal j ON j.seq = latest.max_seq
+              LEFT JOIN assignment x ON x.id = j.assignment_id`,
+      params: [],
+    },
+    {
+      name: 'listLatestStartedAssigneesByTicket (scoped)',
+      requiredIndex: 'journal_assignment_started_assignee',
+      sql: `SELECT j.ticket_id,
+                   json_extract(j.data, '$.assignee') AS assignee,
+                   x.role AS kind
+              FROM (
+                SELECT ticket_id, MAX(seq) AS max_seq
+                  FROM journal
+                 WHERE kind = 'assignment.started'
+                   AND ticket_id IS NOT NULL
+                   AND ticket_id IN (?, ?)
+                   AND json_extract(data, '$.assignee') IS NOT NULL
+                 GROUP BY ticket_id
+              ) latest
+              JOIN journal j ON j.seq = latest.max_seq
+              LEFT JOIN assignment x ON x.id = j.assignment_id`,
+      params: ['T-1', 'T-2'],
+    },
+  ]
+
+  const db = openStore(':memory:')
+  try {
+    seedSampleData(db)
+    for (const q of queries) {
+      const details = explainDetails(db, q.sql, q.params)
+      assert.equal(
+        details.some((d) => d.includes('USE TEMP B-TREE')),
+        false,
+        `expected "${q.name}" to avoid USE TEMP B-TREE, got: ${details.join(' | ')}`,
+      )
+      if (q.requireCovering) {
+        assert.ok(
+          details.some((d) => d.includes(`USING COVERING INDEX ${q.requiredIndex}`)),
+          `expected "${q.name}" to use covering index ${q.requiredIndex}, got: ${details.join(' | ')}`,
+        )
+      } else {
+        assert.ok(
+          details.some((d) => d.includes(q.requiredIndex)),
+          `expected "${q.name}" to use index ${q.requiredIndex}, got: ${details.join(' | ')}`,
+        )
+      }
+    }
+  } finally {
+    db.close()
+  }
+
+  // Verify dropping each required index invalidates the optimized plan.
+  for (const q of queries) {
+    const db2 = openStore(':memory:')
+    try {
+      seedSampleData(db2)
+      db2.exec(`DROP INDEX ${q.requiredIndex}`)
+      const details = explainDetails(db2, q.sql, q.params)
+      assert.equal(
+        details.some((d) => d.includes(q.requiredIndex)),
+        false,
+        `dropped index ${q.requiredIndex} should not appear in "${q.name}" plan`,
+      )
+      if (q.requireCovering) {
+        assert.equal(
+          details.some((d) => d.includes('USING COVERING INDEX')),
+          false,
+          `expected "${q.name}" without ${q.requiredIndex} to lose covering index plan, got: ${details.join(' | ')}`,
+        )
+      }
+      if (q.requireTempBTreeWhenDropped) {
+        assert.ok(
+          details.some((d) => d.includes('USE TEMP B-TREE')),
+          `expected "${q.name}" without ${q.requiredIndex} to require USE TEMP B-TREE, got: ${details.join(' | ')}`,
+        )
+      }
+    } finally {
+      db2.close()
+    }
   }
 })
