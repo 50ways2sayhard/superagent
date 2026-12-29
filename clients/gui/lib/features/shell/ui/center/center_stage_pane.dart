@@ -826,13 +826,17 @@ class _ScopedWorkspaceReadinessBannerState
         hasLoaded: b.state.hasLoaded,
         missingProjects: b.state.projects.isEmpty,
         missingExecutors: b.state.profiles.isEmpty,
+        executorsNeedLogin: b.state.executorsNeedLogin,
       ),
     );
 
     final targetSection = govInfo.missingProjects
         ? NavSection.projects
         : NavSection.executors;
-    final hasMissing = govInfo.missingProjects || govInfo.missingExecutors;
+    final hasMissing =
+        govInfo.missingProjects ||
+        govInfo.missingExecutors ||
+        govInfo.executorsNeedLogin;
     final visible =
         hasMissing &&
         connInfo.connected &&
@@ -850,7 +854,7 @@ class _ScopedWorkspaceReadinessBannerState
           _dismissed &&
           next.hasLoaded &&
           next.projects.isNotEmpty &&
-          next.profiles.isNotEmpty,
+          next.executorsReady,
       listener: (_, _) {
         if (mounted && _dismissed) {
           setState(() => _dismissed = false);
@@ -860,6 +864,7 @@ class _ScopedWorkspaceReadinessBannerState
           ? WorkspaceReadinessBanner(
               missingProjects: govInfo.missingProjects,
               missingExecutors: govInfo.missingExecutors,
+              executorsNeedLogin: govInfo.executorsNeedLogin,
               isAdmin: connInfo.isAdmin,
               onOpenSetup: () =>
                   context.read<ShellLayoutCubit>().openSettings(targetSection),

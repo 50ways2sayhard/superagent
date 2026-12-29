@@ -1068,6 +1068,42 @@ class RouterWelcomeHeader extends StatefulWidget {
 
 class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
   bool _modelStepExpanded = true;
+  bool _requestedRuntimeProbe = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeRequestRuntimeProbe();
+  }
+
+  @override
+  void didUpdateWidget(covariant RouterWelcomeHeader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _maybeRequestRuntimeProbe();
+  }
+
+  void _maybeRequestRuntimeProbe() {
+    if (_requestedRuntimeProbe) return;
+    final isAdmin = widget.conn?.user?.admin == true;
+    if (!isAdmin ||
+        widget.gov.runtimeProbes.isNotEmpty ||
+        widget.gov.probingRuntimes ||
+        widget.gov.runtimeProbeAttempted ||
+        !widget.gov.runtimeProbingSupported) {
+      return;
+    }
+    _requestedRuntimeProbe = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        context.read<GovernanceBloc>().add(
+          const GovernanceRuntimesProbeRequested(silent: true),
+        );
+      } on ProviderNotFoundException {
+        // Standalone widget tests may mount RouterWelcomeHeader without GovernanceBloc.
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1079,7 +1115,8 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
 
     final modelReady = !isDegraded;
     final projectsReady = gov.projects.isNotEmpty;
-    final executorsReady = gov.profiles.isNotEmpty;
+    final executorsNeedLogin = gov.executorsNeedLogin;
+    final executorsReady = gov.executorsReady;
     final showReadinessChecklist =
         !modelReady ||
         (gov.hasLoaded &&
@@ -1095,6 +1132,7 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
         modelReady: modelReady,
         projectsReady: projectsReady,
         executorsReady: executorsReady,
+        executorsNeedLogin: executorsNeedLogin,
       );
     }
 
@@ -1151,6 +1189,7 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
     required bool modelReady,
     required bool projectsReady,
     required bool executorsReady,
+    required bool executorsNeedLogin,
   }) {
     final completedCount =
         (modelReady ? 1 : 0) +
@@ -1173,6 +1212,10 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
 
     final executorsSubtitle = executorsReady
         ? '已配置 ${gov.profiles.length} 个本机执行器'
+        : executorsNeedLogin
+        ? isAdmin
+              ? '已配置 ${gov.profiles.length} 个执行器，但尚无已登录的本机 CLI，请前往执行器页完成登录'
+              : '已配置 ${gov.profiles.length} 个执行器，但本机 CLI 尚未完成登录 · 需由 Hub 管理员处理'
         : isAdmin
         ? '检测并启用 Claude Code、Codex 或 Pi，用于自动执行代码任务'
         : '暂无已配置执行器 · 需由 Hub 管理员配置';
@@ -1347,7 +1390,9 @@ class _RouterWelcomeHeaderState extends State<RouterWelcomeHeader> {
                               onPress: () => context
                                   .read<ShellLayoutCubit>()
                                   .openSettings(NavSection.executors),
-                              child: const Text('检测执行器'),
+                              child: Text(
+                                executorsNeedLogin ? '去登录 CLI' : '检测执行器',
+                              ),
                             )
                           : _ReadinessStatusBadge(
                               label: '待管理员配置',

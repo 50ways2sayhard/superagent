@@ -3361,6 +3361,113 @@ export function openHub(opts: HubOptions): Hub {
   const uiActions = createUiActionBroker(now)
   const proposals = createProposalStore(c)
 
+  const listHooksFn = (hOpts?: { projectId?: string; project?: string }): HookConfig[] => {
+    const all = c.lifecycleHooks ?? []
+    if (!hOpts?.projectId && !hOpts?.project)
+      return all.map((h) => ({ ...h, action: { ...h.action }, on: [...h.on] }))
+    const matched = findProjectByRef(c.projects, { id: hOpts.projectId, name: hOpts.project })
+    return all
+      .filter((h) => {
+        if (h.scope !== 'project') return false
+        if (matched?.id && h.projectId === matched.id) return true
+        if (hOpts.projectId && h.projectId === hOpts.projectId) return true
+        if (matched?.name && h.project === matched.name) return true
+        if (hOpts.project && h.project === hOpts.project) return true
+        return false
+      })
+      .map((h) => ({ ...h, action: { ...h.action }, on: [...h.on] }))
+  }
+
+  const saveHookFn = (
+    by: string,
+    rawHook: HookConfig,
+    hOpts?: { renameFrom?: string },
+  ): HookConfig[] => {
+    const cur = [...(c.lifecycleHooks ?? [])]
+    const targetId = hOpts?.renameFrom?.trim() || rawHook.id
+    const idx = cur.findIndex((h) => h.id === targetId)
+    const nextRaw = idx >= 0 ? cur.map((h, i) => (i === idx ? rawHook : h)) : [...cur, rawHook]
+    const validated = validateHooks(nextRaw, c.projects, 'hooks')
+    c.lifecycleHooks = validated
+    opts.onHooksChanged?.([...validated])
+    journal(c, 'hooks.updated', {}, { by, hookId: rawHook.id, count: validated.length })
+    notifyChange({ kind: 'hooks' })
+    return listHooksFn()
+  }
+
+  const deleteHookFn = (by: string, id: string): HookConfig[] => {
+    const cleanId = id.trim()
+    const cur = c.lifecycleHooks ?? []
+    const next = cur.filter((h) => h.id !== cleanId)
+    if (next.length === cur.length) {
+      throw Object.assign(new Error(`no such hook ${cleanId}`), { status: 404 })
+    }
+    c.lifecycleHooks = next
+    opts.onHooksChanged?.([...next])
+    journal(c, 'hooks.deleted', {}, { by, hookId: cleanId, count: next.length })
+    notifyChange({ kind: 'hooks' })
+    return listHooksFn()
+  }
+
+  const listHookRunsFn = (filter?: {
+    planId?: number
+    hookId?: string
+    projectId?: string
+    status?: HookRunStatus
+    initiator?: string
+    by?: { login: string; admin: boolean; scope?: UserScope }
+    limit?: number
+  }): HookRunView[] => {
+    const initiator =
+      filter?.by && !isGlobalDebugCaller(filter.by) ? filter.by.login : filter?.initiator
+    return listHookRunsRepo(c.db, {
+      ...(filter?.planId !== undefined ? { planId: filter.planId } : {}),
+      ...(filter?.hookId ? { hookId: filter.hookId } : {}),
+      ...(filter?.projectId ? { projectId: filter.projectId } : {}),
+      ...(filter?.status ? { status: filter.status } : {}),
+      ...(initiator !== undefined ? { initiator } : {}),
+      ...(filter?.limit !== undefined ? { limit: filter.limit } : {}),
+    })
+  }
+
+  const readHookRunLogFn = async (
+    runId: string,
+    lOpts?: { tailBytes?: number; by?: { login: string; admin: boolean; scope?: UserScope } },
+  ): Promise<
+    | { ok: true; runId: string; logPath: string; content: string; truncated: boolean }
+    | { ok: false; status: number; error: string }
+  > => {
+    const rec = getHookRunById(c.db, runId)
+    if (lOpts?.by && !isGlobalDebugCaller(lOpts.by)) {
+      if (!rec) return { ok: false, status: 403, error: 'forbidden' }
+      const plan = typeof rec.planId === 'number' ? getPlanById(c.db, rec.planId) : undefined
+      const login = lOpts.by.login.trim()
+      const initiator = plan?.initiator?.trim()
+      if (!login || !initiator || initiator !== login) {
+        return { ok: false, status: 403, error: 'forbidden' }
+      }
+    }
+    if (!rec) return { ok: false, status: 404, error: `no such hook run ${runId}` }
+    if (!rec.logPath) return { ok: false, status: 404, error: `hook run ${runId} has no log file` }
+    if (!c.hookRunner)
+      return { ok: false, status: 501, error: 'hook runner is not configured on this hub' }
+    const out = await c.hookRunner.readLog(rec.logPath, lOpts)
+    if (!out.ok) return { ok: false, status: 404, error: out.error }
+    return {
+      ok: true,
+      runId: rec.id,
+      logPath: rec.logPath,
+      content: out.content,
+      truncated: out.truncated,
+    }
+  }
+
+  const retryHookRunFn = (runId: string, by: { login: string; admin: boolean }) => {
+    const res = retryHookRunService(c, runId, by)
+    if (res.ok) kick()
+    return res
+  }
+
   const control = createControlEngine(c, {
     inspect,
     getMainSessionModel,
@@ -3388,6 +3495,13 @@ export function openHub(opts: HubOptions): Hub {
     saveCronJob,
     deleteCronJob,
     runCronJobNow,
+    hooksConfigurable: Boolean(opts.onHooksChanged || c.hookRunner),
+    listHooks: listHooksFn,
+    saveHook: saveHookFn,
+    deleteHook: deleteHookFn,
+    listHookRuns: listHookRunsFn,
+    readHookRunLog: readHookRunLogFn,
+    retryHookRun: retryHookRunFn,
     saveIntegration: (by, cfg, saveOpts) => saveIntegration(by, cfg, saveOpts),
     deleteIntegration: async (by, id) => (await deleteIntegration(by, id, { force: true })).ok,
     stopTicket: stop,
@@ -3701,113 +3815,6 @@ export function openHub(opts: HubOptions): Hub {
       kick()
     }
     return deleted
-  }
-
-  const listHooksFn = (hOpts?: { projectId?: string; project?: string }): HookConfig[] => {
-    const all = c.lifecycleHooks ?? []
-    if (!hOpts?.projectId && !hOpts?.project)
-      return all.map((h) => ({ ...h, action: { ...h.action }, on: [...h.on] }))
-    const matched = findProjectByRef(c.projects, { id: hOpts.projectId, name: hOpts.project })
-    return all
-      .filter((h) => {
-        if (h.scope !== 'project') return false
-        if (matched?.id && h.projectId === matched.id) return true
-        if (hOpts.projectId && h.projectId === hOpts.projectId) return true
-        if (matched?.name && h.project === matched.name) return true
-        if (hOpts.project && h.project === hOpts.project) return true
-        return false
-      })
-      .map((h) => ({ ...h, action: { ...h.action }, on: [...h.on] }))
-  }
-
-  const saveHookFn = (
-    by: string,
-    rawHook: HookConfig,
-    hOpts?: { renameFrom?: string },
-  ): HookConfig[] => {
-    const cur = [...(c.lifecycleHooks ?? [])]
-    const targetId = hOpts?.renameFrom?.trim() || rawHook.id
-    const idx = cur.findIndex((h) => h.id === targetId)
-    const nextRaw = idx >= 0 ? cur.map((h, i) => (i === idx ? rawHook : h)) : [...cur, rawHook]
-    const validated = validateHooks(nextRaw, c.projects, 'hooks')
-    c.lifecycleHooks = validated
-    opts.onHooksChanged?.([...validated])
-    journal(c, 'hooks.updated', {}, { by, hookId: rawHook.id, count: validated.length })
-    notifyChange({ kind: 'hooks' })
-    return listHooksFn()
-  }
-
-  const deleteHookFn = (by: string, id: string): HookConfig[] => {
-    const cleanId = id.trim()
-    const cur = c.lifecycleHooks ?? []
-    const next = cur.filter((h) => h.id !== cleanId)
-    if (next.length === cur.length) {
-      throw Object.assign(new Error(`no such hook ${cleanId}`), { status: 404 })
-    }
-    c.lifecycleHooks = next
-    opts.onHooksChanged?.([...next])
-    journal(c, 'hooks.deleted', {}, { by, hookId: cleanId, count: next.length })
-    notifyChange({ kind: 'hooks' })
-    return listHooksFn()
-  }
-
-  const listHookRunsFn = (filter?: {
-    planId?: number
-    hookId?: string
-    projectId?: string
-    status?: HookRunStatus
-    initiator?: string
-    by?: { login: string; admin: boolean; scope?: UserScope }
-    limit?: number
-  }): HookRunView[] => {
-    const initiator =
-      filter?.by && !isGlobalDebugCaller(filter.by) ? filter.by.login : filter?.initiator
-    return listHookRunsRepo(c.db, {
-      ...(filter?.planId !== undefined ? { planId: filter.planId } : {}),
-      ...(filter?.hookId ? { hookId: filter.hookId } : {}),
-      ...(filter?.projectId ? { projectId: filter.projectId } : {}),
-      ...(filter?.status ? { status: filter.status } : {}),
-      ...(initiator !== undefined ? { initiator } : {}),
-      ...(filter?.limit !== undefined ? { limit: filter.limit } : {}),
-    })
-  }
-
-  const readHookRunLogFn = async (
-    runId: string,
-    lOpts?: { tailBytes?: number; by?: { login: string; admin: boolean; scope?: UserScope } },
-  ): Promise<
-    | { ok: true; runId: string; logPath: string; content: string; truncated: boolean }
-    | { ok: false; status: number; error: string }
-  > => {
-    const rec = getHookRunById(c.db, runId)
-    if (lOpts?.by && !isGlobalDebugCaller(lOpts.by)) {
-      if (!rec) return { ok: false, status: 403, error: 'forbidden' }
-      const plan = typeof rec.planId === 'number' ? getPlanById(c.db, rec.planId) : undefined
-      const login = lOpts.by.login.trim()
-      const initiator = plan?.initiator?.trim()
-      if (!login || !initiator || initiator !== login) {
-        return { ok: false, status: 403, error: 'forbidden' }
-      }
-    }
-    if (!rec) return { ok: false, status: 404, error: `no such hook run ${runId}` }
-    if (!rec.logPath) return { ok: false, status: 404, error: `hook run ${runId} has no log file` }
-    if (!c.hookRunner)
-      return { ok: false, status: 501, error: 'hook runner is not configured on this hub' }
-    const out = await c.hookRunner.readLog(rec.logPath, lOpts)
-    if (!out.ok) return { ok: false, status: 404, error: out.error }
-    return {
-      ok: true,
-      runId: rec.id,
-      logPath: rec.logPath,
-      content: out.content,
-      truncated: out.truncated,
-    }
-  }
-
-  const retryHookRunFn = (runId: string, by: { login: string; admin: boolean }) => {
-    const res = retryHookRunService(c, runId, by)
-    if (res.ok) kick()
-    return res
   }
 
   const resolveAuthorizedPlanId = (

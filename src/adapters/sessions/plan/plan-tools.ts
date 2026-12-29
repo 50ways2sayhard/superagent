@@ -30,6 +30,10 @@ import { createRequestMcpAccessTool } from '../shared/mcp-codemode.ts'
 import { createWatchWakeupTools } from '../shared/watch-wakeup-tools.ts'
 import { createNotifySessionTool } from '../shared/notify-tool.ts'
 import {
+  HOOK_COMMAND_CONTRACT_BRIEF,
+  HOOK_COMMAND_CONTRACT_PROMPT,
+} from '../shared/hook-contract.ts'
+import {
   FORBIDDEN_SEARCH_BASH_BLOCK,
   isForbiddenSearchBashCommand,
   isWaitingCommand,
@@ -104,6 +108,7 @@ export function planPromptSections(opts: {
     '  - Use `publish_artifact` / `remove_artifact` to curate genuine human-facing Plan deliverables: promote key child `reportId`s, register verified workspace `filePath`s, or publish curated summaries/PRs/links (upserted idempotently by `key`).',
     '- Structured Step Descriptions: write each `steps[].description` as scannable Markdown using short sections or `- ` bullet points separated by blank lines (background, concrete changes, constraints, verification) rather than one flat paragraph.',
     '- Lifecycle Hook Targets & Context (for orchestrator/multi-workspace projects): when this Plan operates on external directories, temp folders, or worktrees outside the bound project directory, register them via `register_plan_target(key, path, kind: "workspace" | "temp" | "output", note?)` (and remove stale entries with `remove_plan_target`), and pass dynamic parameters to post-acceptance cleanup scripts via `set_plan_hook_context(vars)`. Use `propose_plan_hook(...)` only when a Plan needs a custom cleanup command — agent-proposed hooks always wait for explicit human approval on acceptance.',
+    HOOK_COMMAND_CONTRACT_PROMPT,
   ].join('\n')
 
   const personaText = opts.role?.prompt?.trim()
@@ -881,12 +886,14 @@ export function planExtension(
 
   const proposePlanHookTool = defineTool({
     name: 'propose_plan_hook',
-    description:
-      'Propose a custom shell cleanup hook for this Plan. Always saved as unapproved (approved: false) and requires explicit human confirmation when accepting or cancelling the Plan.',
+    description: `Propose a custom shell cleanup hook for this Plan. Always saved as unapproved (approved: false) and requires explicit human confirmation when accepting or cancelling the Plan. ${HOOK_COMMAND_CONTRACT_BRIEF}`,
     parameters: obj({
       id: str(),
       name: str(),
-      command: str(),
+      command: str({
+        description:
+          'Concise single-line POSIX /bin/sh command invoking a project script (avoid multi-line inline bash 4 scripts).',
+      }),
       cwd: opt(str()),
       timeoutMs: opt(num()),
       on: opt(arr(oneOf(HOOK_EVENTS))),

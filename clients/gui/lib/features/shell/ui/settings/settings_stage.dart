@@ -1246,9 +1246,23 @@ class _HubServiceSettingsStageState extends State<_HubServiceSettingsStage> {
                 size: FButtonSizeVariant.sm,
                 mainAxisSize: MainAxisSize.min,
                 prefix: const Icon(FLucideIcons.refreshCw, size: 14),
-                onPress: () => context.read<ConnectionBloc>().add(
-                  const LocalHubRestartRequested(),
-                ),
+                onPress: () async {
+                  final bloc = context.read<ConnectionBloc>();
+                  if (!running) {
+                    bloc.add(const LocalHubRestartRequested());
+                    return;
+                  }
+                  final confirmed = await showConfirmActionDialog(
+                    context,
+                    title: '重启本机 SuperAgent 服务？',
+                    description:
+                        '重启后，本机正在执行的工单与 Agent 进程将被中断，且与本机 Hub 的连接会短暂断开。',
+                    confirmLabel: '确认重启',
+                    destructive: true,
+                  );
+                  if (!confirmed || !context.mounted) return;
+                  bloc.add(const LocalHubRestartRequested());
+                },
                 child: Text(running ? '重启本机服务' : '启动本机服务'),
               ),
               FButton(

@@ -43,6 +43,7 @@ const ADMIN_ONLY_PROPOSAL_DOMAINS = new Set([
   'executors',
   'settings',
   'cron',
+  'hooks',
   'integrations',
   'status',
   'terminal',

@@ -17,6 +17,7 @@ class GovernanceState extends Equatable {
   final List<ProjectView> projects;
   final List<CronJobView> cronJobs;
   final bool cronConfigurable;
+  final Set<String> runningCronJobs;
   final List<HookConfigView> hooks;
   final bool hooksConfigurable;
   final bool hooksSupported;
@@ -33,6 +34,8 @@ class GovernanceState extends Equatable {
   final bool skillsReloadable;
   final List<RuntimeProbeView> runtimeProbes;
   final bool probingRuntimes;
+  final bool runtimeProbingSupported;
+  final bool runtimeProbeAttempted;
   final List<FleetProfileView> profiles;
   final ModelCatalogView? modelCatalog;
   final MainSessionModelView? mainSessionModel;
@@ -55,6 +58,7 @@ class GovernanceState extends Equatable {
     this.projects = const [],
     this.cronJobs = const [],
     this.cronConfigurable = false,
+    this.runningCronJobs = const {},
     this.hooks = const [],
     this.hooksConfigurable = false,
     this.hooksSupported = true,
@@ -71,6 +75,8 @@ class GovernanceState extends Equatable {
     this.skillsReloadable = false,
     this.runtimeProbes = const [],
     this.probingRuntimes = false,
+    this.runtimeProbingSupported = true,
+    this.runtimeProbeAttempted = false,
     this.profiles = const [],
     this.modelCatalog,
     this.mainSessionModel,
@@ -135,6 +141,31 @@ class GovernanceState extends Equatable {
     return seen.toList()..sort();
   }
 
+  /// Whether configured executor profiles exist, runtime auth status was probed
+  /// for at least one configured agent, and none of the configured agents are
+  /// authenticated (or exclusively `unknown` API-key setups).
+  bool get executorsNeedLogin {
+    if (profiles.isEmpty) return false;
+    final configuredAgents = {for (final p in profiles) p.agent};
+    final configuredProbes = [
+      for (final probe in runtimeProbes)
+        if (configuredAgents.contains(probe.agent)) probe,
+    ];
+    final hasProbedAuth = configuredProbes.any((p) => p.authStatus != null);
+    if (!hasProbedAuth) return false;
+    final hasAuthenticatedRuntime = configuredProbes.any(
+      (p) => p.isAuthenticated,
+    );
+    if (hasAuthenticatedRuntime) return false;
+    final hasOnlyUnknownAuth =
+        configuredProbes.any((p) => p.isAuthUnknown) &&
+        !configuredProbes.any((p) => p.isUnauthenticated);
+    return !hasOnlyUnknownAuth;
+  }
+
+  /// Whether at least one configured executor profile is ready to run tasks.
+  bool get executorsReady => profiles.isNotEmpty && !executorsNeedLogin;
+
   GovernanceState copyWith({
     List<RoleView>? roles,
     String? defaultRole,
@@ -142,6 +173,7 @@ class GovernanceState extends Equatable {
     List<ProjectView>? projects,
     List<CronJobView>? cronJobs,
     bool? cronConfigurable,
+    Set<String>? runningCronJobs,
     List<HookConfigView>? hooks,
     bool? hooksConfigurable,
     bool? hooksSupported,
@@ -160,6 +192,8 @@ class GovernanceState extends Equatable {
     bool? skillsReloadable,
     List<RuntimeProbeView>? runtimeProbes,
     bool? probingRuntimes,
+    bool? runtimeProbingSupported,
+    bool? runtimeProbeAttempted,
     List<FleetProfileView>? profiles,
     ModelCatalogView? modelCatalog,
     MainSessionModelView? mainSessionModel,
@@ -187,6 +221,7 @@ class GovernanceState extends Equatable {
       projects: projects ?? this.projects,
       cronJobs: cronJobs ?? this.cronJobs,
       cronConfigurable: cronConfigurable ?? this.cronConfigurable,
+      runningCronJobs: runningCronJobs ?? this.runningCronJobs,
       hooks: hooks ?? this.hooks,
       hooksConfigurable: hooksConfigurable ?? this.hooksConfigurable,
       hooksSupported: hooksSupported ?? this.hooksSupported,
@@ -208,6 +243,10 @@ class GovernanceState extends Equatable {
       skillsReloadable: skillsReloadable ?? this.skillsReloadable,
       runtimeProbes: runtimeProbes ?? this.runtimeProbes,
       probingRuntimes: probingRuntimes ?? this.probingRuntimes,
+      runtimeProbingSupported:
+          runtimeProbingSupported ?? this.runtimeProbingSupported,
+      runtimeProbeAttempted:
+          runtimeProbeAttempted ?? this.runtimeProbeAttempted,
       profiles: profiles ?? this.profiles,
       modelCatalog: modelCatalog ?? this.modelCatalog,
       mainSessionModel: clearMainSessionModel
@@ -244,6 +283,7 @@ class GovernanceState extends Equatable {
     projects,
     cronJobs,
     cronConfigurable,
+    runningCronJobs,
     hooks,
     hooksConfigurable,
     hooksSupported,
@@ -260,6 +300,8 @@ class GovernanceState extends Equatable {
     skillsReloadable,
     runtimeProbes,
     probingRuntimes,
+    runtimeProbingSupported,
+    runtimeProbeAttempted,
     profiles,
     modelCatalog,
     mainSessionModel,
@@ -529,7 +571,12 @@ final class GovernanceSkillsReloadRequested extends GovernanceEvent {
 }
 
 final class GovernanceRuntimesProbeRequested extends GovernanceEvent {
-  const GovernanceRuntimesProbeRequested();
+  final bool silent;
+
+  const GovernanceRuntimesProbeRequested({this.silent = false});
+
+  @override
+  List<Object?> get props => [silent];
 }
 
 /// The connection finished a connect/refresh; reload everything.
@@ -1893,13 +1940,23 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    if (state.runningCronJobs.contains(event.job)) return;
+    emit(
+      state.copyWith(runningCronJobs: {...state.runningCronJobs, event.job}),
+    );
     try {
       await active.runCronJobNow(event.job);
+      if (isClosed || _client != active) return;
       final refreshed = await _fetchCronJobsSafe(active);
+      if (isClosed || _client != active) return;
       emit(
         state.copyWith(
           cronJobs: refreshed.jobs,
           cronConfigurable: refreshed.configurable,
+          runningCronJobs: {
+            for (final j in state.runningCronJobs)
+              if (j != event.job) j,
+          },
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'cron.run',
           lastSaveTargetId: event.job,
@@ -1908,9 +1965,14 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || _client != active) return;
       final msg = formatHubError(e, fallbackPrefix: '立即执行定时任务失败');
       emit(
         state.copyWith(
+          runningCronJobs: {
+            for (final j in state.runningCronJobs)
+              if (j != event.job) j,
+          },
           saveError: msg,
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'cron.run',
@@ -2206,11 +2268,36 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     emit(state.copyWith(probingRuntimes: true));
     try {
       final probes = await active.probeRuntimes();
-      emit(state.copyWith(runtimeProbes: probes, probingRuntimes: false));
+      emit(
+        state.copyWith(
+          runtimeProbes: probes,
+          probingRuntimes: false,
+          runtimeProbingSupported: true,
+          runtimeProbeAttempted: true,
+        ),
+      );
       _connection.clearError();
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501) {
+        emit(
+          state.copyWith(
+            runtimeProbes: const [],
+            probingRuntimes: false,
+            runtimeProbingSupported: false,
+            runtimeProbeAttempted: true,
+          ),
+        );
+        return;
+      }
+      emit(state.copyWith(probingRuntimes: false, runtimeProbeAttempted: true));
+      if (!event.silent) {
+        _reportError(e, '检测本机运行环境失败');
+      }
     } catch (e) {
-      emit(state.copyWith(probingRuntimes: false));
-      _reportError(e, '检测本机运行环境失败');
+      emit(state.copyWith(probingRuntimes: false, runtimeProbeAttempted: true));
+      if (!event.silent) {
+        _reportError(e, '检测本机运行环境失败');
+      }
     }
   }
 
