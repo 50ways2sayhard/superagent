@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -93,6 +94,8 @@ class _GovernanceEditorDialogShellState
   final GovernanceEditorDirtyRegistry _dirtyRegistry =
       GovernanceEditorDirtyRegistry();
   bool _awaitingSave = false;
+  bool _sawSaving = false;
+  bool _saveStartedLoaded = false;
   bool _confirmingDiscard = false;
   int? _saveStartNonce;
   int? _saveErrorStartNonce;
@@ -107,6 +110,8 @@ class _GovernanceEditorDialogShellState
     }
     setState(() {
       _awaitingSave = true;
+      _sawSaving = govState.isSaving;
+      _saveStartedLoaded = govState.hasLoaded;
       _saveStartNonce = govState.saveSuccessNonce;
       _saveErrorStartNonce = govState.saveErrorNonce;
       _expectedAction = action;
@@ -114,6 +119,17 @@ class _GovernanceEditorDialogShellState
       _scopedSaveError = null;
     });
     return true;
+  }
+
+  void _clearAwaitingSaveState({String? scopedSaveError}) {
+    _awaitingSave = false;
+    _sawSaving = false;
+    _saveStartedLoaded = false;
+    _saveStartNonce = null;
+    _saveErrorStartNonce = null;
+    _expectedAction = null;
+    _expectedTargetId = null;
+    _scopedSaveError = scopedSaveError;
   }
 
   bool _matchesExpectedMutation(GovernanceState gov) {
@@ -158,7 +174,6 @@ class _GovernanceEditorDialogShellState
         return;
       }
     }
-    context.read<GovernanceBloc>().add(const GovernanceSaveErrorCleared());
     Navigator.of(context).pop();
   }
 
@@ -178,33 +193,39 @@ class _GovernanceEditorDialogShellState
         if (!_awaitingSave) {
           return;
         }
+        if (gov.isSaving) {
+          _sawSaving = true;
+        }
         final successAdvanced =
-            _saveStartNonce != null && gov.saveSuccessNonce != _saveStartNonce;
+            _saveStartNonce != null && gov.saveSuccessNonce > _saveStartNonce!;
+        final errorAdvanced =
+            _saveErrorStartNonce != null &&
+            gov.saveErrorNonce > _saveErrorStartNonce!;
+        final wasReset =
+            (_saveStartNonce != null &&
+                gov.saveSuccessNonce < _saveStartNonce!) ||
+            (_saveErrorStartNonce != null &&
+                gov.saveErrorNonce < _saveErrorStartNonce!) ||
+            (_saveStartedLoaded && !gov.hasLoaded) ||
+            (_sawSaving && !gov.isSaving && !successAdvanced && !errorAdvanced);
+        if (wasReset) {
+          setState(() {
+            _clearAwaitingSaveState();
+          });
+          return;
+        }
         if (successAdvanced) {
           if (_matchesExpectedMutation(gov)) {
-            _awaitingSave = false;
-            _saveStartNonce = null;
-            _saveErrorStartNonce = null;
-            _expectedAction = null;
-            _expectedTargetId = null;
-            _scopedSaveError = null;
+            _clearAwaitingSaveState();
             Navigator.of(ctx).pop();
             return;
           }
           _saveStartNonce = gov.saveSuccessNonce;
         }
-        final errorAdvanced =
-            _saveErrorStartNonce != null &&
-            gov.saveErrorNonce != _saveErrorStartNonce;
         if (errorAdvanced) {
           if (_matchesExpectedMutation(gov) && gov.saveError != null) {
             setState(() {
-              _awaitingSave = false;
-              _saveStartNonce = null;
-              _saveErrorStartNonce = null;
-              _expectedAction = null;
-              _expectedTargetId = null;
-              _scopedSaveError = gov.saveError;
+              _clearAwaitingSaveState(scopedSaveError: gov.saveError);
             });
           } else {
             _saveErrorStartNonce = gov.saveErrorNonce;
@@ -244,20 +265,38 @@ class _GovernanceEditorDialogShellState
                   );
             return GovernanceEditorGuardScope(
               registry: _dirtyRegistry,
-              child: PopScope(
-                canPop: false,
-                onPopInvokedWithResult: (didPop, _) {
-                  if (didPop) {
-                    ctx.read<GovernanceBloc>().add(
-                      const GovernanceSaveErrorCleared(),
-                    );
-                    return;
-                  }
-                  _requestClose();
+              child: Shortcuts(
+                shortcuts: const <ShortcutActivator, Intent>{
+                  SingleActivator(LogicalKeyboardKey.escape): DismissIntent(),
                 },
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: maxHeight),
-                  child: child,
+                child: Actions(
+                  actions: <Type, Action<Intent>>{
+                    DismissIntent: CallbackAction<DismissIntent>(
+                      onInvoke: (_) {
+                        _requestClose();
+                        return null;
+                      },
+                    ),
+                  },
+                  child: FocusScope(
+                    autofocus: true,
+                    child: PopScope(
+                      canPop: false,
+                      onPopInvokedWithResult: (didPop, _) {
+                        if (didPop) {
+                          ctx.read<GovernanceBloc>().add(
+                            const GovernanceSaveErrorCleared(),
+                          );
+                          return;
+                        }
+                        _requestClose();
+                      },
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: maxHeight),
+                        child: child,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             );

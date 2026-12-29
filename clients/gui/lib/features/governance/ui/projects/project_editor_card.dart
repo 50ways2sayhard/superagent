@@ -361,7 +361,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
               semanticLabel: '关闭编辑器',
               variant: FButtonVariant.ghost,
               size: FButtonSizeVariant.xs,
-              onPress: _handleCancel,
+              onPress: widget.gov.isSaving ? null : _handleCancel,
               child: const Icon(FLucideIcons.x, size: 15),
             ),
           ],

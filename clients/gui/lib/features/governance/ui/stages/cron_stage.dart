@@ -145,10 +145,12 @@ class _CronStageState extends State<CronStage> {
   String _searchQuery = '';
   String? _selectedJobName;
   String? _pendingRenameTarget;
+  String? _pendingFormSaveTargetId;
   bool _creatingNew = false;
   bool _awaitingFormSave = false;
   late _CronFormSnapshot _baselineSnapshot;
   late final CronStageFeedbackTracker _feedbackTracker;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
 
   final _nameCtrl = TextEditingController();
   final _promptCtrl = TextEditingController();
@@ -169,6 +171,8 @@ class _CronStageState extends State<CronStage> {
 
   static const _kWeekdayLabels = ['日', '一', '二', '三', '四', '五', '六'];
 
+  bool _checkDirty() => _isDirty;
+
   @override
   void initState() {
     super.initState();
@@ -181,15 +185,27 @@ class _CronStageState extends State<CronStage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的定时任务修改？',
+        description: '当前定时任务表单有尚未保存的更改，离开后将丢失。',
+      );
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant CronStage oldWidget) {
     super.didUpdateWidget(oldWidget);
     final toasts = _feedbackTracker.reconcile(
       widget.gov,
       onCronSaveSuccess: _handleCronSaveSuccess,
-      onCronSaveError: () {
-        _pendingRenameTarget = null;
-        _awaitingFormSave = false;
-      },
+      onCronSaveError: _handleCronSaveError,
       onCronDeleteSuccess: _handleCronDeleteSuccess,
     );
     _dispatchToasts(toasts);
@@ -200,44 +216,84 @@ class _CronStageState extends State<CronStage> {
     }
   }
 
-  void _handleCronSaveSuccess() {
-    final fromForm = _awaitingFormSave;
-    _awaitingFormSave = false;
-    if (_pendingRenameTarget != null) {
-      final renamed = _pendingRenameTarget!;
+  void _handleCronSaveError() {
+    final targetId = widget.gov.lastSaveTargetId;
+    final matchesFormSave =
+        _awaitingFormSave &&
+        (_pendingFormSaveTargetId == null ||
+            targetId == null ||
+            targetId == _pendingFormSaveTargetId);
+    if (matchesFormSave) {
       _pendingRenameTarget = null;
-      final match = widget.gov.cronJobs
-          .where((j) => j.job == renamed)
-          .firstOrNull;
-      if (match != null) {
-        _loadJobIntoForm(match);
-      } else if (widget.gov.lastSaveTargetId == renamed) {
-        _selectedJobName = renamed;
-        _baselineSnapshot = _currentSnapshot();
+      _pendingFormSaveTargetId = null;
+      _awaitingFormSave = false;
+    }
+  }
+
+  void _handleCronSaveSuccess() {
+    final targetId = widget.gov.lastSaveTargetId;
+    final isExpectedFormSave =
+        _awaitingFormSave &&
+        (_pendingFormSaveTargetId == null ||
+            targetId == _pendingFormSaveTargetId);
+    if (isExpectedFormSave) {
+      _awaitingFormSave = false;
+      _pendingFormSaveTargetId = null;
+      if (_pendingRenameTarget != null) {
+        final renamed = _pendingRenameTarget!;
+        _pendingRenameTarget = null;
+        final match = widget.gov.cronJobs
+            .where((j) => j.job == renamed)
+            .firstOrNull;
+        if (match != null) {
+          _loadJobIntoForm(match);
+        } else if (targetId == renamed) {
+          _selectedJobName = renamed;
+          _baselineSnapshot = _currentSnapshot();
+        }
+        return;
       }
+      if (_creatingNew) {
+        final createdName = _nameCtrl.text.trim();
+        final match = widget.gov.cronJobs
+            .where((j) => j.job == createdName)
+            .firstOrNull;
+        if (match != null) {
+          _creatingNew = false;
+          _loadJobIntoForm(match);
+        } else {
+          _baselineSnapshot = _currentSnapshot();
+        }
+        return;
+      }
+      if (_selectedJobName != null) {
+        final updated = widget.gov.cronJobs
+            .where((j) => j.job == _selectedJobName)
+            .firstOrNull;
+        if (updated != null) {
+          _loadJobIntoForm(updated);
+        } else {
+          _baselineSnapshot = _currentSnapshot();
+        }
+      }
+      _ensureSelectedJobExists();
       return;
     }
+
+    // Unrelated or quick-toggle cron.save: never clobber an active create draft
+    // or consume an in-flight form save for a different job.
     if (_creatingNew) {
-      final createdName = _nameCtrl.text.trim();
-      final match = widget.gov.cronJobs
-          .where((j) => j.job == createdName)
-          .firstOrNull;
-      if (match != null) {
-        _creatingNew = false;
-        _loadJobIntoForm(match);
-      } else if (fromForm) {
-        _baselineSnapshot = _currentSnapshot();
-      }
       return;
     }
-    if (fromForm && _selectedJobName != null) {
+    if (_selectedJobName != null && targetId == _selectedJobName) {
       final updated = widget.gov.cronJobs
           .where((j) => j.job == _selectedJobName)
           .firstOrNull;
       if (updated != null) {
-        _loadJobIntoForm(updated);
-      } else {
-        _baselineSnapshot = _currentSnapshot();
+        _enabled = updated.enabled;
+        _baselineSnapshot = _baselineSnapshot.copyWith(
+          enabled: updated.enabled,
+        );
       }
     }
     _ensureSelectedJobExists();
@@ -279,6 +335,7 @@ class _CronStageState extends State<CronStage> {
 
   @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _nameCtrl.dispose();
     _promptCtrl.dispose();
     _timesCtrl.dispose();
@@ -395,7 +452,9 @@ class _CronStageState extends State<CronStage> {
       );
       if (!discard || !mounted) return;
     }
-    setState(() => _loadJobIntoForm(job));
+    final latest =
+        widget.gov.cronJobs.where((j) => j.job == job.job).firstOrNull ?? job;
+    setState(() => _loadJobIntoForm(latest));
   }
 
   Future<void> _handleStartCreateNew() async {
@@ -477,6 +536,7 @@ class _CronStageState extends State<CronStage> {
         ? _selectedJobName
         : null;
     _pendingRenameTarget = renameFrom != null ? draft.job : null;
+    _pendingFormSaveTargetId = draft.job;
     _awaitingFormSave = true;
     context.read<GovernanceBloc>().add(
       GovernanceCronJobSaved(job: draft, renameFrom: renameFrom),
@@ -766,14 +826,6 @@ class _CronStageState extends State<CronStage> {
                           value: j.enabled,
                           onChange: (next) {
                             final toggled = j.copyWith(enabled: next);
-                            if (selected) {
-                              setState(() {
-                                _enabled = next;
-                                _baselineSnapshot = _baselineSnapshot.copyWith(
-                                  enabled: next,
-                                );
-                              });
-                            }
                             context.read<GovernanceBloc>().add(
                               GovernanceCronJobSaved(job: toggled),
                             );

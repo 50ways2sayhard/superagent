@@ -213,6 +213,7 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
     final effectiveModel = _customModelMode
         ? _customModelController.text.trim()
         : _modelId.trim();
+    final usesWorkers = _collaboration != 'solo' || workers.isNotEmpty;
     return _RoleFormSnapshot(
       name: _nameController.text.trim(),
       avatar: _avatarController.text.trim(),
@@ -226,8 +227,10 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
       skills: _selectedSkills.toSet(),
       mcpServers: _selectedMcpServers.toSet(),
       maxReworkChoice: _collaboration == 'solo' ? -1 : _maxReworkChoice,
-      leadFirstAnswer: _leadFirstAnswer,
-      maxLeadAnswersChoice: _leadFirstAnswer ? _maxLeadAnswersChoice : -1,
+      leadFirstAnswer: usesWorkers ? _leadFirstAnswer : false,
+      maxLeadAnswersChoice: usesWorkers && _leadFirstAnswer
+          ? _maxLeadAnswersChoice
+          : -1,
     );
   }
 

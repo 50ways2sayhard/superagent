@@ -427,7 +427,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       effort: effectiveEffort,
       permissionMode: _effectivePermissionMode,
       sandboxPolicy: _effectiveSandboxPolicy,
-      piProvider: _piProviderController.text.trim(),
+      piProvider: _agent == 'pi' ? _piProviderController.text.trim() : '',
       satisfies: _selectedSatisfies.toSet(),
       capabilities: _parsedCapabilities(),
       bin: _binController.text.trim(),

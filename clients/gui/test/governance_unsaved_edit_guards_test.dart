@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -14,12 +15,15 @@ import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/executors/executors_section.dart';
 import 'package:superagent_gui/features/governance/ui/hooks/hooks_stage.dart';
+import 'package:superagent_gui/features/governance/ui/integrations/mcp_detail_view.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/mcp_stage.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/plugins_stage.dart';
 import 'package:superagent_gui/features/governance/ui/projects/projects_section.dart';
 import 'package:superagent_gui/features/governance/ui/roles/roles_section.dart';
 import 'package:superagent_gui/features/governance/ui/stages/cron_stage.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/settings/settings_stage.dart';
 
 import 'support/fake_transport.dart';
 
@@ -27,6 +31,11 @@ class _GuardTestTransport extends FakeTransport {
   bool failNextSaveCronJob = false;
   bool failNextSaveIntegration = false;
   Completer<List<HookConfigView>>? nextSaveHook;
+  final Map<String, Completer<List<CronJobView>>> pendingCronSaves = {};
+  Completer<
+    ({IntegrationView integration, List<IntegrationView> integrations})
+  >?
+  nextSaveIntegration;
 
   @override
   Future<List<CronJobView>> saveCronJob(
@@ -36,6 +45,11 @@ class _GuardTestTransport extends FakeTransport {
     if (failNextSaveCronJob) {
       failNextSaveCronJob = false;
       throw const SuperAgentApiException(500, 'cron save failed');
+    }
+    final pending = pendingCronSaves.remove(job.job);
+    if (pending != null) {
+      calls.add('cron/save:${job.job}');
+      return pending.future;
     }
     return super.saveCronJob(job, renameFrom: renameFrom);
   }
@@ -50,6 +64,12 @@ class _GuardTestTransport extends FakeTransport {
     if (failNextSaveIntegration) {
       failNextSaveIntegration = false;
       throw const SuperAgentApiException(500, 'integration save failed');
+    }
+    final pending = nextSaveIntegration;
+    if (pending != null) {
+      calls.add('integrations/save:${integration.id}');
+      nextSaveIntegration = null;
+      return pending.future;
     }
     return super.saveIntegration(
       integration,
@@ -1070,6 +1090,746 @@ void main() {
           find.byKey(const Key('shell.executors.editorDialog')),
           findsNothing,
         );
+      },
+    );
+  });
+
+  group('PR #53 review regression tests', () {
+    testWidgets(
+      'Escape key dismisses clean GovernanceEditorDialog, prompts when dirty, and closes FSelect popover first without dismissing dialog',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _GuardTestTransport();
+        final blocs = await _connect(tester, fake);
+        final scrollCtrl = ScrollController();
+        addTearDown(scrollCtrl.dispose);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: blocs.conn),
+              BlocProvider.value(value: blocs.gov),
+            ],
+            child: _wrapForui(
+              BlocBuilder<ConnectionBloc, HubConnectionState>(
+                builder: (_, conn) =>
+                    BlocBuilder<GovernanceBloc, GovernanceState>(
+                      builder: (_, gov) => HooksStage(
+                        conn: conn,
+                        gov: gov,
+                        scrollController: scrollCtrl,
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        );
+
+        blocs.conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Clean modal dialog: Escape dismisses immediately with no prompt.
+        await tester.tap(find.byKey(const Key('shell.hooks.createButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsNothing);
+
+        // 2) Dirty modal dialog: Escape prompts; Keep Editing preserves dialog.
+        await tester.tap(find.byKey(const Key('shell.hooks.createButton')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.id')),
+          'escape-test-hook',
+        );
+        await tester.pump();
+
+        // 3) With a descendant FSelect popover open, Escape closes ONLY the
+        // popover and does NOT dismiss or prompt the modal dialog.
+        await tester.tap(find.byKey(const Key('hooks.editor.scope')));
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsOneWidget);
+
+        // 4) Pressing Escape again (popover now closed) opens discard prompt.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsOneWidget);
+
+        // Confirm discard via Escape -> closes dialog.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'GovernanceEditorDialog recovers from _GovernanceReset mid-save so dialog does not get stuck',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _GuardTestTransport();
+        final blocs = await _connect(tester, fake);
+        final scrollCtrl = ScrollController();
+        addTearDown(scrollCtrl.dispose);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: blocs.conn),
+              BlocProvider.value(value: blocs.gov),
+            ],
+            child: _wrapForui(
+              BlocBuilder<ConnectionBloc, HubConnectionState>(
+                builder: (_, conn) =>
+                    BlocBuilder<GovernanceBloc, GovernanceState>(
+                      builder: (_, gov) => HooksStage(
+                        conn: conn,
+                        gov: gov,
+                        scrollController: scrollCtrl,
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        );
+
+        blocs.conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.hooks.createButton')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.id')),
+          'reset-mid-save',
+        );
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.command')),
+          'echo hi',
+        );
+        await tester.pump();
+
+        fake.nextSaveHook = Completer<List<HookConfigView>>();
+        await tester.tap(find.byKey(const Key('hooks.editor.save')));
+        await tester.pump();
+
+        // Disconnect triggers _GovernanceReset while save is in flight.
+        blocs.conn.add(const ConnectionDisconnected());
+        await tester.pumpAndSettle();
+
+        // Dialog should no longer be stuck awaiting save: Escape prompts discard.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'McpDetailView ignores unrelated concurrent mutations while saving and resets cleanly on repeated offline failures',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _GuardTestTransport();
+        fake.currentIntegrations = [
+          const IntegrationView(
+            id: 'mcp-1',
+            kind: 'mcp',
+            name: 'Filesystem MCP',
+            enabled: true,
+            settings: {
+              'transport': 'stdio',
+              'accessMode': 'read_only',
+              'command': 'npx',
+              'args': ['-y', '@modelcontextprotocol/server-filesystem'],
+            },
+          ),
+        ];
+        fake.currentCronJobs = [
+          const CronJobView(
+            job: 'daily-standup',
+            enabled: true,
+            at: ['09:00'],
+            prompt: 'Daily standup',
+          ),
+        ];
+
+        final blocs = await _connect(tester, fake);
+        final scrollCtrl = ScrollController();
+        addTearDown(scrollCtrl.dispose);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: blocs.conn),
+              BlocProvider.value(value: blocs.gov),
+            ],
+            child: _wrapForui(
+              BlocBuilder<ConnectionBloc, HubConnectionState>(
+                builder: (_, conn) =>
+                    BlocBuilder<GovernanceBloc, GovernanceState>(
+                      builder: (_, gov) => McpStage(
+                        conn: conn,
+                        gov: gov,
+                        scrollController: scrollCtrl,
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        );
+
+        blocs.conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.mcps.row.mcp-1')));
+        await tester.pumpAndSettle();
+
+        // Edit command and start an in-flight save.
+        await tester.enterText(
+          find.byKey(const Key('shell.mcps.detail.command')),
+          'uvx',
+        );
+        await tester.pump();
+
+        final saveCompleter =
+            Completer<
+              ({
+                IntegrationView integration,
+                List<IntegrationView> integrations,
+              })
+            >();
+        fake.nextSaveIntegration = saveCompleter;
+        final saveBtn = find.byKey(const Key('shell.integrations.editor.save'));
+        await tester.ensureVisible(saveBtn);
+        await tester.tap(saveBtn);
+        await tester.pump();
+
+        // Unrelated cron.run completes while MCP save is still in flight.
+        blocs.gov.add(const GovernanceCronJobRunNow('daily-standup'));
+        await tester.pumpAndSettle();
+
+        // User's edit ('uvx') must NOT be wiped by the unrelated saveSuccessNonce.
+        expect(find.text('uvx'), findsOneWidget);
+
+        // Complete the actual MCP save -> reloads cleanly and clears dirty state.
+        final savedItem = fake.currentIntegrations.first.copyWith(
+          settings: {
+            ...fake.currentIntegrations.first.settings,
+            'command': 'uvx',
+          },
+        );
+        fake.currentIntegrations = [savedItem];
+        saveCompleter.complete((
+          integration: savedItem,
+          integrations: [savedItem],
+        ));
+        await tester.pumpAndSettle();
+
+        // Now disconnect (offline) and attempt saving twice with the same error.
+        blocs.conn.add(const ConnectionDisconnected());
+        await tester.pumpAndSettle();
+
+        // Reconnect, reopen detail, edit, then disconnect so _client == null
+        // while detail view stays mounted? Re-test directly with McpDetailView
+        // via McpStage by keeping item in state when offline:
+        // After disconnect, GovernanceBloc resets integrations, so test repeated
+        // offline failures on a standalone McpDetailView with scoped nonces.
+        var saveCount = 0;
+        var errorNonce = 0;
+        var successNonce = 0;
+        String? lastAction;
+        String? lastTarget;
+        String? saveError;
+        late StateSetter hostSetState;
+
+        await tester.pumpWidget(
+          _wrapForui(
+            StatefulBuilder(
+              builder: (_, setState) {
+                hostSetState = setState;
+                return McpDetailView(
+                  integration: savedItem,
+                  isAdmin: true,
+                  isBusy: false,
+                  saveSuccessNonce: successNonce,
+                  saveErrorNonce: errorNonce,
+                  lastSaveAction: lastAction,
+                  lastSaveTargetId: lastTarget,
+                  saveError: saveError,
+                  scrollController: scrollCtrl,
+                  watches: const [],
+                  onBack: () {},
+                  onToggleEnabled: (_) {},
+                  onTest: () {},
+                  onRefreshTools: () {},
+                  onDelete: () {},
+                  onSave: (_, _) {
+                    saveCount += 1;
+                    hostSetState(() {
+                      errorNonce += 1;
+                      lastAction = 'integration.save';
+                      lastTarget = 'mcp-1';
+                      saveError = '尚未连接 Hub';
+                    });
+                  },
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('shell.mcps.detail.command')),
+          'offline-cmd',
+        );
+        await tester.pump();
+
+        // First offline failure.
+        final offlineSaveBtn = find.byKey(
+          const Key('shell.integrations.editor.save'),
+        );
+        await tester.ensureVisible(offlineSaveBtn);
+        await tester.tap(offlineSaveBtn);
+        await tester.pumpAndSettle();
+        expect(saveCount, 1);
+        expect(find.text('offline-cmd'), findsOneWidget);
+
+        // Second offline failure with identical saveError string and isBusy == false.
+        await tester.tap(offlineSaveBtn);
+        await tester.pumpAndSettle();
+        expect(saveCount, 2);
+        expect(find.text('offline-cmd'), findsOneWidget);
+
+        // A later unrelated saveSuccessNonce must NOT wipe the form because
+        // _reloadOnNextUpdate was cleared by the second errorNonce.
+        hostSetState(() {
+          successNonce += 1;
+          lastAction = 'integration.save';
+          lastTarget = 'mcp-1';
+        });
+        await tester.pumpAndSettle();
+        expect(find.text('offline-cmd'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'PluginDetailView ignores unrelated concurrent mutations while saving and resets cleanly on repeated offline failures',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _GuardTestTransport();
+        fake.currentInstalledPlugins = [
+          const InstalledPluginView(
+            id: 'github-plugin',
+            name: 'GitHub',
+            version: '1.0.0',
+            command: 'node',
+            args: ['index.js'],
+            configSchema: [
+              PluginConfigFieldView(
+                key: 'repo',
+                label: 'Repository',
+                type: 'string',
+              ),
+            ],
+          ),
+        ];
+        fake.currentIntegrations = [
+          const IntegrationView(
+            id: 'github-plugin',
+            kind: 'plugin',
+            name: 'GitHub',
+            enabled: true,
+            settings: {
+              'command': 'node',
+              'args': ['index.js'],
+              'config': {'repo': 'org/alpha'},
+            },
+          ),
+        ];
+        fake.currentCronJobs = [
+          const CronJobView(
+            job: 'daily-standup',
+            enabled: true,
+            at: ['09:00'],
+            prompt: 'Daily standup',
+          ),
+        ];
+
+        final blocs = await _connect(tester, fake);
+        final scrollCtrl = ScrollController();
+        addTearDown(scrollCtrl.dispose);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: blocs.conn),
+              BlocProvider.value(value: blocs.gov),
+              BlocProvider.value(value: blocs.plans),
+            ],
+            child: _wrapForui(
+              BlocBuilder<ConnectionBloc, HubConnectionState>(
+                builder: (_, conn) =>
+                    BlocBuilder<GovernanceBloc, GovernanceState>(
+                      builder: (_, gov) => PluginsStage(
+                        conn: conn,
+                        gov: gov,
+                        scrollController: scrollCtrl,
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        );
+
+        blocs.conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.plugins.row.github-plugin')),
+        );
+        await tester.pumpAndSettle();
+
+        final repoField = find.byType(FTextField).first;
+        await tester.ensureVisible(repoField);
+        await tester.enterText(repoField, 'org/in-flight');
+        await tester.pump();
+
+        final saveCompleter =
+            Completer<
+              ({
+                IntegrationView integration,
+                List<IntegrationView> integrations,
+              })
+            >();
+        fake.nextSaveIntegration = saveCompleter;
+        final saveBtn = find.byKey(const Key('shell.plugins.detail.save'));
+        await tester.ensureVisible(saveBtn);
+        await tester.tap(saveBtn);
+        await tester.pump();
+
+        // Unrelated cron.run completes while plugin save is in flight.
+        blocs.gov.add(const GovernanceCronJobRunNow('daily-standup'));
+        await tester.pumpAndSettle();
+        expect(find.text('org/in-flight'), findsOneWidget);
+
+        // Complete the actual plugin save.
+        final savedPlugin = fake.currentIntegrations.first.copyWith(
+          settings: {
+            ...fake.currentIntegrations.first.settings,
+            'config': {'repo': 'org/in-flight'},
+          },
+        );
+        fake.currentIntegrations = [savedPlugin];
+        saveCompleter.complete((
+          integration: savedPlugin,
+          integrations: [savedPlugin],
+        ));
+        await tester.pumpAndSettle();
+        expect(find.text('org/in-flight'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'CronStage handles quick-toggle failure, create-mode name collision, and concurrent cron.save without corrupting drafts or dirty state',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _GuardTestTransport();
+        fake.currentCronJobs = [
+          const CronJobView(
+            job: 'daily-standup',
+            enabled: true,
+            at: ['09:00'],
+            prompt: 'Daily standup summary',
+          ),
+          const CronJobView(
+            job: 'weekly-report',
+            enabled: false,
+            weekdays: [1, 3, 5],
+            at: ['18:00'],
+            prompt: 'Weekly status report',
+          ),
+        ];
+
+        final blocs = await _connect(tester, fake);
+        final scrollCtrl = ScrollController();
+        addTearDown(scrollCtrl.dispose);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: blocs.conn),
+              BlocProvider.value(value: blocs.gov),
+              BlocProvider.value(value: blocs.plans),
+            ],
+            child: _wrapForui(
+              BlocBuilder<ConnectionBloc, HubConnectionState>(
+                builder: (_, conn) =>
+                    BlocBuilder<GovernanceBloc, GovernanceState>(
+                      builder: (_, gov) => CronStage(
+                        conn: conn,
+                        gov: gov,
+                        scrollController: scrollCtrl,
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        );
+
+        blocs.conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Quick-toggle failure on selected job must NOT mutate editor
+        // _enabled or _baselineSnapshot.
+        fake.failNextSaveCronJob = true;
+        await tester.tap(
+          find.byKey(const Key('shell.cron.toggle.daily-standup')),
+        );
+        await tester.pumpAndSettle();
+        final enabledSwitch = tester.widget<FSwitch>(
+          find.byKey(const Key('shell.cron.enabledSwitch')),
+        );
+        expect(enabledSwitch.value, isTrue);
+
+        // 2) Create-mode collision: typing existing job name 'daily-standup'
+        // and quick-toggling 'weekly-report' must NOT clobber the create draft.
+        await tester.tap(find.byKey(const Key('shell.cron.newButton')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.cron.nameField')),
+          'daily-standup',
+        );
+        await tester.enterText(
+          find.byKey(const Key('shell.cron.promptField')),
+          'My new create draft prompt',
+        );
+        await tester.pump();
+
+        await tester.tap(
+          find.byKey(const Key('shell.cron.toggle.weekly-report')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('新建定时任务'), findsOneWidget);
+        expect(find.text('My new create draft prompt'), findsOneWidget);
+
+        // Discard create draft to switch to daily-standup.
+        await tester.tap(
+          find.byKey(const Key('shell.cron.item.daily-standup')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+
+        // 3) Concurrent cron.save: form save on daily-standup is in flight
+        // while quick-toggle on weekly-report completes first.
+        await tester.enterText(
+          find.byKey(const Key('shell.cron.promptField')),
+          'Updated standup in flight',
+        );
+        await tester.pump();
+
+        final standupCompleter = Completer<List<CronJobView>>();
+        fake.pendingCronSaves['daily-standup'] = standupCompleter;
+        final saveBtn = find.byKey(const Key('shell.cron.saveButton'));
+        await tester.ensureVisible(saveBtn);
+        await tester.tap(saveBtn);
+        await tester.pump();
+
+        // Quick-toggle on weekly-report completes immediately.
+        await tester.tap(
+          find.byKey(const Key('shell.cron.toggle.weekly-report')),
+        );
+        await tester.pumpAndSettle();
+
+        // daily-standup form edits must NOT be wiped by weekly-report's save!
+        expect(find.text('Updated standup in flight'), findsOneWidget);
+
+        // Complete daily-standup save -> form reloads cleanly & resets dirty.
+        final updatedStandup = fake.currentCronJobs.first.copyWith(
+          prompt: 'Updated standup in flight',
+        );
+        fake.currentCronJobs = [updatedStandup, fake.currentCronJobs[1]];
+        standupCompleter.complete(List<CronJobView>.from(fake.currentCronJobs));
+        await tester.pumpAndSettle();
+
+        // Now switching to weekly-report succeeds with no discard prompt.
+        await tester.tap(
+          find.byKey(const Key('shell.cron.item.weekly-report')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+        expect(find.text('编辑定时任务 · weekly-report'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'SettingsStage guards tab switching when McpDetailView has unsaved edits',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _GuardTestTransport();
+        fake.currentIntegrations = [
+          const IntegrationView(
+            id: 'mcp-1',
+            kind: 'mcp',
+            name: 'Filesystem MCP',
+            enabled: true,
+            settings: {
+              'transport': 'stdio',
+              'accessMode': 'read_only',
+              'command': 'npx',
+            },
+          ),
+        ];
+        final blocs = await _connect(tester, fake);
+        final layoutCubit = ShellLayoutCubit()..selectSection(NavSection.mcps);
+        addTearDown(layoutCubit.close);
+        final scrollCtrls = <String, ScrollController>{};
+        addTearDown(() {
+          for (final c in scrollCtrls.values) {
+            c.dispose();
+          }
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: blocs.conn),
+              BlocProvider.value(value: blocs.gov),
+              BlocProvider.value(value: blocs.plans),
+              BlocProvider.value(value: layoutCubit),
+            ],
+            child: _wrapForui(
+              BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
+                builder: (_, layout) =>
+                    BlocBuilder<ConnectionBloc, HubConnectionState>(
+                      builder: (_, conn) =>
+                          BlocBuilder<GovernanceBloc, GovernanceState>(
+                            builder: (_, gov) => SettingsStage(
+                              layout: layout,
+                              conn: conn,
+                              gov: gov,
+                              sizeClass: WindowSizeClass.expanded,
+                              scrollControllerFor: (slot) => scrollCtrls
+                                  .putIfAbsent(slot, ScrollController.new),
+                              onStartChatWithProject: (_) {},
+                            ),
+                          ),
+                    ),
+              ),
+            ),
+          ),
+        );
+
+        blocs.conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.mcps.row.mcp-1')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.mcps.detail.command')),
+          'unsaved-cmd',
+        );
+        await tester.pump();
+
+        // Tap another settings tab -> discard prompt appears.
+        await tester.tap(find.byKey(const Key('shell.nav.plugins')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        expect(layoutCubit.state.section, NavSection.mcps);
+
+        // Keep Editing -> stays on MCP detail with edits intact.
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(layoutCubit.state.section, NavSection.mcps);
+        expect(find.text('unsaved-cmd'), findsOneWidget);
+
+        // Tap Plugins tab again -> Discard Changes -> switches tab.
+        await tester.tap(find.byKey(const Key('shell.nav.plugins')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(layoutCubit.state.section, NavSection.plugins);
       },
     );
   });

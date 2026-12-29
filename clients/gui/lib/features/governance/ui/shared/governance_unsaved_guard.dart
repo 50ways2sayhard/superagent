@@ -45,9 +45,10 @@ class _RegisteredDirtyGuard {
 }
 
 /// Tracks the active dirty-state checker for a form hosted inside
-/// `showGovernanceEditorDialog`.
+/// `showGovernanceEditorDialog` or an inline governance stage.
 class GovernanceEditorDirtyRegistry {
   final List<_RegisteredDirtyGuard> _guards = [];
+  bool _confirmingDiscard = false;
 
   void register(
     GovernanceDirtyChecker checker, {
@@ -81,11 +82,30 @@ class GovernanceEditorDirtyRegistry {
       description: kDefaultGovernanceDiscardDescription,
     );
   }
+
+  /// Prompts the user to discard unsaved edits if any registered guard is
+  /// dirty. Returns `true` when navigation/dismissal may proceed, or `false`
+  /// when cancelled or another confirmation prompt is already active.
+  Future<bool> confirmDiscardIfDirty(BuildContext context) async {
+    if (_confirmingDiscard) return false;
+    if (!isDirty) return true;
+    _confirmingDiscard = true;
+    final copy = activePromptCopy;
+    try {
+      return await confirmDiscardGovernanceChanges(
+        context,
+        title: copy.title,
+        description: copy.description,
+      );
+    } finally {
+      _confirmingDiscard = false;
+    }
+  }
 }
 
 /// Exposes a [GovernanceEditorDirtyRegistry] to forms hosted inside
-/// `showGovernanceEditorDialog` so Cancel, Close, and system back / Escape
-/// dismissal share a single discard-confirmation flow.
+/// `showGovernanceEditorDialog` or inline stages so dismissal and navigation
+/// share a single discard-confirmation flow.
 class GovernanceEditorGuardScope extends InheritedWidget {
   final GovernanceEditorDirtyRegistry registry;
 
@@ -102,4 +122,44 @@ class GovernanceEditorGuardScope extends InheritedWidget {
   @override
   bool updateShouldNotify(covariant GovernanceEditorGuardScope oldWidget) =>
       !identical(registry, oldWidget.registry);
+}
+
+/// Provides a [GovernanceEditorGuardScope] if no ancestor scope is already
+/// mounted, allowing both full-shell (`LobeShellView`) and standalone
+/// (`SettingsStage`) hosts to guard inline editor navigation.
+class GovernanceEditorGuardHost extends StatefulWidget {
+  final Widget child;
+
+  const GovernanceEditorGuardHost({super.key, required this.child});
+
+  @override
+  State<GovernanceEditorGuardHost> createState() =>
+      _GovernanceEditorGuardHostState();
+}
+
+class _GovernanceEditorGuardHostState extends State<GovernanceEditorGuardHost> {
+  final GovernanceEditorDirtyRegistry _ownedRegistry =
+      GovernanceEditorDirtyRegistry();
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = GovernanceEditorGuardScope.maybeOf(context);
+    if (existing != null) {
+      return widget.child;
+    }
+    return GovernanceEditorGuardScope(
+      registry: _ownedRegistry,
+      child: widget.child,
+    );
+  }
+}
+
+/// Checks the nearest [GovernanceEditorGuardScope] before running a navigation
+/// action that could unmount an inline governance editor.
+Future<bool> confirmDiscardBeforeGovernanceNavigation(
+  BuildContext context,
+) async {
+  final registry = GovernanceEditorGuardScope.maybeOf(context);
+  if (registry == null) return true;
+  return registry.confirmDiscardIfDirty(context);
 }

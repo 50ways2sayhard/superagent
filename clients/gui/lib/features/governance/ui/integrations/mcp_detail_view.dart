@@ -47,6 +47,9 @@ class McpDetailView extends StatefulWidget {
   final bool isAdmin;
   final bool isBusy;
   final int saveSuccessNonce;
+  final int saveErrorNonce;
+  final String? lastSaveAction;
+  final String? lastSaveTargetId;
   final String? saveError;
   final String? saveErrorAction;
   final VoidCallback? onClearSaveError;
@@ -68,6 +71,9 @@ class McpDetailView extends StatefulWidget {
     required this.isAdmin,
     required this.isBusy,
     this.saveSuccessNonce = 0,
+    this.saveErrorNonce = 0,
+    this.lastSaveAction,
+    this.lastSaveTargetId,
     this.saveError,
     this.saveErrorAction,
     this.onClearSaveError,
@@ -106,10 +112,15 @@ class _McpDetailViewState extends State<McpDetailView> {
   bool _toolsExpanded = false;
   bool _testedHere = false;
   bool _reloadOnNextUpdate = false;
+  int? _saveStartSuccessNonce;
+  int? _saveStartErrorNonce;
   String? _formError;
   late _McpFormSnapshot _baselineSnapshot;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
 
   static const int _collapsedToolLimit = 12;
+
+  bool _checkDirty() => _isDirty;
 
   @override
   void initState() {
@@ -118,35 +129,101 @@ class _McpDetailViewState extends State<McpDetailView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的 MCP 设置？',
+        description: '当前 MCP 服务有尚未保存的更改，离开后将丢失。',
+      );
+    }
+  }
+
+  bool _matchesSaveMutation() {
+    if (widget.lastSaveAction == null && widget.lastSaveTargetId == null) {
+      return true;
+    }
+    return widget.lastSaveAction == 'integration.save' &&
+        widget.lastSaveTargetId == widget.integration.id;
+  }
+
+  @override
   void didUpdateWidget(covariant McpDetailView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final changedId = oldWidget.integration.id != widget.integration.id;
-    final savedSnapshotUpdated =
-        _reloadOnNextUpdate &&
-        (oldWidget.saveSuccessNonce != widget.saveSuccessNonce ||
-            oldWidget.integration.settings != widget.integration.settings ||
-            oldWidget.integration.secretStatus !=
-                widget.integration.secretStatus ||
-            oldWidget.integration.name != widget.integration.name);
-    if (changedId || savedSnapshotUpdated) {
-      if (changedId) {
-        _testedHere = false;
-        _toolsExpanded = false;
-      }
+    if (changedId) {
+      _testedHere = false;
+      _toolsExpanded = false;
       _reloadOnNextUpdate = false;
+      _saveStartSuccessNonce = null;
+      _saveStartErrorNonce = null;
       _formError = null;
       _loadFromIntegration(widget.integration);
-    } else if (_reloadOnNextUpdate &&
-        !widget.isBusy &&
-        widget.saveError != null &&
-        (oldWidget.isBusy || oldWidget.saveError != widget.saveError)) {
-      // Preserve unsaved user edits when a Hub save RPC fails.
-      _reloadOnNextUpdate = false;
+      return;
+    }
+    if (!_reloadOnNextUpdate) return;
+
+    final successAdvanced =
+        _saveStartSuccessNonce != null &&
+        widget.saveSuccessNonce != _saveStartSuccessNonce;
+    if (successAdvanced) {
+      if (_matchesSaveMutation()) {
+        _reloadOnNextUpdate = false;
+        _saveStartSuccessNonce = null;
+        _saveStartErrorNonce = null;
+        _formError = null;
+        _loadFromIntegration(widget.integration);
+      } else {
+        _saveStartSuccessNonce = widget.saveSuccessNonce;
+      }
+      return;
+    }
+
+    final errorAdvanced =
+        _saveStartErrorNonce != null &&
+        widget.saveErrorNonce != _saveStartErrorNonce;
+    if (errorAdvanced) {
+      if (_matchesSaveMutation()) {
+        // Preserve unsaved user edits when a Hub save RPC fails (including
+        // repeated offline failures with the same error string).
+        _reloadOnNextUpdate = false;
+        _saveStartSuccessNonce = null;
+        _saveStartErrorNonce = null;
+      } else {
+        _saveStartErrorNonce = widget.saveErrorNonce;
+      }
+      return;
+    }
+
+    // Fallback for standalone widget tests that update integration/saveError
+    // directly without passing GovernanceBloc nonces.
+    if (widget.lastSaveAction == null && widget.lastSaveTargetId == null) {
+      if (oldWidget.integration.settings != widget.integration.settings ||
+          oldWidget.integration.secretStatus !=
+              widget.integration.secretStatus ||
+          oldWidget.integration.name != widget.integration.name) {
+        _reloadOnNextUpdate = false;
+        _saveStartSuccessNonce = null;
+        _saveStartErrorNonce = null;
+        _formError = null;
+        _loadFromIntegration(widget.integration);
+      } else if (!widget.isBusy &&
+          widget.saveError != null &&
+          (oldWidget.isBusy || oldWidget.saveError != widget.saveError)) {
+        _reloadOnNextUpdate = false;
+        _saveStartSuccessNonce = null;
+        _saveStartErrorNonce = null;
+      }
     }
   }
 
   @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _nameCtrl.dispose();
     _commandCtrl.dispose();
     _argsCtrl.dispose();
@@ -284,6 +361,8 @@ class _McpDetailViewState extends State<McpDetailView> {
     setState(() {
       _formError = null;
       _reloadOnNextUpdate = true;
+      _saveStartSuccessNonce = widget.saveSuccessNonce;
+      _saveStartErrorNonce = widget.saveErrorNonce;
     });
     widget.onSave(
       widget.integration.copyWith(name: name, settings: settings),
