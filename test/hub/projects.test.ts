@@ -444,13 +444,13 @@ test('Runner clones git project branch once, reuses workspace on follow-up, and 
   await runner.idle()
 
   const clonedDir = agent.starts[0].dir
-  assert.equal(clonedDir, join(workRoot, 't-git-1'))
+  assert.equal(clonedDir, join(workRoot, 'worktrees', 'demo', 't-git-1'))
   assert.equal(readFileSync(join(clonedDir, 'README.md'), 'utf8'), 'hello from feat/demo\n')
   assert.equal(
     execFileSync('git', ['-C', clonedDir, 'rev-parse', '--abbrev-ref', 'HEAD'], {
       encoding: 'utf8',
     }).trim(),
-    'feat/demo',
+    'superagent/t-git-1',
   )
 
   // Remove the bare remote so any attempt to re-clone would fail; follow-up must reuse clonedDir.
@@ -548,4 +548,29 @@ test('validateProjects assigns stable prj_ ids, enforces uniqueness/format, and 
   assert.equal(resolveProject(validated, { projectId: validated[0].id })?.name, 'alpha')
   assert.equal(resolveProject(validated, { hintedProject: 'prj_custom001122' })?.name, 'beta')
   assert.equal(resolveProject(validated, { hintedProject: 'alpha' })?.id, validated[0].id)
+
+  // isolation and baseBranch validation
+  const withIso = validateProjects([
+    {
+      name: 'iso',
+      kind: 'local',
+      path: '/tmp/iso',
+      isolation: 'worktree',
+      baseBranch: 'main',
+    },
+  ])
+  assert.equal(withIso[0].isolation, 'worktree')
+  assert.equal(withIso[0].baseBranch, 'main')
+  assert.throws(
+    () =>
+      validateProjects([
+        { name: 'bad-iso', kind: 'local', path: '/tmp/x', isolation: 'invalid' as 'worktree' },
+      ]),
+    /isolation must be worktree or direct/,
+  )
+  assert.throws(
+    () =>
+      validateProjects([{ name: 'bad-base', kind: 'local', path: '/tmp/x', baseBranch: '--evil' }]),
+    /baseBranch must not start with -/,
+  )
 })

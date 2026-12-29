@@ -3,6 +3,9 @@
 // (@earendil-works/pi-coding-agent). Any provider pi supports, including private OpenAI-compatible
 // endpoints configured in pi's models.json — the reason pi runs on company machines (§16.3).
 import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { isReadOnlyContext, type AgentEvent, type AssignmentContext } from './adapter.ts'
 import {
   CliAgent,
@@ -40,6 +43,50 @@ export class PiAdapter extends CliAgent {
 
   protected newRef(): string {
     return `sa-${randomUUID()}`
+  }
+
+  protected override async probeAuth(
+    env: NodeJS.ProcessEnv,
+  ): Promise<{ authStatus: 'authenticated' | 'unauthenticated' | 'unknown'; authDetail?: string }> {
+    const home = env.HOME?.trim() || homedir()
+    const rawAgentDir = env.SA_PI_AGENT_DIR?.trim()
+    const agentDir = rawAgentDir
+      ? rawAgentDir === '~'
+        ? home
+        : rawAgentDir.startsWith('~/') || rawAgentDir.startsWith('~\\')
+          ? join(home, rawAgentDir.slice(2))
+          : rawAgentDir
+      : join(home, '.pi', 'agent')
+    const modelsPath = join(agentDir, 'models.json')
+    if (existsSync(modelsPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(modelsPath, 'utf8')) as {
+          providers?: Record<string, { baseUrl?: string; models?: { id?: string }[] }>
+        }
+        const providers = Object.entries(parsed.providers ?? {}).filter(([, cfg]) => !!cfg?.baseUrl)
+        if (providers.length > 0) {
+          return {
+            authStatus: 'authenticated',
+            authDetail: '~/.pi/agent/models.json configured',
+          }
+        }
+      } catch {
+        return {
+          authStatus: 'unknown',
+          authDetail: '~/.pi/agent/models.json could not be parsed',
+        }
+      }
+    }
+    if (env.ANTHROPIC_API_KEY?.trim()) {
+      return { authStatus: 'authenticated', authDetail: 'ANTHROPIC_API_KEY set' }
+    }
+    if (env.OPENAI_API_KEY?.trim()) {
+      return { authStatus: 'authenticated', authDetail: 'OPENAI_API_KEY set' }
+    }
+    return {
+      authStatus: 'unauthenticated',
+      authDetail: 'no provider configured in ~/.pi/agent/models.json or API key env',
+    }
   }
 
   protected args(ctx: AssignmentContext, prompt: string, ref: string, mode: TurnMode): string[] {

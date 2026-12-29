@@ -371,6 +371,18 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                 const SizedBox(width: 6),
                                 const ShortcutKeycap(label: 'Esc'),
                               ],
+                              const SizedBox(width: 4),
+                              AppIconButton(
+                                key: const Key('shell.quickSearch.close'),
+                                semanticLabel: '关闭快速搜索',
+                                variant: FButtonVariant.ghost,
+                                size: FButtonSizeVariant.xs,
+                                onPress: widget.onDismiss,
+                                child: const Icon(
+                                  FLucideIcons.xCircle,
+                                  size: 14,
+                                ),
+                              ),
                             ],
                           ),
                         ),

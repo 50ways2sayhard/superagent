@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,13 +12,23 @@ import 'features/main_session/state/main_session_bloc.dart';
 import 'features/tickets/state/ticket_board_cubit.dart';
 import 'features/tickets/state/ticket_detail_bloc.dart';
 
+// Kept alive for the app lifetime so Flutter Web populates <flt-semantics-host>
+// immediately on load (WCAG 2.2 SC 4.1.2 & SC 1.3.1).
+// ignore: unused_element
+SemanticsHandle? _webSemanticsHandle;
+
+/// Enables the Flutter Web semantic tree when running on Web.
+@visibleForTesting
+SemanticsHandle? ensureWebSemanticsIfNeeded({bool isWeb = kIsWeb}) {
+  if (!isWeb) {
+    return null;
+  }
+  return SemanticsBinding.instance.ensureSemantics();
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (kIsWeb) {
-    // FContextMenu owns right-click inside the workbench; without this the
-    // browser-native menu appears on top of it.
-    await BrowserContextMenu.disableContextMenu();
-  }
+  _webSemanticsHandle ??= ensureWebSemanticsIfNeeded();
   final prefs = await SharedPreferences.getInstance();
   final storage = ConnectionStorage(prefs);
   final connectionBloc = ConnectionBloc(

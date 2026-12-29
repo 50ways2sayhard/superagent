@@ -50,9 +50,9 @@ import {
   upsertPlanHook,
   upsertPlanTarget,
 } from '../repos/hooks.ts'
-import { getState } from '../repos/kv.ts'
+import { getStatesByKeys } from '../repos/kv.ts'
 import { getPlanById, listPlanStepsWithDeps, type PlanRecord } from '../repos/plans.ts'
-import { getTicketLifecycle, listPlanTickets } from '../repos/tickets.ts'
+import { listPlanTickets } from '../repos/tickets.ts'
 import { appendConversation, planConversationScope } from '../store/conversation.ts'
 import { tx, type Db } from '../store/db.ts'
 import { journal } from '../store/journal.ts'
@@ -232,16 +232,13 @@ export function resolveEffectivePlanHooks(
   return resolved
 }
 
-function buildPlanHookContext(
+type SharedPlanHookContext = Pick<HookContextPayload, 'plan' | 'project' | 'tickets' | 'targets'>
+
+function buildSharedPlanHookContext(
   db: Db,
   projects: ProjectConfig[],
   planRow: PlanRecord,
-  hook: ResolvedPlanHookView,
-  runId: string,
-  event: HookEvent,
-  triggeredAt: number,
-  triggeredBy: string,
-): HookContextPayload {
+): SharedPlanHookContext {
   const project = findProjectByRef(projects, { id: planRow.projectId, name: planRow.projectName })
   const { rows: stepRows } = listPlanStepsWithDeps(db, planRow.id)
   const stepKeyByTicketId = new Map<string, string>()
@@ -249,12 +246,14 @@ function buildPlanHookContext(
     if (s.ticketId) stepKeyByTicketId.set(s.ticketId, s.stepKey)
   }
   const ticketRows = listPlanTickets(db, planRow.id)
+  const titlesByKey = getStatesByKeys(
+    db,
+    ticketRows.map((t) => `ticket_title:${t.id}`),
+  )
   const tickets = ticketRows.map((t) => {
-    const title = getState(db, `ticket_title:${t.id}`)
+    const title = titlesByKey.get(`ticket_title:${t.id}`)
     const stepKey = stepKeyByTicketId.get(t.id)
-    const phase =
-      getTicketLifecycle(db, t.id)?.phase ??
-      (t.archived ? 'archived' : t.ended ? 'ended' : 'working')
+    const phase = t.phase ?? (t.archived ? 'archived' : t.ended ? 'ended' : 'working')
     return {
       id: t.id,
       ...(stepKey ? { stepKey } : {}),
@@ -270,12 +269,6 @@ function buildPlanHookContext(
     ...(t.baseline ? { baseline: t.baseline } : {}),
   }))
   return {
-    hookId: hook.id,
-    hookName: hook.name,
-    runId,
-    event,
-    triggeredAt,
-    triggeredBy,
     plan: {
       id: planRow.id,
       slug: planRow.slug,
@@ -295,6 +288,28 @@ function buildPlanHookContext(
       : null,
     tickets,
     targets,
+  }
+}
+
+function buildPlanHookContext(
+  shared: SharedPlanHookContext,
+  hook: ResolvedPlanHookView,
+  runId: string,
+  event: HookEvent,
+  triggeredAt: number,
+  triggeredBy: string,
+): HookContextPayload {
+  return {
+    hookId: hook.id,
+    hookName: hook.name,
+    runId,
+    event,
+    triggeredAt,
+    triggeredBy,
+    plan: shared.plan,
+    project: shared.project,
+    tickets: shared.tickets,
+    targets: shared.targets,
     vars: { ...hook.vars },
   }
 }
@@ -322,11 +337,13 @@ export function enqueuePlanHooksInTx(
   })
   const enqueuedRunIds: string[] = []
   const skippedRunIds: string[] = []
+  let sharedContext: SharedPlanHookContext | undefined
 
   for (const h of effective) {
     if (!h.enabled || !h.command.trim()) continue
     const runId = `hr_${randomUUID().slice(0, 12)}`
-    const context = buildPlanHookContext(c.db, c.projects, planRow, h, runId, event, now, opts.by)
+    sharedContext ??= buildSharedPlanHookContext(c.db, c.projects, planRow)
+    const context = buildPlanHookContext(sharedContext, h, runId, event, now, opts.by)
     const shouldSkip = skipSet.has(h.id) || h.requiresApproval
     if (shouldSkip) {
       const reason = h.requiresApproval ? 'unapproved_agent_hook' : 'skipped_by_user'

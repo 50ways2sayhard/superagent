@@ -13,6 +13,7 @@ import {
   CliAgent,
   REPORT_INSTRUCTIONS,
   classifyError,
+  stripAnsi,
   type CliHandle,
   type TurnMode,
   type TurnReader,
@@ -66,6 +67,62 @@ export class ClaudeCodeAdapter extends CliAgent {
   // Chosen here rather than read from init, so the Hub knows it even if the process dies early.
   protected newRef(): string {
     return randomUUID()
+  }
+
+  protected override async probeAuth(
+    env: NodeJS.ProcessEnv,
+  ): Promise<{ authStatus: 'authenticated' | 'unauthenticated' | 'unknown'; authDetail?: string }> {
+    if (env.ANTHROPIC_API_KEY?.trim()) {
+      return { authStatus: 'authenticated', authDetail: 'ANTHROPIC_API_KEY set' }
+    }
+    const res = await this.execProbe(['auth', 'status'], env, 4_000)
+    if (res.timedOut) {
+      return { authStatus: 'unknown', authDetail: 'auth status check timed out' }
+    }
+    const cleanOut = stripAnsi(res.stdout).trim()
+    const cleanErr = stripAnsi(res.stderr).trim()
+    if (cleanOut.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(cleanOut) as { loggedIn?: unknown; authMethod?: unknown }
+        if (typeof parsed.loggedIn === 'boolean') {
+          if (parsed.loggedIn) {
+            const method =
+              typeof parsed.authMethod === 'string' && parsed.authMethod.trim()
+                ? ` (${parsed.authMethod.trim()})`
+                : ''
+            return { authStatus: 'authenticated', authDetail: `logged in${method}` }
+          }
+          return {
+            authStatus: 'unauthenticated',
+            authDetail: 'not logged in (run `claude auth login`)',
+          }
+        }
+      } catch {
+        // Fall through to plain-text parsing.
+      }
+    }
+    const combined = [cleanOut, cleanErr].filter(Boolean).join('\n')
+    if (
+      /unknown (?:command|subcommand|option)|unrecognized (?:command|subcommand|option)|invalid (?:command|option)/i.test(
+        combined,
+      )
+    ) {
+      return { authStatus: 'unknown' }
+    }
+    if (
+      /not logged in|not authenticated|unauthenticated|logged out|please log in|login required/i.test(
+        combined,
+      )
+    ) {
+      return {
+        authStatus: 'unauthenticated',
+        authDetail: 'not logged in (run `claude auth login`)',
+      }
+    }
+    if (res.ok && /\blogged in\b|\bauthenticated\b/i.test(combined)) {
+      return { authStatus: 'authenticated', authDetail: 'CLI session active' }
+    }
+    return { authStatus: 'unknown' }
   }
 
   // Verified against claude 2.1.332: default CLAUDE_CODE_MAX_RETRIES=9 causes ~9-10 min hangs on

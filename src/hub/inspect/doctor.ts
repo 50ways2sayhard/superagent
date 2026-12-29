@@ -3,6 +3,8 @@ import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { expandHome } from '../../config/path.ts'
 import { DEFAULT_TIMING } from '../../config/defaults.ts'
+import type { ProfileInfo, RuntimeProbeResult } from '../../protocol/assignment.ts'
+import type { MainSessionStatus } from '../../protocol/health.ts'
 import {
   listOrphanedPendingAssignmentIds,
   listRunningLiveAssignmentsLastActive,
@@ -24,6 +26,7 @@ export interface DoctorCheck {
   id: string
   severity: DoctorSeverity
   summary: string
+  hint?: string
   details?: Record<string, unknown>
 }
 
@@ -236,6 +239,162 @@ export function debugDoctor(c: InspectCtx): DoctorView {
     ok,
     code: ok ? 0 : 1,
     checkedAt: now,
+    summary,
+    checks,
+  }
+}
+
+export interface DoctorRuntimeContext {
+  runtimes?: RuntimeProbeResult[]
+  profiles?: ProfileInfo[]
+  workersConfigError?: string
+  mainSessionConfigured?: boolean
+  mainSessionModel?: string | null
+  mainSessionStatus?: MainSessionStatus
+  degradedReasons?: string[]
+  hasProviderCredentials?: boolean
+}
+
+function loginRemediationForAgent(agent: string): string {
+  if (agent === 'claude_code') return 'run `claude auth login` (or set ANTHROPIC_API_KEY)'
+  if (agent === 'codex') return 'run `codex login` (or set OPENAI_API_KEY)'
+  if (agent === 'pi')
+    return 'configure ~/.pi/agent/models.json (or set ANTHROPIC_API_KEY / OPENAI_API_KEY)'
+  return `authenticate ${agent}`
+}
+
+export function appendDoctorRuntimeChecks(base: DoctorView, ctx: DoctorRuntimeContext): DoctorView {
+  const extra: DoctorCheck[] = []
+
+  // 1. workers.yaml / worker profiles check
+  if (ctx.workersConfigError) {
+    extra.push({
+      id: 'workers_config',
+      severity: 'fail',
+      summary: `workers.yaml failed to load: ${ctx.workersConfigError}`,
+      hint: 'Fix workers.yaml or regenerate it with `superagent init --force`.',
+      details: { error: ctx.workersConfigError },
+    })
+  } else if (ctx.profiles !== undefined) {
+    if (ctx.profiles.length === 0) {
+      extra.push({
+        id: 'workers_config',
+        severity: 'warn',
+        summary: 'No worker profiles configured in workers.yaml',
+        hint: 'Install claude, codex, or pi and run `superagent setup` to register worker profiles.',
+        details: { profileCount: 0 },
+      })
+    } else {
+      const ids = ctx.profiles.map((p) => p.id)
+      extra.push({
+        id: 'workers_config',
+        severity: 'ok',
+        summary: `${ctx.profiles.length} worker profile(s) configured (${ids.join(', ')})`,
+        details: { profileCount: ctx.profiles.length, profileIds: ids },
+      })
+    }
+  }
+
+  // 2. Local agent CLI runtimes & auth status
+  if (ctx.runtimes !== undefined) {
+    const available = ctx.runtimes.filter((r) => r.available)
+    const unauthenticated = available.filter((r) => r.authStatus === 'unauthenticated')
+    if (available.length === 0) {
+      extra.push({
+        id: 'runtime_clis',
+        severity: 'warn',
+        summary: 'No local agent CLI found (claude, codex, or pi)',
+        hint: 'Install Claude Code (`claude`), Codex (`codex`), or `pi`, then run `superagent setup`.',
+        details: {
+          runtimes: ctx.runtimes.map((r) => ({
+            agent: r.agent,
+            bin: r.bin,
+            available: r.available,
+            ...(r.error ? { error: r.error } : {}),
+          })),
+        },
+      })
+    } else if (unauthenticated.length > 0) {
+      const labels = available.map(
+        (r) => `${r.agent} ${r.version ?? '?'} [${r.authStatus ?? 'unknown'}]`,
+      )
+      const hints = unauthenticated.map((r) => `${r.agent}: ${loginRemediationForAgent(r.agent)}`)
+      extra.push({
+        id: 'runtime_clis',
+        severity: 'warn',
+        summary: `Agent CLI auth required: ${labels.join(', ')}`,
+        hint: hints.join('; '),
+        details: { runtimes: ctx.runtimes },
+      })
+    } else {
+      const labels = available.map(
+        (r) => `${r.agent} ${r.version ?? '?'} [${r.authStatus ?? 'unknown'}]`,
+      )
+      extra.push({
+        id: 'runtime_clis',
+        severity: 'ok',
+        summary: `Agent CLIs ready: ${labels.join(', ')}`,
+        details: { runtimes: ctx.runtimes },
+      })
+    }
+  }
+
+  // 3. main_session credentials check
+  if (
+    ctx.mainSessionStatus !== undefined ||
+    ctx.mainSessionConfigured !== undefined ||
+    ctx.hasProviderCredentials !== undefined
+  ) {
+    if (ctx.mainSessionStatus === 'active' || ctx.mainSessionConfigured) {
+      extra.push({
+        id: 'main_session_credentials',
+        severity: 'ok',
+        summary: ctx.mainSessionModel
+          ? `Main session configured (${ctx.mainSessionModel})`
+          : 'Main session active',
+        details: {
+          ...(ctx.mainSessionModel ? { model: ctx.mainSessionModel } : {}),
+          ...(ctx.mainSessionStatus ? { status: ctx.mainSessionStatus } : {}),
+        },
+      })
+    } else if (ctx.hasProviderCredentials) {
+      extra.push({
+        id: 'main_session_credentials',
+        severity: 'warn',
+        summary: 'AI provider credentials detected, but main_session is not configured in hub.yaml',
+        hint: 'Run `superagent setup` to activate conversational routing, role sessions, and /plan.',
+        details: {
+          status: ctx.mainSessionStatus ?? 'degraded',
+          ...(ctx.degradedReasons?.length ? { degradedReasons: ctx.degradedReasons } : {}),
+        },
+      })
+    } else {
+      extra.push({
+        id: 'main_session_credentials',
+        severity: 'warn',
+        summary:
+          'No AI provider credentials configured for main_session (OAuth worker CLIs still run tasks; conversational routing, role sessions, and /plan are unavailable)',
+        hint: 'Set ANTHROPIC_API_KEY or OPENAI_API_KEY (or configure ~/.pi/agent/models.json), then run `superagent setup`.',
+        details: {
+          status: ctx.mainSessionStatus ?? 'degraded',
+          ...(ctx.degradedReasons?.length ? { degradedReasons: ctx.degradedReasons } : {}),
+        },
+      })
+    }
+  }
+
+  if (extra.length === 0) return base
+  const checks = [...base.checks, ...extra]
+  const summary = {
+    ok: checks.filter((x) => x.severity === 'ok').length,
+    warn: checks.filter((x) => x.severity === 'warn').length,
+    fail: checks.filter((x) => x.severity === 'fail').length,
+  }
+  const ok = summary.fail === 0
+  return {
+    ...base,
+    ok,
+    code: ok ? 0 : 1,
     summary,
     checks,
   }

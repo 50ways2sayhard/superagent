@@ -974,11 +974,16 @@ class _FocusableSidebarControl extends StatelessWidget {
       semanticLabel: semanticLabel,
       showFocusRing: false,
       builder: (context, hovered, focused) {
+        // The resting fill is the sidebar's own canvas rather than
+        // `Colors.transparent`: lerping from transparent black towards the
+        // hover tone drags the RGB channels through a darker midpoint
+        // (`242t² + 255(1-t)` dips to ~188 at t=0.5), so the row flashed darker
+        // than its hover fill before settling.
         final fill = selected
             ? tokens.active
             : hovered
             ? tokens.hover
-            : Colors.transparent;
+            : tokens.canvas;
         final strokeColor = focused ? tokens.borderFocus : null;
         final strokeWidth = focused ? 2.0 : 0.0;
         return AnimatedContainer(

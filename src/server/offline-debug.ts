@@ -1,11 +1,17 @@
 // Offline read-only diagnostic client for `superagent doctor --offline`, `superagent debug --offline`,
 // and `superagent mcp --offline`. Opens SQLite strictly in read-only mode (`PRAGMA query_only = ON`)
 // and never runs schema migrations or writes to disk.
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { expandHome } from '../config/path.ts'
-import { loadHubConfig } from '../config/hub.ts'
+import { loadHubConfig, type HubConfig } from '../config/hub.ts'
+import { loadRunnerConfigFile, toProfileInfo } from '../config/workers.ts'
+import { probeLocalRuntimes } from '../adapters/runner/runtime.ts'
+import { discoverEnvProviders } from '../adapters/sessions/shared/models.ts'
 import { openInspector } from '../hub/inspect/index.ts'
+import { appendDoctorRuntimeChecks } from '../hub/inspect/doctor.ts'
+import type { ProfileInfo } from '../protocol/assignment.ts'
 import {
   DEBUG_ARCHIVE_FILES,
   DEBUG_STATE_SECTIONS,
@@ -71,11 +77,35 @@ export function resolveOfflineDbPath(opts: OfflineDebugOptions = {}): string {
   return join(defaultDir, 'hub.db')
 }
 
+function hasPiModelsConfigured(env: NodeJS.ProcessEnv): boolean {
+  const home = env.HOME?.trim() || homedir()
+  const rawAgentDir = env.SA_PI_AGENT_DIR?.trim()
+  const agentDir = rawAgentDir
+    ? rawAgentDir === '~'
+      ? home
+      : rawAgentDir.startsWith('~/') || rawAgentDir.startsWith('~\\')
+        ? join(home, rawAgentDir.slice(2))
+        : rawAgentDir
+    : join(home, '.pi', 'agent')
+  const modelsPath = join(agentDir, 'models.json')
+  if (!existsSync(modelsPath)) return false
+  try {
+    const parsed = JSON.parse(readFileSync(modelsPath, 'utf8')) as {
+      providers?: Record<string, { baseUrl?: string }>
+    }
+    return Object.values(parsed.providers ?? {}).some((cfg) => Boolean(cfg?.baseUrl))
+  } catch {
+    return false
+  }
+}
+
 export function createOfflineDebugClient(opts: OfflineDebugOptions = {}): OfflineDebugClient {
+  const env = opts.env ?? process.env
   const dbPath = resolveOfflineDbPath(opts)
   if (!existsSync(dbPath)) {
     throw new Error(`database file not found: ${dbPath} (pass --dir <hub-dir> or --db <path>)`)
   }
+  const hubDir = opts.dir?.trim() ? expandHome(opts.dir.trim()) : dirname(dbPath)
   const inspect = openInspector(dbPath, Date.now, { readOnly: true })
 
   return {
@@ -83,8 +113,52 @@ export function createOfflineDebugClient(opts: OfflineDebugOptions = {}): Offlin
     close: () => inspect.close(),
     async call(op: string, body: Record<string, unknown> = {}) {
       switch (op) {
-        case 'debug/doctor':
-          return inspect.debugDoctor()
+        case 'debug/doctor': {
+          const base = inspect.debugDoctor()
+          let hubCfg: HubConfig | undefined
+          const hubCfgPath = join(hubDir, 'hub.yaml')
+          if (existsSync(hubCfgPath)) {
+            try {
+              hubCfg = loadHubConfig(hubCfgPath, env, { requireFile: true })
+            } catch {
+              hubCfg = undefined
+            }
+          }
+          const workersPath = hubCfg?.runnerConfig ?? join(hubDir, 'workers.yaml')
+          let profiles: ProfileInfo[] | undefined
+          let workersConfigError: string | undefined
+          const bins: Partial<Record<'claude_code' | 'codex' | 'pi', string>> = {}
+          if (existsSync(workersPath)) {
+            try {
+              const loaded = loadRunnerConfigFile(workersPath, { allowEmpty: true })
+              profiles = loaded.profiles.map(toProfileInfo)
+              for (const p of profiles) {
+                if (!p.bin?.trim()) continue
+                if (p.agent === 'claude_code' && !bins.claude_code) bins.claude_code = p.bin.trim()
+                else if (p.agent === 'codex' && !bins.codex) bins.codex = p.bin.trim()
+                else if (p.agent === 'pi' && !bins.pi) bins.pi = p.bin.trim()
+              }
+            } catch (err) {
+              workersConfigError = err instanceof Error ? err.message : String(err)
+            }
+          } else {
+            profiles = []
+          }
+          const runtimes = await probeLocalRuntimes(bins, env)
+          const mainSessionModel = hubCfg?.mainSession?.model ?? null
+          const hasProviderCredentials =
+            discoverEnvProviders(env).length > 0 || hasPiModelsConfigured(env)
+          const mainSessionConfigured = Boolean(mainSessionModel) && hasProviderCredentials
+          return appendDoctorRuntimeChecks(base, {
+            runtimes,
+            ...(profiles !== undefined ? { profiles } : {}),
+            ...(workersConfigError ? { workersConfigError } : {}),
+            mainSessionModel,
+            mainSessionConfigured,
+            mainSessionStatus: mainSessionConfigured ? 'active' : 'degraded',
+            hasProviderCredentials,
+          })
+        }
         case 'debug/journal':
           return inspect.debugJournal({
             ...(requireNonEmpty(body.kind) ? { kind: requireNonEmpty(body.kind) } : {}),

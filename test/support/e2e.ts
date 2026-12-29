@@ -187,6 +187,7 @@ export type AgentStep = (
 export const scriptedClaude = `#!/usr/bin/env node
 const fs = require('fs'), path = require('path')
 if (process.argv.includes('--version')) { console.log('2.1.311 (Claude Code)'); process.exit(0) }
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' })); process.exit(0) }
 const home = process.env.HOME
 const argv = process.argv.slice(2)
 // Skills arrive as a --plugin-dir; record each one's SKILL.md as the agent would see it.

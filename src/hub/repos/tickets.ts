@@ -281,6 +281,30 @@ export function getTicketChannel(db: Db, ticketId: string): ChannelAddress {
   return JSON.parse(row.channel) as ChannelAddress
 }
 
+export function listTicketChannelsByIds(
+  db: Db,
+  ticketIds: readonly string[],
+): Map<string, ChannelAddress> {
+  const out = new Map<string, ChannelAddress>()
+  forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(`SELECT id, channel FROM ticket WHERE id IN (${placeholders})`)
+      .all(...chunk) as unknown as { id: string; channel: string | null }[]
+    for (const r of rows) {
+      if (!r.channel) continue
+      try {
+        const parsed = JSON.parse(r.channel) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          out.set(r.id, parsed as ChannelAddress)
+        }
+      } catch {
+        // ignore malformed channel json
+      }
+    }
+  })
+  return out
+}
+
 export function getTicketFollows(db: Db, ticketId: string): FollowedThread[] {
   const row = db.prepare('SELECT follows FROM ticket WHERE id = ?').get(ticketId) as {
     follows: string
@@ -1482,6 +1506,7 @@ export function listPlanTickets(
   id: string
   shortName: string
   placement: string | null
+  phase: string | null
   ended: string | null
   archived: string | null
   createdAt: number
@@ -1497,7 +1522,7 @@ export function listPlanTickets(
   }
   const rows = db
     .prepare(
-      `SELECT id, short_name, placement, ended, archived, created_at
+      `SELECT id, short_name, placement, phase, ended, archived, created_at
          FROM ticket
         WHERE ${clauses.join(' AND ')}
         ORDER BY created_at ASC, id ASC`,
@@ -1506,6 +1531,7 @@ export function listPlanTickets(
     id: string
     short_name: string
     placement: string | null
+    phase: string | null
     ended: string | null
     archived: string | null
     created_at: number
@@ -1514,6 +1540,7 @@ export function listPlanTickets(
     id: r.id,
     shortName: r.short_name,
     placement: r.placement,
+    phase: r.phase,
     ended: r.ended,
     archived: r.archived,
     createdAt: r.created_at,
@@ -1529,6 +1556,7 @@ export function listPlanTicketsForPlans(
     id: string
     shortName: string
     placement: string | null
+    phase: string | null
     ended: string | null
     archived: string | null
     createdAt: number
@@ -1541,6 +1569,7 @@ export function listPlanTicketsForPlans(
       id: string
       shortName: string
       placement: string | null
+      phase: string | null
       ended: string | null
       archived: string | null
       createdAt: number
@@ -1552,7 +1581,7 @@ export function listPlanTicketsForPlans(
     const placeholders = chunk.map(() => '?').join(', ')
     const rows = db
       .prepare(
-        `SELECT plan_id, id, short_name, placement, ended, archived, created_at
+        `SELECT plan_id, id, short_name, placement, phase, ended, archived, created_at
            FROM ticket
           WHERE plan_id IN (${placeholders})
           ORDER BY created_at ASC, id ASC`,
@@ -1562,6 +1591,7 @@ export function listPlanTicketsForPlans(
       id: string
       short_name: string
       placement: string | null
+      phase: string | null
       ended: string | null
       archived: string | null
       created_at: number
@@ -1576,6 +1606,7 @@ export function listPlanTicketsForPlans(
         id: r.id,
         shortName: r.short_name,
         placement: r.placement,
+        phase: r.phase,
         ended: r.ended,
         archived: r.archived,
         createdAt: r.created_at,

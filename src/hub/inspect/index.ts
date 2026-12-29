@@ -13,6 +13,7 @@ import {
   type DeliverableSourceSession,
   type DeliverableView,
   type DeliverableViewKind,
+  type TicketFilter,
   type TicketPollState,
   type TicketView,
 } from './views.ts'
@@ -40,9 +41,15 @@ import {
   type DebugTriggersOptions,
   type DebugTriggersResult,
 } from './debug.ts'
-import { debugDoctor, type DoctorView } from './doctor.ts'
+import {
+  appendDoctorRuntimeChecks,
+  debugDoctor,
+  type DoctorRuntimeContext,
+  type DoctorView,
+} from './doctor.ts'
 import { debugBundle, type DebugBundleOptions } from './bundle.ts'
 
+export { appendDoctorRuntimeChecks }
 export type {
   DebugArchiveOptions,
   DebugBundleOptions,
@@ -54,6 +61,7 @@ export type {
   DebugTicketOptions,
   DebugTriggersOptions,
   DebugTriggersResult,
+  DoctorRuntimeContext,
   DoctorView,
 }
 
@@ -66,10 +74,16 @@ export interface InspectCtx {
   projects?: ProjectConfig[]
 }
 
-export type { DeliverableFilter, DeliverableSourceSession, DeliverableViewKind, TicketPollState }
+export type {
+  DeliverableFilter,
+  DeliverableSourceSession,
+  DeliverableViewKind,
+  TicketFilter,
+  TicketPollState,
+}
 
 export interface Inspector {
-  tickets(opts?: { initiator?: string }): TicketView[]
+  tickets(opts?: TicketFilter): TicketView[]
   ticket(id: string): TicketView | undefined
   ticketPollState(id: string): TicketPollState | undefined
   deliverables(ticketIdOrFilter?: string | DeliverableFilter): DeliverableView[]

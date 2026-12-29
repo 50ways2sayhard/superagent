@@ -1,25 +1,31 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
+import { stringify as stringifyYaml } from 'yaml'
+import { Runner } from '../../src/adapters/runner/runner.ts'
 import { openStore } from '../../src/hub/store/db.ts'
 import { openInspector } from '../../src/hub/inspect/index.ts'
 import { redactString, redactValue } from '../../src/hub/inspect/redact.ts'
 import { parse as parseCliArgs } from '../../clients/cli/options.ts'
 import { clientHub } from '../support/client-hub.ts'
-import { tempDbPath } from '../support/fakes.ts'
+import { ScriptedAgent, tempDbPath } from '../support/fakes.ts'
 import { tempDir } from '../support/tmp.ts'
 
 const execFileAsync = promisify(execFile)
 const CLI_MAIN = join(process.cwd(), 'clients/cli/main.ts')
 
-async function runCli(args: string[]) {
+async function runCli(args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, [CLI_MAIN, ...args], {
-      env: { ...process.env, SUPERAGENT_CONFIG: join(tempDir('sa-cli-cfg-'), 'config.json') },
+      env: {
+        ...process.env,
+        SUPERAGENT_CONFIG: join(tempDir('sa-cli-cfg-'), 'config.json'),
+        ...extraEnv,
+      },
     })
     return { code: 0, stdout, stderr }
   } catch (e: any) {
@@ -417,4 +423,196 @@ test('CLI doctor, debug subcommands, and user add --readonly-debug work end-to-e
   // Invalid debug subcommand returns usage error exit code 64.
   const badSub = await runCli(['debug', 'bogus', '--hub', h.url, '--token', added.token])
   assert.equal(badSub.code, 64)
+})
+
+test('online debug/doctor reports runtime auth checks and CLI displays remediation hints', async (t) => {
+  const binDir = tempDir('sa-doc-online-bins-')
+  const fakeClaude = join(binDir, 'claude')
+  writeFileSync(
+    fakeClaude,
+    `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('2.5.0 (Claude Code)'); process.exit(0) }
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  console.log(JSON.stringify({ loggedIn: false }))
+  process.exit(1)
+}
+process.exit(1)
+`,
+  )
+  chmodSync(fakeClaude, 0o755)
+
+  const fakeCodex = join(binDir, 'codex')
+  writeFileSync(
+    fakeCodex,
+    `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('codex-cli 0.180.0'); process.exit(0) }
+if (process.argv[2] === 'login' && process.argv[3] === 'status') {
+  console.log('Logged in as test@example.com')
+  process.exit(0)
+}
+process.exit(0)
+`,
+  )
+  chmodSync(fakeCodex, 0o755)
+
+  const prevAnthropic = process.env.ANTHROPIC_API_KEY
+  const prevOpenai = process.env.OPENAI_API_KEY
+  delete process.env.ANTHROPIC_API_KEY
+  delete process.env.OPENAI_API_KEY
+  t.after(() => {
+    if (prevAnthropic !== undefined) process.env.ANTHROPIC_API_KEY = prevAnthropic
+    if (prevOpenai !== undefined) process.env.OPENAI_API_KEY = prevOpenai
+  })
+
+  const stubAgent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'ok' }])
+  const runner = new Runner({
+    agents: { claude: stubAgent, codex: stubAgent },
+    workRoot: tempDir('sa-doc-online-work-'),
+    runtimeBins: {
+      claude_code: fakeClaude,
+      codex: fakeCodex,
+      pi: join(binDir, 'nonexistent-pi'),
+    },
+    profiles: [
+      {
+        id: 'claude',
+        agent: 'claude_code',
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write', 'network:git'],
+        bin: fakeClaude,
+      },
+      {
+        id: 'codex',
+        agent: 'codex',
+        provider: { name: 'openai', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write', 'network:git'],
+        bin: fakeCodex,
+      },
+    ],
+  })
+
+  const h = await clientHub(t, { overrides: { executor: runner } })
+  const res = await h.call('/api/v1/debug/doctor', {})
+  assert.equal(res.status, 200)
+  assert.equal(res.body.ok, true)
+
+  const checks = res.body.checks as {
+    id: string
+    severity: string
+    summary: string
+    hint?: string
+  }[]
+  const workersCheck = checks.find((c) => c.id === 'workers_config')
+  const runtimeCheck = checks.find((c) => c.id === 'runtime_clis')
+  const mainCheck = checks.find((c) => c.id === 'main_session_credentials')
+
+  assert.equal(workersCheck?.severity, 'ok')
+  assert.match(workersCheck?.summary ?? '', /2 worker profile\(s\) configured/)
+  assert.equal(runtimeCheck?.severity, 'warn')
+  assert.match(runtimeCheck?.summary ?? '', /claude_code 2\.5\.0 \[unauthenticated\]/)
+  assert.match(runtimeCheck?.summary ?? '', /codex 0\.180\.0 \[authenticated\]/)
+  assert.match(runtimeCheck?.hint ?? '', /claude auth login/)
+  assert.equal(mainCheck?.severity, 'warn')
+  assert.match(mainCheck?.hint ?? '', /superagent setup/)
+
+  // CLI non-JSON output renders remediation hints for warn/fail checks.
+  const cliOut = await runCli(['doctor', '--hub', h.url, '--token', h.tokens.alice])
+  assert.equal(cliOut.code, 0, cliOut.stderr)
+  assert.match(cliOut.stdout, /\[WARN\] runtime_clis/)
+  assert.match(cliOut.stdout, /hint:.*claude auth login/)
+  assert.match(cliOut.stdout, /\[WARN\] main_session_credentials/)
+  assert.match(cliOut.stdout, /hint:.*superagent setup/)
+})
+
+test('offline superagent doctor checks runtime auth, workers.yaml validity, and main_session credentials', async () => {
+  const hubDir = tempDir('sa-doc-offline-hub-')
+  const binDir = tempDir('sa-doc-offline-bins-')
+  const fakeHome = tempDir('sa-doc-offline-home-')
+
+  const dbPath = join(hubDir, 'hub.db')
+  const rw = openStore(dbPath)
+  rw.close()
+
+  const fakeClaude = join(binDir, 'claude')
+  writeFileSync(
+    fakeClaude,
+    `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('2.6.0 (Claude Code)'); process.exit(0) }
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  console.log('Not logged in')
+  process.exit(1)
+}
+process.exit(1)
+`,
+  )
+  chmodSync(fakeClaude, 0o755)
+
+  writeFileSync(
+    join(hubDir, 'hub.yaml'),
+    stringifyYaml({
+      port: 8787,
+      public_url: 'http://localhost:8787',
+      db: 'hub.db',
+      admin: { login: 'me', token_sha256: '0'.repeat(64) },
+      allowlist: [],
+      runner_config: 'workers.yaml',
+    }),
+  )
+  writeFileSync(
+    join(hubDir, 'workers.yaml'),
+    stringifyYaml({
+      workspace: { root: join(hubDir, 'work') },
+      profiles: [
+        {
+          id: 'claude',
+          agent: 'claude_code',
+          provider: { name: 'anthropic', kind: 'approved_saas' },
+          satisfies: ['coder.high'],
+          bin: fakeClaude,
+        },
+      ],
+    }),
+  )
+
+  const cleanEnv: NodeJS.ProcessEnv = {
+    HOME: fakeHome,
+    PATH: `${binDir}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    ANTHROPIC_API_KEY: '',
+    OPENAI_API_KEY: '',
+  }
+
+  const jsonRes = await runCli(['doctor', '--offline', '--dir', hubDir, '--json'], cleanEnv)
+  assert.equal(jsonRes.code, 0, jsonRes.stderr)
+  const doc = JSON.parse(jsonRes.stdout) as {
+    ok: boolean
+    checks: { id: string; severity: string; summary: string; hint?: string }[]
+  }
+  assert.equal(doc.ok, true)
+  const workersCheck = doc.checks.find((c) => c.id === 'workers_config')
+  const runtimeCheck = doc.checks.find((c) => c.id === 'runtime_clis')
+  const mainCheck = doc.checks.find((c) => c.id === 'main_session_credentials')
+  assert.equal(workersCheck?.severity, 'ok')
+  assert.equal(runtimeCheck?.severity, 'warn')
+  assert.match(runtimeCheck?.hint ?? '', /claude auth login/)
+  assert.equal(mainCheck?.severity, 'warn')
+
+  // Plain text offline output displays remediation hints.
+  const textRes = await runCli(['doctor', '--offline', '--dir', hubDir], cleanEnv)
+  assert.equal(textRes.code, 0, textRes.stderr)
+  assert.match(textRes.stdout, /hint:.*claude auth login/)
+
+  // Malformed workers.yaml causes workers_config check to fail with exit code 1.
+  writeFileSync(join(hubDir, 'workers.yaml'), 'profiles: [unterminated\n')
+  const brokenRes = await runCli(['doctor', '--offline', '--dir', hubDir, '--json'], cleanEnv)
+  assert.equal(brokenRes.code, 1)
+  const brokenDoc = JSON.parse(brokenRes.stdout) as {
+    ok: boolean
+    checks: { id: string; severity: string; hint?: string }[]
+  }
+  assert.equal(brokenDoc.ok, false)
+  const brokenWorkers = brokenDoc.checks.find((c) => c.id === 'workers_config')
+  assert.equal(brokenWorkers?.severity, 'fail')
+  assert.match(brokenWorkers?.hint ?? '', /workers\.yaml/)
 })

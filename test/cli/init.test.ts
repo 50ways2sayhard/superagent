@@ -367,12 +367,13 @@ test('interactive init inside a git repo registers project, starts daemon, and a
   assert.match(r.out, /superagent setup/)
 
   const projectsYaml = parse(readFileSync(join(m.dir, 'projects.yaml'), 'utf8')) as {
-    projects: { name: string; kind: string; path: string }[]
+    projects: { name: string; kind: string; path: string; isolation?: string }[]
   }
   assert.equal(projectsYaml.projects.length, 1)
   assert.equal(projectsYaml.projects[0].name, 'demo-repo')
   assert.equal(projectsYaml.projects[0].kind, 'local')
   assert.equal(projectsYaml.projects[0].path, realpathSync(repoDir))
+  assert.equal(projectsYaml.projects[0].isolation, 'worktree')
 
   const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
   assert.equal(healthRes.status, 200)
@@ -1539,4 +1540,115 @@ test('superagent setup does not infer openai from sk- when --base-url or --api i
     modelId: 'claude-sonnet-4-5',
     thinkingLevel: 'high',
   })
+})
+
+test('init surfaces authenticated, unauthenticated, and unknown CLI probes, warns with login steps while writing workers.yaml, and never leaks secrets', async (t) => {
+  const authedClaude = `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('2.4.0 (Claude Code)'); process.exit(0) }
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' }))
+  process.exit(0)
+}
+process.exit(0)
+`
+  const unauthedCodex = `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('codex-cli 0.170.0'); process.exit(0) }
+if (process.argv[2] === 'login' && process.argv[3] === 'status') {
+  console.error('Not logged in')
+  process.exit(1)
+}
+process.exit(1)
+`
+  // 1. Mixed authenticated + unauthenticated CLIs (OAuth-only, no API keys)
+  const m1 = machine(t, { claude: authedClaude, codex: unauthedCodex })
+  const env1 = { ...m1.env }
+  delete env1.ANTHROPIC_API_KEY
+  delete env1.OPENAI_API_KEY
+
+  const plain = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], env1)
+  assert.equal(plain.code, 0, plain.err)
+  assert.match(plain.out, /claude_code 2\.4\.0 \[authenticated\]/)
+  assert.match(plain.out, /codex 0\.170\.0 \[unauthenticated\]/)
+  assert.match(plain.out, /warning: codex CLI is not authenticated.*codex login/i)
+  assert.match(
+    plain.out,
+    /OAuth worker CLIs still run tasks, while conversational routing, role sessions, and \/plan need an API key or ~\/\.pi\/agent\/models\.json/i,
+  )
+
+  // Both profiles are still written to workers.yaml even when codex is unauthenticated.
+  const workers = parse(readFileSync(join(m1.dir, 'workers.yaml'), 'utf8'))
+  assert.deepEqual(
+    workers.profiles.map((p: { agent: string }) => p.agent),
+    ['claude_code', 'codex'],
+  )
+
+  const jsonRes = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
+    env1,
+  )
+  assert.equal(jsonRes.code, 0, jsonRes.err)
+  const parsed = JSON.parse(jsonRes.out) as {
+    agents: { agent: string; authStatus?: string; authDetail?: string }[]
+    remediation: string[]
+  }
+  const claudeAgent = parsed.agents.find((a) => a.agent === 'claude_code')
+  const codexAgent = parsed.agents.find((a) => a.agent === 'codex')
+  assert.equal(claudeAgent?.authStatus, 'authenticated')
+  assert.match(claudeAgent?.authDetail ?? '', /claude\.ai/)
+  assert.equal(codexAgent?.authStatus, 'unauthenticated')
+  assert.match(codexAgent?.authDetail ?? '', /codex login/)
+  assert.ok(parsed.remediation.some((r) => /codex login/.test(r)))
+
+  // 2. Unauthenticated Claude CLI warns with `claude auth login` and still writes workers.yaml.
+  const unauthedClaude = `#!/usr/bin/env node
+if (process.argv.includes('--version')) { console.log('2.4.0 (Claude Code)'); process.exit(0) }
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  console.log(JSON.stringify({ loggedIn: false }))
+  process.exit(1)
+}
+process.exit(1)
+`
+  const m2 = machine(t, { claude: unauthedClaude })
+  const env2 = { ...m2.env }
+  delete env2.ANTHROPIC_API_KEY
+  delete env2.OPENAI_API_KEY
+  const res2 = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], env2)
+  assert.equal(res2.code, 0, res2.err)
+  assert.match(res2.out, /claude_code 2\.4\.0 \[unauthenticated\]/)
+  assert.match(res2.out, /warning: claude_code CLI is not authenticated.*claude auth login/i)
+  const workers2 = parse(readFileSync(join(m2.dir, 'workers.yaml'), 'utf8'))
+  assert.deepEqual(
+    workers2.profiles.map((p: { agent: string }) => p.agent),
+    ['claude_code'],
+  )
+
+  // 3. Minimal fake CLIs that don't support auth subcommands resolve to `unknown` without failing.
+  const m3 = machine(t, { claude: fakeClaude, codex: fakeCodex })
+  const env3 = { ...m3.env }
+  delete env3.ANTHROPIC_API_KEY
+  delete env3.OPENAI_API_KEY
+  const res3 = await sa(['init', '--admin', 'me', '--no-start', '--no-project', '--json'], env3)
+  assert.equal(res3.code, 0, res3.err)
+  const parsed3 = JSON.parse(res3.out) as {
+    agents: { agent: string; authStatus?: string }[]
+  }
+  assert.equal(parsed3.agents.find((a) => a.agent === 'claude_code')?.authStatus, 'unknown')
+  assert.equal(parsed3.agents.find((a) => a.agent === 'codex')?.authStatus, 'unknown')
+
+  // 4. API key env var authenticates CLI without exposing raw secret values in output.
+  const secretKey = 'sk-ant-super-secret-value-99999'
+  const res4 = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
+    {
+      ...env2,
+      ANTHROPIC_API_KEY: secretKey,
+    },
+  )
+  assert.equal(res4.code, 0, res4.err)
+  assert.doesNotMatch(res4.out, /sk-ant-super-secret-value-99999/)
+  const parsed4 = JSON.parse(res4.out) as {
+    agents: { agent: string; authStatus?: string; authDetail?: string }[]
+  }
+  assert.equal(parsed4.agents[0].authStatus, 'authenticated')
+  assert.equal(parsed4.agents[0].authDetail, 'ANTHROPIC_API_KEY set')
 })

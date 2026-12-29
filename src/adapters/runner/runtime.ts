@@ -283,6 +283,7 @@ export function readLocalSkillFile(
 
 export async function probeLocalRuntimes(
   bins?: Partial<Record<'claude_code' | 'codex' | 'pi', string>>,
+  env?: NodeJS.ProcessEnv,
 ): Promise<RuntimeProbeResult[]> {
   const targets: Array<{ agent: 'claude_code' | 'codex' | 'pi'; bin: string }> = [
     { agent: 'claude_code', bin: bins?.claude_code?.trim() || 'claude' },
@@ -292,12 +293,14 @@ export async function probeLocalRuntimes(
   return Promise.all(
     targets.map(async ({ agent, bin }) => {
       try {
-        const res = await adapterFor({ agent, bin }).probe!()
+        const res = await adapterFor({ agent, bin }).probe!(env)
         return {
           agent,
           bin,
           available: res.ok,
           ...(res.version ? { version: res.version } : {}),
+          ...(res.authStatus ? { authStatus: res.authStatus } : {}),
+          ...(res.authDetail ? { authDetail: res.authDetail } : {}),
           ...(res.error ? { error: res.error } : {}),
         }
       } catch (e) {

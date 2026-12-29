@@ -5,6 +5,7 @@ import { planPromptSections } from '../../../src/adapters/sessions/plan/plan-too
 import { rolePromptSections } from '../../../src/adapters/sessions/role/role-tools.ts'
 import {
   isForbiddenSearchBashCommand,
+  isSuperAgentStateBashCommand,
   isWaitingCommand,
   orchestratorPromptSections,
   TOOL_PREFERENCES_PROMPT,
@@ -91,4 +92,19 @@ test('embedded session prompts all include tool preferences', () => {
   }
   const rolePlatform = rolePromptSections(role).stable.find((s) => s.id === 'platform')?.text ?? ''
   assert.match(rolePlatform, /Tool Preferences \(Mandatory\)/)
+})
+
+test('orchestrator prompt documents lifecycle hooks and PlanSession hook tools', () => {
+  const orch = orchestratorPromptSections().stable.find((s) => s.id === 'platform')?.text ?? ''
+  assert.match(orch, /propose_plan_hook/)
+  assert.match(orch, /register_plan_target/)
+  assert.match(orch, /set_plan_hook_context/)
+  assert.match(orch, /hooks\.yaml/)
+  assert.match(orch, /save_memory.*NEVER acts as a lifecycle hook/i)
+  assert.match(orch, /does NOT wake `PlanSession`/i)
+  assert.match(orch, /superagent daemon restart/)
+})
+
+test('superagent state bash guard blocks hooks.yaml', () => {
+  assert.equal(isSuperAgentStateBashCommand('cat hooks.yaml'), true)
 })

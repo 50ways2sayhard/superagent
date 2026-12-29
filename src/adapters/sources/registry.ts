@@ -352,7 +352,7 @@ export class IntegrationRegistry implements IntegrationManagerPort {
   }
 
   async removePlugin(input: { id: string; force?: boolean }): Promise<PluginRemoveResult> {
-    const res = this.requireInstaller().remove({
+    const res = await this.requireInstaller().remove({
       ...input,
       findActiveIntegrations: (pluginId, pluginDir) =>
         this.plugin.findIntegrationsUsingPlugin(pluginId, [
@@ -384,7 +384,7 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     }
   }
 
-  readPluginInstallLog(id: string, opts?: { tailBytes?: number }): PluginLogsResult {
+  async readPluginInstallLog(id: string, opts?: { tailBytes?: number }): Promise<PluginLogsResult> {
     return this.requireInstaller().readInstallLog(id, opts)
   }
 
