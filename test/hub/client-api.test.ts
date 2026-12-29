@@ -3395,6 +3395,196 @@ test('profiles and profiles/save create, edit, rename, validate, and delete loca
   assert.equal(missingDel.status, 404)
 })
 
+test('profiles API masks env secrets on read and preserves unchanged masked entries on save', async (t) => {
+  const persistedProfiles: ProfileInfo[][] = []
+  let activeProfiles: ProfileInfo[] = [
+    {
+      id: 'w-base',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const executor: Executor = {
+    get profiles() {
+      return activeProfiles
+    },
+    updateProfiles(next) {
+      activeProfiles = next
+    },
+    attach() {},
+    launch() {},
+    cancel() {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const h = await clientHub(t, {
+    overrides: {
+      executor,
+      onProfilesChanged: (next) => persistedProfiles.push(next),
+    },
+  })
+
+  const saved = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxConcurrent: 2,
+      maxCostUsd: 5,
+      maxTurns: 40,
+      env: {
+        ANTHROPIC_BASE_URL: 'https://gateway.internal/v1',
+        ANTHROPIC_API_KEY: 'sk-ant-super-secret-value',
+      },
+    },
+  })
+  assert.equal(saved.status, 200)
+  const savedRespProfile = saved.body.profiles.find(
+    (p: { id: string }) => p.id === 'claude-guarded',
+  )
+  assert.equal(savedRespProfile.maxConcurrent, 2)
+  assert.equal(savedRespProfile.maxCostUsd, 5)
+  assert.equal(savedRespProfile.maxTurns, 40)
+  // API response must mask stored env values.
+  assert.deepEqual(savedRespProfile.env, {
+    ANTHROPIC_BASE_URL: '••••••••',
+    ANTHROPIC_API_KEY: '••••••••',
+  })
+  assert.ok(!JSON.stringify(saved.body).includes('sk-ant-super-secret-value'))
+
+  // GET /profiles and /roles also mask env values.
+  const listed = await h.call('/api/v1/profiles', {})
+  assert.equal(listed.status, 200)
+  assert.ok(!JSON.stringify(listed.body).includes('sk-ant-super-secret-value'))
+  const listedRoles = await h.call('/api/v1/roles', {})
+  assert.equal(listedRoles.status, 200)
+  assert.ok(!JSON.stringify(listedRoles.body).includes('sk-ant-super-secret-value'))
+
+  // Stored profile in executor & persisted callback holds real secret values.
+  const storedBefore = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded')
+  assert.equal(storedBefore?.env?.ANTHROPIC_API_KEY, 'sk-ant-super-secret-value')
+  assert.equal(storedBefore?.env?.ANTHROPIC_BASE_URL, 'https://gateway.internal/v1')
+
+  // Round-trip save keeping ANTHROPIC_API_KEY masked, updating ANTHROPIC_BASE_URL, and changing maxTurns.
+  const updated = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxConcurrent: 3,
+      maxCostUsd: 5,
+      maxTurns: 50,
+      env: {
+        ANTHROPIC_BASE_URL: 'https://gateway2.internal/v1',
+        ANTHROPIC_API_KEY: '••••••••',
+      },
+    },
+  })
+  assert.equal(updated.status, 200)
+  const storedAfter = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded')
+  assert.equal(storedAfter?.maxConcurrent, 3)
+  assert.equal(storedAfter?.maxTurns, 50)
+  assert.equal(storedAfter?.env?.ANTHROPIC_BASE_URL, 'https://gateway2.internal/v1')
+  assert.equal(storedAfter?.env?.ANTHROPIC_API_KEY, 'sk-ant-super-secret-value')
+
+  // Rejects masked placeholder for a brand-new env key without an existing saved value.
+  const badMask = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      env: {
+        BRAND_NEW_SECRET: '••••••••',
+      },
+    },
+  })
+  assert.equal(badMask.status, 400)
+  assert.match(badMask.body.error, /masked placeholder/)
+
+  // Rejects conflicting CLI budget flags in args.
+  const badConflict = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxCostUsd: 5,
+      args: ['--max-budget-usd', '99'],
+    },
+  })
+  assert.equal(badConflict.status, 400)
+  assert.match(badConflict.body.error, /conflicts with --max-budget-usd/)
+
+  // Rejects reserved SA_*, inherited session vars, and loader/runtime injection vars.
+  for (const blocked of [
+    'SA_TOKEN',
+    'CLAUDECODE',
+    'LD_PRELOAD',
+    'DYLD_INSERT_LIBRARIES',
+    'NODE_OPTIONS',
+  ]) {
+    const badEnv = await h.call('/api/v1/profiles/save', {
+      profile: {
+        id: 'claude-guarded',
+        agent: 'claude_code',
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+        env: { [blocked]: 'injected' },
+      },
+    })
+    assert.equal(badEnv.status, 400)
+    assert.match(badEnv.body.error, /reserved prefix SA_|restricted/)
+  }
+
+  // renameFrom preserves masked env secrets from the original profile id.
+  const renamed = await h.call('/api/v1/profiles/save', {
+    renameFrom: 'claude-guarded',
+    profile: {
+      id: 'claude-guarded-renamed',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxConcurrent: 3,
+      maxCostUsd: 5,
+      maxTurns: 50,
+      env: {
+        ANTHROPIC_API_KEY: '••••••••',
+      },
+    },
+  })
+  assert.equal(renamed.status, 200)
+  const storedRenamed = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded-renamed')
+  assert.equal(storedRenamed?.env?.ANTHROPIC_API_KEY, 'sk-ant-super-secret-value')
+  assert.equal(storedRenamed?.env?.ANTHROPIC_BASE_URL, undefined)
+
+  // Clearing all env keys removes env from persisted profile.
+  const cleared = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded-renamed',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      env: {},
+    },
+  })
+  assert.equal(cleared.status, 200)
+  const storedCleared = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded-renamed')
+  assert.equal(storedCleared?.env, undefined)
+})
+
 test('main-session and main-session/save read and hot-switch main session model with validation', async (t) => {
   // ExplicitAcceptSession does not support main-session model switching.
   const plainHub = await clientHub(t)
