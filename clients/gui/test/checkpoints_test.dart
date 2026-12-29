@@ -174,6 +174,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.textContaining('暂存区'), findsOneWidget);
+      expect(find.textContaining('git status'), findsOneWidget);
+
       await tester.tap(
         find.byKey(const Key('shell.rewindDialog.confirmRestore')),
       );

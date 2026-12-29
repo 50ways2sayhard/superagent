@@ -420,8 +420,11 @@ export class Runner implements Executor {
               ticketId: spec.ticketId,
               kind: 'turn',
             })
-          } catch {
+          } catch (e) {
             // Do not block agent turns if checkpoint capture fails in an unusual workspace.
+            console.warn(
+              `[runner] checkpoint capture failed for ${spec.ticketId} (${spec.assignmentId}) in ${dir}: ${(e as Error)?.message ?? String(e)}`,
+            )
             checkpoint = null
           }
           if (stopped()) return
@@ -628,8 +631,11 @@ export class Runner implements Executor {
           if (endTreeSha !== null) {
             filesChanged = endTreeSha !== checkpoint.treeSha
           }
-        } catch {
+        } catch (e) {
           // Leave filesChanged undefined if post-turn inspection fails.
+          console.warn(
+            `[runner] post-turn checkpoint diff check failed for ${spec.ticketId} (${spec.assignmentId}) in ${checkpoint.workspaceDir}: ${(e as Error)?.message ?? String(e)}`,
+          )
         }
       }
       const run: RunSummary = {

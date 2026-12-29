@@ -216,3 +216,55 @@ test('Runner captures pre-turn checkpoint for write turns, records filesChanged,
   assert.equal(cp4, undefined)
   assert.equal(end4?.reason, 'turn_end')
 })
+
+test('Runner logs a warning and continues the turn if checkpoint capture fails', async () => {
+  const repo = initRepo('sa-runner-cp-warn-')
+  // Create a regular file at .git/refs/superagent so `git update-ref refs/superagent/checkpoints/...` fails.
+  writeFileSync(join(repo, '.git', 'refs', 'superagent'), 'blocker\n')
+  const workRoot = tempDir('sa-runner-work-warn-')
+
+  const warnings: string[] = []
+  const origWarn = console.warn
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '))
+  }
+
+  const startedMetas: { assignmentId: string; checkpoint?: CheckpointCaptured }[] = []
+  const endedOutcomes: { assignmentId: string; outcome: Outcome }[] = []
+
+  const agent = new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'ok' }])
+  const runner = new Runner({ agent, workRoot })
+  runner.attach({
+    started(assignmentId, _ref, _who, meta) {
+      startedMetas.push({ assignmentId, checkpoint: meta?.checkpoint })
+    },
+    accepted() {},
+    report() {},
+    ended(assignmentId, outcome) {
+      endedOutcomes.push({ assignmentId, outcome })
+    },
+  })
+
+  try {
+    runner.launch({
+      assignmentId: 'A-warn',
+      ticketId: 'T-warn',
+      shortName: 't-warn',
+      prompt: 'do work',
+      context: [],
+      workspace: { kind: 'local', name: 'repo', path: repo },
+    })
+    await runner.idle()
+  } finally {
+    console.warn = origWarn
+  }
+
+  const cp = startedMetas.find((m) => m.assignmentId === 'A-warn')?.checkpoint
+  const end = endedOutcomes.find((e) => e.assignmentId === 'A-warn')?.outcome
+  assert.equal(cp, undefined)
+  assert.equal(end?.reason, 'turn_end')
+  assert.ok(
+    warnings.some((w) => w.includes('checkpoint capture failed') && w.includes('T-warn')),
+    `expected warn log mentioning checkpoint capture failure, got: ${JSON.stringify(warnings)}`,
+  )
+})

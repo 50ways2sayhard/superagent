@@ -53,8 +53,8 @@ class _CheckpointRewindDialogBody extends StatelessWidget {
     final nav = Navigator.of(context);
     final ts = _formatTimestamp(checkpoint.createdAt);
     final desc = hasUncommittedChanges
-        ? '当前工作区存在未提交改动。系统会在恢复前自动创建一个回退前安全检查点，然后把工作区文件恢复到 $ts 的状态（不会修改 Git 分支提交历史）。'
-        : '系统会在恢复前自动创建一个回退前安全检查点，然后把工作区文件恢复到 $ts 的状态（不会修改 Git 分支提交历史）。';
+        ? '当前工作区存在未提交改动。系统会在恢复前自动创建一个回退前安全检查点，然后把工作区文件恢复到 $ts 的状态（不会修改 Git 分支提交历史与暂存区，恢复后请重新检查 git status）。'
+        : '系统会在恢复前自动创建一个回退前安全检查点，然后把工作区文件恢复到 $ts 的状态（不会修改 Git 分支提交历史与暂存区，恢复后请重新检查 git status）。';
     final confirmed = await showConfirmActionDialog(
       context,
       title: '确定恢复到该检查点？',

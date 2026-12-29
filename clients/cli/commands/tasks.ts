@@ -415,7 +415,7 @@ export async function rewind(api: Client, o: Opts, rest: string[]): Promise<numb
 
   if (list.hasUncommittedChanges && process.stdin.isTTY && !o.yes && !o.force) {
     const ok = await confirmPrompt(
-      `Workspace for ${ticketId} has uncommitted changes. Save a safety checkpoint and rewind to ${target.id} (${formatTimestamp(target.createdAt)})? [y/N] `,
+      `Workspace for ${ticketId} has uncommitted changes. Save a safety checkpoint and rewind to ${target.id} (${formatTimestamp(target.createdAt)})? This won't touch your git staging area, so re-check \`git status\` afterwards. [y/N] `,
     )
     if (!ok) {
       console.log('cancelled')
