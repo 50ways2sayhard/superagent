@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import {
   CHECKPOINT_REF_PREFIX,
   captureGitCheckpoint,
@@ -267,4 +268,131 @@ test('Runner logs a warning and continues the turn if checkpoint capture fails',
     warnings.some((w) => w.includes('checkpoint capture failed') && w.includes('T-warn')),
     `expected warn log mentioning checkpoint capture failure, got: ${JSON.stringify(warnings)}`,
   )
+})
+
+test('rewindGitCheckpoint removes nested post-checkpoint files and empty parent directories while keeping non-empty and ignored directories intact', async () => {
+  const repo = initRepo('sa-cp-nested-')
+  mkdirSync(join(repo, 'shared/keep-dir'), { recursive: true })
+  writeFileSync(join(repo, 'shared/keep-dir/existing.txt'), 'pre-checkpoint\n')
+  mkdirSync(join(repo, 'shared/only-ignored'), { recursive: true })
+  writeFileSync(join(repo, 'shared/only-ignored/debug.log'), 'ignored-log\n')
+  mkdirSync(join(repo, 'dist/nested'), { recursive: true })
+  writeFileSync(join(repo, 'dist/nested/bundle.js'), 'ignored-bundle\n')
+
+  const cp = await captureGitCheckpoint({
+    dir: repo,
+    ticketId: 'T-nested',
+    kind: 'turn',
+  })
+  assert.ok(cp)
+
+  // Add deeply nested post-checkpoint files across multiple branches.
+  mkdirSync(join(repo, 'deep/a/b/c'), { recursive: true })
+  writeFileSync(join(repo, 'deep/a/b/c/file1.txt'), 'new1\n')
+  writeFileSync(join(repo, 'deep/a/b/file2.txt'), 'new2\n')
+  mkdirSync(join(repo, 'shared/keep-dir/post-turn/sub'), { recursive: true })
+  writeFileSync(join(repo, 'shared/keep-dir/post-turn/sub/tmp.txt'), 'tmp\n')
+  writeFileSync(join(repo, 'shared/only-ignored/post.txt'), 'post\n')
+
+  const res = await rewindGitCheckpoint({ workspaceDir: repo, ref: cp.ref })
+  assert.deepEqual(res, { ok: true })
+
+  // All empty post-checkpoint directories are pruned bottom-up.
+  assert.equal(existsSync(join(repo, 'deep')), false)
+  assert.equal(existsSync(join(repo, 'shared/keep-dir/post-turn')), false)
+
+  // Non-empty parent directories and .gitignore artifacts remain intact.
+  assert.equal(readFileSync(join(repo, 'shared/keep-dir/existing.txt'), 'utf8'), 'pre-checkpoint\n')
+  assert.equal(existsSync(join(repo, 'shared/only-ignored/post.txt')), false)
+  assert.equal(readFileSync(join(repo, 'shared/only-ignored/debug.log'), 'utf8'), 'ignored-log\n')
+  assert.equal(readFileSync(join(repo, 'dist/nested/bundle.js'), 'utf8'), 'ignored-bundle\n')
+  assert.equal(existsSync(repo), true)
+})
+
+test('deleteGitCheckpointRefs deletes a mixed batch of valid, duplicate, already-deleted, and invalid refs without throwing', async () => {
+  const repo = initRepo('sa-cp-batch-del-')
+  const headSha = git(repo, 'rev-parse', 'HEAD')
+  const validRefs: string[] = []
+  const updateLines: string[] = []
+  for (let i = 0; i < 10; i++) {
+    const ref = `${CHECKPOINT_REF_PREFIX}T-batch/cp_${i}`
+    validRefs.push(ref)
+    updateLines.push(`update ${ref} ${headSha}`)
+  }
+  const keepRef = `${CHECKPOINT_REF_PREFIX}T-other/cp_keep`
+  updateLines.push(`update ${keepRef} ${headSha}`)
+  execFileSync('git', ['-C', repo, 'update-ref', '--stdin'], {
+    input: `${updateLines.join('\n')}\n`,
+    encoding: 'utf8',
+  })
+
+  await deleteGitCheckpointRefs({
+    workspaceDir: repo,
+    refs: [
+      ...validRefs.slice(0, 5),
+      validRefs[0],
+      validRefs[2],
+      `${CHECKPOINT_REF_PREFIX}T-batch/already_deleted_1`,
+      'refs/heads/master',
+      `${CHECKPOINT_REF_PREFIX}../heads/master`,
+      `${CHECKPOINT_REF_PREFIX}bad ref`,
+      CHECKPOINT_REF_PREFIX,
+      ...validRefs.slice(5),
+      `${CHECKPOINT_REF_PREFIX}T-batch/already_deleted_2`,
+    ],
+  })
+
+  const remaining = git(repo, 'for-each-ref', '--format=%(refname)', CHECKPOINT_REF_PREFIX)
+    .split('\n')
+    .filter(Boolean)
+  assert.deepEqual(remaining, [keepRef])
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), headSha)
+
+  // Only invalid refs should also be a safe no-op.
+  await deleteGitCheckpointRefs({
+    workspaceDir: repo,
+    refs: ['refs/heads/master', 'invalid'],
+  })
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), headSha)
+})
+
+test('rewindGitCheckpoint keeps the event loop responsive during a 1,000-file rewind', async () => {
+  const repo = initRepo('sa-cp-evloop-')
+  const cp = await captureGitCheckpoint({
+    dir: repo,
+    ticketId: 'T-evloop',
+    kind: 'turn',
+  })
+  assert.ok(cp)
+
+  const dirCount = 50
+  const fileCount = 1000
+  for (let d = 0; d < dirCount; d++) {
+    mkdirSync(join(repo, 'gen', `g-${d % 10}`, `d-${d}`), { recursive: true })
+  }
+  for (let i = 0; i < fileCount; i++) {
+    const d = i % dirCount
+    writeFileSync(join(repo, 'gen', `g-${d % 10}`, `d-${d}`, `file-${i}.txt`), `data-${i}\n`)
+  }
+
+  const histogram = monitorEventLoopDelay({ resolution: 1 })
+  let timerTicks = 0
+  const timer = setInterval(() => {
+    timerTicks++
+  }, 5)
+  histogram.enable()
+  try {
+    const res = await rewindGitCheckpoint({ workspaceDir: repo, ref: cp.ref })
+    assert.deepEqual(res, { ok: true })
+  } finally {
+    histogram.disable()
+    clearInterval(timer)
+  }
+
+  assert.equal(existsSync(join(repo, 'gen')), false)
+  const p99Ms = histogram.percentile(99) / 1e6
+  const maxMs = histogram.max / 1e6
+  assert.ok(p99Ms < 20, `expected event-loop p99 delay < 20ms, got ${p99Ms.toFixed(2)}ms`)
+  assert.ok(maxMs < 50, `expected max event-loop delay < 50ms, got ${maxMs.toFixed(2)}ms`)
+  assert.ok(timerTicks > 0, `expected timer callbacks to fire during rewind, got ${timerTicks}`)
 })
