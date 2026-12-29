@@ -24,7 +24,12 @@ import { join, resolve } from 'node:path'
 import { McpDriverManager } from '../../src/adapters/sources/mcp/driver.ts'
 import { PluginDriverManager } from '../../src/adapters/sources/plugin/driver.ts'
 import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
-import { MemoryCredentialVault } from '../../src/adapters/vault/index.ts'
+import {
+  EncryptedFileVault,
+  FallbackCredentialVault,
+  MacKeychainVault,
+  MemoryCredentialVault,
+} from '../../src/adapters/vault/index.ts'
 import type { IntegrationConfig } from '../../src/domain/integration.ts'
 import type { CredentialVault, VaultCredentialSummary } from '../../src/domain/vault.ts'
 
@@ -217,16 +222,28 @@ test('PluginDriverManager.sync isolates a hung plugin so healthy peers reach con
   assert.ok(elapsedMs < 3_000, `expected isolated timeout < 3000ms, took ${elapsedMs}ms`)
 })
 
-test('PluginDriverManager.sync calls vault.summarize at most once per spawned plugin and refreshes non-spawned plugins', async (t) => {
+test('PluginDriverManager.sync derives summaries in memory for spawned plugins (1 vault.get, 0 vault.summarize) and refreshes disabled plugins', async (t) => {
   const baseVault = new MemoryCredentialVault()
-  await baseVault.set('spawned1', { accessToken: 'tok-1', updatedAt: Date.now() })
-  await baseVault.set('spawned2', { accessToken: 'tok-2', updatedAt: Date.now() })
-  await baseVault.set('disabled1', { accessToken: 'tok-3', updatedAt: Date.now() })
+  const now = Date.now()
+  await baseVault.set('spawned1', {
+    accessToken: 'tok-1',
+    refreshToken: 'ref-1',
+    accountLabel: 'Account 1',
+    updatedAt: now,
+  })
+  await baseVault.set('spawned2', { accessToken: 'tok-2', updatedAt: now })
+  await baseVault.set('disabled1', { accessToken: 'tok-3', updatedAt: now })
 
+  const getCalls = new Map<string, number>()
   const summarizeCalls = new Map<string, number>()
   const countingVault: CredentialVault = {
-    backend: baseVault.backend,
-    get: (id) => baseVault.get(id),
+    get backend() {
+      return baseVault.backend
+    },
+    get: async (id) => {
+      getCalls.set(id, (getCalls.get(id) ?? 0) + 1)
+      return baseVault.get(id)
+    },
     set: (id, rec) => baseVault.set(id, rec),
     delete: (id) => baseVault.delete(id),
     has: (id) => baseVault.has(id),
@@ -252,12 +269,129 @@ test('PluginDriverManager.sync calls vault.summarize at most once per spawned pl
 
   await driver.sync(configs)
 
-  assert.equal(summarizeCalls.get('spawned1'), 1, 'spawned1 vault.summarize must run once')
-  assert.equal(summarizeCalls.get('spawned2'), 1, 'spawned2 vault.summarize must run once')
+  assert.equal(getCalls.get('spawned1'), 1, 'spawned1 vault.get must run once')
+  assert.equal(getCalls.get('spawned2'), 1, 'spawned2 vault.get must run once')
+  assert.equal(getCalls.get('disabled1') ?? 0, 0, 'disabled1 vault.get must not run')
+  assert.equal(
+    summarizeCalls.get('spawned1') ?? 0,
+    0,
+    'spawned1 vault.summarize must not run (derived from vault.get record)',
+  )
+  assert.equal(
+    summarizeCalls.get('spawned2') ?? 0,
+    0,
+    'spawned2 vault.summarize must not run (derived from vault.get record)',
+  )
   assert.equal(summarizeCalls.get('disabled1'), 1, 'disabled1 vault.summarize must still run once')
-  assert.equal(driver.getStatus('spawned1').vault?.configured, true)
+  assert.deepEqual(driver.getStatus('spawned1').vault, {
+    configured: true,
+    backend: 'memory',
+    hasRefreshToken: true,
+    accountLabel: 'Account 1',
+    updatedAt: now,
+  })
   assert.equal(driver.getStatus('spawned2').vault?.configured, true)
   assert.equal(driver.getStatus('disabled1').vault?.configured, true)
+})
+
+test('PluginDriverManager derives summaries in memory on token refresh, rename, and FallbackCredentialVault failover without calling vault.summarize', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-vault-driver-fb-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const failingKeychain = new MacKeychainVault({
+    vaultDir: dir,
+    execSecurity: async () => ({
+      exitCode: 36,
+      stdout: '',
+      stderr: 'errSecInteractionNotAllowed',
+    }),
+  })
+  const fallbackVault = new FallbackCredentialVault(
+    failingKeychain,
+    new EncryptedFileVault({ vaultDir: dir }),
+  )
+
+  const counts = { get: 0, set: 0, delete: 0, summarize: 0 }
+  const countingVault: CredentialVault = {
+    get backend() {
+      return fallbackVault.backend
+    },
+    get: async (id) => {
+      counts.get += 1
+      return fallbackVault.get(id)
+    },
+    set: async (id, rec) => {
+      counts.set += 1
+      return fallbackVault.set(id, rec)
+    },
+    delete: async (id) => {
+      counts.delete += 1
+      return fallbackVault.delete(id)
+    },
+    has: (id) => fallbackVault.has(id),
+    listIds: () => fallbackVault.listIds(),
+    summarize: async (id, now) => {
+      counts.summarize += 1
+      return fallbackVault.summarize(id, now)
+    },
+  }
+
+  const driver = new PluginDriverManager({
+    publicUrl: 'http://127.0.0.1:0',
+    vault: countingVault,
+    syncConcurrency: 4,
+  })
+  t.after(() => driver.close())
+
+  // Spawn a plugin that emits auth/tokens_refreshed on init; initial vault.get triggers keychain->file fallback.
+  const cfg: IntegrationConfig = {
+    id: 'oauth-a',
+    kind: 'plugin',
+    name: 'oauth-a',
+    enabled: true,
+    settings: {
+      command: process.execPath,
+      args: [FAKE_PLUGIN],
+      timeoutMs: 5_000,
+      config: {
+        sourceName: 'src_oauth_a',
+        pluginName: 'plugin-oauth-a',
+        emitOnInit: [
+          {
+            method: 'auth/tokens_refreshed',
+            params: {
+              credentials: {
+                accessToken: 'fresh-tok',
+                refreshToken: 'fresh-ref',
+                accountLabel: 'Refreshed User',
+              },
+            },
+          },
+        ],
+      },
+    },
+  }
+
+  await driver.sync([cfg])
+  for (let i = 0; i < 40 && !driver.getStatus('oauth-a').vault?.configured; i += 1) {
+    await new Promise((r) => setTimeout(r, 15))
+  }
+
+  assert.equal(counts.summarize, 0, 'startup and token refresh must not call vault.summarize')
+  assert.equal(driver.getStatus('oauth-a').vault?.configured, true)
+  assert.equal(
+    driver.getStatus('oauth-a').vault?.backend,
+    'file',
+    'derived summary must reflect post-failover backend',
+  )
+  assert.equal(driver.getStatus('oauth-a').vault?.accountLabel, 'Refreshed User')
+  assert.equal(driver.getStatus('oauth-a').vault?.hasRefreshToken, true)
+
+  // Rename credentials and verify summary is derived without vault.summarize.
+  await driver.renameVaultCredentials('oauth-a', 'oauth-b')
+  assert.equal(counts.summarize, 0, 'renameVaultCredentials must not call vault.summarize')
+  assert.equal(driver.getStatus('oauth-a').vault, undefined)
+  assert.equal((await fallbackVault.get('oauth-b'))?.accessToken, 'fresh-tok')
 })
 
 test('PluginDriverManager serializes overlapping sync calls targeting the same plugin ID', async (t) => {
