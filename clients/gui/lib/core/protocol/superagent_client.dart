@@ -148,6 +148,19 @@ abstract class SuperAgentTransport implements HubRpcChannel {
 
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
 
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+  });
+
+  Future<GitFileDiffView> gitDiff({
+    required String path,
+    required String filePath,
+    String scope = 'working',
+    String? baseRef,
+  });
+
   @override
   Future<TerminalSessionView> createTerminalSession({
     String? cwd,
@@ -1333,6 +1346,38 @@ class SuperAgentClient implements SuperAgentTransport {
       if (maxBytes != null) 'maxBytes': maxBytes,
     });
     return FsFilePreviewView.fromJson(data);
+  }
+
+  @override
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+  }) async {
+    final data = await call('fs/git-status', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      'scope': scope,
+      if (baseRef != null && baseRef.trim().isNotEmpty)
+        'baseRef': baseRef.trim(),
+    });
+    return GitStatusView.fromJson(data);
+  }
+
+  @override
+  Future<GitFileDiffView> gitDiff({
+    required String path,
+    required String filePath,
+    String scope = 'working',
+    String? baseRef,
+  }) async {
+    final data = await call('fs/diff', {
+      'path': path.trim(),
+      'filePath': filePath.trim(),
+      'scope': scope,
+      if (baseRef != null && baseRef.trim().isNotEmpty)
+        'baseRef': baseRef.trim(),
+    });
+    return GitFileDiffView.fromJson(data);
   }
 
   @override

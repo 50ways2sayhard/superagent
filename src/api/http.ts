@@ -70,6 +70,8 @@ const GET_ROUTES = new Set([
   'fs/entries',
   'fs/read',
   'fs/search',
+  'fs/git-status',
+  'fs/diff',
   'plans',
   'plans/detail',
   'plans/activity',

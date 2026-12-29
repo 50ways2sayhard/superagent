@@ -1,8 +1,9 @@
 import '../../core/models/hub_models.dart';
 import '../../core/protocol/superagent_client.dart';
 
-/// Narrow repository port for remote Hub filesystem browsing, file search, and
-/// read-only file previews (`fs/dirs`, `fs/entries`, `fs/search`, `fs/read`).
+/// Narrow repository port for remote Hub filesystem browsing, file search,
+/// read-only file previews, and read-only git diff inspection
+/// (`fs/dirs`, `fs/entries`, `fs/search`, `fs/read`, `fs/git-status`, `fs/diff`).
 abstract interface class WorkspaceFsRepository {
   Future<DirectoryListingView> listDirectories({
     String? path,
@@ -16,6 +17,17 @@ abstract interface class WorkspaceFsRepository {
     int limit = 20,
   });
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+  });
+  Future<GitFileDiffView> gitDiff({
+    required String path,
+    required String filePath,
+    String scope = 'working',
+    String? baseRef,
+  });
 }
 
 class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
@@ -51,4 +63,24 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
   @override
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes}) =>
       _transport.readFile(path: path, maxBytes: maxBytes);
+
+  @override
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+  }) => _transport.gitStatus(path: path, scope: scope, baseRef: baseRef);
+
+  @override
+  Future<GitFileDiffView> gitDiff({
+    required String path,
+    required String filePath,
+    String scope = 'working',
+    String? baseRef,
+  }) => _transport.gitDiff(
+    path: path,
+    filePath: filePath,
+    scope: scope,
+    baseRef: baseRef,
+  );
 }
