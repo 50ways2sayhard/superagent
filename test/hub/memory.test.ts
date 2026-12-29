@@ -491,13 +491,18 @@ test('Plan Q&A auto-writes plan memory + decision log, strips option prefixes, r
     assert.equal(ans.rememberedMemory?.trust, 'confirmed')
   }
 
-  // Plan short-term confirmed memory also created AND decision log appended!
+  // Plan short-term confirmed memory uses a language-agnostic plan.q_* key (never hijacks verify.device),
+  // while the explicit `remember` call persisted project:acme/ios verify.device!
   const planMems = hub.listMemories({ scopeKind: 'plan', scopeId: String(p2.plan.id) })
   assert.equal(
     planMems.some(
-      (m) => m.key === 'verify.device' && m.horizon === 'short' && m.trust === 'confirmed',
+      (m) => m.key.startsWith('plan.q_device_') && m.horizon === 'short' && m.trust === 'confirmed',
     ),
     true,
+  )
+  assert.equal(
+    planMems.some((m) => m.key === 'verify.device'),
+    false,
   )
 
   const afterAns = hub.getPlan(p2.plan.id)!
@@ -515,6 +520,96 @@ test('Plan Q&A auto-writes plan memory + decision log, strips option prefixes, r
   assert.match(afterUpd.bodyMarkdown, /New instructions/)
   assert.match(afterUpd.bodyMarkdown, /## 决策记录/)
   assert.match(afterUpd.bodyMarkdown, /立刻真机复验/)
+})
+
+test('automatic Plan Q&A memory uses plan.q_* and never shadows global git.push_policy', async (t) => {
+  let capturedQuestionId = ''
+  const ps = new ScriptedPlanSessions((engine, card: PlanCardEvent) => {
+    if (card.kind === 'human_message' && !capturedQuestionId) {
+      const res = engine.askUserQuestion!(card.planId, {
+        target: 'plan',
+        whyBlocked: 'Confirm push timing for A1',
+        title: 'Push A1 now?',
+        questions: [
+          {
+            id: 'push_now',
+            prompt: 'Should we push A1 now?',
+            options: [
+              { key: 'hold', label: 'Hold off for A1' },
+              { key: 'push', label: 'Push now' },
+            ],
+          },
+        ],
+      })
+      assert.equal(res.ok, true)
+      if (res.ok) capturedQuestionId = res.questionId
+    }
+  })
+
+  const workRoot = mkdtempSync(join(tmpdir(), 'sa-mem-planqa-push-'))
+  const dbPath = tempDbPath()
+  const hub = openHub({
+    dbPath,
+    allowlist: ['alice'],
+    projects: [{ name: 'acme/ios', kind: 'local', path: workRoot }],
+    sources: [],
+    mainSession: new IgnoreRouter(),
+    planSessions: ps,
+    executor: new Runner({ agent: new ScriptedAgent(() => []), workRoot: dbPath + '.work' }),
+    roles: ROLES,
+  })
+  t.after(() => hub.close())
+  hub.users.add('alice', { admin: true })
+
+  const globalPush = hub.saveMemory({
+    scopeKind: 'global',
+    trust: 'confirmed',
+    key: 'git.push_policy',
+    abstract: 'Always ask before pushing to remote',
+    by: 'alice',
+  })
+  assert.equal(globalPush.ok, true)
+
+  const planRes = hub.createPlan({
+    title: 'One-off push decision plan',
+    project: 'acme/ios',
+    bodyMarkdown: '# Plan',
+    status: 'pending_review',
+    initiator: 'alice',
+  })
+  assert.equal(planRes.ok, true)
+  if (!planRes.ok) return
+  hub.executePlan(planRes.plan.id, { mode: 'auto', by: { login: 'alice', admin: true } })
+  hub.sendPlanMessage(planRes.plan.id, { text: 'start', by: { login: 'alice', admin: true } })
+  await hub.drain()
+  assert.ok(capturedQuestionId)
+
+  const ans = hub.answerQuestion({
+    questionId: capturedQuestionId,
+    answers: [{ questionId: 'push_now', selectedKeys: ['hold'] }],
+    by: { login: 'alice', admin: true },
+  })
+  assert.equal(ans.ok, true)
+
+  const planMems = hub.listMemories({ scopeKind: 'plan', scopeId: String(planRes.plan.id) })
+  assert.equal(planMems.length, 1)
+  assert.match(planMems[0]!.key, /^plan\.q_push_now_/)
+  assert.equal(planMems[0]!.key === 'git.push_policy', false)
+
+  const dbCheck = new DatabaseSync(dbPath, { readOnly: true })
+  t.after(() => dbCheck.close())
+  const resolved = resolveEffectiveMemories(dbCheck, {
+    project: 'acme/ios',
+    planId: planRes.plan.id,
+  })
+  assert.equal(
+    resolved.confirmed.find((m) => m.key === 'git.push_policy')?.abstract,
+    'Always ask before pushing to remote',
+  )
+  assert.equal(
+    resolved.confirmed.find((m) => m.key === planMems[0]!.key)?.abstract,
+    'Hold off for A1',
+  )
 })
 
 test('anti-interruption: ask_user_question requires whyBlocked (ask_agent_question does not), notify blocked after ask_user_question, and auto-dismisses on supersede/message/close', async (t) => {

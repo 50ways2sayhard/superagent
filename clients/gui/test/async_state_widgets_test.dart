@@ -733,6 +733,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.health')),
+        );
+        await tester.pumpAndSettle();
 
         // Must NOT render healthyCard or leak unrelated conn.errorMessage.
         expect(

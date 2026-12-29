@@ -15,8 +15,76 @@ import type { Opts } from '../options.ts'
 import { runWatchLoop } from '../watch.ts'
 import { tickets } from './inspect.ts'
 
+const PIPED_STDIN_IDLE_MS = 100
+
+async function readPipedStdin(opts: { hasPositional: boolean }): Promise<string> {
+  if (process.stdin.isTTY || process.stdin.readableEnded) return ''
+  return new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let receivedData = false
+    let settled = false
+    let idleTimer: ReturnType<typeof setTimeout> | undefined
+
+    const cleanup = () => {
+      if (idleTimer) clearTimeout(idleTimer)
+      process.stdin.off('data', onData)
+      process.stdin.off('end', onEnd)
+      process.stdin.off('error', onError)
+    }
+
+    const finish = (value: string) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(value)
+    }
+
+    const onData = (chunk: Buffer | string) => {
+      receivedData = true
+      if (idleTimer) {
+        clearTimeout(idleTimer)
+        idleTimer = undefined
+      }
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk)
+    }
+
+    const onEnd = () => {
+      finish(Buffer.concat(chunks).toString('utf8'))
+    }
+
+    const onError = (err: Error) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(err)
+    }
+
+    process.stdin.on('data', onData)
+    process.stdin.on('end', onEnd)
+    process.stdin.on('error', onError)
+    process.stdin.resume()
+
+    if (opts.hasPositional) {
+      idleTimer = setTimeout(() => {
+        if (receivedData) return
+        process.stdin.pause()
+        process.stdin.unref?.()
+        finish('')
+      }, PIPED_STDIN_IDLE_MS)
+      idleTimer.unref?.()
+    }
+  })
+}
+
+async function resolvePromptText(words: string[], usage: string): Promise<string> {
+  const positional = words.join(' ').trim()
+  const piped = (await readPipedStdin({ hasPositional: positional.length > 0 })).trim()
+  const text = positional && piped ? `${positional}\n\n${piped}` : positional || piped
+  if (!text) throw new UsageError(usage)
+  return text
+}
+
 export async function ask(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length === 0) throw new UsageError('superagent ask <task...>')
   if (o.plan && o.to) {
     throw new UsageError('pass either --plan <id|slug> or --to <target>, not both')
   }
@@ -27,12 +95,15 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
     if (o.explicitOptions?.has('timeout')) unsupported.push('--timeout')
     if (o.scope) unsupported.push('--scope')
     if (o['main-session']) unsupported.push('--main-session')
+    if (o.file?.length) unsupported.push('--file')
+    if (o.role) unsupported.push('--role')
     if (unsupported.length > 0) {
       throw new UsageError(`${unsupported.join(', ')} cannot be used when messaging a plan session`)
     }
   }
-  const text = rest.join(' ').trim()
-  if (!text) throw new Error('text is empty')
+  const text = await resolvePromptText(rest, 'superagent ask <task...>')
+  const files = o.file?.length ? o.file : undefined
+  const role = o.role?.trim() || undefined
   if (o.plan) {
     const res = await api.call<{
       ok: true
@@ -60,6 +131,8 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       requestId: randomUUID(),
       ...(o.scope ? { scope: o.scope } : {}),
       ...(o.to ? { to: o.to } : {}),
+      ...(files ? { files } : {}),
+      ...(role ? { role } : {}),
     })
     if (res.routedTo === 'plan_session') {
       if (o.json) return print(res)
@@ -80,6 +153,8 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       text,
       requestId: randomUUID(),
       ...(o.scope ? { scope: o.scope } : {}),
+      ...(files ? { files } : {}),
+      ...(role ? { role } : {}),
     }),
   )
 }
@@ -173,11 +248,22 @@ export async function conversation(api: Client, o: Opts): Promise<number> {
 }
 
 export async function reply(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length < 2) throw new UsageError('superagent ticket reply <ticket> <text...>')
+  if (rest.length < 1) throw new UsageError('superagent ticket reply <ticket> <text...>')
   const [ticketId, ...words] = rest
-  const text = words.join(' ').trim()
-  if (!text) throw new Error('text is empty')
-  return submit(api, o, await api.call('reply', { ticketId, text, requestId: randomUUID() }))
+  const text = await resolvePromptText(words, 'superagent ticket reply <ticket> <text...>')
+  const files = o.file?.length ? o.file : undefined
+  const role = o.role?.trim() || undefined
+  return submit(
+    api,
+    o,
+    await api.call('reply', {
+      ticketId,
+      text,
+      requestId: randomUUID(),
+      ...(files ? { files } : {}),
+      ...(role ? { role } : {}),
+    }),
+  )
 }
 
 export async function reopen(api: Client, o: Opts, rest: string[]): Promise<number> {

@@ -10,6 +10,7 @@ import '../../../governance/state/governance_bloc.dart';
 import '../../../insights/state/insights_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
+import '../../../plans/ui/plan_accept_hooks_dialog.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../state/attention_summary.dart';
@@ -431,6 +432,8 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               selectedProjectScope:
                                   c.state.selectedProjectScope,
                               searchQuery: c.state.searchQuery,
+                              selectedTicketIds: c.state.selectedTicketIds,
+                              lastToggledTicketId: c.state.lastToggledTicketId,
                             ),
                           );
                           final govSlice = context.select(
@@ -446,6 +449,9 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               selectedProjectScope:
                                   boardSlice.selectedProjectScope,
                               searchQuery: boardSlice.searchQuery,
+                              selectedTicketIds: boardSlice.selectedTicketIds,
+                              lastToggledTicketId:
+                                  boardSlice.lastToggledTicketId,
                             ),
                             gov: GovernanceState(
                               projects: govSlice.projects,
@@ -571,9 +577,8 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               onOpenAllPlans: () => context
                                   .read<ShellLayoutCubit>()
                                   .openWork(mode: 'plans'),
-                              onAcceptPlan: (planId) => context
-                                  .read<PlansBloc>()
-                                  .add(PlanAccepted(planId)),
+                              onAcceptPlan: (planId) =>
+                                  confirmAndAcceptPlanById(context, planId),
                               onExecutePlan: (planId) => context
                                   .read<PlansBloc>()
                                   .add(PlanExecuted(planId, mode: 'auto')),

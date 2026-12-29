@@ -507,7 +507,7 @@ export interface IntegrationManagerPort {
   }): Promise<PluginInstallResult>
   removePlugin?(input: { id: string; force?: boolean }): Promise<PluginRemoveResult>
   reloadPlugin?(id: string): Promise<PluginReloadResult>
-  readPluginInstallLog?(id: string, opts?: { tailBytes?: number }): PluginLogsResult
+  readPluginInstallLog?(id: string, opts?: { tailBytes?: number }): Promise<PluginLogsResult>
   beginIntegrationAuth?(input: {
     id: string
     mode?: IntegrationAuthMode

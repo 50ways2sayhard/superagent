@@ -22,14 +22,20 @@ import '../../state/ticket_detail_bloc.dart';
 /// inside the Right Dock's pinned Active Context tab.
 class ContextSnapshotView extends StatefulWidget {
   final TicketSummary? selectedTicket;
-  final TicketDetailState detail;
+  final SessionContextView? contextSnapshot;
+  final String contextTarget;
+  final bool loadingContext;
+  final bool compactingContext;
   final bool isAdmin;
   final String keyPrefix;
 
   const ContextSnapshotView({
     super.key,
     required this.selectedTicket,
-    required this.detail,
+    required this.contextSnapshot,
+    required this.contextTarget,
+    required this.loadingContext,
+    required this.compactingContext,
     this.isAdmin = false,
     this.keyPrefix = 'shell.inspector',
   });
@@ -42,21 +48,17 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
   final Set<String> _expandedContextSections = {};
   String? _autoFetchedContextKey;
 
-  void _ensureContextLoaded(
-    BuildContext context,
-    TicketSummary? selected,
-    TicketDetailState detail,
-  ) {
-    final effectiveTarget = selected == null ? 'main' : detail.contextTarget;
+  void _ensureContextLoaded(BuildContext context, TicketSummary? selected) {
+    final effectiveTarget = selected == null ? 'main' : widget.contextTarget;
+    final snap = widget.contextSnapshot;
     final key = '${selected?.id ?? "main"}:$effectiveTarget';
     if (_autoFetchedContextKey == key ||
-        detail.loadingContext ||
-        (detail.contextSnapshot != null &&
-            ((effectiveTarget == 'main' &&
-                    detail.contextSnapshot!.target == 'main') ||
+        widget.loadingContext ||
+        (snap != null &&
+            ((effectiveTarget == 'main' && snap.target == 'main') ||
                 (effectiveTarget == 'ticket' &&
                     selected != null &&
-                    detail.contextSnapshot!.target == selected.id)))) {
+                    snap.target == selected.id)))) {
       return;
     }
     _autoFetchedContextKey = key;
@@ -71,13 +73,12 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
   @override
   Widget build(BuildContext context) {
     final selected = widget.selectedTicket;
-    final detail = widget.detail;
-    _ensureContextLoaded(context, selected, detail);
+    _ensureContextLoaded(context, selected);
 
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final snap = detail.contextSnapshot;
-    final effectiveTarget = selected == null ? 'main' : detail.contextTarget;
+    final snap = widget.contextSnapshot;
+    final effectiveTarget = selected == null ? 'main' : widget.contextTarget;
 
     final prefix = widget.keyPrefix;
     final compactKey = prefix == 'shell.inspector'
@@ -135,7 +136,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                       key: compactKey,
                       variant: FButtonVariant.outline,
                       size: FButtonSizeVariant.xs,
-                      prefix: detail.compactingContext
+                      prefix: widget.compactingContext
                           ? const SizedBox(
                               width: 12,
                               height: 12,
@@ -146,7 +147,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                               size: 12,
                               color: theme.colors.foreground,
                             ),
-                      onPress: detail.compactingContext
+                      onPress: widget.compactingContext
                           ? null
                           : () => context.read<TicketDetailBloc?>()?.add(
                               const TicketMainContextCompactRequested(),
@@ -161,7 +162,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                   semanticLabel: '刷新上下文快照',
                   variant: FButtonVariant.ghost,
                   size: FButtonSizeVariant.xs,
-                  onPress: detail.loadingContext
+                  onPress: widget.loadingContext
                       ? null
                       : () => context.read<TicketDetailBloc?>()?.add(
                           TicketContextRequested(target: effectiveTarget),
@@ -177,7 +178,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
           ],
         ),
         const SizedBox(height: 10),
-        if (detail.loadingContext && snap == null)
+        if (widget.loadingContext && snap == null)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
             child: Center(child: AsyncLoadingIndicator(label: '正在加载上下文快照…')),

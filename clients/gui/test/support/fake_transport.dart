@@ -248,6 +248,7 @@ class FakeTransport implements SuperAgentTransport {
   Object? deleteMemoryError;
   Object? promoteMemoryError;
   Map<String, List<String>> activeTicketsByRole = {};
+  Set<String> closeForbiddenTicketIds = const {};
   List<String> nextFileWarnings = const [];
   final bool echoRepliesToConversation;
 
@@ -1081,6 +1082,8 @@ class FakeTransport implements SuperAgentTransport {
             path: project.path,
             gitUrl: project.gitUrl,
             branch: project.branch,
+            isolation: project.isolation,
+            baseBranch: project.baseBranch,
             ownerRole: project.ownerRole,
             description: project.description,
           );
@@ -1675,6 +1678,19 @@ class FakeTransport implements SuperAgentTransport {
   @override
   Future<void> closeTicket({required String ticketId, String? reason}) async {
     calls.add('close:$ticketId');
+    final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    if (closeForbiddenTicketIds.contains(ticketId)) {
+      throw const SuperAgentApiException(
+        403,
+        'only the person who asked or an admin can close it',
+      );
+    }
+    if (target.phase.isEnded || target.phase.isArchived) {
+      throw const SuperAgentApiException(409, 'that ticket has already ended');
+    }
     currentTickets = currentTickets.map((t) {
       if (t.id != ticketId) return t;
       return TicketSummary(
@@ -1954,6 +1970,22 @@ class FakeTransport implements SuperAgentTransport {
     int? snoozedUntil,
   }) async {
     calls.add('snooze:$targetKind:$targetId:${snoozedUntil ?? 'clear'}');
+    if (snoozedUntil != null) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      const maxDurationMs = 30 * 24 * 60 * 60 * 1000;
+      if (snoozedUntil <= nowMs) {
+        throw const SuperAgentApiException(
+          400,
+          'snoozedUntil must be in the future',
+        );
+      }
+      if (snoozedUntil - nowMs > maxDurationMs) {
+        throw const SuperAgentApiException(
+          400,
+          'snooze duration cannot exceed 30 days',
+        );
+      }
+    }
     if (targetKind == 'ticket') {
       currentTickets = [
         for (final t in currentTickets)
@@ -2318,6 +2350,7 @@ class FakeTransport implements SuperAgentTransport {
 
   List<HookConfigView> currentHooks = [];
   bool hooksConfigurable = true;
+  int? hooksStatusCode;
   List<HookRunView> currentHookRuns = [];
   Map<String, String> hookRunLogs = {};
 
@@ -2327,6 +2360,9 @@ class FakeTransport implements SuperAgentTransport {
     String? project,
   }) async {
     calls.add('hooks');
+    if (hooksStatusCode != null) {
+      throw SuperAgentApiException(hooksStatusCode!, 'no such endpoint');
+    }
     final filtered = currentHooks.where((h) {
       if (projectId == null && project == null) return true;
       if (h.scope != 'project') return false;
@@ -2372,6 +2408,9 @@ class FakeTransport implements SuperAgentTransport {
     int? limit,
   }) async {
     calls.add('hooks/runs');
+    if (hooksStatusCode != null) {
+      throw SuperAgentApiException(hooksStatusCode!, 'no such endpoint');
+    }
     return currentHookRuns.where((r) {
       if (planId != null && r.planId != planId) return false;
       if (hookId != null && r.hookId != hookId) return false;
@@ -3101,7 +3140,25 @@ class FakeTransport implements SuperAgentTransport {
     int limit = 30,
   }) async {
     calls.add('debug/queues:$queue:$state');
-    return currentDebugQueues;
+    final effects = (queue == 'all' || queue == 'effect')
+        ? currentDebugQueues.effects
+              .where((item) => state == 'all' || item.state == state)
+              .take(limit)
+              .toList()
+        : const <DebugQueueItemView>[];
+    final outbox = (queue == 'all' || queue == 'outbox')
+        ? currentDebugQueues.outbox
+              .where((item) => state == 'all' || item.state == state)
+              .take(limit)
+              .toList()
+        : const <DebugQueueItemView>[];
+    return DebugQueuesView(
+      now: currentDebugQueues.now,
+      effectCounts: currentDebugQueues.effectCounts,
+      outboxCounts: currentDebugQueues.outboxCounts,
+      effects: effects,
+      outbox: outbox,
+    );
   }
 
   @override

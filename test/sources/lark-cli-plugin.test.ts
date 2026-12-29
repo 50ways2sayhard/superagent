@@ -16,9 +16,10 @@ import {
   readFileSync,
   realpathSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import {
   buildLarkEnv,
   enrichLarkEventImages,
@@ -57,6 +58,7 @@ function writeFakeLarkCli(
     replyLogFile: string
     eventFile: string
     failReplyMode?: 'none' | 'transient_then_fallback' | 'auth_403'
+    downloadDelayMs?: number
   },
 ): string {
   const binPath = join(dir, opts.name)
@@ -68,6 +70,7 @@ const args = process.argv.slice(2)
 const replyLogFile = ${JSON.stringify(opts.replyLogFile)}
 const eventFile = ${JSON.stringify(opts.eventFile)}
 const failReplyMode = ${JSON.stringify(opts.failReplyMode ?? 'none')}
+const downloadDelayMs = ${JSON.stringify(opts.downloadDelayMs ?? 0)}
 const flagFile = ${JSON.stringify(flagFile)}
 
 if (args.includes('auth') && args.includes('status')) {
@@ -120,13 +123,20 @@ if (args.includes('event') && args.includes('consume')) {
   const outIdx = args.indexOf('--output')
   const fileKey = keyIdx >= 0 ? args[keyIdx + 1] : ''
   const output = outIdx >= 0 ? args[outIdx + 1] : 'image'
-  if (fileKey.includes('fail')) {
-    process.stderr.write('resource download failed: ' + fileKey + '\\n')
-    process.exit(1)
+  const finish = () => {
+    if (fileKey.includes('fail')) {
+      process.stderr.write('resource download failed: ' + fileKey + '\\n')
+      process.exit(1)
+    }
+    writeFileSync(output + '.png', Buffer.from(${JSON.stringify(PNG_1PX_BASE64)}, 'base64'))
+    process.stdout.write(JSON.stringify({ ok: true, data: { output: output + '.png' } }) + '\\n')
+    process.exit(0)
   }
-  writeFileSync(output + '.png', Buffer.from(${JSON.stringify(PNG_1PX_BASE64)}, 'base64'))
-  process.stdout.write(JSON.stringify({ ok: true, data: { output: output + '.png' } }) + '\\n')
-  process.exit(0)
+  if (downloadDelayMs > 0) {
+    setTimeout(finish, downloadDelayMs)
+  } else {
+    finish()
+  }
 } else if (args.includes('+messages-send')) {
   appendFileSync(replyLogFile, JSON.stringify({ cmd: 'send', args }) + '\\n', 'utf8')
   process.stdout.write(JSON.stringify({ ok: true, data: { message_id: 'om_fake_send' } }) + '\\n')
@@ -743,4 +753,317 @@ test('external lark-cli plugin downloads inbound image into Hub attachments and 
   if (existsSync(inboxDir)) {
     assert.deepEqual(readdirSync(inboxDir), [])
   }
+})
+
+test('delayed multi-image event in Chat A does not block plain-text event in Chat B while preserving Chat A order', async (t) => {
+  const dir = tempDir('sa-lark-per-chat-queue-')
+  const replyLogFile = join(dir, 'replies.jsonl')
+  const eventFile = join(dir, 'events.jsonl')
+  const fakeBin = writeFakeLarkCli(dir, {
+    name: 'fake-lark-slow-img',
+    replyLogFile,
+    eventFile,
+    downloadDelayMs: 250,
+  })
+
+  const received: Array<{
+    eventId: string
+    chatId: string
+    text: string
+    imageCount: number
+    atMs: number
+  }> = []
+  const mgr = new PluginDriverManager({
+    publicUrl: 'http://127.0.0.1:0',
+    dataRoot: join(dir, 'data'),
+    onChannelEvent: (_cfg, _meta, ev) => {
+      received.push({
+        eventId: ev.eventId,
+        chatId: String(ev.replyAddress.chatId ?? ''),
+        text: ev.text ?? '',
+        imageCount: ev.images?.length ?? 0,
+        atMs: Date.now(),
+      })
+    },
+  })
+  t.after(() => mgr.close())
+
+  const cfg = validateIntegrationConfig({
+    id: 'lark-hol',
+    kind: 'plugin',
+    name: 'Lark HOL',
+    enabled: true,
+    settings: {
+      command: process.execPath,
+      args: [LARK_PLUGIN_ENTRY],
+      config: { binary: fakeBin, chatMode: 'p2p_and_mention' },
+    },
+  })
+  await mgr.sync([cfg])
+  await waitFor(() => mgr.getStatus('lark-hol').state === 'connected', 5_000, 'lark-hol connected')
+
+  const chatAMultiImg = {
+    message_id: 'om_a_1',
+    chat_id: 'oc_chat_a',
+    chat_type: 'p2p',
+    sender_id: 'ou_alice',
+    sender_type: 'user',
+    message_type: 'post',
+    content: [
+      'Chat A images',
+      '![1](img_v3_a1)',
+      '![2](img_v3_a2)',
+      '![3](img_v3_a3)',
+      '![4](img_v3_a4)',
+      '![5](img_v3_a5)',
+      '![6](img_v3_a6)',
+    ].join('\n'),
+  }
+  const chatBPlainText = {
+    message_id: 'om_b_1',
+    chat_id: 'oc_chat_b',
+    chat_type: 'p2p',
+    sender_id: 'ou_bob',
+    sender_type: 'user',
+    content: 'urgent question from chat B',
+  }
+  const chatAFollowUp = {
+    message_id: 'om_a_2',
+    chat_id: 'oc_chat_a',
+    chat_type: 'p2p',
+    sender_id: 'ou_alice',
+    sender_type: 'user',
+    content: 'follow-up in chat A',
+  }
+
+  writeFileSync(
+    eventFile,
+    `${JSON.stringify(chatAMultiImg)}\n${JSON.stringify(chatBPlainText)}\n${JSON.stringify(chatAFollowUp)}\n`,
+    'utf8',
+  )
+
+  await waitFor(() => received.length === 3, 6_000, 'all 3 inbound events delivered')
+
+  assert.deepEqual(
+    received.map((r) => r.eventId),
+    ['om_b_1', 'om_a_1', 'om_a_2'],
+  )
+  assert.equal(received[0].text, 'urgent question from chat B')
+  assert.equal(received[1].imageCount, 6)
+  assert.equal(received[2].text, 'follow-up in chat A')
+})
+
+test('enrichLarkEventImages preserves deterministic order under out-of-order parallel downloads and enforces concurrency bounds', async () => {
+  const dir = tempDir('sa-lark-parallel-order-')
+  const dataDir = join(dir, 'plugin-data')
+  const keys = ['img_v3_1', 'img_v3_2', 'img_v3_3', 'img_v3_4', 'img_v3_5', 'img_v3_6']
+  const delays: Record<string, number> = {
+    img_v3_1: 120,
+    img_v3_2: 20,
+    img_v3_3: 90,
+    img_v3_4: 15,
+    img_v3_5: 60,
+    img_v3_6: 10,
+  }
+  const failKeys = new Set(['img_v3_2', 'img_v3_5'])
+
+  let inFlight = 0
+  let maxInFlight = 0
+
+  const raw = {
+    message_id: 'om_parallel_1',
+    chat_id: 'oc_parallel',
+    chat_type: 'p2p',
+    sender_id: 'ou_alice',
+    sender_type: 'user',
+    message_type: 'post',
+    content: keys.map((k, idx) => `item ${idx + 1}: ![img](${k})`).join('\n'),
+  }
+  const translated = translateLarkRawEvent(raw, {})
+  assert.ok(translated)
+
+  const enriched = await enrichLarkEventImages(
+    raw,
+    translated,
+    {},
+    {
+      dataDir,
+      exec: async (_bin: string, args: string[], opts: { cwd?: string }) => {
+        const key = args[args.indexOf('--file-key') + 1]
+        inFlight += 1
+        if (inFlight > maxInFlight) maxInFlight = inFlight
+        try {
+          await new Promise((r) => setTimeout(r, delays[key] ?? 10))
+          if (failKeys.has(key)) throw new Error(`boom-${key}`)
+          const fileName = `${key}.png`
+          writeFileSync(join(opts.cwd!, fileName), Buffer.from(PNG_1PX_BASE64, 'base64'))
+          return { stdout: '', stderr: '', json: { ok: true, data: { output: fileName } } }
+        } finally {
+          inFlight -= 1
+        }
+      },
+    },
+  )
+
+  assert.equal(maxInFlight, 3)
+  assert.deepEqual(
+    enriched.event.images?.map((img: { path: string }) => basename(img.path)),
+    ['img_v3_1.png', 'img_v3_3.png', 'img_v3_4.png', 'img_v3_6.png'],
+  )
+  assert.deepEqual(enriched.warnings, [
+    'failed to download lark image img_v3_2: boom-img_v3_2',
+    'failed to download lark image img_v3_5: boom-img_v3_5',
+  ])
+  assert.equal(
+    enriched.event.text,
+    [
+      'item 1: ',
+      'item 2: [飞书图片下载失败: img_v3_2]',
+      'item 3: ',
+      'item 4: ',
+      'item 5: [飞书图片下载失败: img_v3_5]',
+      'item 6:',
+    ].join('\n'),
+  )
+
+  // Verify global concurrency cap (default 6) across 3 concurrent chats (9 total workers)
+  let globalInFlight = 0
+  let maxGlobalInFlight = 0
+  const makeChatCall = (chatIdx: number) => {
+    const chatRaw = {
+      message_id: `om_global_${chatIdx}`,
+      chat_id: `oc_global_${chatIdx}`,
+      chat_type: 'p2p',
+      sender_id: 'ou_alice',
+      sender_type: 'user',
+      message_type: 'post',
+      content: keys.map((k) => `![img](${k}_${chatIdx})`).join('\n'),
+    }
+    const chatTranslated = translateLarkRawEvent(chatRaw, {})
+    assert.ok(chatTranslated)
+    return enrichLarkEventImages(
+      chatRaw,
+      chatTranslated,
+      {},
+      {
+        dataDir,
+        exec: async (_bin: string, _args: string[], opts: { cwd?: string }) => {
+          globalInFlight += 1
+          if (globalInFlight > maxGlobalInFlight) maxGlobalInFlight = globalInFlight
+          try {
+            await new Promise((r) => setTimeout(r, 40))
+            writeFileSync(join(opts.cwd!, 'image.png'), Buffer.from(PNG_1PX_BASE64, 'base64'))
+            return { stdout: '', stderr: '', json: { ok: true, data: { output: 'image.png' } } }
+          } finally {
+            globalInFlight -= 1
+          }
+        },
+      },
+    )
+  }
+
+  await Promise.all([makeChatCall(1), makeChatCall(2), makeChatCall(3)])
+  assert.ok(maxGlobalInFlight <= 6, `expected global concurrency <= 6, got ${maxGlobalInFlight}`)
+  assert.ok(
+    maxGlobalInFlight >= 4,
+    `expected cross-chat parallelism >= 4, got ${maxGlobalInFlight}`,
+  )
+})
+
+test('enrichLarkEventImages throttles expired media pruning to once per 60s and cleans up on abort', async () => {
+  const dir = tempDir('sa-lark-prune-abort-')
+  const dataDir = join(dir, 'plugin-data')
+  const inboxMedia = join(dataDir, 'inbox-media')
+  mkdirSync(inboxMedia, { recursive: true })
+
+  const createExpiredDir = (name: string, nowMs: number) => {
+    const full = join(inboxMedia, name)
+    mkdirSync(full, { recursive: true })
+    const oldDate = new Date(nowMs - 30 * 60_000)
+    utimesSync(full, oldDate, oldDate)
+    return full
+  }
+
+  const fastExec = async (_bin: string, _args: string[], opts: { cwd?: string }) => {
+    writeFileSync(join(opts.cwd!, 'image.png'), Buffer.from(PNG_1PX_BASE64, 'base64'))
+    return { stdout: '', stderr: '', json: { ok: true, data: { output: 'image.png' } } }
+  }
+
+  const raw = {
+    message_id: 'om_prune_1',
+    chat_id: 'oc_prune',
+    chat_type: 'p2p',
+    sender_id: 'ou_alice',
+    sender_type: 'user',
+    message_type: 'image',
+    content: '![Image](img_v3_prune)',
+  }
+  const translated = translateLarkRawEvent(raw, {})
+  assert.ok(translated)
+
+  let fakeNow = 1_700_000_000_000
+  const expired1 = createExpiredDir('expired-1', fakeNow)
+  await enrichLarkEventImages(raw, translated, {}, { dataDir, exec: fastExec, now: () => fakeNow })
+  assert.equal(existsSync(expired1), false)
+
+  // Within 60s window: pruning is throttled
+  fakeNow += 30_000
+  const expired2 = createExpiredDir('expired-2', fakeNow)
+  await enrichLarkEventImages(raw, translated, {}, { dataDir, exec: fastExec, now: () => fakeNow })
+  assert.equal(existsSync(expired2), true)
+
+  // Past 60s window: pruning runs again
+  fakeNow += 31_000
+  await enrichLarkEventImages(raw, translated, {}, { dataDir, exec: fastExec, now: () => fakeNow })
+  assert.equal(existsSync(expired2), false)
+
+  // Abort cleanup removes staging directories for both completed and in-flight downloads
+  const abortDataDir = join(dir, 'abort-data')
+  const abortInbox = join(abortDataDir, 'inbox-media')
+  const controller = new AbortController()
+  const abortRaw = {
+    message_id: 'om_abort_1',
+    chat_id: 'oc_abort',
+    chat_type: 'p2p',
+    sender_id: 'ou_alice',
+    sender_type: 'user',
+    message_type: 'post',
+    content: '![1](img_v3_fast)\n![2](img_v3_slow)',
+  }
+  const abortTranslated = translateLarkRawEvent(abortRaw, {})
+  assert.ok(abortTranslated)
+
+  let slowStarted!: () => void
+  const slowStartedPromise = new Promise<void>((r) => {
+    slowStarted = r
+  })
+  const enrichPromise = enrichLarkEventImages(
+    abortRaw,
+    abortTranslated,
+    {},
+    {
+      dataDir: abortDataDir,
+      signal: controller.signal,
+      exec: async (_bin: string, args: string[], opts: { cwd?: string; signal?: AbortSignal }) => {
+        const key = args[args.indexOf('--file-key') + 1]
+        if (key === 'img_v3_fast') {
+          writeFileSync(join(opts.cwd!, 'image.png'), Buffer.from(PNG_1PX_BASE64, 'base64'))
+          return { stdout: '', stderr: '', json: { ok: true, data: { output: 'image.png' } } }
+        }
+        slowStarted()
+        await new Promise<void>((_resolve, reject) => {
+          opts.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        return { stdout: '', stderr: '', json: { ok: true } }
+      },
+    },
+  )
+
+  await slowStartedPromise
+  // Give img_v3_fast a tick to finish staging before aborting
+  await new Promise((r) => setTimeout(r, 20))
+  controller.abort()
+  await enrichPromise
+
+  assert.deepEqual(readdirSync(abortInbox), [])
 })
