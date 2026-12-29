@@ -321,7 +321,9 @@ export class PluginDriverManager {
     this.vaultSummaries.delete(id)
     if (!this.vault) return false
     try {
-      return await this.vault.delete(id)
+      const deleted = await this.vault.delete(id)
+      this.vaultSummaries.delete(id)
+      return deleted
     } catch (err) {
       this.log?.({
         kind: 'vault.delete_error',

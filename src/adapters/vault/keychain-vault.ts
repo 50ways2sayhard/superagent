@@ -53,6 +53,10 @@ function isNotFound(res: { exitCode: number; stderr: string }): boolean {
   return res.exitCode === 44 || /could not be found/i.test(res.stderr)
 }
 
+function isEnoent(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { code?: unknown }).code === 'ENOENT')
+}
+
 export interface MacKeychainVaultOptions {
   vaultDir: string
   serviceName?: string
@@ -64,6 +68,7 @@ export class MacKeychainVault implements CredentialVault {
   readonly serviceName: string
   private readonly vaultDir: string
   private readonly execSecurity: SecurityExecFn
+  private readonly opQueues = new Map<string, Promise<void>>()
   private indexQueue: Promise<void> = Promise.resolve()
 
   constructor(opts: MacKeychainVaultOptions) {
@@ -79,14 +84,16 @@ export class MacKeychainVault implements CredentialVault {
 
   private async readIndex(): Promise<string[]> {
     const p = this.indexPath()
+    let raw: string
     try {
-      const raw = await readFile(p, 'utf8')
-      const parsed = JSON.parse(raw) as { ids?: unknown }
-      if (!Array.isArray(parsed.ids)) return []
-      return [...new Set(parsed.ids.filter((x): x is string => typeof x === 'string'))].sort()
-    } catch {
-      return []
+      raw = await readFile(p, 'utf8')
+    } catch (err) {
+      if (isEnoent(err)) return []
+      throw err
     }
+    const parsed = JSON.parse(raw) as { ids?: unknown }
+    if (!Array.isArray(parsed.ids)) return []
+    return [...new Set(parsed.ids.filter((x): x is string => typeof x === 'string'))].sort()
   }
 
   private async writeIndex(ids: readonly string[]): Promise<void> {
@@ -96,7 +103,7 @@ export class MacKeychainVault implements CredentialVault {
     const content = `${JSON.stringify({ ids: unique }, null, 2)}\n`
     const tmpPath = `${p}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
     try {
-      const fh = await open(tmpPath, 'w', 0o600)
+      const fh = await open(tmpPath, 'wx', 0o600)
       try {
         await fh.writeFile(content, 'utf8')
       } finally {
@@ -104,11 +111,26 @@ export class MacKeychainVault implements CredentialVault {
       }
       await chmod(tmpPath, 0o600)
       await rename(tmpPath, p)
-      await chmod(p, 0o600)
     } catch (err) {
       await rm(tmpPath, { force: true }).catch(() => {})
       throw err
     }
+  }
+
+  private enqueueForId<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.opQueues.get(id) ?? Promise.resolve()
+    const run = prev.then(fn, fn)
+    const tail = run.then(
+      () => {},
+      () => {},
+    )
+    this.opQueues.set(id, tail)
+    void tail.finally(() => {
+      if (this.opQueues.get(id) === tail) {
+        this.opQueues.delete(id)
+      }
+    })
+    return run
   }
 
   private updateIndex(mutator: (ids: string[]) => string[] | null): Promise<void> {
@@ -148,44 +170,48 @@ export class MacKeychainVault implements CredentialVault {
 
   async set(integrationId: string, record: VaultTokenRecord): Promise<void> {
     const id = normalizeVaultIntegrationId(integrationId)
-    const payload = Buffer.from(JSON.stringify(record), 'utf8').toString('base64')
-    const res = await this.execSecurity([
-      'add-generic-password',
-      '-U',
-      '-s',
-      this.serviceName,
-      '-a',
-      id,
-      '-w',
-      payload,
-    ])
-    if (res.exitCode !== 0) {
-      throw new Error(
-        `keychain write failed (exit=${res.exitCode}): ${res.stderr.trim() || 'unknown error'}`,
-      )
-    }
-    await this.updateIndex((ids) => (ids.includes(id) ? null : [...ids, id]))
+    return this.enqueueForId(id, async () => {
+      const payload = Buffer.from(JSON.stringify(record), 'utf8').toString('base64')
+      const res = await this.execSecurity([
+        'add-generic-password',
+        '-U',
+        '-s',
+        this.serviceName,
+        '-a',
+        id,
+        '-w',
+        payload,
+      ])
+      if (res.exitCode !== 0) {
+        throw new Error(
+          `keychain write failed (exit=${res.exitCode}): ${res.stderr.trim() || 'unknown error'}`,
+        )
+      }
+      await this.updateIndex((ids) => (ids.includes(id) ? null : [...ids, id]))
+    })
   }
 
   async delete(integrationId: string): Promise<boolean> {
     const id = normalizeVaultIntegrationId(integrationId)
-    const res = await this.execSecurity([
-      'delete-generic-password',
-      '-s',
-      this.serviceName,
-      '-a',
-      id,
-    ])
-    let existed = res.exitCode === 0
-    if (res.exitCode !== 0) {
-      if (isNotFound(res)) existed = false
-      else
-        throw new Error(
-          `keychain delete failed (exit=${res.exitCode}): ${res.stderr.trim() || 'unknown error'}`,
-        )
-    }
-    await this.updateIndex((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : null))
-    return existed
+    return this.enqueueForId(id, async () => {
+      const res = await this.execSecurity([
+        'delete-generic-password',
+        '-s',
+        this.serviceName,
+        '-a',
+        id,
+      ])
+      let existed = res.exitCode === 0
+      if (res.exitCode !== 0) {
+        if (isNotFound(res)) existed = false
+        else
+          throw new Error(
+            `keychain delete failed (exit=${res.exitCode}): ${res.stderr.trim() || 'unknown error'}`,
+          )
+      }
+      await this.updateIndex((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : null))
+      return existed
+    })
   }
 
   async has(integrationId: string): Promise<boolean> {

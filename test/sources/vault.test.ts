@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -300,4 +301,133 @@ test('MacKeychainVault serializes concurrent set and delete updates to keychain-
     0,
     'no temporary index files should remain',
   )
+})
+
+test('EncryptedFileVault serializes same-ID concurrent set/set and set/delete in FIFO order', async () => {
+  const dir = tempDir('sa-vault-file-same-id-')
+  const vault = new EncryptedFileVault({ vaultDir: dir })
+
+  // 1. Concurrent same-ID set/set (including mixed-case alias) must preserve last-writer-wins FIFO order.
+  const totalWrites = 25
+  await Promise.all(
+    Array.from({ length: totalWrites }, (_, i) =>
+      vault.set(i % 2 === 0 ? 'Shared-Id' : 'shared-id', {
+        accessToken: `tok-v${i}`,
+        updatedAt: 1_000 + i,
+      }),
+    ),
+  )
+  const afterSets = await vault.get('shared-id')
+  assert.equal(afterSets?.accessToken, `tok-v${totalWrites - 1}`)
+  assert.equal(afterSets?.updatedAt, 1_000 + totalWrites - 1)
+  assert.equal(statSync(join(dir, 'shared-id.enc')).mode & 0o777, 0o600)
+
+  // 2. Concurrent set followed by delete must not resurrect the file or throw ENOENT.
+  for (let round = 0; round < 10; round += 1) {
+    const [, deleted] = await Promise.all([
+      vault.set('shared-id', { accessToken: `transient-${round}`, updatedAt: 2_000 + round }),
+      vault.delete('shared-id'),
+    ])
+    assert.equal(deleted, true)
+    assert.equal(await vault.get('shared-id'), null)
+    assert.equal(existsSync(join(dir, 'shared-id.enc')), false)
+  }
+
+  // 3. Concurrent delete followed by set must preserve the newly written record.
+  await vault.set('shared-id', { accessToken: 'before-delete', updatedAt: 3_000 })
+  const [deletedBeforeSet] = await Promise.all([
+    vault.delete('shared-id'),
+    vault.set('shared-id', { accessToken: 'after-delete', updatedAt: 3_001 }),
+  ])
+  assert.equal(deletedBeforeSet, true)
+  assert.equal((await vault.get('shared-id'))?.accessToken, 'after-delete')
+  assert.equal(
+    readdirSync(dir).filter((f) => f.includes('.tmp-')).length,
+    0,
+    'no temporary files should remain after same-ID races',
+  )
+})
+
+test('EncryptedFileVault concurrent instances on an empty dir share one .vault.key via link without overwriting', async () => {
+  const dir = tempDir('sa-vault-file-multiproc-')
+  const vaultA = new EncryptedFileVault({ vaultDir: dir })
+  const vaultB = new EncryptedFileVault({ vaultDir: dir })
+  const vaultC = new EncryptedFileVault({ vaultDir: dir })
+
+  await Promise.all([
+    vaultA.set('inst-a', { accessToken: 'tok-a', updatedAt: 1 }),
+    vaultB.set('inst-b', { accessToken: 'tok-b', updatedAt: 2 }),
+    vaultC.set('inst-c', { accessToken: 'tok-c', updatedAt: 3 }),
+  ])
+
+  // Every instance must be able to decrypt records written by the other instances.
+  assert.equal((await vaultA.get('inst-b'))?.accessToken, 'tok-b')
+  assert.equal((await vaultB.get('inst-c'))?.accessToken, 'tok-c')
+  assert.equal((await vaultC.get('inst-a'))?.accessToken, 'tok-a')
+  assert.equal(statSync(join(dir, '.vault.key')).mode & 0o777, 0o600)
+  assert.equal(
+    readdirSync(dir).filter((f) => f.includes('.tmp-')).length,
+    0,
+    'no temporary key files should remain after link race',
+  )
+})
+
+test('MacKeychainVault serializes same-ID execSecurity + updateIndex and propagates non-ENOENT index errors', async () => {
+  const dir = tempDir('sa-vault-kc-same-id-')
+  const store = new Map<string, string>()
+  const opOrder: string[] = []
+  let addCount = 0
+
+  const vault = new MacKeychainVault({
+    vaultDir: dir,
+    execSecurity: async (args) => {
+      const [cmd] = args
+      const sIdx = args.indexOf('-s')
+      const aIdx = args.indexOf('-a')
+      const key = `${args[sIdx + 1]}:${args[aIdx + 1]}`
+      if (cmd === 'add-generic-password') {
+        const callNum = ++addCount
+        // Make the first write deliberately slower so unsynchronized calls would finish out of order.
+        await new Promise((r) => setTimeout(r, callNum === 1 ? 25 : 2))
+        const wIdx = args.indexOf('-w')
+        store.set(key, args[wIdx + 1])
+        opOrder.push(`add#${callNum}`)
+        return { exitCode: 0, stdout: '', stderr: '' }
+      }
+      if (cmd === 'find-generic-password') {
+        const val = store.get(key)
+        if (!val) return { exitCode: 44, stdout: '', stderr: 'could not be found' }
+        return { exitCode: 0, stdout: `${val}\n`, stderr: '' }
+      }
+      if (cmd === 'delete-generic-password') {
+        await new Promise((r) => setTimeout(r, 2))
+        const existed = store.delete(key)
+        opOrder.push('delete')
+        return existed
+          ? { exitCode: 0, stdout: '', stderr: '' }
+          : { exitCode: 44, stdout: '', stderr: 'could not be found' }
+      }
+      return { exitCode: 1, stdout: '', stderr: 'unsupported' }
+    },
+  })
+
+  // Same-ID set(v1) -> set(v2) -> delete must execute in strict FIFO order.
+  const [, , deleted] = await Promise.all([
+    vault.set('bot-a', { accessToken: 'tok-v1', updatedAt: 1 }),
+    vault.set('bot-a', { accessToken: 'tok-v2', updatedAt: 2 }),
+    vault.delete('bot-a'),
+  ])
+  assert.deepEqual(opOrder, ['add#1', 'add#2', 'delete'])
+  assert.equal(deleted, true)
+  assert.equal(await vault.get('bot-a'), null)
+  assert.deepEqual(await vault.listIds(), [])
+
+  // Non-ENOENT errors when reading keychain-index.json must propagate instead of returning [].
+  const badDir = tempDir('sa-vault-kc-bad-idx-')
+  mkdirSync(join(badDir, 'keychain-index.json'))
+  const badVault = new MacKeychainVault({
+    vaultDir: badDir,
+    execSecurity: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+  })
+  await assert.rejects(() => badVault.listIds())
 })
