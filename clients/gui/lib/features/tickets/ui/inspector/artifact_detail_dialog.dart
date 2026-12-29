@@ -499,7 +499,13 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                                 Clipboard.setData(ClipboardData(text: d.pr!));
                                 toast?.showInfo('已复制 PR 链接');
                               },
-                              child: Text(d.pr!),
+                              child: Flexible(
+                                child: Text(
+                                  d.pr!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ),
                           for (var i = 0; i < files.length; i++)
                             FButton(
@@ -536,7 +542,13 @@ class _ArtifactDetailDialogBody extends StatelessWidget {
                                 Clipboard.setData(ClipboardData(text: link));
                                 toast?.showInfo('已复制链接');
                               },
-                              child: Text(link),
+                              child: Flexible(
+                                child: Text(
+                                  link,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ),
                         ],
                       ),
