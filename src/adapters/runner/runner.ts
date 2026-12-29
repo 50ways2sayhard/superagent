@@ -239,6 +239,8 @@ export class Runner implements Executor {
           bin: p.bin,
           model: p.model,
           effort: p.effort,
+          permissionMode: p.permissionMode,
+          sandboxPolicy: p.sandboxPolicy,
           args: p.args,
           pi_provider: p.piProvider,
         }),

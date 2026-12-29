@@ -2,6 +2,7 @@
 // continuity via `codex exec resume <thread_id>`. Verified against codex-cli 0.160.1.
 import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import type { CodexSandboxPolicy } from '../../../protocol/assignment.ts'
 import { isReadOnlyContext, type AgentEvent, type AssignmentContext } from './adapter.ts'
 import {
   CliAgent,
@@ -24,19 +25,38 @@ export interface CodexOptions {
   bin?: string
   model?: string
   effort?: string
+  sandboxPolicy?: CodexSandboxPolicy
   extraArgs?: string[]
+}
+
+function stripCodexSandboxFlags(args: readonly string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '-s' || token === '--sandbox') {
+      i++
+      continue
+    }
+    if (token.startsWith('--sandbox=') || token.startsWith('-s=')) {
+      continue
+    }
+    out.push(token)
+  }
+  return out
 }
 
 export class CodexAdapter extends CliAgent {
   kind = 'codex'
   model?: string
   effort?: string
+  sandboxPolicy?: CodexSandboxPolicy
   extraArgs: string[]
 
   constructor(opts: CodexOptions = {}) {
     super(opts.bin ?? 'codex')
     this.model = opts.model
     this.effort = opts.effort
+    this.sandboxPolicy = opts.sandboxPolicy
     this.extraArgs = opts.extraArgs ?? []
   }
 
@@ -91,6 +111,8 @@ export class CodexAdapter extends CliAgent {
         externalMcpArgs.push('-c', `mcp_servers.${safeKey}.url=${JSON.stringify(srv.url)}`)
       }
     }
+    const readOnly = isReadOnlyContext(ctx)
+    const effectiveExtraArgs = readOnly ? stripCodexSandboxFlags(this.extraArgs) : this.extraArgs
     const common = [
       '--json',
       '--skip-git-repo-check',
@@ -98,11 +120,11 @@ export class CodexAdapter extends CliAgent {
       ...(codexEffort ? ['-c', `model_reasoning_effort="${codexEffort}"`] : []),
       ...debugMcpArgs,
       ...externalMcpArgs,
-      ...this.extraArgs,
+      ...effectiveExtraArgs,
     ]
-    // Workers need network for git/web access without interactive approval; a reviewer reads only
-    // (`-s danger-full-access` / `-s read-only` checked against 0.167.0).
-    const sandbox = isReadOnlyContext(ctx) ? 'read-only' : 'danger-full-access'
+    // Read-only review/plan contexts always get `read-only` regardless of profile sandboxPolicy.
+    // Legacy profiles without sandboxPolicy fall back to `danger-full-access`.
+    const sandbox = readOnly ? 'read-only' : (this.sandboxPolicy ?? 'danger-full-access')
     if (mode === 'new')
       return ['exec', ...common, '-C', ctx.dir, '-s', sandbox, '--', withInstructions(prompt)]
     // `exec resume` takes neither -C nor -s: the process cwd is the workspace, the sandbox comes

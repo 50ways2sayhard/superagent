@@ -774,3 +774,76 @@ test('thinking block emits thinking text, pairs tool_use callId/target/output, a
     false,
   )
 })
+
+test('passes typed permissionMode on both new and resume turns without duplicating legacy args', async () => {
+  const { bin, argsFile } = fakeClaudeRuns([
+    [{ type: 'result', subtype: 'success', is_error: false, result: report }],
+    [{ type: 'result', subtype: 'success', is_error: false, result: report }],
+  ])
+  const adapter = new ClaudeCodeAdapter({ bin, permissionMode: 'acceptEdits' })
+  await collect(adapter, ctx())
+  await collect(adapter, ctx({ resumeRef: 'sess-123' }))
+
+  const first = JSON.parse(readFileSync(`${argsFile}.1`, 'utf8')).argv as string[]
+  const second = JSON.parse(readFileSync(`${argsFile}.2`, 'utf8')).argv as string[]
+  assert.equal(first[first.indexOf('--permission-mode') + 1], 'acceptEdits')
+  assert.equal(second[second.indexOf('--permission-mode') + 1], 'acceptEdits')
+  assert.equal(first.filter((a) => a === '--permission-mode').length, 1)
+  assert.equal(second.filter((a) => a === '--permission-mode').length, 1)
+
+  // Legacy profile with --permission-mode in extraArgs emits the flag once.
+  const legacyRun = fakeClaude([
+    { type: 'result', subtype: 'success', is_error: false, result: report },
+  ])
+  await collect(
+    new ClaudeCodeAdapter({
+      bin: legacyRun.bin,
+      extraArgs: ['--permission-mode', 'bypassPermissions'],
+    }),
+    ctx(),
+  )
+  const legacyArgv = JSON.parse(readFileSync(legacyRun.argsFile, 'utf8')).argv as string[]
+  assert.equal(legacyArgv.filter((a) => a === '--permission-mode').length, 1)
+  assert.equal(legacyArgv[legacyArgv.indexOf('--permission-mode') + 1], 'bypassPermissions')
+})
+
+test('read-only context overrides bypassPermissions in both typed permissionMode and legacy extraArgs', async () => {
+  const { bin, argsFile } = fakeClaude([
+    { type: 'result', subtype: 'success', is_error: false, result: report },
+  ])
+  await collect(
+    new ClaudeCodeAdapter({
+      bin,
+      permissionMode: 'bypassPermissions',
+      extraArgs: ['--permission-mode', 'bypassPermissions', '--dangerously-skip-permissions'],
+    }),
+    ctx({ role: 'review' }),
+  )
+  const { argv } = JSON.parse(readFileSync(argsFile, 'utf8')) as { argv: string[] }
+  assert.equal(
+    argv[argv.indexOf('--disallowedTools') + 1],
+    'EnterWorktree,ExitWorktree,Edit,Write,NotebookEdit',
+  )
+  assert.equal(argv.filter((a) => a === '--permission-mode').length, 1)
+  assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'plan')
+  assert.equal(argv.includes('bypassPermissions'), false)
+  assert.equal(argv.includes('--dangerously-skip-permissions'), false)
+})
+
+test('typed permissionMode strips --dangerously-skip-permissions from extraArgs on normal turns', async () => {
+  const { bin, argsFile } = fakeClaude([
+    { type: 'result', subtype: 'success', is_error: false, result: report },
+  ])
+  await collect(
+    new ClaudeCodeAdapter({
+      bin,
+      permissionMode: 'acceptEdits',
+      extraArgs: ['--dangerously-skip-permissions', '--verbose'],
+    }),
+    ctx(),
+  )
+  const { argv } = JSON.parse(readFileSync(argsFile, 'utf8')) as { argv: string[] }
+  assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'acceptEdits')
+  assert.equal(argv.includes('--dangerously-skip-permissions'), false)
+  assert.equal(argv.includes('--verbose'), true)
+})

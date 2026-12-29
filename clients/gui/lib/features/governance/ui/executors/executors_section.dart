@@ -80,9 +80,9 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
           agent: 'claude_code',
           providerKind: 'approved_saas',
           providerName: 'anthropic',
+          permissionMode: 'acceptEdits',
           satisfies: const ['coder.high'],
           capabilities: const ['tools:write', 'network:git'],
-          args: const ['--permission-mode', 'bypassPermissions'],
         );
       case 'codex':
         return FleetProfileView(
@@ -90,6 +90,7 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
           agent: 'codex',
           providerKind: 'approved_saas',
           providerName: 'openai',
+          sandboxPolicy: 'workspace-write',
           satisfies: const ['coder.high'],
           capabilities: const ['tools:write', 'network:git'],
         );

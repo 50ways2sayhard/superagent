@@ -48,6 +48,7 @@ import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
 import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart';
 import 'package:superagent_gui/features/plans/ui/dependency_plan_view.dart';
 import 'package:superagent_gui/features/tickets/ui/board/board_stage.dart';
+import 'package:superagent_gui/features/governance/ui/executors/executor_card.dart';
 import 'package:superagent_gui/features/governance/ui/executors/executor_editor_card.dart';
 import 'package:superagent_gui/features/governance/ui/projects/project_editor_card.dart';
 import 'package:superagent_gui/features/governance/ui/roles/role_card.dart';
@@ -3880,6 +3881,234 @@ third_line
         final formatted = formatExecutorArgs(parsed);
         expect(parseExecutorArgs(formatted), parsed);
         expect(parseExecutorArgs('   '), isEmpty);
+      },
+    );
+
+    test('validateExecutorForm rejects conflicting permissionMode / sandboxPolicy args', () {
+      expect(
+        validateExecutorForm(
+          id: 'claude-1',
+          agent: 'claude_code',
+          providerName: 'anthropic',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          existingIds: const [],
+          permissionMode: 'acceptEdits',
+          args: const ['--permission-mode', 'bypassPermissions'],
+        ),
+        contains('冲突'),
+      );
+      expect(
+        validateExecutorForm(
+          id: 'codex-1',
+          agent: 'codex',
+          providerName: 'openai',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          existingIds: const [],
+          sandboxPolicy: 'workspace-write',
+          args: const ['-s', 'danger-full-access'],
+        ),
+        contains('冲突'),
+      );
+      expect(
+        validateExecutorForm(
+          id: 'claude-danger-with-mode',
+          agent: 'claude_code',
+          providerName: 'anthropic',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          existingIds: const [],
+          permissionMode: 'acceptEdits',
+          args: const ['--dangerously-skip-permissions'],
+        ),
+        contains('--dangerously-skip-permissions'),
+      );
+      expect(
+        validateExecutorForm(
+          id: 'claude-danger-no-mode',
+          agent: 'claude_code',
+          providerName: 'anthropic',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          existingIds: const [],
+          args: const ['--dangerously-skip-permissions'],
+        ),
+        contains('--dangerously-skip-permissions'),
+      );
+      expect(
+        validateExecutorForm(
+          id: 'claude-ok',
+          agent: 'claude_code',
+          providerName: 'anthropic',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          existingIds: const [],
+          permissionMode: 'acceptEdits',
+          args: const ['--verbose'],
+        ),
+        isNull,
+      );
+    });
+
+    testWidgets(
+      'ExecutorEditorCard defaults new claude_code to acceptEdits with empty args and gates bypassPermissions save behind isolated-sandbox confirmation',
+      (tester) async {
+        FleetProfileView? saved;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: FTheme.neutral.light.desktop,
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: ExecutorEditorCard(
+                    gov: const GovernanceState(),
+                    onCancel: () {},
+                    onSave: (profile, _) => saved = profile,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.executors.permissionsSection')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.executors.bypassWarningBanner')),
+          findsNothing,
+        );
+
+        // Fill executor ID and save directly -> defaults to acceptEdits and empty args.
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.idField')),
+          'claude-safe',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.executors.saveButton')));
+        await tester.pumpAndSettle();
+
+        expect(saved, isNotNull);
+        expect(saved!.permissionMode, 'acceptEdits');
+        expect(saved!.sandboxPolicy, isNull);
+        expect(saved!.args, isEmpty);
+
+        // Select bypassPermissions -> shows warning banner, checkbox, and disables Save until checked.
+        saved = null;
+        await tester.tap(
+          find.byKey(const Key('shell.executors.permissionModeSelect')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('bypassPermissions（跳过所有审批）').last);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.executors.bypassWarningBanner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.executors.isolatedSandboxCheckbox')),
+          findsOneWidget,
+        );
+
+        // Tapping Save before checking confirmation does not invoke onSave.
+        await tester.tap(find.byKey(const Key('shell.executors.saveButton')));
+        await tester.pumpAndSettle();
+        expect(saved, isNull);
+
+        // Check isolated-sandbox confirmation -> Save succeeds with bypassPermissions.
+        await tester.tap(
+          find.byKey(const Key('shell.executors.isolatedSandboxCheckbox')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.executors.saveButton')));
+        await tester.pumpAndSettle();
+        expect(saved, isNotNull);
+        expect(saved!.permissionMode, 'bypassPermissions');
+      },
+    );
+
+    testWidgets(
+      'ExecutorCard renders permissionMode/sandboxPolicy chip with warning icon for dangerous modes',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: FTheme.neutral.light.desktop,
+              child: Scaffold(
+                body: Column(
+                  children: [
+                    ExecutorCard(
+                      profile: const FleetProfileView(
+                        id: 'claude-safe',
+                        agent: 'claude_code',
+                        providerKind: 'approved_saas',
+                        providerName: 'anthropic',
+                        permissionMode: 'acceptEdits',
+                        satisfies: ['coder.high'],
+                      ),
+                      isAdmin: true,
+                      onEdit: () {},
+                      onDelete: () {},
+                    ),
+                    ExecutorCard(
+                      profile: const FleetProfileView(
+                        id: 'claude-bypass',
+                        agent: 'claude_code',
+                        providerKind: 'approved_saas',
+                        providerName: 'anthropic',
+                        permissionMode: 'bypassPermissions',
+                        satisfies: ['coder.high'],
+                      ),
+                      isAdmin: true,
+                      onEdit: () {},
+                      onDelete: () {},
+                    ),
+                    ExecutorCard(
+                      profile: const FleetProfileView(
+                        id: 'codex-danger',
+                        agent: 'codex',
+                        providerKind: 'approved_saas',
+                        providerName: 'openai',
+                        sandboxPolicy: 'danger-full-access',
+                        satisfies: ['coder.high'],
+                      ),
+                      isAdmin: true,
+                      onEdit: () {},
+                      onDelete: () {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('权限模式：acceptEdits'), findsOneWidget);
+        expect(
+          find.byKey(
+            const Key('shell.executors.permissionWarning.claude-safe'),
+          ),
+          findsNothing,
+        );
+        expect(find.text('权限模式：bypassPermissions'), findsOneWidget);
+        expect(
+          find.byKey(
+            const Key('shell.executors.permissionWarning.claude-bypass'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('沙箱策略：danger-full-access'), findsOneWidget);
+        expect(
+          find.byKey(
+            const Key('shell.executors.permissionWarning.codex-danger'),
+          ),
+          findsOneWidget,
+        );
       },
     );
   });
