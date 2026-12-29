@@ -350,8 +350,8 @@ void main() {
         expect(find.byType(StageEmptyCard), findsOneWidget);
         expect(find.byKey(const Key('shell.hooks.empty')), findsOneWidget);
         expect(find.byKey(const Key('shell.hooks.createButton')), findsNothing);
-        expect(find.textContaining('点击右上角「新建 Hook」'), findsNothing);
-        expect(find.text('暂未配置生命周期 Hook，请联系管理员添加。'), findsOneWidget);
+        expect(find.textContaining('点击右上角「新建钩子」'), findsNothing);
+        expect(find.text('暂未配置生命周期钩子，请联系管理员添加。'), findsOneWidget);
 
         await tester.pumpWidget(
           BlocProvider.value(
@@ -372,7 +372,7 @@ void main() {
           find.byKey(const Key('shell.hooks.createButton')),
           findsOneWidget,
         );
-        expect(find.textContaining('点击右上角「新建 Hook」'), findsOneWidget);
+        expect(find.textContaining('点击右上角「新建钩子」'), findsOneWidget);
       },
     );
 

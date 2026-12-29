@@ -33,6 +33,7 @@ import {
   supersedePendingRelayEffects,
 } from '../repos/effects.ts'
 import { getLatestPlacementWaitingData } from '../repos/journal.ts'
+import { formatReviewUnplacedNotice, formatWorkerUnplacedNotice } from './copy.ts'
 import {
   deleteState,
   getState,
@@ -884,10 +885,9 @@ export async function runReviewDeadline(
       { ticketId: payload.ticketId, assignmentId: payload.assignmentId },
       { reasons },
     )
-    const why = reasons.length ? ` (${reasons.join(', ')})` : ''
     const msg = review
-      ? `No reviewer could take the review of ${payload.ticketId}${why}. The work is done but unreviewed. Reply to try again once a reviewer is available, or close the ticket.`
-      : `No profile on this machine may take ${payload.ticketId}${why}. Update worker settings or reply to try again.`
+      ? formatReviewUnplacedNotice(payload.ticketId, reasons)
+      : formatWorkerUnplacedNotice(payload.ticketId, reasons)
     const hasRole = !!ticketPlacement(c, payload.ticketId)?.role
     enqueueReply(c, payload.ticketId, ticketChannel(c, payload.ticketId), msg, {
       skipConversation: hasRole,

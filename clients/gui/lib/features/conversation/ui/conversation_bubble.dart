@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import '../../../core/models/composer_reply_target.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/copy_button.dart';
 import '../../../core/widgets/editorial_card_primitives.dart';
@@ -575,7 +576,7 @@ class ConversationBubble extends StatelessWidget {
                         ),
                       if (item.verdict != null && item.verdict!.isNotEmpty)
                         _SoftBadge(
-                          label: item.verdict!,
+                          label: reviewVerdictLabel(item.verdict!),
                           danger: item.verdict == 'changes',
                         ),
                     ],

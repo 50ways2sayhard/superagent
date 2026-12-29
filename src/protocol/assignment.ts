@@ -160,6 +160,28 @@ export function sanitizeSecretEndedReason(reason?: string): string | undefined {
   return 'redacted'
 }
 
+export type CheckpointKind = 'turn' | 'pre_rewind'
+
+export interface CheckpointCaptured {
+  id: string
+  ref: string
+  commitSha: string
+  treeSha: string
+  workspaceDir: string
+  createdAt: number
+  kind: CheckpointKind
+}
+
+export interface CheckpointView {
+  id: string
+  ticketId: string
+  assignmentId?: string
+  ref: string
+  kind: CheckpointKind
+  filesChanged?: boolean
+  createdAt: number
+}
+
 // What the Runner kept about one Assignment (§17.3). Times are the Runner's clock (ms epoch).
 export interface RunSummary {
   // Directory holding invocation.json, stream.jsonl, stderr.log, context.json, summary.json.
@@ -172,6 +194,9 @@ export interface RunSummary {
   // One per agent process: the work turn, then any report rewrites.
   exitCodes: (number | null)[]
   repairs: number
+  // Pre-turn checkpoint captured before this run, and whether files changed by turn end.
+  checkpointId?: string
+  filesChanged?: boolean
   // cumulative: session totals as of this run's end (the CLI reports no per-run figure).
   usage?: { inputTokens: number; outputTokens: number; costUsd?: number; cumulative?: boolean }
 }
@@ -237,7 +262,7 @@ export interface ExecutorEvents {
     assignmentId: string,
     sessionRef: string,
     assignee?: Assignee,
-    meta?: { archive?: string },
+    meta?: { archive?: string; checkpoint?: CheckpointCaptured },
   ): void
   // The agent has taken the prompt (first event seen): from here on, retries resume its session.
   accepted(assignmentId: string): void
@@ -340,4 +365,25 @@ export interface Executor {
     shortName: string
     workspace?: ProjectWorkspace
   }): void | Promise<void>
+  // Capture a private Git ref checkpoint for a ticket workspace (returns null for non-Git dirs).
+  captureCheckpoint?(args: {
+    ticketId: string
+    shortName: string
+    workspace?: ProjectWorkspace
+    workspaceDir?: string
+    kind: CheckpointKind
+  }): Promise<CheckpointCaptured | null>
+  // Restore a Git workspace working tree to a previously captured private ref checkpoint.
+  rewindCheckpoint?(args: {
+    workspaceDir: string
+    ref: string
+  }): Promise<{ ok: true } | { ok: false; error: string }>
+  // Delete pruned private Git checkpoint refs.
+  deleteCheckpointRefs?(args: { workspaceDir: string; refs: string[] }): Promise<void>
+  // Inspect whether a ticket workspace is a Git repo and whether uncommitted changes exist.
+  inspectWorkspaceGit?(args: {
+    shortName: string
+    workspace?: ProjectWorkspace
+    workspaceDir?: string
+  }): Promise<{ isGitWorkspace: boolean; workspaceDir?: string; hasUncommittedChanges: boolean }>
 }

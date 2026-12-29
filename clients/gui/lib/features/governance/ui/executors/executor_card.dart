@@ -4,23 +4,9 @@ import 'package:forui/forui.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../shared/thinking_level_options.dart';
-
-/// Display labels for local executor agent adapters.
-const Map<String, String> kExecutorAgentLabels = <String, String>{
-  'claude_code': 'Claude Code',
-  'codex': 'Codex CLI',
-  'pi': 'pi Agent',
-};
-
-/// Display labels for executor provider data-safety kinds.
-const Map<String, String> kExecutorProviderKindLabels = <String, String>{
-  'approved_saas': '受信任云端 SaaS（approved_saas）',
-  'private': '私有部署（private）',
-  'local': '本机模型（local）',
-  'any': '任意服务（any）',
-};
 
 /// Read-only card displaying a configured local executor (`workers.yaml` profile).
 class ExecutorCard extends StatelessWidget {
@@ -41,7 +27,7 @@ class ExecutorCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final details = <String>[
-      '模型服务：${profile.providerName} (${profile.providerKind})${profile.model != null && profile.model!.isNotEmpty ? ' / ${profile.model}' : ''}',
+      '模型服务：${profile.providerName}（${executorProviderKindLabel(profile.providerKind)}）${profile.model != null && profile.model!.isNotEmpty ? ' / ${profile.model}' : ''}',
       if (profile.effort != null && profile.effort!.isNotEmpty)
         '思考强度：${thinkingLevelLabel(profile.effort!)}',
       if (profile.satisfies.isNotEmpty) '适用能力：${profile.satisfies.join("、")}',
@@ -83,7 +69,7 @@ class ExecutorCard extends StatelessWidget {
                       ),
                       FBadge(
                         variant: FBadgeVariant.secondary,
-                        child: Text(profile.agent),
+                        child: Text(executorAgentLabel(profile.agent)),
                       ),
                     ],
                   ),

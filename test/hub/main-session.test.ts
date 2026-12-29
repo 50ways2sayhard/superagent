@@ -401,7 +401,11 @@ test('when roles are configured, route picks the role (rule > hint > default_rol
   assert.equal(t2.role, 'groq-role')
   assert.equal(t2.phase, 'person/answer')
   assert.ok(hub.trace(t2.id).entries.some((e) => e.kind === 'role.unplaced'))
-  assert.match(github.comments.at(-1)!.body, /Role groq-role may not take .*provider_not_allowed/)
+  assert.match(
+    github.comments.at(-1)!.body,
+    /角色 groq-role 暂时无法承接工单 .*模型服务商不符合当前数据安全级别要求/,
+  )
+  assert.doesNotMatch(github.comments.at(-1)!.body, /provider_not_allowed/)
   assert.equal(agent.starts.length, 1)
 
   await hub.close()

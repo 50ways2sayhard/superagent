@@ -1398,6 +1398,60 @@ class FakeTransport implements SuperAgentTransport {
     throw const SuperAgentApiException(400, 'file not found');
   }
 
+  final Map<String, GitStatusView> gitStatuses = {};
+  final Map<String, GitFileDiffView> gitDiffs = {};
+  Future<GitStatusView> Function(String? path, String scope, String? baseRef)?
+  onGitStatus;
+  Future<GitFileDiffView> Function(
+    String path,
+    String filePath,
+    String scope,
+    String? baseRef,
+  )?
+  onGitDiff;
+
+  @override
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+  }) async {
+    calls.add('gitStatus:${path ?? ''}:$scope');
+    if (onGitStatus != null) return onGitStatus!(path, scope, baseRef);
+    final scopedHit = gitStatuses['${path ?? ''}:$scope'];
+    if (scopedHit != null) return scopedHit;
+    final hit = gitStatuses[path ?? ''];
+    if (hit != null) return hit;
+    return GitStatusView(
+      isGitRepo: true,
+      repoRoot: path ?? '',
+      branch: 'main',
+      scope: scope,
+      files: const [],
+    );
+  }
+
+  @override
+  Future<GitFileDiffView> gitDiff({
+    required String path,
+    required String filePath,
+    String scope = 'working',
+    String? baseRef,
+  }) async {
+    calls.add('gitDiff:$path:$filePath:$scope');
+    if (onGitDiff != null) return onGitDiff!(path, filePath, scope, baseRef);
+    final scopedHit = gitDiffs['$filePath:$scope'];
+    if (scopedHit != null) return scopedHit;
+    final hit = gitDiffs[filePath];
+    if (hit != null) return hit;
+    return GitFileDiffView(
+      repoRoot: path,
+      filePath: filePath,
+      absolutePath: '$path/$filePath',
+      scope: scope,
+    );
+  }
+
   List<FileSearchMatchView> Function(
     String? project,
     String? path,
@@ -1663,6 +1717,61 @@ class FakeTransport implements SuperAgentTransport {
         archivedReason: reason ?? 'archived',
       );
     }).toList();
+  }
+
+  Map<String, TicketCheckpointsSnapshot> checkpointsByTicket = {};
+  Exception? rewindError;
+
+  @override
+  Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId) async {
+    calls.add('tickets/checkpoints:$ticketId');
+    return checkpointsByTicket[ticketId] ??
+        TicketCheckpointsSnapshot(
+          ticketId: ticketId,
+          isGitWorkspace: true,
+          hasUncommittedChanges: false,
+          checkpoints: const [],
+        );
+  }
+
+  @override
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  }) async {
+    calls.add('tickets/rewind:$ticketId:${checkpointId ?? 'latest'}');
+    if (rewindError != null) throw rewindError!;
+    final snapshot = await ticketCheckpoints(ticketId);
+    if (!snapshot.isGitWorkspace) {
+      throw const SuperAgentApiException(
+        400,
+        'checkpoints require a Git workspace',
+      );
+    }
+    final target = checkpointId == null
+        ? snapshot.checkpoints.firstOrNull
+        : snapshot.checkpoints.where((c) => c.id == checkpointId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'checkpoint not found');
+    }
+    final safety = TicketCheckpointView(
+      id: 'cp_safety_${snapshot.checkpoints.length + 1}',
+      ticketId: ticketId,
+      ref: 'refs/superagent/checkpoints/$ticketId/cp_safety',
+      kind: 'pre_rewind',
+      createdAt: target.createdAt + 1000,
+    );
+    checkpointsByTicket[ticketId] = TicketCheckpointsSnapshot(
+      ticketId: ticketId,
+      isGitWorkspace: true,
+      hasUncommittedChanges: false,
+      checkpoints: [safety, ...snapshot.checkpoints],
+    );
+    return TicketRewindResult(
+      ticketId: ticketId,
+      restoredCheckpoint: target,
+      safetyCheckpoint: safety,
+    );
   }
 
   @override

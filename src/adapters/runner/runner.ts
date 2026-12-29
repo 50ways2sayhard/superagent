@@ -6,22 +6,38 @@ import { promisify } from 'node:util'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import type {
-  AssignmentSpec,
-  ContextItem,
-  Executor,
-  ExecutorEvents,
-  LocalSkillSummary,
-  Outcome,
-  ProfileInfo,
-  ProjectWorkspace,
-  RunSummary,
-  RuntimeProbeResult,
-  SkillFileContent,
+import {
+  isReadOnlyAssignment,
+  type AssignmentSpec,
+  type CheckpointCaptured,
+  type CheckpointKind,
+  type ContextItem,
+  type Executor,
+  type ExecutorEvents,
+  type LocalSkillSummary,
+  type Outcome,
+  type ProfileInfo,
+  type ProjectWorkspace,
+  type RunSummary,
+  type RuntimeProbeResult,
+  type SkillFileContent,
 } from '../../protocol/assignment.ts'
 import { RunArchiveWriter } from './archive.ts'
+import {
+  captureGitCheckpoint,
+  computeWorkingTreeSha,
+  deleteGitCheckpointRefs,
+  hasGitUncommittedChanges,
+  resolveGitRepoRoot,
+  rewindGitCheckpoint,
+} from './checkpoints.ts'
 import { SkillCache, type SkillSource } from './skill-cache.ts'
-import { cleanupTicketWorktree, prepareGitWorkspace, prepareLocalWorkspace } from './worktree.ts'
+import {
+  cleanupTicketWorktree,
+  prepareGitWorkspace,
+  prepareLocalWorkspace,
+  worktreeDirFor,
+} from './worktree.ts'
 
 export type { SkillSource } from './skill-cache.ts'
 import type { AgentAdapter, SessionHandle } from './agents/adapter.ts'
@@ -111,7 +127,7 @@ export class Runner implements Executor {
   runnerConfigPath?: string
   runtimeBins?: Partial<Record<'claude_code' | 'codex' | 'pi', string>>
   running = new Map<string, Entry>()
-  private pendingCleanups = new Set<Promise<void>>()
+  private pendingCleanup = new Set<Promise<void>>()
   prepare?: string
   cancelled = false
   events?: ExecutorEvents
@@ -258,11 +274,8 @@ export class Runner implements Executor {
   }
 
   async idle(): Promise<void> {
-    while (this.running.size > 0 || this.pendingCleanups.size > 0) {
-      await Promise.all([
-        ...[...this.running.values()].map((r) => r.done),
-        ...[...this.pendingCleanups],
-      ])
+    while (this.running.size > 0 || this.pendingCleanup.size > 0) {
+      await Promise.all([...[...this.running.values()].map((r) => r.done), ...this.pendingCleanup])
     }
   }
 
@@ -276,9 +289,9 @@ export class Runner implements Executor {
       shortName: ticket.shortName,
       workspace: ticket.workspace,
     }).finally(() => {
-      this.pendingCleanups.delete(task)
+      this.pendingCleanup.delete(task)
     })
-    this.pendingCleanups.add(task)
+    this.pendingCleanup.add(task)
     return task
   }
 
@@ -301,6 +314,69 @@ export class Runner implements Executor {
       ...(cwd ? { cwd } : {}),
       env: { ...cleanEnv(), SA_TICKET: spec.ticketId, SA_NAME: spec.shortName, SA_DIR: dir },
     })
+  }
+
+  private resolveExistingWorkspaceDir(
+    shortName: string,
+    workspace?: ProjectWorkspace,
+    workspaceDir?: string,
+  ): string {
+    if (workspaceDir) return workspaceDir
+    if (!workspace) return join(this.scratchRoot ?? this.workRoot, shortName)
+    if (workspace.kind === 'local') {
+      if (workspace.isolation !== 'direct') {
+        const wtDir = worktreeDirFor(this.workRoot, workspace.name, shortName)
+        if (existsSync(wtDir)) return wtDir
+      }
+      return expandHome(workspace.path)
+    }
+    const wtDir = worktreeDirFor(this.workRoot, workspace.name, shortName)
+    if (existsSync(wtDir)) return wtDir
+    return join(this.workRoot, shortName)
+  }
+
+  async captureCheckpoint(args: {
+    ticketId: string
+    shortName: string
+    workspace?: ProjectWorkspace
+    workspaceDir?: string
+    kind: CheckpointKind
+  }): Promise<CheckpointCaptured | null> {
+    const dir = this.resolveExistingWorkspaceDir(args.shortName, args.workspace, args.workspaceDir)
+    return captureGitCheckpoint({
+      dir,
+      ticketId: args.ticketId,
+      kind: args.kind,
+    })
+  }
+
+  async rewindCheckpoint(args: {
+    workspaceDir: string
+    ref: string
+  }): Promise<{ ok: true } | { ok: false; error: string }> {
+    return rewindGitCheckpoint(args)
+  }
+
+  async deleteCheckpointRefs(args: { workspaceDir: string; refs: string[] }): Promise<void> {
+    const p = deleteGitCheckpointRefs(args).finally(() => {
+      this.pendingCleanup.delete(p)
+    })
+    this.pendingCleanup.add(p)
+    await p
+  }
+
+  async inspectWorkspaceGit(args: {
+    shortName: string
+    workspace?: ProjectWorkspace
+    workspaceDir?: string
+  }): Promise<{ isGitWorkspace: boolean; workspaceDir?: string; hasUncommittedChanges: boolean }> {
+    const dir = this.resolveExistingWorkspaceDir(args.shortName, args.workspace, args.workspaceDir)
+    const repoRoot = await resolveGitRepoRoot(dir)
+    if (!repoRoot) {
+      return { isGitWorkspace: false, hasUncommittedChanges: false }
+    }
+    const hasUncommittedChanges = await hasGitUncommittedChanges(repoRoot)
+    return { isGitWorkspace: true, workspaceDir: repoRoot, hasUncommittedChanges }
   }
 
   private async prepareWorkspace(spec: AssignmentSpec, sink: ExecutorEvents): Promise<string> {
@@ -345,6 +421,7 @@ export class Runner implements Executor {
     const startedAt = Date.now()
     let firstEventAt: number | undefined
     let usage: RunSummary['usage']
+    let checkpoint: CheckpointCaptured | null = null
     let outcome: Outcome = { reason: 'turn_end' }
     try {
       try {
@@ -352,6 +429,22 @@ export class Runner implements Executor {
         if (stopped()) return
         const dir = await this.prepareWorkspace(spec, sink)
         if (stopped()) return
+        if (!isReadOnlyAssignment(spec)) {
+          try {
+            checkpoint = await captureGitCheckpoint({
+              dir,
+              ticketId: spec.ticketId,
+              kind: 'turn',
+            })
+          } catch (e) {
+            // Do not block agent turns if checkpoint capture fails in an unusual workspace.
+            console.warn(
+              `[runner] checkpoint capture failed for ${spec.ticketId} (${spec.assignmentId}) in ${dir}: ${(e as Error)?.message ?? String(e)}`,
+            )
+            checkpoint = null
+          }
+          if (stopped()) return
+        }
         await archive.writeContext(spec.context)
         if (stopped()) return
         const remoteSkills = await this.skillCache.ensure(spec.skills ?? [])
@@ -385,7 +478,10 @@ export class Runner implements Executor {
         })
         entry.handle = handle
         if (stopped()) return
-        sink.started(spec.assignmentId, handle.ref, who, { archive: archive.dir })
+        sink.started(spec.assignmentId, handle.ref, who, {
+          archive: archive.dir,
+          ...(checkpoint ? { checkpoint } : {}),
+        })
         const toolStarts = new Map<string, { at: number; name: string; target?: string }>()
         const redactVerbose = spec.redactVerbose === true
         const sanitizeTodos = (
@@ -544,6 +640,20 @@ export class Runner implements Executor {
         }
       }
       if (stopped()) return
+      let filesChanged: boolean | undefined
+      if (checkpoint) {
+        try {
+          const endTreeSha = await computeWorkingTreeSha(checkpoint.workspaceDir)
+          if (endTreeSha !== null) {
+            filesChanged = endTreeSha !== checkpoint.treeSha
+          }
+        } catch (e) {
+          // Leave filesChanged undefined if post-turn inspection fails.
+          console.warn(
+            `[runner] post-turn checkpoint diff check failed for ${spec.ticketId} (${spec.assignmentId}) in ${checkpoint.workspaceDir}: ${(e as Error)?.message ?? String(e)}`,
+          )
+        }
+      }
       const run: RunSummary = {
         archive: archive.dir,
         outcome: outcome.reason,
@@ -553,6 +663,8 @@ export class Runner implements Executor {
         endedAt: Date.now(),
         exitCodes: archive.exitCodes,
         repairs: archive.repairs,
+        ...(checkpoint ? { checkpointId: checkpoint.id } : {}),
+        ...(filesChanged !== undefined ? { filesChanged } : {}),
         ...(usage ? { usage } : {}),
       }
       await archive.writeSummary(run)

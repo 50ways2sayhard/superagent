@@ -13,14 +13,19 @@ void main() {
       'distinguishes Hub service notices from short Router ack prefixes',
       () {
         expect(isHubServiceNotice('On it — tracking as T-1.', 'T-1'), isTrue);
+        expect(isHubServiceNotice('已接单，工单号 T-1。', 'T-1'), isTrue);
+        expect(isHubServiceNotice('已接单，工单号 T-42。'), isTrue);
         expect(isHubServiceNotice('Carrying that on as part of T-12.'), isTrue);
         expect(isHubServiceNotice('T-42 was closed by alice.', 'T-42'), isTrue);
         expect(isHubServiceNotice('T-99 was closed by bob.'), isTrue);
         expect(isHubServiceNotice('On it (T-101)'), isFalse);
         expect(isHubServiceNotice('On it: investigating now.'), isFalse);
         expect(isHubServiceNotice('Status check passed for T-1.'), isFalse);
+        expect(isHubServiceNotice('已收到，正在排查工单 T-1。'), isFalse);
 
         expect(isAckOrServiceNotice('On it — tracking as T-1.', 'T-1'), isTrue);
+        expect(isAckOrServiceNotice('已接单，工单号 T-1。', 'T-1'), isTrue);
+        expect(isAckOrServiceNotice('已接单，工单号 T-42。'), isTrue);
         expect(isAckOrServiceNotice('On it: investigating now.'), isTrue);
         expect(isAckOrServiceNotice('On it (queued for worker).'), isTrue);
         expect(

@@ -124,6 +124,12 @@ import {
   sweepAutoArchive,
   unarchiveTicket,
 } from './engine/assignments.ts'
+import {
+  listTicketCheckpointsView,
+  rewindTicketWorkspace,
+  type ListCheckpointsResult,
+  type RewindTicketResult,
+} from './engine/checkpoints.ts'
 import { sweepStalledTickets } from './engine/stall.ts'
 import { providerAllowed, satisfies } from './engine/placement.ts'
 import { inspector, type Inspector } from './inspect/index.ts'
@@ -935,6 +941,15 @@ export interface Hub extends Inspector {
     ticketId: string,
     by: { login: string; admin: boolean },
   ): ReturnType<typeof unarchiveTicket>
+  listCheckpoints(
+    ticketId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ): Promise<ListCheckpointsResult>
+  rewindTicket(
+    ticketId: string,
+    checkpointId: string | undefined,
+    by: { login: string; admin: boolean },
+  ): Promise<RewindTicketResult>
   // Run effects and outbox until quiescent. With untilRunning, return as soon as only
   // running Agents remain instead of waiting for them to finish.
   drain(opts?: { untilRunning?: boolean }): Promise<void>
@@ -1913,6 +1928,15 @@ export function openHub(opts: HubOptions): Hub {
     kick()
     return r
   }
+  const listCheckpoints = (
+    ticketId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ) => listTicketCheckpointsView(c, ticketId, by)
+  const rewindTicket = (
+    ticketId: string,
+    checkpointId: string | undefined,
+    by: { login: string; admin: boolean },
+  ) => rewindTicketWorkspace(c, ticketId, checkpointId, by)
 
   const pause = (by: string, on: boolean, reason?: string) => {
     setPaused(c, by, on, reason)
@@ -4074,6 +4098,8 @@ export function openHub(opts: HubOptions): Hub {
     closeTicket: close,
     archiveTicket: archive,
     unarchiveTicket: unarchive,
+    listCheckpoints,
+    rewindTicket,
     setPaused: pause,
     addFeedback: (ref: string, label: FeedbackLabel, by: string, note?: string) =>
       addFeedback(c, ref, label, by, note),
@@ -4104,6 +4130,8 @@ export function openHub(opts: HubOptions): Hub {
     closeTicket: close,
     archiveTicket: archive,
     unarchiveTicket: unarchive,
+    listCheckpoints,
+    rewindTicket,
     setPaused: pause,
     setRoles,
     setProfiles,

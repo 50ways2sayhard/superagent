@@ -1539,7 +1539,8 @@ void main() {
         // Router/default role speaks only when no custom role claimed it.
         expect(find.byKey(const Key('shell.conversation.4')), findsNothing);
         expect(find.byKey(const Key('shell.conversation.7')), findsOneWidget);
-        expect(find.text('approve'), findsOneWidget);
+        expect(find.text('审核通过'), findsOneWidget);
+        expect(find.text('approve'), findsNothing);
         expect(find.text('ready'), findsNothing);
         // Ticket IDs belong in the diagnostic Inspector, not the main stage or sidebar.
         expect(find.textContaining('T-101'), findsNothing);

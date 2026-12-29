@@ -1268,7 +1268,8 @@ void main() {
       session.add(const MainSessionPolled());
       final errState = await _until(conn, (s) => s.errorMessage != null);
       expect(errState.errorMessage, contains('主会话分单失败'));
-      expect(errState.errorMessage, contains('model_error'));
+      expect(errState.errorMessage, contains('模型服务异常'));
+      expect(errState.errorMessage, isNot(contains('model_error')));
       expect(errState.errorMessage, contains('429 quota exceeded'));
       expect(
         session.state.routerHistory.single.outcomeError,
