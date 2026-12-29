@@ -278,6 +278,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final plan = widget.data.detail;
+    final hooksSupported = widget.gov.hooksSupported;
     final needsAttentionTickets = plan.tasks
         .where((t) => t.phase.needsPerson)
         .toList();
@@ -457,18 +458,24 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                         Icon(
                                           FLucideIcons.webhook,
                                           size: 12,
-                                          color: tokens.textSecondary,
+                                          color: hooksSupported
+                                              ? tokens.textSecondary
+                                              : tokens.statusWarning,
                                         ),
                                         const SizedBox(width: 4),
                                         Text(
-                                          plan.hooks.isNotEmpty
-                                              ? '$hookTabLabel (${plan.hooks.length})'
-                                              : hookTabLabel,
+                                          !hooksSupported
+                                              ? '$hookTabLabel · 不支持'
+                                              : (plan.hooks.isNotEmpty
+                                                    ? '$hookTabLabel (${plan.hooks.length})'
+                                                    : hookTabLabel),
                                           style: theme.typography.body.xs
                                               .copyWith(
                                                 fontSize: 11,
                                                 fontWeight: FontWeight.w500,
-                                                color: tokens.textSecondary,
+                                                color: hooksSupported
+                                                    ? tokens.textSecondary
+                                                    : tokens.statusWarning,
                                               ),
                                         ),
                                       ],
@@ -782,12 +789,16 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                     Icon(
                       FLucideIcons.webhook,
                       size: 13,
-                      color: tokens.textSecondary,
+                      color: hooksSupported
+                          ? tokens.textSecondary
+                          : tokens.statusWarning,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '$hookTabLabel与目标工作区 (${plan.hooks.length}${plan.hookRuns.isNotEmpty ? ' · 运行记录 ${plan.hookRuns.length}' : ''})',
+                        hooksSupported
+                            ? '$hookTabLabel与目标工作区 (${plan.hooks.length}${plan.hookRuns.isNotEmpty ? ' · 运行记录 ${plan.hookRuns.length}' : ''})'
+                            : '$hookTabLabel与目标工作区（当前 Hub 不支持）',
                         style: theme.typography.body.xs.copyWith(
                           fontWeight: FontWeight.w600,
                           color: tokens.textSecondary,
@@ -810,6 +821,10 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                 child: PlanHooksPanel(
                   plan: plan,
                   embedded: true,
+                  hooksSupported: hooksSupported,
+                  onRetryHooksCheck: () => context.read<GovernanceBloc>().add(
+                    const GovernanceHooksReloadRequested(),
+                  ),
                   onOpenHooksSettings: () => _openHooksSettings(context),
                 ),
               ),

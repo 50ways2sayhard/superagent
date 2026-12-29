@@ -9,6 +9,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/error_callout.dart';
+import '../../../../core/widgets/stage_scaffold.dart';
 import '../state/plans_bloc.dart';
 
 /// Plan-scoped panel for a Plan's effective Hooks, registered external
@@ -16,12 +17,16 @@ import '../state/plans_bloc.dart';
 class PlanHooksPanel extends StatelessWidget {
   final PlanDetailView plan;
   final bool embedded;
+  final bool hooksSupported;
+  final VoidCallback? onRetryHooksCheck;
   final VoidCallback? onOpenHooksSettings;
 
   const PlanHooksPanel({
     super.key,
     required this.plan,
     this.embedded = false,
+    this.hooksSupported = true,
+    this.onRetryHooksCheck,
     this.onOpenHooksSettings,
   });
 
@@ -451,6 +456,16 @@ class PlanHooksPanel extends StatelessWidget {
     final runs = plan.hookRuns;
 
     final children = <Widget>[
+      if (!hooksSupported) ...[
+        StageWarningBanner(
+          key: const Key('plans.hooks.unsupportedBanner'),
+          message:
+              '当前连接的 Hub 不支持$lifecycleHooksLabel，无法读取或触发计划$hookTabLabel与目标工作区。请升级并重启 Hub（superagent daemon restart）后重新检测。',
+          retryKey: const Key('plans.hooks.unsupportedBanner.retry'),
+          onRetry: onRetryHooksCheck,
+        ),
+        const SizedBox(height: 12),
+      ],
       Row(
         children: [
           Expanded(
@@ -473,21 +488,24 @@ class PlanHooksPanel extends StatelessWidget {
             ),
             const SizedBox(width: 4),
           ],
-          FButton(
-            key: const Key('plans.hooks.addButton'),
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            prefix: const Icon(FLucideIcons.plus, size: 12),
-            onPress: () => _addCustomHook(context),
-            child: const Text('新增'),
-          ),
+          if (hooksSupported)
+            FButton(
+              key: const Key('plans.hooks.addButton'),
+              variant: FButtonVariant.ghost,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              prefix: const Icon(FLucideIcons.plus, size: 12),
+              onPress: () => _addCustomHook(context),
+              child: const Text('新增'),
+            ),
         ],
       ),
       const SizedBox(height: 6),
       if (hooks.isEmpty)
         Text(
-          '当前计划无生效$hookTabLabel。可在「设置 → $lifecycleHooksLabel」为项目配置，或在此新增计划专属$hookTabLabel。',
+          hooksSupported
+              ? '当前计划无生效$hookTabLabel。可在「设置 → $lifecycleHooksLabel」为项目配置，或在此新增计划专属$hookTabLabel。'
+              : 'Hub 升级并重启后即可查看和配置计划$hookTabLabel。',
           style: theme.typography.body.xs.copyWith(
             color: theme.colors.mutedForeground,
           ),
@@ -588,15 +606,16 @@ class PlanHooksPanel extends StatelessWidget {
               ),
             ),
           ),
-          FButton(
-            key: const Key('plans.targets.addButton'),
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            prefix: const Icon(FLucideIcons.plus, size: 12),
-            onPress: () => _addTarget(context),
-            child: const Text('登记'),
-          ),
+          if (hooksSupported)
+            FButton(
+              key: const Key('plans.targets.addButton'),
+              variant: FButtonVariant.ghost,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              prefix: const Icon(FLucideIcons.plus, size: 12),
+              onPress: () => _addTarget(context),
+              child: const Text('登记'),
+            ),
         ],
       ),
       const SizedBox(height: 6),

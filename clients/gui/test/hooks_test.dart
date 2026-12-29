@@ -627,6 +627,105 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'shows unsupported warning banner on 404/501 and recovers when retry succeeds',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport();
+        fake.hooksStatusCode = 404;
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final scroll = ScrollController();
+
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          scroll.dispose();
+          await govBloc.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                  ],
+                  child: Scaffold(
+                    body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                      builder: (_, conn) =>
+                          BlocBuilder<GovernanceBloc, GovernanceState>(
+                            builder: (_, gov) => HooksStage(
+                              conn: conn,
+                              gov: gov,
+                              scrollController: scroll,
+                            ),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(govBloc.state.hooksSupported, isFalse);
+        expect(
+          find.byKey(const Key('shell.hooks.unsupportedBanner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.hooks.unsupportedEmpty')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('shell.hooks.createButton')), findsNothing);
+
+        // 501 also marks hooks as unsupported.
+        fake.hooksStatusCode = 501;
+        govBloc.add(const GovernanceHooksReloadRequested());
+        await tester.pumpAndSettle();
+        expect(govBloc.state.hooksSupported, isFalse);
+
+        // Clearing the error and tapping retry restores full functionality.
+        fake.hooksStatusCode = null;
+        await tester.tap(
+          find.byKey(const Key('shell.hooks.unsupportedBanner.retry')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(govBloc.state.hooksSupported, isTrue);
+        expect(
+          find.byKey(const Key('shell.hooks.unsupportedBanner')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.hooks.createButton')),
+          findsOneWidget,
+        );
+      },
+    );
   });
 
   group('PlanHooksPanel', () {
@@ -1551,6 +1650,135 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('plans.targets.addConfirm')), findsNothing);
         expect(fake.calls, contains('plans/targets/save:17:build-tmp'));
+      },
+    );
+
+    testWidgets(
+      'PlanDetailPane shows unsupported hooks notice, hides add/register actions, and recovers on retry',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport();
+        fake.hooksStatusCode = 404;
+
+        const plan = PlanDetailView(
+          id: 18,
+          slug: 'legacy-hub-plan',
+          title: 'Legacy Hub Plan',
+          status: PlanStatus.pendingAcceptance,
+          initiator: 'admin',
+        );
+        fake.currentPlans = [plan];
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final plansBloc = PlansBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+
+        tester.view.physicalSize = const Size(960, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() async {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          await mainSessionBloc.close();
+          await detailBloc.close();
+          await boardCubit.close();
+          await plansBloc.close();
+          await govBloc.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                    BlocProvider.value(value: plansBloc),
+                    BlocProvider.value(value: boardCubit),
+                    BlocProvider.value(value: detailBloc),
+                    BlocProvider.value(value: mainSessionBloc),
+                  ],
+                  child: Scaffold(
+                    body: BlocBuilder<GovernanceBloc, GovernanceState>(
+                      builder: (_, gov) => BlocBuilder<PlansBloc, PlansState>(
+                        builder: (_, ps) => PlanDetailPane(
+                          data: PlanDetailPaneData(
+                            detail: ps.detail ?? plan,
+                            mutating: ps.mutating,
+                          ),
+                          gov: gov,
+                          board: boardCubit.state,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+        plansBloc.add(const PlanSelected(18));
+        await tester.pumpAndSettle();
+
+        expect(govBloc.state.hooksSupported, isFalse);
+        expect(find.text('钩子 · 不支持'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('plans.detail.mode.blueprint')));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('当前 Hub 不支持'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('plans.detail.blueprint.hooksToggle')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('plans.hooks.unsupportedBanner')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('plans.hooks.addButton')), findsNothing);
+        expect(find.text('登记'), findsNothing);
+
+        // Once the Hub responds normally, retry clears the warning and restores add/register.
+        fake.hooksStatusCode = null;
+        await tester.tap(
+          find.byKey(const Key('plans.hooks.unsupportedBanner.retry')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(govBloc.state.hooksSupported, isTrue);
+        expect(
+          find.byKey(const Key('plans.hooks.unsupportedBanner')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('plans.hooks.addButton')), findsOneWidget);
+        expect(find.text('登记'), findsOneWidget);
       },
     );
   });
