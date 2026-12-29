@@ -13,6 +13,7 @@ import '../../state/right_dock_cubit.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../file_browser/ui/file_browser_tab.dart';
 import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
@@ -273,6 +274,7 @@ class _DockTabChip extends StatelessWidget {
         : Key('shell.rightDock.tab.${tab.id}');
     return AppTooltip(
       message: label.tooltip,
+      excludeFromSemantics: true,
       child: Listener(
         onPointerDown: (event) {
           if (!tab.pinned && event.buttons == kMiddleMouseButton) {
@@ -285,62 +287,57 @@ class _DockTabChip extends StatelessWidget {
               : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Material(
-              color: Colors.transparent,
+            child: FocusableInteractiveControl(
+              key: chipKey,
+              button: true,
+              selected: active,
+              excludeSemantics: false,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: chipKey,
-                onTap: () => cubit.selectTab(tab.id),
-                hoverColor: context.visualTokens.hover,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 32),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: active
-                        ? context.visualTokens.active
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusSm,
+              onTap: () => cubit.selectTab(tab.id),
+              builder: (context, hovered, _) => Container(
+                constraints: const BoxConstraints(minHeight: 32),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                decoration: BoxDecoration(
+                  color: active
+                      ? context.visualTokens.active
+                      : hovered
+                      ? context.visualTokens.hover
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _icon,
+                      size: 13,
+                      color: active
+                          ? context.visualTokens.textPrimary
+                          : context.visualTokens.textSecondary,
                     ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _icon,
-                        size: 13,
-                        color: active
-                            ? context.visualTokens.textPrimary
-                            : context.visualTokens.textSecondary,
-                      ),
-                      const SizedBox(width: 5),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 160),
-                        child: Text(
-                          label.title,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 12,
-                            fontWeight: active
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: active
-                                ? context.visualTokens.textPrimary
-                                : context.visualTokens.textSecondary,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                    const SizedBox(width: 5),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: Text(
+                        label.title,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: active
+                              ? context.visualTokens.textPrimary
+                              : context.visualTokens.textSecondary,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      if (!tab.pinned) ...[
-                        const SizedBox(width: 2),
-                        _TabCloseButton(tabId: tab.id),
-                      ],
+                    ),
+                    if (!tab.pinned) ...[
+                      const SizedBox(width: 2),
+                      _TabCloseButton(tabId: tab.id),
                     ],
-                  ),
+                  ],
                 ),
               ),
             ),

@@ -12,6 +12,7 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../executors/executor_editor_card.dart';
 import '../shared/plan_selector_field.dart';
 import 'mcp_form_helpers.dart';
@@ -452,21 +453,27 @@ class _PluginDetailViewState extends State<PluginDetailView> {
             children: [
               Expanded(
                 flex: 4,
-                child: FTextField(
-                  control: FTextFieldControl.managed(
-                    controller: rows[i].keyCtrl,
+                child: Semantics(
+                  label: '配置键 ${i + 1}',
+                  child: FTextField(
+                    control: FTextFieldControl.managed(
+                      controller: rows[i].keyCtrl,
+                    ),
+                    hint: '键',
                   ),
-                  hint: '键',
                 ),
               ),
               const SizedBox(width: 6),
               Expanded(
                 flex: 5,
-                child: FTextField(
-                  control: FTextFieldControl.managed(
-                    controller: rows[i].valueCtrl,
+                child: Semantics(
+                  label: '配置值 ${i + 1}',
+                  child: FTextField(
+                    control: FTextFieldControl.managed(
+                      controller: rows[i].valueCtrl,
+                    ),
+                    hint: '值',
                   ),
-                  hint: '值',
                 ),
               ),
               const SizedBox(width: 4),
@@ -740,6 +747,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 alignment: Alignment.centerRight,
                 child: FSwitch(
                   key: const Key('shell.plugins.detail.toggle'),
+                  semanticsLabel: '启用 ${entry.displayName}',
                   value: entry.isEnabled,
                   onChange: widget.isAdmin && !widget.isBusy
                       ? widget.onToggleEnabled
@@ -1134,34 +1142,39 @@ class _PluginDetailViewState extends State<PluginDetailView> {
               // Collapsible advanced settings
               const AppDivider(),
               const SizedBox(height: 4),
-              Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  key: const Key('shell.plugins.detail.advancedToggle'),
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                  onTap: () => setState(() => _advancedOpen = !_advancedOpen),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 2,
-                      vertical: 8,
+              FocusableInteractiveControl(
+                key: const Key('shell.plugins.detail.advancedToggle'),
+                button: true,
+                expanded: _advancedOpen,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                onTap: () => setState(() => _advancedOpen = !_advancedOpen),
+                builder: (context, hovered, _) => Container(
+                  decoration: BoxDecoration(
+                    color: hovered ? tokens.hover : Colors.transparent,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
                     ),
-                    child: Row(
-                      children: [
-                        AnimatedDisclosureChevron(
-                          expanded: _advancedOpen,
-                          size: 14,
-                          color: tokens.textTertiary,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      AnimatedDisclosureChevron(
+                        expanded: _advancedOpen,
+                        size: 14,
+                        color: tokens.textTertiary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '高级设置',
+                        style: theme.typography.body.xs.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: tokens.textSecondary,
                         ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '高级设置',
-                          style: theme.typography.body.xs.copyWith(
-                            fontWeight: FontWeight.w500,
-                            color: tokens.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),

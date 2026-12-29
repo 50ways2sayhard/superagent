@@ -26,6 +26,7 @@ import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/core/widgets/animated_disclosure.dart';
+import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/app_tooltip.dart';
 import 'package:superagent_gui/core/widgets/person_bubble_shell.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
@@ -10374,7 +10375,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(terminalFocus.hasFocus, isFalse);
 
-        final clearButton = tester.widget<InkWell>(
+        final clearButton = tester.widget<AppIconButton>(
           find.byKey(const Key('shell.terminal.clearButton')),
         );
         expect(clearButton.focusNode?.hasFocus, isTrue);

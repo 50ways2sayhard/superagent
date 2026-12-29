@@ -5,7 +5,7 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../plans/state/plans_bloc.dart';
 import '../../../core/widgets/animated_disclosure.dart';
-import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -87,14 +87,21 @@ class _ActivePlansComposerStripState extends State<ActivePlansComposerStrip> {
               child: Row(
                 children: [
                   Expanded(
-                    child: InkWell(
+                    child: FocusableInteractiveControl(
                       key: const Key('shell.composer.activePlans.toggle'),
+                      button: true,
+                      expanded: _expanded,
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusSm,
                       ),
-                      hoverColor: tokens.active,
                       onTap: () => setState(() => _expanded = !_expanded),
-                      child: Padding(
+                      builder: (context, hovered, _) => Container(
+                        decoration: BoxDecoration(
+                          color: hovered ? tokens.active : Colors.transparent,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusSm,
+                          ),
+                        ),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
                           vertical: 4,
@@ -397,24 +404,20 @@ class _ActivePlanRow extends StatelessWidget {
                 ),
               ],
               const SizedBox(width: 6),
-              AppTooltip(
-                message: '在输入框引用 @plan:${plan.slug}',
-                child: InkWell(
-                  key: Key('shell.composer.activePlan.cite.${plan.slug}'),
-                  onTap: onCite,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                  hoverColor: tokens.hover,
-                  child: SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: Center(
-                      child: Icon(
-                        FLucideIcons.atSign,
-                        size: 13,
-                        color: tokens.textTertiary,
-                      ),
-                    ),
-                  ),
+              AppIconButton.compact(
+                key: Key('shell.composer.activePlan.cite.${plan.slug}'),
+                semanticLabel: '在输入框引用 @plan:${plan.slug}',
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                constraints: const BoxConstraints.tightFor(
+                  width: 24,
+                  height: 24,
+                ),
+                padding: EdgeInsets.zero,
+                onPress: onCite,
+                child: Icon(
+                  FLucideIcons.atSign,
+                  size: 13,
+                  color: tokens.textTertiary,
                 ),
               ),
               const SizedBox(width: 4),

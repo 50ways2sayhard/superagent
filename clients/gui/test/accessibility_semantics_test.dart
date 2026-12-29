@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,7 +18,9 @@ import 'package:superagent_gui/core/widgets/semantic_heading.dart';
 import 'package:superagent_gui/core/widgets/stage_scaffold.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/connect/ui/connect_view.dart';
+import 'package:superagent_gui/features/conversation/ui/cards/question_context_block.dart';
 import 'package:superagent_gui/features/file_browser/ui/file_type_icon.dart';
+import 'package:superagent_gui/features/governance/ui/integrations/mcp_form_sections.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
@@ -629,6 +632,281 @@ graph TD
       },
     );
   });
+
+  group('Form control and disclosure/tab/tree semantics', () {
+    testWidgets(
+      'MarkdownMessageBody read-only task-list items expose merged task status labels',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              const SizedBox(
+                width: 600,
+                child: MarkdownMessageBody(data: '- [x] 完成无障碍迁移\n- [ ] 补充回归测试'),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.bySemanticsLabel(RegExp(r'已完成任务')), findsOneWidget);
+          expect(find.bySemanticsLabel(RegExp(r'未完成任务')), findsOneWidget);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'QuestionContextBlock settled disclosure toggle exposes button and expanded state transitions',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              const SizedBox(
+                width: 500,
+                child: QuestionContextBlock(
+                  questionId: 'q-1',
+                  contextMarkdown: '这是一段背景说明。',
+                  settled: true,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final toggleFinder = find.byKey(
+            const Key('shell.questionCard.contextToggle.q-1'),
+          );
+          final collapsedNode = tester.getSemantics(toggleFinder);
+          expect(collapsedNode.flagsCollection.isButton, isTrue);
+          expect(collapsedNode.flagsCollection.isExpanded, Tristate.isFalse);
+
+          await tester.tap(toggleFinder);
+          await tester.pumpAndSettle();
+
+          final expandedNode = tester.getSemantics(toggleFinder);
+          expect(expandedNode.flagsCollection.isButton, isTrue);
+          expect(expandedNode.flagsCollection.isExpanded, Tristate.isTrue);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'McpAdvancedSettingsSection disclosure toggle exposes button and expanded state',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final allowedCtrl = TextEditingController();
+        final blockedCtrl = TextEditingController();
+        final timeoutCtrl = TextEditingController();
+        addTearDown(() {
+          allowedCtrl.dispose();
+          blockedCtrl.dispose();
+          timeoutCtrl.dispose();
+        });
+        var expanded = false;
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              SizedBox(
+                width: 480,
+                child: StatefulBuilder(
+                  builder: (context, setState) => McpAdvancedSettingsSection(
+                    keyPrefix: 'test.mcp',
+                    expanded: expanded,
+                    onToggle: () => setState(() => expanded = !expanded),
+                    allowedToolsCtrl: allowedCtrl,
+                    blockedToolsCtrl: blockedCtrl,
+                    timeoutCtrl: timeoutCtrl,
+                    onFieldChanged: () {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final toggleFinder = find.byKey(const Key('test.mcp.advancedToggle'));
+          final beforeNode = tester.getSemantics(toggleFinder);
+          expect(beforeNode.flagsCollection.isButton, isTrue);
+          expect(beforeNode.flagsCollection.isExpanded, Tristate.isFalse);
+
+          await tester.tap(toggleFinder);
+          await tester.pumpAndSettle();
+
+          final afterNode = tester.getSemantics(toggleFinder);
+          expect(afterNode.flagsCollection.isButton, isTrue);
+          expect(afterNode.flagsCollection.isExpanded, Tristate.isTrue);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'RightDockPane tab and FileBrowserTab rows expose button, selected, and expanded semantics',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        const projPath = '/Users/alice/Documents/projects/superagent';
+        final fake = _TreeSemanticsFakeTransport(projPath: projPath);
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layout = ShellLayoutCubit();
+        late RightDockCubit dock;
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layout.close();
+          dock.close();
+        });
+        final terminalRegistry = TerminalSessionRegistry(
+          connection: bloc,
+          adapterFactory: FakeTerminalEmulatorAdapter.new,
+        );
+        addTearDown(terminalRegistry.dispose);
+        dock = RightDockCubit(
+          connection: bloc,
+          onTabClosed: (tab) => terminalRegistry.disposeTabById(tab.id),
+          onReset: (tabs) =>
+              terminalRegistry.disposeAllByIds(tabs.map((t) => t.id)),
+        );
+        try {
+          await tester.pumpWidget(
+            SuperAgentGuiApp(
+              connectionBloc: bloc,
+              layoutCubit: layout,
+              rightDockCubit: dock,
+              terminalSessionRegistry: terminalRegistry,
+            ),
+          );
+          await tester.pumpAndSettle();
+          bloc.add(
+            const ConnectionRequested(
+              hubUrl: 'http://127.0.0.1:7788',
+              token: 'alice-token',
+            ),
+          );
+          await tester.pumpAndSettle();
+          layout.openInspector();
+          layout.setRightInspectorWidth(640);
+          await tester.pumpAndSettle();
+
+          // Open a files tab in the right dock.
+          await tester.tap(
+            find.byKey(const Key('shell.rightDock.addTabButton')),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('shell.rightDock.add.files')));
+          await tester.pumpAndSettle();
+
+          // Active dock tab exposes button + selected semantics.
+          final activeTabId = dock.state.activeTabId;
+          final tabFinder = find.byKey(Key('shell.rightDock.tab.$activeTabId'));
+          final tabNode = tester.getSemantics(tabFinder);
+          expect(tabNode.flagsCollection.isButton, isTrue);
+          expect(tabNode.flagsCollection.isSelected, Tristate.isTrue);
+
+          // Search input exposes programmatic label.
+          final searchNode = tester.getSemantics(
+            find.byKey(const Key('shell.fileBrowser.searchField')),
+          );
+          expect(searchNode.label, contains('搜索文件名'));
+
+          // Directory row exposes button + expanded state toggling on tap.
+          final dirFinder = find.byKey(const Key('shell.fileBrowser.dir.lib'));
+          final dirBefore = tester.getSemantics(dirFinder);
+          expect(dirBefore.flagsCollection.isButton, isTrue);
+          expect(dirBefore.flagsCollection.isExpanded, Tristate.isFalse);
+
+          await tester.tap(dirFinder);
+          await tester.pumpAndSettle();
+          final dirAfter = tester.getSemantics(dirFinder);
+          expect(dirAfter.flagsCollection.isExpanded, Tristate.isTrue);
+
+          // File row exposes button + selected state toggling on tap.
+          final fileFinder = find.byKey(
+            const Key('shell.fileBrowser.file.README.md'),
+          );
+          final fileBefore = tester.getSemantics(fileFinder);
+          expect(fileBefore.flagsCollection.isButton, isTrue);
+          expect(fileBefore.flagsCollection.isSelected, Tristate.isFalse);
+
+          await tester.tap(fileFinder);
+          await tester.pumpAndSettle();
+          final fileAfter = tester.getSemantics(fileFinder);
+          expect(fileAfter.flagsCollection.isSelected, Tristate.isTrue);
+        } finally {
+          handle.dispose();
+        }
+      },
+    );
+  });
+}
+
+class _TreeSemanticsFakeTransport extends FakeTransport {
+  final String projPath;
+
+  _TreeSemanticsFakeTransport({required this.projPath})
+    : super(
+        initialProjects: [
+          ProjectView(name: 'superagent', kind: 'local', path: projPath),
+        ],
+      ) {
+    filePreviews['$projPath/README.md'] = FsFilePreviewView(
+      path: '$projPath/README.md',
+      name: 'README.md',
+      kind: 'markdown',
+      encoding: 'utf8',
+      mime: 'text/markdown',
+      content: '# SuperAgent',
+      sizeBytes: 12,
+    );
+  }
+
+  @override
+  Future<FsListingView> listFsEntries({
+    String? path,
+    bool showHidden = false,
+  }) async {
+    if (path == '$projPath/lib') {
+      return FsListingView(
+        path: '$projPath/lib',
+        home: '/Users/alice',
+        parent: projPath,
+        isGit: true,
+        entries: [
+          FsEntryView(
+            name: 'main.dart',
+            path: '$projPath/lib/main.dart',
+            kind: 'file',
+            sizeBytes: 42,
+          ),
+        ],
+      );
+    }
+    return FsListingView(
+      path: projPath,
+      home: '/Users/alice',
+      parent: '/Users/alice/Documents/projects',
+      isGit: true,
+      entries: [
+        FsEntryView(name: 'lib', path: '$projPath/lib', kind: 'dir'),
+        FsEntryView(
+          name: 'README.md',
+          path: '$projPath/README.md',
+          kind: 'file',
+          sizeBytes: 12,
+        ),
+      ],
+    );
+  }
 }
 
 class _ImagePreviewFakeTransport extends FakeTransport {
