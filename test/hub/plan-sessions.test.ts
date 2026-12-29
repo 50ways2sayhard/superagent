@@ -869,12 +869,12 @@ test('plan conversation context marks image-only human messages instead of dropp
   assert.match(item.text, /\[1 image\(s\)\]/)
 })
 
-test('a human plan card with pasted images reaches the PlanSession as image content plus file paths', () => {
+test('a human plan card with pasted images reaches the PlanSession as image content plus file paths', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sa-plan-card-img-'))
   const file = join(dir, 'shot.png')
   writeFileSync(file, Buffer.from(PNG_1PX, 'base64'))
 
-  const parts = planCardInput({
+  const parts = await planCardInput({
     kind: 'human_message',
     planId: 1,
     messageId: 2,
@@ -889,7 +889,7 @@ test('a human plan card with pasted images reaches the PlanSession as image cont
   assert.deepEqual(parts[1], { type: 'image', data: PNG_1PX, mimeType: 'image/png' })
 
   // A vanished attachment or a card without images stays plain text instead of failing the turn.
-  const missing = planCardInput({
+  const missing = await planCardInput({
     kind: 'human_message',
     planId: 1,
     messageId: 2,
@@ -898,7 +898,10 @@ test('a human plan card with pasted images reaches the PlanSession as image cont
     images: [{ path: join(dir, 'gone.png'), mimeType: 'image/png', bytes: 8 }],
   })
   assert.equal(typeof missing, 'string')
-  assert.equal(typeof planCardInput({ kind: 'recovery', planId: 1, recoveredAt: 5 }), 'string')
+  assert.equal(
+    typeof (await planCardInput({ kind: 'recovery', planId: 1, recoveredAt: 5 })),
+    'string',
+  )
 })
 
 test('plan summary/detail exposes sessionActive while PlanSession turn is in flight and clears stale flags on openHub', async () => {

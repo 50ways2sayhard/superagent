@@ -677,6 +677,11 @@ class _PluginsStageState extends State<PluginsStage> {
           ),
           const SizedBox(height: 12),
 
+          if (!isAdmin) ...[
+            const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可安装、修改、同步或停用插件）'),
+            const SizedBox(height: 12),
+          ],
+
           // Toolbar: Installed count pill + GitHub-style search box
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -746,34 +751,13 @@ class _PluginsStageState extends State<PluginsStage> {
             isLoading: gov.isLoading,
             isEmpty: entries.isEmpty,
             skeletonKey: const Key('shell.plugins.loading'),
-            emptyBuilder: (_) => Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(28),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Column(
-                children: [
-                  Icon(FLucideIcons.plug, size: 22, color: tokens.textTertiary),
-                  const SizedBox(height: 8),
-                  Text(
-                    '暂无已安装插件',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '点击右上角「...」菜单从来源安装插件。',
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.textTertiary,
-                    ),
-                  ),
-                ],
-              ),
+            emptyBuilder: (_) => StageEmptyCard.roleAware(
+              cardKey: const Key('shell.plugins.empty'),
+              icon: FLucideIcons.plug,
+              title: '暂无已安装插件',
+              isAdmin: isAdmin,
+              adminDescription: '点击右上角「...」菜单从来源安装插件。',
+              readOnlyDescription: '暂未安装插件，请联系管理员从来源安装。',
             ),
             contentBuilder: (_) => filtered.isEmpty
                 ? Container(

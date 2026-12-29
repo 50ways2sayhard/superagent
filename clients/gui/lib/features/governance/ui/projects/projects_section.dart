@@ -2,11 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
-import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/stage_scaffold.dart';
 import '../hooks/hook_editor_dialog.dart';
 import '../shared/governance_editor_dialog.dart';
 import 'project_card.dart';
@@ -80,7 +80,6 @@ class _ProjectsSectionState extends State<ProjectsSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
     final conn = widget.conn;
     final gov = widget.gov;
     final isAdmin = conn.user?.admin == true;
@@ -120,21 +119,7 @@ class _ProjectsSectionState extends State<ProjectsSection> {
         ),
         if (!isAdmin) ...[
           const SizedBox(height: 10),
-          Container(
-            key: const Key('shell.readOnlyHint'),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: tokens.card,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Text(
-              '当前为只读视图（仅管理员可新建、修改或删除项目）',
-              style: theme.typography.body.xs.copyWith(
-                color: theme.colors.mutedForeground,
-              ),
-            ),
-          ),
+          const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除项目）'),
         ],
         const SizedBox(height: 12),
         if (gov.isLoading && gov.projects.isEmpty)

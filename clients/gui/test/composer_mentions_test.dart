@@ -1,13 +1,28 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:superagent_gui/app/app.dart';
+import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/widgets/live_status_region.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/center/project_mention.dart';
 import 'package:superagent_gui/features/shell/ui/center/composer_mentions.dart';
+import 'package:superagent_gui/features/shell/ui/center/workbench_composer.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+
+import 'support/fake_transport.dart';
 
 /// WCAG relative luminance of [c] (alpha ignored).
 double _luminance(Color c) {
@@ -134,4 +149,498 @@ void main() {
       });
     }
   });
+
+  group('ComposerMentionPopup file search error and empty states', () {
+    testWidgets(
+      'renders compact inline error row with alert semantics and retry callback instead of empty text',
+      (tester) async {
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+        var retried = false;
+
+        await tester.pumpWidget(
+          wrap(
+            ComposerMentionPopup(
+              conn: const HubConnectionState(),
+              gov: gov,
+              candidates: const [],
+              query: 'file:hub',
+              selectedIndex: 0,
+              searchingFiles: false,
+              fileSearchError: '请求超时，Hub 暂未响应，请稍后重试',
+              onRetryFileSearch: () => retried = true,
+              scrollController: controller,
+              itemKeyFor: (suffix) => GlobalKey(debugLabel: 'mention:$suffix'),
+              onSelect: (_) {},
+            ),
+            dark: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionEmpty')),
+          findsNothing,
+        );
+        expect(find.text('请求超时，Hub 暂未响应，请稍后重试'), findsOneWidget);
+
+        final liveRegion = tester.widget<LiveStatusRegion>(
+          find.descendant(
+            of: find.byKey(const Key('shell.composer.mentionError')),
+            matching: find.byType(LiveStatusRegion),
+          ),
+        );
+        expect(liveRegion.kind, LiveStatusKind.alert);
+        expect(liveRegion.label, '请求超时，Hub 暂未响应，请稍后重试');
+
+        await tester.tap(
+          find.byKey(const Key('shell.composer.mentionErrorRetry')),
+        );
+        await tester.pumpAndSettle();
+        expect(retried, isTrue);
+      },
+    );
+
+    testWidgets(
+      'renders empty-results message when no error and no candidates',
+      (tester) async {
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          wrap(
+            ComposerMentionPopup(
+              conn: const HubConnectionState(),
+              gov: gov,
+              candidates: const [],
+              query: 'file:missing',
+              selectedIndex: 0,
+              searchingFiles: false,
+              scrollController: controller,
+              itemKeyFor: (suffix) => GlobalKey(debugLabel: 'mention:$suffix'),
+              onSelect: (_) {},
+            ),
+            dark: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionEmpty')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'renders error banner alongside matching candidates and wraps popup in TextFieldTapRegion',
+      (tester) async {
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+        const localProject = ProjectView(
+          name: 'local-repo',
+          kind: 'local',
+          path: '/Users/alice/repo',
+        );
+
+        await tester.pumpWidget(
+          wrap(
+            ComposerMentionPopup(
+              conn: const HubConnectionState(),
+              gov: gov,
+              candidates: [ComposerMentionItem.project(localProject)],
+              query: '/Users/alice/',
+              selectedIndex: 0,
+              searchingFiles: false,
+              fileSearchError: '权限不足：仅管理员可访问已注册项目目录之外的路径',
+              onRetryFileSearch: () {},
+              scrollController: controller,
+              itemKeyFor: (suffix) => GlobalKey(debugLabel: 'mention:$suffix'),
+              onSelect: (_) {},
+            ),
+            dark: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.ancestor(
+            of: find.byKey(const Key('shell.composer.mentionPopup')),
+            matching: find.byType(TextFieldTapRegion),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsOneWidget,
+        );
+        expect(find.text('权限不足：仅管理员可访问已注册项目目录之外的路径'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.local-repo')),
+          findsOneWidget,
+        );
+      },
+    );
+  });
+
+  group('WorkbenchComposer @file: error handling and retry', () {
+    testWidgets(
+      'searchFiles failure shows inline error, retry re-runs same query, and browse CUSTOM_PATH_FORBIDDEN supports Esc and ignores stale failures',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        var searchAttempts = 0;
+        final staleBrowse = Completer<FsListingView>();
+        final fake = _AsyncComposerMentionTransport(
+          onSearchFilesAsync: (project, path, query, limit) async {
+            searchAttempts += 1;
+            if (searchAttempts == 1) {
+              throw const SuperAgentApiException(408, 'timed out');
+            }
+            return const [
+              FileSearchMatchView(
+                name: 'hub.ts',
+                relativePath: 'src/hub.ts',
+                path: '/Users/alice/repo/src/hub.ts',
+                project: 'api-core',
+                sizeBytes: 1024,
+              ),
+            ];
+          },
+          onListFsEntriesAsync: (path, showHidden) {
+            if (path == '/stale') {
+              return staleBrowse.future;
+            }
+            if (path == '/forbidden') {
+              return Future<FsListingView>.error(
+                const SuperAgentApiException(403, 'forbidden', {
+                  'code': 'CUSTOM_PATH_FORBIDDEN',
+                }),
+              );
+            }
+            return Future.value(
+              const FsListingView(
+                path: '/allowed',
+                home: '/Users/alice',
+                parent: '/',
+                entries: [
+                  FsEntryView(
+                    name: 'readme.md',
+                    path: '/allowed/readme.md',
+                    kind: 'file',
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final layoutCubit = ShellLayoutCubit(storage: storage);
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layoutCubit.close();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final composerField = find.byKey(const Key('shell.composerField'));
+        expect(composerField, findsOneWidget);
+
+        // 1. searchFiles fails -> shows inline error instead of empty message.
+        await tester.enterText(composerField, '@file:hub');
+        await tester.pumpAndSettle();
+
+        expect(searchAttempts, 1);
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionEmpty')),
+          findsNothing,
+        );
+        expect(find.text('请求超时，Hub 暂未响应，请稍后重试'), findsOneWidget);
+
+        // Clicking retry executes a new searchFiles request for the exact same query.
+        await tester.tap(
+          find.byKey(const Key('shell.composer.mentionErrorRetry')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(searchAttempts, 2);
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsNothing,
+        );
+        expect(find.text('src/hub.ts'), findsOneWidget);
+
+        // 2. listFsEntries CUSTOM_PATH_FORBIDDEN shows localized permission message and Esc dismisses.
+        await tester.enterText(composerField, '@file:/forbidden/');
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsOneWidget,
+        );
+        expect(find.text('权限不足：仅管理员可访问已注册项目目录之外的路径'), findsOneWidget);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.mentionPopup')),
+          findsNothing,
+        );
+
+        // 3. Stale failed async response is ignored after user types a newer path.
+        await tester.enterText(composerField, '@file:/stale/');
+        await tester.pump();
+        await tester.enterText(composerField, '@file:/allowed/');
+        await tester.pumpAndSettle();
+        expect(find.text('readme.md'), findsOneWidget);
+
+        staleBrowse.completeError(
+          const SuperAgentApiException(503, 'network error: stale failure'),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsNothing,
+        );
+        expect(find.text('readme.md'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'path prefix matching local project location still displays file browse error banner',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = _AsyncComposerMentionTransport(
+          initialProjects: const [
+            ProjectView(
+              name: 'alice-repo',
+              kind: 'local',
+              path: '/Users/alice/repo',
+            ),
+          ],
+          onSearchFilesAsync: (project, path, query, limit) =>
+              Future<List<FileSearchMatchView>>.error(
+                const SuperAgentApiException(403, 'forbidden', {
+                  'code': 'CUSTOM_PATH_FORBIDDEN',
+                }),
+              ),
+          onListFsEntriesAsync: (path, showHidden) =>
+              Future<FsListingView>.error(
+                const SuperAgentApiException(403, 'forbidden', {
+                  'code': 'CUSTOM_PATH_FORBIDDEN',
+                }),
+              ),
+        );
+
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final layoutCubit = ShellLayoutCubit(storage: storage);
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layoutCubit.close();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.enterText(composerField, '@Users/alice/');
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.alice-repo')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsOneWidget,
+        );
+        expect(find.text('权限不足：仅管理员可访问已注册项目目录之外的路径'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'clicking retry while disconnected shows explicit disconnected error instead of empty state',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = _AsyncComposerMentionTransport(
+          onSearchFilesAsync: (project, path, query, limit) async {
+            throw const SuperAgentApiException(408, 'timed out');
+          },
+          onListFsEntriesAsync: (path, showHidden) async => const FsListingView(
+            path: '/',
+            home: '/Users/alice',
+            parent: null,
+            entries: [],
+          ),
+        );
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final composerController = WorkbenchComposerController();
+        addTearDown(() async {
+          composerController.dispose();
+          await mainSessionBloc.close();
+          await detailBloc.close();
+          await boardCubit.close();
+          await connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: mainSessionBloc),
+            ],
+            child: BlocBuilder<ConnectionBloc, HubConnectionState>(
+              builder: (context, connState) => wrap(
+                WorkbenchComposer(
+                  controller: composerController,
+                  conn: connState,
+                  gov: gov,
+                  board: const TicketBoardState(),
+                  detail: const TicketDetailState(),
+                  session: const MainSessionState(),
+                  onJumpToMessage: (_) {},
+                  onMessageSent: () {},
+                ),
+                dark: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.enterText(composerField, '@file:hub');
+        await tester.pumpAndSettle();
+        expect(find.text('请求超时，Hub 暂未响应，请稍后重试'), findsOneWidget);
+
+        // Disconnect and click retry: must show explicit disconnected error, not empty state.
+        connBloc.add(const ConnectionDisconnected());
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.composer.mentionErrorRetry')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.mentionError')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionEmpty')),
+          findsNothing,
+        );
+        expect(find.text('未连接到 Hub，请重新连接后再试'), findsOneWidget);
+      },
+    );
+  });
+}
+
+class _AsyncComposerMentionTransport extends FakeTransport {
+  final Future<List<FileSearchMatchView>> Function(
+    String? project,
+    String? path,
+    String? query,
+    int limit,
+  )
+  onSearchFilesAsync;
+  final Future<FsListingView> Function(String path, bool showHidden)
+  onListFsEntriesAsync;
+
+  _AsyncComposerMentionTransport({
+    super.initialProjects,
+    required this.onSearchFilesAsync,
+    required this.onListFsEntriesAsync,
+  });
+
+  @override
+  Future<List<FileSearchMatchView>> searchFiles({
+    String? project,
+    String? path,
+    String? query,
+    int limit = 20,
+  }) => onSearchFilesAsync(project, path, query, limit);
+
+  @override
+  Future<FsListingView> listFsEntries({
+    String? path,
+    bool showHidden = false,
+  }) => onListFsEntriesAsync(path ?? '', showHidden);
 }

@@ -292,6 +292,13 @@ class _McpStageState extends State<McpStage> {
           ),
           const SizedBox(height: 12),
 
+          if (!isAdmin) ...[
+            const StageReadOnlyBanner(
+              message: '当前为只读视图（仅管理员可添加、修改、同步或停用 MCP 服务）',
+            ),
+            const SizedBox(height: 12),
+          ],
+
           // Toolbar: Configured count pill + GitHub-style search box
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -359,39 +366,13 @@ class _McpStageState extends State<McpStage> {
             isLoading: gov.isLoading,
             isEmpty: mcps.isEmpty,
             skeletonKey: const Key('shell.mcps.loading'),
-            emptyBuilder: (_) => Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(28),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Column(
-                children: [
-                  Icon(
-                    FLucideIcons.globe,
-                    size: 22,
-                    color: tokens.textTertiary,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '暂无 MCP 服务',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '点击右上角「...」菜单添加服务。',
-                    textAlign: TextAlign.center,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.textTertiary,
-                    ),
-                  ),
-                ],
-              ),
+            emptyBuilder: (_) => StageEmptyCard.roleAware(
+              cardKey: const Key('shell.mcps.empty'),
+              icon: FLucideIcons.globe,
+              title: '暂无 MCP 服务',
+              isAdmin: isAdmin,
+              adminDescription: '点击右上角「...」菜单添加服务。',
+              readOnlyDescription: '暂未配置 MCP 服务，请联系管理员添加。',
             ),
             contentBuilder: (_) => filtered.isEmpty
                 ? Container(

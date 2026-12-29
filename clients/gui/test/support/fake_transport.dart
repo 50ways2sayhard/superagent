@@ -230,6 +230,11 @@ class FakeTransport implements SuperAgentTransport {
   Object? statusError;
   HubBuildInfo currentHealth = const HubBuildInfo();
   Object? healthError;
+  Object? deliverablesError;
+  Object? hubSettingsError;
+  Future<({int autoArchiveDays, String controlConfirmMode, bool configurable})>
+  Function()?
+  onHubSettings;
   Object? instructError;
   Object? replyError;
   Object? planMessageError;
@@ -1911,6 +1916,9 @@ class FakeTransport implements SuperAgentTransport {
   @override
   Future<List<DeliverableView>> deliverables({String? ticketId}) async {
     calls.add('deliverables:${ticketId ?? '*'}');
+    if (deliverablesError != null) {
+      throw deliverablesError!;
+    }
     if (ticketId == null || ticketId.isEmpty) {
       return List.unmodifiable(currentDeliverables);
     }
@@ -1921,6 +1929,12 @@ class FakeTransport implements SuperAgentTransport {
   Future<({int autoArchiveDays, String controlConfirmMode, bool configurable})>
   hubSettings() async {
     calls.add('settings');
+    if (onHubSettings != null) {
+      return onHubSettings!();
+    }
+    if (hubSettingsError != null) {
+      throw hubSettingsError!;
+    }
     return (
       autoArchiveDays: currentAutoArchiveDays,
       controlConfirmMode: currentControlConfirmMode,

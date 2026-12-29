@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/config/model_presets.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
@@ -277,9 +278,8 @@ class _MainSessionSectionState extends State<MainSessionSection> {
     final isUnconfigured = !gov.mainSessionConfigurable && current == null;
     final showDegradedWarning =
         widget.conn.isMainSessionDegraded || (!gov.isLoading && isUnconfigured);
-    final reasonSuffix = widget.conn.degradedReasons.isNotEmpty
-        ? '（原因：${widget.conn.degradedReasons.join(', ')}）'
-        : '';
+    final reasonText = formatDegradedReasons(widget.conn.degradedReasons);
+    final reasonSuffix = reasonText.isNotEmpty ? '（原因：$reasonText）' : '';
 
     return BlocListener<GovernanceBloc, GovernanceState>(
       listener: _onGovernanceState,
@@ -302,21 +302,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
           ),
           if (!isAdmin) ...[
             const SizedBox(height: 8),
-            Container(
-              key: const Key('shell.readOnlyHint'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: tokens.card,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Text(
-                '当前为只读视图（仅管理员可修改主会话模型）',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-            ),
+            const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可修改主会话模型）'),
           ],
           const SizedBox(height: 10),
           if (showDegradedWarning) ...[
@@ -349,7 +335,7 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                   const SizedBox(height: 8),
                   Text(
                     isUnconfigured
-                        ? '当前 Hub 运行在显式接纳模式（未配置 main_session）。$reasonSuffix\n'
+                        ? '当前 Hub 运行在显式接纳模式（尚未配置主会话）。$reasonSuffix\n'
                               '${isAdmin ? '你可以在下方直接输入模型提供商 API Key 并选择默认模型，无需切换到终端即可立即热启用主会话。' : '请联系 Hub 管理员在应用内完成主会话模型与凭据配置。'}'
                         : '当前主会话处于降级状态。$reasonSuffix\n'
                               '${isAdmin ? '请检查下方主会话模型配置与凭据，或在修复后重启本机服务以恢复主会话。' : '请联系 Hub 管理员检查主会话模型与凭据配置。'}',

@@ -2,11 +2,17 @@
 // and Plan Session image forwarding (`createPlanSession` / `forwardToPlan` / `start_draft`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { orchestratorExtension } from '../../src/adapters/sessions/main/tools.ts'
 import { planCardInput } from '../../src/adapters/sessions/plan/plan-pi.ts'
-import { MAX_IMAGE_BYTES, resolvePluginEventImages } from '../../src/hub/shared/images.ts'
+import { PluginDriverManager } from '../../src/adapters/sources/plugin/driver.ts'
+import {
+  MAX_IMAGE_BYTES,
+  parseImagesInput,
+  resolvePluginEventImages,
+  saveImageAttachments,
+} from '../../src/hub/shared/images.ts'
 import { sessionEngine } from '../../src/hub/session/engine.ts'
 import type { Ctx } from '../../src/hub/engine/context.ts'
 import type { PlanCardEvent } from '../../src/hub/store/plan-state.ts'
@@ -20,7 +26,7 @@ import { tempDir } from '../support/tmp.ts'
 const PNG_1PX_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
-test('resolvePluginEventImages enforces pluginDataDir confinement, symlink safety, size cap, and magic bytes', () => {
+test('resolvePluginEventImages enforces pluginDataDir confinement, symlink safety, size cap, and magic bytes', async () => {
   const root = tempDir('sa-plugin-images-sec-')
   const pluginDataDir = join(root, 'plugin-data', 'lark-cli')
   const inboxItemDir = join(pluginDataDir, 'inbox-media', 'item-1')
@@ -47,7 +53,7 @@ test('resolvePluginEventImages enforces pluginDataDir confinement, symlink safet
   writeFileSync(fakeFile, Buffer.from('not really a png', 'utf8'))
 
   const skipped: Array<Record<string, unknown>> = []
-  const resolved = resolvePluginEventImages(
+  const resolved = await resolvePluginEventImages(
     [
       { path: join(pluginDataDir, '..', '..', 'outside', 'secret.png'), mimeType: 'image/png' },
       { path: escapingSymlink, mimeType: 'image/png' },
@@ -89,7 +95,7 @@ test('orchestratorExtension eval tool returns multimodal image blocks while keep
       tickets: [],
       policyVersion: 'v1',
     }),
-    evalImages: () => [{ data: PNG_1PX_BASE64, mimeType: 'image/png' }],
+    evalImages: async () => [{ data: PNG_1PX_BASE64, mimeType: 'image/png' }],
     route: () => ({ applied: [], deduped: [], rejected: [] }),
     reportContext: () => ({ error: 'unused' }),
     deliver: () => ({ delivered: false }),
@@ -227,7 +233,367 @@ test('createPlanSession and forwardToPlan preserve trigger images on Plan conver
   assert.ok(msgCard && msgCard.kind === 'human_message')
   assert.equal(msgCard.images?.[0].path, imgFile)
 
-  const startParts = planCardInput(startCard)
+  const startParts = await planCardInput(startCard)
   assert.ok(Array.isArray(startParts))
   assert.deepEqual(startParts[1], { type: 'image', data: PNG_1PX_BASE64, mimeType: 'image/png' })
+})
+
+test('saveImageAttachments reuses decoded buffers from parseImagesInput without a second base64 decode', async () => {
+  const dir = tempDir('sa-img-buf-reuse-')
+  const parsed = parseImagesInput([
+    { data: PNG_1PX_BASE64, mimeType: 'image/png' },
+    { data: PNG_1PX_BASE64, mimeType: 'image/png' },
+  ])
+  const origFrom = Buffer.from
+  let base64DecodeCalls = 0
+  Buffer.from = ((...args: unknown[]) => {
+    if (args[1] === 'base64') base64DecodeCalls += 1
+    return (origFrom as (...a: unknown[]) => Buffer)(...args)
+  }) as typeof Buffer.from
+  try {
+    const saved = await saveImageAttachments(parsed, dir, 'req-1')
+    assert.equal(
+      base64DecodeCalls,
+      0,
+      'saveImageAttachments must reuse buffers from parseImagesInput',
+    )
+    assert.equal(saved.length, 2)
+    for (const img of saved) {
+      assert.equal(img.data, PNG_1PX_BASE64)
+      assert.equal(img.mimeType, 'image/png')
+      assert.ok(img.path && existsSync(img.path))
+      assert.equal(readFileSync(img.path).toString('base64'), PNG_1PX_BASE64)
+    }
+  } finally {
+    Buffer.from = origFrom
+  }
+})
+
+test('resolvePluginEventImages copies non-inbox plugin files without deleting them and cleans inbox-media', async () => {
+  const root = tempDir('sa-plugin-images-copy-')
+  const pluginDataDir = join(root, 'plugin-data', 'demo')
+  const cachedDir = join(pluginDataDir, 'cache')
+  const inboxItemDir = join(pluginDataDir, 'inbox-media', 'batch-1')
+  const attachmentsDir = join(root, 'attachments')
+  mkdirSync(cachedDir, { recursive: true })
+  mkdirSync(inboxItemDir, { recursive: true })
+
+  const cachedFile = join(cachedDir, 'avatar.png')
+  const stagedFile = join(inboxItemDir, 'shot.png')
+  writeFileSync(cachedFile, Buffer.from(PNG_1PX_BASE64, 'base64'))
+  writeFileSync(stagedFile, Buffer.from(PNG_1PX_BASE64, 'base64'))
+
+  const resolved = await resolvePluginEventImages(
+    [
+      { path: cachedFile, mimeType: 'image/png' },
+      { path: stagedFile, mimeType: 'image/png' },
+    ],
+    {
+      pluginDataDir,
+      attachmentsDir,
+      requestId: 'demo_req_1',
+    },
+  )
+
+  assert.equal(resolved.length, 2)
+  assert.ok(resolved[0].path && existsSync(resolved[0].path))
+  assert.ok(resolved[1].path && existsSync(resolved[1].path))
+  assert.equal(existsSync(cachedFile), true, 'non-inbox plugin file must remain intact')
+  assert.equal(existsSync(stagedFile), false, 'inbox-media staging file must be moved/cleaned')
+  assert.equal(existsSync(inboxItemDir), false, 'inbox-media item dir must be cleaned')
+})
+
+test('sessionEngine evalImages reads on-disk attachments asynchronously and skips missing files', async () => {
+  const dir = tempDir('sa-eval-images-async-')
+  const imgFile = join(dir, 'eval.png')
+  writeFileSync(imgFile, Buffer.from(PNG_1PX_BASE64, 'base64'))
+  const imgBytes = Buffer.from(PNG_1PX_BASE64, 'base64').length
+  const db = openStore(join(dir, 'hub.db'))
+  const nowMs = 1_700_000_000_000
+
+  const c = {
+    db,
+    now: () => nowMs,
+    policyVersion: 'v1',
+    timing: { evalWaitMs: 30_000 },
+    rules: [],
+    roles: [],
+    projects: [],
+    settings: {},
+    allowlist: ['alice'],
+    mainSession: new ExplicitAcceptSession(),
+    sources: new Map(),
+    log: () => {},
+  } as unknown as Ctx
+
+  insertTriggerRow(db, {
+    id: 'gui:instruct:eval_disk',
+    threadId: 'gui:eval_disk',
+    disposition: 'queued',
+    reason: null,
+    receivedAt: nowMs,
+    trigger: {
+      id: 'gui:instruct:eval_disk',
+      source: 'gui',
+      kind: 'message',
+      threadId: 'gui:eval_disk',
+      threadUrl: 'gui://eval_disk',
+      guidance: 'test',
+      inPlace: true,
+      actor: { login: 'alice', human: true },
+      addressed: 'direct',
+      text: 'check images',
+      channel: { source: 'gui' },
+      meta: {
+        images: [
+          { data: '', mimeType: 'image/png', bytes: imgBytes, path: imgFile },
+          { data: '', mimeType: 'image/png', bytes: 8, path: join(dir, 'missing.png') },
+          { data: PNG_1PX_BASE64, mimeType: 'image/png', bytes: imgBytes },
+        ],
+      },
+    },
+  })
+
+  const engine = sessionEngine(c)
+  const imgs = await engine.evalImages!('gui:instruct:eval_disk')
+  assert.deepEqual(imgs, [
+    { data: PNG_1PX_BASE64, mimeType: 'image/png' },
+    { data: PNG_1PX_BASE64, mimeType: 'image/png' },
+  ])
+})
+
+test('PluginDriverManager serializes async onChannelEvent delivery per plugin', async () => {
+  const order: string[] = []
+  let releaseFirst!: () => void
+  const firstStarted = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+  let finishFirst!: () => void
+  const firstGate = new Promise<void>((resolve) => {
+    finishFirst = resolve
+  })
+  let bothDone!: () => void
+  const allDone = new Promise<void>((resolve) => {
+    bothDone = resolve
+  })
+
+  const mgr = new PluginDriverManager({
+    publicUrl: 'http://127.0.0.1:0',
+    onChannelEvent: async (_cfg, _meta, ev) => {
+      order.push(`start:${ev.eventId}`)
+      if (ev.eventId === 'ev-1') {
+        releaseFirst()
+        await firstGate
+      }
+      order.push(`end:${ev.eventId}`)
+      if (ev.eventId === 'ev-2') bothDone()
+    },
+  })
+
+  const fakeEntry = {
+    cfg: { id: 'p1', kind: 'plugin', name: 'P1', enabled: true, settings: {} },
+    pluginMeta: { sourceName: 'demo' },
+    guard: {
+      checkChannelEvent: () => 'allow',
+      shouldEmitRateLimitLog: () => ({ emit: false, suppressed: 0 }),
+    },
+    channelQueue: Promise.resolve(),
+  }
+
+  const dispatch = (
+    mgr as unknown as {
+      dispatchChannelEvent: (
+        entry: unknown,
+        ev: { eventId: string; kind: string; threadId: string; actor: { login: string } },
+      ) => void
+    }
+  ).dispatchChannelEvent.bind(mgr)
+
+  dispatch(fakeEntry, { eventId: 'ev-1', kind: 'message', threadId: 't1', actor: { login: 'a' } })
+  dispatch(fakeEntry, { eventId: 'ev-2', kind: 'message', threadId: 't1', actor: { login: 'a' } })
+
+  await firstStarted
+  // Give the event loop a turn to prove ev-2 does not start before ev-1 finishes.
+  await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(order, ['start:ev-1'])
+
+  finishFirst()
+  await allDone
+  assert.deepEqual(order, ['start:ev-1', 'end:ev-1', 'start:ev-2', 'end:ev-2'])
+})
+
+test('parseImagesInput rejects invalid base64 including url-safe chars, bad padding, and non-ASCII', () => {
+  for (const bad of ['abc!', 'ab-c', 'ab_c', 'a=bc', 'ab=c', 'a===', '====', 'ab c', 'AAA\u012b']) {
+    assert.throws(
+      () => parseImagesInput([{ data: bad, mimeType: 'image/png' }]),
+      /image 1: data is not valid base64/,
+    )
+  }
+})
+
+test('parseImagesInput rejects oversized base64 before decoding', () => {
+  const oversized = 'A'.repeat(Math.ceil((MAX_IMAGE_BYTES + 3) / 3) * 4)
+  const origFrom = Buffer.from
+  let base64DecodeCalls = 0
+  Buffer.from = ((...args: unknown[]) => {
+    if (args[1] === 'base64') base64DecodeCalls += 1
+    return (origFrom as (...a: unknown[]) => Buffer)(...args)
+  }) as typeof Buffer.from
+  try {
+    assert.throws(
+      () => parseImagesInput([{ data: oversized, mimeType: 'image/png' }]),
+      /image 1: too large \(max 4 MiB\)/,
+    )
+    assert.equal(base64DecodeCalls, 0, 'oversized base64 must exit before Buffer.from(..., base64)')
+  } finally {
+    Buffer.from = origFrom
+  }
+})
+
+test('resolvePluginEventImages isolates per-image write failure, cleans staging, and rejects "."/".." requestId', async () => {
+  const root = tempDir('sa-plugin-images-iso-')
+  const pluginDataDir = join(root, 'plugin-data', 'demo')
+  const inboxItemDir = join(pluginDataDir, 'inbox-media', 'batch-err')
+  const attachmentsDir = join(root, 'attachments')
+  mkdirSync(inboxItemDir, { recursive: true })
+
+  const stagedFile = join(inboxItemDir, 'shot.png')
+  writeFileSync(stagedFile, Buffer.from(PNG_1PX_BASE64, 'base64'))
+
+  // Pre-create a directory at the first output path so writeFile fails with EISDIR on image 0 only.
+  const collisionDir = join(attachmentsDir, 'iso-req', 'iso-req-0.png')
+  mkdirSync(collisionDir, { recursive: true })
+
+  const skipped: Array<Record<string, unknown>> = []
+  const resolved = await resolvePluginEventImages(
+    [
+      { path: stagedFile, mimeType: 'image/png' },
+      { data: PNG_1PX_BASE64, mimeType: 'image/png' },
+    ],
+    {
+      pluginDataDir,
+      attachmentsDir,
+      requestId: 'iso-req',
+      log: (entry) => skipped.push(entry),
+    },
+  )
+
+  assert.equal(resolved.length, 1, 'sibling image must succeed when one image write fails')
+  assert.ok(resolved[0].path && existsSync(resolved[0].path))
+  assert.equal(skipped.length, 1)
+  assert.equal(skipped[0].kind, 'plugin.image_skipped')
+  assert.equal(skipped[0].index, 0)
+  assert.equal(existsSync(stagedFile), false, 'inbox-media staging file must be cleaned on failure')
+  assert.equal(existsSync(inboxItemDir), false, 'inbox-media dir must be cleaned on failure')
+
+  for (const badId of ['.', '..', ' .. ', '_.._']) {
+    const out = await resolvePluginEventImages([{ data: PNG_1PX_BASE64, mimeType: 'image/png' }], {
+      attachmentsDir,
+      requestId: badId,
+    })
+    assert.equal(out.length, 1)
+    assert.ok(
+      out[0].path && out[0].path.startsWith(attachmentsDir + '/'),
+      `requestId ${JSON.stringify(badId)} must not escape attachmentsDir (got ${out[0].path})`,
+    )
+    assert.equal(existsSync(out[0].path), true)
+  }
+})
+
+test('PluginDriverManager close() drains in-flight onChannelEvent and skips queued events', async () => {
+  const order: string[] = []
+  let markFirstStarted!: () => void
+  const firstStarted = new Promise<void>((resolve) => {
+    markFirstStarted = resolve
+  })
+  let releaseFirst!: () => void
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+
+  const mgr = new PluginDriverManager({
+    publicUrl: 'http://127.0.0.1:0',
+    onChannelEvent: async (_cfg, _meta, ev) => {
+      order.push(`start:${ev.eventId}`)
+      if (ev.eventId === 'ev-1') {
+        markFirstStarted()
+        await firstGate
+      }
+      order.push(`end:${ev.eventId}`)
+    },
+  })
+
+  const fakeEntry = {
+    cfg: { id: 'p1', kind: 'plugin', name: 'P1', enabled: true, settings: {} },
+    pluginMeta: { sourceName: 'demo' },
+    guard: {
+      checkChannelEvent: () => 'allow',
+      shouldEmitRateLimitLog: () => ({ emit: false, suppressed: 0 }),
+    },
+    stopping: false,
+    circuitOpen: false,
+    channelQueue: Promise.resolve(),
+  }
+  ;(mgr as unknown as { entries: Map<string, unknown> }).entries.set('p1', fakeEntry)
+
+  const dispatch = (
+    mgr as unknown as {
+      dispatchChannelEvent: (
+        entry: unknown,
+        ev: { eventId: string; kind: string; threadId: string; actor: { login: string } },
+      ) => void
+    }
+  ).dispatchChannelEvent.bind(mgr)
+
+  dispatch(fakeEntry, { eventId: 'ev-1', kind: 'message', threadId: 't1', actor: { login: 'a' } })
+  dispatch(fakeEntry, { eventId: 'ev-2', kind: 'message', threadId: 't1', actor: { login: 'a' } })
+
+  await firstStarted
+  let closeResolved = false
+  const closePromise = mgr.close().then(() => {
+    closeResolved = true
+  })
+
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(closeResolved, false, 'close() must wait for in-flight channelQueue handler')
+
+  releaseFirst()
+  await closePromise
+  assert.equal(closeResolved, true)
+  assert.deepEqual(order, ['start:ev-1', 'end:ev-1'])
+})
+
+test('PluginDriverManager handleWebhook skips awaiting channelQueue when channelEvents is empty', async () => {
+  const mgr = new PluginDriverManager({ publicUrl: 'http://127.0.0.1:0' })
+  let releaseQueue!: () => void
+  const blockedQueue = new Promise<void>((resolve) => {
+    releaseQueue = resolve
+  })
+
+  const cfg = { id: 'p1', kind: 'plugin' as const, name: 'P1', enabled: true, settings: {} }
+  const fakeEntry = {
+    cfg,
+    settings: { timeoutMs: 1000 },
+    initialized: true,
+    circuitOpen: false,
+    stopping: false,
+    capabilities: { webhookTransform: true },
+    client: {
+      request: async () => ({ status: 200, body: { ok: true }, channelEvents: [] }),
+    },
+    channelQueue: blockedQueue,
+  }
+  ;(mgr as unknown as { entries: Map<string, unknown> }).entries.set('p1', fakeEntry)
+
+  try {
+    const res = await mgr.handleWebhook(cfg, {
+      method: 'POST',
+      headers: {},
+      rawBody: Buffer.from('{}'),
+    })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body, { ok: true })
+  } finally {
+    releaseQueue()
+  }
 })

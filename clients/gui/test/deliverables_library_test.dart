@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -8,8 +10,11 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/async_state_widgets.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/artifact_search_bar.dart';
 
 import 'support/fake_transport.dart';
@@ -516,4 +521,324 @@ void main() {
       expect(composingSlice.style?.decoration, TextDecoration.underline);
     },
   );
+
+  group('Deliverables library fetch errors and retry', () {
+    test('TicketDetailBloc records globalDeliverablesError, preserves it on TicketPanelClosed, and clears on retry success', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = FakeTransport();
+      fake.deliverablesError = const SuperAgentApiException(
+        503,
+        'network error: connection refused',
+      );
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+      addTearDown(() async {
+        await detail.close();
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+
+      detail.add(const GlobalDeliverablesRequested());
+      await detail.stream.firstWhere(
+        (s) =>
+            !s.loadingGlobalDeliverables && s.globalDeliverablesError != null,
+      );
+      expect(detail.state.globalDeliverablesError, '无法连接到 Hub，请检查服务是否正在运行');
+
+      // Closing the ticket panel must preserve globalDeliverablesError.
+      detail.add(const TicketPanelClosed());
+      await Future<void>.delayed(Duration.zero);
+      expect(detail.state.globalDeliverablesError, '无法连接到 Hub，请检查服务是否正在运行');
+
+      // Succeeding on retry clears the error and populates deliverables.
+      fake.deliverablesError = null;
+      fake.currentDeliverables = const [
+        DeliverableView(
+          reportId: 201,
+          ticketId: 'T-201',
+          ticketTitle: 'Recovered Artifact',
+          assignmentId: 'A-201',
+          role: 'coder',
+          status: 'ready',
+          kind: 'report',
+          title: 'Recovered Report',
+          body: 'Body',
+          at: 1000,
+        ),
+      ];
+
+      detail.add(const GlobalDeliverablesRequested());
+      await detail.stream.firstWhere(
+        (s) => !s.loadingGlobalDeliverables && s.globalDeliverables.isNotEmpty,
+      );
+      expect(detail.state.globalDeliverablesError, isNull);
+      expect(detail.state.globalDeliverables, hasLength(1));
+    });
+
+    testWidgets(
+      'DeliverablesLibraryView shows AsyncErrorCard on initial failure, recovers on retry, and keeps cached items visible on refresh failure',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport();
+        fake.deliverablesError = const SuperAgentApiException(
+          408,
+          'request timed out',
+        );
+
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final layoutCubit = ShellLayoutCubit(storage: storage);
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layoutCubit.close();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        layoutCubit.openWork(mode: 'artifacts');
+        await tester.pumpAndSettle();
+
+        // Initial fetch failure renders AsyncErrorCard instead of empty copy.
+        expect(
+          find.byKey(const Key('shell.rightPanel.artifactsError')),
+          findsOneWidget,
+        );
+        expect(find.byType(AsyncErrorCard), findsOneWidget);
+        expect(find.text('请求超时，Hub 暂未响应，请稍后重试'), findsOneWidget);
+        expect(find.text('还没有产物'), findsNothing);
+
+        // Retry recovers and renders loaded deliverables.
+        fake.deliverablesError = null;
+        fake.currentDeliverables = const [
+          DeliverableView(
+            reportId: 301,
+            ticketId: 'T-301',
+            ticketTitle: 'Deliverable Recovery',
+            assignmentId: 'A-301',
+            role: 'coder',
+            status: 'ready',
+            kind: 'report',
+            title: 'Post-Retry Deliverable',
+            body: 'Loaded after retry.',
+            at: 2000,
+          ),
+        ];
+
+        await tester.tap(
+          find.byKey(const Key('shell.rightPanel.artifactsRetry')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.rightPanel.artifactsError')),
+          findsNothing,
+        );
+        expect(find.text('Post-Retry Deliverable'), findsOneWidget);
+
+        // Subsequent manual refresh failure keeps cached items visible with banner above.
+        fake.deliverablesError = const SuperAgentApiException(
+          503,
+          'network error: hub unreachable',
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.rightPanel.artifactsRefresh')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.rightPanel.artifactsError')),
+          findsOneWidget,
+        );
+        expect(find.text('无法连接到 Hub，请检查服务是否正在运行'), findsOneWidget);
+        expect(find.text('Post-Retry Deliverable'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'DeliverablesLibraryView still shows empty-library copy when fetch succeeds with no items',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = ConnectionStorage(
+          await SharedPreferences.getInstance(),
+        );
+        final fake = FakeTransport();
+        fake.currentDeliverables = const [];
+
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final layoutCubit = ShellLayoutCubit(storage: storage);
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layoutCubit.close();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        layoutCubit.openWork(mode: 'artifacts');
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.rightPanel.artifactsError')),
+          findsNothing,
+        );
+        expect(find.text('还没有产物'), findsOneWidget);
+      },
+    );
+
+    test('TicketDetailBloc ignores in-flight global deliverables result and error after disconnect reset', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      Completer<List<DeliverableView>>? pendingDeliverables;
+      final fake = _ControlledDeliverablesTransport(
+        onDeliverables: () {
+          final c = pendingDeliverables;
+          if (c != null) return c.future;
+          return Future.value(const []);
+        },
+      );
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+      addTearDown(() async {
+        await detail.close();
+        await board.close();
+        await conn.close();
+      });
+
+      // 1. Stale success completing after disconnect must not populate reset state.
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+
+      pendingDeliverables = Completer<List<DeliverableView>>();
+      detail.add(const GlobalDeliverablesRequested());
+      await detail.stream.firstWhere((s) => s.loadingGlobalDeliverables);
+
+      conn.add(const ConnectionDisconnected());
+      await conn.stream.firstWhere((s) => !s.isConnected);
+      await Future<void>.delayed(Duration.zero);
+
+      pendingDeliverables.complete(const [
+        DeliverableView(
+          reportId: 901,
+          ticketId: 'T-901',
+          ticketTitle: 'Stale',
+          assignmentId: 'A-901',
+          role: 'coder',
+          status: 'ready',
+          kind: 'report',
+          title: 'Stale Deliverable',
+          body: 'Should be dropped',
+          at: 1000,
+        ),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(detail.state.globalDeliverables, isEmpty);
+      expect(detail.state.globalDeliverablesError, isNull);
+      expect(detail.state.loadingGlobalDeliverables, isFalse);
+
+      // 2. Stale error completing after disconnect must not write error into reset state.
+      pendingDeliverables = null;
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+
+      pendingDeliverables = Completer<List<DeliverableView>>();
+      detail.add(const GlobalDeliverablesRequested());
+      await detail.stream.firstWhere((s) => s.loadingGlobalDeliverables);
+
+      conn.add(const ConnectionDisconnected());
+      await conn.stream.firstWhere((s) => !s.isConnected);
+      await Future<void>.delayed(Duration.zero);
+
+      pendingDeliverables.completeError(
+        const SuperAgentApiException(503, 'network error: stale failure'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(detail.state.globalDeliverables, isEmpty);
+      expect(detail.state.globalDeliverablesError, isNull);
+      expect(detail.state.loadingGlobalDeliverables, isFalse);
+    });
+  });
+}
+
+class _ControlledDeliverablesTransport extends FakeTransport {
+  final Future<List<DeliverableView>> Function() onDeliverables;
+
+  _ControlledDeliverablesTransport({required this.onDeliverables});
+
+  @override
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    String? role,
+    String? projectId,
+    String? planSlug,
+    String? status,
+    String? kind,
+    String? query,
+    bool curatedOnly = false,
+  }) => onDeliverables();
 }

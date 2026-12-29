@@ -12,6 +12,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/stage_scaffold.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
 
@@ -432,17 +433,27 @@ class _CronStageState extends State<CronStage> {
         );
         final editorPane = _buildEditorPane(context, theme, isAdmin);
 
+        const readOnlyBanner = StageReadOnlyBanner(
+          message: '当前为只读视图（仅管理员可新建、修改、删除或触发定时任务）',
+        );
+
         if (wide) {
           return SingleChildScrollView(
             key: const Key('shell.cronStage'),
             controller: widget.scrollController,
             padding: const EdgeInsets.all(16),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: 268, child: listPane),
-                const SizedBox(width: 16),
-                Expanded(child: editorPane),
+                if (!isAdmin) ...[readOnlyBanner, const SizedBox(height: 12)],
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 268, child: listPane),
+                    const SizedBox(width: 16),
+                    Expanded(child: editorPane),
+                  ],
+                ),
               ],
             ),
           );
@@ -454,7 +465,12 @@ class _CronStageState extends State<CronStage> {
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [listPane, const SizedBox(height: 14), editorPane],
+            children: [
+              if (!isAdmin) ...[readOnlyBanner, const SizedBox(height: 12)],
+              listPane,
+              const SizedBox(height: 14),
+              editorPane,
+            ],
           ),
         );
       },
@@ -511,7 +527,9 @@ class _CronStageState extends State<CronStage> {
               emptyBuilder: (_) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
-                  '暂无定时任务。\n点击右上角「新建」配置周期调度。',
+                  isAdmin
+                      ? '暂无定时任务。\n点击右上角「新建」配置周期调度。'
+                      : '暂无定时任务。\n请联系管理员配置周期调度。',
                   style: theme.typography.body.xs.copyWith(
                     color: theme.colors.mutedForeground,
                   ),
@@ -692,15 +710,6 @@ class _CronStageState extends State<CronStage> {
                 ),
               ],
             ),
-            if (!isAdmin) ...[
-              const SizedBox(height: 8),
-              Text(
-                '当前账号为只读权限，仅管理员可修改或触发定时任务。',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
-              ),
-            ],
             if (_localError != null ||
                 (CronStageFeedbackTracker.isCronAction(
                       widget.gov.lastSaveAction,

@@ -417,55 +417,40 @@ class _LobeShellViewState extends State<LobeShellView> {
                               child: Focus(
                                 canRequestFocus: false,
                                 descendantsAreFocusable: !_quickSearchOpen,
-                                child:
-                                    BlocSelector<
-                                      ConnectionBloc,
-                                      HubConnectionState,
-                                      bool
-                                    >(
-                                      selector: (s) => s.isPaused,
-                                      builder: (context, isPaused) => FScaffold(
-                                        childPad: false,
-                                        header: isPaused
-                                            ? const _ScopedPauseBanner()
-                                            : null,
-                                        footer:
-                                            sizeClass == WindowSizeClass.compact
-                                            ? _CompactBottomNav(
-                                                section: layout.section,
-                                              )
-                                            : null,
-                                        child: Column(
-                                          children: [
-                                            const _ScopedConnectionBanners(),
-                                            Expanded(
-                                              child: ColoredBox(
-                                                color:
-                                                    context.visualTokens.canvas,
-                                                child: switch (sizeClass) {
-                                                  WindowSizeClass.expanded ||
-                                                  WindowSizeClass.medium =>
-                                                    _buildDesktopOrMediumLayout(
-                                                      context,
-                                                      layout,
-                                                      viewport: viewport,
-                                                      maxWidth:
-                                                          constraints.maxWidth,
-                                                    ),
-                                                  WindowSizeClass.compact =>
-                                                    _buildCompactLayout(
-                                                      context,
-                                                      layout,
-                                                      maxWidth:
-                                                          constraints.maxWidth,
-                                                    ),
-                                                },
+                                child: FScaffold(
+                                  childPad: false,
+                                  footer: sizeClass == WindowSizeClass.compact
+                                      ? _CompactBottomNav(
+                                          section: layout.section,
+                                        )
+                                      : null,
+                                  child: Column(
+                                    children: [
+                                      const _ScopedShellBannerHost(),
+                                      Expanded(
+                                        child: ColoredBox(
+                                          color: context.visualTokens.canvas,
+                                          child: switch (sizeClass) {
+                                            WindowSizeClass.expanded ||
+                                            WindowSizeClass.medium =>
+                                              _buildDesktopOrMediumLayout(
+                                                context,
+                                                layout,
+                                                viewport: viewport,
+                                                maxWidth: constraints.maxWidth,
                                               ),
-                                            ),
-                                          ],
+                                            WindowSizeClass.compact =>
+                                              _buildCompactLayout(
+                                                context,
+                                                layout,
+                                                maxWidth: constraints.maxWidth,
+                                              ),
+                                          },
                                         ),
                                       ),
-                                    ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -594,6 +579,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                           : null,
                       searchFocusNode: _searchFocusNode,
                       mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
+                      onOpenQuickSearch: () => _openQuickSearch(context),
                       onBottomComposerHeightChanged:
                           _handleCenterComposerHeightChanged,
                     ),
@@ -820,6 +806,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                   searchFocusNode: _searchFocusNode,
                   mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
                   onOpenMobileDrawer: () => _openMobileDrawer(context),
+                  onOpenQuickSearch: () => _openQuickSearch(context),
                   onBottomComposerHeightChanged:
                       _handleCenterComposerHeightChanged,
                 ),
@@ -1208,19 +1195,8 @@ class _ShellShortcutsScopeState extends State<_ShellShortcutsScope> {
   }
 }
 
-class _ScopedPauseBanner extends StatelessWidget {
-  const _ScopedPauseBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    final conn = context.watch<ConnectionBloc>().state;
-    if (!conn.isPaused) return const SizedBox.shrink();
-    return PauseBanner(conn: conn);
-  }
-}
-
-class _ScopedConnectionBanners extends StatelessWidget {
-  const _ScopedConnectionBanners();
+class _ScopedShellBannerHost extends StatelessWidget {
+  const _ScopedShellBannerHost();
 
   @override
   Widget build(BuildContext context) {
@@ -1239,30 +1215,14 @@ class _ScopedConnectionBanners extends StatelessWidget {
           prev.errorMessage != next.errorMessage ||
           prev.isConnected != next.isConnected ||
           prev.isMainSessionDegraded != next.isMainSessionDegraded ||
-          prev.degradedReasons != next.degradedReasons,
-      builder: (context, conn) {
-        final showRealtimeDegraded = conn.isRealtimeDegraded;
-        final showMainSessionDegraded =
-            conn.isConnected &&
-            conn.isMainSessionDegraded &&
-            !isMainSessionSection;
-        if (conn.hubReachable &&
-            !showRealtimeDegraded &&
-            !showMainSessionDegraded &&
-            conn.errorMessage == null) {
-          return const SizedBox.shrink();
-        }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!conn.hubReachable) HubUnreachableBanner(conn: conn),
-            if (showRealtimeDegraded) RealtimeDegradedBanner(conn: conn),
-            if (showMainSessionDegraded) MainSessionDegradedBanner(conn: conn),
-            if (conn.errorMessage != null)
-              ErrorNotificationBanner(message: conn.errorMessage!),
-          ],
-        );
-      },
+          prev.degradedReasons != next.degradedReasons ||
+          prev.isPaused != next.isPaused ||
+          prev.hubStatus?.pauseItem != next.hubStatus?.pauseItem ||
+          prev.user?.admin != next.user?.admin,
+      builder: (context, conn) => ShellBannerHost(
+        conn: conn,
+        isMainSessionSection: isMainSessionSection,
+      ),
     );
   }
 }
