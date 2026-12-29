@@ -6,6 +6,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   MAX_MCP_IMPORT_JSON_BYTES,
+  MAX_MCP_IMPORT_KEY_LEN,
   MAX_MCP_IMPORT_SERVERS,
   parseMcpJsonImport,
 } from '../../src/config/mcp-json-import.ts'
@@ -14,6 +15,8 @@ import {
   mergePreservingSecrets,
   normalizeIntegrationId,
 } from '../../src/config/integrations.ts'
+import { IntegrationRegistry } from '../../src/adapters/sources/registry.ts'
+import type { IntegrationConfig } from '../../src/domain/integration.ts'
 import { serve } from '../../src/server/serve.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -547,4 +550,106 @@ test('HTTP integrations/import-json enforces readonly_debug 403, GET 405, strict
   const switchedView = (overwriteRes.data.integrations as any[]).find((i) => i.id === 'srv-stdio')
   assert.equal(switchedView.settings.transport, 'http')
   assert.equal(switchedView.settings.env, undefined)
+})
+
+test('IntegrationRegistry.saveBatch leaves in-memory state unchanged when onChanged throws', async () => {
+  const existing: IntegrationConfig = {
+    id: 'existing-mcp',
+    kind: 'mcp',
+    name: 'Existing MCP',
+    enabled: true,
+    settings: {
+      transport: 'http',
+      url: 'https://existing.example.com/mcp',
+      accessMode: 'read_only',
+    },
+  }
+
+  let shouldFailPersist = true
+  const persistedSnapshots: IntegrationConfig[][] = []
+  const registry = new IntegrationRegistry({
+    initial: [existing],
+    publicUrl: 'http://127.0.0.1:0',
+    onChanged: (next) => {
+      if (shouldFailPersist) {
+        throw new Error('EACCES: permission denied, open mcps.yaml')
+      }
+      persistedSnapshots.push(next)
+    },
+  })
+
+  const ghostA: IntegrationConfig = {
+    id: 'ghost-a',
+    kind: 'mcp',
+    name: 'Ghost A',
+    enabled: true,
+    settings: {
+      transport: 'http',
+      url: 'https://ghost-a.example.com/mcp',
+      accessMode: 'read_only',
+    },
+  }
+  const ghostB: IntegrationConfig = {
+    id: 'ghost-b',
+    kind: 'mcp',
+    name: 'Ghost B',
+    enabled: true,
+    settings: {
+      transport: 'http',
+      url: 'https://ghost-b.example.com/mcp',
+      accessMode: 'read_only',
+    },
+  }
+
+  await assert.rejects(
+    () => registry.saveBatch('admin', [ghostA, ghostB], { replaceSecrets: true }),
+    /EACCES/,
+  )
+
+  // In-memory registry must remain untouched with no ghost servers leaked.
+  assert.deepEqual(
+    registry.list().map((i) => i.id),
+    ['existing-mcp'],
+  )
+
+  // Subsequent unrelated save must not silently persist the failed ghost entries.
+  shouldFailPersist = false
+  const unrelated: IntegrationConfig = {
+    id: 'legit-mcp',
+    kind: 'mcp',
+    name: 'Legit MCP',
+    enabled: true,
+    settings: {
+      transport: 'http',
+      url: 'https://legit.example.com/mcp',
+      accessMode: 'read_only',
+    },
+  }
+  await registry.save('admin', unrelated)
+  assert.deepEqual(
+    registry.list().map((i) => i.id),
+    ['existing-mcp', 'legit-mcp'],
+  )
+  assert.equal(persistedSnapshots.length, 1)
+  assert.deepEqual(
+    persistedSnapshots[0].map((i) => i.id),
+    ['existing-mcp', 'legit-mcp'],
+  )
+})
+
+test('parseMcpJsonImport rejects oversized sourceKey on pre-parsed mcpServers/servers objects', () => {
+  const longKey = 'a'.repeat(MAX_MCP_IMPORT_KEY_LEN + 1)
+  const batch = parseMcpJsonImport(
+    {
+      mcpServers: {
+        [longKey]: { url: 'https://example.com/mcp' },
+      },
+    },
+    [],
+    'skip',
+  )
+  assert.equal(batch.valid, false)
+  assert.equal(batch.summary.invalid, 1)
+  assert.match(batch.entries[0].view.error ?? '', /max length/i)
+  assert.ok(batch.entries[0].view.sourceKey.length <= MAX_MCP_IMPORT_KEY_LEN + 1)
 })

@@ -131,7 +131,9 @@ class _McpJsonImportDialogState extends State<_McpJsonImportDialog> {
       return;
     }
 
+    _previewSeq++;
     setState(() {
+      _isPreviewing = false;
       _syntaxError = null;
       _previewError = null;
     });

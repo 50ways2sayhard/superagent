@@ -583,21 +583,22 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     opts?: IntegrationSaveOptions,
   ): Promise<RedactedIntegrationView[]> {
     if (rawConfigs.length === 0) return []
+    const nextConfigs = new Map(this.configs)
     const mergedList: IntegrationConfig[] = []
     for (const rawConfig of rawConfigs) {
       const validated = validateIntegrationConfig(rawConfig)
-      const prev = this.configs.get(validated.id)
+      const prev = nextConfigs.get(validated.id)
       const merged = mergePreservingSecrets(prev, validated, opts?.clearSecrets, {
         replaceSecrets: opts?.replaceSecrets,
       })
+      nextConfigs.set(merged.id, merged)
       mergedList.push(merged)
     }
-    for (const merged of mergedList) {
-      this.configs.set(merged.id, merged)
-    }
-    // Persist, sync, and broadcast once for the entire batch.
-    const snapshot = [...this.configs.values()]
+    // Persist before committing in-memory state so a persistence failure leaves
+    // `this.configs` unchanged and prevents ghost entries from leaking.
+    const snapshot = [...nextConfigs.values()]
     this.onChanged?.(snapshot, by)
+    this.configs = nextConfigs
     this.suppressChangedDepth++
     try {
       await Promise.all([this.mcp.sync(snapshot), this.plugin.sync(snapshot)])

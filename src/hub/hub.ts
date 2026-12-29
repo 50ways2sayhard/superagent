@@ -3171,14 +3171,16 @@ export function openHub(opts: HubOptions): Hub {
           }
           return out
         })()
-    for (const saved of savedList) {
-      journal(
-        c,
-        'integration.saved',
-        { ref: saved.id },
-        { by, kind: saved.kind, enabled: saved.enabled },
-      )
-    }
+    tx(c.db, () => {
+      for (const saved of savedList) {
+        journal(
+          c,
+          'integration.saved',
+          { ref: saved.id },
+          { by, kind: saved.kind, enabled: saved.enabled },
+        )
+      }
+    })
     // Note: c.integrations.saveBatch already emits a single subscribeChanged -> notifyChange({ kind: 'integrations' }).
     return savedList
   }

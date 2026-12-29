@@ -306,6 +306,27 @@ export function parseMcpJsonImport(
   for (const [sourceKey, rawEntry] of Object.entries(extracted.map)) {
     const notices: string[] = []
 
+    if (sourceKey.length > MAX_MCP_IMPORT_KEY_LEN) {
+      const truncated = `${sourceKey.slice(0, MAX_MCP_IMPORT_KEY_LEN)}…`
+      entries.push({
+        view: {
+          sourceKey: truncated,
+          id: '',
+          name: truncated,
+          transport: null,
+          endpoint: '',
+          envKeys: [],
+          headerKeys: [],
+          conflict: false,
+          action: 'error',
+          status: 'error',
+          notices,
+          error: `server key exceeds max length of ${MAX_MCP_IMPORT_KEY_LEN} characters`,
+        },
+      })
+      continue
+    }
+
     if (isForbiddenObjectKey(sourceKey)) {
       entries.push({
         view: {
