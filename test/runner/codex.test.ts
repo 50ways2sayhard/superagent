@@ -267,7 +267,11 @@ test('skills staging skips .git/info/exclude in non-git dirs and resolves common
 test('probe reads the codex version', async () => {
   const { bin } = fakeCli([], 'codex-cli 0.160.1')
 
-  assert.deepEqual(await new CodexAdapter({ bin }).probe(), { ok: true, version: '0.160.1' })
+  assert.deepEqual(await new CodexAdapter({ bin }).probe({ PATH: process.env.PATH }), {
+    ok: true,
+    version: '0.160.1',
+    authStatus: 'unknown',
+  })
 })
 
 test('a review run gets a read-only sandbox, also when its report is rewritten', async () => {

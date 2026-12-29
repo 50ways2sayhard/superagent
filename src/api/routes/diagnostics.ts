@@ -1,6 +1,7 @@
 // Diagnostics, observability, replay, feedback, decision-log, run archive, and context routes.
 import { readdir } from 'node:fs/promises'
 import { DECISION_LOG_KINDS, type DecisionLogKind } from '../../hub/services/decision-log.ts'
+import { appendDoctorRuntimeChecks } from '../../hub/inspect/doctor.ts'
 import { FEEDBACK_LABELS, type FeedbackLabel } from '../../hub/inspect/replay.ts'
 import { analyzeRunArchive } from '../../hub/inspect/run-analysis.ts'
 import { readRunStream } from '../../hub/inspect/run-stream.ts'
@@ -565,7 +566,28 @@ export const diagnosticsRoutes: Record<string, RouteDef> = {
       if (!canGlobalDebug(user))
         return fail(403, 'debug/doctor requires admin or readonly_debug token')
       d.auditDebugQuery?.(user.login, 'debug/doctor')
-      return d.inspect.debugDoctor()
+      const base = d.inspect.debugDoctor()
+      let runtimes
+      if (d.probeRuntimes) {
+        try {
+          runtimes = await d.probeRuntimes()
+        } catch {
+          runtimes = undefined
+        }
+      }
+      const mainModel = d.mainSessionModel
+        ? `${d.mainSessionModel.provider}/${d.mainSessionModel.modelId}`
+        : null
+      return appendDoctorRuntimeChecks(base, {
+        ...(runtimes ? { runtimes } : {}),
+        ...(d.profiles !== undefined ? { profiles: d.profiles } : {}),
+        ...(mainModel ? { mainSessionModel: mainModel } : {}),
+        ...(d.buildInfo?.mainSessionStatus
+          ? { mainSessionStatus: d.buildInfo.mainSessionStatus }
+          : {}),
+        ...(d.buildInfo?.degradedReasons ? { degradedReasons: d.buildInfo.degradedReasons } : {}),
+        mainSessionConfigured: Boolean(d.mainSessionModel),
+      })
     },
   },
   'debug/journal': {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { PiAdapter } from '../../src/adapters/runner/agents/pi.ts'
 import { fakeCli, reportBlock } from '../support/fake-cli.ts'
 import { collect, ctx, skill } from '../support/adapter-harness.ts'
+import { tempDir } from '../support/tmp.ts'
 
 const ready = reportBlock({
   status: 'ready',
@@ -141,8 +142,17 @@ test('an error stop reason is a failure even though pi exits 0', async () => {
 
 test('probe reads the bare pi version', async () => {
   const { bin } = fakeCli([], '1.5.0')
+  const emptyHome = tempDir('sa-pi-home-')
 
-  assert.deepEqual(await new PiAdapter({ bin }).probe(), { ok: true, version: '1.5.0' })
+  assert.deepEqual(
+    await new PiAdapter({ bin }).probe({ PATH: process.env.PATH, HOME: emptyHome }),
+    {
+      ok: true,
+      version: '1.5.0',
+      authStatus: 'unauthenticated',
+      authDetail: 'no provider configured in ~/.pi/agent/models.json or API key env',
+    },
+  )
 })
 
 test('a review run has no edit or write tool', async () => {

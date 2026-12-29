@@ -4,9 +4,12 @@ import type {
   DebugMcpConfig,
   FailureKind,
   Report,
+  RuntimeAuthStatus,
   TodoProgressItem,
   WorkerMcpServerSpec,
 } from '../../../protocol/assignment.ts'
+
+export type { RuntimeAuthStatus }
 
 export interface AssignmentContext {
   ticketId: string
@@ -106,13 +109,15 @@ export type AgentEvent =
 export interface ProbeResult {
   ok: boolean
   version?: string
+  authStatus?: RuntimeAuthStatus
+  authDetail?: string
   error?: string
 }
 
 export interface AgentAdapter {
   kind: string
   // Checked at start; a failing probe keeps the Profile out of Placement (§8.3).
-  probe?(): Promise<ProbeResult>
+  probe?(env?: NodeJS.ProcessEnv): Promise<ProbeResult>
   start(ctx: AssignmentContext): Promise<SessionHandle>
   events(h: SessionHandle): AsyncIterable<AgentEvent>
   cancel(h: SessionHandle): Promise<void>
