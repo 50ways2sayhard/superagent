@@ -266,3 +266,44 @@ Future<void> confirmAndAcceptPlan(
     ),
   );
 }
+
+final _inFlightPlanAcceptIds = Expando<Set<int>>(
+  'confirmAndAcceptPlanById.inFlight',
+);
+
+/// Resolves [planId] to a [PlanDetailView] (reusing [PlansBloc.state.detail]
+/// when it already matches, otherwise fetching on demand) and routes acceptance
+/// through [confirmAndAcceptPlan].
+///
+/// Guards against duplicate in-flight lookups and unmounted [BuildContext]
+/// instances, and fails closed by reporting an error through [PlansBloc] when
+/// plan detail lookup fails or returns `null`.
+Future<void> confirmAndAcceptPlanById(BuildContext context, int planId) async {
+  final bloc = context.read<PlansBloc>();
+  final inFlight = _inFlightPlanAcceptIds[bloc] ??= <int>{};
+  if (inFlight.contains(planId)) return;
+  inFlight.add(planId);
+  try {
+    PlanDetailView? plan = bloc.state.detail;
+    if (plan == null || plan.id != planId) {
+      try {
+        plan = await bloc.fetchPlanDetail(planId);
+      } catch (e) {
+        if (!bloc.isClosed) {
+          bloc.reportError(e, '加载计划详情失败');
+        }
+        return;
+      }
+      if (plan == null) {
+        if (!bloc.isClosed) {
+          bloc.reportError('未连接到 Hub', '加载计划详情失败');
+        }
+        return;
+      }
+    }
+    if (!context.mounted || bloc.isClosed) return;
+    await confirmAndAcceptPlan(context, plan);
+  } finally {
+    inFlight.remove(planId);
+  }
+}
