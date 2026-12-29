@@ -184,6 +184,26 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
     /conflicts with --permission-mode/,
   )
 
+  // --dangerously-skip-permissions in args is rejected both with and without permission_mode.
+  assert.throws(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: c4, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], permission_mode: acceptEdits, args: ["--dangerously-skip-permissions"] }',
+        ),
+      ),
+    /conflicts with --dangerously-skip-permissions/,
+  )
+  assert.throws(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: c5, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], args: ["--dangerously-skip-permissions"] }',
+        ),
+      ),
+    /--dangerously-skip-permissions in args is not allowed/,
+  )
+
   // Conflicting sandbox_policy and -s in args is rejected.
   assert.throws(
     () =>

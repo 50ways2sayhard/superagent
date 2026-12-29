@@ -84,7 +84,9 @@ export class ClaudeCodeAdapter extends CliAgent {
     const mcpConfigPath = ctx.debugMcp || ctx.externalMcps?.length ? writeMcpConfig(ctx) : undefined
     const effectiveExtraArgs = readOnly
       ? stripClaudePermissionFlags(this.extraArgs)
-      : this.extraArgs
+      : this.permissionMode
+        ? this.extraArgs.filter((token) => token !== '--dangerously-skip-permissions')
+        : this.extraArgs
     const permissionArgs = readOnly
       ? ['--permission-mode', 'plan']
       : this.permissionMode && extractClaudePermissionModeArg(this.extraArgs) === undefined

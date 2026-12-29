@@ -3913,6 +3913,31 @@ third_line
       );
       expect(
         validateExecutorForm(
+          id: 'claude-danger-with-mode',
+          agent: 'claude_code',
+          providerName: 'anthropic',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          existingIds: const [],
+          permissionMode: 'acceptEdits',
+          args: const ['--dangerously-skip-permissions'],
+        ),
+        contains('--dangerously-skip-permissions'),
+      );
+      expect(
+        validateExecutorForm(
+          id: 'claude-danger-no-mode',
+          agent: 'claude_code',
+          providerName: 'anthropic',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          existingIds: const [],
+          args: const ['--dangerously-skip-permissions'],
+        ),
+        contains('--dangerously-skip-permissions'),
+      );
+      expect(
+        validateExecutorForm(
           id: 'claude-ok',
           agent: 'claude_code',
           providerName: 'anthropic',

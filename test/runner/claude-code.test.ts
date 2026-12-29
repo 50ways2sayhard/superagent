@@ -829,3 +829,21 @@ test('read-only context overrides bypassPermissions in both typed permissionMode
   assert.equal(argv.includes('bypassPermissions'), false)
   assert.equal(argv.includes('--dangerously-skip-permissions'), false)
 })
+
+test('typed permissionMode strips --dangerously-skip-permissions from extraArgs on normal turns', async () => {
+  const { bin, argsFile } = fakeClaude([
+    { type: 'result', subtype: 'success', is_error: false, result: report },
+  ])
+  await collect(
+    new ClaudeCodeAdapter({
+      bin,
+      permissionMode: 'acceptEdits',
+      extraArgs: ['--dangerously-skip-permissions', '--verbose'],
+    }),
+    ctx(),
+  )
+  const { argv } = JSON.parse(readFileSync(argsFile, 'utf8')) as { argv: string[] }
+  assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'acceptEdits')
+  assert.equal(argv.includes('--dangerously-skip-permissions'), false)
+  assert.equal(argv.includes('--verbose'), true)
+})

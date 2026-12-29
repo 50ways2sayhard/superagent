@@ -344,6 +344,11 @@ export function extractCodexSandboxArg(args?: readonly string[]): string | undef
   return undefined
 }
 
+export function hasClaudeDangerousSkipPermissionsArg(args?: readonly string[]): boolean {
+  if (!args?.length) return false
+  return args.some((token) => token === '--dangerously-skip-permissions')
+}
+
 export function assertNoPermissionArgConflicts(opts: {
   label: string
   agent: string
@@ -351,12 +356,21 @@ export function assertNoPermissionArgConflicts(opts: {
   sandboxPolicy?: CodexSandboxPolicy
   args?: readonly string[]
 }): void {
-  if (opts.agent === 'claude_code' && opts.permissionMode) {
-    const argMode = extractClaudePermissionModeArg(opts.args)
-    if (argMode !== undefined && argMode !== opts.permissionMode) {
+  if (opts.agent === 'claude_code') {
+    if (hasClaudeDangerousSkipPermissionsArg(opts.args)) {
       throw new Error(
-        `${opts.label}: permission_mode (${opts.permissionMode}) conflicts with --permission-mode${argMode ? ` ${argMode}` : ''} in args`,
+        opts.permissionMode
+          ? `${opts.label}: permission_mode (${opts.permissionMode}) conflicts with --dangerously-skip-permissions in args; remove --dangerously-skip-permissions`
+          : `${opts.label}: --dangerously-skip-permissions in args is not allowed; use permission_mode instead`,
       )
+    }
+    if (opts.permissionMode) {
+      const argMode = extractClaudePermissionModeArg(opts.args)
+      if (argMode !== undefined && argMode !== opts.permissionMode) {
+        throw new Error(
+          `${opts.label}: permission_mode (${opts.permissionMode}) conflicts with --permission-mode${argMode ? ` ${argMode}` : ''} in args`,
+        )
+      }
     }
   }
   if (opts.agent === 'codex' && opts.sandboxPolicy) {

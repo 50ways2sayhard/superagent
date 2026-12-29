@@ -3303,6 +3303,20 @@ test('profiles and profiles/save create, edit, rename, validate, and delete loca
   assert.equal(conflictingPerm.status, 400)
   assert.match(conflictingPerm.body.error, /conflicts with --permission-mode/)
 
+  // --dangerously-skip-permissions in args is rejected alongside typed permissionMode.
+  const dangerousArgPerm = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'w-danger-arg',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      permissionMode: 'acceptEdits',
+      satisfies: ['coder.high'],
+      args: ['--dangerously-skip-permissions'],
+    },
+  })
+  assert.equal(dangerousArgPerm.status, 400)
+  assert.match(dangerousArgPerm.body.error, /--dangerously-skip-permissions/)
+
   // Typed sandboxPolicy persists and round-trips through profiles/save.
   const codexSaved = await h.call('/api/v1/profiles/save', {
     profile: {

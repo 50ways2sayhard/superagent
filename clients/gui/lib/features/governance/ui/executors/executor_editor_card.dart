@@ -28,6 +28,11 @@ String? extractClaudePermissionModeArg(List<String> args) {
   return null;
 }
 
+/// Returns whether [args] contains Claude Code's `--dangerously-skip-permissions` flag.
+bool hasClaudeDangerousSkipPermissionsArg(List<String> args) {
+  return args.any((token) => token == '--dangerously-skip-permissions');
+}
+
 /// Extracts the `-s` / `--sandbox` value from a Codex CLI argument list.
 String? extractCodexSandboxArg(List<String> args) {
   for (var i = 0; i < args.length; i++) {
@@ -114,6 +119,10 @@ String? validateExecutorForm({
   }
   if (satisfies.isEmpty) {
     return '请至少选择一个适用能力类';
+  }
+  if (cleanAgent == 'claude_code' &&
+      hasClaudeDangerousSkipPermissionsArg(args)) {
+    return '附加 CLI 参数中不允许使用 --dangerously-skip-permissions，请移除该参数并改用上方的「权限模式」配置';
   }
   final cleanPerm = permissionMode?.trim();
   if (cleanPerm != null && cleanPerm.isNotEmpty) {
