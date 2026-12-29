@@ -735,11 +735,13 @@ export function parseTaskScheduleArgs(
   }
 }
 
-export function planChannelImages(
+export async function planChannelImages(
   d: ClientApiDeps,
   raw: unknown,
   requestId: string,
-): { ok: true; images: ReturnType<typeof parseImagesInput> } | { ok: false; error: string } {
+): Promise<
+  { ok: true; images: ReturnType<typeof parseImagesInput> } | { ok: false; error: string }
+> {
   if (raw === undefined || raw === null) return { ok: true, images: [] }
   let images: ReturnType<typeof parseImagesInput>
   try {
@@ -752,7 +754,7 @@ export function planChannelImages(
     return { ok: false, error: 'image attachments are not available on this hub' }
   return {
     ok: true,
-    images: saveImageAttachments(images, join(d.attachmentsDir, requestId), requestId),
+    images: await saveImageAttachments(images, join(d.attachmentsDir, requestId), requestId),
   }
 }
 
@@ -841,7 +843,7 @@ export async function submitClientAsk(
     }
     if (images.length) {
       if (!d.attachmentsDir) return fail(400, 'image attachments are not available on this hub')
-      images = saveImageAttachments(images, join(d.attachmentsDir, req.value), req.value)
+      images = await saveImageAttachments(images, join(d.attachmentsDir, req.value), req.value)
     }
   }
   if (!String(e.text ?? '').trim() && !images.length) return fail(400, 'text is empty')

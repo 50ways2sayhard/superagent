@@ -78,7 +78,7 @@ export interface PluginDriverOptions {
     cfg: IntegrationConfig,
     meta: PluginMetadata,
     ev: PluginChannelEventParams,
-  ) => void
+  ) => void | Promise<void>
   onNoticeEvent?: (
     cfg: IntegrationConfig,
     ev: NormalizedWebhookEvent,
@@ -124,6 +124,7 @@ interface ManagedPlugin {
   circuitOpen: boolean
   authRequired: boolean
   setupRequired: boolean
+  channelQueue: Promise<void>
 }
 
 function structuralKeyOf(settings: PluginIntegrationSettings): string {
@@ -864,6 +865,7 @@ export class PluginDriverManager {
             circuitOpen: false,
             authRequired: false,
             setupRequired: false,
+            channelQueue: Promise.resolve(),
           })
         }
         continue
@@ -906,6 +908,7 @@ export class PluginDriverManager {
         circuitOpen: false,
         authRequired: false,
         setupRequired: false,
+        channelQueue: Promise.resolve(),
       }
       this.entries.set(cfg.id, entry)
       await this.spawnPlugin(entry)
@@ -1168,11 +1171,12 @@ export class PluginDriverManager {
         this.dispatchNotice(entry, n)
         if (entry.circuitOpen) break
       }
-      if (!entry.circuitOpen) {
-        for (const ev of res.channelEvents ?? []) {
+      if (!entry.circuitOpen && (res.channelEvents?.length ?? 0) > 0) {
+        for (const ev of res.channelEvents!) {
           this.dispatchChannelEvent(entry, ev)
           if (entry.circuitOpen) break
         }
+        await entry.channelQueue
       }
       return { status: res.status, body: res.body }
     } catch (err) {
@@ -1386,7 +1390,7 @@ export class PluginDriverManager {
   }
 
   private dispatchChannelEvent(entry: ManagedPlugin, ev: PluginChannelEventParams): void {
-    if (!entry.pluginMeta) return
+    if (this.closed || entry.stopping || entry.circuitOpen || !entry.pluginMeta) return
     const decision = entry.guard.checkChannelEvent(ev.eventId)
     if (typeof decision === 'object' && decision.action === 'trip_circuit') {
       void this.tripCircuit(entry, decision.reason)
@@ -1397,7 +1401,23 @@ export class PluginDriverManager {
       this.maybeLogRateLimit(entry, decision)
       return
     }
-    this.onChannelEvent?.(entry.cfg, entry.pluginMeta, ev)
+    const handler = this.onChannelEvent
+    if (!handler) return
+    const cfg = entry.cfg
+    const meta = entry.pluginMeta
+    entry.channelQueue = entry.channelQueue
+      .then(async () => {
+        if (this.closed || entry.stopping || entry.circuitOpen) return
+        await handler(cfg, meta, ev)
+      })
+      .catch((err) => {
+        this.log?.({
+          kind: 'plugin.channel_event_error',
+          integrationId: cfg.id,
+          eventId: ev.eventId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
   }
 
   private dispatchNotice(entry: ManagedPlugin, ev: PluginNoticeEmitParams): void {
@@ -1532,6 +1552,7 @@ export class PluginDriverManager {
     if (client) {
       await client.close(opts?.preserveCircuitOpen ? 'circuit_open' : 'stopped')
     }
+    await entry.channelQueue
     entry.stopping = false
   }
 }

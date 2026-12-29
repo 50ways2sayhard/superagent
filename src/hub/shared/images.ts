@@ -3,15 +3,7 @@
 // (so any client can render them from conversation messages), and workers get the on-disk paths
 // through `context.json` like `@file` attachments (see `files.ts`).
 import { randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 
 export interface ImageAttachment {
@@ -26,6 +18,10 @@ export interface ImageAttachment {
 export const MAX_IMAGES_PER_MESSAGE = 6
 export const MAX_IMAGE_BYTES = 4 << 20 // 4 MiB decoded per image
 export const MAX_IMAGE_TOTAL_BYTES = 12 << 20 // 12 MiB decoded across one message
+
+// Carries decoded buffers from `parseImageInput` to `saveImageAttachments` without
+// changing the external `ImageAttachment` JSON shape or decoding base64 twice.
+const decodedBuffers = new WeakMap<ImageAttachment, Buffer>()
 
 const MIME_EXT: Record<string, string> = {
   'image/png': 'png',
@@ -52,6 +48,39 @@ function sniffImageMime(buf: Buffer): string | undefined {
   return undefined
 }
 
+function validateImageBuffer(
+  buf: Buffer,
+  claimedMimeType: string | undefined,
+  index: number,
+): { mimeType: string; bytes: number } {
+  if (buf.length === 0) throw new Error(`image ${index + 1}: empty`)
+  if (buf.length > MAX_IMAGE_BYTES)
+    throw new Error(`image ${index + 1}: too large (max ${MAX_IMAGE_BYTES >> 20} MiB)`)
+  const sniffed = sniffImageMime(buf)
+  if (!sniffed)
+    throw new Error(`image ${index + 1}: unsupported image type (png, jpeg, gif, webp only)`)
+  if (claimedMimeType && claimedMimeType !== sniffed)
+    throw new Error(`image ${index + 1}: mime type does not match the image bytes`)
+  return { mimeType: sniffed, bytes: buf.length }
+}
+
+type DecodeBase64Result = { ok: true; buf: Buffer } | { ok: false; reason: 'invalid' | 'too_large' }
+
+function decodeStrictBase64(data: string, maxBytes: number): DecodeBase64Result {
+  if (data.length === 0 || data.length % 4 !== 0) return { ok: false, reason: 'invalid' }
+  const pad = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
+  const expectedLen = (data.length * 3) / 4 - pad
+  if (expectedLen > maxBytes) return { ok: false, reason: 'too_large' }
+  // Reject any non-ASCII characters (Buffer.from('base64') truncates UTF-16 code units mod 256).
+  if (Buffer.byteLength(data, 'utf8') !== data.length) return { ok: false, reason: 'invalid' }
+  const expectedEqIdx = pad === 0 ? -1 : data.length - pad
+  if (data.indexOf('=') !== expectedEqIdx) return { ok: false, reason: 'invalid' }
+  if (data.includes('-') || data.includes('_')) return { ok: false, reason: 'invalid' }
+  const buf = Buffer.from(data, 'base64')
+  if (buf.length !== expectedLen) return { ok: false, reason: 'invalid' }
+  return { ok: true, buf }
+}
+
 // Validate one client-supplied image ({data: base64, mimeType}); the sniffed magic bytes are
 // authoritative — the claimed mime type must agree. Throws with a user-facing message.
 export function parseImageInput(raw: unknown, index: number): ImageAttachment {
@@ -60,22 +89,22 @@ export function parseImageInput(raw: unknown, index: number): ImageAttachment {
   if (typeof obj.data !== 'string' || obj.data.length === 0)
     throw new Error(`image ${index + 1}: data must be base64`)
   const data = obj.data
-  if (data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data))
+  const decoded = decodeStrictBase64(data, MAX_IMAGE_BYTES)
+  if (!decoded.ok) {
+    if (decoded.reason === 'too_large') {
+      throw new Error(`image ${index + 1}: too large (max ${MAX_IMAGE_BYTES >> 20} MiB)`)
+    }
     throw new Error(`image ${index + 1}: data is not valid base64`)
-  const buf = Buffer.from(data, 'base64')
-  if (buf.length === 0) throw new Error(`image ${index + 1}: empty`)
-  if (buf.length > MAX_IMAGE_BYTES)
-    throw new Error(`image ${index + 1}: too large (max ${MAX_IMAGE_BYTES >> 20} MiB)`)
-  const sniffed = sniffImageMime(buf)
-  if (!sniffed)
-    throw new Error(`image ${index + 1}: unsupported image type (png, jpeg, gif, webp only)`)
+  }
+  const buf = decoded.buf
   const claimed =
     typeof (raw as { mimeType?: unknown }).mimeType === 'string'
       ? (raw as { mimeType?: string }).mimeType
       : undefined
-  if (claimed && claimed !== sniffed)
-    throw new Error(`image ${index + 1}: mime type does not match the image bytes`)
-  return { data, mimeType: sniffed, bytes: buf.length }
+  const { mimeType, bytes } = validateImageBuffer(buf, claimed, index)
+  const attachment: ImageAttachment = { data, mimeType, bytes }
+  decodedBuffers.set(attachment, buf)
+  return attachment
 }
 
 export function parseImagesInput(raw: unknown): ImageAttachment[] {
@@ -91,27 +120,40 @@ export function parseImagesInput(raw: unknown): ImageAttachment[] {
 }
 
 // Persist the decoded bytes once; the returned attachments carry the absolute `path` workers read.
-export function saveImageAttachments(
+export async function saveImageAttachments(
   images: ImageAttachment[],
   dir: string,
   baseName: string,
-): ImageAttachment[] {
+): Promise<ImageAttachment[]> {
   if (!images.length) return images
-  mkdirSync(dir, { recursive: true })
-  const safeBase = /^[A-Za-z0-9._-]{1,100}$/.test(baseName) ? baseName : randomUUID()
-  return images.map((img, i) => {
-    const file = join(dir, `${safeBase}-${i}.${imageExtension(img.mimeType)}`)
-    writeFileSync(file, Buffer.from(img.data, 'base64'))
-    return { ...img, path: file }
-  })
+  await mkdir(dir, { recursive: true })
+  const safeBase =
+    /^[A-Za-z0-9._-]{1,100}$/.test(baseName) && baseName !== '.' && baseName !== '..'
+      ? baseName
+      : randomUUID()
+  return Promise.all(
+    images.map(async (img, i) => {
+      const file = join(dir, `${safeBase}-${i}.${imageExtension(img.mimeType)}`)
+      const buf = decodedBuffers.get(img) ?? Buffer.from(img.data, 'base64')
+      await writeFile(file, buf)
+      decodedBuffers.delete(img)
+      return { ...img, path: file }
+    }),
+  )
+}
+
+interface AcceptedPluginImage {
+  index: number
+  buf: Buffer
+  attachment: ImageAttachment
 }
 
 // Validate and ingest images reported by an external `sa-ext/v1` plugin channel event.
 // Confines file paths strictly inside `pluginDataDir`, enforces size and magic-byte limits,
-// copies accepted images into `attachmentsDir`, and cleans up consumed staging files under
-// `<pluginDataDir>/inbox-media/`. Bad images are skipped with a warning log so one malformed
-// attachment never drops the person's message.
-export function resolvePluginEventImages(
+// writes validated image buffers into `attachmentsDir`, and cleans up consumed staging files
+// under `<pluginDataDir>/inbox-media/`. Bad images are skipped with a warning log so one
+// malformed or unwritable attachment never drops the person's message.
+export async function resolvePluginEventImages(
   rawImages: readonly { data?: string; path?: string; mimeType?: string }[] | undefined,
   opts: {
     pluginDataDir?: string
@@ -119,16 +161,16 @@ export function resolvePluginEventImages(
     requestId: string
     log?: (entry: Record<string, unknown>) => void
   },
-): ImageAttachment[] {
+): Promise<ImageAttachment[]> {
   if (!rawImages || rawImages.length === 0) return []
-  const accepted: ImageAttachment[] = []
+  const accepted: AcceptedPluginImage[] = []
   const stagingToClean: { file: string; parentDir: string; inboxRoot: string }[] = []
   let totalBytes = 0
   let resolvedRoot: string | undefined
   let inboxRoot: string | undefined
-  if (opts.pluginDataDir && existsSync(opts.pluginDataDir)) {
+  if (opts.pluginDataDir) {
     try {
-      resolvedRoot = realpathSync(opts.pluginDataDir)
+      resolvedRoot = await realpath(opts.pluginDataDir)
       inboxRoot = join(resolvedRoot, 'inbox-media')
     } catch {
       resolvedRoot = undefined
@@ -139,39 +181,49 @@ export function resolvePluginEventImages(
   for (let i = 0; i < Math.min(rawImages.length, MAX_IMAGES_PER_MESSAGE); i += 1) {
     const raw = rawImages[i]
     try {
-      let validated: ImageAttachment
+      let entry: AcceptedPluginImage
       let cleanupEntry: { file: string; parentDir: string; inboxRoot: string } | undefined
       if (raw?.path) {
         if (!resolvedRoot) throw new Error('plugin data directory unavailable')
-        const target = realpathSync(raw.path)
+        const target = await realpath(raw.path)
         if (target === resolvedRoot || !target.startsWith(resolvedRoot + sep)) {
           throw new Error('image path escapes plugin data directory')
         }
-        const st = statSync(target)
+        const st = await stat(target)
         if (!st.isFile() || st.size <= 0) throw new Error('image path is not a non-empty file')
         if (st.size > MAX_IMAGE_BYTES)
           throw new Error(`image too large (max ${MAX_IMAGE_BYTES >> 20} MiB)`)
-        const data = readFileSync(target).toString('base64')
-        validated = parseImageInput(
-          { data, ...(raw.mimeType ? { mimeType: raw.mimeType } : {}) },
-          i,
-        )
-        if (inboxRoot && target.startsWith(inboxRoot + sep)) {
+        const buf = await readFile(target)
+        const claimed = typeof raw.mimeType === 'string' ? raw.mimeType : undefined
+        const { mimeType, bytes } = validateImageBuffer(buf, claimed, i)
+        if (totalBytes + bytes > MAX_IMAGE_TOTAL_BYTES) {
+          throw new Error(`images together exceed ${MAX_IMAGE_TOTAL_BYTES >> 20} MiB`)
+        }
+        const isInboxStaging = Boolean(inboxRoot && target.startsWith(inboxRoot + sep))
+        entry = {
+          index: i,
+          buf,
+          attachment: { data: buf.toString('base64'), mimeType, bytes },
+        }
+        if (isInboxStaging && inboxRoot) {
           cleanupEntry = { file: target, parentDir: dirname(target), inboxRoot }
         }
       } else if (raw?.data) {
-        validated = parseImageInput(
+        const validated = parseImageInput(
           { data: raw.data, ...(raw.mimeType ? { mimeType: raw.mimeType } : {}) },
           i,
         )
+        if (totalBytes + validated.bytes > MAX_IMAGE_TOTAL_BYTES) {
+          throw new Error(`images together exceed ${MAX_IMAGE_TOTAL_BYTES >> 20} MiB`)
+        }
+        const buf = decodedBuffers.get(validated) ?? Buffer.from(validated.data, 'base64')
+        decodedBuffers.delete(validated)
+        entry = { index: i, buf, attachment: validated }
       } else {
         throw new Error('image requires data or path')
       }
-      if (totalBytes + validated.bytes > MAX_IMAGE_TOTAL_BYTES) {
-        throw new Error(`images together exceed ${MAX_IMAGE_TOTAL_BYTES >> 20} MiB`)
-      }
-      accepted.push(validated)
-      totalBytes += validated.bytes
+      accepted.push(entry)
+      totalBytes += entry.attachment.bytes
       if (cleanupEntry) stagingToClean.push(cleanupEntry)
     } catch (err) {
       opts.log?.({
@@ -184,27 +236,60 @@ export function resolvePluginEventImages(
   }
 
   if (accepted.length === 0) return []
-  let result = accepted
-  if (opts.attachmentsDir) {
-    const safeId =
-      opts.requestId
+  let result: ImageAttachment[] = []
+  try {
+    if (opts.attachmentsDir) {
+      const rawSafeId = opts.requestId
         .replace(/[^A-Za-z0-9._-]/g, '_')
         .replace(/^_+|_+$/g, '')
-        .slice(0, 80) || randomUUID()
-    result = saveImageAttachments(accepted, join(opts.attachmentsDir, safeId), safeId)
-  }
-
-  for (const entry of stagingToClean) {
-    try {
-      rmSync(entry.file, { force: true })
-      if (
-        entry.parentDir !== entry.inboxRoot &&
-        entry.parentDir.startsWith(entry.inboxRoot + sep)
-      ) {
-        rmSync(entry.parentDir, { recursive: true, force: true })
+        .slice(0, 80)
+      const safeId =
+        !rawSafeId || rawSafeId === '.' || rawSafeId === '..' ? randomUUID() : rawSafeId
+      const destDir = join(opts.attachmentsDir, safeId)
+      try {
+        await mkdir(destDir, { recursive: true })
+        const settled = await Promise.all(
+          accepted.map(async (item, i): Promise<ImageAttachment | undefined> => {
+            const file = join(destDir, `${safeId}-${i}.${imageExtension(item.attachment.mimeType)}`)
+            try {
+              await writeFile(file, item.buf)
+              return { ...item.attachment, path: file }
+            } catch (err) {
+              opts.log?.({
+                kind: 'plugin.image_skipped',
+                requestId: opts.requestId,
+                index: item.index,
+                reason: err instanceof Error ? err.message : String(err),
+              })
+              return undefined
+            }
+          }),
+        )
+        result = settled.filter((img): img is ImageAttachment => img !== undefined)
+      } catch (err) {
+        opts.log?.({
+          kind: 'plugin.image_skipped',
+          requestId: opts.requestId,
+          reason: err instanceof Error ? err.message : String(err),
+        })
+        result = []
       }
-    } catch {
-      // Best-effort cleanup; plugin also prunes expired staging directories.
+    } else {
+      result = accepted.map((item) => item.attachment)
+    }
+  } finally {
+    for (const entry of stagingToClean) {
+      try {
+        await rm(entry.file, { force: true })
+        if (
+          entry.parentDir !== entry.inboxRoot &&
+          entry.parentDir.startsWith(entry.inboxRoot + sep)
+        ) {
+          await rm(entry.parentDir, { recursive: true, force: true })
+        }
+      } catch {
+        // Best-effort cleanup; plugin also prunes expired staging directories.
+      }
     }
   }
   return result

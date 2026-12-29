@@ -73,7 +73,7 @@ export interface IntegrationRegistryOptions {
     cfg: IntegrationConfig,
     meta: PluginMetadata,
     ev: PluginChannelEventParams,
-  ) => void
+  ) => void | Promise<void>
   onPluginNoticeEvent?: (
     cfg: IntegrationConfig,
     ev: NormalizedWebhookEvent,

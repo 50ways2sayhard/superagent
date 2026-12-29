@@ -1,7 +1,8 @@
 // PiPlanSessions: per-Plan persistent durable conversations on pi-durable.
 // Each Plan gets its own isolated SQLite storage under `<dir>/<sessionId>/session.sqlite`
 // bound 1:1 to `plan.session_id`, opened on demand with zero idle overhead.
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ImageContent, TextContent } from '@earendil-works/pi-ai'
 import type { Models } from '@earendil-works/pi-ai/models'
@@ -34,24 +35,30 @@ export { planCardRequestId }
 
 // The card travels as text; a human message's pasted images also ride as real image content so
 // the orchestrator can read a screenshot, while the card's file paths let it hand them to a worker.
-export function planCardInput(card: PlanCardEvent): string | (TextContent | ImageContent)[] {
+export async function planCardInput(
+  card: PlanCardEvent,
+): Promise<string | (TextContent | ImageContent)[]> {
   const text = JSON.stringify(card)
   const images =
     card.kind === 'human_message' || card.kind === 'start_draft' ? (card.images ?? []) : []
   if (!images.length) return text
-  const parts: (TextContent | ImageContent)[] = [{ type: 'text', text }]
-  for (const img of images) {
-    try {
-      parts.push({
-        type: 'image',
-        data: readFileSync(img.path).toString('base64'),
-        mimeType: img.mimeType,
-      })
-    } catch {
-      // A missing attachment must not drop the message: the card text still names its file.
-    }
-  }
-  return parts.length > 1 ? parts : text
+  const loaded = await Promise.all(
+    images.map(async (img): Promise<ImageContent | undefined> => {
+      try {
+        const buf = await readFile(img.path)
+        return {
+          type: 'image',
+          data: buf.toString('base64'),
+          mimeType: img.mimeType,
+        }
+      } catch {
+        // A missing attachment must not drop the message: the card text still names its file.
+        return undefined
+      }
+    }),
+  )
+  const imageParts = loaded.filter((part): part is ImageContent => part !== undefined)
+  return imageParts.length > 0 ? [{ type: 'text', text }, ...imageParts] : text
 }
 
 export class PiPlanSessions implements PlanSessions {
@@ -282,7 +289,7 @@ export class PiPlanSessions implements PlanSessions {
     const sub = await root.submit(
       {
         type: 'input',
-        content: planCardInput(card),
+        content: await planCardInput(card),
         requestId: planCardRequestId(card),
         whenBusy: 'steer',
         entry: { kind: `sa.plan.${card.kind}`, data: card as never },
