@@ -8,6 +8,7 @@ export interface OptionDef {
   type: 'string' | 'boolean'
   short?: string
   default?: string | boolean
+  multiple?: boolean
   valueHint?: string
   description: string
   group?: string
@@ -294,6 +295,17 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<id|slug>',
         description: 'Send a message directly to a plan session by ID or slug',
       },
+      file: {
+        type: 'string',
+        multiple: true,
+        valueHint: '<path>',
+        description: 'Attach a file path as context (repeatable)',
+      },
+      role: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Target a specific role for the task',
+      },
     },
     examples: [
       'superagent ask "fix the failing tests" --wait',
@@ -333,6 +345,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Filters',
         description: 'Filter tickets by phase (comma-separated, e.g. working,person/answer)',
       },
+      search: {
+        type: 'string',
+        valueHint: '<text>',
+        group: 'Filters',
+        description: 'Search tickets by ID, title, or short name',
+      },
       limit: {
         type: 'string',
         valueHint: '<n>',
@@ -357,6 +375,19 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<duration>',
         group: 'Interaction',
         description: 'Maximum wait/follow duration (default: 3600)',
+      },
+      file: {
+        type: 'string',
+        multiple: true,
+        valueHint: '<path>',
+        group: 'Interaction',
+        description: 'Attach a file path as context (repeatable)',
+      },
+      role: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Interaction',
+        description: 'Target a specific role for the reply',
       },
       reason: {
         type: 'string',
@@ -393,7 +424,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     subcommands: {
       list: {
         summary: 'List tickets with optional filters (default when no subcommand is given)',
-        optionNames: ['active', 'all', 'project', 'phase', 'limit'],
+        optionNames: ['active', 'all', 'project', 'phase', 'search', 'limit'],
         examples: [
           'superagent ticket list --active --project backend --limit 20',
           'superagent ticket list --phase working,person/answer --json',
@@ -403,7 +434,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       reply: {
         summary: 'Answer a question or follow up on an existing ticket',
         args: '<ticket> <text...>',
-        optionNames: ['wait', 'timeout'],
+        optionNames: ['wait', 'timeout', 'file', 'role'],
         examples: ['superagent ticket reply T-1234abcd "use Python 3 and add unit tests" --wait'],
       },
       retry: {
@@ -793,6 +824,17 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<duration>',
         description: 'Maximum wait duration when --wait is set (default: 3600)',
       },
+      file: {
+        type: 'string',
+        multiple: true,
+        valueHint: '<path>',
+        description: 'Attach a file path as context (repeatable)',
+      },
+      role: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Target a specific role for the reply',
+      },
     },
     examples: ['superagent reply T-1234abcd "use Python 3 and add unit tests" --wait'],
   },
@@ -975,6 +1017,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<phase>',
         description: 'Filter tickets by phase (comma-separated, e.g. working,person/answer)',
       },
+      search: {
+        type: 'string',
+        valueHint: '<text>',
+        description: 'Search tickets by ID, title, or short name',
+      },
       limit: {
         type: 'string',
         valueHint: '<n>',
@@ -982,6 +1029,44 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       },
     },
     examples: ['superagent tickets', 'superagent tickets --active --limit 20 --json'],
+  },
+  deliverables: {
+    summary: 'List deliverables produced by tickets or plans',
+    group: 'advanced',
+    args: '[ticket]',
+    options: {
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Filter deliverables by project name or ID',
+      },
+      role: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Filter deliverables by role name',
+      },
+      kind: {
+        type: 'string',
+        valueHint: '<kind>',
+        description:
+          'Filter deliverables by kind (summary, plan_doc, pr, document, report, handoff, file, link)',
+      },
+      query: {
+        type: 'string',
+        valueHint: '<text>',
+        description: 'Search deliverables by title, body, file, or link',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        description: 'Maximum number of deliverables to return',
+      },
+    },
+    examples: [
+      'superagent deliverables',
+      'superagent deliverables T-1234abcd',
+      'superagent deliverables --project backend --kind pr --limit 10 --json',
+    ],
   },
   status: {
     summary: 'Check Hub health and component status',
@@ -1855,7 +1940,12 @@ export function commandUsage(cmd?: string, subcmd?: string): string {
   return lines.join('\n')
 }
 
-type ParseOptionSpec = { type: 'string' | 'boolean'; short?: string; default?: string | boolean }
+type ParseOptionSpec = {
+  type: 'string' | 'boolean'
+  short?: string
+  default?: string | boolean
+  multiple?: boolean
+}
 
 function toParseOptions(defs: Record<string, OptionDef>): Record<string, ParseOptionSpec> {
   const out: Record<string, ParseOptionSpec> = {}
@@ -1864,6 +1954,7 @@ function toParseOptions(defs: Record<string, OptionDef>): Record<string, ParseOp
       type: def.type,
       ...(def.short !== undefined ? { short: def.short } : {}),
       ...(def.default !== undefined ? { default: def.default } : {}),
+      ...(def.multiple ? { multiple: true } : {}),
     }
   }
   return out
@@ -1989,13 +2080,17 @@ export interface Opts {
   branch?: string
   'owner-role'?: string
   description?: string
-  // ask targeting
+  // ask / reply targeting & attachments
   to?: string
   plan?: string
   'main-session': boolean
-  // ticket filtering
+  file?: string[]
+  role?: string
+  // ticket & deliverable filtering
   phase?: string
   project?: string
+  search?: string
+  query?: string
   active: boolean
   // ticket retry
   fresh: boolean
@@ -2120,8 +2215,16 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         to: typeof v.to === 'string' ? v.to : undefined,
         plan: typeof v.plan === 'string' ? v.plan : undefined,
         'main-session': Boolean(v['main-session']),
+        file: Array.isArray(v.file)
+          ? v.file.filter((x): x is string => typeof x === 'string')
+          : typeof v.file === 'string'
+            ? [v.file]
+            : undefined,
+        role: typeof v.role === 'string' ? v.role : undefined,
         phase: typeof v.phase === 'string' ? v.phase : undefined,
         project: typeof v.project === 'string' ? v.project : undefined,
+        search: typeof v.search === 'string' ? v.search : undefined,
+        query: typeof v.query === 'string' ? v.query : undefined,
         active: Boolean(v.active),
         fresh: Boolean(v.fresh),
         profile: typeof v.profile === 'string' ? v.profile : undefined,

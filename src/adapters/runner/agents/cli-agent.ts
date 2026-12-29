@@ -5,6 +5,7 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import type { Readable } from 'node:stream'
+import { StringDecoder } from 'node:string_decoder'
 import { cleanReport } from '../../../protocol/report.ts'
 import type {
   AgentAdapter,
@@ -269,17 +270,34 @@ export abstract class CliAgent implements AgentAdapter {
 }
 
 // Split on LF only: JSON may legally contain U+2028/U+2029, which readline treats as line breaks.
-async function* lines(stream: Readable): AsyncIterable<string> {
-  let buf = ''
+export async function* lines(stream: Readable): AsyncIterable<string> {
+  const decoder = new StringDecoder('utf8')
+  const parts: string[] = []
   for await (const chunk of stream) {
-    buf += chunk
-    let i: number
-    while ((i = buf.indexOf('\n')) >= 0) {
-      yield buf.slice(0, i)
-      buf = buf.slice(i + 1)
+    const text = typeof chunk === 'string' ? chunk : decoder.write(chunk)
+    let start = 0
+    let nl = text.indexOf('\n', start)
+    while (nl !== -1) {
+      const seg = text.slice(start, nl)
+      if (parts.length > 0) {
+        if (seg) parts.push(seg)
+        yield parts.join('')
+        parts.length = 0
+      } else {
+        yield seg
+      }
+      start = nl + 1
+      nl = text.indexOf('\n', start)
+    }
+    if (start < text.length) {
+      parts.push(start === 0 ? text : text.slice(start))
     }
   }
-  if (buf) yield buf
+  const tail = decoder.end()
+  if (tail) parts.push(tail)
+  if (parts.length > 0) {
+    yield parts.join('')
+  }
 }
 
 export function parseReport(text: string): Extract<AgentEvent, { type: 'report' }> | null {

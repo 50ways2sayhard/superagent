@@ -439,7 +439,10 @@ class TicketInspectorPane extends StatelessWidget {
               ),
               InspectorTab.context => ContextSnapshotView(
                 selectedTicket: selected,
-                detail: detail,
+                contextSnapshot: detail.contextSnapshot,
+                contextTarget: detail.contextTarget,
+                loadingContext: detail.loadingContext,
+                compactingContext: detail.compactingContext,
                 isAdmin: isAdmin,
                 keyPrefix: 'shell.ticketInspector',
               ),

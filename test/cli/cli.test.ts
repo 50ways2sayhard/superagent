@@ -1840,6 +1840,256 @@ sys.stdout.write(json.dumps({"code": rc, "stdout": out_buf.decode("utf-8", "repl
   assert.ok(Array.isArray(JSON.parse(ttyJson.stdout)))
 })
 
+function saWithStdin(
+  args: string[],
+  stdinText: string,
+  env: Record<string, string> = {},
+): Promise<{ code: number; out: string; err: string }> {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, ['--no-warnings', CLI, ...args], {
+      env: { ...process.env, SA_CLIENT_CONFIG: join(tempDir('sa-cfg-'), 'client.json'), ...env },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    let out = ''
+    let err = ''
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (c: string) => (out += c))
+    child.stderr.on('data', (c: string) => (err += c))
+    child.on('close', (code) => done({ code: code ?? 1, out, err }))
+    child.stdin.end(stdinText)
+  })
+}
+
+test('ask and reply support piped stdin (standalone and combined), empty-pipe UsageError, repeatable --file, and --role', async (t) => {
+  const workDir = tempDir('sa-cli-files-')
+  const fileA = join(workDir, 'a.txt')
+  const fileB = join(workDir, 'b.txt')
+  const missingFile = join(workDir, 'missing.txt')
+  writeFileSync(fileA, 'alpha file content')
+  writeFileSync(fileB, 'beta file content')
+
+  let turn = 0
+  const agent = new ScriptedAgent((ctx) => {
+    turn++
+    if (!ctx.resumeRef && turn === 2) {
+      return [
+        { type: 'text', text: 'x' },
+        { type: 'report', status: 'waiting', summary: 'Need reply details?' },
+      ]
+    }
+    return [
+      { type: 'text', text: 'x' },
+      { type: 'report', status: 'ready', summary: `Done turn ${turn}` },
+    ]
+  })
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      roles: [
+        {
+          name: 'eng',
+          prompt: 'Engineer',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-sonnet-4-5',
+          },
+          workers: ['default'],
+          collaboration: 'solo',
+        },
+        {
+          name: 'reviewer',
+          prompt: 'Reviewer',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-sonnet-4-5',
+          },
+          workers: ['default'],
+          collaboration: 'solo',
+        },
+      ],
+    },
+  })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  // 1. Empty piped stdin with no positional text exits 64 (UsageError) without hanging.
+  const emptyAsk = await saWithStdin(['ask'], '   \n', env)
+  assert.equal(emptyAsk.code, 64)
+  assert.match(emptyAsk.err, /superagent ask <task\.\.\.>/)
+
+  // 2. Standalone piped stdin + repeatable --file + --role on ask.
+  const pipedAsk = await saWithStdin(
+    ['ask', '--file', fileA, '--file', missingFile, '--role', 'eng', '--wait', '--json'],
+    'inspect piped payload\n',
+    env,
+  )
+  assert.equal(pipedAsk.code, 0, pipedAsk.err)
+  assert.match(pipedAsk.err, /warning:.*missing\.txt/)
+  const ask1Id = JSON.parse(pipedAsk.out).ticketId as string
+  const ask1Msgs = await h.call('/api/v1/messages', { ticketId: ask1Id })
+  assert.equal(ask1Msgs.body.inputs[0].text, 'inspect piped payload')
+  assert.equal(h.hub.ticket(ask1Id)?.role, 'eng')
+
+  // 3. Combined positional prompt + piped stdin on ask (positional first, blank line, piped stdin).
+  const combinedAsk = await saWithStdin(
+    ['ask', 'explain this trace', '--wait', '--json'],
+    'Error: boom at line 42\n',
+    env,
+  )
+  assert.equal(combinedAsk.code, 0, combinedAsk.err)
+  const ask2Id = JSON.parse(combinedAsk.out).ticketId as string
+  const ask2Msgs = await h.call('/api/v1/messages', { ticketId: ask2Id })
+  assert.equal(ask2Msgs.body.inputs[0].text, 'explain this trace\n\nError: boom at line 42')
+
+  // 4. Empty piped stdin on reply exits 64.
+  const emptyReply = await saWithStdin(['ticket', 'reply', ask2Id], '', env)
+  assert.equal(emptyReply.code, 64)
+  assert.match(emptyReply.err, /superagent ticket reply <ticket> <text\.\.\.>/)
+
+  // 5. Combined positional + piped stdin + --file + --role on reply.
+  const pipedReply = await saWithStdin(
+    ['ticket', 'reply', ask2Id, 'follow up', '--file', fileB, '--role', 'reviewer', '--wait'],
+    'extra reply context',
+    env,
+  )
+  assert.equal(pipedReply.code, 0, pipedReply.err)
+  const ask2MsgsAfter = await h.call('/api/v1/messages', { ticketId: ask2Id })
+  assert.equal(ask2MsgsAfter.body.inputs.at(-1).text, 'follow up\n\nextra reply context')
+
+  // 6. Unknown --role on reply returns error (exit 1).
+  const badRoleReply = await sa(['reply', ask2Id, 'hello', '--role', 'nonexistent'], env)
+  assert.equal(badRoleReply.code, 1)
+  assert.match(badRoleReply.err, /unknown role nonexistent/)
+})
+
+test('superagent ticket list --search and non-admin scoping, plus superagent deliverables [ticket]', async (t) => {
+  let callCount = 0
+  const agent = new ScriptedAgent(() => {
+    callCount++
+    if (callCount === 1) {
+      return [
+        { type: 'text', text: 'x' },
+        {
+          type: 'report',
+          status: 'ready',
+          summary: 'Exported CSV',
+          pr: 'https://github.com/acme/app/pull/77',
+          deliverable: {
+            title: 'CSV Export Guide',
+            body: 'Documentation for CSV export',
+            links: ['https://example.com/csv-guide'],
+          },
+        },
+      ]
+    }
+    return [
+      { type: 'text', text: 'x' },
+      {
+        type: 'report',
+        status: 'ready',
+        summary: 'Fixed auth bug',
+        deliverable: {
+          title: 'Auth Postmortem',
+          body: 'Root cause of token expiry',
+        },
+      },
+    ]
+  })
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      roles: [
+        {
+          name: 'eng',
+          prompt: 'Engineer',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-sonnet-4-5',
+          },
+          workers: ['default'],
+          collaboration: 'solo',
+        },
+        {
+          name: 'docs',
+          prompt: 'Docs',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-sonnet-4-5',
+          },
+          workers: ['default'],
+          collaboration: 'solo',
+        },
+      ],
+    },
+  })
+  const aliceEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+  const bobEnv = { SA_HUB: h.url, SA_TOKEN: h.tokens.bob }
+
+  const t1Res = await sa(
+    ['ask', 'export csv report', '--scope', 'analytics', '--role', 'docs', '--wait', '--json'],
+    aliceEnv,
+  )
+  assert.equal(t1Res.code, 0, t1Res.err)
+  const t1Id = JSON.parse(t1Res.out).ticketId as string
+
+  const t2Res = await sa(
+    ['ask', 'fix auth token expiry', '--scope', 'backend', '--role', 'eng', '--wait', '--json'],
+    aliceEnv,
+  )
+  assert.equal(t2Res.code, 0, t2Res.err)
+  const t2Id = JSON.parse(t2Res.out).ticketId as string
+
+  // --search filters server-side across title / id / shortName.
+  const searched = await sa(['ticket', 'list', '--search', 'CSV', '--json'], aliceEnv)
+  assert.equal(searched.code, 0, searched.err)
+  const searchedList = JSON.parse(searched.out) as { id: string }[]
+  assert.deepEqual(
+    searchedList.map((x) => x.id),
+    [t1Id],
+  )
+
+  // Non-admin user cannot see alice's tickets even with filters.
+  const bobTickets = await sa(['tickets', '--phase', 'ended', '--search', 'csv', '--json'], bobEnv)
+  assert.equal(bobTickets.code, 0, bobTickets.err)
+  assert.deepEqual(JSON.parse(bobTickets.out), [])
+
+  // deliverables: JSON mode with positional ticket ID.
+  const delivByTicket = await sa(['deliverables', t1Id, '--json'], aliceEnv)
+  assert.equal(delivByTicket.code, 0, delivByTicket.err)
+  const delivItems = JSON.parse(delivByTicket.out) as {
+    ticketId: string
+    title?: string
+    pr?: string
+    role?: string
+  }[]
+  assert.equal(delivItems.length, 1)
+  assert.equal(delivItems[0].ticketId, t1Id)
+  assert.equal(delivItems[0].title, 'CSV Export Guide')
+  assert.equal(delivItems[0].pr, 'https://github.com/acme/app/pull/77')
+
+  // deliverables: human-readable mode with --query and --limit.
+  const delivHuman = await sa(['deliverables', '--query', 'Postmortem', '--limit', '1'], aliceEnv)
+  assert.equal(delivHuman.code, 0, delivHuman.err)
+  assert.match(delivHuman.out, new RegExp(t2Id))
+  assert.match(delivHuman.out, /title=Auth Postmortem/)
+
+  // deliverables: --role filter and non-admin scoping.
+  const delivRole = await sa(['deliverables', '--role', 'docs', '--json'], aliceEnv)
+  assert.equal(delivRole.code, 0, delivRole.err)
+  assert.deepEqual(
+    (JSON.parse(delivRole.out) as { ticketId: string }[]).map((d) => d.ticketId),
+    [t1Id],
+  )
+
+  const bobDeliv = await sa(['deliverables', '--json'], bobEnv)
+  assert.equal(bobDeliv.code, 0, bobDeliv.err)
+  assert.deepEqual(JSON.parse(bobDeliv.out), [])
+
+  // deliverables: invalid --limit exits 64.
+  const badDelivLimit = await sa(['deliverables', '--limit', '0'], aliceEnv)
+  assert.equal(badDelivLimit.code, 64)
+})
+
 test('superagent retry and ticket retry parse --fresh, --profile, --wait, and --timeout and follow updates with --wait', async (t) => {
   assert.deepEqual(Object.keys(COMMAND_REGISTRY.retry.options).sort(), [
     'fresh',

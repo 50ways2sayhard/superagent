@@ -15,6 +15,7 @@ import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+import 'package:superagent_gui/features/tickets/ui/inspector/artifact_detail_dialog.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/artifact_search_bar.dart';
 
 import 'support/fake_transport.dart';
@@ -454,6 +455,99 @@ void main() {
       expect(
         find.byKey(const Key('shell.rightPanel.artifactsMatchCount')),
         findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'ArtifactDetailDialog keeps long PR and link chips on one line, ellipsized inside the dialog',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map?)?['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      const pr =
+          'https://github.com/acme/app/pull/1234567890?w=1&x=2&y=3&z=4&long=1';
+      const longLink =
+          'https://client-ci.example.com/projects/18/pipelines/7458355684876592160/orders?currentPage=1&pageSize=10';
+      const shortLink = 'https://ci.example.com/a';
+      const deliverable = DeliverableView(
+        reportId: 301,
+        ticketId: 'T-301',
+        ticketTitle: 'S5 Debug REPRO 开关 + 重出包回执',
+        assignmentId: 'A-301',
+        status: 'ready',
+        kind: 'file',
+        title: 'S5 Debug REPRO 开关 + 重出包回执',
+        pr: pr,
+        links: [longLink, shortLink],
+        at: 3000,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.light().copyWith(
+            extensions: const [AppVisualTokens.light],
+          ),
+          home: FTheme(
+            data: systemCjkLightDesktopTheme,
+            child: Builder(
+              builder: (context) => Center(
+                child: FButton(
+                  key: const Key('test.openArtifactDialog'),
+                  onPress: () => showArtifactDetailDialog(context, deliverable),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('test.openArtifactDialog')));
+      await tester.pumpAndSettle();
+
+      // No RenderFlex overflow: every chip stays inside the dialog body.
+      expect(tester.takeException(), isNull);
+      final dialog = tester.getRect(
+        find.byKey(const Key('shell.artifactDialog')),
+      );
+      for (final label in [pr, longLink, shortLink]) {
+        final text = tester.widget<Text>(find.text(label));
+        expect(text.maxLines, 1, reason: '$label must stay on one line');
+        expect(text.overflow, TextOverflow.ellipsis);
+        final rect = tester.getRect(find.text(label));
+        expect(rect.right, lessThanOrEqualTo(dialog.right));
+      }
+
+      // Ellipsized chips still copy the full value, and short ones keep their width.
+      await tester.tap(find.text(longLink));
+      await tester.pumpAndSettle();
+      expect(copied, longLink);
+      expect(
+        tester.getRect(find.text(shortLink)).width,
+        lessThan(tester.getRect(find.text(longLink)).width),
       );
     },
   );

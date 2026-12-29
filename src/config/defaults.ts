@@ -10,9 +10,9 @@ export interface PlacementConfig {
   approvedSaas?: string[]
 }
 
-import type { ThinkingLevel } from '../protocol/assignment.ts'
+import type { ProjectIsolation, ThinkingLevel } from '../protocol/assignment.ts'
 export { THINKING_LEVELS } from '../protocol/assignment.ts'
-export type { ThinkingLevel } from '../protocol/assignment.ts'
+export type { ProjectIsolation, ThinkingLevel } from '../protocol/assignment.ts'
 
 export type CollaborationMode = 'solo' | 'delegate' | 'review'
 
@@ -73,6 +73,8 @@ export interface ProjectConfig {
   path?: string
   gitUrl?: string
   branch?: string
+  isolation?: ProjectIsolation
+  baseBranch?: string
   ownerRole?: string
   description?: string
 }

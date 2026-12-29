@@ -1,5 +1,9 @@
 // Ticket lifecycle, listing, dependencies, snooze, and deliverables routes.
-import type { DeliverableFilter, DeliverableViewKind } from '../../hub/inspect/views.ts'
+import type {
+  DeliverableFilter,
+  DeliverableViewKind,
+  TicketFilter,
+} from '../../hub/inspect/views.ts'
 import { isSnoozeTargetKind, type SnoozeTargetKind } from '../../hub/services/snooze.ts'
 import {
   canGlobalDebug,
@@ -190,13 +194,26 @@ export const ticketRoutes: Record<string, RouteDef> = {
         }
         ticketIds = normalized
       }
-      const opts = {
+      const phase = requireNonEmpty(b?.phase)
+      const project = requireNonEmpty(b?.project)
+      const search = requireNonEmpty(b?.search)
+      let limit: number | undefined
+      if (b?.limit !== undefined && b.limit !== null && b.limit !== '') {
+        const n = Number(b.limit)
+        if (!Number.isInteger(n) || n <= 0) return fail(400, 'limit must be a positive integer')
+        limit = n
+      }
+      const filter: TicketFilter = {
         ...(canGlobalDebug(user) ? {} : { initiator: user.login }),
         ...(includeArchived ? { includeArchived: true } : {}),
         ...(ticketIds !== undefined ? { ticketIds } : {}),
+        ...(phase ? { phase } : {}),
+        ...(project ? { project } : {}),
+        ...(search ? { search } : {}),
+        ...(limit !== undefined ? { limit } : {}),
       }
       return {
-        tickets: d.inspect.tickets(Object.keys(opts).length > 0 ? opts : undefined),
+        tickets: d.inspect.tickets(Object.keys(filter).length > 0 ? filter : undefined),
       }
     },
   },

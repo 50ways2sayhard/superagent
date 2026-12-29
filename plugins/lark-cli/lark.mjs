@@ -2,18 +2,8 @@
 // `sa-ext/v1` plugin. Zero imports outside Node built-ins.
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  realpathSync,
-  rmSync,
-  statSync,
-} from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { mkdir, open, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 
@@ -24,7 +14,74 @@ const MAX_LARK_IMAGES = 6
 const MAX_LARK_IMAGE_BYTES = 4 * 1024 * 1024
 const MAX_INLINE_IMAGE_BYTES = 160 * 1024
 const MEDIA_TTL_MS = 15 * 60_000
+const PRUNE_INTERVAL_MS = 60_000
+const DEFAULT_IMAGE_DOWNLOAD_CONCURRENCY = 3
+const DEFAULT_GLOBAL_IMAGE_DOWNLOAD_CONCURRENCY = 6
 const MARKDOWN_IMAGE_KEY_RE = /!\[[^\]]*\]\((img_[A-Za-z0-9_-]+)\)/g
+
+function createAbortError(signal) {
+  const reason = signal?.reason
+  if (reason instanceof Error) return reason
+  const err = new Error(typeof reason === 'string' && reason ? reason : 'The operation was aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+class Semaphore {
+  constructor(limit) {
+    this.limit = Math.max(1, limit)
+    this.active = 0
+    this.waiters = []
+  }
+
+  acquire(signal) {
+    if (signal?.aborted) {
+      return Promise.reject(createAbortError(signal))
+    }
+    if (this.active < this.limit) {
+      this.active += 1
+      return Promise.resolve()
+    }
+    return new Promise((resolveAcquire, rejectAcquire) => {
+      const onAbort = () => {
+        const idx = this.waiters.indexOf(waiter)
+        if (idx >= 0) {
+          this.waiters.splice(idx, 1)
+          rejectAcquire(createAbortError(signal))
+        }
+      }
+      const waiter = {
+        resolve: () => {
+          if (signal) signal.removeEventListener('abort', onAbort)
+          resolveAcquire()
+        },
+      }
+      if (signal) signal.addEventListener('abort', onAbort, { once: true })
+      this.waiters.push(waiter)
+    })
+  }
+
+  release() {
+    const next = this.waiters.shift()
+    if (next) {
+      next.resolve()
+    } else {
+      this.active = Math.max(0, this.active - 1)
+    }
+  }
+
+  async run(fn, signal) {
+    await this.acquire(signal)
+    try {
+      return await fn()
+    } finally {
+      this.release()
+    }
+  }
+}
+
+const globalDownloadSemaphore = new Semaphore(DEFAULT_GLOBAL_IMAGE_DOWNLOAD_CONCURRENCY)
+const lastPruneAtByRoot = new Map()
 
 const SAFE_BASE_ENV_KEYS = [
   'PATH',
@@ -102,6 +159,7 @@ export function execLarkCli(binary, args, opts = {}) {
       args,
       {
         ...(opts.cwd ? { cwd: opts.cwd } : {}),
+        ...(opts.signal ? { signal: opts.signal } : {}),
         env: opts.env ?? buildLarkEnv(),
         timeout: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
         maxBuffer: 4 * 1024 * 1024,
@@ -347,14 +405,14 @@ function sniffImageMime(buf) {
   return undefined
 }
 
-function readHeadBytes(filePath, count = 16) {
-  const fd = openSync(filePath, 'r')
+async function readHeadBytes(filePath, count = 16) {
+  const fh = await open(filePath, 'r')
   try {
     const buf = Buffer.alloc(count)
-    const n = readSync(fd, buf, 0, count, 0)
-    return buf.subarray(0, n)
+    const { bytesRead } = await fh.read(buf, 0, count, 0)
+    return buf.subarray(0, bytesRead)
   } finally {
-    closeSync(fd)
+    await fh.close()
   }
 }
 
@@ -362,15 +420,15 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function pruneExpiredMediaDirs(rootDir, nowMs = Date.now()) {
-  if (!existsSync(rootDir)) return
+async function pruneExpiredMediaDirs(rootDir, nowMs = Date.now()) {
   try {
-    for (const entry of readdirSync(rootDir)) {
+    const entries = await readdir(rootDir)
+    for (const entry of entries) {
       const full = join(rootDir, entry)
       try {
-        const st = statSync(full)
+        const st = await stat(full)
         if (nowMs - st.mtimeMs > MEDIA_TTL_MS) {
-          rmSync(full, { recursive: true, force: true })
+          await rm(full, { recursive: true, force: true })
         }
       } catch {
         // Ignore racing deletions.
@@ -381,8 +439,15 @@ function pruneExpiredMediaDirs(rootDir, nowMs = Date.now()) {
   }
 }
 
-function resolveDownloadedFile(itemDir, resJson) {
-  const resolvedDir = realpathSync(itemDir)
+async function maybePruneExpiredMediaDirs(rootDir, nowMs = Date.now()) {
+  const last = lastPruneAtByRoot.get(rootDir)
+  if (last !== undefined && nowMs - last < PRUNE_INTERVAL_MS) return
+  lastPruneAtByRoot.set(rootDir, nowMs)
+  await pruneExpiredMediaDirs(rootDir, nowMs)
+}
+
+async function resolveDownloadedFile(itemDir, resJson) {
+  const resolvedDir = await realpath(itemDir)
   const candidates = [resJson?.data?.output, resJson?.data?.path, resJson?.output].filter(
     (v) => typeof v === 'string' && v.trim(),
   )
@@ -390,9 +455,8 @@ function resolveDownloadedFile(itemDir, resJson) {
   for (const raw of candidates) {
     try {
       const abs = resolve(itemDir, raw.trim())
-      if (!existsSync(abs)) continue
-      const real = realpathSync(abs)
-      if (real.startsWith(resolvedDir + sep) && statSync(real).isFile()) {
+      const real = await realpath(abs)
+      if (real.startsWith(resolvedDir + sep) && (await stat(real)).isFile()) {
         return real
       }
     } catch {
@@ -400,11 +464,11 @@ function resolveDownloadedFile(itemDir, resJson) {
     }
   }
 
-  for (const name of readdirSync(itemDir)) {
+  for (const name of await readdir(itemDir)) {
     const full = join(itemDir, name)
     try {
-      const real = realpathSync(full)
-      if (real.startsWith(resolvedDir + sep) && statSync(real).isFile()) {
+      const real = await realpath(full)
+      if (real.startsWith(resolvedDir + sep) && (await stat(real)).isFile()) {
         return real
       }
     } catch {
@@ -499,6 +563,11 @@ export async function enrichLarkEventImages(rawEv, translatedEv, config = {}, op
     return { event: translatedEv, warnings: [] }
   }
 
+  const signal = opts.signal
+  if (signal?.aborted) {
+    return { event: translatedEv, warnings: [] }
+  }
+
   const run = opts.exec ?? execLarkCli
   const binary = larkBinaryPath(config)
   const env = buildLarkEnv(opts.baseEnv)
@@ -512,17 +581,30 @@ export async function enrichLarkEventImages(rawEv, translatedEv, config = {}, op
         : ''
   const useDataDir = Boolean(rawDataDir)
   const stagingRoot = useDataDir ? join(rawDataDir, 'inbox-media') : join(tmpdir(), 'sa-lark-media')
-  mkdirSync(stagingRoot, { recursive: true, mode: 0o700 })
-  if (useDataDir) pruneExpiredMediaDirs(stagingRoot)
+  await mkdir(stagingRoot, { recursive: true, mode: 0o700 })
+  const nowMs = typeof opts.now === 'function' ? opts.now() : Date.now()
+  if (useDataDir) await maybePruneExpiredMediaDirs(stagingRoot, nowMs)
 
-  let text = String(translatedEv?.text ?? '')
-  const images = []
-  const warnings = []
+  const configuredConcurrency = Number(
+    opts.concurrency ?? config.imageDownloadConcurrency ?? DEFAULT_IMAGE_DOWNLOAD_CONCURRENCY,
+  )
+  const perMessageConcurrency =
+    Number.isFinite(configuredConcurrency) && configuredConcurrency >= 1
+      ? Math.floor(configuredConcurrency)
+      : DEFAULT_IMAGE_DOWNLOAD_CONCURRENCY
+  const workerCount = Math.min(keys.length, perMessageConcurrency)
+  const results = new Array(keys.length)
+  const stagedItemDirs = []
 
-  for (const imageKey of keys) {
+  const downloadOneImage = async (imageKey) => {
+    if (signal?.aborted) return null
     const itemDir = join(stagingRoot, `${Date.now()}-${randomUUID()}`)
-    mkdirSync(itemDir, { recursive: true, mode: 0o700 })
+    await mkdir(itemDir, { recursive: true, mode: 0o700 })
     try {
+      if (signal?.aborted) {
+        await rm(itemDir, { recursive: true, force: true }).catch(() => {})
+        return null
+      }
       if (!messageId) throw new Error('missing message_id for image download')
       const res = await run(
         binary,
@@ -541,42 +623,100 @@ export async function enrichLarkEventImages(rawEv, translatedEv, config = {}, op
           '--output',
           'image',
         ],
-        { env, cwd: itemDir, timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS },
+        {
+          env,
+          cwd: itemDir,
+          timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
+          ...(signal ? { signal } : {}),
+        },
       )
-      const filePath = resolveDownloadedFile(itemDir, res?.json)
+      if (signal?.aborted) {
+        await rm(itemDir, { recursive: true, force: true }).catch(() => {})
+        return null
+      }
+      const filePath = await resolveDownloadedFile(itemDir, res?.json)
       if (!filePath) throw new Error('downloaded image file not found')
-      const st = statSync(filePath)
+      const st = await stat(filePath)
       if (!st.isFile() || st.size <= 0) throw new Error('downloaded image is empty')
       if (st.size > MAX_LARK_IMAGE_BYTES) {
         throw new Error(`downloaded image exceeds ${MAX_LARK_IMAGE_BYTES >> 20} MiB`)
       }
-      const mimeType = sniffImageMime(readHeadBytes(filePath))
+      const mimeType = sniffImageMime(await readHeadBytes(filePath))
       if (!mimeType) throw new Error('unsupported image format (png, jpeg, gif, webp only)')
 
       if (useDataDir) {
-        images.push({ path: filePath, mimeType })
-      } else {
-        if (st.size > MAX_INLINE_IMAGE_BYTES) {
-          throw new Error('image exceeds inline limit without SA_DATA_DIR')
+        if (signal?.aborted) {
+          await rm(itemDir, { recursive: true, force: true }).catch(() => {})
+          return null
         }
-        const data = readFileSync(filePath).toString('base64')
-        images.push({ data, mimeType })
-        rmSync(itemDir, { recursive: true, force: true })
+        stagedItemDirs.push(itemDir)
+        return { ok: true, imageKey, image: { path: filePath, mimeType } }
       }
-      text = removeImageKeyToken(text, imageKey, rawEv?.message_type)
+      if (st.size > MAX_INLINE_IMAGE_BYTES) {
+        throw new Error('image exceeds inline limit without SA_DATA_DIR')
+      }
+      const data = (await readFile(filePath)).toString('base64')
+      await rm(itemDir, { recursive: true, force: true })
+      return { ok: true, imageKey, image: { data, mimeType } }
     } catch (err) {
-      try {
-        rmSync(itemDir, { recursive: true, force: true })
-      } catch {
-        // Ignore cleanup errors.
-      }
+      await rm(itemDir, { recursive: true, force: true }).catch(() => {})
+      if (signal?.aborted) return null
       const reason = err instanceof Error ? err.message : String(err)
-      warnings.push(`failed to download lark image ${imageKey}: ${reason}`)
+      return {
+        ok: false,
+        imageKey,
+        warning: `failed to download lark image ${imageKey}: ${reason}`,
+      }
+    }
+  }
+
+  let nextIndex = 0
+  const worker = async () => {
+    while (nextIndex < keys.length) {
+      if (signal?.aborted) break
+      const idx = nextIndex
+      nextIndex += 1
+      const imageKey = keys[idx]
+      try {
+        results[idx] = await globalDownloadSemaphore.run(() => downloadOneImage(imageKey), signal)
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') break
+        const reason = err instanceof Error ? err.message : String(err)
+        results[idx] = {
+          ok: false,
+          imageKey,
+          warning: `failed to download lark image ${imageKey}: ${reason}`,
+        }
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+
+  if (signal?.aborted) {
+    await Promise.all(
+      stagedItemDirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => {})),
+    )
+    return { event: translatedEv, warnings: [] }
+  }
+
+  let text = String(translatedEv?.text ?? '')
+  const images = []
+  const warnings = []
+
+  for (let i = 0; i < keys.length; i += 1) {
+    const outcome = results[i]
+    if (!outcome) continue
+    if (outcome.ok) {
+      images.push(outcome.image)
+      text = removeImageKeyToken(text, outcome.imageKey, rawEv?.message_type)
+    } else {
+      warnings.push(outcome.warning)
       text = replaceImageKeyToken(
         text,
-        imageKey,
+        outcome.imageKey,
         rawEv?.message_type,
-        `[飞书图片下载失败: ${imageKey}]`,
+        `[飞书图片下载失败: ${outcome.imageKey}]`,
       )
     }
   }

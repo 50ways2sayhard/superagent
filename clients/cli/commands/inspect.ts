@@ -11,7 +11,7 @@ import type { Opts } from '../options.ts'
 export async function tickets(api: Client, o: Opts, rest: string[] = []): Promise<number> {
   if (rest.length > 0) {
     throw new UsageError(
-      'superagent ticket list [--active] [--all] [--project <name>] [--phase <phase>] [--limit <n>] [--json]',
+      'superagent ticket list [--active] [--all] [--project <name>] [--phase <phase>] [--search <text>] [--limit <n>] [--json]',
     )
   }
   let limit: number | undefined
@@ -31,9 +31,15 @@ export async function tickets(api: Client, o: Opts, rest: string[] = []): Promis
       )
     : undefined
   const includeArchived = Boolean(o.all || phases?.has('archived'))
-  const { tickets: rawTickets } = includeArchived
-    ? await api.call('tickets', { includeArchived: true })
-    : await api.call('tickets')
+  const payload: Record<string, unknown> = {
+    ...(includeArchived ? { includeArchived: true } : {}),
+    ...(o.phase ? { phase: o.phase } : {}),
+    ...(o.project ? { project: o.project } : {}),
+    ...(o.search ? { search: o.search } : {}),
+    ...(!o.active && limit !== undefined ? { limit } : {}),
+  }
+  const { tickets: rawTickets } =
+    Object.keys(payload).length > 0 ? await api.call('tickets', payload) : await api.call('tickets')
   let filtered = rawTickets as {
     id: string
     phase: string
@@ -50,21 +56,9 @@ export async function tickets(api: Client, o: Opts, rest: string[] = []): Promis
     filtered = filtered.filter(
       (t) => t.phase !== 'ended' && t.phase !== 'archived' && !t.ended && !t.archived,
     )
-  }
-  if (phases && phases.size > 0) {
-    filtered = filtered.filter((t) => phases.has(t.phase))
-  }
-  if (o.project) {
-    const target = o.project.trim().toLowerCase()
-    filtered = filtered.filter(
-      (t) =>
-        t.project?.toLowerCase() === target ||
-        t.projectId?.toLowerCase() === target ||
-        t.scope?.toLowerCase() === target,
-    )
-  }
-  if (limit !== undefined) {
-    filtered = filtered.slice(0, limit)
+    if (limit !== undefined) {
+      filtered = filtered.slice(0, limit)
+    }
   }
   if (o.json) return print(filtered)
   if (filtered.length === 0) {
@@ -84,6 +78,67 @@ export async function tickets(api: Client, o: Opts, rest: string[] = []): Promis
             ? `${t.worker.profile} (review)`
             : t.worker.profile
           : undefined,
+      }),
+    )
+  }
+  return 0
+}
+
+export async function deliverables(api: Client, o: Opts, rest: string[] = []): Promise<number> {
+  if (rest.length > 1) {
+    throw new UsageError(
+      'superagent deliverables [ticket] [--project <name>] [--role <name>] [--kind <kind>] [--query <text>] [--limit <n>] [--json]',
+    )
+  }
+  let limit: number | undefined
+  if (o.limit !== undefined) {
+    const parsed = Number(o.limit)
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      throw new UsageError(`invalid --limit "${o.limit}" (expected positive integer)`)
+    }
+    limit = parsed
+  }
+  const ticketId = rest[0]?.trim() || undefined
+  const rawKinds = parseCsvFlag(o.kind)
+  const kind = rawKinds && rawKinds.length > 1 ? rawKinds : rawKinds?.[0]
+  const payload: Record<string, unknown> = {
+    ...(ticketId ? { ticketId } : {}),
+    ...(o.project ? { project: o.project } : {}),
+    ...(o.role ? { role: o.role } : {}),
+    ...(kind ? { kind } : {}),
+    ...(o.query ? { query: o.query } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  }
+  const res = await api.call<{
+    deliverables: {
+      ticketId: string
+      status: string
+      kind?: string
+      title?: string
+      project?: string
+      role?: string
+      pr?: string
+      filePath?: string
+      files?: string[]
+      links?: string[]
+    }[]
+  }>('deliverables', payload)
+  const items = res.deliverables ?? []
+  if (o.json) return print(items)
+  if (items.length === 0) {
+    if (process.stdout.isTTY) console.log('No deliverables.')
+    return 0
+  }
+  for (const d of items) {
+    console.log(
+      line([d.ticketId, d.kind ?? d.status], {
+        title: d.title,
+        project: d.project,
+        role: d.role,
+        pr: d.pr,
+        file: d.filePath,
+        files: !d.filePath && d.files?.length ? d.files.join(',') : undefined,
+        links: d.links?.length ? d.links.join(',') : undefined,
       }),
     )
   }

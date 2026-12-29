@@ -75,6 +75,18 @@ import { usageSummaryByTicket } from './usage.ts'
 
 export { phaseOf, phasesOf, type Phase }
 
+export interface TicketFilter {
+  initiator?: string
+  includeArchived?: boolean
+  ticketIds?: readonly string[]
+  phase?: string
+  project?: string
+  search?: string
+  limit?: number
+}
+
+export type TicketsInspectOptions = TicketFilter
+
 export interface TicketView {
   id: string
   shortName: string
@@ -533,33 +545,63 @@ function buildTicketViewsFromRows(
   return rows.map((r) => ticketRowToView(c, r, usageMap, activeSnoozes, activityMap, preloaded))
 }
 
-export interface TicketsInspectOptions {
-  initiator?: string
-  includeArchived?: boolean
-  ticketIds?: readonly string[]
-}
-
-export function tickets(c: InspectCtx, opts?: TicketsInspectOptions): TicketView[] {
+export function tickets(c: InspectCtx, opts?: TicketFilter): TicketView[] {
   const scopedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  const requestedPhases = opts?.phase?.trim()
+    ? new Set(
+        opts.phase
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean),
+      )
+    : undefined
+  let views: TicketView[]
   if (opts?.ticketIds !== undefined) {
-    return ticketsByIds(
+    views = ticketsByIds(
       c,
       opts.ticketIds,
       scopedInitiator !== undefined ? { initiator: scopedInitiator } : undefined,
     )
+  } else {
+    const includeArchived =
+      opts?.includeArchived === true || Boolean(requestedPhases?.has('archived'))
+    const rawRows = listTicketInspectRows(c.db, { includeArchived })
+    const rows =
+      scopedInitiator !== undefined
+        ? scopedInitiator
+          ? rawRows.filter((r) => placementInitiator(r.placement) === scopedInitiator)
+          : []
+        : rawRows
+    if (rows.length === 0) return []
+    const scopedTicketIds =
+      scopedInitiator !== undefined || !includeArchived ? rows.map((r) => r.id) : undefined
+    views = buildTicketViewsFromRows(c, rows, scopedTicketIds)
   }
-  const includeArchived = opts?.includeArchived === true
-  const rawRows = listTicketInspectRows(c.db, { includeArchived })
-  const rows =
-    scopedInitiator !== undefined
-      ? scopedInitiator
-        ? rawRows.filter((r) => placementInitiator(r.placement) === scopedInitiator)
-        : []
-      : rawRows
-  if (rows.length === 0) return []
-  const scopedTicketIds =
-    scopedInitiator !== undefined || !includeArchived ? rows.map((r) => r.id) : undefined
-  return buildTicketViewsFromRows(c, rows, scopedTicketIds)
+  if (requestedPhases && requestedPhases.size > 0) {
+    views = views.filter((t) => requestedPhases.has(t.phase))
+  }
+  if (opts?.project?.trim()) {
+    const target = opts.project.trim().toLowerCase()
+    views = views.filter(
+      (t) =>
+        t.project?.toLowerCase() === target ||
+        t.projectId?.toLowerCase() === target ||
+        t.scope?.toLowerCase() === target,
+    )
+  }
+  if (opts?.search?.trim()) {
+    const q = opts.search.trim().toLowerCase()
+    views = views.filter(
+      (t) =>
+        t.id.toLowerCase().includes(q) ||
+        (t.title?.toLowerCase().includes(q) ?? false) ||
+        t.shortName.toLowerCase().includes(q),
+    )
+  }
+  if (opts?.limit !== undefined) {
+    views = opts.limit > 0 ? views.slice(0, opts.limit) : []
+  }
+  return views
 }
 
 export function ticketsByIds(

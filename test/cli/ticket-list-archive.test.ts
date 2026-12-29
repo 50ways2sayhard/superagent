@@ -50,9 +50,9 @@ test('CLI ticket list omits includeArchived by default and sends includeArchived
 
   assert.deepEqual(calls, [
     { op: 'tickets', body: undefined },
-    { op: 'tickets', body: undefined },
-    { op: 'tickets', body: { includeArchived: true } },
-    { op: 'tickets', body: { includeArchived: true } },
+    { op: 'tickets', body: { phase: 'working,ended' } },
+    { op: 'tickets', body: { includeArchived: true, phase: 'archived' } },
+    { op: 'tickets', body: { includeArchived: true, phase: 'ended,archived' } },
     { op: 'tickets', body: { includeArchived: true } },
   ])
 })

@@ -82,8 +82,10 @@ test('Hub HTTP API persists checkpoints, enforces ownership, and supports undo v
   await waitForTicketPhase(h.call, ticketId, (p) => p !== 'working' && p !== 'working/queued')
   await h.hub.drain()
 
-  assert.equal(readFileSync(join(repo, 'app.txt'), 'utf8'), 'turn-1\n')
-  assert.equal(existsSync(join(repo, 'turn-1.txt')), true)
+  const workDir = agent.starts[0].dir
+  assert.equal(readFileSync(join(workDir, 'app.txt'), 'utf8'), 'turn-1\n')
+  assert.equal(existsSync(join(workDir, 'turn-1.txt')), true)
+  assert.equal(readFileSync(join(repo, 'app.txt'), 'utf8'), 'initial\n')
 
   // Non-initiator non-admin cannot list or rewind.
   const deniedList = await h.call('/api/v1/tickets/checkpoints', { ticketId }, carolToken)
@@ -112,8 +114,8 @@ test('Hub HTTP API persists checkpoints, enforces ownership, and supports undo v
   assert.equal(rewound.body.safetyCheckpoint.kind, 'pre_rewind')
 
   // Workspace is back to initial state!
-  assert.equal(readFileSync(join(repo, 'app.txt'), 'utf8'), 'initial\n')
-  assert.equal(existsSync(join(repo, 'turn-1.txt')), false)
+  assert.equal(readFileSync(join(workDir, 'app.txt'), 'utf8'), 'initial\n')
+  assert.equal(existsSync(join(workDir, 'turn-1.txt')), false)
 
   // Safety checkpoint is listed and can be restored to undo the rewind!
   const afterRewindList = await h.call('/api/v1/tickets/checkpoints', { ticketId }, h.tokens.alice)
@@ -127,8 +129,8 @@ test('Hub HTTP API persists checkpoints, enforces ownership, and supports undo v
     h.tokens.alice,
   )
   assert.equal(undoRewind.status, 200)
-  assert.equal(readFileSync(join(repo, 'app.txt'), 'utf8'), 'turn-1\n')
-  assert.equal(existsSync(join(repo, 'turn-1.txt')), true)
+  assert.equal(readFileSync(join(workDir, 'app.txt'), 'utf8'), 'turn-1\n')
+  assert.equal(existsSync(join(workDir, 'turn-1.txt')), true)
 })
 
 test('Rewind returns 409 conflict while an assignment is actively running and succeeds after stopping', async (t) => {

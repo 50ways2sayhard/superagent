@@ -13,6 +13,7 @@ import {
   type DeliverableSourceSession,
   type DeliverableView,
   type DeliverableViewKind,
+  type TicketFilter,
   type TicketPollState,
   type TicketsInspectOptions,
   type TicketView,
@@ -78,12 +79,13 @@ export type {
   DeliverableFilter,
   DeliverableSourceSession,
   DeliverableViewKind,
+  TicketFilter,
   TicketPollState,
   TicketsInspectOptions,
 }
 
 export interface Inspector {
-  tickets(opts?: TicketsInspectOptions): TicketView[]
+  tickets(opts?: TicketFilter): TicketView[]
   ticket(id: string): TicketView | undefined
   ticketPollState(id: string): TicketPollState | undefined
   deliverables(ticketIdOrFilter?: string | DeliverableFilter): DeliverableView[]

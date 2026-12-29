@@ -166,7 +166,7 @@ export const integrationRoutes: Record<string, RouteDef> = {
         typeof b?.tailBytes === 'number' && Number.isFinite(b.tailBytes)
           ? Math.floor(b.tailBytes)
           : undefined
-      const res = d.readPluginInstallLog(id, { tailBytes })
+      const res = await d.readPluginInstallLog(id, { tailBytes })
       if (!res.ok) return fail(res.status ?? 404, res.error ?? 'plugin logs unavailable')
       return res
     },
