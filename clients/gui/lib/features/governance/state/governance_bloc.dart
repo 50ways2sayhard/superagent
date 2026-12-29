@@ -732,6 +732,15 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     return active.readSkillFile(name: name, path: path);
   }
 
+  /// Compacts the main session context, optionally guided by [instructions].
+  Future<SessionContextView?> compactMainSession({String? instructions}) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return active.compactMainSession(instructions: instructions);
+  }
+
   /// Reads the log tail of a lifecycle Hook execution run.
   Future<HookRunLogView?> readHookRunLog(String runId, {int? tailBytes}) async {
     final active = _client;

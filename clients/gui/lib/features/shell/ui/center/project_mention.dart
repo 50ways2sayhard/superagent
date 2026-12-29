@@ -7,11 +7,13 @@ class ProjectMentionQuery {
   final int start;
   final int end;
   final String query;
+  final bool isSlash;
 
   const ProjectMentionQuery({
     required this.start,
     required this.end,
     required this.query,
+    this.isSlash = false,
   });
 
   @override
@@ -19,10 +21,86 @@ class ProjectMentionQuery {
       other is ProjectMentionQuery &&
       other.start == start &&
       other.end == end &&
-      other.query == query;
+      other.query == query &&
+      other.isSlash == isSlash;
 
   @override
-  int get hashCode => Object.hash(start, end, query);
+  int get hashCode => Object.hash(start, end, query, isSlash);
+}
+
+enum BuiltinSlashCommandId { plan, compact, rewind }
+
+class SlashCommandSpec {
+  final BuiltinSlashCommandId id;
+  final String name;
+  final String description;
+  final String chipLabel;
+  final String chipTooltip;
+
+  const SlashCommandSpec({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.chipLabel,
+    required this.chipTooltip,
+  });
+
+  String get token => '/$name';
+}
+
+const SlashCommandSpec _slashPlanSpec = SlashCommandSpec(
+  id: BuiltinSlashCommandId.plan,
+  name: 'plan',
+  description: '先让角色只读调研并输出可执行计划，确认后再执行',
+  chipLabel: '计划模式（只读规划）',
+  chipTooltip: '先由角色只读调研并输出计划，确认后再执行（点击移除）',
+);
+
+const SlashCommandSpec _slashCompactSpec = SlashCommandSpec(
+  id: BuiltinSlashCommandId.compact,
+  name: 'compact',
+  description: '压缩并总结当前主会话上下文（可附带保留重点说明）',
+  chipLabel: '压缩上下文',
+  chipTooltip: '直接压缩当前主会话上下文，不发送为对话消息（点击移除）',
+);
+
+const SlashCommandSpec _slashRewindSpec = SlashCommandSpec(
+  id: BuiltinSlashCommandId.rewind,
+  name: 'rewind',
+  description: '将当前工单工作区回退到检查点（可指定检查点 ID）',
+  chipLabel: '回退检查点',
+  chipTooltip: '将当前工单工作区回退到检查点（点击移除）',
+);
+
+const List<SlashCommandSpec> builtinSlashCommands = [
+  _slashPlanSpec,
+  _slashCompactSpec,
+  _slashRewindSpec,
+];
+
+SlashCommandSpec? builtinSlashCommandByName(String name) {
+  final lower = name.trim().toLowerCase();
+  for (final cmd in builtinSlashCommands) {
+    if (cmd.name == lower) return cmd;
+  }
+  return null;
+}
+
+class ParsedSlashInvocation {
+  final String name;
+  final String body;
+  final BuiltinSlashCommandId? builtinCommand;
+  final LocalSkillSummaryView? skill;
+
+  const ParsedSlashInvocation({
+    required this.name,
+    required this.body,
+    this.builtinCommand,
+    this.skill,
+  });
+
+  bool get isBuiltin => builtinCommand != null;
+  bool get isSkill => skill != null;
 }
 
 enum ComposerMentionKind {
@@ -30,6 +108,7 @@ enum ComposerMentionKind {
   role,
   plan,
   slashCommand,
+  skill,
   file,
   fsEntry,
   fileTrigger,
@@ -41,6 +120,8 @@ class ComposerMentionItem {
   final ProjectView? project;
   final RoleView? role;
   final PlanSummary? plan;
+  final SlashCommandSpec? slashCommand;
+  final LocalSkillSummaryView? skill;
   final FileSearchMatchView? file;
   final FsEntryView? fsEntry;
 
@@ -50,6 +131,8 @@ class ComposerMentionItem {
     this.project,
     this.role,
     this.plan,
+    this.slashCommand,
+    this.skill,
     this.file,
     this.fsEntry,
   });
@@ -73,7 +156,21 @@ class ComposerMentionItem {
     plan: plan,
   );
 
+  factory ComposerMentionItem.slashCommand(SlashCommandSpec command) =>
+      ComposerMentionItem._(
+        kind: ComposerMentionKind.slashCommand,
+        keySuffix: 'slash.${command.name}',
+        slashCommand: command,
+      );
+
   const factory ComposerMentionItem.slashPlan() = _SlashPlanMentionItem;
+
+  factory ComposerMentionItem.skill(LocalSkillSummaryView skill) =>
+      ComposerMentionItem._(
+        kind: ComposerMentionKind.skill,
+        keySuffix: 'skill.${skill.name}',
+        skill: skill,
+      );
 
   factory ComposerMentionItem.file(FileSearchMatchView file) =>
       ComposerMentionItem._(
@@ -101,7 +198,8 @@ class ComposerMentionItem {
         allProjects: allProjects,
       ),
       ComposerMentionKind.plan => '@plan:${plan!.slug}',
-      ComposerMentionKind.slashCommand => '/plan',
+      ComposerMentionKind.slashCommand => slashCommand?.token ?? '/plan',
+      ComposerMentionKind.skill => '/${skill!.name}',
       ComposerMentionKind.file => formatFileMentionToken(
         file!.relativePath.isNotEmpty && file!.project != null
             ? file!.path
@@ -124,7 +222,11 @@ class _FileTriggerMentionItem extends ComposerMentionItem {
 
 class _SlashPlanMentionItem extends ComposerMentionItem {
   const _SlashPlanMentionItem()
-    : super._(kind: ComposerMentionKind.slashCommand, keySuffix: 'slash.plan');
+    : super._(
+        kind: ComposerMentionKind.slashCommand,
+        keySuffix: 'slash.plan',
+        slashCommand: _slashPlanSpec,
+      );
 }
 
 class ComposerContextMentions {
@@ -132,22 +234,28 @@ class ComposerContextMentions {
   final List<String> projects;
   final List<String> plans;
   final List<String> files;
-  final bool isPlanMode;
+  final String? slashCommand;
+  final List<String> skills;
 
   const ComposerContextMentions({
     this.roles = const [],
     this.projects = const [],
     this.plans = const [],
     this.files = const [],
-    this.isPlanMode = false,
-  });
+    String? slashCommand,
+    bool isPlanMode = false,
+    this.skills = const [],
+  }) : slashCommand = slashCommand ?? (isPlanMode ? 'plan' : null);
+
+  bool get isPlanMode => slashCommand == 'plan';
 
   bool get isEmpty =>
       roles.isEmpty &&
       projects.isEmpty &&
       plans.isEmpty &&
       files.isEmpty &&
-      !isPlanMode;
+      slashCommand == null &&
+      skills.isEmpty;
 
   @override
   bool operator ==(Object other) =>
@@ -156,7 +264,8 @@ class ComposerContextMentions {
       listEquals(other.projects, projects) &&
       listEquals(other.plans, plans) &&
       listEquals(other.files, files) &&
-      other.isPlanMode == isPlanMode;
+      other.slashCommand == slashCommand &&
+      listEquals(other.skills, skills);
 
   @override
   int get hashCode => Object.hash(
@@ -164,7 +273,8 @@ class ComposerContextMentions {
     Object.hashAll(projects),
     Object.hashAll(plans),
     Object.hashAll(files),
-    isPlanMode,
+    slashCommand,
+    Object.hashAll(skills),
   );
 }
 
@@ -487,17 +597,127 @@ List<FsEntryView> filterFsEntriesForMention(
   ]);
 }
 
-/// Builds ordered candidates across `@project`, `@role`, `@file` results,
-/// Detects a leading `/plan` slash command query when typing at the start of the composer.
+/// Detects any leading `/<query>` slash command or skill token without
+/// whitespace when typing at position 0 of the composer.
 ProjectMentionQuery? detectSlashCommandQuery(String text, int cursorOffset) {
   if (cursorOffset <= 0 || cursorOffset > text.length) return null;
   final prefix = text.substring(0, cursorOffset);
   if (!prefix.startsWith('/')) return null;
   if (_whitespacePattern.hasMatch(prefix)) return null;
-  if ('/plan'.startsWith(prefix.toLowerCase())) {
-    return ProjectMentionQuery(start: 0, end: cursorOffset, query: prefix);
+  return ProjectMentionQuery(
+    start: 0,
+    end: cursorOffset,
+    query: prefix,
+    isSlash: true,
+  );
+}
+
+/// Parses a leading `/<command-or-skill> [body]` invocation from [text].
+/// Returns `null` if [text] does not start with a known built-in command or
+/// installed local skill.
+ParsedSlashInvocation? parseLeadingSlashInvocation(
+  String text, {
+  List<LocalSkillSummaryView> skills = const [],
+}) {
+  final match = RegExp(r'^\s*/([^\s]+)(?:\s+([\s\S]*)|\s*)$').firstMatch(text);
+  if (match == null) return null;
+  final rawName = match.group(1)!.trim();
+  if (rawName.isEmpty) return null;
+  final body = (match.group(2) ?? '').trim();
+  final builtin = builtinSlashCommandByName(rawName);
+  if (builtin != null) {
+    return ParsedSlashInvocation(
+      name: builtin.name,
+      body: body,
+      builtinCommand: builtin.id,
+    );
+  }
+  final lower = rawName.toLowerCase();
+  for (final skill in skills) {
+    if (skill.name.toLowerCase() == lower) {
+      return ParsedSlashInvocation(name: skill.name, body: body, skill: skill);
+    }
   }
   return null;
+}
+
+/// Formats an expanded prompt that prepends a local skill's `SKILL.md`
+/// instructions to the user's optional trailing [arguments].
+String formatExpandedSkillPrompt({
+  required String skillName,
+  required String skillContent,
+  required String arguments,
+}) {
+  final split = SkillFileView.splitFrontmatter(skillContent);
+  final instructions = split.body.trim().isNotEmpty
+      ? split.body.trim()
+      : skillContent.trim();
+  final args = arguments.trim();
+  final buf = StringBuffer()
+    ..writeln('[Skill: $skillName]')
+    ..writeln(instructions);
+  if (args.isNotEmpty) {
+    buf
+      ..writeln()
+      ..write(args);
+  }
+  return buf.toString().trim();
+}
+
+/// Ranks slash candidates by prefix match on name, then substring match on name,
+/// then substring match on description, grouped as built-in commands followed by
+/// installed local skills.
+List<ComposerMentionItem> buildSlashMentionCandidates(
+  String query,
+  List<LocalSkillSummaryView> skills,
+) {
+  final trimmed = query.trim().toLowerCase();
+  final q = trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
+  if (q.isEmpty) {
+    return [
+      for (final cmd in builtinSlashCommands)
+        ComposerMentionItem.slashCommand(cmd),
+      for (final s in skills) ComposerMentionItem.skill(s),
+    ];
+  }
+
+  final builtinPrefix = <ComposerMentionItem>[];
+  final builtinContains = <ComposerMentionItem>[];
+  final builtinDesc = <ComposerMentionItem>[];
+  for (final cmd in builtinSlashCommands) {
+    final nameLower = cmd.name.toLowerCase();
+    if (nameLower.startsWith(q)) {
+      builtinPrefix.add(ComposerMentionItem.slashCommand(cmd));
+    } else if (nameLower.contains(q)) {
+      builtinContains.add(ComposerMentionItem.slashCommand(cmd));
+    } else if (cmd.description.toLowerCase().contains(q)) {
+      builtinDesc.add(ComposerMentionItem.slashCommand(cmd));
+    }
+  }
+
+  final skillPrefix = <ComposerMentionItem>[];
+  final skillContains = <ComposerMentionItem>[];
+  final skillDesc = <ComposerMentionItem>[];
+  for (final s in skills) {
+    final nameLower = s.name.toLowerCase();
+    final descLower = s.description?.toLowerCase() ?? '';
+    if (nameLower.startsWith(q)) {
+      skillPrefix.add(ComposerMentionItem.skill(s));
+    } else if (nameLower.contains(q)) {
+      skillContains.add(ComposerMentionItem.skill(s));
+    } else if (descLower.contains(q)) {
+      skillDesc.add(ComposerMentionItem.skill(s));
+    }
+  }
+
+  return [
+    ...builtinPrefix,
+    ...builtinContains,
+    ...builtinDesc,
+    ...skillPrefix,
+    ...skillContains,
+    ...skillDesc,
+  ];
 }
 
 /// Filters non-archived [plans] matching a `@plan:<query>` or general `@<query>`.
@@ -520,7 +740,8 @@ List<PlanSummary> filterPlansForMention(List<PlanSummary> plans, String query) {
   return List<PlanSummary>.unmodifiable([...prefix, ...contains]);
 }
 
-/// and `@file:` directory-browse entries.
+/// Builds ordered candidates across slash commands/skills, `@project`, `@role`,
+/// `@plan`, `@file` results, and `@file:` directory-browse entries.
 List<ComposerMentionItem> buildComposerMentionCandidates({
   required String query,
   required List<ProjectView> projects,
@@ -528,13 +749,14 @@ List<ComposerMentionItem> buildComposerMentionCandidates({
   required List<FileSearchMatchView> files,
   List<FsEntryView> fsEntries = const [],
   List<PlanSummary> plans = const [],
+  List<LocalSkillSummaryView> skills = const [],
+  bool? isSlashQuery,
 }) {
   final qTrim = query.trim();
   final qLower = qTrim.toLowerCase();
-  if (qLower.startsWith('/')) {
-    return [
-      if ('/plan'.startsWith(qLower)) const ComposerMentionItem.slashPlan(),
-    ];
+  final slashMode = isSlashQuery ?? qLower.startsWith('/');
+  if (slashMode) {
+    return buildSlashMentionCandidates(qTrim, skills);
   }
   final fileMode = isFileMentionQuery(query);
   final explicitRoleMode = qLower.startsWith('role:');
@@ -662,18 +884,23 @@ TextEditingValue applyProjectMention(
   String projectName,
 ) => applyMentionToken(value, mention, '@$projectName');
 
-/// Scans [text] for active `@role`, `@project`, `@plan`, `@file` mentions and `/plan` mode.
+/// Scans [text] for active `@role`, `@project`, `@plan`, `@file` mentions and
+/// leading slash commands / local skills.
 ComposerContextMentions extractComposerContextMentions({
   required String text,
   required List<ProjectView> projects,
   required List<RoleView> roles,
   List<PlanSummary> plans = const [],
+  List<LocalSkillSummaryView> skills = const [],
 }) {
   if (text.isEmpty) return const ComposerContextMentions();
-  final isPlanMode = RegExp(
-    r'^\s*/plan(?:\s|$)',
-    caseSensitive: false,
-  ).hasMatch(text);
+  final parsedSlash = parseLeadingSlashInvocation(text, skills: skills);
+  final slashCommand = parsedSlash?.isBuiltin == true
+      ? parsedSlash!.name
+      : null;
+  final matchedSkills = <String>[
+    if (parsedSlash?.isSkill == true) parsedSlash!.name,
+  ];
   final orderedProjects = [...projects]
     ..sort((a, b) => b.name.length.compareTo(a.name.length));
   final orderedRoles = [...roles]
@@ -779,20 +1006,33 @@ ComposerContextMentions extractComposerContextMentions({
     projects: matchedProjects,
     plans: matchedPlans,
     files: matchedFiles,
-    isPlanMode: isPlanMode,
+    slashCommand: slashCommand,
+    skills: matchedSkills,
   );
 }
 
-/// Removes one `@role`, `@project`, `@plan`, `/plan`, or `@file` mention from [text] and normalizes spacing.
+/// Removes one `@role`, `@project`, `@plan`, `/<command>`, `/<skill>`, or
+/// `@file` mention from [text] and normalizes spacing.
 String removeMentionTokenFromText(
   String text, {
   required ComposerMentionKind kind,
   required String target,
 }) {
   if (text.isEmpty) return text;
-  if (kind == ComposerMentionKind.slashCommand) {
+  if (kind == ComposerMentionKind.slashCommand ||
+      kind == ComposerMentionKind.skill) {
+    final tokenName = target.trim().isEmpty
+        ? (kind == ComposerMentionKind.slashCommand ? 'plan' : '')
+        : target.trim();
+    if (tokenName.isEmpty) return text;
     return text
-        .replaceFirst(RegExp(r'^\s*/plan\b\s*', caseSensitive: false), '')
+        .replaceFirst(
+          RegExp(
+            '^\\s*/${RegExp.escape(tokenName)}(?:\\s+|(?=\$))',
+            caseSensitive: false,
+          ),
+          '',
+        )
         .trimLeft();
   }
   if (target.isEmpty) return text;

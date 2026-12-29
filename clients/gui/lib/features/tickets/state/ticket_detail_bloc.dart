@@ -1573,6 +1573,30 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     }
   }
 
+  /// Rewinds [ticketId] to [checkpointId] (or the latest checkpoint when null)
+  /// and returns the [TicketRewindResult] for inline caller feedback.
+  Future<TicketRewindResult> rewindTicketNow({
+    required String ticketId,
+    String? checkpointId,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    final result = await active.rewindTicket(
+      ticketId: ticketId,
+      checkpointId: checkpointId,
+    );
+    if (isClosed || !identical(_client, active)) return result;
+    await _board.refresh(active);
+    if (isClosed || !identical(_client, active)) return result;
+    if (state.openTicketId == ticketId) {
+      add(TicketCheckpointsRequested(ticketId: ticketId));
+    }
+    _connection.clearError();
+    return result;
+  }
+
   Future<void> _onRewindRequested(
     TicketRewindRequested event,
     Emitter<TicketDetailState> emit,
