@@ -467,9 +467,32 @@ class FakeTransport implements SuperAgentTransport {
     return currentHealth;
   }
 
+  final List<({bool includeArchived, List<String>? ticketIds})> ticketQueryLog =
+      [];
+
   @override
-  Future<List<TicketSummary>> tickets() async {
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
     calls.add('tickets');
+    ticketQueryLog.add((
+      includeArchived: includeArchived,
+      ticketIds: ticketIds == null
+          ? null
+          : List<String>.unmodifiable(ticketIds),
+    ));
+    if (ticketIds != null) {
+      final wanted = ticketIds.toSet();
+      return List.unmodifiable(
+        currentTickets.where((t) => wanted.contains(t.id)),
+      );
+    }
+    if (!includeArchived) {
+      return List.unmodifiable(
+        currentTickets.where((t) => !t.phase.isArchived),
+      );
+    }
     return List.unmodifiable(currentTickets);
   }
 

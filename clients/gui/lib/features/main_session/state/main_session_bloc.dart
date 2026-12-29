@@ -248,6 +248,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
   /// Relaxed catch-up interval used when the WebSocket is connected.
   final Duration? connectedPollInterval;
   final RouterSync _routerSync = RouterSync();
+  final Object _routerHistoryPinOwner = Object();
   late final HubSyncCoordinator _sync;
   int _reqCounter = 0;
   int _sessionEpoch = 0;
@@ -633,6 +634,13 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
     );
   }
 
+  void _syncPinnedRouterTicketIds(List<RouterChatEntry> history) {
+    _board.setPinnedTicketIds([
+      for (final item in history)
+        if (item.ticketId != null) item.ticketId!,
+    ], owner: _routerHistoryPinOwner);
+  }
+
   Future<void> _persistRouterHistory() =>
       _connection.currentSession.routerHistoryStorage?.saveRouterHistory(
         _connection.currentSession.hubUrl,
@@ -708,11 +716,13 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
     try {
       late final List<TicketSummary> tickets;
       late final int listVersion;
+      late final bool syncedIncludedArchived;
       late final ConversationSnapshot conversation;
       await Future.wait([
         _board.refresh(ticketRepo).then((value) {
           tickets = value;
           listVersion = _board.listVersion;
+          syncedIncludedArchived = _board.archivedLoaded;
         }),
         (isInitialLoad
                 ? _loadConversation(convRepo, limit: initialPageSize)
@@ -747,7 +757,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       );
       final convPolled = await _routerSync.pollConversationWorkingTickets(
         ticketRepo,
-        tickets,
+        reconciled.tickets,
         nextConversationItems,
         reconciled.activities,
         alreadyPolledTicketIds: {
@@ -756,10 +766,6 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
         },
       );
       if (isClosed || epoch != _sessionEpoch) return;
-      if (!identical(convPolled.tickets, tickets)) {
-        _board.replaceTickets(convPolled.tickets, ifVersion: listVersion);
-      }
-      _board.applyActivityChanges(startActivities, convPolled.activities);
       final List<RouterChatEntry> nextRouterHistory;
       if (_historyClearEpoch != clearEpoch) {
         // A concurrent MainSessionHistoryCleared ran while sync was in flight;
@@ -805,6 +811,32 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
             if (seenIds.add(current.requestId)) current,
         ];
       }
+      _syncPinnedRouterTicketIds(nextRouterHistory);
+      if (!identical(convPolled.tickets, tickets)) {
+        if (_board.listVersion == listVersion) {
+          _board.replaceTickets(
+            convPolled.tickets,
+            ifVersion: listVersion,
+            includedArchived: syncedIncludedArchived,
+          );
+        } else {
+          final historyTicketIds = {
+            for (final item in nextRouterHistory)
+              if (item.ticketId != null) item.ticketId!,
+          };
+          final hydratedMissing = [
+            for (final t in reconciled.tickets)
+              if (t.phase.isArchived &&
+                  historyTicketIds.contains(t.id) &&
+                  _board.state.summaryById(t.id) == null)
+                t,
+          ];
+          if (hydratedMissing.isNotEmpty) {
+            _board.upsertTickets(hydratedMissing);
+          }
+        }
+      }
+      _board.applyActivityChanges(startActivities, convPolled.activities);
       emit(
         state.copyWith(
           routerHistory: nextRouterHistory,
@@ -834,6 +866,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
   void _onReset(_MainSessionReset event, Emitter<MainSessionState> emit) {
     _sessionEpoch++;
     _routerSync.reset();
+    _syncPinnedRouterTicketIds(const []);
     emit(const MainSessionState());
   }
 
@@ -983,6 +1016,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
                 if (item.requestId != reqId) item,
             ]
           : _replaceHistoryEntry(state.routerHistory, reqId, updatedEntry);
+      _syncPinnedRouterTicketIds(nextHistory);
       emit(
         state.copyWith(
           sending: false,
@@ -1128,6 +1162,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
   ) async {
     _historyClearEpoch++;
     _routerSync.pruneEntryCursors(const <String>{});
+    _syncPinnedRouterTicketIds(const []);
     emit(state.copyWith(routerHistory: const []));
     _connection.clearError();
     await _persistRouterHistory();
@@ -1175,9 +1210,16 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       if (epoch != _sessionEpoch) return;
       final openTicketId = _detail.state.openTicketId;
       var polledTickets = startTickets;
+      var polledIncludedArchived = _board.archivedLoaded;
       if (conversationAdvanced) {
         try {
-          polledTickets = await ticketRepo.tickets();
+          final fetchIncludeArchived = _board.shouldIncludeArchived;
+          polledTickets = _board.preservePinnedTickets(
+            await ticketRepo.tickets(includeArchived: fetchIncludeArchived),
+            includedArchived: fetchIncludeArchived,
+            previousById: prevTicketsById,
+          );
+          polledIncludedArchived = fetchIncludeArchived;
         } catch (_) {}
       }
 
@@ -1269,8 +1311,32 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
         state.routerHistory,
       );
 
+      if (historyChanged) {
+        _syncPinnedRouterTicketIds(prunedHistory);
+      }
       if (!identical(convPolled.tickets, startTickets)) {
-        _board.replaceTickets(convPolled.tickets, ifVersion: startListVersion);
+        if (_board.listVersion == startListVersion) {
+          _board.replaceTickets(
+            convPolled.tickets,
+            ifVersion: startListVersion,
+            includedArchived: polledIncludedArchived,
+          );
+        } else {
+          final historyTicketIds = {
+            for (final item in prunedHistory)
+              if (item.ticketId != null) item.ticketId!,
+          };
+          final hydratedMissing = [
+            for (final t in historyPoll.tickets)
+              if (t.phase.isArchived &&
+                  historyTicketIds.contains(t.id) &&
+                  _board.state.summaryById(t.id) == null)
+                t,
+          ];
+          if (hydratedMissing.isNotEmpty) {
+            _board.upsertTickets(hydratedMissing);
+          }
+        }
       }
       _board.applyActivityChanges(startActivities, convPolled.activities);
       if (historyChanged) {
@@ -1290,6 +1356,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
 
   @override
   Future<void> close() async {
+    _syncPinnedRouterTicketIds(const []);
     await _sync.dispose();
     return super.close();
   }

@@ -411,7 +411,7 @@ export async function close(api: Client, o: Opts, rest: string[]): Promise<numbe
   const ticketId = rest[0]
   if (process.stdin.isTTY && !o.yes && !o.force) {
     try {
-      const { tickets } = await api.call('tickets')
+      const { tickets } = await api.call('tickets', { ticketIds: [ticketId] })
       const target = (tickets as { id: string; phase: string }[]).find((t) => t.id === ticketId)
       if (target && (target.phase === 'working' || target.phase === 'working/queued')) {
         const ok = await confirmPrompt(

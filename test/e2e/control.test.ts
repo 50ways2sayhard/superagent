@@ -140,8 +140,9 @@ test(
     const archived = await sa(['archive', ticket, '--reason', 'done'], m.env)
     assert.equal(archived.code, 0, archived.err + hub.log())
     assert.match(archived.out, new RegExp(`${ticket}\\s+archived`))
+    assert.doesNotMatch((await sa(['tickets'], m.env)).out, new RegExp(ticket))
     assert.match(
-      (await sa(['tickets'], m.env)).out,
+      (await sa(['tickets', '--all'], m.env)).out,
       new RegExp(`${ticket}\\s+archived\\s+ended=ready\\s+archived=done`),
     )
 

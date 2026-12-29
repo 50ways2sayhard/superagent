@@ -177,6 +177,41 @@ export const ticketRoutes: Record<string, RouteDef> = {
   },
   tickets: {
     run: async (d, user, b) => {
+      const MAX_TICKET_IDS = 500
+      let includeArchived = false
+      if (
+        b?.includeArchived !== undefined &&
+        b.includeArchived !== null &&
+        b.includeArchived !== ''
+      ) {
+        if (typeof b.includeArchived === 'boolean') {
+          includeArchived = b.includeArchived
+        } else if (b.includeArchived === 'true' || b.includeArchived === '1') {
+          includeArchived = true
+        } else if (b.includeArchived === 'false' || b.includeArchived === '0') {
+          includeArchived = false
+        } else {
+          return fail(400, 'includeArchived must be a boolean')
+        }
+      }
+      let ticketIds: string[] | undefined
+      if (b?.ticketIds !== undefined && b.ticketIds !== null) {
+        if (!Array.isArray(b.ticketIds)) {
+          return fail(400, 'ticketIds must be an array of ticket IDs')
+        }
+        if (b.ticketIds.length > MAX_TICKET_IDS) {
+          return fail(400, `ticketIds must contain at most ${MAX_TICKET_IDS} IDs`)
+        }
+        const normalized: string[] = []
+        for (const raw of b.ticketIds) {
+          if (typeof raw !== 'string') {
+            return fail(400, 'ticketIds must contain only strings')
+          }
+          const trimmed = raw.trim()
+          if (trimmed) normalized.push(trimmed)
+        }
+        ticketIds = normalized
+      }
       const phase = requireNonEmpty(b?.phase)
       const project = requireNonEmpty(b?.project)
       const search = requireNonEmpty(b?.search)
@@ -188,6 +223,8 @@ export const ticketRoutes: Record<string, RouteDef> = {
       }
       const filter: TicketFilter = {
         ...(canGlobalDebug(user) ? {} : { initiator: user.login }),
+        ...(includeArchived ? { includeArchived: true } : {}),
+        ...(ticketIds !== undefined ? { ticketIds } : {}),
         ...(phase ? { phase } : {}),
         ...(project ? { project } : {}),
         ...(search ? { search } : {}),

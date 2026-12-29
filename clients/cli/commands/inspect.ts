@@ -11,7 +11,7 @@ import type { Opts } from '../options.ts'
 export async function tickets(api: Client, o: Opts, rest: string[] = []): Promise<number> {
   if (rest.length > 0) {
     throw new UsageError(
-      'superagent ticket list [--active] [--project <name>] [--phase <phase>] [--search <text>] [--limit <n>] [--json]',
+      'superagent ticket list [--active] [--all] [--project <name>] [--phase <phase>] [--search <text>] [--limit <n>] [--json]',
     )
   }
   let limit: number | undefined
@@ -22,13 +22,24 @@ export async function tickets(api: Client, o: Opts, rest: string[] = []): Promis
     }
     limit = parsed
   }
+  const phases = o.phase
+    ? new Set(
+        o.phase
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean),
+      )
+    : undefined
+  const includeArchived = Boolean(o.all || phases?.has('archived'))
   const payload: Record<string, unknown> = {
+    ...(includeArchived ? { includeArchived: true } : {}),
     ...(o.phase ? { phase: o.phase } : {}),
     ...(o.project ? { project: o.project } : {}),
     ...(o.search ? { search: o.search } : {}),
     ...(!o.active && limit !== undefined ? { limit } : {}),
   }
-  const { tickets: rawTickets } = await api.call('tickets', payload)
+  const { tickets: rawTickets } =
+    Object.keys(payload).length > 0 ? await api.call('tickets', payload) : await api.call('tickets')
   let filtered = rawTickets as {
     id: string
     phase: string

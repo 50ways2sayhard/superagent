@@ -650,6 +650,9 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   db.exec('CREATE INDEX IF NOT EXISTS plan_project_id ON plan (project_id)')
   db.exec('CREATE INDEX IF NOT EXISTS ticket_plan ON ticket (plan_id)')
   db.exec(
+    'CREATE INDEX IF NOT EXISTS ticket_unarchived_created_id ON ticket (created_at, id) WHERE archived IS NULL',
+  )
+  db.exec(
     'CREATE INDEX IF NOT EXISTS ticket_ended_unarchived ON ticket (id, created_at) WHERE ended IS NOT NULL AND archived IS NULL',
   )
   db.exec(
