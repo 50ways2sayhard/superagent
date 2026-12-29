@@ -272,8 +272,9 @@ test('work no profile may take goes to the asker with the reasons, and nothing r
   assert.equal(ticket.phase, 'person/answer')
   assert.match(
     github.comments.at(-1)!.body,
-    /No profile on this machine may take .*provider_not_allowed/,
+    /本机暂无可用的执行器承接工单 .*模型服务商不符合当前数据安全级别要求/,
   )
+  assert.doesNotMatch(github.comments.at(-1)!.body, /provider_not_allowed/)
   assert.equal(agent.starts.length, 0)
   await hub.close()
 })

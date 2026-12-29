@@ -38,6 +38,7 @@ import {
   type Ctx,
 } from './context.ts'
 import { journal } from '../store/journal.ts'
+import { formatNotAllowlistedNotice, formatRoleUnplacedNotice } from './copy.ts'
 import { providerAllowed } from './placement.ts'
 import { supersedePendingRelays } from './reports.ts'
 
@@ -104,7 +105,7 @@ export function receive(c: Ctx, event: SourceEvent): Disposition {
               triggerId: trigger.id,
               ...(to ? { to } : {}),
               status: 'failed',
-              text: `账号 ${trigger.actor.login} 当前不在允许执行任务的名单中，请联系管理员在 allowlist 中放行。`,
+              text: formatNotAllowlistedNotice(trigger.actor.login),
             },
             c.notifyChange,
           )
@@ -222,7 +223,7 @@ export function receive(c: Ctx, event: SourceEvent): Disposition {
           triggerId: trigger.id,
           ...(to ? { to } : {}),
           status: 'failed',
-          text: `账号 ${trigger.actor.login} 当前不在允许执行任务的名单中，请联系管理员在 allowlist 中放行。`,
+          text: formatNotAllowlistedNotice(trigger.actor.login),
         },
         c.notifyChange,
       )
@@ -442,7 +443,7 @@ export function raiseDataClass(c: Ctx, ticketId: string, trigger: Trigger) {
         { ticketId },
         { role: roleCfg.name, reason: 'provider_not_allowed' },
       )
-      const msg = `Role ${roleCfg.name} may not take ${ticketId} (provider_not_allowed). Update the role settings and reply to try again.`
+      const msg = formatRoleUnplacedNotice(roleCfg.name, ticketId, 'provider_not_allowed')
       enqueueReply(c, ticketId, ticketChannel(c, ticketId), msg, { skipConversation: true })
       appendConversation(
         c.db,

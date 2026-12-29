@@ -42,7 +42,10 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const r = d.reopenTicket(ticketId, user, thread)
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can reopen it')
-      if (r === 'open') return fail(409, 'that ticket is still open; use superagent reply')
+      if (r === 'open')
+        return fail(409, 'that ticket is still open; use superagent reply', {
+          code: 'TICKET_ALREADY_OPEN',
+        })
       return submitClientReply(d, user, { ...b, ticketId, requestId: req.value })
     },
   },
@@ -54,7 +57,8 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const r = d.stopTicket(id, user, b.reason ? String(b.reason) : undefined)
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can stop it')
-      if (r === 'ended') return fail(409, 'that ticket has already ended')
+      if (r === 'ended')
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
       return { ticketId: id, status: 'stopped', phase: 'person/answer' }
     },
   },
@@ -66,8 +70,10 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const r = d.retryTicket(id, user)
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can retry it')
-      if (r === 'ended') return fail(409, 'that ticket has already ended')
-      if (r === 'busy') return fail(409, 'that ticket is already running or queued')
+      if (r === 'ended')
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
+      if (r === 'busy')
+        return fail(409, 'that ticket is already running or queued', { code: 'TICKET_BUSY' })
       return { ticketId: id, status: 'retried', phase: d.inspect.ticket(id)?.phase ?? 'working' }
     },
   },
@@ -78,7 +84,8 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const r = d.closeTicket(ticketId, user, b.reason ? String(b.reason) : undefined)
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can close it')
-      if (r === 'ended') return fail(409, 'that ticket has already ended')
+      if (r === 'ended')
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
       return {}
     },
   },
@@ -106,6 +113,37 @@ export const ticketRoutes: Record<string, RouteDef> = {
         return fail(403, 'only the person who asked or an admin can unarchive it')
       if (r === 'not_archived') return fail(409, 'that ticket is not archived')
       return {}
+    },
+  },
+  'tickets/checkpoints': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!d.listCheckpoints) return fail(501, 'checkpoints are not enabled on this hub')
+      const res = await d.listCheckpoints(ticketId, user)
+      if (!res.ok) return fail(res.status, res.error)
+      return {
+        ticketId: res.ticketId,
+        isGitWorkspace: res.isGitWorkspace,
+        hasUncommittedChanges: res.hasUncommittedChanges,
+        checkpoints: res.checkpoints,
+      }
+    },
+  },
+  'tickets/rewind': {
+    run: async (d, user, b) => {
+      const ticketId = requireNonEmpty(b?.ticketId) ?? requireNonEmpty(b?.ref)
+      if (!ticketId) return fail(400, 'ticketId is required')
+      if (!d.rewindTicket) return fail(501, 'checkpoints are not enabled on this hub')
+      const checkpointId = requireNonEmpty(b?.checkpointId)
+      const res = await d.rewindTicket(ticketId, checkpointId, user)
+      if (!res.ok) return fail(res.status, res.error)
+      return {
+        ok: true,
+        ticketId: res.ticketId,
+        restoredCheckpoint: res.restoredCheckpoint,
+        safetyCheckpoint: res.safetyCheckpoint,
+      }
     },
   },
   tickets: {
