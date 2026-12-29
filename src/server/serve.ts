@@ -647,7 +647,7 @@ export async function serve(
   )
   if (mainSessionStatus === 'degraded') {
     console.error(
-      `warning: hub started without main_session (${degradedReasons.join(', ')}) — conversational routing, role sessions, and /plan are disabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY (or configure ~/.pi/agent/models.json), re-run \`superagent init --force\`, and restart the hub.`,
+      `warning: hub started without an active AI provider — conversational routing, role sessions, and /plan are disabled. Set ANTHROPIC_API_KEY or OPENAI_API_KEY (or configure ~/.pi/agent/models.json) and run \`superagent setup\` to enable them without restarting or rotating tokens.`,
     )
   }
   return {
@@ -824,7 +824,7 @@ function localRunner(runnerPath?: string): Runner {
     const r = loadRunnerConfig(runnerPath, { allowEmpty: true })
     if (r.config.profiles.length === 0) {
       console.error(
-        `warning: no worker profiles in ${runnerPath} — install claude, codex, or pi and re-run \`superagent init --force\`, or add a profile manually`,
+        `warning: no worker profiles in ${runnerPath} — install claude, codex, or pi and run \`superagent setup\`, or add a profile manually`,
       )
       return new Runner({
         agent: UNCONFIGURED_AGENT,

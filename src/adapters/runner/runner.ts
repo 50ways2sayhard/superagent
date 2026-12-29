@@ -59,7 +59,7 @@ export const UNCONFIGURED_AGENT: AgentAdapter = {
     yield {
       type: 'error',
       message:
-        'No agent CLI configured on this machine — install claude, codex, or pi and re-run `superagent init --force`.',
+        'No agent CLI configured on this machine — install claude, codex, or pi and run `superagent setup`.',
       kind: 'environment',
     }
   },

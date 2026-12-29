@@ -1,14 +1,27 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { parse } from 'yaml'
+import { ApiError, Client, UsageError } from '../../clients/cli/client.ts'
+import type { HiddenInputStream } from '../../clients/cli/commands/admin.ts'
+import { isLoopbackHubUrl, setup } from '../../clients/cli/commands/setup.ts'
+import { parse as parseCliArgs } from '../../clients/cli/options.ts'
 import { loadHubConfig } from '../../src/config/hub.ts'
 import { serve } from '../../src/server/serve.ts'
 import { background, freePort, machine, sa, waitFor } from '../support/e2e.ts'
+import { tempDir } from '../support/tmp.ts'
 
 const fakeClaude = `#!/usr/bin/env node
 if (process.argv.includes('--version')) { console.log('2.1.311 (Claude Code)'); process.exit(0) }
@@ -269,8 +282,11 @@ test('init without credentials prints degraded warning, reports degradedReasons 
 
   const cliRes = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], cleanEnv)
   assert.equal(cliRes.code, 0, cliRes.err)
-  assert.match(cliRes.out, /warning:.*main_session is disabled/i)
+  assert.match(cliRes.out, /warning:.*no AI provider credentials configured/i)
   assert.match(cliRes.out, /ANTHROPIC_API_KEY|OPENAI_API_KEY/)
+  assert.match(cliRes.out, /superagent setup/)
+  assert.doesNotMatch(cliRes.out, /main_session|no_provider_credentials|superagent init --force/)
+  assert.doesNotMatch(cliRes.out, /superagent ask/)
 
   const jsonRes = await sa(
     ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
@@ -281,8 +297,28 @@ test('init without credentials prints degraded warning, reports degradedReasons 
   assert.equal(parsed.mainSession, null)
   assert.equal(parsed.mainSessionStatus, 'degraded')
   assert.deepEqual(parsed.degradedReasons, ['no_provider_credentials'])
+  assert.equal(parsed.ready, false)
+  assert.equal(parsed.readiness?.ready, false)
+  assert.equal(parsed.readiness?.status, 'degraded')
+  assert.equal(parsed.readiness?.hasAgents, true)
+  assert.equal(parsed.readiness?.hasProviderCredentials, false)
+  assert.deepEqual(parsed.readiness?.missing, ['provider_credentials'])
+  assert.ok(
+    Array.isArray(parsed.remediation) &&
+      parsed.remediation.some((step: string) => /superagent setup/.test(step)),
+  )
 
   // SA_INIT_NO_MAIN_SESSION suppresses main_session even when API keys exist.
+  const optOutPlain = await sa(['init', '--admin', 'me', '--force', '--no-start', '--no-project'], {
+    ...cleanEnv,
+    ANTHROPIC_API_KEY: 'sk-ant-ignored',
+    SA_INIT_NO_MAIN_SESSION: '1',
+  })
+  assert.equal(optOutPlain.code, 0, optOutPlain.err)
+  assert.doesNotMatch(optOutPlain.out, /main_session_disabled_by_env|superagent init --force/)
+  assert.doesNotMatch(optOutPlain.out, /superagent ask/)
+  assert.match(optOutPlain.out, /superagent setup/)
+
   const optOutRes = await sa(
     ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
     {
@@ -296,6 +332,8 @@ test('init without credentials prints degraded warning, reports degradedReasons 
   assert.equal(optOutJson.mainSession, null)
   assert.equal(optOutJson.mainSessionStatus, 'degraded')
   assert.deepEqual(optOutJson.degradedReasons, ['main_session_disabled_by_env'])
+  assert.equal(optOutJson.ready, false)
+  assert.equal(optOutJson.readiness?.status, 'degraded')
 })
 
 test('interactive init inside a git repo registers project, starts daemon, and allows immediate ask', async (t) => {
@@ -321,7 +359,8 @@ test('interactive init inside a git repo registers project, starts daemon, and a
   assert.match(r.out, /project:\s+demo-repo/)
   assert.match(r.out, /daemon:\s+started on/)
   assert.doesNotMatch(r.out, /superagent serve/)
-  assert.match(r.out, /superagent ask/)
+  assert.doesNotMatch(r.out, /superagent ask/)
+  assert.match(r.out, /superagent setup/)
 
   const projectsYaml = parse(readFileSync(join(m.dir, 'projects.yaml'), 'utf8')) as {
     projects: { name: string; kind: string; path: string }[]
@@ -473,7 +512,11 @@ test('init outside a git repo prints superagent projects add hint before superag
   const nonGitDir = join(m.root, 'plain-dir')
   mkdirSync(nonGitDir, { recursive: true })
 
-  const r = await sa(['init', '--admin', 'me', '--no-start'], m.env, nonGitDir)
+  const r = await sa(
+    ['init', '--admin', 'me', '--no-start'],
+    { ...m.env, ANTHROPIC_API_KEY: 'sk-ant-ready-test-key' },
+    nonGitDir,
+  )
   assert.equal(r.code, 0, r.err)
   const addIdx = r.out.indexOf('superagent projects add <path>')
   const askIdx = r.out.indexOf('superagent ask ')
@@ -789,4 +832,707 @@ test('init --force --port <other> pre-probes target port before stopping a healt
   assert.match(forceOtherJson.daemonError, /already in use/i)
   assert.equal(forceOtherJson.restartRequired, true)
   assert.doesNotThrow(() => process.kill(managedPid, 0))
+})
+
+test('degraded init with no agent CLIs or provider keys uses plain language, omits ask, and reports readiness in --json', async (t) => {
+  const m = machine(t, {})
+  const cleanEnv = { ...m.env }
+  delete cleanEnv.ANTHROPIC_API_KEY
+  delete cleanEnv.OPENAI_API_KEY
+
+  const plain = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], cleanEnv)
+  assert.equal(plain.code, 0, plain.err)
+  assert.match(plain.out, /no agent CLI found/i)
+  assert.match(plain.out, /no AI provider credentials configured/i)
+  assert.match(plain.out, /superagent setup/)
+  assert.doesNotMatch(plain.out, /superagent ask/)
+  assert.doesNotMatch(plain.out, /superagent init --force/)
+  assert.doesNotMatch(plain.out, /main_session|no_provider_credentials/)
+
+  const jsonRes = await sa(
+    ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
+    cleanEnv,
+  )
+  assert.equal(jsonRes.code, 0, jsonRes.err)
+  const parsed = JSON.parse(jsonRes.out)
+  assert.equal(parsed.ready, false)
+  assert.deepEqual(parsed.readiness, {
+    ready: false,
+    status: 'degraded',
+    hasAgents: false,
+    hasProviderCredentials: false,
+    missing: ['agent_cli', 'provider_credentials'],
+  })
+  assert.ok(Array.isArray(parsed.remediation) && parsed.remediation.length >= 2)
+  assert.ok(parsed.remediation.some((step: string) => /superagent setup/.test(step)))
+})
+
+test('ready init with both agent CLI and provider key prints superagent ask and ready status in --json', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const readyEnv = { ...m.env, ANTHROPIC_API_KEY: 'sk-ant-ready-check-key' }
+
+  const plain = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-start', '--no-project'],
+    readyEnv,
+  )
+  assert.equal(plain.code, 0, plain.err)
+  assert.match(plain.out, /superagent ask "write hello\.py"/)
+  assert.doesNotMatch(plain.out, /superagent setup/)
+
+  const jsonRes = await sa(
+    [
+      'init',
+      '--admin',
+      'me',
+      '--port',
+      String(port),
+      '--force',
+      '--no-start',
+      '--no-project',
+      '--json',
+    ],
+    readyEnv,
+  )
+  assert.equal(jsonRes.code, 0, jsonRes.err)
+  const parsed = JSON.parse(jsonRes.out)
+  assert.equal(parsed.ready, true)
+  assert.deepEqual(parsed.readiness, {
+    ready: true,
+    status: 'ready',
+    hasAgents: true,
+    hasProviderCredentials: true,
+    missing: [],
+  })
+  assert.deepEqual(parsed.remediation, [])
+})
+
+test('superagent setup activates provider credentials from env and refreshes worker CLIs without rotating admin token', async (t) => {
+  const m = machine(t, {})
+  const port = await freePort()
+  const cleanEnv = { ...m.env }
+  delete cleanEnv.ANTHROPIC_API_KEY
+  delete cleanEnv.OPENAI_API_KEY
+
+  t.after(async () => {
+    await sa(['daemon', 'stop', '--dir', m.dir], cleanEnv)
+  })
+
+  // 1. Start degraded hub (no agents, no API keys).
+  const initRes = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-project'],
+    cleanEnv,
+  )
+  assert.equal(initRes.code, 0, initRes.err)
+  assert.doesNotMatch(initRes.out, /superagent ask/)
+  assert.match(initRes.out, /superagent setup/)
+
+  const hubYamlBefore = parse(readFileSync(join(m.dir, 'hub.yaml'), 'utf8')) as {
+    admin: { login: string; token_sha256: string }
+  }
+  const clientBefore = JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')) as {
+    hub: string
+    token: string
+  }
+
+  // Verify degraded hub log uses plain language and recommends superagent setup instead of init --force.
+  const hubLog = readFileSync(join(m.dir, 'hub.log'), 'utf8')
+  assert.match(hubLog, /without an active AI provider/i)
+  assert.match(hubLog, /superagent setup/)
+  assert.doesNotMatch(hubLog, /superagent init --force/)
+
+  // 2. Install a local agent CLI (claude) after init, then run `superagent setup` without API keys.
+  const binDir = join(m.root, 'bin')
+  writeFileSync(join(binDir, 'claude'), fakeClaude)
+  chmodSync(join(binDir, 'claude'), 0o755)
+
+  const agentSetup = await sa(['setup', '--json'], cleanEnv)
+  assert.equal(agentSetup.code, 0, agentSetup.err)
+  const agentJson = JSON.parse(agentSetup.out)
+  assert.equal(agentJson.addedAgents.length, 1)
+  assert.equal(agentJson.addedAgents[0].id, 'claude')
+  assert.equal(agentJson.ready, false)
+  assert.doesNotMatch(agentSetup.out + agentSetup.err, /previous admin token|restartRequired/i)
+
+  const workersAfterAgent = parse(readFileSync(join(m.dir, 'workers.yaml'), 'utf8')) as {
+    profiles: { id: string; agent: string }[]
+  }
+  assert.deepEqual(
+    workersAfterAgent.profiles.map((p) => p.id),
+    ['claude'],
+  )
+
+  // Admin token hash in hub.yaml and client.json token must be unchanged.
+  const hubYamlAfterAgent = parse(readFileSync(join(m.dir, 'hub.yaml'), 'utf8')) as {
+    admin: { login: string; token_sha256: string }
+  }
+  assert.equal(hubYamlAfterAgent.admin.token_sha256, hubYamlBefore.admin.token_sha256)
+  assert.equal(JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')).token, clientBefore.token)
+
+  // 3. Export ANTHROPIC_API_KEY and run `superagent setup` to activate the running Hub non-destructively.
+  const secretKey = 'sk-ant-setup-secret-never-echo-9999'
+  const credSetup = await sa(['setup'], { ...cleanEnv, ANTHROPIC_API_KEY: secretKey })
+  assert.equal(credSetup.code, 0, credSetup.err)
+  assert.match(credSetup.out, /activated anthropic\/claude-sonnet-4-5/)
+  assert.match(credSetup.out, /superagent ask/)
+  assert.doesNotMatch(credSetup.out + credSetup.err, new RegExp(secretKey))
+
+  const hubYamlAfterCred = parse(readFileSync(join(m.dir, 'hub.yaml'), 'utf8')) as {
+    admin: { login: string; token_sha256: string }
+    main_session?: { model?: string }
+  }
+  assert.equal(hubYamlAfterCred.admin.token_sha256, hubYamlBefore.admin.token_sha256)
+  assert.equal(hubYamlAfterCred.main_session?.model, 'anthropic/claude-sonnet-4-5')
+  assert.doesNotMatch(readFileSync(join(m.dir, 'hub.yaml'), 'utf8'), new RegExp(secretKey))
+
+  // Original admin token still authenticates cleanly and /api/v1/health is active.
+  const whoami = await sa(['whoami'], cleanEnv)
+  assert.equal(whoami.code, 0, whoami.err)
+  assert.match(whoami.out, /^me \(admin\)/)
+
+  const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
+  assert.equal(healthRes.status, 200)
+  const health = (await healthRes.json()) as {
+    mainSessionStatus?: string
+    degradedReasons?: string[]
+  }
+  assert.equal(health.mainSessionStatus, 'active')
+  assert.deepEqual(health.degradedReasons, [])
+})
+
+test('superagent setup supports hidden TTY key entry without echoing the secret and handles Ctrl+C', async (t) => {
+  const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
+  const cleanEnv = { ...m.env }
+  delete cleanEnv.ANTHROPIC_API_KEY
+  delete cleanEnv.OPENAI_API_KEY
+
+  const initRes = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-start', '--no-project'],
+    cleanEnv,
+  )
+  assert.equal(initRes.code, 0, initRes.err)
+
+  const clientCfg = JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')) as {
+    hub: string
+    token: string
+  }
+  const cfg = loadHubConfig(join(m.dir, 'hub.yaml'), cleanEnv)
+  const prevHome = process.env.HOME
+  process.env.HOME = m.env.HOME
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+  })
+
+  const served = await serve(cfg, () => {})
+  t.after(() => served.close())
+
+  const api = new Client({ hub: `http://127.0.0.1:${port}`, token: clientCfg.token })
+
+  const makeMockTty = (): HiddenInputStream & EventEmitter & { ready: Promise<void> } => {
+    const ee = new EventEmitter()
+    const ready = new Promise<void>((resolve) => {
+      const onNewListener = (event: string | symbol) => {
+        if (event === 'data') {
+          ee.off('newListener', onNewListener)
+          queueMicrotask(resolve)
+        }
+      }
+      ee.on('newListener', onNewListener)
+    })
+    return Object.assign(ee, {
+      ready,
+      isTTY: true,
+      isRaw: false,
+      setRawMode(mode: boolean) {
+        this.isRaw = mode
+      },
+      resume() {},
+      pause() {},
+    }) as HiddenInputStream & EventEmitter & { ready: Promise<void> }
+  }
+
+  // 1. Ctrl+C during hidden prompt cancels cleanly with exit code 130.
+  const cancelTty = makeMockTty()
+  let cancelOut = ''
+  const cancelPromise = setup(
+    api,
+    parseCliArgs(['setup', '--skip-agents', '--provider', 'anthropic']).values,
+    [],
+    {
+      stdin: cancelTty,
+      stderr: { write: (chunk) => (cancelOut += chunk) },
+      env: {},
+    },
+  )
+  await Promise.race([cancelTty.ready, cancelPromise])
+  cancelTty.emit('data', '\u0003')
+  assert.equal(await cancelPromise, 130)
+  assert.match(cancelOut, /Anthropic API key: /)
+
+  // 2. Hidden TTY entry activates the Hub without echoing the secret key.
+  const tty = makeMockTty()
+  const secretKey = 'sk-ant-tty-hidden-secret-4242'
+  let stderrOut = ''
+  const runPromise = setup(
+    api,
+    parseCliArgs(['setup', '--skip-agents', '--provider', 'anthropic']).values,
+    [],
+    {
+      stdin: tty,
+      stderr: { write: (chunk) => (stderrOut += chunk) },
+      env: {},
+    },
+  )
+  await Promise.race([tty.ready, runPromise])
+  tty.emit('data', `${secretKey}\r`)
+  assert.equal(await runPromise, 0)
+  assert.match(stderrOut, /Anthropic API key: /)
+  assert.equal(stderrOut.includes(secretKey), false)
+
+  const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
+  const health = (await healthRes.json()) as { mainSessionStatus?: string }
+  assert.equal(health.mainSessionStatus, 'active')
+})
+
+function makeMockClient(
+  hub: string,
+  handler: (path: string, body?: unknown) => Promise<unknown> | unknown,
+): { api: Client; calls: Array<{ path: string; body?: unknown }> } {
+  const calls: Array<{ path: string; body?: unknown }> = []
+  const api = {
+    c: { hub, token: 'test-token' },
+    async call<T>(path: string, body?: unknown): Promise<T> {
+      calls.push({ path, body })
+      return (await handler(path, body)) as T
+    },
+  } as unknown as Client
+  return { api, calls }
+}
+
+test('CLI option parser handles dash-prefixed --api-key, secret values matching flag names, and -- stop marker', () => {
+  // Standing rule: secret values starting with '-' must parse as the flag value.
+  const dashKey = parseCliArgs([
+    'setup',
+    '--provider',
+    'anthropic',
+    '--api-key',
+    '-starts-with-dash',
+  ])
+  assert.equal(dashKey.cmd, 'setup')
+  assert.equal(dashKey.values.provider, 'anthropic')
+  assert.equal(dashKey.values['api-key'], '-starts-with-dash')
+
+  // A secret value literally equal to '--token' must not swallow '--api-key' or subsequent flags.
+  const flagLikeApiKey = parseCliArgs(['setup', '--api-key', '--token', '--provider', 'openai'])
+  assert.equal(flagLikeApiKey.values['api-key'], '--token')
+  assert.equal(flagLikeApiKey.values.token, undefined)
+  assert.equal(flagLikeApiKey.values.provider, 'openai')
+
+  // Symmetric case: '--token' whose value is literally '--api-key'.
+  const flagLikeToken = parseCliArgs(['setup', '--token', '--api-key', '--provider', 'openai'])
+  assert.equal(flagLikeToken.values.token, '--api-key')
+  assert.equal(flagLikeToken.values['api-key'], undefined)
+  assert.equal(flagLikeToken.values.provider, 'openai')
+
+  // End-of-options marker '--' stops secret-flag normalization so positionals remain intact.
+  const afterDoubleDash = parseCliArgs(['ask', '--', '--token', 'foo', '--api-key', 'bar'])
+  assert.equal(afterDoubleDash.cmd, 'ask')
+  assert.equal(afterDoubleDash.values.token, undefined)
+  assert.equal(afterDoubleDash.values['api-key'], undefined)
+  assert.deepEqual(afterDoubleDash.positionals, ['ask', '--token', 'foo', '--api-key', 'bar'])
+})
+
+test('superagent setup handles --api-key -starts-with-dash, --api-key-stdin, --agents-only, --skip-agents, and flag conflicts', async () => {
+  const defaultHandler = (path: string, body?: unknown) => {
+    if (path === 'profiles') return { profiles: [] }
+    if (path === 'profiles/save') {
+      const b = body as { profiles: unknown[] }
+      return { profiles: b.profiles }
+    }
+    if (path === 'main-session') return { model: null }
+    if (path === 'main-session/activate') {
+      const b = body as { provider: string; modelId: string; thinkingLevel?: string }
+      return {
+        model: {
+          provider: b.provider,
+          modelId: b.modelId,
+          ...(b.thinkingLevel ? { thinkingLevel: b.thinkingLevel } : {}),
+        },
+        mainSessionStatus: 'active',
+        degradedReasons: [],
+      }
+    }
+    throw new Error(`unexpected call: ${path}`)
+  }
+
+  // 1. Flag conflicts (including empty string --api-key "" via !== undefined).
+  const { api: conflictApi } = makeMockClient('http://127.0.0.1:8787', defaultHandler)
+  await assert.rejects(
+    () => setup(conflictApi, parseCliArgs(['setup', '--agents-only', '--skip-agents']).values),
+    UsageError,
+  )
+  await assert.rejects(
+    () =>
+      setup(
+        conflictApi,
+        parseCliArgs(['setup', '--api-key', 'sk-ant-1', '--api-key-stdin']).values,
+      ),
+    UsageError,
+  )
+  await assert.rejects(
+    () => setup(conflictApi, parseCliArgs(['setup', '--api-key', '', '--api-key-stdin']).values),
+    UsageError,
+  )
+  await assert.rejects(
+    () =>
+      setup(
+        conflictApi,
+        parseCliArgs(['setup', '--agents-only', '--provider', 'anthropic']).values,
+      ),
+    UsageError,
+  )
+  await assert.rejects(
+    () => setup(conflictApi, parseCliArgs(['setup', '--agents-only', '--api-key', '']).values),
+    UsageError,
+  )
+  await assert.rejects(
+    () =>
+      setup(
+        conflictApi,
+        parseCliArgs(['setup', '--skip-agents', '--provider', 'anthropic', '--api-key', '']).values,
+      ),
+    UsageError,
+  )
+  await assert.rejects(
+    () =>
+      setup(
+        conflictApi,
+        parseCliArgs([
+          'setup',
+          '--skip-agents',
+          '--provider',
+          'anthropic',
+          '--model',
+          'openai/gpt-5',
+        ]).values,
+      ),
+    UsageError,
+  )
+
+  // 2. --api-key -starts-with-dash with --skip-agents skips local probing and sends exact key.
+  let probeCalled = false
+  const { api: dashApi, calls: dashCalls } = makeMockClient('http://127.0.0.1:8787', defaultHandler)
+  const dashCode = await setup(
+    dashApi,
+    parseCliArgs([
+      'setup',
+      '--skip-agents',
+      '--provider',
+      'anthropic',
+      '--api-key',
+      '-starts-with-dash',
+      '--json',
+    ]).values,
+    [],
+    {
+      env: {},
+      probeAgents: async () => {
+        probeCalled = true
+        return { found: [], failedProbes: [] }
+      },
+    },
+  )
+  assert.equal(dashCode, 0)
+  assert.equal(probeCalled, false)
+  const dashActivate = dashCalls.find((c) => c.path === 'main-session/activate')
+  assert.deepEqual(dashActivate?.body, {
+    provider: 'anthropic',
+    modelId: 'claude-sonnet-4-5',
+    apiKey: '-starts-with-dash',
+  })
+
+  // 3. --api-key-stdin reads key from stdin and rejects empty stdin.
+  const { api: stdinApi, calls: stdinCalls } = makeMockClient(
+    'http://127.0.0.1:8787',
+    defaultHandler,
+  )
+  await assert.rejects(
+    () =>
+      setup(
+        stdinApi,
+        parseCliArgs(['setup', '--skip-agents', '--provider', 'anthropic', '--api-key-stdin'])
+          .values,
+        [],
+        { env: {}, readStdin: () => '   \n' },
+      ),
+    UsageError,
+  )
+  const stdinCode = await setup(
+    stdinApi,
+    parseCliArgs(['setup', '--skip-agents', '--provider', 'anthropic', '--api-key-stdin', '--json'])
+      .values,
+    [],
+    { env: {}, readStdin: () => '-stdin-dash-secret\n' },
+  )
+  assert.equal(stdinCode, 0)
+  const stdinActivate = stdinCalls.find((c) => c.path === 'main-session/activate')
+  assert.deepEqual(stdinActivate?.body, {
+    provider: 'anthropic',
+    modelId: 'claude-sonnet-4-5',
+    apiKey: '-stdin-dash-secret',
+  })
+
+  // 4. --agents-only saves detected agents and skips main-session/activate even with env key.
+  const { api: agentsOnlyApi, calls: agentsOnlyCalls } = makeMockClient(
+    'http://127.0.0.1:8787',
+    defaultHandler,
+  )
+  const agentsOnlyCode = await setup(
+    agentsOnlyApi,
+    parseCliArgs(['setup', '--agents-only', '--json']).values,
+    [],
+    {
+      env: { ANTHROPIC_API_KEY: 'sk-ant-should-not-activate' },
+      probeAgents: async () => ({
+        found: [
+          {
+            version: '2.0.0',
+            profile: {
+              id: 'claude',
+              agent: 'claude_code',
+              provider: { name: 'anthropic', kind: 'approved_saas' },
+              satisfies: ['coder.high'],
+              bin: '/usr/local/bin/claude',
+            },
+          },
+        ],
+        failedProbes: [],
+      }),
+    },
+  )
+  assert.equal(agentsOnlyCode, 0)
+  assert.ok(agentsOnlyCalls.some((c) => c.path === 'profiles/save'))
+  assert.equal(
+    agentsOnlyCalls.some((c) => c.path === 'main-session/activate'),
+    false,
+  )
+})
+
+test('superagent setup rejects empty modelId for custom provider in interactive TTY prompt', async () => {
+  const { api, calls } = makeMockClient('http://127.0.0.1:8787', (path) => {
+    if (path === 'profiles') return { profiles: [] }
+    if (path === 'main-session') return { model: null }
+    throw new Error(`unexpected call: ${path}`)
+  })
+  const prompts = ['my-custom-provider', '   ']
+  let idx = 0
+  await assert.rejects(
+    () =>
+      setup(api, parseCliArgs(['setup', '--skip-agents']).values, [], {
+        env: { SA_PI_AGENT_DIR: join(tempDir('sa-setup-empty-pi-'), 'pi') },
+        stdin: {
+          isTTY: true,
+          isRaw: false,
+          setRawMode() {},
+          resume() {},
+          pause() {},
+          on() {
+            return this
+          },
+          off() {
+            return this
+          },
+        },
+        stderr: { write() {} },
+        promptLine: async () => prompts[idx++] ?? '',
+      }),
+    /requires a model ID/,
+  )
+  assert.equal(
+    calls.some((c) => c.path === 'main-session/activate'),
+    false,
+  )
+})
+
+test('superagent setup skips client-local probing on remote Hubs, uses runtimes/probe, and respects SA_PI_AGENT_DIR locally', async () => {
+  assert.equal(isLoopbackHubUrl('http://127.0.0.1:8787'), true)
+  assert.equal(isLoopbackHubUrl('http://localhost:8787'), true)
+  assert.equal(isLoopbackHubUrl('http://[::1]:8787'), true)
+  assert.equal(isLoopbackHubUrl('https://hub.example.com:8787'), false)
+  assert.equal(isLoopbackHubUrl('http://10.0.0.5:8787'), false)
+
+  // Prepare a local SA_PI_AGENT_DIR with models.json.
+  const piDir = tempDir('sa-pi-dir-')
+  writeFileSync(
+    join(piDir, 'models.json'),
+    JSON.stringify({
+      providers: {
+        ollama: { baseUrl: 'http://127.0.0.1:11434/v1', models: [{ id: 'qwen3-coder' }] },
+      },
+    }),
+  )
+
+  // 1. Remote Hub: never invokes local probeAgents or local SA_PI_AGENT_DIR; uses Hub runtimes/probe.
+  let localProbeCalled = false
+  const { api: remoteApi, calls: remoteCalls } = makeMockClient(
+    'https://hub.example.com:8787',
+    (path, body) => {
+      if (path === 'profiles') return { profiles: [] }
+      if (path === 'runtimes/probe') {
+        return {
+          runtimes: [
+            { agent: 'claude_code', bin: 'claude', available: true, version: '2.1.0' },
+            { agent: 'codex', bin: 'codex', available: false, error: 'not found' },
+          ],
+        }
+      }
+      if (path === 'profiles/save') {
+        return { profiles: (body as { profiles: unknown[] }).profiles }
+      }
+      if (path === 'main-session') return { model: null }
+      throw new Error(`unexpected call: ${path}`)
+    },
+  )
+  const remoteCode = await setup(remoteApi, parseCliArgs(['setup', '--json']).values, [], {
+    env: { SA_PI_AGENT_DIR: piDir },
+    probeAgents: async () => {
+      localProbeCalled = true
+      return { found: [], failedProbes: [] }
+    },
+  })
+  assert.equal(remoteCode, 0)
+  assert.equal(localProbeCalled, false)
+  assert.ok(remoteCalls.some((c) => c.path === 'runtimes/probe'))
+  const savedProfiles = remoteCalls.find((c) => c.path === 'profiles/save')?.body as {
+    profiles: Array<{ id: string; bin?: string }>
+  }
+  assert.deepEqual(
+    savedProfiles.profiles.map((p) => ({ id: p.id, bin: p.bin })),
+    [{ id: 'claude', bin: 'claude' }],
+  )
+  // Must not have activated local pi models.json on remote Hub.
+  assert.equal(
+    remoteCalls.some((c) => c.path === 'main-session/activate'),
+    false,
+  )
+
+  // 2. Remote Hub returning 501 from runtimes/probe degrades gracefully.
+  const { api: remote501Api } = makeMockClient('https://hub.example.com:8787', (path) => {
+    if (path === 'profiles') return { profiles: [] }
+    if (path === 'runtimes/probe') throw new ApiError(501, 'runtime probing is not enabled')
+    if (path === 'main-session') return { model: { provider: 'anthropic', modelId: 'claude-4' } }
+    throw new Error(`unexpected call: ${path}`)
+  })
+  const remote501Code = await setup(remote501Api, parseCliArgs(['setup', '--json']).values, [], {
+    env: {},
+  })
+  assert.equal(remote501Code, 0)
+
+  // 3. Local loopback Hub respects deps.env.SA_PI_AGENT_DIR when auto-activating pi default.
+  const { api: localPiApi, calls: localPiCalls } = makeMockClient(
+    'http://127.0.0.1:8787',
+    (path, body) => {
+      if (path === 'profiles') return { profiles: [] }
+      if (path === 'main-session') return { model: null }
+      if (path === 'main-session/activate') {
+        const b = body as { provider: string; modelId: string }
+        return {
+          model: { provider: b.provider, modelId: b.modelId },
+          mainSessionStatus: 'active',
+          degradedReasons: [],
+        }
+      }
+      throw new Error(`unexpected call: ${path}`)
+    },
+  )
+  const localPiCode = await setup(
+    localPiApi,
+    parseCliArgs(['setup', '--skip-agents', '--json']).values,
+    [],
+    { env: { SA_PI_AGENT_DIR: piDir } },
+  )
+  assert.equal(localPiCode, 0)
+  const piActivate = localPiCalls.find((c) => c.path === 'main-session/activate')
+  assert.deepEqual(piActivate?.body, { provider: 'ollama', modelId: 'qwen3-coder' })
+})
+
+test('superagent setup does not infer openai from sk- when --base-url or --api is passed, and reuses active model for --thinking-level only', async () => {
+  const { api, calls } = makeMockClient('http://127.0.0.1:8787', (path, body) => {
+    if (path === 'profiles') return { profiles: [] }
+    if (path === 'main-session') {
+      return { model: { provider: 'anthropic', modelId: 'claude-sonnet-4-5' } }
+    }
+    if (path === 'main-session/activate') {
+      const b = body as { provider: string; modelId: string; thinkingLevel?: string }
+      return {
+        model: {
+          provider: b.provider,
+          modelId: b.modelId,
+          ...(b.thinkingLevel ? { thinkingLevel: b.thinkingLevel } : {}),
+        },
+        mainSessionStatus: 'active',
+        degradedReasons: [],
+      }
+    }
+    throw new Error(`unexpected call: ${path}`)
+  })
+
+  // 1. --base-url + sk-... without --provider must NOT infer openai.
+  await assert.rejects(
+    () =>
+      setup(
+        api,
+        parseCliArgs([
+          'setup',
+          '--skip-agents',
+          '--base-url',
+          'https://proxy.example.com/v1',
+          '--api-key',
+          'sk-custom-proxy-key',
+          '--model',
+          'custom-model',
+        ]).values,
+        [],
+        { env: {} },
+      ),
+    UsageError,
+  )
+
+  // 2. --api + sk-... without --provider must NOT infer openai.
+  await assert.rejects(
+    () =>
+      setup(
+        api,
+        parseCliArgs([
+          'setup',
+          '--skip-agents',
+          '--api',
+          'openai-completions',
+          '--api-key',
+          'sk-custom-proxy-key',
+          '--model',
+          'custom-model',
+        ]).values,
+        [],
+        { env: {} },
+      ),
+    UsageError,
+  )
+
+  // 3. --thinking-level alone reuses the currently active model without prompting.
+  const code = await setup(
+    api,
+    parseCliArgs(['setup', '--skip-agents', '--thinking-level', 'high', '--json']).values,
+    [],
+    { env: {} },
+  )
+  assert.equal(code, 0)
+  const activate = calls.find((c) => c.path === 'main-session/activate')
+  assert.deepEqual(activate?.body, {
+    provider: 'anthropic',
+    modelId: 'claude-sonnet-4-5',
+    thinkingLevel: 'high',
+  })
 })

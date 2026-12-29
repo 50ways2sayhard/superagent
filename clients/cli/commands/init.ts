@@ -18,6 +18,7 @@ import { homedir, userInfo } from 'node:os'
 import { basename, delimiter, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 import { tokenHash } from '../../../src/protocol/auth.ts'
+import type { ProfileInfo, RuntimeProbeResult } from '../../../src/protocol/assignment.ts'
 import type { MainSessionStatus } from '../../../src/protocol/health.ts'
 import { adapterFor, expandHome } from '../../../src/adapters/runner/runtime.ts'
 import { discoverEnvProviders } from '../../../src/adapters/sessions/shared/models.ts'
@@ -60,14 +61,41 @@ const AGENTS = [
   },
 ] as const
 
-interface PiDiscovery {
+export interface PiDiscovery {
   provider: string
   model: string
   kind: 'local' | 'approved_saas' | 'private'
 }
 
-function discoverPiDefault(): PiDiscovery | undefined {
-  const agentDir = join(homedir(), '.pi', 'agent')
+export interface DetectedAgent {
+  profile: ProfileInfo
+  version: string
+}
+
+export interface FailedAgentProbe {
+  bin: string
+  reason: string
+}
+
+export interface AgentProbeResult {
+  found: DetectedAgent[]
+  failedProbes: FailedAgentProbe[]
+  piCfg?: PiDiscovery
+}
+
+function expandHomeWithEnv(p: string, env: Record<string, string | undefined>): string {
+  const home = env.HOME?.trim() || homedir()
+  if (p === '~') return home
+  if (p.startsWith('~/') || p.startsWith('~\\')) return join(home, p.slice(2))
+  return p
+}
+
+export function discoverPiDefault(
+  env: Record<string, string | undefined> = process.env,
+): PiDiscovery | undefined {
+  const agentDir = env.SA_PI_AGENT_DIR?.trim()
+    ? expandHomeWithEnv(env.SA_PI_AGENT_DIR.trim(), env)
+    : join(env.HOME?.trim() || homedir(), '.pi', 'agent')
   const modelsPath = join(agentDir, 'models.json')
   if (!existsSync(modelsPath)) return undefined
   try {
@@ -103,6 +131,84 @@ function discoverPiDefault(): PiDiscovery | undefined {
   }
 }
 
+export function detectedAgentFromRuntimeProbe(
+  probe: RuntimeProbeResult,
+): DetectedAgent | undefined {
+  if (!probe.available) return undefined
+  const template = AGENTS.find((a) => a.profile.agent === probe.agent)
+  if (!template) return undefined
+  return {
+    profile: {
+      id: template.profile.id,
+      agent: template.profile.agent,
+      provider: { ...template.profile.provider },
+      satisfies: [...template.profile.satisfies],
+      capabilities: [...template.profile.capabilities],
+      ...('args' in template.profile ? { args: [...template.profile.args] } : {}),
+      bin: probe.bin,
+    },
+    version: probe.version ?? 'unknown',
+  }
+}
+
+export async function probeLocalAgents(
+  env: Record<string, string | undefined> = process.env,
+): Promise<AgentProbeResult> {
+  const found: DetectedAgent[] = []
+  const failedProbes: FailedAgentProbe[] = []
+  for (const a of AGENTS) {
+    const bin = which(a.bin, env)
+    if (!bin) continue
+    const probe = await adapterFor({ agent: a.profile.agent, bin }).probe!()
+    if (probe.ok) {
+      found.push({
+        profile: {
+          id: a.profile.id,
+          agent: a.profile.agent,
+          provider: { ...a.profile.provider },
+          satisfies: [...a.profile.satisfies],
+          capabilities: [...a.profile.capabilities],
+          ...('args' in a.profile ? { args: [...a.profile.args] } : {}),
+          bin,
+        },
+        version: probe.version!,
+      })
+    } else {
+      failedProbes.push({ bin: `${a.bin} (${bin})`, reason: probe.error ?? 'probe failed' })
+    }
+  }
+
+  const piCfg = discoverPiDefault(env)
+  const piBin = which('pi', env)
+  if (piBin) {
+    const probe = await adapterFor({ agent: 'pi', bin: piBin }).probe!()
+    if (!probe.ok) {
+      failedProbes.push({ bin: `pi (${piBin})`, reason: probe.error ?? 'probe failed' })
+    } else if (piCfg) {
+      found.push({
+        profile: {
+          id: 'pi',
+          agent: 'pi',
+          piProvider: piCfg.provider,
+          provider: { name: piCfg.provider, kind: piCfg.kind },
+          model: piCfg.model,
+          satisfies: ['coder.high'],
+          capabilities: ['tools:write', 'network:git'],
+          bin: piBin,
+        },
+        version: probe.version!,
+      })
+    } else {
+      failedProbes.push({
+        bin: `pi (${piBin})`,
+        reason: 'no configured provider/model in ~/.pi/agent/models.json',
+      })
+    }
+  }
+
+  return { found, failedProbes, ...(piCfg ? { piCfg } : {}) }
+}
+
 interface MainSessionSelection {
   model?: string
   status: MainSessionStatus
@@ -111,7 +217,7 @@ interface MainSessionSelection {
 
 function selectMainSessionModel(
   piCfg: PiDiscovery | undefined,
-  found: { profile: Record<string, unknown> }[],
+  found: DetectedAgent[],
   env: Record<string, string | undefined> = process.env,
 ): MainSessionSelection {
   if (env.SA_INIT_NO_MAIN_SESSION) {
@@ -127,7 +233,7 @@ function selectMainSessionModel(
   const envProviders = discoverEnvProviders(env)
   if (envProviders.length > 0) {
     const workerProviderNames = found
-      .map((f) => (f.profile.provider as { name?: string } | undefined)?.name)
+      .map((f) => f.profile.provider.name)
       .filter((name): name is string => typeof name === 'string' && name.length > 0)
     const matched = workerProviderNames
       .map((name) => envProviders.find((p) => p.id === name))
@@ -236,43 +342,7 @@ export async function init(o: Opts): Promise<number> {
   }
 
   // Probe local agent CLIs.
-  const found: { profile: Record<string, unknown>; version: string }[] = []
-  const failedProbes: { bin: string; reason: string }[] = []
-  for (const a of AGENTS) {
-    const bin = which(a.bin)
-    if (!bin) continue
-    const probe = await adapterFor({ agent: a.profile.agent, bin }).probe!()
-    if (probe.ok) found.push({ profile: { ...a.profile, bin }, version: probe.version! })
-    else failedProbes.push({ bin: `${a.bin} (${bin})`, reason: probe.error ?? 'probe failed' })
-  }
-
-  const piCfg = discoverPiDefault()
-  const piBin = which('pi')
-  if (piBin) {
-    const probe = await adapterFor({ agent: 'pi', bin: piBin }).probe!()
-    if (!probe.ok) {
-      failedProbes.push({ bin: `pi (${piBin})`, reason: probe.error ?? 'probe failed' })
-    } else if (piCfg) {
-      found.push({
-        profile: {
-          id: 'pi',
-          agent: 'pi',
-          pi_provider: piCfg.provider,
-          provider: { name: piCfg.provider, kind: piCfg.kind },
-          model: piCfg.model,
-          satisfies: ['coder.high'],
-          capabilities: ['tools:write', 'network:git'],
-          bin: piBin,
-        },
-        version: probe.version!,
-      })
-    } else {
-      failedProbes.push({
-        bin: `pi (${piBin})`,
-        reason: 'no configured provider/model in ~/.pi/agent/models.json',
-      })
-    }
-  }
+  const { found, failedProbes, piCfg } = await probeLocalAgents()
 
   const token = randomBytes(24).toString('base64url')
   const {
@@ -301,7 +371,17 @@ export async function init(o: Opts): Promise<number> {
       `# see config/examples/workers.example.yaml and config/examples/roles.example.yaml.\n` +
       stringify({
         workspace: { root: join(dir, 'work') },
-        profiles: found.map((f) => f.profile),
+        profiles: found.map(({ profile: p }) => ({
+          id: p.id,
+          agent: p.agent,
+          ...(p.piProvider ? { pi_provider: p.piProvider } : {}),
+          provider: { name: p.provider.name, kind: p.provider.kind },
+          ...(p.model ? { model: p.model } : {}),
+          satisfies: [...p.satisfies],
+          ...(p.capabilities?.length ? { capabilities: [...p.capabilities] } : {}),
+          ...(p.args?.length ? { args: [...p.args] } : {}),
+          ...(p.bin ? { bin: p.bin } : {}),
+        })),
       }),
   )
 
@@ -407,6 +487,51 @@ export async function init(o: Opts): Promise<number> {
     }
   }
 
+  const restartDaemonCmd = o.dir
+    ? `superagent daemon restart --dir ${dir}`
+    : 'superagent daemon restart'
+  const hasAgents = found.length > 0
+  const hasProviderCredentials = mainSessionStatus === 'active'
+  const ready = hasAgents && hasProviderCredentials
+  const missing: string[] = [
+    ...(!hasAgents ? ['agent_cli'] : []),
+    ...(!hasProviderCredentials ? ['provider_credentials'] : []),
+  ]
+  const disabledByEnv = degradedReasons.includes('main_session_disabled_by_env')
+  const remediation: string[] = []
+  if (restartRequired) {
+    if (activeManagedPid !== undefined) {
+      remediation.push(`Run \`${restartDaemonCmd}\` to reload updated config and admin token.`)
+    } else {
+      remediation.push(
+        `Restart the running external hub with \`${serveCmd}\` to reload updated config and admin token.`,
+      )
+    }
+  }
+  if (!hasAgents) {
+    remediation.push('Install a local agent CLI (claude, codex, or pi).')
+  }
+  if (!hasProviderCredentials) {
+    if (disabledByEnv) {
+      remediation.push(
+        'Unset SA_INIT_NO_MAIN_SESSION and run `superagent setup` to enable conversational routing, role sessions, and /plan.',
+      )
+    } else {
+      remediation.push(
+        'Set ANTHROPIC_API_KEY or OPENAI_API_KEY (or configure ~/.pi/agent/models.json), then run `superagent setup`.',
+      )
+    }
+  } else if (!hasAgents) {
+    remediation.push('Run `superagent setup` to detect and register installed agent CLIs.')
+  }
+  const readiness = {
+    ready,
+    status: ready ? ('ready' as const) : ('degraded' as const),
+    hasAgents,
+    hasProviderCredentials,
+    missing,
+  }
+
   if (o.json) {
     return print({
       dir,
@@ -424,6 +549,9 @@ export async function init(o: Opts): Promise<number> {
       mainSession: mainSessionModel ?? null,
       mainSessionStatus,
       degradedReasons,
+      ready,
+      readiness,
+      remediation,
       project: registeredProject
         ? {
             name: registeredProject.name,
@@ -442,20 +570,27 @@ export async function init(o: Opts): Promise<number> {
 
   console.log(`initialized ${dir} (admin ${admin})`)
   for (const b of backups) console.log(`  backup: ${b}`)
-  if (found.length === 0)
+  if (!hasAgents) {
     console.log(
-      `  no agent CLI found (claude, codex, pi) — install one, then re-run \`superagent init --force\``,
+      `  warning: no agent CLI found (claude, codex, or pi) — tasks cannot run until one is installed.`,
     )
+    console.log(`  hint: install claude, codex, or pi, then run \`superagent setup\`.`)
+  }
   for (const f of found) console.log(`  agent: ${f.profile.agent} ${f.version}  (${f.profile.bin})`)
   for (const fp of failedProbes) console.log(`  skipped ${fp.bin}: ${fp.reason}`)
   if (mainSessionModel) {
     console.log(`  main_session: ${mainSessionModel}`)
+  } else if (disabledByEnv) {
+    console.log(
+      `  warning: conversational assistant is disabled by SA_INIT_NO_MAIN_SESSION — conversational routing, role sessions, and /plan are unavailable.`,
+    )
+    console.log(`  hint: unset SA_INIT_NO_MAIN_SESSION, then run \`superagent setup\`.`)
   } else {
     console.log(
-      `  warning: main_session is disabled (${degradedReasons.join(', ')}) — conversational routing, role sessions, and /plan are unavailable.`,
+      `  warning: no AI provider credentials configured — conversational routing, role sessions, and /plan are unavailable.`,
     )
     console.log(
-      `  hint: set ANTHROPIC_API_KEY or OPENAI_API_KEY (or configure ~/.pi/agent/models.json), then run \`superagent init --force\`.`,
+      `  hint: set ANTHROPIC_API_KEY or OPENAI_API_KEY (or configure ~/.pi/agent/models.json), then run \`superagent setup\`.`,
     )
   }
   if (registeredProject) {
@@ -486,9 +621,6 @@ export async function init(o: Opts): Promise<number> {
   } else if (daemonError) {
     console.log(`  warning: could not start daemon automatically: ${daemonError}`)
   }
-  const restartDaemonCmd = o.dir
-    ? `superagent daemon restart --dir ${dir}`
-    : 'superagent daemon restart'
   if (restartRequired) {
     if (activeManagedPid !== undefined) {
       console.log(
@@ -518,6 +650,32 @@ export async function init(o: Opts): Promise<number> {
     console.log(
       `  superagent status                                 # verify authentication after restart`,
     )
+  } else if (!ready) {
+    if (!daemonStarted) {
+      console.log(`  ${serveCmd.padEnd(50)}# start the hub; keep it running`)
+    }
+    if (!hasAgents) {
+      console.log(`  # install a local agent CLI (claude, codex, or pi)`)
+    }
+    if (!hasProviderCredentials && !disabledByEnv) {
+      console.log(
+        `  # export ANTHROPIC_API_KEY or OPENAI_API_KEY (or enter a key interactively below)`,
+      )
+    } else if (disabledByEnv) {
+      console.log(`  # unset SA_INIT_NO_MAIN_SESSION`)
+    }
+    const setupComment =
+      !hasAgents && !hasProviderCredentials
+        ? '# configure provider credentials and register agent CLIs'
+        : !hasAgents
+          ? '# detect and register newly installed agent CLIs'
+          : '# activate AI provider credentials without rotating tokens'
+    console.log(`  ${'superagent setup'.padEnd(50)}${setupComment}`)
+    if (daemonStarted) {
+      console.log(
+        `  superagent daemon status                          # check background hub status`,
+      )
+    }
   } else if (daemonStarted) {
     if (!registeredProject) {
       console.log(`  superagent projects add <path>                    # register a project`)
@@ -535,8 +693,11 @@ export async function init(o: Opts): Promise<number> {
   return 0
 }
 
-function which(bin: string): string | undefined {
-  for (const d of (process.env.PATH ?? '').split(delimiter)) {
+function which(
+  bin: string,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  for (const d of (env.PATH ?? '').split(delimiter)) {
     if (!d) continue
     const p = join(d, bin)
     try {
