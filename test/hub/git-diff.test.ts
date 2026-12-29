@@ -660,3 +660,108 @@ test('resolveBaseRef preserves candidate precedence when probing refs concurrent
     ['a.txt', 'b.txt'],
   )
 })
+
+test('working scope tolerates untracked nested git repos, symlinks, and FIFO symlinks without crashing or hanging', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-nonregular-')
+  initRepo(repoDir)
+
+  // Normal untracked file for baseline verification
+  writeFileSync(join(repoDir, 'regular.txt'), 'line 1\nline 2\n')
+
+  // Untracked nested Git repository (reported as `?? nested-repo/` by git status)
+  const nestedRepoDir = join(repoDir, 'nested-repo')
+  mkdirSync(nestedRepoDir, { recursive: true })
+  initRepo(nestedRepoDir)
+
+  // Untracked in-repo symlink to a regular file
+  symlinkSync(join(repoDir, 'README.md'), join(repoDir, 'link-to-readme.txt'))
+
+  // On POSIX, create a FIFO and an untracked symlink pointing to it
+  const hasFifo = process.platform !== 'win32'
+  if (hasFifo) {
+    const fifoPath = join(repoDir, 'pipe.fifo')
+    execFileSync('mkfifo', [fifoPath], { stdio: 'pipe' })
+    symlinkSync(fifoPath, join(repoDir, 'fifo-link'))
+  }
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const status = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in status), `unexpected error: ${'error' in status ? status.error : ''}`)
+
+  const byPath = new Map(status.files.map((f) => [f.path, f]))
+  assert.equal(byPath.get('regular.txt')?.status, '?')
+  assert.equal(byPath.get('regular.txt')?.added, 2)
+  assert.equal(byPath.get('regular.txt')?.binary, false)
+
+  assert.equal(byPath.get('nested-repo/')?.status, '?')
+  assert.equal(byPath.get('nested-repo/')?.added, 0)
+  assert.equal(byPath.get('nested-repo/')?.binary, false)
+
+  assert.equal(byPath.get('link-to-readme.txt')?.status, '?')
+  assert.equal(byPath.get('link-to-readme.txt')?.added, 0)
+  assert.equal(byPath.get('link-to-readme.txt')?.binary, false)
+
+  if (hasFifo) {
+    assert.equal(byPath.get('fifo-link')?.status, '?')
+    assert.equal(byPath.get('fifo-link')?.added, 0)
+    assert.equal(byPath.get('fifo-link')?.binary, false)
+  }
+})
+
+test('working scope does not set truncated when disallowed files sort after the 500th allowed file (same-batch and next-batch)', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-working-500-tail-')
+  const outsideDir = makeTempDir(t, 'sa-git-working-500-tail-outside-')
+  initRepo(repoDir)
+
+  writeFileSync(join(outsideDir, 'secret.txt'), 'nope\n')
+
+  const expectedPaths: string[] = []
+  for (let i = 0; i < 500; i++) {
+    const name = `file-${String(i).padStart(3, '0')}.txt`
+    expectedPaths.push(name)
+    writeFileSync(join(repoDir, name), 'ok\n')
+  }
+
+  // Disallowed entries sorting AFTER file-499.txt (same batch: indices 500, 501 in batch 496..511)
+  mkdirSync(join(repoDir, 'zzz'), { recursive: true })
+  writeFileSync(join(repoDir, 'zzz', '.env'), 'SECRET=tail\n')
+  symlinkSync(join(outsideDir, 'secret.txt'), join(repoDir, 'zzz-escape.txt'))
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const sameBatchStatus = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in sameBatchStatus))
+  assert.equal(sameBatchStatus.truncated, false)
+  assert.equal(sameBatchStatus.files.length, 500)
+  assert.deepEqual(
+    sameBatchStatus.files.map((f) => f.path),
+    expectedPaths,
+  )
+
+  // Pad with 12 disallowed entries sorting BEFORE file-000.txt so file-499.txt lands at index 511
+  // (exact end of batch 496..511) and zzz-escape.txt / zzz/.env land in the NEXT batch (512..527).
+  for (let i = 0; i < 12; i++) {
+    symlinkSync(
+      join(outsideDir, 'secret.txt'),
+      join(repoDir, `aaa-escape-${String(i).padStart(2, '0')}.txt`),
+    )
+  }
+  const nextBatchStatus = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in nextBatchStatus))
+  assert.equal(nextBatchStatus.truncated, false)
+  assert.equal(nextBatchStatus.files.length, 500)
+  assert.deepEqual(
+    nextBatchStatus.files.map((f) => f.path),
+    expectedPaths,
+  )
+
+  // Adding a 501st allowed file after the trailing disallowed entries flips truncated to true
+  writeFileSync(join(repoDir, 'zzz-extra.txt'), 'allowed 501st\n')
+  const truncatedStatus = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in truncatedStatus))
+  assert.equal(truncatedStatus.truncated, true)
+  assert.equal(truncatedStatus.files.length, 500)
+  assert.deepEqual(
+    truncatedStatus.files.map((f) => f.path),
+    expectedPaths,
+  )
+})

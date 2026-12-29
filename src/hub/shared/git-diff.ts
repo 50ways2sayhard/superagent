@@ -1,6 +1,6 @@
 // Read-only git status and single-file diff helpers for Hub workspace routes.
 import { execFile } from 'node:child_process'
-import { open, realpath, stat } from 'node:fs/promises'
+import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { relative, resolve, sep } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
@@ -311,6 +311,8 @@ async function inspectUntrackedFile(
 ): Promise<{ added: number; binary: boolean }> {
   let handle
   try {
+    const st = await lstat(absPath)
+    if (!st.isFile()) return { added: 0, binary: false }
     handle = await open(absPath, 'r')
   } catch {
     return { added: 0, binary: false }
@@ -338,6 +340,8 @@ async function inspectUntrackedFile(
     if (totalRead === 0) return { added: 0, binary: false }
     if (lastByte !== 0x0a) lines++
     return { added: lines, binary: false }
+  } catch {
+    return { added: 0, binary: false }
   } finally {
     await handle.close()
   }
@@ -631,11 +635,21 @@ export async function getGitStatus(input: {
   }
 
   for (let offset = 0; offset < rawEntries.length; offset += STATUS_CONCURRENCY) {
-    if (files.length >= MAX_STATUS_FILES) {
-      truncated = true
-      break
-    }
     const batch = rawEntries.slice(offset, offset + STATUS_CONCURRENCY)
+    if (files.length >= MAX_STATUS_FILES) {
+      const allowedFlags = await Promise.all(
+        batch.map(async (item) => {
+          const absPath = resolve(repoRoot, item.path)
+          if (!isPathInside(absPath, repoRoot)) return false
+          return isAllowedRepoFile(absPath, allowHostPaths, owning)
+        }),
+      )
+      if (allowedFlags.some(Boolean)) {
+        truncated = true
+        break
+      }
+      continue
+    }
     const batchResults = await Promise.all(
       batch.map(async (item, slot): Promise<GitChangedFile | null> => {
         const absPath = resolve(repoRoot, item.path)
@@ -670,12 +684,13 @@ export async function getGitStatus(input: {
     )
 
     for (let j = 0; j < batchResults.length; j++) {
+      const file = batchResults[j]
+      if (!file) continue
       if (files.length >= MAX_STATUS_FILES) {
         truncated = true
         break
       }
-      const file = batchResults[j]
-      if (file) files.push(file)
+      files.push(file)
     }
     if (truncated) break
   }
