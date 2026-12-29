@@ -643,6 +643,13 @@ export async function testHook(
     resolvedHook.scope === 'project'
       ? findProjectByRef(c.projects, { id: resolvedHook.projectId, name: resolvedHook.project })
       : undefined
+  if (resolvedHook.scope === 'project' && !project) {
+    return {
+      ok: false,
+      status: 400,
+      error: `project-scoped hook "${resolvedHook.id}" references unknown project "${resolvedHook.project ?? resolvedHook.projectId ?? ''}"`,
+    }
+  }
   const cwd = resolveHookCwd(resolvedHook.action.cwd, project, c.hubDir)
   const rawTimeout = resolvedHook.action.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS
   const timeoutMs = Math.min(
@@ -680,32 +687,36 @@ export async function testHook(
     vars: { ...(resolvedHook.vars ?? {}) },
   }
 
-  let execResult: Awaited<ReturnType<HookRunnerPort['run']>>
+  let execResult: Awaited<ReturnType<HookRunnerPort['run']>> | undefined
+  const expectedContextPath = c.hubDir ? join(c.hubDir, '.hooks', `${runId}.context.json`) : ''
   try {
-    execResult = await c.hookRunner.run({
-      runId,
-      hookId: resolvedHook.id,
-      event,
-      command: resolvedHook.action.command,
-      cwd,
-      timeoutMs,
-      context,
-      dryRun: true,
-    })
+    execResult = await runSerializedForCwd(cwd, () =>
+      c.hookRunner!.run({
+        runId,
+        hookId: resolvedHook.id,
+        event,
+        command: resolvedHook.action.command,
+        cwd,
+        timeoutMs,
+        context,
+        dryRun: true,
+      }),
+    )
   } catch (e) {
     return {
       ok: false,
       status: 500,
       error: e instanceof Error ? e.message : String(e),
     }
+  } finally {
+    const pathsToRemove = new Set<string>()
+    if (execResult?.contextPath) pathsToRemove.add(execResult.contextPath)
+    else if (expectedContextPath) pathsToRemove.add(expectedContextPath)
+    if (execResult?.logPath) pathsToRemove.add(execResult.logPath)
+    if (pathsToRemove.size > 0) {
+      await Promise.all([...pathsToRemove].map((p) => unlink(p).catch(() => undefined)))
+    }
   }
-
-  await Promise.all([
-    execResult.contextPath
-      ? unlink(execResult.contextPath).catch(() => undefined)
-      : Promise.resolve(),
-    execResult.logPath ? unlink(execResult.logPath).catch(() => undefined) : Promise.resolve(),
-  ])
 
   const timedOut = Boolean(execResult.timedOut || execResult.status === 'timed_out')
   return {

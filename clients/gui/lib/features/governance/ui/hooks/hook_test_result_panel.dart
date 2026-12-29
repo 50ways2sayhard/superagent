@@ -56,7 +56,7 @@ class HookTestResultPanel extends StatelessWidget {
 
     final metaParts = <String>[
       if (result.exitCode != null)
-        'Exit ${result.exitCode}'
+        '退出码 ${result.exitCode}'
       else if (isTimedOut)
         '已超时',
       _formatDuration(result.durationMs),

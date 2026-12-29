@@ -89,7 +89,11 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
   late bool _onCancelled;
   late String _visibility;
   late bool _advancedOpen;
-  bool _testedInDialog = false;
+  bool _isTesting = false;
+  HookTestResultView? _testResult;
+  int _testSeq = 0;
+  final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey _testResultAnchorKey = GlobalKey();
   String? _error;
   late _HookFormSnapshot _baselineSnapshot;
   GovernanceEditorDirtyRegistry? _dirtyRegistry;
@@ -177,6 +181,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
   @override
   void dispose() {
     _dirtyRegistry?.unregister(_checkDirty);
+    _scrollCtrl.dispose();
     _idCtrl.dispose();
     _nameCtrl.dispose();
     _commandCtrl.dispose();
@@ -184,6 +189,33 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     _timeoutCtrl.dispose();
     _priorityCtrl.dispose();
     super.dispose();
+  }
+
+  void _clearStaleTestResult({bool forceRebuild = false}) {
+    if (_isTesting || _testResult != null) {
+      _testSeq++;
+      setState(() {
+        _isTesting = false;
+        _testResult = null;
+      });
+    } else if (forceRebuild) {
+      setState(() {});
+    }
+  }
+
+  void _scrollTestResultIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final anchorCtx = _testResultAnchorKey.currentContext;
+      if (anchorCtx != null) {
+        Scrollable.ensureVisible(
+          anchorCtx,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          alignment: 1.0,
+        );
+      }
+    });
   }
 
   String _visibilityShortLabel(String value) => switch (value) {
@@ -268,17 +300,46 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     widget.onSubmit(draft);
   }
 
-  void _runTest() {
+  Future<void> _runTest() async {
     final draft = _buildDraft();
     if (draft == null) return;
-    setState(() => _testedInDialog = true);
-    context.read<GovernanceBloc>().add(
-      GovernanceHookTested(
+    final bloc = context.read<GovernanceBloc>();
+    final seq = ++_testSeq;
+    setState(() {
+      _isTesting = true;
+      _testResult = null;
+    });
+    _scrollTestResultIntoView();
+    try {
+      final res = await bloc.testHookDraft(
         id: widget.existing?.id,
         hook: draft,
         event: draft.on.first,
-      ),
-    );
+      );
+      if (!mounted || seq != _testSeq) return;
+      setState(() {
+        _isTesting = false;
+        _testResult = res;
+      });
+      _scrollTestResultIntoView();
+    } catch (e) {
+      if (!mounted || seq != _testSeq) return;
+      setState(() {
+        _isTesting = false;
+        _testResult = HookTestResultView(
+          ok: false,
+          hookId: draft.id,
+          hookName: draft.name,
+          event: draft.on.first,
+          cwd: '',
+          status: 'failed',
+          durationMs: 0,
+          timedOut: false,
+          error: formatHubError(e, fallbackPrefix: '测试$hookTabLabel失败'),
+        );
+      });
+      _scrollTestResultIntoView();
+    }
   }
 
   List<({String key, String label})> _buildProjectOptions() {
@@ -349,8 +410,8 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     final existing = widget.existing;
     final isEdit = existing != null;
     final isSaving = widget.gov.isSaving;
-    final isTesting = widget.gov.testingHookId != null;
-    final testRes = _testedInDialog ? widget.gov.lastHookTestResult : null;
+    final isTesting = _isTesting;
+    final testRes = _testResult;
     final errorText = _error ?? widget.gov.saveError;
     final projectOptions = _buildProjectOptions();
     final effectiveProjectKey = _resolveEffectiveProjectKey(projectOptions);
@@ -473,6 +534,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
             // Scrollable Body
             Flexible(
               child: SingleChildScrollView(
+                controller: _scrollCtrl,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                 child: LayoutBuilder(
                   builder: (ctx, constraints) {
@@ -486,7 +548,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                         value: _scope,
                         onChange: (v) {
                           if (v == null) return;
+                          _testSeq++;
                           setState(() {
+                            _isTesting = false;
+                            _testResult = null;
                             _scope = v;
                             if (v == 'project' &&
                                 (_projectKey == null ||
@@ -510,7 +575,12 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                               value: effectiveProjectKey,
                               onChange: (v) {
                                 if (v != null) {
-                                  setState(() => _projectKey = v);
+                                  _testSeq++;
+                                  setState(() {
+                                    _isTesting = false;
+                                    _testResult = null;
+                                    _projectKey = v;
+                                  });
                                 }
                               },
                             ),
@@ -572,6 +642,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             enabled: !isSaving,
                             control: FTextFieldControl.managed(
                               controller: _nameCtrl,
+                              onChange: (_) => _clearStaleTestResult(),
                             ),
                             label: const Text('显示名称'),
                             hint: '例如：验收后清理工作区',
@@ -581,6 +652,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             enabled: !isSaving,
                             control: FTextFieldControl.managed(
                               controller: _idCtrl,
+                              onChange: (_) => _clearStaleTestResult(),
                             ),
                             label: Text(hookIdLabel),
                             hint: '例如：superagent-cleanup',
@@ -647,9 +719,14 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   eventCode: 'plan.completed',
                                   selected: _onCompleted,
                                   enabled: !isSaving,
-                                  onTap: () => setState(
-                                    () => _onCompleted = !_onCompleted,
-                                  ),
+                                  onTap: () {
+                                    _testSeq++;
+                                    setState(() {
+                                      _isTesting = false;
+                                      _testResult = null;
+                                      _onCompleted = !_onCompleted;
+                                    });
+                                  },
                                 ),
                                 second: _TriggerEventTile(
                                   key: const Key(
@@ -659,9 +736,14 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   eventCode: 'plan.cancelled',
                                   selected: _onCancelled,
                                   enabled: !isSaving,
-                                  onTap: () => setState(
-                                    () => _onCancelled = !_onCancelled,
-                                  ),
+                                  onTap: () {
+                                    _testSeq++;
+                                    setState(() {
+                                      _isTesting = false;
+                                      _testResult = null;
+                                      _onCancelled = !_onCancelled;
+                                    });
+                                  },
                                 ),
                               ),
                             ],
@@ -677,6 +759,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           enabled: !isSaving,
                           control: FTextFieldControl.managed(
                             controller: _commandCtrl,
+                            onChange: (_) => _clearStaleTestResult(),
                           ),
                           label: const Text('执行命令'),
                           minLines: 2,
@@ -777,7 +860,9 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                     enabled: !isSaving,
                                     control: FTextFieldControl.managed(
                                       controller: _cwdCtrl,
-                                      onChange: (_) => setState(() {}),
+                                      onChange: (_) => _clearStaleTestResult(
+                                        forceRebuild: true,
+                                      ),
                                     ),
                                     label: const Text('工作目录'),
                                     description: const Text(
@@ -793,7 +878,9 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                       enabled: !isSaving,
                                       control: FTextFieldControl.managed(
                                         controller: _timeoutCtrl,
-                                        onChange: (_) => setState(() {}),
+                                        onChange: (_) => _clearStaleTestResult(
+                                          forceRebuild: true,
+                                        ),
                                       ),
                                       label: const Text('超时时间（秒）'),
                                       hint: '60',
@@ -835,47 +922,53 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             ),
                           ),
                         ),
-                        if (_testedInDialog && isTesting) ...[
+                        if (isTesting) ...[
                           const SizedBox(height: 14),
-                          Container(
-                            key: const Key('hooks.editor.testingBanner'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.softCard,
-                              borderRadius: BorderRadius.circular(
-                                AppVisualTokens.radiusSm,
+                          KeyedSubtree(
+                            key: _testResultAnchorKey,
+                            child: Container(
+                              key: const Key('hooks.editor.testingBanner'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
                               ),
-                              border: Border.all(color: tokens.borderSubtle),
-                            ),
-                            child: Row(
-                              children: [
-                                const ExcludeSemantics(
-                                  child: SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                              decoration: BoxDecoration(
+                                color: tokens.softCard,
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusSm,
+                                ),
+                                border: Border.all(color: tokens.borderSubtle),
+                              ),
+                              child: Row(
+                                children: [
+                                  const ExcludeSemantics(
+                                    child: SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  '正在试运行$hookTabLabel…',
-                                  style: theme.typography.body.xs.copyWith(
-                                    color: tokens.textSecondary,
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '正在试运行$hookTabLabel…',
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: tokens.textSecondary,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ] else if (testRes != null) ...[
                           const SizedBox(height: 14),
-                          HookTestResultPanel(
-                            key: const Key('hooks.editor.testResult'),
-                            result: testRes,
+                          KeyedSubtree(
+                            key: _testResultAnchorKey,
+                            child: HookTestResultPanel(
+                              key: const Key('hooks.editor.testResult'),
+                              result: testRes,
+                            ),
                           ),
                         ],
                       ],
@@ -932,6 +1025,17 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                     ),
                     const SizedBox(height: 10),
                   ],
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '实际执行命令（注入 SUPERAGENT_HOOK_DRY_RUN=1 与示例上下文）',
+                      key: const Key('hooks.editor.dryRunNotice'),
+                      style: theme.typography.body.xs.copyWith(
+                        color: tokens.textTertiary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
                   Row(
                     children: [
                       FButton(

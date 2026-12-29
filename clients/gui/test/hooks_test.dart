@@ -7,6 +7,7 @@ import 'package:forui/forui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/protocol/superagent_client.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/core/widgets/error_callout.dart';
@@ -2415,10 +2416,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.descendant(
-            of: cardResult,
-            matching: find.text('Exit 0 · 142ms'),
-          ),
+          find.descendant(of: cardResult, matching: find.text('退出码 0 · 142ms')),
           findsOneWidget,
         );
         expect(
@@ -2441,6 +2439,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('hooks.editor.dialog')), findsOneWidget);
         expect(find.byKey(const Key('hooks.editor.test')), findsOneWidget);
+        expect(
+          find.byKey(const Key('hooks.editor.dryRunNotice')),
+          findsOneWidget,
+        );
 
         fake.nextHookTestResult = const HookTestResultView(
           ok: false,
@@ -2467,7 +2469,7 @@ void main() {
         expect(
           find.descendant(
             of: dialogResult,
-            matching: find.text('Exit 2 · 85ms'),
+            matching: find.text('退出码 2 · 85ms'),
           ),
           findsOneWidget,
         );
@@ -2511,6 +2513,372 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'HookEditorDialog dirty edit -> test hook -> edit clears stale result -> Cancel prompts discard (#53) and does not leak result to HooksStage card',
+      (tester) async {
+        final fake = FakeTransport();
+        fake.currentProjects = const [
+          ProjectView(
+            id: 'prj_1',
+            name: 'driver',
+            kind: 'local',
+            path: '/workspace/superagent-core',
+          ),
+        ];
+        fake.currentHooks = [
+          const HookConfigView(
+            id: 'hook-a',
+            name: 'Hook A',
+            enabled: true,
+            scope: 'project',
+            projectId: 'prj_1',
+            project: 'driver',
+            on: ['plan.completed'],
+            action: HookCommandActionView(
+              command: './scripts/ok.sh',
+              cwd: 'project',
+              timeoutMs: 30000,
+            ),
+          ),
+        ];
+        fake.nextHookTestResult = const HookTestResultView(
+          ok: false,
+          hookId: 'hook-a',
+          hookName: 'Hook A',
+          event: 'plan.completed',
+          cwd: '/workspace/superagent-core',
+          status: 'failed',
+          exitCode: 127,
+          durationMs: 25,
+          timedOut: false,
+          stderr: 'broken-draft: command not found\n',
+          error: 'exited with code 127',
+        );
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final scroll = ScrollController();
+
+        tester.view.physicalSize = const Size(1280, 1000);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          scroll.dispose();
+          unawaited(govBloc.close());
+          unawaited(connBloc.close());
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                  ],
+                  child: Scaffold(
+                    body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                      builder: (_, conn) =>
+                          BlocBuilder<GovernanceBloc, GovernanceState>(
+                            builder: (_, gov) => HooksStage(
+                              conn: conn,
+                              gov: gov,
+                              scrollController: scroll,
+                            ),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open editor for hook-a.
+        await tester.tap(find.text('编辑'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsOneWidget);
+
+        // Make a dirty edit to command and test the broken draft.
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.command')),
+          './scripts/broken-draft.sh',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('hooks.editor.test')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('hooks.editor.testResult')),
+          findsOneWidget,
+        );
+
+        // Editing command again clears the stale test result inside the dialog.
+        await tester.enterText(
+          find.byKey(const Key('hooks.editor.command')),
+          './scripts/broken-draft-2.sh',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.testResult')), findsNothing);
+
+        // Test again, then click Cancel -> must prompt unsaved discard (#53).
+        await tester.tap(find.byKey(const Key('hooks.editor.test')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('hooks.editor.testResult')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('hooks.editor.cancel')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+
+        // Confirm discard closes editor and does NOT pollute hook-a card or GovernanceState.
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsNothing);
+        expect(govBloc.state.lastHookTestResult, isNull);
+        expect(
+          find.byKey(const Key('shell.hooks.card.hook-a.testResult')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets('HooksStage hides card test button for non-admin users', (
+      tester,
+    ) async {
+      final fake = FakeTransport(
+        user: const HubUser(login: 'bob', admin: false),
+      );
+      fake.currentHooks = const [
+        HookConfigView(
+          id: 'hook-nonadmin',
+          name: 'Hook NonAdmin',
+          enabled: true,
+          scope: 'global',
+          on: ['plan.completed'],
+          action: HookCommandActionView(command: 'echo hi'),
+        ),
+      ];
+
+      final connBloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      final govBloc = GovernanceBloc(connection: connBloc);
+      final scroll = ScrollController();
+
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        scroll.dispose();
+        unawaited(govBloc.close());
+        unawaited(connBloc.close());
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FTheme(
+            data: systemCjkLightDesktopTheme,
+            child: ActionToastHost(
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider.value(value: connBloc),
+                  BlocProvider.value(value: govBloc),
+                ],
+                child: Scaffold(
+                  body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                    builder: (_, conn) =>
+                        BlocBuilder<GovernanceBloc, GovernanceState>(
+                          builder: (_, gov) => HooksStage(
+                            conn: conn,
+                            gov: gov,
+                            scrollController: scroll,
+                          ),
+                        ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      connBloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'member-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('shell.hooks.card.hook-nonadmin')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('shell.hooks.card.hook-nonadmin.test')),
+        findsNothing,
+      );
+    });
+
+    test('GovernanceBloc handles disconnect error, monotonic test sequencing, and clears stale test results on save/delete', () async {
+      expect(
+        SuperAgentClient.hookTestRequestTimeout,
+        greaterThanOrEqualTo(const Duration(seconds: 40)),
+      );
+
+      final fake = FakeTransport();
+      fake.currentHooks = const [
+        HookConfigView(
+          id: 'hook-1',
+          name: 'Hook 1',
+          enabled: true,
+          scope: 'global',
+          on: ['plan.completed'],
+          action: HookCommandActionView(command: 'echo 1'),
+        ),
+        HookConfigView(
+          id: 'hook-2',
+          name: 'Hook 2',
+          enabled: true,
+          scope: 'global',
+          on: ['plan.completed'],
+          action: HookCommandActionView(command: 'echo 2'),
+        ),
+      ];
+
+      final connBloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      final govBloc = GovernanceBloc(connection: connBloc);
+      addTearDown(() {
+        unawaited(govBloc.close());
+        unawaited(connBloc.close());
+      });
+
+      // 1. Disconnected (_client == null) emits explicit error instead of silent no-op.
+      govBloc.add(const GovernanceHookTested(id: 'hook-1'));
+      final disconnectedState = await govBloc.stream.firstWhere(
+        (s) => s.lastHookTestResult != null,
+      );
+      expect(disconnectedState.lastHookTestResult!.ok, isFalse);
+      expect(disconnectedState.lastHookTestResult!.error, contains('未连接到 Hub'));
+      await expectLater(
+        () => govBloc.testHookDraft(id: 'hook-1'),
+        throwsA(isA<SuperAgentApiException>()),
+      );
+
+      // Connect and verify overlapping GovernanceHookTested respects monotonic _hookTestSeq.
+      connBloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'admin-token',
+        ),
+      );
+      await govBloc.stream.firstWhere((s) => s.hooks.length == 2);
+
+      final firstCompleter = Completer<HookTestResultView>();
+      final secondCompleter = Completer<HookTestResultView>();
+      var callCount = 0;
+      fake.onTestHook = ({id, hook, event}) {
+        callCount++;
+        return callCount == 1 ? firstCompleter.future : secondCompleter.future;
+      };
+
+      govBloc.add(const GovernanceHookTested(id: 'hook-1'));
+      await govBloc.stream.firstWhere((s) => s.testingHookId == 'hook-1');
+
+      govBloc.add(const GovernanceHookTested(id: 'hook-2'));
+      await govBloc.stream.firstWhere((s) => s.testingHookId == 'hook-2');
+
+      // Completing the older first request must NOT clear testingHookId or overwrite result.
+      firstCompleter.complete(
+        const HookTestResultView(
+          ok: true,
+          hookId: 'hook-1',
+          hookName: 'Hook 1',
+          event: 'plan.completed',
+          cwd: '/tmp',
+          status: 'succeeded',
+          exitCode: 0,
+          durationMs: 10,
+          timedOut: false,
+          stdout: 'stale-1',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(govBloc.state.testingHookId, 'hook-2');
+      expect(govBloc.state.lastHookTestResult, isNull);
+
+      // Completing the newer second request updates lastHookTestResult.
+      secondCompleter.complete(
+        const HookTestResultView(
+          ok: true,
+          hookId: 'hook-2',
+          hookName: 'Hook 2',
+          event: 'plan.completed',
+          cwd: '/tmp',
+          status: 'succeeded',
+          exitCode: 0,
+          durationMs: 12,
+          timedOut: false,
+          stdout: 'fresh-2',
+        ),
+      );
+      final settled = await govBloc.stream.firstWhere(
+        (s) => s.testingHookId == null && s.lastHookTestResult != null,
+      );
+      expect(settled.lastHookTestResult!.hookId, 'hook-2');
+      expect(settled.lastHookTestResult!.stdout, 'fresh-2');
+
+      // Saving a hook clears lastHookTestResult.
+      govBloc.add(
+        GovernanceHookSaved(
+          hook: fake.currentHooks.first.copyWith(name: 'Hook 1 Updated'),
+        ),
+      );
+      final afterSave = await govBloc.stream.firstWhere(
+        (s) => s.lastSaveAction == 'hook.save' && !s.isSaving,
+      );
+      expect(afterSave.lastHookTestResult, isNull);
+
+      // Re-populate test result and verify deleting a hook clears lastHookTestResult.
+      fake.onTestHook = ({id, hook, event}) async => const HookTestResultView(
+        ok: true,
+        hookId: 'hook-2',
+        hookName: 'Hook 2',
+        event: 'plan.completed',
+        cwd: '/tmp',
+        status: 'succeeded',
+        exitCode: 0,
+        durationMs: 5,
+        timedOut: false,
+      );
+      govBloc.add(const GovernanceHookTested(id: 'hook-2'));
+      await govBloc.stream.firstWhere((s) => s.lastHookTestResult != null);
+
+      govBloc.add(const GovernanceHookDeleted('hook-2'));
+      final afterDelete = await govBloc.stream.firstWhere(
+        (s) => s.lastSaveAction == 'hook.delete' && !s.isSaving,
+      );
+      expect(afterDelete.lastHookTestResult, isNull);
+    });
   });
 }
 

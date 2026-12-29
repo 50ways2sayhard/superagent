@@ -662,6 +662,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   final Set<String> _pendingRemoteKinds = <String>{};
   Timer? _remoteChangeDebounceTimer;
   bool _remoteReloadActive = false;
+  int _hookTestSeq = 0;
 
   GovernanceBloc({
     required ConnectionSessionPort connection,
@@ -765,6 +766,20 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     final active = _client;
     if (active == null) return null;
     return active.hookRunLog(runId, tailBytes: tailBytes);
+  }
+
+  /// Dry-runs a draft lifecycle Hook directly for caller-scoped surfaces such as
+  /// `HookEditorDialog`, without mutating `GovernanceState.lastHookTestResult`.
+  Future<HookTestResultView> testHookDraft({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return active.testHook(id: id, hook: hook, event: event);
   }
 
   Future<PluginInstallPreviewView> previewPluginInstall({
@@ -1755,6 +1770,12 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         event.hook,
         renameFrom: event.renameFrom,
       );
+      final matchesInFlight =
+          state.testingHookId == event.hook.id ||
+          (event.renameFrom != null && state.testingHookId == event.renameFrom);
+      if (matchesInFlight) {
+        _hookTestSeq++;
+      }
       emit(
         state.copyWith(
           hooks: hooks,
@@ -1763,6 +1784,8 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           lastSaveAction: 'hook.save',
           lastSaveTargetId: event.hook.id,
           clearSaveError: true,
+          clearLastHookTestResult: true,
+          clearTestingHookId: matchesInFlight,
         ),
       );
       _connection.clearError();
@@ -1789,6 +1812,10 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     emit(state.copyWith(isSaving: true, clearSaveError: true));
     try {
       final hooks = await active.deleteHook(event.id);
+      final matchesInFlight = state.testingHookId == event.id;
+      if (matchesInFlight) {
+        _hookTestSeq++;
+      }
       emit(
         state.copyWith(
           hooks: hooks,
@@ -1797,6 +1824,8 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           lastSaveAction: 'hook.delete',
           lastSaveTargetId: event.id,
           clearSaveError: true,
+          clearLastHookTestResult: true,
+          clearTestingHookId: matchesInFlight,
         ),
       );
       _connection.clearError();
@@ -1902,9 +1931,28 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     GovernanceHookTested event,
     Emitter<GovernanceState> emit,
   ) async {
+    final seq = ++_hookTestSeq;
     final active = _client;
-    if (active == null) return;
     final targetId = event.id ?? event.hook?.id ?? '__draft__';
+    if (active == null) {
+      emit(
+        state.copyWith(
+          clearTestingHookId: true,
+          lastHookTestResult: HookTestResultView(
+            ok: false,
+            hookId: event.id ?? event.hook?.id ?? '',
+            hookName: event.hook?.name ?? event.id ?? '',
+            event: event.event ?? 'plan.completed',
+            cwd: '',
+            status: 'failed',
+            durationMs: 0,
+            timedOut: false,
+            error: '未连接到 Hub，无法测试$hookTabLabel',
+          ),
+        ),
+      );
+      return;
+    }
     emit(
       state.copyWith(
         testingHookId: targetId,
@@ -1918,11 +1966,15 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
         hook: event.hook,
         event: event.event,
       );
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed || !identical(_client, active) || seq != _hookTestSeq) {
+        return;
+      }
       emit(state.copyWith(clearTestingHookId: true, lastHookTestResult: res));
       _connection.clearError();
     } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed || !identical(_client, active) || seq != _hookTestSeq) {
+        return;
+      }
       emit(
         state.copyWith(
           clearTestingHookId: true,

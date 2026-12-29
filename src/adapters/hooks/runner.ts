@@ -17,7 +17,6 @@ import { truncateHeadTail } from '../../protocol/text.ts'
 import { cleanEnv } from '../runner/agents/cli-agent.ts'
 
 const MAX_CAPTURE_BYTES = 128 * 1024
-const HALF_CAPTURE_BYTES = Math.floor(MAX_CAPTURE_BYTES / 2)
 const MAX_STREAM_CAPTURE_BYTES = 32 * 1024
 const KILL_GRACE_MS = 1_500
 const SUMMARY_MAX_CHARS = 1_200
@@ -25,6 +24,7 @@ const SUMMARY_MAX_CHARS = 1_200
 const SECRET_ENV_VARS = [
   'ANTHROPIC_API_KEY',
   'OPENAI_API_KEY',
+  'CODEX_API_KEY',
   'GOOGLE_API_KEY',
   'GEMINI_API_KEY',
   'DEEPSEEK_API_KEY',
@@ -102,7 +102,10 @@ function trimUtf8Trail(buf: Buffer): Buffer {
   return len - lead < expected ? buf.subarray(0, lead) : buf
 }
 
-function createBoundedStreamCapture(maxBytes: number) {
+function createBoundedStreamCapture(
+  maxBytes: number,
+  truncationMarker = '\n... (output truncated) ...\n',
+) {
   const half = Math.max(1, Math.floor(maxBytes / 2))
   const headChunks: Buffer[] = []
   let headBytes = 0
@@ -158,7 +161,7 @@ function createBoundedStreamCapture(maxBytes: number) {
             ])
           : Buffer.concat([
               trimUtf8Trail(Buffer.concat(headChunks)),
-              Buffer.from('\n... (output truncated) ...\n'),
+              Buffer.from(truncationMarker),
               trimUtf8Lead(tailBuf),
             ])
       return combined.toString('utf8')
@@ -181,9 +184,10 @@ export class ShellHookRunner implements HookRunnerPort {
 
   async run(req: HookExecutionRequest): Promise<HookExecutionResult> {
     const startedAt = Date.now()
+    const isDryRun = Boolean(req.dryRun)
     const safeRunId = req.runId.replace(/[^a-zA-Z0-9._-]/g, '_')
     const contextPath = join(this.hooksDir, `${safeRunId}.context.json`)
-    const logPath = join(this.hooksDir, `${safeRunId}.log`)
+    const logPath = isDryRun ? '' : join(this.hooksDir, `${safeRunId}.log`)
     const abortedResult = (): HookExecutionResult => ({
       status: 'failed',
       durationMs: Math.max(0, Date.now() - startedAt),
@@ -212,7 +216,9 @@ export class ShellHookRunner implements HookRunnerPort {
     if (this.closed) return abortedResult()
     if (!cwdIsDir) {
       const msg = `working directory not found: ${resolvedCwd}`
-      await writeFile(logPath, `${msg}\n`, { encoding: 'utf8', mode: 0o600 })
+      if (!isDryRun) {
+        await writeFile(logPath, `${msg}\n`, { encoding: 'utf8', mode: 0o600 })
+      }
       return {
         status: 'failed',
         durationMs: Math.max(0, Date.now() - startedAt),
@@ -232,67 +238,30 @@ export class ShellHookRunner implements HookRunnerPort {
     const env = buildHookEnv(req, contextPath)
 
     if (this.closed) return abortedResult()
-    const logStream = createWriteStream(logPath, { flags: 'w', mode: 0o600 })
-    let logWriteEnabled = true
+    const logStream = isDryRun ? undefined : createWriteStream(logPath, { flags: 'w', mode: 0o600 })
+    let logWriteEnabled = Boolean(logStream)
     let activeChild: ChildProcess | undefined
     let waitingForDrain = false
     const resumeChildStreams = () => {
       if (!waitingForDrain) return
       waitingForDrain = false
-      logStream.off('drain', resumeChildStreams)
+      logStream?.off('drain', resumeChildStreams)
       activeChild?.stdout?.resume()
       activeChild?.stderr?.resume()
     }
-    logStream.on('error', () => {
+    logStream?.on('error', () => {
       logWriteEnabled = false
       resumeChildStreams()
     })
 
-    const headChunks: Buffer[] = []
-    let headBytes = 0
-    const tailRing = Buffer.alloc(HALF_CAPTURE_BYTES)
-    let tailPos = 0
-    let tailFilled = 0
-    let totalBytes = 0
-
-    const appendTail = (chunk: Buffer) => {
-      const len = chunk.length
-      if (len === 0) return
-      if (len >= HALF_CAPTURE_BYTES) {
-        chunk.copy(tailRing, 0, len - HALF_CAPTURE_BYTES, len)
-        tailPos = 0
-        tailFilled = HALF_CAPTURE_BYTES
-        return
-      }
-      const firstPart = Math.min(len, HALF_CAPTURE_BYTES - tailPos)
-      chunk.copy(tailRing, tailPos, 0, firstPart)
-      if (firstPart < len) {
-        chunk.copy(tailRing, 0, firstPart, len)
-      }
-      tailPos = (tailPos + len) % HALF_CAPTURE_BYTES
-      tailFilled = Math.min(HALF_CAPTURE_BYTES, tailFilled + len)
-    }
-
-    const getTailBuffer = (): Buffer => {
-      if (tailFilled === 0) return Buffer.alloc(0)
-      if (tailFilled < HALF_CAPTURE_BYTES) {
-        return tailRing.subarray(0, tailFilled)
-      }
-      if (tailPos === 0) {
-        return tailRing
-      }
-      return Buffer.concat([tailRing.subarray(tailPos), tailRing.subarray(0, tailPos)])
-    }
+    const combinedCapture = createBoundedStreamCapture(
+      MAX_CAPTURE_BYTES,
+      '\n... (log truncated) ...\n',
+    )
 
     const capture = (chunk: Buffer) => {
-      totalBytes += chunk.length
-      if (headBytes < HALF_CAPTURE_BYTES) {
-        const take = Math.min(chunk.length, HALF_CAPTURE_BYTES - headBytes)
-        headChunks.push(chunk.subarray(0, take))
-        headBytes += take
-      }
-      appendTail(chunk)
-      if (logWriteEnabled) {
+      combinedCapture.push(chunk)
+      if (logStream && logWriteEnabled) {
         try {
           if (!logStream.write(chunk) && !waitingForDrain && activeChild) {
             waitingForDrain = true
@@ -308,19 +277,7 @@ export class ShellHookRunner implements HookRunnerPort {
     }
 
     const buildSummary = (): string | undefined => {
-      const tailBuf = getTailBuffer()
-      const combined =
-        totalBytes <= MAX_CAPTURE_BYTES
-          ? Buffer.concat([
-              ...headChunks,
-              tailBuf.subarray(Math.max(0, tailBuf.length - Math.max(0, totalBytes - headBytes))),
-            ])
-          : Buffer.concat([
-              trimUtf8Trail(Buffer.concat(headChunks)),
-              Buffer.from('\n... (log truncated) ...\n'),
-              trimUtf8Lead(tailBuf),
-            ])
-      const text = combined.toString('utf8').trim()
+      const text = combinedCapture.toString().trim()
       if (!text) return undefined
       return truncateHeadTail(text, { maxChars: SUMMARY_MAX_CHARS, pointer: 'see full hook log' })
         .text
@@ -330,7 +287,7 @@ export class ShellHookRunner implements HookRunnerPort {
       const shouldEnd = logWriteEnabled
       logWriteEnabled = false
       resumeChildStreams()
-      if (logStream.closed || logStream.destroyed) return Promise.resolve()
+      if (!logStream || logStream.closed || logStream.destroyed) return Promise.resolve()
       return new Promise<void>((resolveClose) => {
         let done = false
         const onDone = () => {

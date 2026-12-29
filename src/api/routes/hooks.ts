@@ -169,9 +169,17 @@ export const hooksRoutes: Record<string, RouteDef> = {
     run: async (d, user, b) => {
       if (!d.testHook) return fail(501, 'hook testing is not enabled on this hub')
       const id = requireNonEmpty(b?.id)
+      if (b?.event !== undefined && b?.event !== null && typeof b.event !== 'string') {
+        return fail(400, 'event must be a string')
+      }
       const rawEvent = requireNonEmpty(b?.event)
       if (rawEvent && !isHookEvent(rawEvent)) {
         return fail(400, `invalid hook event "${rawEvent}"`)
+      }
+      if (b?.hook !== undefined && b?.hook !== null) {
+        if (typeof b.hook !== 'object' || Array.isArray(b.hook)) {
+          return fail(400, 'hook must be a plain object')
+        }
       }
       const hook = b?.hook && typeof b.hook === 'object' ? parseHookConfigInput(b.hook) : undefined
       if (!id && !hook) return fail(400, 'id or hook config is required')

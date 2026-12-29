@@ -158,6 +158,18 @@ class _HooksStageState extends State<HooksStage> {
     final filtered = hooks
         .where((h) => matchesHookSearchQuery(parsedQuery, h))
         .toList();
+    final activeTestingHookId =
+        _testedHookId != null && widget.gov.testingHookId == _testedHookId
+        ? _testedHookId
+        : null;
+    final rawTestResult = widget.gov.lastHookTestResult;
+    final matchedTestResult =
+        rawTestResult != null &&
+            _testedHookId != null &&
+            rawTestResult.hookId == _testedHookId
+        ? rawTestResult
+        : null;
+    final matchedTestHookId = matchedTestResult?.hookId;
     final runs = widget.gov.hookRuns;
     final filteredRuns = runs
         .where((r) => matchesHookRunSearchQuery(parsedQuery, r))
@@ -430,8 +442,7 @@ class _HooksStageState extends State<HooksStage> {
                                   'shell.hooks.card.${hook.id}.commandToggle',
                                 ),
                               ),
-                              if (_testedHookId == hook.id &&
-                                  widget.gov.testingHookId == hook.id) ...[
+                              if (activeTestingHookId == hook.id) ...[
                                 const SizedBox(height: 8),
                                 Row(
                                   key: Key(
@@ -456,16 +467,14 @@ class _HooksStageState extends State<HooksStage> {
                                     ),
                                   ],
                                 ),
-                              ] else if (_testedHookId == hook.id &&
-                                  widget.gov.lastHookTestResult != null &&
-                                  widget.gov.lastHookTestResult!.hookId ==
-                                      hook.id) ...[
+                              ] else if (matchedTestResult != null &&
+                                  matchedTestHookId == hook.id) ...[
                                 const SizedBox(height: 8),
                                 HookTestResultPanel(
                                   key: Key(
                                     'shell.hooks.card.${hook.id}.testResult',
                                   ),
-                                  result: widget.gov.lastHookTestResult!,
+                                  result: matchedTestResult,
                                 ),
                               ],
                             ],
