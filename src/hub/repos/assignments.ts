@@ -1326,7 +1326,12 @@ export function listDeliverableReportRows(
 export function getDeliverableReportRowById(
   db: Db,
   reportId: number,
-  opts?: { ticketId?: string; planId?: number; initiator?: string },
+  opts?: {
+    ticketId?: string
+    planId?: number
+    initiator?: string
+    includeStepProcessReports?: boolean
+  },
 ): DeliverableReportRow | null {
   if (!Number.isInteger(reportId) || reportId <= 0) return null
   const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
@@ -1334,7 +1339,10 @@ export function getDeliverableReportRowById(
   const hasPlanTable = tableExists(db, 'plan')
   if (typeof opts?.planId === 'number' && !hasPlanTable) return null
 
-  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, hasPlanTable)
+  const statusSql = opts?.includeStepProcessReports
+    ? STEP_PROCESS_STATUS_SQL
+    : DELIVERABLE_STATUS_SQL
+  const baseSql = reportRowsBaseSql(statusSql, hasPlanTable)
   const clauses: string[] = ['r.id = ?']
   const params: (string | number)[] = [reportId]
   if (opts?.ticketId) {
@@ -1565,8 +1573,9 @@ export function listDeliverableCountReportRowsForTickets(
 export function listStepProcessReportRowsForTickets(
   db: Db,
   ticketIds: string[],
+  opts?: { planId?: number; initiator?: string },
 ): DeliverableReportRow[] {
-  return queryReportRowsForTickets(db, STEP_PROCESS_STATUS_SQL, ticketIds)
+  return queryReportRowsForTickets(db, STEP_PROCESS_STATUS_SQL, ticketIds, opts)
 }
 
 export function getReportStatusAndData(

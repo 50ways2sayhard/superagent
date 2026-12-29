@@ -7234,6 +7234,248 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Plans summary mode: plans/detail passes includeArtifactBodies: false, pinned artifacts resolve locally with 0 RPCs, and execution/step reports lazy-load, cache, and retry',
+      (tester) async {
+        tester.view.physicalSize = const Size(1600, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final plan = PlanDetailView(
+          id: 19,
+          slug: 'lazy-artifacts-plan',
+          title: 'Lazy Artifacts Plan',
+          summary: 'Summary mode test plan',
+          bodyMarkdown:
+              '# Pinned Plan Doc Body\n\nLoaded from top-level bodyMarkdown.',
+          completionSummary: '# Pinned Completion Summary\n\nLoaded from top-level completionSummary.',
+          status: PlanStatus.pendingAcceptance,
+          version: 1,
+          createdAt: 1000,
+          updatedAt: 2000,
+          steps: const [
+            PlanStepView(
+              id: 1,
+              stepKey: 'S1',
+              order: 1,
+              title: 'Step 1',
+              description: 'Execute step 1',
+              role: 'coder',
+              ticketId: 'T-19',
+            ),
+          ],
+          artifacts: const [
+            DeliverableView(
+              reportId: -(19 * 1000 + 1),
+              ticketId: 'plan:lazy-artifacts-plan',
+              ticketTitle: 'Lazy Artifacts Plan',
+              assignmentId: 'plan:19:summary',
+              status: 'completed',
+              kind: 'summary',
+              title: '结项总结 · Lazy Artifacts Plan',
+              body: null,
+              hasBody: true,
+              at: 2002,
+            ),
+            DeliverableView(
+              reportId: -19,
+              ticketId: 'plan:lazy-artifacts-plan',
+              ticketTitle: 'Lazy Artifacts Plan',
+              assignmentId: 'plan:19:v1',
+              status: 'completed',
+              kind: 'plan_doc',
+              title: '计划文档 · Lazy Artifacts Plan (v1)',
+              body: null,
+              hasBody: true,
+              at: 2001,
+            ),
+            DeliverableView(
+              reportId: 501,
+              ticketId: 'T-19',
+              ticketTitle: 'Step 1',
+              assignmentId: 'A-501',
+              role: 'coder',
+              status: 'ready',
+              kind: 'report',
+              title: 'Execution Deliverable 501',
+              body: null,
+              hasBody: true,
+              at: 2000,
+            ),
+          ],
+          stepReports: const [
+            DeliverableView(
+              reportId: 502,
+              ticketId: 'T-19',
+              ticketTitle: 'Step 1',
+              assignmentId: 'A-502',
+              role: 'coder',
+              status: 'blocked',
+              kind: 'handoff',
+              title: 'Blocked Step Report 502',
+              body: null,
+              hasBody: true,
+              at: 1999,
+            ),
+          ],
+        );
+        final (:conn, transport: fake) = await _connectedHub(plans: [plan]);
+        addTearDown(() {
+          unawaited(conn.close());
+        });
+        fake.currentDeliverables = const [
+          DeliverableView(
+            reportId: 501,
+            ticketId: 'T-19',
+            ticketTitle: 'Step 1',
+            assignmentId: 'A-501',
+            role: 'coder',
+            status: 'ready',
+            kind: 'report',
+            title: 'Execution Deliverable 501',
+            body: 'Lazy fetched deliverable 501 markdown body.',
+            hasBody: true,
+            at: 2000,
+          ),
+          DeliverableView(
+            reportId: 502,
+            ticketId: 'T-19',
+            ticketTitle: 'Step 1',
+            assignmentId: 'A-502',
+            role: 'coder',
+            status: 'blocked',
+            kind: 'handoff',
+            title: 'Blocked Step Report 502',
+            body: 'Lazy fetched blocked step report 502 markdown body.',
+            hasBody: true,
+            at: 1999,
+          ),
+        ];
+
+        await tester.pumpWidget(SuperAgentGuiApp(connectionBloc: conn));
+        await tester.pumpAndSettle();
+
+        // Open plan from sidebar -> verifies plans/detail sent includeArtifactBodies: false
+        await tester.tap(
+          find.byKey(const Key('shell.sidebar.plan.lazy-artifacts-plan')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(fake.planDetailRequests, isNotEmpty);
+        expect(
+          fake.planDetailRequests.every(
+            (r) => r.includeArtifactBodies == false,
+          ),
+          isTrue,
+        );
+        fake.deliverablesCalls.clear();
+
+        // 1. Pinned plan_doc opens immediately from plan.bodyMarkdown with 0 deliverables RPCs
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.deliverable.-19')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Loaded from top-level bodyMarkdown.'),
+          findsOneWidget,
+        );
+        expect(fake.deliverablesCalls, isEmpty);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        // 2. Pinned summary opens immediately from plan.completionSummary with 0 deliverables RPCs
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.deliverable.-19001')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Loaded from top-level completionSummary.'),
+          findsOneWidget,
+        );
+        expect(fake.deliverablesCalls, isEmpty);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        // 3. Ready execution deliverable lazy-loads once and caches in TicketDetailBloc
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.deliverable.501')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Lazy fetched deliverable 501 markdown body.'),
+          findsOneWidget,
+        );
+        expect(fake.deliverablesCalls.length, 1);
+        expect(fake.deliverablesCalls.single.reportId, 501);
+        expect(fake.deliverablesCalls.single.includeBody, isTrue);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        // Re-opening uses cache -> still 1 RPC
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.deliverable.501')),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.deliverablesCalls.length, 1);
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        // 4. Expand collapsed step reports and test error + retry on non-ready step report 502
+        await tester.tap(
+          find.byKey(const Key('plans.detail.artifacts.stepReportsToggle')),
+        );
+        await tester.pumpAndSettle();
+
+        fake.deliverablesError = SuperAgentApiException(
+          503,
+          'temporary failure',
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.deliverable.502')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.artifactDialog.bodyError')),
+          findsOneWidget,
+        );
+
+        // Retry succeeds and renders full body
+        final callsBeforeRetry = fake.deliverablesCalls
+            .where((c) => c.reportId == 502)
+            .length;
+        fake.deliverablesError = null;
+        await tester.tap(
+          find.byKey(const Key('shell.artifactDialog.bodyRetry')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(
+            'Lazy fetched blocked step report 502 markdown body.',
+          ),
+          findsOneWidget,
+        );
+        final callsAfterRetry = fake.deliverablesCalls
+            .where((c) => c.reportId == 502)
+            .length;
+        expect(callsAfterRetry, callsBeforeRetry + 1);
+
+        // Closing and re-opening 502 uses cache -> zero additional RPCs
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.deliverable.502')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          fake.deliverablesCalls.where((c) => c.reportId == 502).length,
+          callsAfterRetry,
+        );
+      },
+    );
   });
 }
 
@@ -7292,13 +7534,20 @@ class _GatedPlansTransport extends FakeTransport {
   }
 
   @override
-  Future<PlanDetailView> planDetail(Object planRef) async {
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) async {
     final gate = detailGate;
     if (!detailEntered.isCompleted) {
       detailEntered.complete();
     }
     if (gate != null) {
       calls.add('plans/detail:$planRef');
+      planDetailRequests.add((
+        planRef: planRef,
+        includeArtifactBodies: includeArtifactBodies,
+      ));
       final snapshot = currentPlans.where((p) => p.id == planRef).firstOrNull;
       await gate.future;
       if (snapshot == null) {
@@ -7306,7 +7555,10 @@ class _GatedPlansTransport extends FakeTransport {
       }
       return snapshot;
     }
-    return super.planDetail(planRef);
+    return super.planDetail(
+      planRef,
+      includeArtifactBodies: includeArtifactBodies,
+    );
   }
 }
 

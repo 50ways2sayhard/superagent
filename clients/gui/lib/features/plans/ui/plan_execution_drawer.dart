@@ -9,6 +9,28 @@ import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
 
+/// Resolves synthetic pinned `plan_doc` and `summary` artifact bodies locally
+/// from [plan.bodyMarkdown] and [plan.completionSummary] when `plans/detail`
+/// was fetched with `includeArtifactBodies: false`, avoiding extra RPCs.
+DeliverableView resolvePlanArtifactForDialog(
+  PlanDetailView plan,
+  DeliverableView deliverable,
+) {
+  if (deliverable.body != null) return deliverable;
+  if (deliverable.kind == 'plan_doc' && deliverable.reportId == -plan.id) {
+    if (plan.bodyMarkdown.trim().isNotEmpty) {
+      return deliverable.copyWithBody(plan.bodyMarkdown, hasBody: true);
+    }
+  } else if (deliverable.kind == 'summary' &&
+      deliverable.reportId == -(plan.id * 1000 + 1)) {
+    final summary = plan.completionSummary;
+    if (summary != null && summary.trim().isNotEmpty) {
+      return deliverable.copyWithBody(summary, hasBody: true);
+    }
+  }
+  return deliverable;
+}
+
 /// Inline collapsible side drawer (docked when available pane width >= 940px,
 /// overlay sheet below 940px) displaying core deliverables, collapsible step
 /// reports, and plan tasks inside the `执行` mode of `PlanDetailPane`.
@@ -154,7 +176,7 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                       onOpenFilePath: (p) => openFile(d, p),
                       onTap: () => showArtifactDetailDialog(
                         context,
-                        d,
+                        resolvePlanArtifactForDialog(plan, d),
                         onOpenFilePath: (p) => openFile(d, p),
                       ),
                     ),
@@ -214,7 +236,7 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
                             onOpenFilePath: (p) => openFile(d, p),
                             onTap: () => showArtifactDetailDialog(
                               context,
-                              d,
+                              resolvePlanArtifactForDialog(plan, d),
                               onOpenFilePath: (p) => openFile(d, p),
                             ),
                           ),

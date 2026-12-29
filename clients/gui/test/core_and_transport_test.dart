@@ -2424,5 +2424,92 @@ void main() {
       expect(executorProviderKindLabel('any'), '任意服务');
       expect(executorProviderKindLabel('future_kind'), 'future_kind');
     });
+
+    test('SuperAgentClient.planDetail sends includeArtifactBodies: false by default and parses summary artifacts', () async {
+      final seenBodies = <Map<String, dynamic>>[];
+      final mockHttp = MockClient((request) async {
+        expect(request.url.path, '/api/v1/plans/detail');
+        seenBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response(
+          jsonEncode({
+            'plan': {
+              'id': 7,
+              'slug': 'summary-mode-plan',
+              'title': 'Summary Mode Plan',
+              'summary': 'Short summary',
+              'bodyMarkdown': '# Full Plan Doc',
+              'completionSummary': '# Completion Summary',
+              'status': 'completed',
+              'statusCode': 3,
+              'version': 1,
+              'createdAt': 1000,
+              'updatedAt': 2000,
+              'artifacts': [
+                {
+                  'reportId': -7,
+                  'ticketId': 'plan:summary-mode-plan',
+                  'assignmentId': 'plan:7:v1',
+                  'status': 'completed',
+                  'kind': 'plan_doc',
+                  'title': '计划文档 · Summary Mode Plan (v1)',
+                  'hasBody': true,
+                  'links': [],
+                  'at': 2000,
+                },
+                {
+                  'reportId': 42,
+                  'ticketId': 'T-42',
+                  'assignmentId': 'A-42',
+                  'status': 'ready',
+                  'kind': 'report',
+                  'title': 'Execution Report',
+                  'hasBody': true,
+                  'links': [],
+                  'at': 2001,
+                },
+              ],
+              'stepReports': [
+                {
+                  'reportId': 43,
+                  'ticketId': 'T-42',
+                  'assignmentId': 'A-41',
+                  'status': 'blocked',
+                  'kind': 'handoff',
+                  'title': 'Blocked Step Report',
+                  'hasBody': true,
+                  'links': [],
+                  'at': 1999,
+                },
+              ],
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = SuperAgentClient(
+        baseUrl: 'http://127.0.0.1:9999',
+        token: 'tok',
+        httpClient: mockHttp,
+      );
+
+      final detail = await client.planDetail(7);
+      expect(seenBodies.length, 1);
+      expect(seenBodies[0]['planId'], 7);
+      expect(seenBodies[0]['includeArtifactBodies'], isFalse);
+      expect(detail.artifacts.length, 2);
+      expect(detail.artifacts[0].body, isNull);
+      expect(detail.artifacts[0].hasBody, isTrue);
+      expect(detail.artifacts[1].body, isNull);
+      expect(detail.artifacts[1].hasBody, isTrue);
+      expect(detail.stepReports.length, 1);
+      expect(detail.stepReports[0].body, isNull);
+      expect(detail.stepReports[0].hasBody, isTrue);
+
+      await client.planDetail('summary-mode-plan', includeArtifactBodies: true);
+      expect(seenBodies.length, 2);
+      expect(seenBodies[1]['slug'], 'summary-mode-plan');
+      expect(seenBodies[1]['includeArtifactBodies'], isTrue);
+    });
   });
 }

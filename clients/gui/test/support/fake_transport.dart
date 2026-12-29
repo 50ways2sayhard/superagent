@@ -3462,9 +3462,19 @@ class FakeTransport implements SuperAgentTransport {
     }).toList();
   }
 
+  final List<({Object planRef, bool includeArtifactBodies})>
+  planDetailRequests = [];
+
   @override
-  Future<PlanDetailView> planDetail(Object planRef) async {
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) async {
     calls.add('plans/detail:$planRef');
+    planDetailRequests.add((
+      planRef: planRef,
+      includeArtifactBodies: includeArtifactBodies,
+    ));
     final found = _findPlan(planRef);
     if (found == null) {
       throw SuperAgentApiException(404, 'no such plan $planRef');

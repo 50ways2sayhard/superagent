@@ -2120,7 +2120,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                 onOpenFilePath: (p) => openArtifactFile(d, p),
                                 onTap: () => showArtifactDetailDialog(
                                   context,
-                                  d,
+                                  resolvePlanArtifactForDialog(plan, d),
                                   onOpenFilePath: (p) => openArtifactFile(d, p),
                                 ),
                               ),
@@ -2132,7 +2132,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                 onOpenFilePath: (p) => openArtifactFile(d, p),
                                 onTap: () => showArtifactDetailDialog(
                                   context,
-                                  d,
+                                  resolvePlanArtifactForDialog(plan, d),
                                   onOpenFilePath: (p) => openArtifactFile(d, p),
                                 ),
                               ),

@@ -144,6 +144,7 @@ import {
   phaseOf,
   phasesOf,
   planArtifactToDeliverableView,
+  projectDeliverableViews,
   stepReportsForTickets,
   ticketsByIds,
   type DeliverableCountItem,
@@ -2977,6 +2978,7 @@ function collectPlanExecutionArtifacts(
   row: Pick<PlanRecord, 'id' | 'slug' | 'title' | 'projectName' | 'projectId'>,
   execTicketIds: string[],
   curatedRowsArg?: PlanArtifactRecord[],
+  opts?: { includeBody?: boolean },
 ): DeliverableView[] {
   const curatedRows = curatedRowsArg ?? listPlanArtifacts(c.db, row.id)
   const titleKeys = curatedRows
@@ -3000,9 +3002,12 @@ function collectPlanExecutionArtifacts(
     ),
   )
   const ticketDeliverables = deliverablesForTickets(c, execTicketIds)
-  return combineCuratedAndTicketDeliverables(curatedRows, curatedViews, ticketDeliverables, {
-    curatedHidesUntyped: true,
-  })
+  return projectDeliverableViews(
+    combineCuratedAndTicketDeliverables(curatedRows, curatedViews, ticketDeliverables, {
+      curatedHidesUntyped: true,
+    }),
+    opts?.includeBody !== false,
+  )
 }
 
 function hasPlanCompletionSummary(
@@ -3240,10 +3245,16 @@ export function listPlans(
   return rows.map((r) => buildPlanSummary(c, r, preload))
 }
 
+export interface PlanDetailOptions {
+  includeArtifactBodies?: boolean
+}
+
 export function getPlanDetail(
   c: Pick<Ctx, 'db' | 'now' | 'lifecycleHooks' | 'hubDir'> & { projects?: ProjectConfig[] },
   planRef: number | string,
+  opts?: PlanDetailOptions,
 ): PlanDetailView | null {
+  const includeArtifactBodies = opts?.includeArtifactBodies !== false
   const planId = resolvePlanId(c.db, planRef)
   if (!planId) return null
   const row = getPlanById(c.db, planId)
@@ -3267,7 +3278,9 @@ export function getPlanDetail(
     : ticketRows
   const execTicketIds = execRows.map((t) => t.id)
   const curatedRows = listPlanArtifacts(c.db, planId)
-  const executionArtifacts = collectPlanExecutionArtifacts(c, row, execTicketIds, curatedRows)
+  const executionArtifacts = collectPlanExecutionArtifacts(c, row, execTicketIds, curatedRows, {
+    includeBody: includeArtifactBodies,
+  })
 
   const planState = listStateByPrefixes(c.db, ['plan_session_active:', 'ticket_backlog:'])
   const pendingPlanCardIds = hasPendingPlanCardEffect(c.db, planId)
@@ -3349,7 +3362,7 @@ export function getPlanDetail(
       status: summary.status,
       kind: 'summary',
       title: `结项总结 · ${row.title}`,
-      body: completionSummary,
+      ...(includeArtifactBodies ? { body: completionSummary } : { hasBody: true }),
       links: [],
       at: completedAt ?? row.updatedAt,
     })
@@ -3364,7 +3377,7 @@ export function getPlanDetail(
       status: summary.status,
       kind: 'plan_doc',
       title: `计划文档 · ${row.title} (v${row.version})`,
-      body: row.bodyMarkdown,
+      ...(includeArtifactBodies ? { body: row.bodyMarkdown } : { hasBody: true }),
       links: [],
       at: row.updatedAt,
     })
@@ -3384,6 +3397,7 @@ export function getPlanDetail(
   const stepReports = stepReportsForTickets(c, execTicketIds, {
     excludeReportIds,
     excludePrUrls,
+    includeBody: includeArtifactBodies,
   })
 
   // Roles aggregation: author + step roles + task roles.

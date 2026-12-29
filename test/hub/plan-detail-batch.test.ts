@@ -977,3 +977,249 @@ test('notePlanStatus() and acceptPlan() execute constant report and hub_state qu
   assert.equal(acceptStateCounts[0], acceptStateCounts[1])
   assert.equal(acceptStateCounts[1], acceptStateCounts[2])
 })
+
+test('getPlanDetail() summary mode (includeArtifactBodies: false) omits artifact/stepReport bodies, avoids duplicating pinned markdown, and cuts payload size >70%', async () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const bodyMarkdown = `# Plan Design\nPLAN_DOC_UNIQUE_MARKER\n${'P'.repeat(20 * 1024)}`
+  const completionSummary = `# Completion Summary\nCOMPLETION_SUMMARY_UNIQUE_MARKER\n${'S'.repeat(4 * 1024)}`
+  const execArtifactBody = `# Execution Artifact\n\n${'A'.repeat(10 * 1024)}`
+  const stepReportBody = `# Step Process Report\n\n${'R'.repeat(10 * 1024)}`
+
+  try {
+    db.exec('BEGIN')
+    const planId = Number(
+      db
+        .prepare(
+          `INSERT INTO plan (slug, title, summary, body_markdown, completion_summary, status, version, initiator, created_at, updated_at, completed_at)
+           VALUES ('summary-bench-plan', 'Summary Bench Plan', 'Short summary', ?, ?, ?, 1, 'alice', ?, ?, ?)`,
+        )
+        .run(
+          bodyMarkdown,
+          completionSummary,
+          PLAN_STATUS_CODE.completed,
+          now - 10_000,
+          now - 1_000,
+          now - 500,
+        ).lastInsertRowid,
+    )
+
+    const insertStep = db.prepare(
+      `INSERT INTO plan_step (plan_id, step_key, sort_order, title, description, role, ticket_id)
+       VALUES (?, ?, ?, ?, ?, 'coder', ?)`,
+    )
+    const insertTicket = db.prepare(
+      `INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, plan_id, plan_step_id, created_at)
+       VALUES (?, ?, '{}', '{}', '[]', '{"at":1700000000000,"reason":"done"}', NULL, ?, ?, ?, ?)`,
+    )
+    const insertAssign = db.prepare(
+      `INSERT INTO assignment (id, ticket_id, status, role, prompt, context, accepted, attempt, created_at)
+       VALUES (?, ?, 'done', 'work', 'run', '[]', 1, 1, ?)`,
+    )
+    const insertReport = db.prepare(
+      `INSERT INTO report (ticket_id, assignment_id, status, data, at, origin)
+       VALUES (?, ?, ?, ?, ?, 'role')`,
+    )
+
+    // 20 execution artifacts (10 KiB each) + 20 step process reports (10 KiB each) across 20 steps
+    const statuses = ['waiting', 'blocked', 'failed', 'dropped'] as const
+    for (let i = 1; i <= 20; i++) {
+      const tid = `BENCH-T-${i}`
+      const stepId = Number(
+        insertStep.run(planId, `S${i}`, i, `Step ${i}`, `Desc ${i}`, tid).lastInsertRowid,
+      )
+      insertTicket.run(
+        tid,
+        `step-${i}`,
+        JSON.stringify({ role: 'coder', initiator: 'alice' }),
+        planId,
+        stepId,
+        now - 9_000 + i * 10,
+      )
+      const aStep = `A-bench-step-${i}`
+      const aFinal = `A-bench-final-${i}`
+      insertAssign.run(aStep, tid, now - 8_000 + i * 10)
+      insertAssign.run(aFinal, tid, now - 7_000 + i * 10)
+
+      // Non-ready step process report (10 KiB)
+      insertReport.run(
+        tid,
+        aStep,
+        statuses[(i - 1) % statuses.length],
+        JSON.stringify({
+          status: statuses[(i - 1) % statuses.length],
+          summary: `Step ${i} intermediate report`,
+          deliverable: {
+            kind: 'handoff',
+            title: `Step ${i} Process Report`,
+            body: `${stepReportBody} #${i}`,
+          },
+        }),
+        now - 8_000 + i * 10 + 1,
+      )
+
+      // Ready execution artifact (10 KiB)
+      insertReport.run(
+        tid,
+        aFinal,
+        'ready',
+        JSON.stringify({
+          status: 'ready',
+          summary: `Step ${i} ready`,
+          deliverable: {
+            kind: 'report',
+            title: `Step ${i} Deliverable`,
+            body: `${execArtifactBody} #${i}`,
+          },
+        }),
+        now - 7_000 + i * 10 + 1,
+      )
+    }
+
+    // Also add 1 body-less PR deliverable to verify hasBody: false accuracy
+    const prTid = 'BENCH-PR-ONLY'
+    const prStepId = Number(
+      insertStep.run(planId, 'S21', 21, 'PR Only Step', 'PR only', prTid).lastInsertRowid,
+    )
+    insertTicket.run(
+      prTid,
+      'pr-only',
+      JSON.stringify({ role: 'coder', initiator: 'alice' }),
+      planId,
+      prStepId,
+      now - 6_000,
+    )
+    insertAssign.run('A-bench-pr', prTid, now - 6_000)
+    insertReport.run(
+      prTid,
+      'A-bench-pr',
+      'ready',
+      JSON.stringify({
+        status: 'ready',
+        summary: 'PR opened',
+        pr: 'https://github.com/acme/repo/pull/999',
+      }),
+      now - 5_999,
+    )
+
+    // Add a journal entry with planId so EXPLAIN QUERY PLAN runs on a populated journal table
+    db.prepare(`INSERT INTO journal (at, kind, data) VALUES (?, 'plan.status_changed', ?)`).run(
+      now - 500,
+      JSON.stringify({ planId, to: 'completed' }),
+    )
+    db.exec('COMMIT')
+
+    // 1. Read-only EXPLAIN QUERY PLAN confirmation that listPlanTimelineJournal uses journal_plan index
+    const journalPlan = explainQueryPlan(
+      db,
+      `SELECT seq, at, kind, ticket_id, data
+         FROM journal
+        WHERE json_extract(data, '$.planId') = ?
+        ORDER BY seq DESC
+        LIMIT ?`,
+      [planId, 100],
+    )
+    assert.ok(
+      journalPlan.some((line) => /\bUSING\s+INDEX\s+journal_plan\b/i.test(line)),
+      `expected listPlanTimelineJournal to use journal_plan index, got: ${journalPlan.join(' | ')}`,
+    )
+
+    const ctx = { db, now: () => now, projects: [], lifecycleHooks: [] }
+
+    // 2. Default (omitted) and explicit includeArtifactBodies: true must be byte-for-byte equivalent
+    const tFull0 = performance.now()
+    const fullDefault = getPlanDetail(ctx, planId)!
+    const fullDefaultJson = JSON.stringify(fullDefault)
+    const fullMs = performance.now() - tFull0
+
+    const fullExplicit = getPlanDetail(ctx, planId, { includeArtifactBodies: true })!
+    assert.equal(JSON.stringify(fullExplicit), fullDefaultJson)
+
+    // 3. Summary mode (includeArtifactBodies: false)
+    const tSummary0 = performance.now()
+    const summaryDetail = getPlanDetail(ctx, planId, { includeArtifactBodies: false })!
+    const summaryJson = JSON.stringify(summaryDetail)
+    const summaryMs = performance.now() - tSummary0
+
+    assert.equal(summaryDetail.bodyMarkdown, bodyMarkdown)
+    assert.equal(summaryDetail.completionSummary, completionSummary)
+    assert.equal(summaryDetail.artifacts.length, fullDefault.artifacts.length)
+    assert.equal(summaryDetail.stepReports.length, fullDefault.stepReports.length)
+    assert.equal(summaryDetail.stepReports.length, 20)
+
+    // Every artifact and stepReport in summary mode must omit body and set hasBody accurately
+    for (const art of [...summaryDetail.artifacts, ...summaryDetail.stepReports]) {
+      assert.equal('body' in art, false, `expected body omitted for reportId=${art.reportId}`)
+      assert.equal(typeof art.hasBody, 'boolean')
+    }
+    const pinnedSummary = summaryDetail.artifacts.find((a) => a.kind === 'summary')!
+    const pinnedPlanDoc = summaryDetail.artifacts.find((a) => a.kind === 'plan_doc')!
+    const prOnlyArtifact = summaryDetail.artifacts.find(
+      (a) => a.pr === 'https://github.com/acme/repo/pull/999',
+    )!
+    assert.equal(pinnedSummary.reportId, -(planId * 1000 + 1))
+    assert.equal(pinnedSummary.hasBody, true)
+    assert.equal(pinnedPlanDoc.reportId, -planId)
+    assert.equal(pinnedPlanDoc.hasBody, true)
+    assert.equal(prOnlyArtifact.hasBody, false)
+
+    // Top-level bodyMarkdown and completionSummary must appear twice in full mode (top-level + pinned)
+    // and only once in summary mode (top-level only)
+    assert.equal(fullDefaultJson.split('PLAN_DOC_UNIQUE_MARKER').length - 1, 2)
+    assert.equal(fullDefaultJson.split('COMPLETION_SUMMARY_UNIQUE_MARKER').length - 1, 2)
+    assert.equal(summaryJson.split('PLAN_DOC_UNIQUE_MARKER').length - 1, 1)
+    assert.equal(summaryJson.split('COMPLETION_SUMMARY_UNIQUE_MARKER').length - 1, 1)
+
+    // Payload benchmark assertion (>70% reduction)
+    const fullBytes = Buffer.byteLength(fullDefaultJson)
+    const summaryBytes = Buffer.byteLength(summaryJson)
+    const reductionPct = ((fullBytes - summaryBytes) / fullBytes) * 100
+    assert.ok(
+      reductionPct > 70,
+      `expected >70% payload reduction, got ${reductionPct.toFixed(1)}% (full=${fullBytes}B in ${fullMs.toFixed(2)}ms, summary=${summaryBytes}B in ${summaryMs.toFixed(2)}ms)`,
+    )
+
+    // 4. Route validation & forwarding on plans/detail
+    const calls: Array<{ planRef: number | string; opts?: { includeArtifactBodies?: boolean } }> =
+      []
+    const deps = {
+      getPlan: (planRef: number | string, opts?: { includeArtifactBodies?: boolean }) => {
+        calls.push({ planRef, opts })
+        return getPlanDetail(ctx, planRef, opts)
+      },
+      planInitiator: (planRef: number | string) => {
+        const id = resolvePlanId(db, planRef)
+        return id ? getPlanOwner(db, id)?.initiator : undefined
+      },
+    } as unknown as ClientApiDeps
+    const alice: User = { login: 'alice', admin: false }
+
+    const defaultRes = (await planRoutes['plans/detail'].run(deps, alice, { planId })) as {
+      plan: { artifacts: { body?: string }[] }
+    }
+    assert.equal(calls.at(-1)?.opts, undefined)
+    assert.ok(defaultRes.plan.artifacts.some((a) => typeof a.body === 'string'))
+
+    const summaryRes = (await planRoutes['plans/detail'].run(deps, alice, {
+      planId,
+      includeArtifactBodies: false,
+    })) as { plan: { artifacts: { body?: string; hasBody?: boolean }[] } }
+    assert.deepEqual(calls.at(-1)?.opts, { includeArtifactBodies: false })
+    assert.ok(summaryRes.plan.artifacts.every((a) => !('body' in a)))
+
+    const stringFalseRes = (await planRoutes['plans/detail'].run(deps, alice, {
+      planId,
+      includeArtifactBodies: 'false',
+    })) as { plan: { artifacts: { body?: string }[] } }
+    assert.deepEqual(calls.at(-1)?.opts, { includeArtifactBodies: false })
+    assert.ok(stringFalseRes.plan.artifacts.every((a) => !('body' in a)))
+
+    const invalidRes = (await planRoutes['plans/detail'].run(deps, alice, {
+      planId,
+      includeArtifactBodies: 'invalid',
+    })) as { status?: number; error?: string }
+    assert.equal(invalidRes.status, 400)
+  } finally {
+    db.close()
+  }
+})

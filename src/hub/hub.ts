@@ -763,7 +763,10 @@ export interface Hub extends Inspector {
     includeArchived?: boolean
     initiator?: string
   }): PlanSummaryView[]
-  getPlan(planRef: number | string): PlanDetailView | null
+  getPlan(
+    planRef: number | string,
+    opts?: { includeArtifactBodies?: boolean },
+  ): PlanDetailView | null
   getPlanOwner(planRef: number | string): { id: number; initiator: string } | null
   createPlan(
     input: CreatePlanInput,
@@ -4052,7 +4055,8 @@ export function openHub(opts: HubOptions): Hub {
       includeArchived?: boolean
       initiator?: string
     }) => listPlans(c, pOpts),
-    getPlan: (planRef: number | string) => getPlanDetail(c, planRef),
+    getPlan: (planRef: number | string, opts?: { includeArtifactBodies?: boolean }) =>
+      getPlanDetail(c, planRef, opts),
     getPlanOwner: (planRef: number | string) => {
       if (typeof planRef === 'number' && Number.isInteger(planRef) && planRef > 0) {
         return getPlanOwner(c.db, planRef) ?? null
