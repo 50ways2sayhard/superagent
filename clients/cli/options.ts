@@ -303,9 +303,10 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     ],
   },
   ticket: {
-    summary: 'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages)',
+    summary:
+      'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages, checkpoints, rewind)',
     group: 'agents',
-    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages>',
+    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages|checkpoints|rewind>',
     defaultSubcommand: 'list',
     options: {
       active: {
@@ -410,6 +411,21 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         optionNames: ['reason'],
         examples: ['superagent ticket archive T-1234abcd'],
       },
+      checkpoints: {
+        summary: 'List automatic Git checkpoints captured for a ticket',
+        args: '<ticket>',
+        optionNames: [],
+        examples: ['superagent ticket checkpoints T-1234abcd'],
+      },
+      rewind: {
+        summary: 'Restore a ticket Git workspace to a prior turn checkpoint',
+        args: '<ticket> [checkpointId]',
+        optionNames: ['yes', 'force'],
+        examples: [
+          'superagent ticket rewind T-1234abcd',
+          'superagent ticket rewind T-1234abcd cp_123456 --yes',
+        ],
+      },
       unarchive: {
         summary: 'Restore an archived ticket',
         args: '<ticket>',
@@ -437,6 +453,36 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       'superagent ticket reply T-1234abcd "looks good" --wait',
       'superagent ticket close T-1234abcd --yes',
     ],
+  },
+  checkpoints: {
+    summary:
+      'List automatic Git checkpoints captured for a ticket (alias for `ticket checkpoints`)',
+    group: 'agents',
+    hiddenInUsage: true,
+    args: '<ticket>',
+    options: {},
+    examples: ['superagent checkpoints T-1234abcd', 'superagent checkpoints T-1234abcd --json'],
+  },
+  rewind: {
+    summary:
+      'Restore a ticket Git workspace to a prior turn checkpoint (alias for `ticket rewind`)',
+    group: 'agents',
+    hiddenInUsage: true,
+    args: '<ticket> [checkpointId]',
+    options: {
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        description: 'Skip interactive confirmation prompt when uncommitted changes exist',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        description: 'Force rewind without interactive confirmation',
+      },
+    },
+    examples: ['superagent rewind T-1234abcd', 'superagent rewind T-1234abcd cp_123456 --yes'],
   },
   plan: {
     summary: 'Inspect and act on plans (list, show, execute, start-backlog, accept, cancel)',

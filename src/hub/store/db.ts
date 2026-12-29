@@ -87,6 +87,20 @@ CREATE TABLE IF NOT EXISTS assignment (
 CREATE INDEX IF NOT EXISTS assignment_ticket_created ON assignment (ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS assignment_ticket_status ON assignment (ticket_id, status);
 CREATE INDEX IF NOT EXISTS assignment_status_created ON assignment (status, created_at);
+CREATE TABLE IF NOT EXISTS checkpoint (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL,
+  assignment_id TEXT,
+  ref TEXT NOT NULL,
+  commit_sha TEXT NOT NULL,
+  tree_sha TEXT NOT NULL,
+  workspace_dir TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'turn',
+  files_changed INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS checkpoint_ticket_created ON checkpoint (ticket_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS checkpoint_assignment ON checkpoint (assignment_id);
 CREATE TABLE IF NOT EXISTS report (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ticket_id TEXT NOT NULL,

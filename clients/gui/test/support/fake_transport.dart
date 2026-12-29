@@ -1717,6 +1717,61 @@ class FakeTransport implements SuperAgentTransport {
     }).toList();
   }
 
+  Map<String, TicketCheckpointsSnapshot> checkpointsByTicket = {};
+  Exception? rewindError;
+
+  @override
+  Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId) async {
+    calls.add('tickets/checkpoints:$ticketId');
+    return checkpointsByTicket[ticketId] ??
+        TicketCheckpointsSnapshot(
+          ticketId: ticketId,
+          isGitWorkspace: true,
+          hasUncommittedChanges: false,
+          checkpoints: const [],
+        );
+  }
+
+  @override
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  }) async {
+    calls.add('tickets/rewind:$ticketId:${checkpointId ?? 'latest'}');
+    if (rewindError != null) throw rewindError!;
+    final snapshot = await ticketCheckpoints(ticketId);
+    if (!snapshot.isGitWorkspace) {
+      throw const SuperAgentApiException(
+        400,
+        'checkpoints require a Git workspace',
+      );
+    }
+    final target = checkpointId == null
+        ? snapshot.checkpoints.firstOrNull
+        : snapshot.checkpoints.where((c) => c.id == checkpointId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'checkpoint not found');
+    }
+    final safety = TicketCheckpointView(
+      id: 'cp_safety_${snapshot.checkpoints.length + 1}',
+      ticketId: ticketId,
+      ref: 'refs/superagent/checkpoints/$ticketId/cp_safety',
+      kind: 'pre_rewind',
+      createdAt: target.createdAt + 1000,
+    );
+    checkpointsByTicket[ticketId] = TicketCheckpointsSnapshot(
+      ticketId: ticketId,
+      isGitWorkspace: true,
+      hasUncommittedChanges: false,
+      checkpoints: [safety, ...snapshot.checkpoints],
+    );
+    return TicketRewindResult(
+      ticketId: ticketId,
+      restoredCheckpoint: target,
+      safetyCheckpoint: safety,
+    );
+  }
+
   @override
   Future<void> unarchiveTicket({required String ticketId}) async {
     calls.add('unarchive:$ticketId');

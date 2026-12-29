@@ -95,8 +95,10 @@ export async function ticket(api: Client, o: Opts, rest: string[]): Promise<numb
   if (sub === 'unarchive') return unarchive(api, o, args)
   if (sub === 'reopen') return reopen(api, o, args)
   if (sub === 'messages') return messages(api, o, args)
+  if (sub === 'checkpoints') return checkpoints(api, o, args)
+  if (sub === 'rewind') return rewind(api, o, args)
   throw new UsageError(
-    `unknown ticket subcommand "${sub}" (expected list, reply, retry, stop, close, archive, unarchive, reopen, or messages)`,
+    `unknown ticket subcommand "${sub}" (expected list, reply, retry, stop, close, archive, unarchive, reopen, messages, checkpoints, or rewind)`,
   )
 }
 
@@ -312,6 +314,126 @@ export async function unarchive(api: Client, o: Opts, rest: string[]): Promise<n
   await api.call('unarchive', { ticketId })
   if (o.json) return print({ ticketId, status: 'unarchived' })
   console.log(`${ticketId}  unarchived`)
+  return 0
+}
+
+interface CliCheckpointView {
+  id: string
+  ticketId: string
+  assignmentId?: string
+  ref: string
+  kind: 'turn' | 'pre_rewind'
+  filesChanged?: boolean
+  createdAt: number
+}
+
+interface CliCheckpointsResponse {
+  ticketId: string
+  isGitWorkspace: boolean
+  hasUncommittedChanges: boolean
+  checkpoints: CliCheckpointView[]
+}
+
+interface CliRewindResponse {
+  ok: true
+  ticketId: string
+  restoredCheckpoint: CliCheckpointView
+  safetyCheckpoint: CliCheckpointView
+}
+
+export async function checkpoints(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent checkpoints <ticket>')
+  const ticketId = rest[0]
+  const res = await api.call<CliCheckpointsResponse>('tickets/checkpoints', { ticketId })
+  if (o.json) return print(res)
+  if (!res.isGitWorkspace) {
+    console.log(`${ticketId}  no checkpoints available (checkpoints require a Git workspace)`)
+    return 0
+  }
+  if (res.checkpoints.length === 0) {
+    console.log(`${ticketId}  no checkpoints available yet`)
+    return 0
+  }
+  for (const [idx, cp] of res.checkpoints.entries()) {
+    const kindLabel = cp.kind === 'pre_rewind' ? 'pre-rewind' : 'turn'
+    const changeLabel =
+      cp.filesChanged === true ? 'changed' : cp.filesChanged === false ? 'unchanged' : '-'
+    console.log(
+      line([`#${idx + 1}`, cp.id, kindLabel, formatTimestamp(cp.createdAt)], {
+        files: changeLabel,
+        assignment: cp.assignmentId,
+      }),
+    )
+  }
+  return 0
+}
+
+export async function rewind(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length < 1 || rest.length > 2) {
+    throw new UsageError('superagent rewind <ticket> [checkpointId] [--yes]')
+  }
+  const [ticketId, requestedId] = rest
+  const list = await api.call<CliCheckpointsResponse>('tickets/checkpoints', { ticketId })
+  if (!list.isGitWorkspace) {
+    if (o.json) {
+      print({ ok: false, ticketId, error: 'checkpoints require a Git workspace' })
+      return 1
+    }
+    console.error(`${ticketId}: checkpoints require a Git workspace`)
+    return 1
+  }
+  if (list.checkpoints.length === 0) {
+    if (o.json) {
+      print({ ok: false, ticketId, error: 'no checkpoints available for this ticket' })
+      return 1
+    }
+    console.error(`${ticketId}: no checkpoints available`)
+    return 1
+  }
+
+  let target: CliCheckpointView | undefined
+  if (!requestedId) {
+    target = list.checkpoints[0]
+  } else {
+    target = list.checkpoints.find((cp) => cp.id === requestedId)
+    if (!target) {
+      const prefixMatches = list.checkpoints.filter((cp) => cp.id.startsWith(requestedId))
+      if (prefixMatches.length === 1) {
+        target = prefixMatches[0]
+      } else if (prefixMatches.length > 1) {
+        console.error(
+          `${ticketId}: ambiguous checkpoint prefix "${requestedId}" (${prefixMatches.length} matches)`,
+        )
+        return 1
+      }
+    }
+  }
+  if (!target) {
+    console.error(`${ticketId}: checkpoint not found: ${requestedId}`)
+    return 1
+  }
+
+  if (list.hasUncommittedChanges && process.stdin.isTTY && !o.yes && !o.force) {
+    const ok = await confirmPrompt(
+      `Workspace for ${ticketId} has uncommitted changes. Save a safety checkpoint and rewind to ${target.id} (${formatTimestamp(target.createdAt)})? This won't touch your git staging area, so re-check \`git status\` afterwards. [y/N] `,
+    )
+    if (!ok) {
+      console.log('cancelled')
+      return 1
+    }
+  }
+
+  const res = await api.call<CliRewindResponse>('tickets/rewind', {
+    ticketId,
+    checkpointId: target.id,
+  })
+  if (o.json) return print(res)
+  console.log(
+    line([ticketId, 'rewound'], {
+      restored: res.restoredCheckpoint.id,
+      safety: res.safetyCheckpoint.id,
+    }),
+  )
   return 0
 }
 
