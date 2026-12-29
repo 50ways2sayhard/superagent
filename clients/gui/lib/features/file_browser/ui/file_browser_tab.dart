@@ -17,7 +17,8 @@ import '../../shell/state/right_dock_cubit.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
-import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/search_result_status.dart';
 import '../../../core/widgets/uniform_selection_area.dart';
@@ -484,29 +485,18 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             children: [
               _buildRootSelector(theme, state),
               const Spacer(),
-              AppTooltip(
-                message: state.showHidden ? '隐藏隐藏文件' : '显示隐藏文件',
-                excludeFromSemantics: true,
-                child: _iconButton(
-                  key: const Key('shell.fileBrowser.toggleHidden'),
-                  semanticLabel: state.showHidden ? '隐藏隐藏文件' : '显示隐藏文件',
-                  icon: state.showHidden
-                      ? FLucideIcons.eye
-                      : FLucideIcons.eyeOff,
-                  onTap: () =>
-                      unawaited(_cubit.setShowHidden(!state.showHidden)),
-                ),
+              _iconButton(
+                key: const Key('shell.fileBrowser.toggleHidden'),
+                semanticLabel: state.showHidden ? '隐藏隐藏文件' : '显示隐藏文件',
+                icon: state.showHidden ? FLucideIcons.eye : FLucideIcons.eyeOff,
+                onTap: () => unawaited(_cubit.setShowHidden(!state.showHidden)),
               ),
               const SizedBox(width: 2),
-              AppTooltip(
-                message: '刷新',
-                excludeFromSemantics: true,
-                child: _iconButton(
-                  key: const Key('shell.fileBrowser.refresh'),
-                  semanticLabel: '刷新',
-                  icon: FLucideIcons.refreshCw,
-                  onTap: () => unawaited(_cubit.reloadAll()),
-                ),
+              _iconButton(
+                key: const Key('shell.fileBrowser.refresh'),
+                semanticLabel: '刷新',
+                icon: FLucideIcons.refreshCw,
+                onTap: () => unawaited(_cubit.reloadAll()),
               ),
               if (_isAdmin && widget.onOpenTerminalAtPath != null) ...[
                 const SizedBox(width: 2),
@@ -514,24 +504,20 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                   builder: (context) {
                     final dock = context.watch<RightDockCubit>().state;
                     final canAdd = dock.canAddTerminalTab;
-                    return AppTooltip(
-                      message: canAdd ? '在此目录打开终端' : '已达终端上限 (4)',
-                      excludeFromSemantics: true,
-                      child: _iconButton(
-                        key: const Key('shell.fileBrowser.openTerminal'),
-                        semanticLabel: canAdd ? '在此目录打开终端' : '已达终端上限 (4)',
-                        icon: FLucideIcons.terminal,
-                        onTap: canAdd
-                            ? () {
-                                final dirNow = _cubit.state.currentDir;
-                                if (dirNow == null) return;
-                                widget.onOpenTerminalAtPath?.call(
-                                  dirNow,
-                                  _projectForPath(dirNow)?.name,
-                                );
-                              }
-                            : null,
-                      ),
+                    return _iconButton(
+                      key: const Key('shell.fileBrowser.openTerminal'),
+                      semanticLabel: canAdd ? '在此目录打开终端' : '已达终端上限 (4)',
+                      icon: FLucideIcons.terminal,
+                      onTap: canAdd
+                          ? () {
+                              final dirNow = _cubit.state.currentDir;
+                              if (dirNow == null) return;
+                              widget.onOpenTerminalAtPath?.call(
+                                dirNow,
+                                _projectForPath(dirNow)?.name,
+                              );
+                            }
+                          : null,
                     );
                   },
                 ),
@@ -542,60 +528,49 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           ValueListenableBuilder<TextEditingValue>(
             valueListenable: _searchController,
             builder: (context, value, _) {
-              return FTextField(
-                key: const Key('shell.fileBrowser.searchField'),
-                control: FTextFieldControl.managed(
-                  controller: _searchController,
-                  onChange: (v) {
-                    if (v.text == _lastSearchText) return;
-                    _lastSearchText = v.text;
-                    _cubit.setSearchQuery(v.text);
-                  },
-                ),
-                hint: '搜索文件名…',
-                prefixBuilder: (_, _, _) => Padding(
-                  padding: const EdgeInsets.only(left: 10, right: 6),
-                  child: Icon(
-                    FLucideIcons.search,
-                    size: 13,
-                    color: theme.colors.mutedForeground,
+              return Semantics(
+                label: '搜索文件名',
+                child: FTextField(
+                  key: const Key('shell.fileBrowser.searchField'),
+                  control: FTextFieldControl.managed(
+                    controller: _searchController,
+                    onChange: (v) {
+                      if (v.text == _lastSearchText) return;
+                      _lastSearchText = v.text;
+                      _cubit.setSearchQuery(v.text);
+                    },
                   ),
-                ),
-                suffixBuilder: value.text.isNotEmpty
-                    ? (_, _, _) => Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: AppTooltip(
-                          message: '清除搜索词',
-                          excludeFromSemantics: true,
-                          child: CompactInteractiveChip(
+                  hint: '搜索文件名…',
+                  prefixBuilder: (_, _, _) => Padding(
+                    padding: const EdgeInsets.only(left: 10, right: 6),
+                    child: Icon(
+                      FLucideIcons.search,
+                      size: 13,
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+                  suffixBuilder: value.text.isNotEmpty
+                      ? (_, _, _) => Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: AppIconButton.compact(
                             key: const Key('shell.fileBrowser.clearSearch'),
+                            semanticLabel: '清除搜索词',
                             borderRadius: BorderRadius.circular(
                               AppVisualTokens.radiusXs,
                             ),
-                            semanticLabel: '清除搜索词',
-                            onTap: () {
+                            padding: const EdgeInsets.all(4),
+                            onPress: () {
                               _clearSearchField(notifyCubit: true);
                             },
-                            builder: (context, hovered, _) => Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: hovered
-                                    ? context.visualTokens.hover
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusXs,
-                                ),
-                              ),
-                              child: Icon(
-                                FLucideIcons.x,
-                                size: 13,
-                                color: theme.colors.mutedForeground,
-                              ),
+                            child: Icon(
+                              FLucideIcons.x,
+                              size: 13,
+                              color: theme.colors.mutedForeground,
                             ),
                           ),
-                        ),
-                      )
-                    : null,
+                        )
+                      : null,
+                ),
               );
             },
           ),
@@ -642,31 +617,19 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
                 ],
                 if (effectiveParent != null) ...[
                   _separator(theme),
-                  AppTooltip(
-                    message: '返回上一级',
-                    excludeFromSemantics: true,
-                    child: CompactInteractiveChip(
-                      key: const Key('shell.fileBrowser.parentDir'),
-                      onTap: () => _navigateTo(effectiveParent),
-                      borderRadius: BorderRadius.circular(4),
-                      semanticLabel: '返回上一级',
-                      builder: (context, hovered, _) => Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 3,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: hovered
-                              ? context.visualTokens.hover
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Icon(
-                          FLucideIcons.cornerLeftUp,
-                          size: 12,
-                          color: theme.colors.mutedForeground,
-                        ),
-                      ),
+                  AppIconButton.compact(
+                    key: const Key('shell.fileBrowser.parentDir'),
+                    semanticLabel: '返回上一级',
+                    borderRadius: BorderRadius.circular(4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 2,
+                    ),
+                    onPress: () => _navigateTo(effectiveParent),
+                    child: Icon(
+                      FLucideIcons.cornerLeftUp,
+                      size: 12,
+                      color: theme.colors.mutedForeground,
                     ),
                   ),
                 ],
@@ -791,26 +754,18 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     VoidCallback? onTap,
   }) {
     final theme = context.theme;
-    final tokens = context.visualTokens;
-    return CompactInteractiveChip(
+    return AppIconButton.compact(
       key: key,
-      enabled: onTap != null,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
       semanticLabel: semanticLabel,
-      builder: (context, hovered, _) => Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: hovered ? tokens.hover : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Icon(
-          icon,
-          size: 14,
-          color: onTap == null
-              ? theme.colors.mutedForeground.withValues(alpha: 0.4)
-              : theme.colors.mutedForeground,
-        ),
+      onPress: onTap,
+      borderRadius: BorderRadius.circular(4),
+      padding: const EdgeInsets.all(4),
+      child: Icon(
+        icon,
+        size: 14,
+        color: onTap == null
+            ? theme.colors.mutedForeground.withValues(alpha: 0.4)
+            : theme.colors.mutedForeground,
       ),
     );
   }
@@ -892,10 +847,14 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              InkWell(
+              FocusableInteractiveControl(
                 key: Key('shell.fileBrowser.dir.${entry.name}'),
+                button: true,
+                expanded: expanded,
+                semanticLabel: entry.name,
                 onTap: () => _cubit.toggleExpand(entry.path),
-                child: Padding(
+                builder: (context, hovered, _) => Container(
+                  color: hovered ? context.visualTokens.hover : null,
                   padding: EdgeInsets.only(
                     left: 6.0 + depth * 12,
                     top: 4,
@@ -1037,11 +996,18 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     final selected = state.selectedFilePath == entry.path;
     return _wrapFileContextMenu(
       entry,
-      InkWell(
+      FocusableInteractiveControl(
         key: Key('shell.fileBrowser.file.${entry.name}'),
+        button: true,
+        selected: selected,
+        semanticLabel: entry.name,
         onTap: () => _openPreview(entry.path),
-        child: Container(
-          color: selected ? theme.colors.secondary : null,
+        builder: (context, hovered, _) => Container(
+          color: selected
+              ? theme.colors.secondary
+              : hovered
+              ? context.visualTokens.hover
+              : null,
           padding: EdgeInsets.only(
             left: 17.0 + depth * 12,
             top: 4,
@@ -1114,10 +1080,13 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     }
     final rows = <Widget>[
       if (effectiveParent != null)
-        InkWell(
+        FocusableInteractiveControl(
           key: const Key('shell.fileBrowser.parentRow'),
+          button: true,
+          semanticLabel: '返回上一级目录',
           onTap: () => _navigateTo(effectiveParent),
-          child: Padding(
+          builder: (context, hovered, _) => Container(
+            color: hovered ? context.visualTokens.hover : null,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
             child: Row(
               children: [
@@ -1134,10 +1103,13 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         ),
       for (final entry in listing.entries)
         if (entry.isDir)
-          InkWell(
+          FocusableInteractiveControl(
             key: Key('shell.fileBrowser.dir.${entry.name}'),
+            button: true,
+            semanticLabel: '进入目录 ${entry.name}',
             onTap: () => _navigateTo(entry.path),
-            child: Padding(
+            builder: (context, hovered, _) => Container(
+              color: hovered ? context.visualTokens.hover : null,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
               child: Row(
                 children: [
@@ -1175,10 +1147,14 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         else
           _wrapFileContextMenu(
             entry,
-            InkWell(
+            FocusableInteractiveControl(
               key: Key('shell.fileBrowser.file.${entry.name}'),
+              button: true,
+              selected: state.selectedFilePath == entry.path,
+              semanticLabel: entry.name,
               onTap: () => _openPreview(entry.path),
-              child: Padding(
+              builder: (context, hovered, _) => Container(
+                color: hovered ? context.visualTokens.hover : null,
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                 child: Row(
                   children: [
@@ -1258,12 +1234,17 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       key: const Key('shell.fileBrowser.searchResults'),
       children: [
         for (final m in state.searchResults)
-          InkWell(
+          FocusableInteractiveControl(
             key: Key('shell.fileBrowser.searchHit.${m.relativePath}'),
+            button: true,
+            selected: state.selectedFilePath == m.path,
+            semanticLabel: '${m.name} (${m.relativePath})',
             onTap: () => _openPreview(m.path),
-            child: Container(
+            builder: (context, hovered, _) => Container(
               color: state.selectedFilePath == m.path
                   ? theme.colors.secondary
+                  : hovered
+                  ? context.visualTokens.hover
                   : null,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               child: Row(
@@ -1326,31 +1307,23 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     final previewPolicyBlocked = state.previewError?.isPolicyBlocked == true;
     final headerActions = <Widget>[
       if (preview != null && preview.isMarkdown)
-        AppTooltip(
-          message: _markdownRendered ? '查看源码' : '渲染预览',
-          excludeFromSemantics: true,
-          child: _iconButton(
-            key: const Key('shell.fileBrowser.markdownModeToggle'),
-            semanticLabel: _markdownRendered ? '查看源码' : '渲染预览',
-            icon: _markdownRendered ? FLucideIcons.codeXml : FLucideIcons.eye,
-            onTap: () => setState(() => _markdownRendered = !_markdownRendered),
-          ),
+        _iconButton(
+          key: const Key('shell.fileBrowser.markdownModeToggle'),
+          semanticLabel: _markdownRendered ? '查看源码' : '渲染预览',
+          icon: _markdownRendered ? FLucideIcons.codeXml : FLucideIcons.eye,
+          onTap: () => setState(() => _markdownRendered = !_markdownRendered),
         ),
       if (widget.onInsertFileMention != null)
-        AppTooltip(
-          message: previewPolicyBlocked ? '受策略限制的文件不可引用到对话' : '引用到对话',
-          excludeFromSemantics: true,
-          child: _iconButton(
-            key: const Key('shell.fileBrowser.insertMention'),
-            semanticLabel: previewPolicyBlocked ? '受策略限制的文件不可引用到对话' : '引用到对话',
-            icon: FLucideIcons.messageSquareQuote,
-            onTap: previewPolicyBlocked
-                ? null
-                : () => widget.onInsertFileMention!.call(
-                    selectedFilePath,
-                    projectName: _projectForPath(selectedFilePath)?.name,
-                  ),
-          ),
+        _iconButton(
+          key: const Key('shell.fileBrowser.insertMention'),
+          semanticLabel: previewPolicyBlocked ? '受策略限制的文件不可引用到对话' : '引用到对话',
+          icon: FLucideIcons.messageSquareQuote,
+          onTap: previewPolicyBlocked
+              ? null
+              : () => widget.onInsertFileMention!.call(
+                  selectedFilePath,
+                  projectName: _projectForPath(selectedFilePath)?.name,
+                ),
         ),
       _buildOverflowMenu(selectedFilePath, preview),
     ];

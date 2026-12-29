@@ -603,6 +603,7 @@ class _CronStageState extends State<CronStage> {
                         alignment: Alignment.centerRight,
                         child: FSwitch(
                           key: Key('shell.cron.toggle.${j.job}'),
+                          semanticsLabel: '启用定时任务 ${j.job}',
                           value: j.enabled,
                           onChange: (next) {
                             final toggled = j.copyWith(enabled: next);
@@ -696,11 +697,13 @@ class _CronStageState extends State<CronStage> {
                 const SizedBox(width: 12),
                 AppTooltip(
                   message: _enabled ? '已启用' : '已暂停',
+                  excludeFromSemantics: true,
                   child: Transform.scale(
                     scale: 0.72,
                     alignment: Alignment.centerRight,
                     child: FSwitch(
                       key: const Key('shell.cron.enabledSwitch'),
+                      semanticsLabel: '启用定时任务',
                       value: _enabled,
                       onChange: isAdmin
                           ? (v) => setState(() => _enabled = v)
@@ -766,23 +769,26 @@ class _CronStageState extends State<CronStage> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      FSelect<String>.rich(
-                        key: const Key('shell.cron.roleSelect'),
-                        control: FSelectControl.lifted(
-                          value: _role ?? '',
-                          onChange: (v) {
-                            if (!isAdmin) return;
-                            setState(() {
-                              _role = (v == null || v.isEmpty) ? null : v;
-                            });
-                          },
+                      Semantics(
+                        label: '指定角色',
+                        child: FSelect<String>.rich(
+                          key: const Key('shell.cron.roleSelect'),
+                          control: FSelectControl.lifted(
+                            value: _role ?? '',
+                            onChange: (v) {
+                              if (!isAdmin) return;
+                              setState(() {
+                                _role = (v == null || v.isEmpty) ? null : v;
+                              });
+                            },
+                          ),
+                          format: (v) => v.isEmpty ? '自动分配' : v,
+                          children: [
+                            FSelectItem(title: const Text('自动分配'), value: ''),
+                            for (final r in roleNames)
+                              FSelectItem(title: Text(r), value: r),
+                          ],
                         ),
-                        format: (v) => v.isEmpty ? '自动分配' : v,
-                        children: [
-                          FSelectItem(title: const Text('自动分配'), value: ''),
-                          for (final r in roleNames)
-                            FSelectItem(title: Text(r), value: r),
-                        ],
                       ),
                     ],
                   ),
@@ -799,23 +805,26 @@ class _CronStageState extends State<CronStage> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      FSelect<String>.rich(
-                        key: const Key('shell.cron.projectSelect'),
-                        control: FSelectControl.lifted(
-                          value: _project ?? '',
-                          onChange: (v) {
-                            if (!isAdmin) return;
-                            setState(() {
-                              _project = (v == null || v.isEmpty) ? null : v;
-                            });
-                          },
+                      Semantics(
+                        label: '关联项目',
+                        child: FSelect<String>.rich(
+                          key: const Key('shell.cron.projectSelect'),
+                          control: FSelectControl.lifted(
+                            value: _project ?? '',
+                            onChange: (v) {
+                              if (!isAdmin) return;
+                              setState(() {
+                                _project = (v == null || v.isEmpty) ? null : v;
+                              });
+                            },
+                          ),
+                          format: (v) => v.isEmpty ? '无特定项目' : v,
+                          children: [
+                            FSelectItem(title: const Text('无特定项目'), value: ''),
+                            for (final p in projectNames)
+                              FSelectItem(title: Text(p), value: p),
+                          ],
                         ),
-                        format: (v) => v.isEmpty ? '无特定项目' : v,
-                        children: [
-                          FSelectItem(title: const Text('无特定项目'), value: ''),
-                          for (final p in projectNames)
-                            FSelectItem(title: Text(p), value: p),
-                        ],
                       ),
                     ],
                   ),
@@ -832,26 +841,30 @@ class _CronStageState extends State<CronStage> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      FSelect<String>.rich(
-                        key: const Key('shell.cron.ticketModeSelect'),
-                        control: FSelectControl.lifted(
-                          value: _ticketMode,
-                          onChange: (v) {
-                            if (!isAdmin || v == null) return;
-                            setState(() => _ticketMode = v);
-                          },
+                      Semantics(
+                        label: '工单模式',
+                        child: FSelect<String>.rich(
+                          key: const Key('shell.cron.ticketModeSelect'),
+                          control: FSelectControl.lifted(
+                            value: _ticketMode,
+                            onChange: (v) {
+                              if (!isAdmin || v == null) return;
+                              setState(() => _ticketMode = v);
+                            },
+                          ),
+                          format: (v) =>
+                              v == 'long_lived' ? '复用长期工单' : '每次新建工单',
+                          children: [
+                            FSelectItem(
+                              title: const Text('每次新建工单'),
+                              value: 'per_run',
+                            ),
+                            FSelectItem(
+                              title: const Text('复用长期工单'),
+                              value: 'long_lived',
+                            ),
+                          ],
                         ),
-                        format: (v) => v == 'long_lived' ? '复用长期工单' : '每次新建工单',
-                        children: [
-                          FSelectItem(
-                            title: const Text('每次新建工单'),
-                            value: 'per_run',
-                          ),
-                          FSelectItem(
-                            title: const Text('复用长期工单'),
-                            value: 'long_lived',
-                          ),
-                        ],
                       ),
                     ],
                   ),
@@ -868,25 +881,28 @@ class _CronStageState extends State<CronStage> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      FSelect<String>.rich(
-                        key: const Key('shell.cron.targetKindSelect'),
-                        control: FSelectControl.lifted(
-                          value: _targetKind,
-                          onChange: (v) {
-                            if (!isAdmin || v == null) return;
-                            setState(() => _targetKind = v);
+                      Semantics(
+                        label: '投递目标',
+                        child: FSelect<String>.rich(
+                          key: const Key('shell.cron.targetKindSelect'),
+                          control: FSelectControl.lifted(
+                            value: _targetKind,
+                            onChange: (v) {
+                              if (!isAdmin || v == null) return;
+                              setState(() => _targetKind = v);
+                            },
+                          ),
+                          format: (v) => switch (v) {
+                            'main' => '主会话',
+                            'plan' => '指定计划',
+                            _ => '工单',
                           },
+                          children: const [
+                            FSelectItem(title: Text('工单'), value: 'ticket'),
+                            FSelectItem(title: Text('主会话'), value: 'main'),
+                            FSelectItem(title: Text('指定计划'), value: 'plan'),
+                          ],
                         ),
-                        format: (v) => switch (v) {
-                          'main' => '主会话',
-                          'plan' => '指定计划',
-                          _ => '工单',
-                        },
-                        children: const [
-                          FSelectItem(title: Text('工单'), value: 'ticket'),
-                          FSelectItem(title: Text('主会话'), value: 'main'),
-                          FSelectItem(title: Text('指定计划'), value: 'plan'),
-                        ],
                       ),
                     ],
                   ),

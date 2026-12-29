@@ -948,6 +948,7 @@ class _PluginRow extends StatelessWidget {
                 alignment: Alignment.centerRight,
                 child: FSwitch(
                   key: Key('shell.plugins.toggle.${entry.id}'),
+                  semanticsLabel: '启用 ${entry.displayName}',
                   value: entry.isEnabled,
                   onChange: isAdmin && !isBusy ? onToggle : null,
                 ),

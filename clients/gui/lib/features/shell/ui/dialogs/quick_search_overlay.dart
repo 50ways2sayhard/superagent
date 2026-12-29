@@ -286,21 +286,24 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: FTextField(
-                                key: const Key('shell.quickSearch.input'),
-                                control: FTextFieldControl.managed(
-                                  controller: _controller,
-                                  onChange: (value) {
-                                    setState(() {
-                                      _query = value.text;
-                                      _selectedIndex = 0;
-                                    });
-                                    _scrollSelectedIntoView();
-                                  },
+                              child: Semantics(
+                                label: '快速搜索工单、计划、产物',
+                                child: FTextField(
+                                  key: const Key('shell.quickSearch.input'),
+                                  control: FTextFieldControl.managed(
+                                    controller: _controller,
+                                    onChange: (value) {
+                                      setState(() {
+                                        _query = value.text;
+                                        _selectedIndex = 0;
+                                      });
+                                      _scrollSelectedIntoView();
+                                    },
+                                  ),
+                                  focusNode: _inputFocusNode,
+                                  autofocus: true,
+                                  hint: '快速搜索工单、计划、产物…',
                                 ),
-                                focusNode: _inputFocusNode,
-                                autofocus: true,
-                                hint: '快速搜索工单、计划、产物…',
                               ),
                             ),
                             if (_query.isNotEmpty) ...[
@@ -495,6 +498,8 @@ class _QuickSearchResultRow extends StatelessWidget {
       child: FocusableInteractiveControl(
         key: rowKey,
         onTap: onTap,
+        button: true,
+        selected: selected,
         borderRadius: BorderRadius.circular(8),
         semanticLabel: item.title,
         child: Container(
