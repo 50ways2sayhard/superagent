@@ -372,6 +372,10 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                           mainAxisSize: MainAxisSize.min,
                           onPress: () async {
                             final bloc = context.read<ConnectionBloc>();
+                            if (widget.conn.localInspection?.running == false) {
+                              bloc.add(const LocalHubRestartRequested());
+                              return;
+                            }
                             final confirmed = await showConfirmActionDialog(
                               context,
                               title: '重启本机 SuperAgent 服务？',

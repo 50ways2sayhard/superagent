@@ -6,6 +6,7 @@ import '../../../connect/state/connection_bloc.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/live_status_region.dart';
 
@@ -448,11 +449,23 @@ class HubUnreachableBanner extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             onPress: conn.checkingHealth
                 ? null
-                : () {
-                    onActionTriggered?.call();
-                    context.read<ConnectionBloc>().add(
-                      const LocalHubRestartRequested(),
+                : () async {
+                    final bloc = context.read<ConnectionBloc>();
+                    if (conn.localInspection?.running == false) {
+                      onActionTriggered?.call();
+                      bloc.add(const LocalHubRestartRequested());
+                      return;
+                    }
+                    final confirmed = await showConfirmActionDialog(
+                      context,
+                      title: '重启本机 SuperAgent 服务？',
+                      description: '若本机服务仍在运行，重启将中断正在执行的工单与 Agent 进程，并短暂断开与本机 Hub 的连接。确认继续？',
+                      confirmLabel: '确认重启',
+                      destructive: true,
                     );
+                    if (!confirmed || !context.mounted) return;
+                    onActionTriggered?.call();
+                    bloc.add(const LocalHubRestartRequested());
                   },
             child: const Text('重启本机服务'),
           ),

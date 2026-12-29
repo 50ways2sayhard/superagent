@@ -73,6 +73,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
   String? _bundleCopiedHint;
   final Map<({String kind, int id}), Timer> _pendingDismissals = {};
   final Set<({String kind, int id})> _committedDismissals = {};
+  VoidCallback? _activeUndoToastDismiss;
   InsightsBloc? _insightsBloc;
 
   @override
@@ -81,39 +82,90 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     _insightsBloc = context.read<InsightsBloc>();
   }
 
+  ({String kind, int id})? _parseHealthTargetId(String? targetId) {
+    if (targetId == null) return null;
+    final sep = targetId.indexOf(':');
+    if (sep <= 0 || sep >= targetId.length - 1) return null;
+    final id = int.tryParse(targetId.substring(sep + 1));
+    if (id == null) return null;
+    return (kind: targetId.substring(0, sep), id: id);
+  }
+
   @override
   void didUpdateWidget(covariant ObservabilityStage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_committedDismissals.isNotEmpty) {
-      if (widget.conn.errorMessage != null &&
-          widget.conn.errorMessage != oldWidget.conn.errorMessage) {
-        _committedDismissals.clear();
-      } else {
-        final activeKeys = {
-          for (final item in widget.conn.hubStatus?.items ?? const [])
-            if (item.healthActionKind != null && item.id != null)
-              (kind: item.healthActionKind!, id: item.id!),
-        };
-        _committedDismissals.removeWhere((k) => !activeKeys.contains(k));
+    final activeKeys = {
+      for (final item in widget.conn.hubStatus?.items ?? const [])
+        if (item.healthActionKind != null && item.id != null)
+          (kind: item.healthActionKind!, id: item.id!),
+    };
+    if (_pendingDismissals.isNotEmpty) {
+      final vanished = [
+        for (final k in _pendingDismissals.keys)
+          if (!activeKeys.contains(k)) k,
+      ];
+      for (final k in vanished) {
+        _pendingDismissals.remove(k)?.cancel();
       }
+      if (vanished.isNotEmpty && _pendingDismissals.isEmpty) {
+        _activeUndoToastDismiss?.call();
+        _activeUndoToastDismiss = null;
+      }
+    }
+    if (_committedDismissals.isNotEmpty) {
+      final healthDismissFailed =
+          widget.insights.saveErrorNonce != oldWidget.insights.saveErrorNonce &&
+          widget.insights.lastSaveAction == 'health.dismiss';
+      if (!widget.conn.isConnected ||
+          (widget.conn.errorMessage != null &&
+              widget.conn.errorMessage != oldWidget.conn.errorMessage)) {
+        _committedDismissals.clear();
+      } else if (healthDismissFailed) {
+        final failedKey = _parseHealthTargetId(
+          widget.insights.lastSaveTargetId,
+        );
+        if (failedKey != null) {
+          _committedDismissals.remove(failedKey);
+        } else {
+          _committedDismissals.clear();
+        }
+      }
+      _committedDismissals.removeWhere((k) => !activeKeys.contains(k));
     }
   }
 
   @override
   void dispose() {
+    _activeUndoToastDismiss?.call();
+    _activeUndoToastDismiss = null;
     final bloc = _insightsBloc;
+    final activeBloc = (bloc != null && !bloc.isClosed) ? bloc : null;
     final pending = _pendingDismissals.entries.toList();
     _pendingDismissals.clear();
     _committedDismissals.clear();
     for (final entry in pending) {
       entry.value.cancel();
-      if (bloc != null && !bloc.isClosed) {
-        bloc.add(
-          InsightsHealthItemDismissed(kind: entry.key.kind, id: entry.key.id),
-        );
-      }
+      activeBloc?.add(
+        InsightsHealthItemDismissed(kind: entry.key.kind, id: entry.key.id),
+      );
     }
     super.dispose();
+  }
+
+  void _flushPendingDismissals(InsightsBloc bloc) {
+    if (_pendingDismissals.isEmpty) return;
+    _activeUndoToastDismiss?.call();
+    _activeUndoToastDismiss = null;
+    final activeBloc = !bloc.isClosed ? bloc : null;
+    final pending = _pendingDismissals.entries.toList();
+    _pendingDismissals.clear();
+    for (final entry in pending) {
+      entry.value.cancel();
+      _committedDismissals.add(entry.key);
+      activeBloc?.add(
+        InsightsHealthItemDismissed(kind: entry.key.kind, id: entry.key.id),
+      );
+    }
   }
 
   void _scheduleHealthDismiss(BuildContext context, HubStatusItem item) {
@@ -124,13 +176,25 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     if (_pendingDismissals.containsKey(key)) return;
     final bloc = context.read<InsightsBloc>();
     _insightsBloc = bloc;
+    final toast = ActionToastScope.maybeOf(context);
+    if (toast == null) {
+      setState(() {
+        _flushPendingDismissals(bloc);
+        _committedDismissals.add(key);
+      });
+      if (!bloc.isClosed) {
+        bloc.add(InsightsHealthItemDismissed(kind: key.kind, id: key.id));
+      }
+      return;
+    }
     final timer = Timer(_dismissUndoDuration, () {
       _commitPendingDismiss(key, bloc);
     });
     setState(() {
+      _flushPendingDismissals(bloc);
       _pendingDismissals[key] = timer;
     });
-    ActionToastScope.maybeOf(context)?.showUndo(
+    _activeUndoToastDismiss = toast.showUndo(
       message: '已忽略「${healthKindLabel(item.kind)}」告警',
       duration: _dismissUndoDuration,
       onUndo: () => _undoPendingDismiss(key),
@@ -140,6 +204,9 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
   void _undoPendingDismiss(({String kind, int id}) key) {
     final timer = _pendingDismissals.remove(key);
     timer?.cancel();
+    if (_pendingDismissals.isEmpty) {
+      _activeUndoToastDismiss = null;
+    }
     if (timer != null && mounted) {
       setState(() {});
     }
@@ -148,6 +215,9 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
   void _commitPendingDismiss(({String kind, int id}) key, InsightsBloc bloc) {
     final timer = _pendingDismissals.remove(key);
     if (timer == null) return;
+    if (_pendingDismissals.isEmpty) {
+      _activeUndoToastDismiss = null;
+    }
     if (mounted) {
       setState(() {
         _committedDismissals.add(key);

@@ -1904,7 +1904,9 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     );
     try {
       await active.runCronJobNow(event.job);
+      if (isClosed || _client != active) return;
       final refreshed = await _fetchCronJobsSafe(active);
+      if (isClosed || _client != active) return;
       emit(
         state.copyWith(
           cronJobs: refreshed.jobs,
@@ -1921,6 +1923,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || _client != active) return;
       final msg = formatHubError(e, fallbackPrefix: '立即执行定时任务失败');
       emit(
         state.copyWith(

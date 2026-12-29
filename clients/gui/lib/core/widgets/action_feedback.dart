@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -165,7 +166,7 @@ class _ActiveToast {
 /// reversible action toasts (with 5s auto-dismiss), lightweight confirmations,
 /// or destructive error alerts.
 class ActionToastController {
-  final void Function({
+  final VoidCallback Function({
     required String message,
     ActionToastSeverity severity,
     String? actionLabel,
@@ -176,13 +177,15 @@ class ActionToastController {
 
   const ActionToastController._(this._show);
 
-  void showUndo({
+  /// Shows a reversible toast with an undo action and returns a targeted
+  /// dismiss handle that closes only this toast instance if it is still active.
+  VoidCallback showUndo({
     required String message,
     String undoLabel = '撤销',
     required VoidCallback onUndo,
     Duration duration = const Duration(seconds: 5),
   }) {
-    _show(
+    return _show(
       message: message,
       severity: ActionToastSeverity.info,
       actionLabel: undoLabel,
@@ -287,14 +290,14 @@ class _ActionToastHostState extends State<ActionToastHost> {
     super.dispose();
   }
 
-  void _enqueueToast({
+  VoidCallback _enqueueToast({
     required String message,
     ActionToastSeverity severity = ActionToastSeverity.info,
     String? actionLabel,
     VoidCallback? onAction,
     Duration duration = const Duration(seconds: 5),
   }) {
-    if (!mounted) return;
+    if (!mounted) return () {};
     _dismissTimer?.cancel();
     final id = ++_nextId;
     setState(() {
@@ -310,6 +313,21 @@ class _ActionToastHostState extends State<ActionToastHost> {
       if (!mounted || _toast?.id != id) return;
       setState(() => _toast = null);
     });
+    return () => _dismissById(id);
+  }
+
+  void _dismissById(int id) {
+    if (!mounted || _toast?.id != id) return;
+    _dismissTimer?.cancel();
+    _dismissTimer = null;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle) {
+      setState(() => _toast = null);
+    } else {
+      _toast = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    }
   }
 
   void _dismiss() {
