@@ -5,290 +5,629 @@ import 'package:forui/forui.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/live_status_region.dart';
 
-class ErrorNotificationBanner extends StatelessWidget {
-  final String message;
+/// Semantic severity levels for shell and workspace readiness banners.
+enum ShellBannerSeverity { danger, warning, info }
 
-  const ErrorNotificationBanner({super.key, required this.message});
+/// Priority-ordered global shell alert categories (highest to lowest).
+///
+/// Persistent connectivity and service states always rank ahead of transient
+/// one-off errors so critical Hub/WS/pause states are never hidden behind a
+/// dismissible error notification.
+enum ShellGlobalAlertKind {
+  hubUnreachable,
+  realtimeDegraded,
+  pause,
+  mainSessionDegraded,
+  errorNotification,
+}
+
+/// Resolves all currently active global shell alerts ordered from highest to
+/// lowest priority:
+/// `HubUnreachable` > `RealtimeDegraded` > `Pause` >
+/// `MainSessionDegraded` > `ErrorNotification`.
+List<ShellGlobalAlertKind> resolveActiveShellAlerts(
+  HubConnectionState conn, {
+  required bool isMainSessionSection,
+}) {
+  final alerts = <ShellGlobalAlertKind>[];
+  if (!conn.hubReachable) {
+    alerts.add(ShellGlobalAlertKind.hubUnreachable);
+  }
+  if (conn.isRealtimeDegraded) {
+    alerts.add(ShellGlobalAlertKind.realtimeDegraded);
+  }
+  if (conn.isPaused) {
+    alerts.add(ShellGlobalAlertKind.pause);
+  }
+  if (conn.isConnected && conn.isMainSessionDegraded && !isMainSessionSection) {
+    alerts.add(ShellGlobalAlertKind.mainSessionDegraded);
+  }
+  if (conn.errorMessage != null) {
+    alerts.add(ShellGlobalAlertKind.errorNotification);
+  }
+  return alerts;
+}
+
+/// Returns a concise label for the overflow trigger pill, surfacing the
+/// highest-priority collapsed persistent status when present so ongoing
+/// service or connectivity states are never hidden behind an opaque counter.
+String formatShellBannerOverflowLabel(List<ShellGlobalAlertKind> secondary) {
+  if (secondary.isEmpty) return '';
+  String? persistentSummary;
+  for (final kind in secondary) {
+    persistentSummary = switch (kind) {
+      ShellGlobalAlertKind.hubUnreachable => 'Hub 离线',
+      ShellGlobalAlertKind.realtimeDegraded => '实时断联',
+      ShellGlobalAlertKind.pause => 'Hub 已暂停',
+      ShellGlobalAlertKind.mainSessionDegraded => '主会话未启用',
+      ShellGlobalAlertKind.errorNotification => null,
+    };
+    if (persistentSummary != null) break;
+  }
+  if (persistentSummary == null) {
+    return '+${secondary.length} 条通知';
+  }
+  if (secondary.length == 1) {
+    return '+1 · $persistentSummary';
+  }
+  return '+${secondary.length} · 含$persistentSummary';
+}
+
+/// Returns true when at least one global shell banner is visible for [conn].
+bool hasVisibleGlobalShellBanner(
+  HubConnectionState conn, {
+  required bool isMainSessionSection,
+}) => resolveActiveShellAlerts(
+  conn,
+  isMainSessionSection: isMainSessionSection,
+).isNotEmpty;
+
+/// Shared layout and semantic styling for all shell and readiness banners.
+class ShellStatusBanner extends StatelessWidget {
+  final Key? containerKey;
+  final ShellBannerSeverity severity;
+  final IconData icon;
+  final String message;
+  final LiveStatusKind? liveStatusKind;
+  final String? liveStatusLabel;
+  final List<Widget> actions;
+  final Widget? overflowTrigger;
+  final bool showBottomBorder;
+  final EdgeInsetsGeometry padding;
+
+  const ShellStatusBanner({
+    super.key,
+    this.containerKey,
+    required this.severity,
+    required this.icon,
+    required this.message,
+    this.liveStatusKind,
+    this.liveStatusLabel,
+    this.actions = const [],
+    this.overflowTrigger,
+    this.showBottomBorder = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+  });
+
+  ({Color surface, Color border, Color foreground}) _palette(
+    AppVisualTokens tokens,
+  ) => switch (severity) {
+    ShellBannerSeverity.danger => (
+      surface: tokens.dangerSurface,
+      border: tokens.alertBorder,
+      foreground: tokens.dangerText,
+    ),
+    ShellBannerSeverity.warning => (
+      surface: tokens.statusWarningSurface,
+      border: tokens.statusWarningBorder,
+      foreground: tokens.statusWarning,
+    ),
+    ShellBannerSeverity.info => (
+      surface: tokens.statusInfoSurface,
+      border: tokens.statusInfoBorder,
+      foreground: tokens.statusInfo,
+    ),
+  };
+
+  static const double _narrowWrapBreakpoint = 560.0;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
-    return Container(
-      key: const Key('shell.errorBanner'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: theme.colors.destructive)),
+    final palette = _palette(context.visualTokens);
+    final textWidget = Text(
+      message,
+      style: theme.typography.body.xs.copyWith(
+        fontWeight: FontWeight.w500,
+        color: palette.foreground,
       ),
-      child: Row(
-        children: [
-          Icon(
-            FLucideIcons.triangleAlert,
-            size: 14,
-            color: theme.colors.destructive,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: LiveStatusRegion(
-              label: message,
-              kind: LiveStatusKind.alert,
-              child: Text(
-                message,
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.destructive,
-                ),
+    );
+    final messageWidget = liveStatusKind != null
+        ? LiveStatusRegion(
+            label: liveStatusLabel ?? message,
+            kind: liveStatusKind!,
+            child: textWidget,
+          )
+        : textWidget;
+    final hasTrailingControls = actions.isNotEmpty || overflowTrigger != null;
+
+    return Container(
+      key: containerKey,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: showBottomBorder
+            ? Border(bottom: BorderSide(color: palette.border))
+            : null,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow =
+              constraints.maxWidth.isFinite &&
+              constraints.maxWidth < _narrowWrapBreakpoint;
+          if (!isNarrow || !hasTrailingControls) {
+            return Row(
+              children: [
+                Icon(icon, size: 14, color: palette.foreground),
+                const SizedBox(width: 8),
+                Expanded(child: messageWidget),
+                for (final action in actions) ...[
+                  const SizedBox(width: 8),
+                  action,
+                ],
+                if (overflowTrigger != null) ...[
+                  const SizedBox(width: 8),
+                  overflowTrigger!,
+                ],
+              ],
+            );
+          }
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(icon, size: 14, color: palette.foreground),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: messageWidget),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [...actions, ?overflowTrigger],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Single prioritized global banner host. Renders only the highest-priority
+/// active alert in the top slot and exposes remaining active alerts via a
+/// trailing Forui [FPopover] overflow button.
+class ShellBannerHost extends StatelessWidget {
+  final HubConnectionState conn;
+  final bool isMainSessionSection;
+
+  const ShellBannerHost({
+    super.key,
+    required this.conn,
+    required this.isMainSessionSection,
+  });
+
+  Widget _buildAlertBanner(
+    ShellGlobalAlertKind kind, {
+    Widget? overflowTrigger,
+    bool announceLiveRegion = true,
+    bool showBottomBorder = true,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(
+      horizontal: 16,
+      vertical: 6,
+    ),
+    VoidCallback? onActionTriggered,
+  }) => switch (kind) {
+    ShellGlobalAlertKind.hubUnreachable => HubUnreachableBanner(
+      conn: conn,
+      overflowTrigger: overflowTrigger,
+      announceLiveRegion: announceLiveRegion,
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      onActionTriggered: onActionTriggered,
+    ),
+    ShellGlobalAlertKind.errorNotification => ErrorNotificationBanner(
+      message: conn.errorMessage!,
+      overflowTrigger: overflowTrigger,
+      announceLiveRegion: announceLiveRegion,
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      onActionTriggered: onActionTriggered,
+    ),
+    ShellGlobalAlertKind.mainSessionDegraded => MainSessionDegradedBanner(
+      conn: conn,
+      overflowTrigger: overflowTrigger,
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      onActionTriggered: onActionTriggered,
+    ),
+    ShellGlobalAlertKind.realtimeDegraded => RealtimeDegradedBanner(
+      conn: conn,
+      overflowTrigger: overflowTrigger,
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      onActionTriggered: onActionTriggered,
+    ),
+    ShellGlobalAlertKind.pause => PauseBanner(
+      conn: conn,
+      overflowTrigger: overflowTrigger,
+      announceLiveRegion: announceLiveRegion,
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      onActionTriggered: onActionTriggered,
+    ),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final activeAlerts = resolveActiveShellAlerts(
+      conn,
+      isMainSessionSection: isMainSessionSection,
+    );
+    if (activeAlerts.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final primary = activeAlerts.first;
+    final secondary = activeAlerts.length > 1
+        ? activeAlerts.sublist(1)
+        : const <ShellGlobalAlertKind>[];
+
+    Widget? overflowTrigger;
+    if (secondary.isNotEmpty) {
+      final viewportWidth = MediaQuery.sizeOf(context).width;
+      final popoverMaxWidth = (viewportWidth - 24).clamp(0.0, 460.0);
+      final overflowLabel = formatShellBannerOverflowLabel(secondary);
+      overflowTrigger = FPopover(
+        popoverAnchor: Alignment.topRight,
+        childAnchor: Alignment.bottomRight,
+        hideRegion: FPopoverHideRegion.excludeChild,
+        constraints: FPortalConstraints(maxWidth: popoverMaxWidth),
+        popoverBuilder: (popoverContext, controller) {
+          final tokens = popoverContext.visualTokens;
+          final clampedWidth = (MediaQuery.sizeOf(popoverContext).width - 24)
+              .clamp(0.0, 460.0);
+          return ConstrainedBox(
+            key: const Key('shell.bannerOverflowPopover'),
+            constraints: BoxConstraints(maxWidth: clampedWidth),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < secondary.length; i++)
+                    Container(
+                      decoration: i < secondary.length - 1
+                          ? BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(color: tokens.hairline),
+                              ),
+                            )
+                          : null,
+                      child: _buildAlertBanner(
+                        secondary[i],
+                        announceLiveRegion: false,
+                        showBottomBorder: false,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        onActionTriggered: controller.hide,
+                      ),
+                    ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          AppIconButton(
-            key: const Key('shell.errorBanner.dismiss'),
-            semanticLabel: '关闭错误提示',
-            variant: FButtonVariant.ghost,
-            size: FButtonSizeVariant.xs,
-            onPress: () => context.read<ConnectionBloc>().add(
-              const ConnectionErrorCleared(),
-            ),
-            child: Icon(
-              FLucideIcons.x,
-              size: 14,
-              color: theme.colors.destructive,
-            ),
-          ),
-        ],
-      ),
+          );
+        },
+        builder: (context, controller, child) => FButton(
+          key: const Key('shell.bannerOverflowTrigger'),
+          variant: FButtonVariant.outline,
+          size: FButtonSizeVariant.xs,
+          mainAxisSize: MainAxisSize.min,
+          onPress: controller.toggle,
+          child: Text(overflowLabel),
+        ),
+      );
+    }
+
+    return _buildAlertBanner(primary, overflowTrigger: overflowTrigger);
+  }
+}
+
+class ErrorNotificationBanner extends StatelessWidget {
+  final String message;
+  final Widget? overflowTrigger;
+  final bool announceLiveRegion;
+  final bool showBottomBorder;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onActionTriggered;
+
+  const ErrorNotificationBanner({
+    super.key,
+    required this.message,
+    this.overflowTrigger,
+    this.announceLiveRegion = true,
+    this.showBottomBorder = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    this.onActionTriggered,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    return ShellStatusBanner(
+      containerKey: const Key('shell.errorBanner'),
+      severity: ShellBannerSeverity.danger,
+      icon: FLucideIcons.triangleAlert,
+      message: message,
+      liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
+      liveStatusLabel: message,
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      overflowTrigger: overflowTrigger,
+      actions: [
+        AppIconButton(
+          key: const Key('shell.errorBanner.dismiss'),
+          semanticLabel: '关闭错误提示',
+          variant: FButtonVariant.ghost,
+          size: FButtonSizeVariant.xs,
+          onPress: () {
+            onActionTriggered?.call();
+            context.read<ConnectionBloc>().add(const ConnectionErrorCleared());
+          },
+          child: Icon(FLucideIcons.x, size: 14, color: tokens.dangerText),
+        ),
+      ],
     );
   }
 }
 
 class HubUnreachableBanner extends StatelessWidget {
   final HubConnectionState conn;
+  final Widget? overflowTrigger;
+  final bool announceLiveRegion;
+  final bool showBottomBorder;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onActionTriggered;
 
-  const HubUnreachableBanner({super.key, required this.conn});
+  const HubUnreachableBanner({
+    super.key,
+    required this.conn,
+    this.overflowTrigger,
+    this.announceLiveRegion = true,
+    this.showBottomBorder = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    this.onActionTriggered,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    return Container(
-      key: const Key('shell.hubOfflineBanner'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: context.visualTokens.dangerSurface,
-        border: Border(
-          bottom: BorderSide(color: context.visualTokens.hairline),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(FLucideIcons.wifiOff, size: 16, color: theme.colors.destructive),
-          const SizedBox(width: 8),
-          Expanded(
-            child: LiveStatusRegion(
-              label: '与 Hub 的连接已中断（${conn.hubUrl}），正在自动重试，恢复后数据会自动刷新',
-              kind: LiveStatusKind.alert,
-              child: Text(
-                '与 Hub 的连接已中断（${conn.hubUrl}），正在自动重试，恢复后数据会自动刷新',
-                style: theme.typography.body.sm.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: theme.colors.destructive,
-                ),
-              ),
-            ),
-          ),
-          if (conn.localHubSupported && conn.isLocalMode) ...[
-            FButton(
-              key: const Key('shell.hubRestartLocalButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPress: conn.checkingHealth
-                  ? null
-                  : () => context.read<ConnectionBloc>().add(
-                      const LocalHubRestartRequested(),
-                    ),
-              child: const Text('重启本机服务'),
-            ),
-            const SizedBox(width: 8),
-          ],
+    final message = '与 Hub 的连接已中断（${conn.hubUrl}），正在自动重试，恢复后数据会自动刷新';
+    return ShellStatusBanner(
+      containerKey: const Key('shell.hubOfflineBanner'),
+      severity: ShellBannerSeverity.danger,
+      icon: FLucideIcons.wifiOff,
+      message: message,
+      liveStatusKind: announceLiveRegion ? LiveStatusKind.alert : null,
+      liveStatusLabel: message,
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      overflowTrigger: overflowTrigger,
+      actions: [
+        if (conn.localHubSupported && conn.isLocalMode)
           FButton(
-            key: const Key('shell.hubRetryButton'),
+            key: const Key('shell.hubRestartLocalButton'),
             variant: FButtonVariant.outline,
             size: FButtonSizeVariant.xs,
             mainAxisSize: MainAxisSize.min,
-            prefix: conn.checkingHealth
-                ? const SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: FCircularProgress(
-                      size: FCircularProgressSizeVariant.xs,
-                    ),
-                  )
-                : null,
             onPress: conn.checkingHealth
                 ? null
-                : () => context.read<ConnectionBloc>().add(
-                    const ConnectionHealthCheckTicked(),
-                  ),
-            child: Text(conn.checkingHealth ? '重试中…' : '立即重试'),
+                : () {
+                    onActionTriggered?.call();
+                    context.read<ConnectionBloc>().add(
+                      const LocalHubRestartRequested(),
+                    );
+                  },
+            child: const Text('重启本机服务'),
           ),
-        ],
-      ),
+        FButton(
+          key: const Key('shell.hubRetryButton'),
+          variant: FButtonVariant.outline,
+          size: FButtonSizeVariant.xs,
+          mainAxisSize: MainAxisSize.min,
+          prefix: conn.checkingHealth
+              ? const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: FCircularProgress(
+                    size: FCircularProgressSizeVariant.xs,
+                  ),
+                )
+              : null,
+          onPress: conn.checkingHealth
+              ? null
+              : () {
+                  onActionTriggered?.call();
+                  context.read<ConnectionBloc>().add(
+                    const ConnectionHealthCheckTicked(),
+                  );
+                },
+          child: Text(conn.checkingHealth ? '重试中…' : '立即重试'),
+        ),
+      ],
     );
   }
 }
 
 class RealtimeDegradedBanner extends StatelessWidget {
   final HubConnectionState conn;
+  final Widget? overflowTrigger;
+  final bool showBottomBorder;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onActionTriggered;
 
-  const RealtimeDegradedBanner({super.key, required this.conn});
+  const RealtimeDegradedBanner({
+    super.key,
+    required this.conn,
+    this.overflowTrigger,
+    this.showBottomBorder = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    this.onActionTriggered,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final tokens = context.visualTokens;
-    return Container(
-      key: const Key('shell.realtimeDegradedBanner'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: tokens.statusWarningSurface,
-        border: Border(bottom: BorderSide(color: tokens.statusWarningBorder)),
-      ),
-      child: Row(
-        children: [
-          Icon(FLucideIcons.wifiOff, size: 14, color: tokens.statusWarning),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '实时更新已暂停，正在后台自动重连（仍可正常操作，可手动刷新获取最新状态）',
-              style: theme.typography.body.xs.copyWith(
-                fontWeight: FontWeight.w500,
-                color: tokens.statusWarning,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          FButton(
-            key: const Key('shell.realtimeRefreshButton'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            onPress: () =>
-                context.read<ConnectionBloc>().add(const ConnectionRefreshed()),
-            child: const Text('立即刷新'),
-          ),
-        ],
-      ),
+    return ShellStatusBanner(
+      containerKey: const Key('shell.realtimeDegradedBanner'),
+      severity: ShellBannerSeverity.warning,
+      icon: FLucideIcons.wifiOff,
+      message: '实时更新已暂停，正在后台自动重连（仍可正常操作，可手动刷新获取最新状态）',
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      overflowTrigger: overflowTrigger,
+      actions: [
+        FButton(
+          key: const Key('shell.realtimeRefreshButton'),
+          variant: FButtonVariant.outline,
+          size: FButtonSizeVariant.xs,
+          mainAxisSize: MainAxisSize.min,
+          onPress: () {
+            onActionTriggered?.call();
+            context.read<ConnectionBloc>().add(const ConnectionRefreshed());
+          },
+          child: const Text('立即刷新'),
+        ),
+      ],
     );
   }
 }
 
 class PauseBanner extends StatelessWidget {
   final HubConnectionState conn;
+  final Widget? overflowTrigger;
+  final bool announceLiveRegion;
+  final bool showBottomBorder;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onActionTriggered;
 
-  const PauseBanner({super.key, required this.conn});
+  const PauseBanner({
+    super.key,
+    required this.conn,
+    this.overflowTrigger,
+    this.announceLiveRegion = true,
+    this.showBottomBorder = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    this.onActionTriggered,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     final pause = conn.hubStatus?.pauseItem;
     final detail = [
       if (pause?.by != null) '操作人: ${pause!.by}',
       if (pause?.reason != null) '原因: ${pause!.reason}',
     ].join(' · ');
+    final message = 'Hub 已暂停派发与评估${detail.isEmpty ? '' : '（$detail）'}';
 
-    return Container(
-      key: const Key('shell.pauseBanner'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: theme.colors.secondary,
-        border: Border(
-          bottom: BorderSide(color: context.visualTokens.hairline),
-        ),
-      ),
-      child: Row(
-        children: [
-          const Icon(FLucideIcons.circlePause, size: 16),
-          const SizedBox(width: 8),
-          Expanded(
-            child: LiveStatusRegion(
-              label: 'Hub 已暂停派发与评估${detail.isEmpty ? '' : '（$detail）'}',
-              kind: LiveStatusKind.status,
-              child: Text(
-                'Hub 已暂停派发与评估${detail.isEmpty ? '' : '（$detail）'}',
-                style: theme.typography.body.sm.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ),
-          if (conn.user?.admin == true)
-            FButton(
-              key: const Key('shell.resumeBannerButton'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () => context.read<ConnectionBloc>().add(
+    return ShellStatusBanner(
+      containerKey: const Key('shell.pauseBanner'),
+      severity: ShellBannerSeverity.warning,
+      icon: FLucideIcons.circlePause,
+      message: message,
+      liveStatusKind: announceLiveRegion ? LiveStatusKind.status : null,
+      liveStatusLabel: message,
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      overflowTrigger: overflowTrigger,
+      actions: [
+        if (conn.user?.admin == true)
+          FButton(
+            key: const Key('shell.resumeBannerButton'),
+            variant: FButtonVariant.outline,
+            size: FButtonSizeVariant.xs,
+            mainAxisSize: MainAxisSize.min,
+            onPress: () {
+              onActionTriggered?.call();
+              context.read<ConnectionBloc>().add(
                 const ConnectionPauseToggled(),
-              ),
-              child: const Text('恢复运行'),
-            ),
-        ],
-      ),
+              );
+            },
+            child: const Text('恢复运行'),
+          ),
+      ],
     );
   }
 }
 
 class MainSessionDegradedBanner extends StatelessWidget {
   final HubConnectionState conn;
+  final Widget? overflowTrigger;
+  final bool showBottomBorder;
+  final EdgeInsetsGeometry padding;
+  final VoidCallback? onActionTriggered;
 
-  const MainSessionDegradedBanner({super.key, required this.conn});
+  const MainSessionDegradedBanner({
+    super.key,
+    required this.conn,
+    this.overflowTrigger,
+    this.showBottomBorder = true,
+    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+    this.onActionTriggered,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
-    final reasons = conn.degradedReasons;
-    final reasonSuffix = reasons.isNotEmpty ? '（${reasons.join(', ')}）' : '';
+    final reasonText = formatDegradedReasons(conn.degradedReasons);
+    final reasonSuffix = reasonText.isNotEmpty ? '（$reasonText）' : '';
 
-    return Container(
-      key: const Key('shell.mainSessionDegradedBanner'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: theme.colors.secondary,
-        border: Border(
-          bottom: BorderSide(color: context.visualTokens.hairline),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            FLucideIcons.triangleAlert,
-            size: 16,
-            color: theme.colors.destructive,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '主会话未启用$reasonSuffix：对话路由、角色协作与 /plan 已停用。请在主会话配置中填写模型凭证以立即启用。',
-              style: theme.typography.body.xs.copyWith(
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          FButton(
-            key: const Key('shell.mainSessionDegradedBanner.configure'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            onPress: () => context.read<ShellLayoutCubit>().selectSection(
+    return ShellStatusBanner(
+      containerKey: const Key('shell.mainSessionDegradedBanner'),
+      severity: ShellBannerSeverity.warning,
+      icon: FLucideIcons.triangleAlert,
+      message: '主会话未启用$reasonSuffix：对话路由、角色协作与 /plan 已停用。请在主会话配置中填写模型凭证以立即启用。',
+      showBottomBorder: showBottomBorder,
+      padding: padding,
+      overflowTrigger: overflowTrigger,
+      actions: [
+        FButton(
+          key: const Key('shell.mainSessionDegradedBanner.configure'),
+          variant: FButtonVariant.outline,
+          size: FButtonSizeVariant.xs,
+          mainAxisSize: MainAxisSize.min,
+          onPress: () {
+            onActionTriggered?.call();
+            context.read<ShellLayoutCubit>().selectSection(
               NavSection.mainSession,
-            ),
-            child: const Text('查看配置'),
-          ),
-        ],
-      ),
+            );
+          },
+          child: const Text('查看配置'),
+        ),
+      ],
     );
   }
 }
@@ -311,7 +650,6 @@ class WorkspaceReadinessBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = context.theme;
     final tokens = context.visualTokens;
     final baseMessage = switch ((missingProjects, missingExecutors)) {
       (true, true) => '工作区尚未配置项目仓库与本机执行器，完成配置后即可自动派发任务。',
@@ -322,48 +660,30 @@ class WorkspaceReadinessBanner extends StatelessWidget {
     final message = isAdmin ? baseMessage : '$baseMessage（需由管理员配置）';
     final actionLabel = missingProjects ? '新建项目' : '配置执行器';
 
-    return Container(
-      key: const Key('shell.workspaceReadinessBanner'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: tokens.card,
-        border: Border(bottom: BorderSide(color: tokens.hairline)),
-      ),
-      child: Row(
-        children: [
-          Icon(FLucideIcons.sparkles, size: 14, color: tokens.textSecondary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              style: theme.typography.body.xs.copyWith(
-                fontWeight: FontWeight.w500,
-                color: tokens.textPrimary,
-              ),
-            ),
-          ),
-          if (isAdmin) ...[
-            const SizedBox(width: 8),
-            FButton(
-              key: const Key('shell.workspaceReadinessBanner.action'),
-              variant: FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPress: onOpenSetup,
-              child: Text(actionLabel),
-            ),
-          ],
-          const SizedBox(width: 4),
-          AppIconButton(
-            key: const Key('shell.workspaceReadinessBanner.dismiss'),
-            semanticLabel: '关闭初始化提示',
-            variant: FButtonVariant.ghost,
+    return ShellStatusBanner(
+      containerKey: const Key('shell.workspaceReadinessBanner'),
+      severity: ShellBannerSeverity.info,
+      icon: FLucideIcons.sparkles,
+      message: message,
+      actions: [
+        if (isAdmin)
+          FButton(
+            key: const Key('shell.workspaceReadinessBanner.action'),
+            variant: FButtonVariant.outline,
             size: FButtonSizeVariant.xs,
-            onPress: onDismiss,
-            child: Icon(FLucideIcons.x, size: 14, color: tokens.textSecondary),
+            mainAxisSize: MainAxisSize.min,
+            onPress: onOpenSetup,
+            child: Text(actionLabel),
           ),
-        ],
-      ),
+        AppIconButton(
+          key: const Key('shell.workspaceReadinessBanner.dismiss'),
+          semanticLabel: '关闭初始化提示',
+          variant: FButtonVariant.ghost,
+          size: FButtonSizeVariant.xs,
+          onPress: onDismiss,
+          child: Icon(FLucideIcons.x, size: 14, color: tokens.statusInfo),
+        ),
+      ],
     );
   }
 }

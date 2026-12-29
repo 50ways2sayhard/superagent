@@ -354,6 +354,7 @@ final c = Colors.red;
         linkHover: b.linkHover,
         statusInfo: b.statusInfo,
         statusInfoSurface: b.statusInfoSurface,
+        statusInfoBorder: b.statusInfoBorder,
         statusSuccessSurface: b.statusSuccessSurface,
         statusSuccessBorder: b.statusSuccessBorder,
         statusWarningSurface: b.statusWarningSurface,
@@ -382,6 +383,7 @@ final c = Colors.red;
       expect(overridden.linkHover, b.linkHover);
       expect(overridden.statusInfo, b.statusInfo);
       expect(overridden.statusInfoSurface, b.statusInfoSurface);
+      expect(overridden.statusInfoBorder, b.statusInfoBorder);
       expect(overridden.statusSuccessSurface, b.statusSuccessSurface);
       expect(overridden.statusSuccessBorder, b.statusSuccessBorder);
       expect(overridden.statusWarningSurface, b.statusWarningSurface);
@@ -415,6 +417,10 @@ final c = Colors.red;
       expect(
         mid.dangerBadgeFg,
         Color.lerp(a.dangerBadgeFg, b.dangerBadgeFg, 0.5),
+      );
+      expect(
+        mid.statusInfoBorder,
+        Color.lerp(a.statusInfoBorder, b.statusInfoBorder, 0.5),
       );
       expect(mid.alertSurface, Color.lerp(a.alertSurface, b.alertSurface, 0.5));
       expect(

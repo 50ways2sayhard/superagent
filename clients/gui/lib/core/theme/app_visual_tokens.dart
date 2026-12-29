@@ -40,6 +40,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
   // Status & semantic accents.
   final Color statusInfo;
   final Color statusInfoSurface;
+  final Color statusInfoBorder;
   final Color statusSuccess;
   final Color statusSuccessSurface;
   final Color statusSuccessBorder;
@@ -127,6 +128,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     required this.linkHover,
     required this.statusInfo,
     required this.statusInfoSurface,
+    required this.statusInfoBorder,
     required this.statusSuccess,
     required this.statusSuccessSurface,
     required this.statusSuccessBorder,
@@ -188,6 +190,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     linkHover: Color(0xFF1E40AF),
     statusInfo: Color(0xFF2563EB),
     statusInfoSurface: Color(0xFFEFF6FF),
+    statusInfoBorder: Color(0xFFBFDBFE),
     statusSuccess: Color(0xFF0B7259),
     statusSuccessSurface: Color(0xFFECFDF5),
     statusSuccessBorder: Color(0xFFA7F3D0),
@@ -257,6 +260,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     linkHover: Color(0xFF93C5FD),
     statusInfo: Color(0xFF60A5FA),
     statusInfoSurface: Color(0xFF1D2A3A),
+    statusInfoBorder: Color(0xFF2B4563),
     statusSuccess: Color(0xFF19C37D),
     statusSuccessSurface: Color(0xFF182E26),
     statusSuccessBorder: Color(0xFF234E3E),
@@ -329,6 +333,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
     Color? linkHover,
     Color? statusInfo,
     Color? statusInfoSurface,
+    Color? statusInfoBorder,
     Color? statusSuccess,
     Color? statusSuccessSurface,
     Color? statusSuccessBorder,
@@ -389,6 +394,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       linkHover: linkHover ?? this.linkHover,
       statusInfo: statusInfo ?? this.statusInfo,
       statusInfoSurface: statusInfoSurface ?? this.statusInfoSurface,
+      statusInfoBorder: statusInfoBorder ?? this.statusInfoBorder,
       statusSuccess: statusSuccess ?? this.statusSuccess,
       statusSuccessSurface: statusSuccessSurface ?? this.statusSuccessSurface,
       statusSuccessBorder: statusSuccessBorder ?? this.statusSuccessBorder,
@@ -465,6 +471,7 @@ class AppVisualTokens extends ThemeExtension<AppVisualTokens> {
       linkHover: lerpColor(linkHover, other.linkHover),
       statusInfo: lerpColor(statusInfo, other.statusInfo),
       statusInfoSurface: lerpColor(statusInfoSurface, other.statusInfoSurface),
+      statusInfoBorder: lerpColor(statusInfoBorder, other.statusInfoBorder),
       statusSuccess: lerpColor(statusSuccess, other.statusSuccess),
       statusSuccessSurface: lerpColor(
         statusSuccessSurface,
