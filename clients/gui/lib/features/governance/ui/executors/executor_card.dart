@@ -4,23 +4,9 @@ import 'package:forui/forui.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../shared/thinking_level_options.dart';
-
-/// Display labels for local executor agent adapters.
-const Map<String, String> kExecutorAgentLabels = <String, String>{
-  'claude_code': 'Claude Code',
-  'codex': 'Codex CLI',
-  'pi': 'pi Agent',
-};
-
-/// Display labels for executor provider data-safety kinds.
-const Map<String, String> kExecutorProviderKindLabels = <String, String>{
-  'approved_saas': '受信任云端 SaaS（approved_saas）',
-  'private': '私有部署（private）',
-  'local': '本机模型（local）',
-  'any': '任意服务（any）',
-};
 
 /// Read-only card displaying a configured local executor (`workers.yaml` profile).
 class ExecutorCard extends StatelessWidget {
@@ -37,11 +23,62 @@ class ExecutorCard extends StatelessWidget {
     required this.onDelete,
   });
 
+  Widget? _buildPermissionChip(BuildContext context) {
+    final tokens = context.visualTokens;
+    String? label;
+    var dangerous = false;
+    if (profile.permissionMode != null && profile.permissionMode!.isNotEmpty) {
+      label = '权限模式：${profile.permissionMode}';
+      dangerous = isDangerousPermissionMode(profile.permissionMode);
+    } else if (profile.sandboxPolicy != null &&
+        profile.sandboxPolicy!.isNotEmpty) {
+      label = '沙箱策略：${profile.sandboxPolicy}';
+      dangerous = isDangerousSandboxPolicy(profile.sandboxPolicy);
+    }
+    if (label == null) return null;
+    if (!dangerous) {
+      return KeyedSubtree(
+        key: Key('shell.executors.permissionChip.${profile.id}'),
+        child: MetaInfoChip(label: label),
+      );
+    }
+    return Container(
+      key: Key('shell.executors.permissionChip.${profile.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: tokens.dangerSurface,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: tokens.alertBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            FLucideIcons.shieldAlert,
+            key: Key('shell.executors.permissionWarning.${profile.id}'),
+            size: 12,
+            color: tokens.dangerText,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: tokens.dangerText,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final permissionChip = _buildPermissionChip(context);
     final details = <String>[
-      '模型服务：${profile.providerName} (${profile.providerKind})${profile.model != null && profile.model!.isNotEmpty ? ' / ${profile.model}' : ''}',
+      '模型服务：${profile.providerName}（${executorProviderKindLabel(profile.providerKind)}）${profile.model != null && profile.model!.isNotEmpty ? ' / ${profile.model}' : ''}',
       if (profile.effort != null && profile.effort!.isNotEmpty)
         '思考强度：${thinkingLevelLabel(profile.effort!)}',
       if (profile.satisfies.isNotEmpty) '适用能力：${profile.satisfies.join("、")}',
@@ -83,7 +120,7 @@ class ExecutorCard extends StatelessWidget {
                       ),
                       FBadge(
                         variant: FBadgeVariant.secondary,
-                        child: Text(profile.agent),
+                        child: Text(executorAgentLabel(profile.agent)),
                       ),
                     ],
                   ),
@@ -117,6 +154,7 @@ class ExecutorCard extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: [
+                ?permissionChip,
                 for (final detail in details) MetaInfoChip(label: detail),
               ],
             ),

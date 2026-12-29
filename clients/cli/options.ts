@@ -315,9 +315,10 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     ],
   },
   ticket: {
-    summary: 'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages)',
+    summary:
+      'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages, checkpoints, rewind)',
     group: 'agents',
-    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages>',
+    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages|checkpoints|rewind>',
     defaultSubcommand: 'list',
     options: {
       active: {
@@ -401,6 +402,18 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Force close without interactive confirmation',
       },
+      fresh: {
+        type: 'boolean',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Start a fresh session instead of resuming the previous run',
+      },
+      profile: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Lifecycle',
+        description: 'Switch to a specific configured executor profile for the retry',
+      },
     },
     subcommands: {
       list: {
@@ -420,8 +433,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       retry: {
         summary: 'Retry a failed, stopped, or unplaced ticket',
         args: '<ticket>',
-        optionNames: [],
-        examples: ['superagent ticket retry T-1234abcd'],
+        optionNames: ['fresh', 'profile', 'wait', 'timeout'],
+        examples: [
+          'superagent ticket retry T-1234abcd',
+          'superagent ticket retry T-1234abcd --fresh --wait',
+          'superagent ticket retry T-1234abcd --profile codex-default --wait',
+        ],
       },
       stop: {
         summary: 'Stop active work on a ticket without closing it',
@@ -440,6 +457,21 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         args: '<ticket>',
         optionNames: ['reason'],
         examples: ['superagent ticket archive T-1234abcd'],
+      },
+      checkpoints: {
+        summary: 'List automatic Git checkpoints captured for a ticket',
+        args: '<ticket>',
+        optionNames: [],
+        examples: ['superagent ticket checkpoints T-1234abcd'],
+      },
+      rewind: {
+        summary: 'Restore a ticket Git workspace to a prior turn checkpoint',
+        args: '<ticket> [checkpointId]',
+        optionNames: ['yes', 'force'],
+        examples: [
+          'superagent ticket rewind T-1234abcd',
+          'superagent ticket rewind T-1234abcd cp_123456 --yes',
+        ],
       },
       unarchive: {
         summary: 'Restore an archived ticket',
@@ -468,6 +500,36 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       'superagent ticket reply T-1234abcd "looks good" --wait',
       'superagent ticket close T-1234abcd --yes',
     ],
+  },
+  checkpoints: {
+    summary:
+      'List automatic Git checkpoints captured for a ticket (alias for `ticket checkpoints`)',
+    group: 'agents',
+    hiddenInUsage: true,
+    args: '<ticket>',
+    options: {},
+    examples: ['superagent checkpoints T-1234abcd', 'superagent checkpoints T-1234abcd --json'],
+  },
+  rewind: {
+    summary:
+      'Restore a ticket Git workspace to a prior turn checkpoint (alias for `ticket rewind`)',
+    group: 'agents',
+    hiddenInUsage: true,
+    args: '<ticket> [checkpointId]',
+    options: {
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        description: 'Skip interactive confirmation prompt when uncommitted changes exist',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        description: 'Force rewind without interactive confirmation',
+      },
+    },
+    examples: ['superagent rewind T-1234abcd', 'superagent rewind T-1234abcd cp_123456 --yes'],
   },
   plan: {
     summary: 'Inspect and act on plans (list, show, execute, start-backlog, accept, cancel)',
@@ -774,8 +836,34 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     group: 'agents',
     hiddenInUsage: true,
     args: '<ticket>',
-    options: {},
-    examples: ['superagent retry T-1234abcd'],
+    options: {
+      fresh: {
+        type: 'boolean',
+        default: false,
+        description: 'Start a fresh session instead of resuming the previous run',
+      },
+      profile: {
+        type: 'string',
+        valueHint: '<id>',
+        description: 'Switch to a specific configured executor profile for the retry',
+      },
+      wait: {
+        type: 'boolean',
+        default: false,
+        description: 'Stream subsequent replies until the ticket pauses or ends',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        description: 'Maximum wait duration when --wait is set (default: 3600)',
+      },
+    },
+    examples: [
+      'superagent retry T-1234abcd',
+      'superagent retry T-1234abcd --fresh --wait',
+      'superagent retry T-1234abcd --profile codex-default --wait',
+    ],
   },
   stop: {
     summary: 'Stop active work on a ticket without closing it (alias for `ticket stop`)',
@@ -1992,6 +2080,9 @@ export interface Opts {
   search?: string
   query?: string
   active: boolean
+  // ticket retry
+  fresh: boolean
+  profile?: string
   // plan execution / lifecycle
   steps?: string
   tickets?: string
@@ -2123,6 +2214,8 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         search: typeof v.search === 'string' ? v.search : undefined,
         query: typeof v.query === 'string' ? v.query : undefined,
         active: Boolean(v.active),
+        fresh: Boolean(v.fresh),
+        profile: typeof v.profile === 'string' ? v.profile : undefined,
         steps: typeof v.steps === 'string' ? v.steps : undefined,
         tickets: typeof v.tickets === 'string' ? v.tickets : undefined,
         'stop-running': Boolean(v['stop-running']),

@@ -8,6 +8,8 @@ class FleetProfileView extends Equatable {
   final String providerName;
   final String? model;
   final String? effort;
+  final String? permissionMode;
+  final String? sandboxPolicy;
   final List<String> satisfies;
   final List<String> capabilities;
   final String? bin;
@@ -24,6 +26,8 @@ class FleetProfileView extends Equatable {
     required this.providerName,
     this.model,
     this.effort,
+    this.permissionMode,
+    this.sandboxPolicy,
     this.satisfies = const [],
     this.capabilities = const [],
     this.bin,
@@ -58,6 +62,8 @@ class FleetProfileView extends Equatable {
       effort: optStr(
         json['effort'] ?? json['thinkingLevel'] ?? json['thinking_level'],
       ),
+      permissionMode: optStr(json['permissionMode'] ?? json['permission_mode']),
+      sandboxPolicy: optStr(json['sandboxPolicy'] ?? json['sandbox_policy']),
       satisfies: rawSatisfies
           .map((e) => e.toString().trim())
           .where((e) => e.isNotEmpty)
@@ -85,6 +91,10 @@ class FleetProfileView extends Equatable {
     if (capabilities.isNotEmpty) 'capabilities': capabilities,
     if (model != null && model!.trim().isNotEmpty) 'model': model!.trim(),
     if (effort != null && effort!.trim().isNotEmpty) 'effort': effort!.trim(),
+    if (permissionMode != null && permissionMode!.trim().isNotEmpty)
+      'permissionMode': permissionMode!.trim(),
+    if (sandboxPolicy != null && sandboxPolicy!.trim().isNotEmpty)
+      'sandboxPolicy': sandboxPolicy!.trim(),
     if (bin != null && bin!.trim().isNotEmpty) 'bin': bin!.trim(),
     if (args.isNotEmpty) 'args': args,
     if (piProvider != null && piProvider!.trim().isNotEmpty)
@@ -100,6 +110,8 @@ class FleetProfileView extends Equatable {
     providerName,
     model,
     effort,
+    permissionMode,
+    sandboxPolicy,
     satisfies,
     capabilities,
     bin,

@@ -148,6 +148,19 @@ abstract class SuperAgentTransport implements HubRpcChannel {
 
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
 
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+  });
+
+  Future<GitFileDiffView> gitDiff({
+    required String path,
+    required String filePath,
+    String scope = 'working',
+    String? baseRef,
+  });
+
   @override
   Future<TerminalSessionView> createTerminalSession({
     String? cwd,
@@ -181,10 +194,19 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     List<ImageAttachmentView>? images,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
-  Future<void> retryTicket({required String ticketId});
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  });
   Future<void> closeTicket({required String ticketId, String? reason});
   Future<void> archiveTicket({required String ticketId, String? reason});
   Future<void> unarchiveTicket({required String ticketId});
+  Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId);
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  });
   Future<void> addFeedback({
     required String ref,
     required String label,
@@ -761,7 +783,9 @@ class SuperAgentClient implements SuperAgentTransport {
     for (final c in _pending.values) {
       if (!c.isCompleted) {
         c.completeError(
-          const SuperAgentApiException(503, 'WebSocket disconnected'),
+          const SuperAgentApiException(503, 'WebSocket disconnected', {
+            'code': 'WS_DISCONNECTED',
+          }),
         );
       }
     }
@@ -802,7 +826,9 @@ class SuperAgentClient implements SuperAgentTransport {
   ) async {
     final channel = _channel;
     if (channel == null || !isWebSocketConnected) {
-      throw const SuperAgentApiException(503, 'WebSocket not connected');
+      throw const SuperAgentApiException(503, 'WebSocket not connected', {
+        'code': 'WS_NOT_CONNECTED',
+      });
     }
     final id = 'req-${_nextId++}';
     final completer = Completer<Map<String, dynamic>>();
@@ -850,7 +876,9 @@ class SuperAgentClient implements SuperAgentTransport {
         }
       } catch (_) {
         if (response.statusCode < 400) {
-          throw const SuperAgentApiException(502, 'invalid JSON response');
+          throw const SuperAgentApiException(502, 'invalid JSON response', {
+            'code': 'INVALID_JSON_RESPONSE',
+          });
         }
       }
     }
@@ -1326,6 +1354,38 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+  }) async {
+    final data = await call('fs/git-status', {
+      if (path != null && path.trim().isNotEmpty) 'path': path.trim(),
+      'scope': scope,
+      if (baseRef != null && baseRef.trim().isNotEmpty)
+        'baseRef': baseRef.trim(),
+    });
+    return GitStatusView.fromJson(data);
+  }
+
+  @override
+  Future<GitFileDiffView> gitDiff({
+    required String path,
+    required String filePath,
+    String scope = 'working',
+    String? baseRef,
+  }) async {
+    final data = await call('fs/diff', {
+      'path': path.trim(),
+      'filePath': filePath.trim(),
+      'scope': scope,
+      if (baseRef != null && baseRef.trim().isNotEmpty)
+        'baseRef': baseRef.trim(),
+    });
+    return GitFileDiffView.fromJson(data);
+  }
+
+  @override
   Future<List<FileSearchMatchView>> searchFiles({
     String? project,
     String? path,
@@ -1397,8 +1457,17 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<void> retryTicket({required String ticketId}) async {
-    await call('retry', {'ticketId': ticketId});
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  }) async {
+    await call('retry', {
+      'ticketId': ticketId,
+      if (fresh) 'fresh': true,
+      if (profile != null && profile.trim().isNotEmpty)
+        'profile': profile.trim(),
+    });
   }
 
   @override
@@ -1420,6 +1489,25 @@ class SuperAgentClient implements SuperAgentTransport {
   @override
   Future<void> unarchiveTicket({required String ticketId}) async {
     await call('unarchive', {'ticketId': ticketId});
+  }
+
+  @override
+  Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId) async {
+    final json = await call('tickets/checkpoints', {'ticketId': ticketId});
+    return TicketCheckpointsSnapshot.fromJson(json);
+  }
+
+  @override
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  }) async {
+    final json = await call('tickets/rewind', {
+      'ticketId': ticketId,
+      if (checkpointId != null && checkpointId.trim().isNotEmpty)
+        'checkpointId': checkpointId.trim(),
+    });
+    return TicketRewindResult.fromJson(json);
   }
 
   @override

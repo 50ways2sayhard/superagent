@@ -145,8 +145,8 @@ class ComposerRoutingBar extends StatelessWidget {
       }
       return Container(
         key: const Key('shell.composer.routingBar'),
-        height: 28,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
+        constraints: const BoxConstraints(minHeight: 28),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
           color: tokens.hover,
           borderRadius: BorderRadius.circular(999),
@@ -269,8 +269,8 @@ class _RouteTriggerPill extends StatelessWidget {
       borderRadius: radius,
       builder: (context, hovered, focused) => AnimatedContainer(
         duration: FocusableInteractiveControl.transitionDuration(context),
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
+        constraints: const BoxConstraints(minHeight: 30),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
           color: hovered ? tokens.hover : tokens.hover.withValues(alpha: 0.0),
           borderRadius: radius,

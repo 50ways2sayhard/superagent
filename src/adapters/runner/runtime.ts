@@ -108,11 +108,29 @@ function hashDir(dir: string): string {
 }
 
 export function adapterFor(
-  p: Pick<ProfileConfig, 'agent' | 'bin' | 'model' | 'effort' | 'args' | 'pi_provider'>,
+  p: Pick<
+    ProfileConfig,
+    | 'agent'
+    | 'bin'
+    | 'model'
+    | 'effort'
+    | 'permission_mode'
+    | 'permissionMode'
+    | 'sandbox_policy'
+    | 'sandboxPolicy'
+    | 'args'
+    | 'pi_provider'
+  >,
 ): AgentAdapter {
   switch (p.agent) {
     case 'codex':
-      return new CodexAdapter({ bin: p.bin, model: p.model, effort: p.effort, extraArgs: p.args })
+      return new CodexAdapter({
+        bin: p.bin,
+        model: p.model,
+        effort: p.effort,
+        sandboxPolicy: p.sandboxPolicy ?? p.sandbox_policy,
+        extraArgs: p.args,
+      })
     case 'pi':
       return new PiAdapter({
         bin: p.bin,
@@ -125,6 +143,7 @@ export function adapterFor(
       return new ClaudeCodeAdapter({
         bin: p.bin,
         effort: p.effort,
+        permissionMode: p.permissionMode ?? p.permission_mode,
         extraArgs: [...(p.model ? ['--model', p.model] : []), ...(p.args ?? [])],
       })
   }

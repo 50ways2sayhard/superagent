@@ -687,6 +687,7 @@ export async function deliverOutboxRow(c: Ctx, m: DueOutboxRow): Promise<void> {
     const convHandled = deleteState(c.db, `outbox_conv_handled:${m.id}`)
     const mechanicalNotice =
       /^On it — tracking as T-/.test(m.body) ||
+      /^已接单，工单号 T-/.test(m.body) ||
       /^T-[A-Za-z0-9_-]+ was closed by /.test(m.body) ||
       /^Carrying that on as part of T-/.test(m.body) ||
       /^Reviewed by an agent \(.*\); finishing up\.$/m.test(m.body)

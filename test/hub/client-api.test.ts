@@ -1026,7 +1026,7 @@ test('instruct, conversation, and roles API stream human, role, and router bubbl
     items.filter((i) => i.speaker === 'router').length === 1,
     'Router adds no prose, only the dispatch card',
   )
-  assert.ok(!items.some((i) => /^On it — tracking as T-/.test(i.text)))
+  assert.ok(!items.some((i) => /^(On it — tracking as T-|已接单，工单号 T-)/.test(i.text)))
 
   // Reply quoting a specific conversation item stays on the same ticket and injects quote context.
   const rep = await h.call('/api/v1/reply', {
@@ -2689,7 +2689,11 @@ test('failEval and roleUnplaced surface visible failure/blocked bubbles in conve
   // Must NOT mis-attribute to T-old12345 just because the text matches!
   assert.equal(personContinue.ticketId, undefined)
   const failedBubble = items.find(
-    (i) => i.speaker === 'router' && i.status === 'failed' && i.text.includes('model_error'),
+    (i) =>
+      i.speaker === 'router' &&
+      i.status === 'failed' &&
+      i.text.includes('模型服务异常') &&
+      !i.text.includes('model_error'),
   )
   assert.ok(failedBubble)
   assert.equal(failedBubble.triggerId, asked.body.triggerId)
@@ -3284,6 +3288,54 @@ test('profiles and profiles/save create, edit, rename, validate, and delete loca
   assert.deepEqual(added.body.profiles[2].args, ['--permission-mode', 'bypassPermissions'])
   assert.equal(persistedProfiles.length, 1)
   assert.ok(runner.agents['w-coder'])
+
+  // Conflicting typed permissionMode and --permission-mode in args is rejected.
+  const conflictingPerm = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'w-conflict',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      permissionMode: 'acceptEdits',
+      satisfies: ['coder.high'],
+      args: ['--permission-mode', 'bypassPermissions'],
+    },
+  })
+  assert.equal(conflictingPerm.status, 400)
+  assert.match(conflictingPerm.body.error, /conflicts with --permission-mode/)
+
+  // --dangerously-skip-permissions in args is rejected alongside typed permissionMode.
+  const dangerousArgPerm = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'w-danger-arg',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      permissionMode: 'acceptEdits',
+      satisfies: ['coder.high'],
+      args: ['--dangerously-skip-permissions'],
+    },
+  })
+  assert.equal(dangerousArgPerm.status, 400)
+  assert.match(dangerousArgPerm.body.error, /--dangerously-skip-permissions/)
+
+  // Typed sandboxPolicy persists and round-trips through profiles/save.
+  const codexSaved = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'w-codex',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      sandboxPolicy: 'workspace-write',
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  })
+  assert.equal(codexSaved.status, 200)
+  assert.equal(
+    codexSaved.body.profiles.find((p: { id: string }) => p.id === 'w-codex')?.sandboxPolicy,
+    'workspace-write',
+  )
+  // Clean up w-codex so subsequent profile list assertions remain unchanged.
+  const codexDeleted = await h.call('/api/v1/profiles/save', { delete: 'w-codex' })
+  assert.equal(codexDeleted.status, 200)
 
   // A newly added profile is immediately bindable in roles/save without restarting the Hub.
   const roleCreated = await h.call('/api/v1/roles/save', {

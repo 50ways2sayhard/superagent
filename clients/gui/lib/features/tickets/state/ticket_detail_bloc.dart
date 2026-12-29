@@ -90,7 +90,7 @@ class RunStreamState extends Equatable {
 }
 
 /// Lifecycle mutation kind recorded on [TicketDetailState.lastActionOutcome].
-enum TicketActionKind { close, archive, unarchive }
+enum TicketActionKind { close, archive, unarchive, rewind }
 
 /// Confirmed outcome of a ticket lifecycle mutation (`close` / `archive` /
 /// `unarchive`), surfaced to shell-level toast listeners via
@@ -143,6 +143,12 @@ class TicketDetailState extends Equatable {
   final bool isLoading;
   final bool stopping;
   final bool retrying;
+  final List<TicketCheckpointView> checkpoints;
+  final bool checkpointsIsGitWorkspace;
+  final bool checkpointsHasUncommittedChanges;
+  final bool loadingCheckpoints;
+  final bool rewinding;
+  final String? checkpointsError;
   final Set<String> submittedFeedbackLabels;
   final String? lastFeedbackLabel;
 
@@ -176,6 +182,12 @@ class TicketDetailState extends Equatable {
     this.isLoading = false,
     this.stopping = false,
     this.retrying = false,
+    this.checkpoints = const [],
+    this.checkpointsIsGitWorkspace = true,
+    this.checkpointsHasUncommittedChanges = false,
+    this.loadingCheckpoints = false,
+    this.rewinding = false,
+    this.checkpointsError,
     this.submittedFeedbackLabels = const {},
     this.lastFeedbackLabel,
     this.actionOutcomeNonce = 0,
@@ -219,6 +231,13 @@ class TicketDetailState extends Equatable {
     bool? isLoading,
     bool? stopping,
     bool? retrying,
+    List<TicketCheckpointView>? checkpoints,
+    bool? checkpointsIsGitWorkspace,
+    bool? checkpointsHasUncommittedChanges,
+    bool? loadingCheckpoints,
+    bool? rewinding,
+    String? checkpointsError,
+    bool clearCheckpointsError = false,
     Set<String>? submittedFeedbackLabels,
     String? lastFeedbackLabel,
     bool clearLastFeedback = false,
@@ -254,6 +273,17 @@ class TicketDetailState extends Equatable {
       isLoading: isLoading ?? this.isLoading,
       stopping: stopping ?? this.stopping,
       retrying: retrying ?? this.retrying,
+      checkpoints: checkpoints ?? this.checkpoints,
+      checkpointsIsGitWorkspace:
+          checkpointsIsGitWorkspace ?? this.checkpointsIsGitWorkspace,
+      checkpointsHasUncommittedChanges:
+          checkpointsHasUncommittedChanges ??
+          this.checkpointsHasUncommittedChanges,
+      loadingCheckpoints: loadingCheckpoints ?? this.loadingCheckpoints,
+      rewinding: rewinding ?? this.rewinding,
+      checkpointsError: clearCheckpointsError
+          ? null
+          : (checkpointsError ?? this.checkpointsError),
       submittedFeedbackLabels:
           submittedFeedbackLabels ?? this.submittedFeedbackLabels,
       lastFeedbackLabel: clearLastFeedback
@@ -290,6 +320,12 @@ class TicketDetailState extends Equatable {
     isLoading,
     stopping,
     retrying,
+    checkpoints,
+    checkpointsIsGitWorkspace,
+    checkpointsHasUncommittedChanges,
+    loadingCheckpoints,
+    rewinding,
+    checkpointsError,
     submittedFeedbackLabels,
     lastFeedbackLabel,
     actionOutcomeNonce,
@@ -336,11 +372,17 @@ final class TicketStopRequested extends TicketDetailEvent {
 
 final class TicketRetryRequested extends TicketDetailEvent {
   final String ticketId;
+  final bool fresh;
+  final String? profile;
 
-  const TicketRetryRequested({required this.ticketId});
+  const TicketRetryRequested({
+    required this.ticketId,
+    this.fresh = false,
+    this.profile,
+  });
 
   @override
-  List<Object?> get props => [ticketId];
+  List<Object?> get props => [ticketId, fresh, profile];
 }
 
 final class TicketRunDetailRequested extends TicketDetailEvent {
@@ -409,6 +451,25 @@ final class TicketUnarchiveRequested extends TicketDetailEvent {
 
   @override
   List<Object?> get props => [ticketId];
+}
+
+final class TicketCheckpointsRequested extends TicketDetailEvent {
+  final String ticketId;
+
+  const TicketCheckpointsRequested({required this.ticketId});
+
+  @override
+  List<Object?> get props => [ticketId];
+}
+
+final class TicketRewindRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String? checkpointId;
+
+  const TicketRewindRequested({required this.ticketId, this.checkpointId});
+
+  @override
+  List<Object?> get props => [ticketId, checkpointId];
 }
 
 final class TicketFeedbackSubmitted extends TicketDetailEvent {
@@ -546,6 +607,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<TicketCloseRequested>(_onCloseRequested);
     on<TicketArchiveRequested>(_onArchiveRequested);
     on<TicketUnarchiveRequested>(_onUnarchiveRequested);
+    on<TicketCheckpointsRequested>(_onCheckpointsRequested);
+    on<TicketRewindRequested>(_onRewindRequested);
     on<TicketFeedbackSubmitted>(_onFeedbackSubmitted);
     on<TicketRefreshRequested>(_onRefreshRequested);
     on<TicketDetailPolled>(_onPolled);
@@ -927,7 +990,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     emit(state.copyWith(retrying: true));
     try {
-      await active.retryTicket(ticketId: event.ticketId);
+      await active.retryTicket(
+        ticketId: event.ticketId,
+        fresh: event.fresh,
+        profile: event.profile,
+      );
       await Future.wait([
         _board.refresh(active),
         if (state.openTicketId == event.ticketId)
@@ -1162,6 +1229,86 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           actionOutcomeNonce: state.actionOutcomeNonce + 1,
           lastActionOutcome: TicketActionOutcome.failure(
             kind: TicketActionKind.unarchive,
+            ticketId: event.ticketId,
+            errorMessage: msg,
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _onCheckpointsRequested(
+    TicketCheckpointsRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(loadingCheckpoints: true, clearCheckpointsError: true));
+    try {
+      final snapshot = await active.checkpoints(event.ticketId);
+      if (state.openTicketId != event.ticketId) return;
+      emit(
+        state.copyWith(
+          loadingCheckpoints: false,
+          checkpoints: snapshot.checkpoints,
+          checkpointsIsGitWorkspace: snapshot.isGitWorkspace,
+          checkpointsHasUncommittedChanges: snapshot.hasUncommittedChanges,
+          clearCheckpointsError: true,
+        ),
+      );
+    } catch (e) {
+      if (state.openTicketId != event.ticketId) return;
+      emit(
+        state.copyWith(
+          loadingCheckpoints: false,
+          checkpointsError: formatHubError(e, fallbackPrefix: '加载检查点失败'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _onRewindRequested(
+    TicketRewindRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    emit(state.copyWith(rewinding: true, clearCheckpointsError: true));
+    try {
+      await active.rewindTicket(
+        ticketId: event.ticketId,
+        checkpointId: event.checkpointId,
+      );
+      final snapshot = await active.checkpoints(event.ticketId);
+      await Future.wait([
+        _board.refresh(active),
+        if (state.openTicketId == event.ticketId)
+          _reload(active, event.ticketId, emit),
+      ]);
+      _connection.clearError();
+      emit(
+        state.copyWith(
+          rewinding: false,
+          checkpoints: snapshot.checkpoints,
+          checkpointsIsGitWorkspace: snapshot.isGitWorkspace,
+          checkpointsHasUncommittedChanges: snapshot.hasUncommittedChanges,
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.success(
+            kind: TicketActionKind.rewind,
+            ticketId: event.ticketId,
+          ),
+        ),
+      );
+    } catch (e) {
+      final msg = formatHubError(e, fallbackPrefix: '回退检查点失败');
+      _connection.reportError(msg);
+      emit(
+        state.copyWith(
+          rewinding: false,
+          checkpointsError: msg,
+          actionOutcomeNonce: state.actionOutcomeNonce + 1,
+          lastActionOutcome: TicketActionOutcome.failure(
+            kind: TicketActionKind.rewind,
             ticketId: event.ticketId,
             errorMessage: msg,
           ),

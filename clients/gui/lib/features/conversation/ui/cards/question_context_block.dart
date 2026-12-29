@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
 
 /// Maximum visible height of the background block on a pending question card
@@ -143,6 +144,7 @@ class _QuestionContextBlockState extends State<QuestionContextBlock>
   Widget _buildToggleRow({
     required BuildContext context,
     required String label,
+    required bool expanded,
     required Widget leading,
     required VoidCallback onTap,
     EdgeInsetsGeometry padding = const EdgeInsets.symmetric(
@@ -151,32 +153,34 @@ class _QuestionContextBlockState extends State<QuestionContextBlock>
     ),
   }) {
     final tokens = context.visualTokens;
-    return Material(
-      type: MaterialType.transparency,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: Key('shell.questionCard.contextToggle.${widget.questionId}'),
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-        hoverColor: tokens.hover,
-        onTap: onTap,
-        child: Padding(
-          padding: padding,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              leading,
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textSecondary,
-                ),
+    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
+    return FocusableInteractiveControl(
+      key: Key('shell.questionCard.contextToggle.${widget.questionId}'),
+      button: true,
+      expanded: expanded,
+      semanticLabel: label,
+      borderRadius: radius,
+      onTap: onTap,
+      builder: (context, hovered, _) => Container(
+        decoration: BoxDecoration(
+          color: hovered ? tokens.hover : Colors.transparent,
+          borderRadius: radius,
+        ),
+        padding: padding,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            leading,
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: tokens.textSecondary,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -279,6 +283,7 @@ class _QuestionContextBlockState extends State<QuestionContextBlock>
                   child: _buildToggleRow(
                     context: context,
                     label: _expanded ? '收起背景' : '展开完整背景',
+                    expanded: _expanded,
                     leading: AnimatedDisclosureChevron(
                       expanded: _expanded,
                       style: DisclosureChevronStyle.downToUp,
@@ -312,6 +317,7 @@ class _QuestionContextBlockState extends State<QuestionContextBlock>
             _buildToggleRow(
               context: context,
               label: _settledExpanded ? '收起提问背景' : '查看提问背景',
+              expanded: _settledExpanded,
               leading: AnimatedDisclosureChevron(
                 expanded: _settledExpanded,
                 style: DisclosureChevronStyle.rightToDown,

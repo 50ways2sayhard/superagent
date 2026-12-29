@@ -51,6 +51,7 @@ import type { SessionContextSnapshot } from '../../hub/session/context-inspect.t
 import type { DecisionLogEntry, DecisionLogKind } from '../../hub/services/decision-log.ts'
 import type { Disposition } from '../../hub/engine/intake.ts'
 import type { HubChangeEvent } from '../../hub/engine/context.ts'
+import type { ListCheckpointsResult, RewindTicketResult } from '../../hub/engine/checkpoints.ts'
 import type { User, Users } from '../../hub/store/users.ts'
 import type { ClientApiQueries } from '../../hub/store/client-queries.ts'
 import type { MainSessionModel } from '../../hub/session/main-session.ts'
@@ -562,7 +563,15 @@ export interface ClientApiDeps {
   retryTicket?(
     ticketId: string,
     by: { login: string; admin: boolean },
-  ): 'retried' | 'not_found' | 'forbidden' | 'ended' | 'busy'
+    opts?: { fresh?: boolean; profile?: string },
+  ):
+    | 'retried'
+    | 'not_found'
+    | 'forbidden'
+    | 'ended'
+    | 'busy'
+    | 'unknown_profile'
+    | 'incompatible_profile'
   closeTicket(
     ticketId: string,
     by: { login: string; admin: boolean },
@@ -582,6 +591,15 @@ export interface ClientApiDeps {
     by: { login: string; admin: boolean },
     thread: string,
   ): 'reopened' | 'not_found' | 'forbidden' | 'open'
+  listCheckpoints?(
+    ticketId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ): Promise<ListCheckpointsResult>
+  rewindTicket?(
+    ticketId: string,
+    checkpointId: string | undefined,
+    by: { login: string; admin: boolean },
+  ): Promise<RewindTicketResult>
   terminal?: TerminalManager
   scratchRoot?: string
   buildInfo?: HubBuildInfo

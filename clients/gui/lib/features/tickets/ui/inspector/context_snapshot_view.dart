@@ -10,6 +10,8 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/ticket_detail_bloc.dart';
 
@@ -178,7 +180,7 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
         if (detail.loadingContext && snap == null)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: FCircularProgress()),
+            child: Center(child: AsyncLoadingIndicator(label: '正在加载上下文快照…')),
           )
         else if (snap == null)
           Container(
@@ -437,94 +439,93 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (i > 0) AppDivider(),
-                        Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            key: Key(
-                              '${widget.keyPrefix}.contextSection.$zoneId.${sec.id}',
+                        FocusableInteractiveControl(
+                          key: Key(
+                            '${widget.keyPrefix}.contextSection.$zoneId.${sec.id}',
+                          ),
+                          button: true,
+                          expanded: expanded,
+                          excludeSemantics: false,
+                          onTap: () => setState(() {
+                            if (expanded) {
+                              _expandedContextSections.remove(secKey);
+                            } else {
+                              _expandedContextSections.add(secKey);
+                            }
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
                             ),
-                            onTap: () => setState(() {
-                              if (expanded) {
-                                _expandedContextSections.remove(secKey);
-                              } else {
-                                _expandedContextSections.add(secKey);
-                              }
-                            }),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              child: Row(
-                                children: [
-                                  AnimatedDisclosureChevron(
-                                    expanded: expanded,
-                                    size: 13,
+                            child: Row(
+                              children: [
+                                AnimatedDisclosureChevron(
+                                  expanded: expanded,
+                                  size: 13,
+                                  color: theme.colors.mutedForeground,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text.rich(
+                                    TextSpan(
+                                      children: [
+                                        TextSpan(
+                                          text: sec.label,
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w500,
+                                                color: theme.colors.foreground,
+                                              ),
+                                        ),
+                                        TextSpan(
+                                          text: '  ${sec.id}',
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                fontSize: 10.5,
+                                                fontFamily: 'monospace',
+                                                color: theme
+                                                    .colors
+                                                    .mutedForeground,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${sec.tokens} tok',
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 10.5,
                                     color: theme.colors.mutedForeground,
                                   ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text.rich(
-                                      TextSpan(
-                                        children: [
-                                          TextSpan(
-                                            text: sec.label,
-                                            style: theme.typography.body.xs
-                                                .copyWith(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w500,
-                                                  color:
-                                                      theme.colors.foreground,
-                                                ),
-                                          ),
-                                          TextSpan(
-                                            text: '  ${sec.id}',
-                                            style: theme.typography.body.xs
-                                                .copyWith(
-                                                  fontSize: 10.5,
-                                                  fontFamily: 'monospace',
-                                                  color: theme
-                                                      .colors
-                                                      .mutedForeground,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
+                                ),
+                                const SizedBox(width: 2),
+                                AppIconButton(
+                                  key: Key(
+                                    '${widget.keyPrefix}.contextCopy.$zoneId.${sec.id}',
                                   ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '${sec.tokens} tok',
-                                    style: theme.typography.body.xs.copyWith(
-                                      fontSize: 10.5,
-                                      color: theme.colors.mutedForeground,
-                                    ),
+                                  semanticLabel: '复制此段内容',
+                                  variant: FButtonVariant.ghost,
+                                  size: FButtonSizeVariant.xs,
+                                  onPress: () {
+                                    Clipboard.setData(
+                                      ClipboardData(text: sec.text),
+                                    );
+                                    ActionToastScope.maybeOf(context)
+                                        ?.showInfo('已复制「${sec.label}」');
+                                  },
+                                  child: Icon(
+                                    FLucideIcons.copy,
+                                    size: 11,
+                                    color: theme.colors.mutedForeground,
                                   ),
-                                  const SizedBox(width: 2),
-                                  AppIconButton(
-                                    key: Key(
-                                      '${widget.keyPrefix}.contextCopy.$zoneId.${sec.id}',
-                                    ),
-                                    semanticLabel: '复制此段内容',
-                                    variant: FButtonVariant.ghost,
-                                    size: FButtonSizeVariant.xs,
-                                    onPress: () {
-                                      Clipboard.setData(
-                                        ClipboardData(text: sec.text),
-                                      );
-                                      ActionToastScope.maybeOf(context)
-                                          ?.showInfo('已复制「${sec.label}」');
-                                    },
-                                    child: Icon(
-                                      FLucideIcons.copy,
-                                      size: 11,
-                                      color: theme.colors.mutedForeground,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
                         ),

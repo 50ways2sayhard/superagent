@@ -454,3 +454,37 @@ test('codex unwraps /bin/zsh -lc shell commands and emits inputSummary unless re
     false,
   )
 })
+
+test('uses configured sandboxPolicy on new and resume turns while read-only context always overrides it', async () => {
+  const { bin, calls } = fakeCli([
+    { stdout: [thread, said(ready), usage] },
+    { stdout: [thread, said(ready), usage] },
+    { stdout: [thread, said(ready), usage] },
+    { stdout: [thread, said(ready), usage] },
+  ])
+  const wsAdapter = new CodexAdapter({ bin, sandboxPolicy: 'workspace-write' })
+  const fresh = ctx()
+  await collect(wsAdapter, fresh)
+  await collect(wsAdapter, ctx({ dir: fresh.dir, resumeRef: '0199-thread', prompt: 'Follow up' }))
+
+  const dangerAdapter = new CodexAdapter({
+    bin,
+    sandboxPolicy: 'danger-full-access',
+    extraArgs: ['-s', 'danger-full-access'],
+  })
+  await collect(dangerAdapter, ctx({ role: 'review' }))
+  await collect(
+    dangerAdapter,
+    ctx({ role: 'review', dir: fresh.dir, resumeRef: '0199-thread', prompt: 'Re-review' }),
+  )
+
+  const [wsNew, wsResume, reviewNew, reviewResume] = calls()
+  assert.equal(wsNew.argv[wsNew.argv.indexOf('-s') + 1], 'workspace-write')
+  assert.ok(wsResume.argv.includes('sandbox_mode="workspace-write"'), wsResume.argv.join(' '))
+
+  assert.equal(reviewNew.argv.filter((a) => a === '-s').length, 1)
+  assert.equal(reviewNew.argv[reviewNew.argv.indexOf('-s') + 1], 'read-only')
+  assert.equal(reviewNew.argv.includes('danger-full-access'), false)
+  assert.ok(reviewResume.argv.includes('sandbox_mode="read-only"'), reviewResume.argv.join(' '))
+  assert.equal(reviewResume.argv.includes('danger-full-access'), false)
+})

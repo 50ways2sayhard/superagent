@@ -170,8 +170,10 @@ export async function ticket(api: Client, o: Opts, rest: string[]): Promise<numb
   if (sub === 'unarchive') return unarchive(api, o, args)
   if (sub === 'reopen') return reopen(api, o, args)
   if (sub === 'messages') return messages(api, o, args)
+  if (sub === 'checkpoints') return checkpoints(api, o, args)
+  if (sub === 'rewind') return rewind(api, o, args)
   throw new UsageError(
-    `unknown ticket subcommand "${sub}" (expected list, reply, retry, stop, close, archive, unarchive, reopen, or messages)`,
+    `unknown ticket subcommand "${sub}" (expected list, reply, retry, stop, close, archive, unarchive, reopen, messages, checkpoints, or rewind)`,
   )
 }
 
@@ -293,9 +295,75 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
     if (o.json) console.log(JSON.stringify(m))
     else printMessage(ticketId, m)
   }
-  let cursor = initialMsgs.at(-1)?.id ?? 0
-  let activityCursor = (initial.activity as { id?: number }[] | undefined)?.at(-1)?.id ?? 0
-  let lastPhase: string | undefined
+  const cursor = initialMsgs.at(-1)?.id ?? 0
+  const activityCursor = (initial.activity as { id?: number }[] | undefined)?.at(-1)?.id ?? 0
+  return watchTicketUpdates(api, o, {
+    ticketId,
+    cursor,
+    activityCursor,
+    timeoutSec,
+    rawTimeout,
+  })
+}
+
+export async function stop(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent ticket stop <ticket> [--reason "<why>"]')
+  const ticketId = rest[0]
+  const res = await api.call('stop', { ticketId, ...(o.reason ? { reason: o.reason } : {}) })
+  if (o.json) return print(res)
+  console.log(`${ticketId}  stopped (ticket stays open; reply anytime to continue)`)
+  return 0
+}
+
+export async function retry(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1)
+    throw new UsageError(
+      'superagent ticket retry <ticket> [--fresh] [--profile <id>] [--wait] [--timeout <duration>]',
+    )
+  const ticketId = rest[0]
+  const rawTimeout = o.timeout ?? '3600'
+  const timeoutSec = o.wait ? parseTimeoutSeconds(rawTimeout) : 0
+  const res = await api.call('retry', {
+    ticketId,
+    ...(o.fresh ? { fresh: true } : {}),
+    ...(o.profile ? { profile: o.profile } : {}),
+  })
+  if (!o.wait) {
+    if (o.json) return print(res)
+    console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
+    return 0
+  }
+
+  const cursor = typeof res.cursor === 'number' ? res.cursor : 0
+  const activityCursor = typeof res.activityCursor === 'number' ? res.activityCursor : 0
+  const initialPhase = typeof res.phase === 'string' ? res.phase : undefined
+  if (!o.json) console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
+  return watchTicketUpdates(api, o, {
+    ticketId,
+    cursor,
+    activityCursor,
+    initialPhase,
+    timeoutSec,
+    rawTimeout,
+  })
+}
+
+async function watchTicketUpdates(
+  api: Client,
+  o: Opts,
+  params: {
+    ticketId: string
+    cursor: number
+    activityCursor: number
+    initialPhase?: string
+    timeoutSec: number
+    rawTimeout: string
+  },
+): Promise<number> {
+  const { ticketId, timeoutSec, rawTimeout } = params
+  let cursor = params.cursor
+  let activityCursor = params.activityCursor
+  let lastPhase = params.initialPhase
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
     onInterrupt: () =>
@@ -335,24 +403,6 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
       return { done: false }
     },
   })
-}
-
-export async function stop(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent ticket stop <ticket> [--reason "<why>"]')
-  const ticketId = rest[0]
-  const res = await api.call('stop', { ticketId, ...(o.reason ? { reason: o.reason } : {}) })
-  if (o.json) return print(res)
-  console.log(`${ticketId}  stopped (ticket stays open; reply anytime to continue)`)
-  return 0
-}
-
-export async function retry(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent ticket retry <ticket>')
-  const ticketId = rest[0]
-  const res = await api.call('retry', { ticketId })
-  if (o.json) return print(res)
-  console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
-  return 0
 }
 
 export async function close(api: Client, o: Opts, rest: string[]): Promise<number> {
@@ -398,6 +448,126 @@ export async function unarchive(api: Client, o: Opts, rest: string[]): Promise<n
   await api.call('unarchive', { ticketId })
   if (o.json) return print({ ticketId, status: 'unarchived' })
   console.log(`${ticketId}  unarchived`)
+  return 0
+}
+
+interface CliCheckpointView {
+  id: string
+  ticketId: string
+  assignmentId?: string
+  ref: string
+  kind: 'turn' | 'pre_rewind'
+  filesChanged?: boolean
+  createdAt: number
+}
+
+interface CliCheckpointsResponse {
+  ticketId: string
+  isGitWorkspace: boolean
+  hasUncommittedChanges: boolean
+  checkpoints: CliCheckpointView[]
+}
+
+interface CliRewindResponse {
+  ok: true
+  ticketId: string
+  restoredCheckpoint: CliCheckpointView
+  safetyCheckpoint: CliCheckpointView
+}
+
+export async function checkpoints(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length !== 1) throw new UsageError('superagent checkpoints <ticket>')
+  const ticketId = rest[0]
+  const res = await api.call<CliCheckpointsResponse>('tickets/checkpoints', { ticketId })
+  if (o.json) return print(res)
+  if (!res.isGitWorkspace) {
+    console.log(`${ticketId}  no checkpoints available (checkpoints require a Git workspace)`)
+    return 0
+  }
+  if (res.checkpoints.length === 0) {
+    console.log(`${ticketId}  no checkpoints available yet`)
+    return 0
+  }
+  for (const [idx, cp] of res.checkpoints.entries()) {
+    const kindLabel = cp.kind === 'pre_rewind' ? 'pre-rewind' : 'turn'
+    const changeLabel =
+      cp.filesChanged === true ? 'changed' : cp.filesChanged === false ? 'unchanged' : '-'
+    console.log(
+      line([`#${idx + 1}`, cp.id, kindLabel, formatTimestamp(cp.createdAt)], {
+        files: changeLabel,
+        assignment: cp.assignmentId,
+      }),
+    )
+  }
+  return 0
+}
+
+export async function rewind(api: Client, o: Opts, rest: string[]): Promise<number> {
+  if (rest.length < 1 || rest.length > 2) {
+    throw new UsageError('superagent rewind <ticket> [checkpointId] [--yes]')
+  }
+  const [ticketId, requestedId] = rest
+  const list = await api.call<CliCheckpointsResponse>('tickets/checkpoints', { ticketId })
+  if (!list.isGitWorkspace) {
+    if (o.json) {
+      print({ ok: false, ticketId, error: 'checkpoints require a Git workspace' })
+      return 1
+    }
+    console.error(`${ticketId}: checkpoints require a Git workspace`)
+    return 1
+  }
+  if (list.checkpoints.length === 0) {
+    if (o.json) {
+      print({ ok: false, ticketId, error: 'no checkpoints available for this ticket' })
+      return 1
+    }
+    console.error(`${ticketId}: no checkpoints available`)
+    return 1
+  }
+
+  let target: CliCheckpointView | undefined
+  if (!requestedId) {
+    target = list.checkpoints[0]
+  } else {
+    target = list.checkpoints.find((cp) => cp.id === requestedId)
+    if (!target) {
+      const prefixMatches = list.checkpoints.filter((cp) => cp.id.startsWith(requestedId))
+      if (prefixMatches.length === 1) {
+        target = prefixMatches[0]
+      } else if (prefixMatches.length > 1) {
+        console.error(
+          `${ticketId}: ambiguous checkpoint prefix "${requestedId}" (${prefixMatches.length} matches)`,
+        )
+        return 1
+      }
+    }
+  }
+  if (!target) {
+    console.error(`${ticketId}: checkpoint not found: ${requestedId}`)
+    return 1
+  }
+
+  if (list.hasUncommittedChanges && process.stdin.isTTY && !o.yes && !o.force) {
+    const ok = await confirmPrompt(
+      `Workspace for ${ticketId} has uncommitted changes. Save a safety checkpoint and rewind to ${target.id} (${formatTimestamp(target.createdAt)})? This won't touch your git staging area, so re-check \`git status\` afterwards. [y/N] `,
+    )
+    if (!ok) {
+      console.log('cancelled')
+      return 1
+    }
+  }
+
+  const res = await api.call<CliRewindResponse>('tickets/rewind', {
+    ticketId,
+    checkpointId: target.id,
+  })
+  if (o.json) return print(res)
+  console.log(
+    line([ticketId, 'rewound'], {
+      restored: res.restoredCheckpoint.id,
+      safety: res.safetyCheckpoint.id,
+    }),
+  )
   return 0
 }
 

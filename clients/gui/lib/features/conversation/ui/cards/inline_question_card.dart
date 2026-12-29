@@ -17,6 +17,8 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/quote_intent_scope.dart';
@@ -748,40 +750,38 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
     final tokens = context.visualTokens;
     return AppTooltip(
       message: tooltip,
-      child: Material(
-        type: MaterialType.transparency,
+      excludeFromSemantics: true,
+      child: FocusableInteractiveControl(
+        key: chipKey,
+        button: true,
+        semanticLabel: tooltip,
         borderRadius: BorderRadius.circular(6),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: chipKey,
-          borderRadius: BorderRadius.circular(6),
-          hoverColor: tokens.hover,
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 12, color: tokens.textTertiary),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      color: tokens.textSecondary,
-                    ),
+        onTap: onTap,
+        builder: (_, hovered, _) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: hovered ? tokens.hover : null,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 12, color: tokens.textTertiary),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.textSecondary,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1131,25 +1131,30 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                   key: Key(
                     'shell.questionCard.input.${card.questionId}.${q.id}',
                   ),
-                  child: FTextField(
-                    key: ValueKey('q-field-${card.questionId}-${q.id}'),
-                    control: FTextFieldControl.managed(controller: controller),
-                    enabled: !_submitting,
-                    textInputAction: isSingleOneTap
-                        ? TextInputAction.done
-                        : TextInputAction.next,
-                    onSubmit: isSingleOneTap
-                        ? (_) => _submitSingleFreeText(q)
-                        : (_) {
-                            if (safeIdx < questions.length - 1) {
-                              setState(() => _index = safeIdx + 1);
-                            } else if (allAnswered) {
-                              _submitAllDrafts();
-                            }
-                          },
-                    hint:
-                        q.freeTextPlaceholder ??
-                        (q.options.isEmpty ? '输入你的回答…' : '自定义输入…'),
+                  child: Semantics(
+                    label: q.prompt,
+                    child: FTextField(
+                      key: ValueKey('q-field-${card.questionId}-${q.id}'),
+                      control: FTextFieldControl.managed(
+                        controller: controller,
+                      ),
+                      enabled: !_submitting,
+                      textInputAction: isSingleOneTap
+                          ? TextInputAction.done
+                          : TextInputAction.next,
+                      onSubmit: isSingleOneTap
+                          ? (_) => _submitSingleFreeText(q)
+                          : (_) {
+                              if (safeIdx < questions.length - 1) {
+                                setState(() => _index = safeIdx + 1);
+                              } else if (allAnswered) {
+                                _submitAllDrafts();
+                              }
+                            },
+                      hint:
+                          q.freeTextPlaceholder ??
+                          (q.options.isEmpty ? '输入你的回答…' : '自定义输入…'),
+                    ),
                   ),
                 ),
               ),
@@ -1241,9 +1246,9 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
         ],
         if (_error != null) ...[
           const SizedBox(height: 8),
-          Text(
-            _error!,
-            key: Key('shell.questionCard.error.${card.questionId}'),
+          FormErrorBanner.inline(
+            message: _error!,
+            messageKey: Key('shell.questionCard.error.${card.questionId}'),
             style: theme.typography.body.xs.copyWith(color: tokens.dangerText),
           ),
         ],
@@ -1371,13 +1376,16 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             expanded: _rememberEnabled,
             builder: (_) => Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: FTextField(
-                key: Key('shell.questionCard.rememberKey.${card.questionId}'),
-                control: FTextFieldControl.managed(
-                  controller: _rememberKeyCtrl,
+              child: Semantics(
+                label: '记忆偏好键名（可选）',
+                child: FTextField(
+                  key: Key('shell.questionCard.rememberKey.${card.questionId}'),
+                  control: FTextFieldControl.managed(
+                    controller: _rememberKeyCtrl,
+                  ),
+                  enabled: !_submitting,
+                  hint: '可选 key（留空自动归类，如 git.push_policy / verify.device）',
                 ),
-                enabled: !_submitting,
-                hint: '可选 key（留空自动归类，如 git.push_policy / verify.device）',
               ),
             ),
           ),

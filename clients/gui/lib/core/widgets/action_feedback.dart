@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'app_icon_button.dart';
+import 'layout_primitives.dart';
 import 'live_status_region.dart';
 
 /// Opens a Forui confirmation modal for destructive or high-impact actions.
@@ -24,7 +25,12 @@ Future<bool> showConfirmActionDialog(
     barrierDismissible: true,
     builder: (dialogContext, _, animation) => FDialog(
       animation: animation,
-      constraints: const BoxConstraints(minWidth: 320, maxWidth: 460),
+      constraints: responsiveDialogConstraints(
+        dialogContext,
+        minWidth: 320,
+        maxWidth: 460,
+        maxHeight: 520,
+      ),
       builder: (_, _) => _ConfirmActionDialogBody(
         title: title,
         description: description,
@@ -60,68 +66,71 @@ class _ConfirmActionDialogBody extends StatelessWidget {
     final theme = context.theme;
     return KeyedSubtree(
       key: const Key('shell.confirmDialog'),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                destructive
-                    ? FLucideIcons.triangleAlert
-                    : FLucideIcons.circleHelp,
-                size: 18,
-                color: destructive
-                    ? theme.colors.destructive
-                    : theme.colors.primary,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  style: theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w600,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  destructive
+                      ? FLucideIcons.triangleAlert
+                      : FLucideIcons.circleHelp,
+                  size: 18,
+                  color: destructive
+                      ? theme.colors.destructive
+                      : theme.colors.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.typography.body.md.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            description,
-            style: theme.typography.body.sm.copyWith(
-              color: theme.colors.mutedForeground,
-              height: 1.45,
+              ],
             ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              FButton(
-                key: const Key('shell.confirmDialog.cancel'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => Navigator.of(context).pop(false),
-                child: Text(cancelLabel),
+            const SizedBox(height: 10),
+            Text(
+              description,
+              style: theme.typography.body.sm.copyWith(
+                color: theme.colors.mutedForeground,
+                height: 1.45,
               ),
-              const SizedBox(width: 8),
-              FButton(
-                key:
-                    confirmButtonKey ??
-                    const Key('shell.confirmDialog.confirm'),
-                variant: destructive
-                    ? FButtonVariant.destructive
-                    : FButtonVariant.primary,
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                onPress: () => Navigator.of(context).pop(true),
-                child: Text(confirmLabel),
-              ),
-            ],
-          ),
-        ],
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FButton(
+                  key: const Key('shell.confirmDialog.cancel'),
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(false),
+                  child: Text(cancelLabel),
+                ),
+                FButton(
+                  key:
+                      confirmButtonKey ??
+                      const Key('shell.confirmDialog.confirm'),
+                  variant: destructive
+                      ? FButtonVariant.destructive
+                      : FButtonVariant.primary,
+                  size: FButtonSizeVariant.sm,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(true),
+                  child: Text(confirmLabel),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

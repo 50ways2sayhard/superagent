@@ -26,6 +26,7 @@ import '../../../conversation/state/conversation_timeline_projector.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/status_indicators.dart';
+import 'checkpoint_rewind_dialog.dart';
 import 'ticket_session_progress.dart';
 
 /// Right-panel Task Detail view: conclusive conversation, status actions,
@@ -281,6 +282,17 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           ),
                     child: Text(detail.retrying ? '重试中…' : '重试'),
                   ),
+                FButton(
+                  key: const Key('shell.rightPanel.rewindTicket'),
+                  variant: FButtonVariant.ghost,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  prefix: const Icon(FLucideIcons.history, size: 11),
+                  onPress: detail.rewinding
+                      ? null
+                      : () => showCheckpointRewindDialog(context, ticket: t),
+                  child: Text(detail.rewinding ? '回退中…' : '回退'),
+                ),
                 if (!t.phase.isInactive)
                   FButton(
                     key: const Key('shell.rightPanel.closeTicket'),
@@ -562,8 +574,9 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                 runSpacing: 6,
                 children: [
                   if (selected.canRetry ||
+                      selected.isRetrying ||
                       selected.phase == TicketPhase.personFailed ||
-                      selected.isStopped)
+                      selected.isStopped) ...[
                     FButton(
                       key: const Key('shell.ticket.retryButton'),
                       variant: FButtonVariant.primary,
@@ -585,6 +598,13 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                             ),
                       child: Text(retrying ? '正在重试…' : '立即重试'),
                     ),
+                    _buildRetryOptionsControl(
+                      context,
+                      theme,
+                      selected,
+                      retrying: retrying,
+                    ),
+                  ],
                   if (isUnplaced)
                     FButton(
                       key: const Key('shell.ticket.openExecutorsButton'),
@@ -602,6 +622,112 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildRetryOptionsControl(
+    BuildContext context,
+    FThemeData theme,
+    TicketSummary selected, {
+    required bool retrying,
+  }) {
+    final profiles = widget.gov.profiles;
+    if (profiles.isEmpty) {
+      return FButton(
+        key: const Key('shell.ticket.retryOptionsButton'),
+        variant: FButtonVariant.outline,
+        size: FButtonSizeVariant.xs,
+        mainAxisSize: MainAxisSize.min,
+        prefix: const Icon(FLucideIcons.refreshCw, size: 12),
+        onPress: retrying
+            ? null
+            : () => context.read<TicketDetailBloc>().add(
+                TicketRetryRequested(ticketId: selected.id, fresh: true),
+              ),
+        child: const Text('全新重试'),
+      );
+    }
+    final currentProfile = selected.worker?.profile;
+    return FPopoverMenu(
+      menuAnchor: AlignmentDirectional.topStart,
+      childAnchor: AlignmentDirectional.bottomStart,
+      spacing: const FPortalSpacing(6),
+      maxHeight: 320,
+      divider: FItemDivider.full,
+      menuBuilder: (menuContext, controller, _) => [
+        FItemGroup(
+          divider: FItemDivider.none,
+          children: [
+            FItem(
+              key: const Key('shell.ticket.retryFreshItem'),
+              prefix: const Icon(FLucideIcons.refreshCw, size: 14),
+              title: const Text('全新会话重试'),
+              subtitle: const Text('清除旧会话上下文，重新开始'),
+              onPress: retrying
+                  ? null
+                  : () {
+                      controller.hide();
+                      context.read<TicketDetailBloc>().add(
+                        TicketRetryRequested(
+                          ticketId: selected.id,
+                          fresh: true,
+                        ),
+                      );
+                    },
+            ),
+          ],
+        ),
+        FItemGroup(
+          divider: FItemDivider.none,
+          children: [
+            for (final p in profiles)
+              FItem(
+                key: Key('shell.ticket.retryProfile.${p.id}'),
+                prefix: Icon(
+                  p.id == currentProfile
+                      ? FLucideIcons.check
+                      : FLucideIcons.cpu,
+                  size: 14,
+                ),
+                title: Text(
+                  p.id == currentProfile ? '${p.id}（当前执行器）' : '切换至 ${p.id}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  [
+                    p.agent,
+                    if (p.model != null && p.model!.isNotEmpty) p.model!,
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onPress: retrying
+                    ? null
+                    : () {
+                        controller.hide();
+                        context.read<TicketDetailBloc>().add(
+                          TicketRetryRequested(
+                            ticketId: selected.id,
+                            fresh: true,
+                            profile: p.id,
+                          ),
+                        );
+                      },
+              ),
+          ],
+        ),
+      ],
+      builder: (menuContext, controller, _) => FButton(
+        key: const Key('shell.ticket.retryOptionsButton'),
+        variant: FButtonVariant.outline,
+        size: FButtonSizeVariant.xs,
+        mainAxisSize: MainAxisSize.min,
+        prefix: const Icon(FLucideIcons.sparkles, size: 12),
+        suffix: const Icon(FLucideIcons.chevronDown, size: 11),
+        onPress: retrying ? null : controller.toggle,
+        child: const Text('全新重试 / 切换执行器'),
       ),
     );
   }

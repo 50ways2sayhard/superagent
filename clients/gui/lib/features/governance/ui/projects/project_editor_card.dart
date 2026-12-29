@@ -13,7 +13,7 @@ import '../../../shell/ui/dialogs/directory_picker_dialog.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/error_callout.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 
 /// Validates project editor fields and returns a localized error message, or `null` when valid.
 String? validateProjectForm({
@@ -413,38 +413,41 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: FTextField(
-                  key: const Key('shell.projects.pathField'),
-                  control: FTextFieldControl.managed(
-                    controller: _pathController,
-                    onChange: (value) {
-                      final raw = value.text.trim();
-                      if (RegExp(
-                            r'^(https?://|git@|ssh://)',
-                            caseSensitive: false,
-                          ).hasMatch(raw) ||
-                          raw.endsWith('.git')) {
-                        setState(() {
-                          _kind = 'git';
-                          _gitUrlController.text = raw;
-                          _pathController.clear();
-                          _formError = null;
-                          if (!_nameManuallyEdited) {
-                            final suggested = _suggestProjectNameFromGitUrl(
-                              raw,
-                            );
-                            _setAutoSuggestedName(suggested);
-                          }
-                        });
-                        return;
-                      }
-                      if (_formError != null) {
-                        setState(() => _formError = null);
-                      }
-                    },
+                child: Semantics(
+                  label: '项目目录',
+                  child: FTextField(
+                    key: const Key('shell.projects.pathField'),
+                    control: FTextFieldControl.managed(
+                      controller: _pathController,
+                      onChange: (value) {
+                        final raw = value.text.trim();
+                        if (RegExp(
+                              r'^(https?://|git@|ssh://)',
+                              caseSensitive: false,
+                            ).hasMatch(raw) ||
+                            raw.endsWith('.git')) {
+                          setState(() {
+                            _kind = 'git';
+                            _gitUrlController.text = raw;
+                            _pathController.clear();
+                            _formError = null;
+                            if (!_nameManuallyEdited) {
+                              final suggested = _suggestProjectNameFromGitUrl(
+                                raw,
+                              );
+                              _setAutoSuggestedName(suggested);
+                            }
+                          });
+                          return;
+                        }
+                        if (_formError != null) {
+                          setState(() => _formError = null);
+                        }
+                      },
+                    ),
+                    hint: '例如：~/Documents/projects/my-app 或 /abs/path（粘贴 Git 地址可自动切换）',
+                    clearable: (v) => v.text.isNotEmpty,
                   ),
-                  hint: '例如：~/Documents/projects/my-app 或 /abs/path（粘贴 Git 地址可自动切换）',
-                  clearable: (v) => v.text.isNotEmpty,
                 ),
               ),
               const SizedBox(width: 8),
@@ -580,7 +583,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         ),
         if (_formError != null || widget.gov.saveError != null) ...[
           const SizedBox(height: 10),
-          ErrorCallout(
+          FormErrorBanner(
             message: _formError ?? widget.gov.saveError!,
             messageKey: const Key('shell.projects.formError'),
           ),

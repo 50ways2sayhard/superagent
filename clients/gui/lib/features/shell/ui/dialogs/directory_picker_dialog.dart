@@ -1,10 +1,15 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_divider.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
 typedef DirectoryListLoader = Future<DirectoryListingView> Function({
@@ -23,7 +28,11 @@ Future<String?> showDirectoryPickerDialog({
     barrierDismissible: true,
     builder: (dialogContext, _, animation) => FDialog(
       animation: animation,
-      constraints: const BoxConstraints(minWidth: 340, maxWidth: 620),
+      constraints: responsiveDialogConstraints(
+        dialogContext,
+        minWidth: 340,
+        maxWidth: 620,
+      ),
       builder: (_, _) => _FsPickerDialogBody(
         listDirectories: listDirectories,
         initialPath: initialPath,
@@ -195,259 +204,293 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
         ? const <_BreadcrumbItem>[]
         : _breadcrumbs(listing);
 
+    final dialogMaxHeight = responsiveDialogMaxHeight(context, maxHeight: 680);
+    final listHeight = math.min(
+      280.0,
+      math.max(
+        88.0,
+        responsiveDialogMaxHeight(context, maxHeight: 280, reservedHeight: 220),
+      ),
+    );
+
     return Material(
       type: MaterialType.transparency,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  FLucideIcons.folderOpen,
-                  size: 16,
-                  color: theme.colors.primary,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '选择项目目录',
-                        style: theme.typography.body.md.copyWith(
-                          fontWeight: FontWeight.w600,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: dialogMaxHeight),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    FLucideIcons.folderOpen,
+                    size: 16,
+                    color: theme.colors.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '选择项目目录',
+                          style: theme.typography.body.md.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          '浏览 Hub 所在主机的文件夹并选择工作区',
+                          style: theme.typography.body.xs.copyWith(
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AppIconButton(
+                    key: Key('shell.$_keyPrefix.close'),
+                    semanticLabel: '关闭弹窗',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: () => Navigator.of(context).pop(),
+                    child: const Icon(FLucideIcons.x, size: 15),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      label: '目录路径',
+                      child: FTextField(
+                        key: Key('shell.$_keyPrefix.pathInput'),
+                        control: FTextFieldControl.managed(
+                          controller: _pathInputController,
+                        ),
+                        hint: '输入或粘贴绝对路径，如 /Users/alice/projects/app…',
+                        onSubmit: (_) => _load(_pathInputController.text),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  FButton(
+                    key: Key('shell.$_keyPrefix.goButton'),
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.sm,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: _loading
+                        ? null
+                        : () => _load(_pathInputController.text),
+                    child: const Text('前往'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  AppIconButton(
+                    key: Key('shell.$_keyPrefix.upButton'),
+                    semanticLabel: '上一级',
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    onPress: (_loading || listing?.parent == null)
+                        ? null
+                        : () => _load(listing!.parent),
+                    child: const Icon(FLucideIcons.arrowUp, size: 14),
+                  ),
+                  const SizedBox(width: 4),
+                  AppIconButton(
+                    key: Key('shell.$_keyPrefix.homeButton'),
+                    semanticLabel: '主目录 (~)',
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    onPress: _loading ? null : () => _load(listing?.home),
+                    child: const Icon(FLucideIcons.house, size: 14),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 28),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.visualTokens.hover,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: context.visualTokens.borderSubtle,
                         ),
                       ),
-                      Text(
-                        '浏览 Hub 所在主机的文件夹并选择工作区',
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < breadcrumbs.length; i++) ...[
+                              if (i > 0)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 2,
+                                  ),
+                                  child: Icon(
+                                    FLucideIcons.chevronRight,
+                                    size: 12,
+                                    color: theme.colors.mutedForeground,
+                                  ),
+                                ),
+                              CompactInteractiveChip(
+                                key: Key('shell.$_keyPrefix.breadcrumb.$i'),
+                                enabled: !_loading,
+                                borderRadius: BorderRadius.circular(4),
+                                semanticLabel: breadcrumbs[i].label,
+                                onTap: _loading
+                                    ? null
+                                    : () => _load(breadcrumbs[i].path),
+                                builder: (context, hovered, _) => Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: hovered
+                                        ? context.visualTokens.hover
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    breadcrumbs[i].label,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontWeight: i == breadcrumbs.length - 1
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                      color: i == breadcrumbs.length - 1
+                                          ? theme.colors.foreground
+                                          : theme.colors.mutedForeground,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  FButton(
+                    key: Key('shell.$_keyPrefix.toggleHidden'),
+                    variant: _showHidden
+                        ? FButtonVariant.secondary
+                        : FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: Icon(
+                      _showHidden ? FLucideIcons.eye : FLucideIcons.eyeOff,
+                      size: 13,
+                    ),
+                    onPress: _loading
+                        ? null
+                        : () {
+                            _showHidden = !_showHidden;
+                            _load(listing?.path);
+                          },
+                    child: Text(_showHidden ? '隐藏点文件' : '显示隐藏项'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Semantics(
+                label: '筛选子文件夹',
+                child: FTextField(
+                  key: Key('shell.$_keyPrefix.filterField'),
+                  control: FTextFieldControl.managed(
+                    controller: _filterController,
+                    onChange: (_) => setState(() {}),
+                  ),
+                  clearable: (v) => v.text.isNotEmpty,
+                  hint: '筛选当前目录下的子文件夹…',
+                ),
+              ),
+              if (listing?.truncated == true) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '当前目录子项较多，仅显示前 500 项，可直接筛选或切换目录。',
+                  style: theme.typography.body.xs.copyWith(
+                    color: theme.colors.mutedForeground,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Container(
+                height: listHeight,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: context.visualTokens.borderSubtle),
+                ),
+                child: _buildListBody(context, filteredEntries),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (listing?.isGit == true) ...[
+                        FBadge(
+                          variant: FBadgeVariant.secondary,
+                          child: const Text('Git 仓库'),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Flexible(
+                        child: Text(
+                          listing?.path ?? '',
+                          key: Key('shell.$_keyPrefix.currentPath'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontFamily: 'monospace',
+                            color: theme.colors.mutedForeground,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
-                AppIconButton(
-                  key: Key('shell.$_keyPrefix.close'),
-                  semanticLabel: '关闭弹窗',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
-                  onPress: () => Navigator.of(context).pop(),
-                  child: const Icon(FLucideIcons.x, size: 15),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: FTextField(
-                    key: Key('shell.$_keyPrefix.pathInput'),
-                    control: FTextFieldControl.managed(
-                      controller: _pathInputController,
-                    ),
-                    hint: '输入或粘贴绝对路径，如 /Users/alice/projects/app…',
-                    onSubmit: (_) => _load(_pathInputController.text),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                FButton(
-                  key: Key('shell.$_keyPrefix.goButton'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: _loading
-                      ? null
-                      : () => _load(_pathInputController.text),
-                  child: const Text('前往'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                AppIconButton(
-                  key: Key('shell.$_keyPrefix.upButton'),
-                  semanticLabel: '上一级',
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  onPress: (_loading || listing?.parent == null)
-                      ? null
-                      : () => _load(listing!.parent),
-                  child: const Icon(FLucideIcons.arrowUp, size: 14),
-                ),
-                const SizedBox(width: 4),
-                AppIconButton(
-                  key: Key('shell.$_keyPrefix.homeButton'),
-                  semanticLabel: '主目录 (~)',
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  onPress: _loading ? null : () => _load(listing?.home),
-                  child: const Icon(FLucideIcons.house, size: 14),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Container(
-                    height: 28,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(
-                      color: context.visualTokens.hover,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: context.visualTokens.borderSubtle,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FButton(
+                        key: Key('shell.$_keyPrefix.cancelButton'),
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () => Navigator.of(context).pop(),
+                        child: const Text('取消'),
                       ),
-                    ),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (var i = 0; i < breadcrumbs.length; i++) ...[
-                            if (i > 0)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 2,
-                                ),
-                                child: Icon(
-                                  FLucideIcons.chevronRight,
-                                  size: 12,
-                                  color: theme.colors.mutedForeground,
-                                ),
-                              ),
-                            CompactInteractiveChip(
-                              key: Key('shell.$_keyPrefix.breadcrumb.$i'),
-                              enabled: !_loading,
-                              borderRadius: BorderRadius.circular(4),
-                              semanticLabel: breadcrumbs[i].label,
-                              onTap: _loading
-                                  ? null
-                                  : () => _load(breadcrumbs[i].path),
-                              builder: (context, hovered, _) => Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: hovered
-                                      ? context.visualTokens.hover
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  breadcrumbs[i].label,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontWeight: i == breadcrumbs.length - 1
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                    color: i == breadcrumbs.length - 1
-                                        ? theme.colors.foreground
-                                        : theme.colors.mutedForeground,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                      FButton(
+                        key: Key('shell.$_keyPrefix.confirmButton'),
+                        size: FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: (!_loading && listing != null)
+                            ? () => Navigator.of(context).pop(listing.path)
+                            : null,
+                        child: const Text('选择当前目录'),
                       ),
-                    ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 6),
-                FButton(
-                  key: Key('shell.$_keyPrefix.toggleHidden'),
-                  variant: _showHidden
-                      ? FButtonVariant.secondary
-                      : FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  prefix: Icon(
-                    _showHidden ? FLucideIcons.eye : FLucideIcons.eyeOff,
-                    size: 13,
-                  ),
-                  onPress: _loading
-                      ? null
-                      : () {
-                          _showHidden = !_showHidden;
-                          _load(listing?.path);
-                        },
-                  child: Text(_showHidden ? '隐藏点文件' : '显示隐藏项'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            FTextField(
-              key: Key('shell.$_keyPrefix.filterField'),
-              control: FTextFieldControl.managed(
-                controller: _filterController,
-                onChange: (_) => setState(() {}),
-              ),
-              clearable: (v) => v.text.isNotEmpty,
-              hint: '筛选当前目录下的子文件夹…',
-            ),
-            if (listing?.truncated == true) ...[
-              const SizedBox(height: 6),
-              Text(
-                '当前目录子项较多，仅显示前 500 项，可直接筛选或切换目录。',
-                style: theme.typography.body.xs.copyWith(
-                  color: theme.colors.mutedForeground,
-                ),
+                ],
               ),
             ],
-            const SizedBox(height: 8),
-            Container(
-              height: 280,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: context.visualTokens.borderSubtle),
-              ),
-              child: _buildListBody(context, filteredEntries),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                if (listing?.isGit == true) ...[
-                  FBadge(
-                    variant: FBadgeVariant.secondary,
-                    child: const Text('Git 仓库'),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                Expanded(
-                  child: Text(
-                    listing?.path ?? '',
-                    key: Key('shell.$_keyPrefix.currentPath'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                FButton(
-                  key: Key('shell.$_keyPrefix.cancelButton'),
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(),
-                  child: const Text('取消'),
-                ),
-                const SizedBox(width: 8),
-                FButton(
-                  key: Key('shell.$_keyPrefix.confirmButton'),
-                  size: FButtonSizeVariant.sm,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: (!_loading && listing != null)
-                      ? () => Navigator.of(context).pop(listing.path)
-                      : null,
-                  child: const Text('选择当前目录'),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -457,10 +500,10 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
     final theme = context.theme;
     if (_loading) {
       return const Center(
-        child: SizedBox(
-          width: 22,
-          height: 22,
-          child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+        child: AsyncLoadingIndicator(
+          label: '正在加载目录…',
+          size: FCircularProgressSizeVariant.xs,
+          dimension: 22,
         ),
       );
     }
@@ -471,9 +514,9 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                _error!,
-                key: Key('shell.$_keyPrefix.error'),
+              FormErrorBanner.inline(
+                message: _error!,
+                messageKey: Key('shell.$_keyPrefix.error'),
                 style: theme.typography.body.sm.copyWith(
                   color: theme.colors.destructive,
                 ),
@@ -496,8 +539,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Text(
-            _filterController.text.trim().isNotEmpty
+          child: SearchResultStatus(
+            message: _filterController.text.trim().isNotEmpty
                 ? '没有匹配的条目'
                 : '当前目录下没有子文件夹，可直接点击「选择当前目录」',
             style: theme.typography.body.xs.copyWith(

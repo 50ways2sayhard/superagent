@@ -13,6 +13,7 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 
 /// Visual browser for machine-local Skills (`workers.yaml` `skills.local`, E8).
@@ -228,14 +229,19 @@ class _SkillsStageState extends State<SkillsStage> {
               skeletonKey: const Key('shell.skills.loading'),
               emptyBuilder: (_) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                child: Text(
-                  widget.gov.skills.isEmpty
-                      ? '当前未配置本地 Skills。\n可在 workers.yaml 的 skills.local 中添加技能目录。'
-                      : '没有匹配当前筛选条件的技能。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
+                child: widget.gov.skills.isEmpty
+                    ? Text(
+                        '当前未配置本地 Skills。\n可在 workers.yaml 的 skills.local 中添加技能目录。',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      )
+                    : SearchResultStatus(
+                        message: '没有匹配当前筛选条件的技能。',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
               ),
               contentBuilder: (_) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -397,12 +403,10 @@ class _SkillsStageState extends State<SkillsStage> {
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 20),
                 child: Center(
-                  child: SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: FCircularProgress(
-                      size: FCircularProgressSizeVariant.xs,
-                    ),
+                  child: AsyncLoadingIndicator(
+                    label: '正在加载技能文件…',
+                    size: FCircularProgressSizeVariant.xs,
+                    dimension: 18,
                   ),
                 ),
               )

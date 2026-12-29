@@ -51,6 +51,10 @@ test('init, serve, ask: a fresh machine runs its first task without copying any 
     runner.profiles.map((p: { agent: string }) => p.agent),
     ['claude_code', 'codex'],
   )
+  assert.equal(runner.profiles[0].permission_mode, 'acceptEdits')
+  assert.equal(runner.profiles[0].args, undefined)
+  assert.equal(runner.profiles[1].sandbox_policy, 'workspace-write')
+  assert.equal(runner.profiles[1].args, undefined)
   assert.doesNotMatch(
     readFileSync(join(m.dir, 'hub.yaml'), 'utf8'),
     new RegExp(JSON.parse(readFileSync(m.env.SA_CLIENT_CONFIG!, 'utf8')).token),

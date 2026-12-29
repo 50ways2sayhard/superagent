@@ -15,6 +15,7 @@ import '../../tickets/ui/shared/ticket_actions.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/structured_search_bar.dart';
@@ -360,7 +361,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
             insights.decisionLog.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: FCircularProgress()),
+            child: Center(child: AsyncLoadingIndicator(label: '正在加载记忆与定论…')),
           )
         else if (visibleMemories.isEmpty && visibleLegacy.isEmpty)
           parsedQuery.hasActiveFilters
@@ -368,6 +369,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                   icon: FLucideIcons.brain,
                   title: '没有匹配的记忆记录',
                   description: '当前筛选条件下未找到匹配的记忆或定论，可清除筛选条件后重试。',
+                  liveStatus: true,
                   action: FButton(
                     key: const Key('shell.memories.clearFilters'),
                     variant: FButtonVariant.outline,
@@ -560,7 +562,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                               }),
                             ),
                           Text(
-                            '来源 ${m.sourceKind} · @${m.createdBy}${m.updatedAt > 0 ? ' · ${formatTimestampShort(m.updatedAt, dateOnly: true)}' : ''}',
+                            '来源 ${memorySourceKindLabel(m.sourceKind)} · @${m.createdBy}${m.updatedAt > 0 ? ' · ${formatTimestampShort(m.updatedAt, dateOnly: true)}' : ''}',
                             style: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,
                             ),

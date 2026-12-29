@@ -7,6 +7,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
@@ -158,7 +159,9 @@ class TicketInspectorPane extends StatelessWidget {
                 ],
               ),
             ),
-            const Expanded(child: Center(child: FCircularProgress())),
+            const Expanded(
+              child: Center(child: AsyncLoadingIndicator(label: '正在加载工单详情…')),
+            ),
           ],
         ),
       );

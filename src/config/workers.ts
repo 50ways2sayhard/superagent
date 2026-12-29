@@ -4,7 +4,12 @@ import { dirname, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 import {
   allowedEffortsForAgent,
+  assertNoPermissionArgConflicts,
+  parsePermissionMode,
+  parseSandboxPolicy,
   parseThinkingLevel,
+  type ClaudePermissionMode,
+  type CodexSandboxPolicy,
   type ProfileInfo,
 } from '../protocol/assignment.ts'
 import { expandHome as expandHomeRaw } from './path.ts'
@@ -13,6 +18,8 @@ export interface ProfileConfig extends ProfileInfo {
   agent: 'claude_code' | 'codex' | 'pi' | string
   model?: string
   effort?: string
+  permission_mode?: ClaudePermissionMode
+  sandbox_policy?: CodexSandboxPolicy
   bin?: string
   args?: string[]
   // pi only: which of pi's configured providers to use (see pi's models.json).
@@ -75,6 +82,23 @@ export function loadRunnerConfigFile(
       `${path}: profile ${p.id}: effort`,
       allowedEffortsForAgent(p.agent),
     )
+    const permissionMode = parsePermissionMode(
+      p.permission_mode ?? p.permissionMode,
+      `${path}: profile ${p.id}: permission_mode`,
+      p.agent,
+    )
+    const sandboxPolicy = parseSandboxPolicy(
+      p.sandbox_policy ?? p.sandboxPolicy,
+      `${path}: profile ${p.id}: sandbox_policy`,
+      p.agent,
+    )
+    assertNoPermissionArgConflicts({
+      label: `${path}: profile ${p.id}`,
+      agent: p.agent,
+      permissionMode,
+      sandboxPolicy,
+      args: p.args,
+    })
     const rawMaxConcurrent = p.max_concurrent ?? p.maxConcurrent
     let maxConcurrent: number | undefined
     if (rawMaxConcurrent !== undefined) {
@@ -91,6 +115,8 @@ export function loadRunnerConfigFile(
       ...p,
       provider: inferredProvider,
       ...(effort ? { effort } : {}),
+      ...(permissionMode ? { permissionMode } : {}),
+      ...(sandboxPolicy ? { sandboxPolicy } : {}),
       ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
     }
   })
@@ -105,6 +131,8 @@ export function loadRunnerConfigFile(
 }
 
 export function toProfileInfo(p: ProfileConfig): ProfileInfo {
+  const permissionMode = p.permissionMode ?? p.permission_mode
+  const sandboxPolicy = p.sandboxPolicy ?? p.sandbox_policy
   return {
     id: p.id,
     agent: p.agent,
@@ -113,6 +141,8 @@ export function toProfileInfo(p: ProfileConfig): ProfileInfo {
     ...(p.capabilities?.length ? { capabilities: [...p.capabilities] } : {}),
     ...(p.model ? { model: p.model } : {}),
     ...(p.effort ? { effort: p.effort } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
+    ...(sandboxPolicy ? { sandboxPolicy } : {}),
     ...(p.bin ? { bin: p.bin } : {}),
     ...(p.args?.length ? { args: [...p.args] } : {}),
     ...(p.pi_provider ? { piProvider: p.pi_provider } : {}),
@@ -141,6 +171,8 @@ export function saveRunnerProfiles(
     provider: { name: p.provider.name, kind: p.provider.kind },
     ...(p.model ? { model: p.model } : {}),
     ...(p.effort ? { effort: p.effort } : {}),
+    ...(p.permissionMode ? { permission_mode: p.permissionMode } : {}),
+    ...(p.sandboxPolicy ? { sandbox_policy: p.sandboxPolicy } : {}),
     satisfies: [...p.satisfies],
     ...(p.capabilities?.length ? { capabilities: [...p.capabilities] } : {}),
     ...(p.bin ? { bin: p.bin } : {}),

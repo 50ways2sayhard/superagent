@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -11,6 +9,8 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/form_error_banner.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/governance_bloc.dart';
 
 Future<bool?> showPluginAuthDialog(
@@ -27,7 +27,11 @@ Future<bool?> showPluginAuthDialog(
       child: FDialog(
         style: style,
         animation: animation,
-        constraints: const BoxConstraints(minWidth: 440, maxWidth: 600),
+        constraints: responsiveDialogConstraints(
+          dialogCtx,
+          minWidth: 440,
+          maxWidth: 600,
+        ),
         builder: (_, _) =>
             _PluginAuthDialogBody(integration: integration, plugin: plugin),
       ),
@@ -237,7 +241,11 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final maxHeight = math.min(680.0, MediaQuery.sizeOf(context).height * 0.85);
+    final maxHeight = responsiveDialogMaxHeight(
+      context,
+      maxHeight: 680,
+      viewportFraction: 0.85,
+    );
     final begin = _begin;
     final activeVault = _vault;
 
@@ -312,21 +320,11 @@ class _PluginAuthDialogBodyState extends State<_PluginAuthDialogBody> {
               ],
               const SizedBox(height: 12),
               if (_error != null) ...[
-                Container(
+                FormErrorBanner(
+                  message: _error!,
                   padding: const EdgeInsets.all(10),
                   margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: tokens.dangerSurface,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusMd,
-                    ),
-                  ),
-                  child: Text(
-                    _error!,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.dangerText,
-                    ),
-                  ),
+                  borderRadius: AppVisualTokens.radiusMd,
                 ),
               ],
               if (_completed) ...[

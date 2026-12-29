@@ -6,7 +6,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
-import '../../../core/widgets/error_callout.dart';
+import '../../../core/widgets/form_error_banner.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../state/plans_bloc.dart';
 
@@ -378,7 +378,7 @@ class _PlanEditorDialogState extends State<_PlanEditorDialog> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 if (displayError != null) ...[
-                                  ErrorCallout(
+                                  FormErrorBanner(
                                     key: const Key('plans.editor.error'),
                                     message: displayError,
                                     padding: const EdgeInsets.all(10),

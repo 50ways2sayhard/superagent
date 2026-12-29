@@ -37,10 +37,19 @@ abstract interface class TicketRepository {
     List<ImageAttachmentView>? images,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
-  Future<void> retryTicket({required String ticketId});
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  });
   Future<void> closeTicket({required String ticketId, String? reason});
   Future<void> archiveTicket({required String ticketId, String? reason});
   Future<void> unarchiveTicket({required String ticketId});
+  Future<TicketCheckpointsSnapshot> checkpoints(String ticketId);
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  });
   Future<TicketSummary?> updateTicketDeps({
     required String ticketId,
     required List<String> dependsOn,
@@ -147,8 +156,15 @@ class TransportTicketRepository implements TicketRepository {
       _transport.stopTicket(ticketId: ticketId, reason: reason);
 
   @override
-  Future<void> retryTicket({required String ticketId}) =>
-      _transport.retryTicket(ticketId: ticketId);
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  }) => _transport.retryTicket(
+    ticketId: ticketId,
+    fresh: fresh,
+    profile: profile,
+  );
 
   @override
   Future<void> closeTicket({required String ticketId, String? reason}) =>
@@ -161,6 +177,16 @@ class TransportTicketRepository implements TicketRepository {
   @override
   Future<void> unarchiveTicket({required String ticketId}) =>
       _transport.unarchiveTicket(ticketId: ticketId);
+
+  @override
+  Future<TicketCheckpointsSnapshot> checkpoints(String ticketId) =>
+      _transport.ticketCheckpoints(ticketId);
+
+  @override
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  }) => _transport.rewindTicket(ticketId: ticketId, checkpointId: checkpointId);
 
   @override
   Future<TicketSummary?> updateTicketDeps({

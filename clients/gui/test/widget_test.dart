@@ -26,6 +26,7 @@ import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/core/widgets/animated_disclosure.dart';
+import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/app_tooltip.dart';
 import 'package:superagent_gui/core/widgets/person_bubble_shell.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
@@ -1539,7 +1540,8 @@ void main() {
         // Router/default role speaks only when no custom role claimed it.
         expect(find.byKey(const Key('shell.conversation.4')), findsNothing);
         expect(find.byKey(const Key('shell.conversation.7')), findsOneWidget);
-        expect(find.text('approve'), findsOneWidget);
+        expect(find.text('审核通过'), findsOneWidget);
+        expect(find.text('approve'), findsNothing);
         expect(find.text('ready'), findsNothing);
         // Ticket IDs belong in the diagnostic Inspector, not the main stage or sidebar.
         expect(find.textContaining('T-101'), findsNothing);
@@ -8376,6 +8378,181 @@ void main() {
     );
 
     testWidgets(
+      'Status action card exposes inline Retry Fresh and Switch Executor actions on retrying tickets',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fake = FakeTransport(
+          initialTickets: [
+            TicketSummary(
+              id: 'T-QUOTA1',
+              shortName: 't-quota1',
+              title: 'Quota paused ticket',
+              scope: 'acme/app',
+              role: 'coder',
+              worker: const TicketWorker(
+                profile: 'claude-primary',
+                agent: 'claude',
+                kind: 'work',
+              ),
+              phase: TicketPhase.idle,
+              statusReason: 'retrying',
+              statusDetail: 'Usage quota limit reached',
+              retryAt: DateTime.now()
+                  .add(const Duration(minutes: 45))
+                  .millisecondsSinceEpoch,
+              canRetry: true,
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          ],
+          initialProfiles: const [
+            FleetProfileView(
+              id: 'claude-primary',
+              agent: 'claude',
+              providerKind: 'approved_saas',
+              providerName: 'anthropic',
+              model: 'claude-sonnet-4-5',
+            ),
+            FleetProfileView(
+              id: 'codex-alt',
+              agent: 'codex',
+              providerKind: 'approved_saas',
+              providerName: 'openai',
+              model: 'gpt-5.3-codex',
+            ),
+          ],
+        );
+
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        addTearDown(() {
+          bloc.close();
+          layoutCubit.close();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.textContaining('Quota paused ticket').first);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.ticket.statusActionCard')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.ticket.retryOptionsButton')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.ticket.retryOptionsButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.ticket.retryFreshItem')),
+          findsOneWidget,
+        );
+        expect(find.text('claude-primary（当前执行器）'), findsOneWidget);
+        expect(find.text('切换至 codex-alt'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.ticket.retryProfile.codex-alt')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.ticket.retryProfile.codex-alt')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          fake.retryRequests,
+          contains((ticketId: 'T-QUOTA1', fresh: true, profile: 'codex-alt')),
+        );
+      },
+    );
+
+    testWidgets(
+      'Status action card renders direct Retry Fresh button when no profiles are configured',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fake = FakeTransport(
+          initialTickets: [
+            TicketSummary(
+              id: 'T-QUOTA2',
+              shortName: 't-quota2',
+              title: 'Empty profiles retrying ticket',
+              scope: 'acme/app',
+              phase: TicketPhase.idle,
+              statusReason: 'retrying',
+              statusDetail: 'Usage quota limit reached',
+              retryAt: DateTime.now()
+                  .add(const Duration(minutes: 20))
+                  .millisecondsSinceEpoch,
+              canRetry: true,
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          ],
+          initialProfiles: const [],
+        );
+
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        addTearDown(() {
+          bloc.close();
+          layoutCubit.close();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.textContaining('Empty profiles retrying ticket').first,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.ticket.retryOptionsButton')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          fake.retryRequests,
+          contains((ticketId: 'T-QUOTA2', fresh: true, profile: null)),
+        );
+      },
+    );
+
+    testWidgets(
       'Eta Phase 1: Inspector shows honest empty state when run archive has no analysis',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
@@ -10374,7 +10551,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(terminalFocus.hasFocus, isFalse);
 
-        final clearButton = tester.widget<InkWell>(
+        final clearButton = tester.widget<AppIconButton>(
           find.byKey(const Key('shell.terminal.clearButton')),
         );
         expect(clearButton.focusNode?.hasFocus, isTrue);
