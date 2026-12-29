@@ -279,6 +279,8 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       _scrollSelectedIntoView();
     }
     final loadingDeliverables = detail?.loadingGlobalDeliverables == true;
+    final deliverablesTruncated = detail?.globalDeliverablesHasMore == true;
+    final loadedDeliverablesCount = detail?.globalDeliverables.length ?? 0;
     final hasEntityMatches = items.any(
       (i) => i.kind != QuickSearchResultKind.applyToWork,
     );
@@ -444,7 +446,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                           ? '未找到匹配的命令'
                                           : (loadingDeliverables
                                                 ? '未找到匹配的工单或计划，正在加载产物…'
-                                                : '未找到匹配的工单、计划或产物'),
+                                                : (deliverablesTruncated
+                                                      ? '未找到匹配的工单、计划或产物（产物仅含最近 $loadedDeliverablesCount 条）'
+                                                      : '未找到匹配的工单、计划或产物')),
                                       style: theme.typography.body.xs.copyWith(
                                         color: tokens.textSecondary,
                                       ),
@@ -548,6 +552,23 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                               color: tokens.textSecondary,
                                             ),
                                       ),
+                              ] else if (!isCommandMode &&
+                                  deliverablesTruncated) ...[
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    '产物仅含最近 $loadedDeliverablesCount 条',
+                                    key: const Key(
+                                      'shell.quickSearch.deliverablesTruncated',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.typography.body.xs.copyWith(
+                                      fontSize: 11,
+                                      color: tokens.textSecondary,
+                                    ),
+                                  ),
+                                ),
                               ] else if (cardWidth >= 360) ...[
                                 const SizedBox(width: 8),
                                 Text(

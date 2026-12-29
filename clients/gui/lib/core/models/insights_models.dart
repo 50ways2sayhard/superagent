@@ -156,10 +156,13 @@ class DeliverableView extends Equatable {
   final String? filePath;
   final String? title;
   final String? body;
+  final bool? _hasBody;
   final List<String> links;
   final List<String> files;
   final String? pr;
   final int at;
+
+  bool get hasBody => _hasBody ?? (body != null && body!.trim().isNotEmpty);
 
   const DeliverableView({
     required this.reportId,
@@ -180,11 +183,13 @@ class DeliverableView extends Equatable {
     this.filePath,
     this.title,
     this.body,
+    bool? hasBody,
     this.links = const [],
     this.files = const [],
     this.pr,
     required this.at,
-  });
+    // ignore: prefer_initializing_formals
+  }) : _hasBody = hasBody;
 
   factory DeliverableView.fromJson(Map<String, dynamic> json) {
     final rawLinks = json['links'] as List<dynamic>? ?? const [];
@@ -201,6 +206,10 @@ class DeliverableView extends Equatable {
     final rawPlanId =
         json['planId'] as num? ??
         (rawSource is Map ? rawSource['planId'] as num? : null);
+    final body = json['body'] as String?;
+    final hasBody = json['hasBody'] is bool
+        ? json['hasBody'] as bool
+        : (body != null && body.trim().isNotEmpty);
     return DeliverableView(
       reportId: (json['reportId'] as num?)?.toInt() ?? 0,
       ticketId: json['ticketId'] as String? ?? '',
@@ -219,7 +228,8 @@ class DeliverableView extends Equatable {
       artifactKey: json['artifactKey'] as String?,
       filePath: json['filePath'] as String?,
       title: json['title'] as String?,
-      body: json['body'] as String?,
+      body: body,
+      hasBody: hasBody,
       links: rawLinks
           .map((e) => e.toString())
           .where((e) => e.isNotEmpty)
@@ -230,6 +240,34 @@ class DeliverableView extends Equatable {
           .toList(),
       pr: json['pr'] as String?,
       at: (json['at'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  DeliverableView copyWithBody(String? body, {bool? hasBody}) {
+    return DeliverableView(
+      reportId: reportId,
+      ticketId: ticketId,
+      ticketTitle: ticketTitle,
+      assignmentId: assignmentId,
+      role: role,
+      projectId: projectId,
+      project: project,
+      planId: planId,
+      planSlug: planSlug,
+      planTitle: planTitle,
+      sourceSessionKind: sourceSessionKind,
+      status: status,
+      kind: kind,
+      curated: curated,
+      artifactKey: artifactKey,
+      filePath: filePath,
+      title: title,
+      body: body,
+      hasBody: hasBody ?? (body != null && body.trim().isNotEmpty),
+      links: links,
+      files: files,
+      pr: pr,
+      at: at,
     );
   }
 
@@ -292,6 +330,7 @@ class DeliverableView extends Equatable {
     filePath,
     title,
     body,
+    hasBody,
     links,
     files,
     pr,

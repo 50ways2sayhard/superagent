@@ -1472,6 +1472,513 @@ test('Bounded incremental deliverables preserves PR hydration transitions, curat
   ])
 })
 
+test('Deliverables summary mode (includeBody: false) omits body, sets hasBody, uses bounded batches, and reportId fetches full body with initiator auth', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-deliv-summary-'))
+  const db = openStore(join(dir, 'hub.db'))
+  let now = 500_000
+
+  const planAlice = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (slug, title, status, project_name, project_id, initiator, created_at, updated_at)
+         VALUES (?, ?, 'executing', ?, ?, ?, ?, ?)`,
+      )
+      .run('alice-plan', 'Alice Plan', 'alpha', 'proj_alpha', 'alice', now, now).lastInsertRowid,
+  )
+  const planBob = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (slug, title, status, project_name, project_id, initiator, created_at, updated_at)
+         VALUES (?, ?, 'executing', ?, ?, ?, ?, ?)`,
+      )
+      .run('bob-plan', 'Bob Plan', 'beta', 'proj_beta', 'bob', now, now).lastInsertRowid,
+  )
+
+  const seedTicketReport = (
+    ticketId: string,
+    initiator: string,
+    planId: number | null,
+    report: Record<string, unknown>,
+    at: number,
+  ): number => {
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at, plan_id)
+       VALUES (?, ?, '{}', '[]', '{}', ?, ?, ?)`,
+    ).run(
+      ticketId,
+      ticketId.toLowerCase(),
+      JSON.stringify({
+        initiator,
+        role: 'coder',
+        project: initiator === 'alice' ? 'alpha' : 'beta',
+      }),
+      at,
+      planId,
+    )
+    const assignmentId = `A-${ticketId}`
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, 'work', 'done', '', ?)`,
+    ).run(assignmentId, ticketId, at)
+    return insertReport(db, {
+      ticketId,
+      assignmentId,
+      status: 'ready',
+      origin: 'role',
+      data: { status: 'ready', summary: 'ok', ...report },
+      at: at + 2,
+    })
+  }
+
+  // Seed 250 older alice reports with large 4KB bodies + 1 bodyless PR report + 1 newest body report + 1 bob report.
+  const largeBody = `# Big Report\n\n${'x'.repeat(4096)}`
+  db.exec('BEGIN')
+  for (let i = 0; i < 250; i++) {
+    seedTicketReport(
+      `T-OLD-${i}`,
+      'alice',
+      null,
+      { deliverable: { kind: 'document', title: `Old Doc ${i}`, body: largeBody } },
+      (now += 10),
+    )
+  }
+  db.exec('COMMIT')
+
+  const prOnlyReportId = seedTicketReport(
+    'T-PR-ONLY',
+    'alice',
+    planAlice,
+    { pr: 'https://github.com/org/repo/pull/777', deliverable: { kind: 'pr', title: 'PR Only' } },
+    (now += 10),
+  )
+  const newestAliceReportId = seedTicketReport(
+    'T-ALICE-NEW',
+    'alice',
+    planAlice,
+    {
+      deliverable: {
+        kind: 'report',
+        title: 'Alice Final Report',
+        body: 'Alice full markdown body',
+      },
+    },
+    (now += 10),
+  )
+  const bobReportId = seedTicketReport(
+    'T-BOB-1',
+    'bob',
+    planBob,
+    { deliverable: { kind: 'report', title: 'Bob Secret Report', body: 'Bob confidential body' } },
+    (now += 10),
+  )
+
+  const aliceCurated = upsertPlanArtifact(db, {
+    planId: planAlice,
+    key: 'alice-spec',
+    kind: 'document',
+    title: 'Alice Curated Spec',
+    body: 'Alice curated markdown body',
+    role: 'writer',
+    at: (now += 10),
+  })
+  const aliceCuratedReportId = -(1_000_000 + aliceCurated.id)
+
+  const bobCurated = upsertPlanArtifact(db, {
+    planId: planBob,
+    key: 'bob-spec',
+    kind: 'document',
+    title: 'Bob Curated Spec',
+    body: 'Bob curated markdown body',
+    role: 'writer',
+    at: (now += 10),
+  })
+  const bobCuratedReportId = -(1_000_000 + bobCurated.id)
+
+  // Instrument DB prepare to prove bounded batches are used when limit is passed with includeBody: false.
+  let reportQueryCount = 0
+  let totalReportRowsFetched = 0
+  const origPrepare = db.prepare.bind(db)
+  ;(db as unknown as { prepare: typeof db.prepare }).prepare = ((sql: string) => {
+    const stmt = origPrepare(sql)
+    if (sql.includes('FROM report r')) {
+      const origAll = stmt.all.bind(stmt)
+      ;(stmt as unknown as { all: typeof stmt.all }).all = (...args: unknown[]) => {
+        reportQueryCount++
+        const rows = origAll(...(args as Parameters<typeof origAll>))
+        totalReportRowsFetched += rows.length
+        return rows
+      }
+    }
+    return stmt
+  }) as typeof db.prepare
+
+  const ctx = { db, now: () => now }
+  const summaries = deliverables(ctx, { limit: 10, includeBody: false })
+  assert.equal(summaries.length, 10)
+  assert.ok(reportQueryCount >= 1)
+  assert.ok(
+    totalReportRowsFetched < 150,
+    `expected bounded batch path to fetch <150 rows, got ${totalReportRowsFetched}`,
+  )
+
+  // Every summary item must omit body and carry accurate hasBody.
+  for (const item of summaries) {
+    assert.equal('body' in item, false, `expected body omitted for ${item.reportId}`)
+    assert.equal(typeof item.hasBody, 'boolean')
+  }
+  const prSummary = summaries.find((d) => d.reportId === prOnlyReportId)!
+  assert.ok(prSummary)
+  assert.equal(prSummary.hasBody, false)
+  const aliceSummary = summaries.find((d) => d.reportId === newestAliceReportId)!
+  assert.ok(aliceSummary)
+  assert.equal(aliceSummary.hasBody, true)
+  const curatedSummary = summaries.find((d) => d.reportId === aliceCuratedReportId)!
+  assert.ok(curatedSummary)
+  assert.equal(curatedSummary.hasBody, true)
+  assert.equal('body' in curatedSummary, false)
+
+  // reportId + includeBody: true returns full body for both positive ticket report ID and negative curated ID.
+  const fullTicket = deliverables(ctx, {
+    reportId: newestAliceReportId,
+    includeBody: true,
+    limit: 1,
+  })
+  assert.equal(fullTicket.length, 1)
+  assert.equal(fullTicket[0].reportId, newestAliceReportId)
+  assert.equal(fullTicket[0].body, 'Alice full markdown body')
+  assert.equal(fullTicket[0].hasBody, true)
+
+  const fullCurated = deliverables(ctx, {
+    reportId: aliceCuratedReportId,
+    includeBody: true,
+    limit: 1,
+  })
+  assert.equal(fullCurated.length, 1)
+  assert.equal(fullCurated[0].reportId, aliceCuratedReportId)
+  assert.equal(fullCurated[0].body, 'Alice curated markdown body')
+  assert.equal(fullCurated[0].hasBody, true)
+
+  // Initiator authorization is strictly enforced for both positive and negative reportId lookups.
+  assert.equal(
+    deliverables(ctx, { reportId: newestAliceReportId, initiator: 'alice', includeBody: true })
+      .length,
+    1,
+  )
+  assert.deepEqual(
+    deliverables(ctx, { reportId: newestAliceReportId, initiator: 'bob', includeBody: true }),
+    [],
+  )
+  assert.deepEqual(
+    deliverables(ctx, { reportId: bobReportId, initiator: 'alice', includeBody: true }),
+    [],
+  )
+  assert.equal(
+    deliverables(ctx, { reportId: aliceCuratedReportId, initiator: 'alice', includeBody: true })
+      .length,
+    1,
+  )
+  assert.deepEqual(
+    deliverables(ctx, { reportId: aliceCuratedReportId, initiator: 'bob', includeBody: true }),
+    [],
+  )
+  assert.deepEqual(
+    deliverables(ctx, { reportId: bobCuratedReportId, initiator: 'alice', includeBody: true }),
+    [],
+  )
+
+  // Verify HTTP API route parses includeBody & reportId, enforces user scoping, and rejects invalid values.
+  const apiHandlers = createClientApi({
+    users: {
+      authenticate: (token: string) => {
+        if (token === 'admin-tok') return { login: 'admin', admin: true, scope: 'full' }
+        if (token === 'alice-tok') return { login: 'alice', admin: false, scope: 'full' }
+        if (token === 'bob-tok') return { login: 'bob', admin: false, scope: 'full' }
+        return null
+      },
+    },
+    inspect: {
+      deliverables: (filter) => deliverables(ctx, filter),
+    } as Parameters<typeof createClientApi>[0]['inspect'],
+  } as Parameters<typeof createClientApi>[0])
+  const server = createServer((req, res) => apiHandlers.clientApi(req, res))
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  try {
+    const post = async (token: string, body: Record<string, unknown>) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/v1/deliverables`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+      return { status: res.status, data: (await res.json()) as Record<string, unknown> }
+    }
+
+    const summaryRes = await post('alice-tok', { limit: 10, includeBody: false })
+    assert.equal(summaryRes.status, 200)
+    const aliceItems = summaryRes.data.deliverables as DeliverableView[]
+    assert.ok(aliceItems.length > 0)
+    assert.ok(aliceItems.every((d) => !('body' in d) && typeof d.hasBody === 'boolean'))
+    assert.ok(
+      !aliceItems.some((d) => d.reportId === bobReportId || d.reportId === bobCuratedReportId),
+    )
+
+    const detailRes = await post('alice-tok', {
+      reportId: aliceCuratedReportId,
+      includeBody: true,
+      limit: 1,
+    })
+    assert.equal(detailRes.status, 200)
+    assert.equal(
+      (detailRes.data.deliverables as DeliverableView[])[0]?.body,
+      'Alice curated markdown body',
+    )
+
+    const forbiddenBob = await post('bob-tok', {
+      reportId: newestAliceReportId,
+      includeBody: true,
+      limit: 1,
+    })
+    assert.equal(forbiddenBob.status, 200)
+    assert.deepEqual(forbiddenBob.data.deliverables, [])
+
+    const badIncludeBody = await post('admin-tok', { includeBody: 'yes' })
+    assert.equal(badIncludeBody.status, 400)
+    const badReportId = await post('admin-tok', { reportId: 0 })
+    assert.equal(badReportId.status, 400)
+    const badBoolReportId = await post('admin-tok', { reportId: true })
+    assert.equal(badBoolReportId.status, 400)
+    const badArrayReportId = await post('admin-tok', { reportId: [1] })
+    assert.equal(badArrayReportId.status, 400)
+    const badUnsafeReportId = await post('admin-tok', { reportId: Number.MAX_SAFE_INTEGER + 1 })
+    assert.equal(badUnsafeReportId.status, 400)
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    db.close()
+  }
+})
+
+test('Deliverables includeBody: false preserves non-PR deduplication, query body search, and reportId PR-sibling/curated parity', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const now = 1_750_000_000_000
+  const ctx = { db, now: () => now + 10_000 }
+
+  // 1. Long-lived ticket with two non-PR deliverables sharing identical empty title/links/files but distinct bodies.
+  db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+     VALUES ('T-LL', 't-ll', '{}', '[]', ?, ?, ?)`,
+  ).run(JSON.stringify({ longLived: true }), JSON.stringify({ initiator: 'alice' }), now)
+  db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES ('A-LL-1', 'T-LL', 'work', 'done', '', ?), ('A-LL-2', 'T-LL', 'work', 'done', '', ?)`,
+  ).run(now + 1, now + 2)
+  const llRep1 = insertReport(db, {
+    ticketId: 'T-LL',
+    assignmentId: 'A-LL-1',
+    origin: 'worker',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: { kind: 'report', body: 'First distinct body with needle-alpha-token' },
+    },
+    at: now + 10,
+  })
+  const llRep2 = insertReport(db, {
+    ticketId: 'T-LL',
+    assignmentId: 'A-LL-2',
+    origin: 'worker',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: { kind: 'report', body: 'Second distinct body with needle-beta-token' },
+    },
+    at: now + 20,
+  })
+
+  const fullLl = deliverables(ctx, { ticketId: 'T-LL', includeBody: true })
+  const summaryLl = deliverables(ctx, { ticketId: 'T-LL', includeBody: false })
+  const boundedSummaryLl = deliverables(ctx, { limit: 10, includeBody: false }).filter(
+    (d) => d.ticketId === 'T-LL',
+  )
+  assert.deepEqual(
+    fullLl.map((d) => d.reportId),
+    [llRep2, llRep1],
+  )
+  assert.deepEqual(
+    summaryLl.map((d) => d.reportId),
+    [llRep2, llRep1],
+    'includeBody: false must not collapse distinct-body non-PR deliverables',
+  )
+  assert.deepEqual(
+    boundedSummaryLl.map((d) => d.reportId),
+    [llRep2, llRep1],
+    'bounded includeBody: false must not collapse distinct-body non-PR deliverables',
+  )
+  for (const item of [...summaryLl, ...boundedSummaryLl]) {
+    assert.equal('body' in item, false)
+    assert.equal(item.hasBody, true)
+  }
+
+  // 2. Backend query search matches body text even when includeBody is false (both unbounded and bounded).
+  const queryUnbounded = deliverables(ctx, { query: 'needle-alpha-token', includeBody: false })
+  const queryBounded = deliverables(ctx, {
+    query: 'needle-alpha-token',
+    limit: 10,
+    includeBody: false,
+  })
+  assert.equal(queryUnbounded.length, 1)
+  assert.equal(queryUnbounded[0].reportId, llRep1)
+  assert.equal('body' in queryUnbounded[0], false)
+  assert.equal(queryUnbounded[0].hasBody, true)
+  assert.deepEqual(queryBounded, queryUnbounded)
+
+  // 3. Positive reportId PR-sibling hydration parity:
+  //    Ticket T-PR-A has the newer report carrying only the PR (no body).
+  //    Sibling ticket T-PR-B has an earlier worker report carrying the same PR AND a newer Role final report carrying body (without repeating pr).
+  const sharedPr = 'https://github.com/org/repo/pull/777'
+  db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+     VALUES ('T-PR-A', 't-pr-a', '{}', '[]', '{}', ?, ?),
+            ('T-PR-B', 't-pr-b', '{}', '[]', '{}', ?, ?)`,
+  ).run(
+    JSON.stringify({ initiator: 'alice', role: 'coder' }),
+    now + 30,
+    JSON.stringify({ initiator: 'alice', role: 'coder' }),
+    now + 31,
+  )
+  db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES ('A-PR-A', 'T-PR-A', 'coder', 'done', '', ?),
+            ('A-PR-B-W', 'T-PR-B', 'work', 'done', '', ?),
+            ('A-PR-B-R', 'T-PR-B', 'coder', 'done', '', ?)`,
+  ).run(now + 40, now + 32, now + 35)
+  insertReport(db, {
+    ticketId: 'T-PR-B',
+    assignmentId: 'A-PR-B-W',
+    origin: 'role',
+    status: 'ready',
+    data: { status: 'ready', summary: 'opened pr', pr: sharedPr },
+    at: now + 33,
+  })
+  insertReport(db, {
+    ticketId: 'T-PR-B',
+    assignmentId: 'A-PR-B-R',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'role final',
+      deliverable: { kind: 'report', title: 'Sibling Role Body', body: 'Hydrated sibling body!' },
+    },
+    at: now + 36,
+  })
+  const prAReportId = insertReport(db, {
+    ticketId: 'T-PR-A',
+    assignmentId: 'A-PR-A',
+    origin: 'role',
+    status: 'ready',
+    data: { status: 'ready', summary: 'latest pr touch', pr: sharedPr },
+    at: now + 50,
+  })
+
+  const prFromList = deliverables(ctx, { limit: 20, includeBody: false }).find(
+    (d) => d.reportId === prAReportId,
+  )
+  assert.ok(prFromList)
+  assert.equal(prFromList.hasBody, true)
+
+  const prByReportId = deliverables(ctx, {
+    reportId: prAReportId,
+    includeBody: true,
+    limit: 1,
+  })
+  assert.equal(prByReportId.length, 1)
+  assert.equal(prByReportId[0].reportId, prAReportId)
+  assert.equal(prByReportId[0].body, 'Hydrated sibling body!')
+  assert.equal(prByReportId[0].hasBody, true)
+
+  // 4. Negative reportId merges body/links from sibling curated plan_artifact rows sharing the same PR,
+  //    and positive reportId with curated: false is excluded when shadowed by a plan_artifact.
+  const planId = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (session_id, slug, title, summary, body_markdown, status, initiator, created_at, updated_at)
+         VALUES ('sess-parity', 'plan-parity', 'Parity Plan', 'sum', 'body', 2, 'alice', ?, ?)`,
+      )
+      .run(now + 60, now + 60).lastInsertRowid,
+  )
+  const curatedPr = 'https://github.com/org/repo/pull/888'
+  db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at, plan_id)
+     VALUES ('T-SHAD', 't-shad', '{}', '[]', '{}', ?, ?, ?)`,
+  ).run(JSON.stringify({ initiator: 'alice' }), now + 61, planId)
+  db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES ('A-SHAD', 'T-SHAD', 'work', 'done', '', ?)`,
+  ).run(now + 62)
+  const shadowedReportId = insertReport(db, {
+    ticketId: 'T-SHAD',
+    assignmentId: 'A-SHAD',
+    origin: 'worker',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'shadowed',
+      pr: curatedPr,
+      deliverable: { kind: 'pr', title: 'Shadowed PR', body: 'Raw ticket body' },
+    },
+    at: now + 63,
+  })
+  const olderCurated = upsertPlanArtifact(db, {
+    planId,
+    key: 'older-pr-artifact',
+    kind: 'pr',
+    title: 'Older Curated PR',
+    body: 'Body from older curated sibling',
+    pr: curatedPr,
+    links: ['https://example.com/older-link'],
+    at: now + 70,
+  })
+  const newerCurated = upsertPlanArtifact(db, {
+    planId,
+    key: 'newer-pr-artifact',
+    kind: 'pr',
+    title: 'Newer Curated PR',
+    body: null,
+    pr: curatedPr,
+    links: ['https://example.com/newer-link'],
+    sourceReportId: shadowedReportId,
+    at: now + 80,
+  })
+  const newerCuratedReportId = -(1_000_000 + newerCurated.id)
+  assert.notEqual(olderCurated.id, newerCurated.id)
+
+  const curatedById = deliverables(ctx, {
+    reportId: newerCuratedReportId,
+    includeBody: true,
+    limit: 1,
+  })
+  assert.equal(curatedById.length, 1)
+  assert.equal(curatedById[0].reportId, newerCuratedReportId)
+  assert.equal(curatedById[0].body, 'Body from older curated sibling')
+  assert.equal(curatedById[0].hasBody, true)
+  assert.ok(curatedById[0].links.includes('https://example.com/older-link'))
+  assert.ok(curatedById[0].links.includes('https://example.com/newer-link'))
+
+  // Positive reportId shadowed by plan_artifact must return [] when curated: false.
+  assert.deepEqual(
+    deliverables(ctx, { reportId: shadowedReportId, curated: false, includeBody: true }),
+    [],
+  )
+})
+
 test('Pre-filtered bounded deliverables matches unfiltered-then-filtered parity across project, role, kind, query, curated enrichment, multi-report batches, and cross-ticket PR merges', (t) => {
   const db = openStore(':memory:')
   t.after(() => db.close())

@@ -74,7 +74,12 @@ abstract interface class TicketRepository {
     int? maxLines,
   });
   Future<SessionContextView> fetchContext({String target = 'main'});
-  Future<List<DeliverableView>> deliverables({String? ticketId});
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  });
   Future<void> setSnooze({
     required String targetKind,
     required String targetId,
@@ -244,8 +249,17 @@ class TransportTicketRepository implements TicketRepository {
       _transport.fetchContext(target: target);
 
   @override
-  Future<List<DeliverableView>> deliverables({String? ticketId}) =>
-      _transport.deliverables(ticketId: ticketId);
+  Future<List<DeliverableView>> deliverables({
+    String? ticketId,
+    int? limit,
+    bool? includeBody,
+    int? reportId,
+  }) => _transport.deliverables(
+    ticketId: ticketId,
+    limit: limit,
+    includeBody: includeBody,
+    reportId: reportId,
+  );
 
   @override
   Future<void> setSnooze({
