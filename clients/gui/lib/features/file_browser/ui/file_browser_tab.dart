@@ -22,6 +22,7 @@ import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/uniform_selection_area.dart';
 import '../../../core/widgets/markdown_message_body.dart';
 import '../../../core/widgets/quote_intent_scope.dart';
+import '../../../core/widgets/web_context_menu_scope.dart';
 import 'code_syntax_highlighter.dart';
 import 'file_type_icon.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -980,50 +981,56 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   }
 
   Widget _wrapFileContextMenu(FsEntryView entry, Widget child) {
-    return FContextMenu(
-      menuBuilder: (menuContext, controller, _) => [
-        FItemGroup(
-          divider: FItemDivider.none,
-          children: [
-            FItem(
-              key: Key('shell.fileBrowser.contextMenu.mention.${entry.name}'),
-              enabled: widget.onInsertFileMention != null,
-              prefix: const Icon(FLucideIcons.atSign, size: 14),
-              title: const Text('引用到会话'),
-              onPress: widget.onInsertFileMention == null
-                  ? null
-                  : () {
-                      controller.hide();
-                      widget.onInsertFileMention!.call(
-                        entry.path,
-                        projectName: _projectForPath(entry.path)?.name,
-                      );
-                    },
-            ),
-            FItem(
-              key: Key('shell.fileBrowser.contextMenu.copyPath.${entry.name}'),
-              prefix: const Icon(FLucideIcons.copy, size: 14),
-              title: const Text('复制路径'),
-              onPress: () {
-                controller.hide();
-                Clipboard.setData(ClipboardData(text: entry.path));
-                ActionToastScope.maybeOf(context)?.showInfo('已复制路径');
-              },
-            ),
-            FItem(
-              key: Key('shell.fileBrowser.contextMenu.copyName.${entry.name}'),
-              prefix: const Icon(FLucideIcons.clipboardCopy, size: 14),
-              title: const Text('复制文件名'),
-              onPress: () {
-                controller.hide();
-                Clipboard.setData(ClipboardData(text: entry.name));
-                ActionToastScope.maybeOf(context)?.showInfo('已复制文件名');
-              },
-            ),
-          ],
-        ),
-      ],
-      child: child,
+    return WebContextMenuScope(
+      child: FContextMenu(
+        menuBuilder: (menuContext, controller, _) => [
+          FItemGroup(
+            divider: FItemDivider.none,
+            children: [
+              FItem(
+                key: Key('shell.fileBrowser.contextMenu.mention.${entry.name}'),
+                enabled: widget.onInsertFileMention != null,
+                prefix: const Icon(FLucideIcons.atSign, size: 14),
+                title: const Text('引用到会话'),
+                onPress: widget.onInsertFileMention == null
+                    ? null
+                    : () {
+                        controller.hide();
+                        widget.onInsertFileMention!.call(
+                          entry.path,
+                          projectName: _projectForPath(entry.path)?.name,
+                        );
+                      },
+              ),
+              FItem(
+                key: Key(
+                  'shell.fileBrowser.contextMenu.copyPath.${entry.name}',
+                ),
+                prefix: const Icon(FLucideIcons.copy, size: 14),
+                title: const Text('复制路径'),
+                onPress: () {
+                  controller.hide();
+                  Clipboard.setData(ClipboardData(text: entry.path));
+                  ActionToastScope.maybeOf(context)?.showInfo('已复制路径');
+                },
+              ),
+              FItem(
+                key: Key(
+                  'shell.fileBrowser.contextMenu.copyName.${entry.name}',
+                ),
+                prefix: const Icon(FLucideIcons.clipboardCopy, size: 14),
+                title: const Text('复制文件名'),
+                onPress: () {
+                  controller.hide();
+                  Clipboard.setData(ClipboardData(text: entry.name));
+                  ActionToastScope.maybeOf(context)?.showInfo('已复制文件名');
+                },
+              ),
+            ],
+          ),
+        ],
+        child: child,
+      ),
     );
   }
 

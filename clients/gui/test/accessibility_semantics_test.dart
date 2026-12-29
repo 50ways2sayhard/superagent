@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -15,6 +18,8 @@ import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
 import 'package:superagent_gui/core/widgets/role_avatar.dart';
 import 'package:superagent_gui/core/widgets/semantic_heading.dart';
 import 'package:superagent_gui/core/widgets/stage_scaffold.dart';
+import 'package:superagent_gui/core/widgets/web_context_menu_scope.dart';
+import 'package:superagent_gui/main.dart' as app_main;
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/connect/ui/connect_view.dart';
 import 'package:superagent_gui/features/file_browser/ui/file_type_icon.dart';
@@ -628,6 +633,182 @@ graph TD
         }
       },
     );
+  });
+
+  group('Web semantics, context menu scoping, and PWA manifest', () {
+    tearDown(WebContextMenuScope.debugResetForTesting);
+
+    testWidgets(
+      'ensureWebSemanticsIfNeeded enables semantics only when isWeb is true',
+      (tester) async {
+        expect(app_main.ensureWebSemanticsIfNeeded(isWeb: false), isNull);
+
+        final handle = app_main.ensureWebSemanticsIfNeeded(isWeb: true);
+        expect(handle, isNotNull);
+        try {
+          expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
+        } finally {
+          handle!.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'WebContextMenuScope toggles suppression on enter, overlapping hover, exit, and dispose',
+      (tester) async {
+        final calls = <String>[];
+        WebContextMenuScope.debugDisableContextMenuOverride = () async {
+          calls.add('disable');
+        };
+        WebContextMenuScope.debugEnableContextMenuOverride = () async {
+          calls.add('enable');
+        };
+
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  WebContextMenuScope(
+                    enabled: true,
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: WebContextMenuScope(
+                        enabled: true,
+                        child: SizedBox(
+                          key: Key('test.webContextMenu.inner'),
+                          width: 120,
+                          height: 40,
+                          child: Text('Inner'),
+                        ),
+                      ),
+                    ),
+                  ),
+                  WebContextMenuScope(
+                    enabled: true,
+                    child: SizedBox(
+                      key: Key('test.webContextMenu.rowB'),
+                      width: 152,
+                      height: 40,
+                      child: Text('Row B'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final pointer = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        addTearDown(pointer.removePointer);
+
+        await pointer.addPointer(location: const Offset(500, 500));
+        await tester.pump();
+        expect(calls, isEmpty);
+        expect(WebContextMenuScope.debugActiveHoverCount, 0);
+
+        // Enter outer scope only (top padding edge): 0 -> 1 disables menu.
+        final innerRect = tester.getRect(
+          find.byKey(const Key('test.webContextMenu.inner')),
+        );
+        await pointer.moveTo(Offset(innerRect.left, innerRect.top - 8));
+        await tester.pump();
+        expect(calls, ['disable']);
+        expect(WebContextMenuScope.debugActiveHoverCount, 1);
+
+        // Move into nested inner scope: 1 -> 2, no duplicate disable.
+        await pointer.moveTo(innerRect.center);
+        await tester.pump();
+        expect(calls, ['disable']);
+        expect(WebContextMenuScope.debugActiveHoverCount, 2);
+
+        // Move back to outer padding only: 2 -> 1, still disabled.
+        await pointer.moveTo(Offset(innerRect.left, innerRect.top - 8));
+        await tester.pump();
+        expect(calls, ['disable']);
+        expect(WebContextMenuScope.debugActiveHoverCount, 1);
+
+        // Move directly to adjacent Row B: remains suppressed (count 1).
+        await pointer.moveTo(
+          tester.getCenter(find.byKey(const Key('test.webContextMenu.rowB'))),
+        );
+        await tester.pump();
+        expect(WebContextMenuScope.debugActiveHoverCount, 1);
+
+        // Exit all scopes: 1 -> 0 re-enables browser context menu.
+        await pointer.moveTo(const Offset(500, 500));
+        await tester.pump();
+        expect(calls.last, 'enable');
+        expect(WebContextMenuScope.debugActiveHoverCount, 0);
+
+        // Re-enter Row B and unmount while hovered: dispose must re-enable.
+        calls.clear();
+        await pointer.moveTo(
+          tester.getCenter(find.byKey(const Key('test.webContextMenu.rowB'))),
+        );
+        await tester.pump();
+        expect(calls, ['disable']);
+        expect(WebContextMenuScope.debugActiveHoverCount, 1);
+
+        await tester.pumpWidget(_wrapWithTheme(const SizedBox.shrink()));
+        await tester.pump();
+        expect(calls, ['disable', 'enable']);
+        expect(WebContextMenuScope.debugActiveHoverCount, 0);
+      },
+    );
+
+    testWidgets('WebContextMenuScope is a no-op when disabled', (tester) async {
+      final calls = <String>[];
+      WebContextMenuScope.debugDisableContextMenuOverride = () async {
+        calls.add('disable');
+      };
+      WebContextMenuScope.debugEnableContextMenuOverride = () async {
+        calls.add('enable');
+      };
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          const WebContextMenuScope(
+            enabled: false,
+            child: SizedBox(
+              key: Key('test.webContextMenu.disabled'),
+              width: 200,
+              height: 40,
+              child: Text('Disabled Scope'),
+            ),
+          ),
+        ),
+      );
+
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(pointer.removePointer);
+      await pointer.addPointer(location: Offset.zero);
+      await pointer.moveTo(
+        tester.getCenter(find.byKey(const Key('test.webContextMenu.disabled'))),
+      );
+      await tester.pump();
+
+      expect(calls, isEmpty);
+      expect(WebContextMenuScope.debugActiveHoverCount, 0);
+    });
+
+    test('web/manifest.json does not lock display orientation', () {
+      final manifestFile = File('web/manifest.json');
+      expect(manifestFile.existsSync(), isTrue);
+      final manifest =
+          jsonDecode(manifestFile.readAsStringSync()) as Map<String, dynamic>;
+      final orientation = manifest['orientation'] as String?;
+
+      expect(
+        orientation,
+        'any',
+        reason: 'PWA manifest must not lock orientation to portrait/landscape (WCAG 2.2 SC 1.3.4)',
+      );
+    });
   });
 }
 
