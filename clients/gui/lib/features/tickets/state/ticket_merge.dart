@@ -112,3 +112,39 @@ int activityCursorFor(
   final list = activities[ticketId];
   return (list == null || list.isEmpty) ? 0 : list.last.id;
 }
+
+/// Highest numeric `input:<id>` cursor present in [inputs], or 0.
+int inputCursorFor(List<TicketInput> inputs) {
+  var maxId = 0;
+  for (final input in inputs) {
+    if (!input.id.startsWith('input:')) continue;
+    final parsed = int.tryParse(input.id.substring('input:'.length));
+    if (parsed != null && parsed > maxId) {
+      maxId = parsed;
+    }
+  }
+  return maxId;
+}
+
+/// Merges [incoming] inputs by `id` into [existing], returning an unmodifiable
+/// list sorted by timestamp (or [existing] unchanged when nothing differs).
+List<TicketInput> upsertInputList(
+  List<TicketInput> existing,
+  List<TicketInput> incoming,
+) {
+  if (incoming.isEmpty) return existing;
+  final byId = <String, TicketInput>{
+    for (final item in existing) item.id: item,
+  };
+  var changed = false;
+  for (final item in incoming) {
+    final prev = byId[item.id];
+    if (prev != item) {
+      byId[item.id] = item;
+      changed = true;
+    }
+  }
+  if (!changed) return existing;
+  final merged = byId.values.toList()..sort((a, b) => a.at.compareTo(b.at));
+  return List<TicketInput>.unmodifiable(merged);
+}

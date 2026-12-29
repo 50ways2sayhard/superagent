@@ -278,7 +278,7 @@ class PlanHooksPanel extends StatelessWidget {
         ),
       );
     } catch (e) {
-      toast?.showInfo(formatHubError(e, fallbackPrefix: '读取日志失败'));
+      toast?.showError(formatHubError(e, fallbackPrefix: '读取日志失败'));
     }
   }
 

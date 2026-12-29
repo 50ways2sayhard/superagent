@@ -37,6 +37,7 @@ class CenterStagePane extends StatefulWidget {
   final FocusNode? searchFocusNode;
   final FocusNode? mobileDrawerButtonFocusNode;
   final VoidCallback? onOpenMobileDrawer;
+  final VoidCallback? onOpenQuickSearch;
   final ValueChanged<double>? onBottomComposerHeightChanged;
 
   const CenterStagePane({
@@ -47,6 +48,7 @@ class CenterStagePane extends StatefulWidget {
     this.searchFocusNode,
     this.mobileDrawerButtonFocusNode,
     this.onOpenMobileDrawer,
+    this.onOpenQuickSearch,
     this.onBottomComposerHeightChanged,
   });
 
@@ -65,8 +67,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
 
   WorkbenchComposerController get _composerController =>
       widget.composerController ?? _ownedComposerController;
-  final TextEditingController _decisionTopicDraft = TextEditingController();
-  final TextEditingController _decisionQuoteDraft = TextEditingController();
 
   late ShellLayoutState _lastLayout;
   late HubConnectionState _lastConn;
@@ -154,8 +154,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
     if (widget.composerController == null) {
       _ownedComposerController.dispose();
     }
-    _decisionTopicDraft.dispose();
-    _decisionQuoteDraft.dispose();
     super.dispose();
   }
 
@@ -253,6 +251,7 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                 onCitePlanInMainSession: _citePlanInMainSession,
                 mobileDrawerButtonFocusNode: widget.mobileDrawerButtonFocusNode,
                 onOpenMobileDrawer: widget.onOpenMobileDrawer,
+                onOpenQuickSearch: widget.onOpenQuickSearch,
               ),
               const _ScopedWorkspaceReadinessBanner(),
               Expanded(
@@ -485,8 +484,6 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                           scrollController: _scrollCoordinator.controllerFor(
                             'shell.scroll.decisions',
                           ),
-                          topicController: _decisionTopicDraft,
-                          quoteController: _decisionQuoteDraft,
                         ),
                       ),
                       NavSection.observability => Builder(
@@ -710,6 +707,7 @@ class _CenterHeaderSlot extends StatelessWidget {
   final ValueChanged<String>? onCitePlanInMainSession;
   final FocusNode? mobileDrawerButtonFocusNode;
   final VoidCallback? onOpenMobileDrawer;
+  final VoidCallback? onOpenQuickSearch;
 
   const _CenterHeaderSlot({
     required this.sizeClass,
@@ -717,6 +715,7 @@ class _CenterHeaderSlot extends StatelessWidget {
     this.onCitePlanInMainSession,
     this.mobileDrawerButtonFocusNode,
     this.onOpenMobileDrawer,
+    this.onOpenQuickSearch,
   });
 
   @override
@@ -737,7 +736,24 @@ class _CenterHeaderSlot extends StatelessWidget {
       selectedProjectScope: boardSlice.selectedProjectScope,
       searchQuery: boardSlice.searchQuery,
     );
-    final plans = context.watch<PlansBloc>().state;
+    final plansSlice = context.select(
+      (PlansBloc b) => (
+        plans: b.state.plans,
+        deletedPlanIds: b.state.deletedPlanIds,
+        pendingHumanQuestionCounts: b.state.pendingHumanQuestionCounts,
+        selectedPlanId: b.state.selectedPlanId,
+        detail: b.state.detail,
+        mutating: b.state.mutating,
+      ),
+    );
+    final plans = PlansState(
+      plans: plansSlice.plans,
+      deletedPlanIds: plansSlice.deletedPlanIds,
+      pendingHumanQuestionCounts: plansSlice.pendingHumanQuestionCounts,
+      selectedPlanId: plansSlice.selectedPlanId,
+      detail: plansSlice.detail,
+      mutating: plansSlice.mutating,
+    );
     final conversationItems = context.select(
       (MainSessionBloc b) => b.state.conversationItems,
     );
@@ -763,6 +779,7 @@ class _CenterHeaderSlot extends StatelessWidget {
         showBottomHairline: showBottomHairline,
         mobileDrawerButtonFocusNode: mobileDrawerButtonFocusNode,
         onOpenMobileDrawer: onOpenMobileDrawer,
+        onOpenQuickSearch: onOpenQuickSearch,
       ),
     );
   }
@@ -787,11 +804,15 @@ class _ScopedWorkspaceReadinessBannerState
       (TicketDetailBloc b) => b.state.openTicketId != null,
     );
     final hasInlineTicketOpen = section == NavSection.work && hasOpenTicket;
+    final isMainSessionSection = section == NavSection.mainSession;
     final connInfo = context.select(
       (ConnectionBloc b) => (
         connected: b.state.isConnected,
         isAdmin: b.state.user?.admin == true,
-        isMainSessionDegraded: b.state.isMainSessionDegraded,
+        hasGlobalBanner: hasVisibleGlobalShellBanner(
+          b.state,
+          isMainSessionSection: isMainSessionSection,
+        ),
       ),
     );
     final govInfo = context.select(
@@ -810,7 +831,7 @@ class _ScopedWorkspaceReadinessBannerState
     final visible =
         hasMissing &&
         connInfo.connected &&
-        !connInfo.isMainSessionDegraded &&
+        !connInfo.hasGlobalBanner &&
         section != NavSection.workbench &&
         section != NavSection.mainSession &&
         section != targetSection &&

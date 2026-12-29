@@ -9,14 +9,19 @@ import {
   checkPluginCompatibility,
   compareSemver,
   probePrerequisite,
+  probePrerequisitesAsync,
   probePrerequisitesSync,
   resolveExecutableOnPath,
+  resolveExecutableOnPathAsync,
   satisfiesSemverRange,
 } from '../../src/adapters/sources/plugin/prerequisites.ts'
 import {
   discoverInstalledPlugins,
+  discoverInstalledPluginsAsync,
   loadPluginManifest,
+  loadPluginManifestAsync,
   readPluginInstallMetadata,
+  readPluginInstallMetadataAsync,
 } from '../../src/adapters/sources/plugin/discovery.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -255,4 +260,126 @@ entry:
   assert.equal(future.installMeta?.mode, 'managed')
   assert.equal(future.installMeta?.checksum, 'sha256:abc')
   assert.match(future.compatibilityError ?? '', />=9\.0\.0/)
+})
+
+test('resolveExecutableOnPathAsync and probePrerequisitesAsync match sync outputs', async () => {
+  const binDir = tempDir('sa-prereq-async-bin-')
+  const fakeTool = join(binDir, 'demo-cli')
+  const nonExecTool = join(binDir, 'not-exec')
+  writeFileSync(fakeTool, '#!/bin/sh\necho "demo-cli v1.4.2"\n', 'utf8')
+  chmodSync(fakeTool, 0o755)
+  writeFileSync(nonExecTool, '#!/bin/sh\necho "nope"\n', 'utf8')
+  chmodSync(nonExecTool, 0o644)
+  const env = { PATH: `${join(binDir, 'missing')}:${binDir}` }
+
+  assert.equal(
+    await resolveExecutableOnPathAsync('demo-cli', env, 'darwin'),
+    resolveExecutableOnPath('demo-cli', env, 'darwin'),
+  )
+  assert.equal(
+    await resolveExecutableOnPathAsync('not-exec', env, 'darwin'),
+    resolveExecutableOnPath('not-exec', env, 'darwin'),
+  )
+  assert.equal(
+    await resolveExecutableOnPathAsync('missing-cli', env, 'darwin'),
+    resolveExecutableOnPath('missing-cli', env, 'darwin'),
+  )
+  assert.equal(
+    await resolveExecutableOnPathAsync(fakeTool, env, 'darwin'),
+    resolveExecutableOnPath(fakeTool, env, 'darwin'),
+  )
+  assert.equal(await resolveExecutableOnPathAsync('   ', env, 'darwin'), undefined)
+
+  const specs = [
+    {
+      id: 'demo',
+      label: 'Demo CLI',
+      kind: 'binary' as const,
+      command: 'demo-cli',
+      minVersion: '1.2.0',
+    },
+    {
+      id: 'missing',
+      label: 'Missing CLI',
+      kind: 'binary' as const,
+      command: 'missing-cli',
+      optional: true,
+      install: {
+        darwin: 'brew install missing-cli',
+        linux: 'apt install missing-cli',
+        manualUrl: 'https://example.com',
+      },
+    },
+  ]
+
+  const syncRes = probePrerequisitesSync(specs, { env, platform: 'darwin' })
+  const asyncRes = await probePrerequisitesAsync(specs, { env, platform: 'darwin' })
+  assert.deepEqual(asyncRes, syncRes)
+  assert.deepEqual(await probePrerequisitesAsync([], { env, platform: 'darwin' }), [])
+  assert.deepEqual(await probePrerequisitesAsync(undefined, { env, platform: 'darwin' }), [])
+})
+
+test('async manifest helpers match sync outputs across link, managed, and prerequisite checks', async () => {
+  const pluginsRoot = tempDir('sa-plugins-v1-async-')
+  const devSrc = tempDir('sa-plugins-dev-src-async-')
+  const binDir = tempDir('sa-plugins-bin-async-')
+  const toolPath = join(binDir, 'present-tool')
+  writeFileSync(toolPath, '#!/bin/sh\necho "1.0.0"\n', 'utf8')
+  chmodSync(toolPath, 0o755)
+
+  writeFileSync(join(devSrc, 'OVERVIEW.md'), '# Dev Plugin\n', 'utf8')
+  writeFileSync(join(devSrc, 'index.mjs'), '// entry\n', 'utf8')
+  writeFileSync(
+    join(devSrc, 'plugin.yaml'),
+    `id: dev-chat
+name: Dev Chat Plugin
+version: 2.0.0
+requirements:
+  protocol: sa-ext/v1
+  hub: ">=0.6.0"
+  os: [darwin, linux]
+prerequisites:
+  - id: present-tool
+    label: Present Tool
+    kind: binary
+    command: present-tool
+  - id: missing-tool
+    label: Missing Tool
+    kind: binary
+    command: missing-tool-xyz
+entry:
+  command: node
+  args: [./index.mjs]
+`,
+    'utf8',
+  )
+
+  const linkEntryDir = join(pluginsRoot, 'dev-chat')
+  mkdirSync(linkEntryDir, { recursive: true })
+  writeFileSync(
+    join(linkEntryDir, 'install.json'),
+    JSON.stringify({ mode: 'link', sourceDir: devSrc, installedAt: 12345 }),
+    'utf8',
+  )
+  writeFileSync(join(linkEntryDir, 'install.log'), 'setup ok\n', 'utf8')
+
+  const opts = {
+    hubVersion: '0.6.0',
+    platform: 'darwin' as const,
+    env: { PATH: binDir },
+  }
+
+  assert.deepEqual(
+    await readPluginInstallMetadataAsync(linkEntryDir),
+    readPluginInstallMetadata(linkEntryDir),
+  )
+  assert.equal(await readPluginInstallMetadataAsync(devSrc), undefined)
+  assert.deepEqual(
+    await loadPluginManifestAsync(linkEntryDir, opts),
+    loadPluginManifest(linkEntryDir, opts),
+  )
+  assert.deepEqual(
+    await discoverInstalledPluginsAsync(pluginsRoot, undefined, opts),
+    discoverInstalledPlugins(pluginsRoot, undefined, opts),
+  )
 })

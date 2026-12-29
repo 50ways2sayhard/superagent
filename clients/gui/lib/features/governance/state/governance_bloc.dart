@@ -1754,7 +1754,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'cron.save',
-          clearLastSaveTargetId: true,
+          lastSaveTargetId: event.job.job,
           clearSaveError: true,
         ),
       );
@@ -1766,7 +1766,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           saveError: formatHubError(e, fallbackPrefix: '保存定时任务失败'),
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'cron.save',
-          clearLastSaveTargetId: true,
+          lastSaveTargetId: event.job.job,
         ),
       );
     }
@@ -1787,7 +1787,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           isSaving: false,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'cron.delete',
-          clearLastSaveTargetId: true,
+          lastSaveTargetId: event.job,
           clearSaveError: true,
         ),
       );
@@ -1799,7 +1799,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           saveError: formatHubError(e, fallbackPrefix: '删除定时任务失败'),
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'cron.delete',
-          clearLastSaveTargetId: true,
+          lastSaveTargetId: event.job,
         ),
       );
     }
@@ -1820,7 +1820,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           cronConfigurable: refreshed.configurable,
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'cron.run',
-          clearLastSaveTargetId: true,
+          lastSaveTargetId: event.job,
           clearSaveError: true,
         ),
       );
@@ -1832,7 +1832,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
           saveError: msg,
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'cron.run',
-          clearLastSaveTargetId: true,
+          lastSaveTargetId: event.job,
         ),
       );
       _reportError(e, '立即执行定时任务失败');

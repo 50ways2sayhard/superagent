@@ -44,7 +44,11 @@ class _LobeShellViewState extends State<LobeShellView> {
   bool _terminalFocused = false;
   bool _sidebarAnimating = false;
   bool _quickSearchOpen = false;
+  bool _isCurrentRoute = true;
   FocusNode? _previousFocusBeforeQuickSearch;
+  final FocusScopeNode _shellFocusScopeNode = FocusScopeNode(
+    debugLabel: 'shell.focusScope',
+  );
   final FocusNode _searchFocusNode = FocusNode();
   final FocusNode _foldButtonFocusNode = FocusNode(
     debugLabel: 'shell.foldSidebar',
@@ -82,8 +86,27 @@ class _LobeShellViewState extends State<LobeShellView> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_isCurrentRoute ||
+          !_shellFocusScopeNode.canRequestFocus) {
+        return;
+      }
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary == null ||
+          (primary != _shellFocusScopeNode &&
+              !primary.ancestors.contains(_shellFocusScopeNode))) {
+        _shellFocusScopeNode.requestFocus();
+      }
+    });
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _isCurrentRoute = ModalRoute.isCurrentOf(context) ?? true;
     final connBloc = context.read<ConnectionBloc>();
     _syncUiActionSubscription(
       connBloc.state.isConnected ? connBloc.uiActions : null,
@@ -98,6 +121,7 @@ class _LobeShellViewState extends State<LobeShellView> {
   @override
   void dispose() {
     _uiActionsSub?.cancel();
+    _shellFocusScopeNode.dispose();
     _searchFocusNode.dispose();
     _foldButtonFocusNode.dispose();
     _mobileDrawerButtonFocusNode.dispose();
@@ -368,9 +392,9 @@ class _LobeShellViewState extends State<LobeShellView> {
                   sizeClass: sizeClass,
                   onFocusSearch: () => _openQuickSearch(context),
                   onToggleSidebar: () => _handleFoldShortcut(context),
-                  child: Focus(
+                  child: FocusScope(
+                    node: _shellFocusScopeNode,
                     autofocus: true,
-                    canRequestFocus: true,
                     child: ValueListenableBuilder<double>(
                       valueListenable: _centerComposerHeight,
                       builder: (context, composerHeight, child) {
@@ -381,7 +405,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                           bottomInset: compactNavInset + composerInset,
                           startInset: toastStartInset,
                           endInset: toastEndInset,
-                          child: child!,
+                          child: TicketActionOutcomeListener(child: child!),
                         );
                       },
                       child: Stack(
@@ -393,55 +417,40 @@ class _LobeShellViewState extends State<LobeShellView> {
                               child: Focus(
                                 canRequestFocus: false,
                                 descendantsAreFocusable: !_quickSearchOpen,
-                                child:
-                                    BlocSelector<
-                                      ConnectionBloc,
-                                      HubConnectionState,
-                                      bool
-                                    >(
-                                      selector: (s) => s.isPaused,
-                                      builder: (context, isPaused) => FScaffold(
-                                        childPad: false,
-                                        header: isPaused
-                                            ? const _ScopedPauseBanner()
-                                            : null,
-                                        footer:
-                                            sizeClass == WindowSizeClass.compact
-                                            ? _CompactBottomNav(
-                                                section: layout.section,
-                                              )
-                                            : null,
-                                        child: Column(
-                                          children: [
-                                            const _ScopedConnectionBanners(),
-                                            Expanded(
-                                              child: ColoredBox(
-                                                color:
-                                                    context.visualTokens.canvas,
-                                                child: switch (sizeClass) {
-                                                  WindowSizeClass.expanded ||
-                                                  WindowSizeClass.medium =>
-                                                    _buildDesktopOrMediumLayout(
-                                                      context,
-                                                      layout,
-                                                      viewport: viewport,
-                                                      maxWidth:
-                                                          constraints.maxWidth,
-                                                    ),
-                                                  WindowSizeClass.compact =>
-                                                    _buildCompactLayout(
-                                                      context,
-                                                      layout,
-                                                      maxWidth:
-                                                          constraints.maxWidth,
-                                                    ),
-                                                },
+                                child: FScaffold(
+                                  childPad: false,
+                                  footer: sizeClass == WindowSizeClass.compact
+                                      ? _CompactBottomNav(
+                                          section: layout.section,
+                                        )
+                                      : null,
+                                  child: Column(
+                                    children: [
+                                      const _ScopedShellBannerHost(),
+                                      Expanded(
+                                        child: ColoredBox(
+                                          color: context.visualTokens.canvas,
+                                          child: switch (sizeClass) {
+                                            WindowSizeClass.expanded ||
+                                            WindowSizeClass.medium =>
+                                              _buildDesktopOrMediumLayout(
+                                                context,
+                                                layout,
+                                                viewport: viewport,
+                                                maxWidth: constraints.maxWidth,
                                               ),
-                                            ),
-                                          ],
+                                            WindowSizeClass.compact =>
+                                              _buildCompactLayout(
+                                                context,
+                                                layout,
+                                                maxWidth: constraints.maxWidth,
+                                              ),
+                                          },
                                         ),
                                       ),
-                                    ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -570,6 +579,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                           : null,
                       searchFocusNode: _searchFocusNode,
                       mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
+                      onOpenQuickSearch: () => _openQuickSearch(context),
                       onBottomComposerHeightChanged:
                           _handleCenterComposerHeightChanged,
                     ),
@@ -796,6 +806,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                   searchFocusNode: _searchFocusNode,
                   mobileDrawerButtonFocusNode: _mobileDrawerButtonFocusNode,
                   onOpenMobileDrawer: () => _openMobileDrawer(context),
+                  onOpenQuickSearch: () => _openQuickSearch(context),
                   onBottomComposerHeightChanged:
                       _handleCenterComposerHeightChanged,
                 ),
@@ -1048,7 +1059,7 @@ class _ModalOverlayFocusTrapState extends State<_ModalOverlayFocusTrap> {
   }
 }
 
-class _ShellShortcutsScope extends StatelessWidget {
+class _ShellShortcutsScope extends StatefulWidget {
   final bool terminalFocused;
   final bool rightInspectorOpen;
   final WindowSizeClass sizeClass;
@@ -1066,6 +1077,61 @@ class _ShellShortcutsScope extends StatelessWidget {
   });
 
   @override
+  State<_ShellShortcutsScope> createState() => _ShellShortcutsScopeState();
+}
+
+class _ShellShortcutsScopeState extends State<_ShellShortcutsScope> {
+  final FocusNode _shortcutsFocusNode = FocusNode(
+    debugLabel: 'shell.shortcuts',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+  bool _isCurrentRoute = true;
+  Map<ShortcutActivator, VoidCallback> _bindings =
+      const <ShortcutActivator, VoidCallback>{};
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addLateKeyEventHandler(_handleLateKeyEvent);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isCurrentRoute = ModalRoute.isCurrentOf(context) ?? true;
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(_handleLateKeyEvent);
+    _shortcutsFocusNode.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _dispatchBindings(KeyEvent event) {
+    var handled = false;
+    for (final entry in _bindings.entries) {
+      if (entry.key.accepts(event, HardwareKeyboard.instance)) {
+        entry.value();
+        handled = true;
+      }
+    }
+    return handled ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleFocusKeyEvent(FocusNode node, KeyEvent event) {
+    return _dispatchBindings(event);
+  }
+
+  KeyEventResult _handleLateKeyEvent(KeyEvent event) {
+    if (!mounted || _shortcutsFocusNode.hasFocus || !_isCurrentRoute) {
+      return KeyEventResult.ignored;
+    }
+    return _dispatchBindings(event);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final isTerminalTab = context.select<RightDockCubit?, bool>(
       (c) => c?.state.activeTab.kind == RightPanelTabKind.terminal,
@@ -1074,24 +1140,25 @@ class _ShellShortcutsScope extends StatelessWidget {
     // keystrokes must reach the shell (Ctrl+C/Ctrl+K/etc.), so those bindings
     // are dropped while Cmd and non-conflicting Ctrl+Shift escape chords stay.
     final terminalActive =
-        terminalFocused || (rightInspectorOpen && isTerminalTab);
+        widget.terminalFocused || (widget.rightInspectorOpen && isTerminalTab);
     final cubit = context.read<ShellLayoutCubit>();
     final bindings = <ShortcutActivator, VoidCallback>{
-      const SingleActivator(LogicalKeyboardKey.keyK, meta: true): onFocusSearch,
+      const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+          widget.onFocusSearch,
       const SingleActivator(
         LogicalKeyboardKey.keyK,
         control: true,
         shift: true,
-      ): onFocusSearch,
+      ): widget.onFocusSearch,
       const SingleActivator(LogicalKeyboardKey.comma, meta: true):
           cubit.toggleSettings,
       const SingleActivator(LogicalKeyboardKey.backslash, meta: true):
-          onToggleSidebar,
+          widget.onToggleSidebar,
       const SingleActivator(
         LogicalKeyboardKey.backslash,
         control: true,
         shift: true,
-      ): onToggleSidebar,
+      ): widget.onToggleSidebar,
       for (var i = 0; i < primaryNavSections.length; i++)
         SingleActivator(
           LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
@@ -1101,14 +1168,14 @@ class _ShellShortcutsScope extends StatelessWidget {
     };
     if (!terminalActive) {
       bindings[const SingleActivator(LogicalKeyboardKey.keyK, control: true)] =
-          onFocusSearch;
+          widget.onFocusSearch;
       bindings[const SingleActivator(LogicalKeyboardKey.comma, control: true)] =
           cubit.toggleSettings;
       bindings[const SingleActivator(
             LogicalKeyboardKey.backslash,
             control: true,
           )] =
-          onToggleSidebar;
+          widget.onToggleSidebar;
       for (var i = 0; i < primaryNavSections.length; i++) {
         bindings[SingleActivator(
           LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i),
@@ -1117,23 +1184,19 @@ class _ShellShortcutsScope extends StatelessWidget {
             cubit.selectSection(primaryNavSections[i]);
       }
     }
-    return CallbackShortcuts(bindings: bindings, child: child);
+    _bindings = bindings;
+    return Focus(
+      focusNode: _shortcutsFocusNode,
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _handleFocusKeyEvent,
+      child: widget.child,
+    );
   }
 }
 
-class _ScopedPauseBanner extends StatelessWidget {
-  const _ScopedPauseBanner();
-
-  @override
-  Widget build(BuildContext context) {
-    final conn = context.watch<ConnectionBloc>().state;
-    if (!conn.isPaused) return const SizedBox.shrink();
-    return PauseBanner(conn: conn);
-  }
-}
-
-class _ScopedConnectionBanners extends StatelessWidget {
-  const _ScopedConnectionBanners();
+class _ScopedShellBannerHost extends StatelessWidget {
+  const _ScopedShellBannerHost();
 
   @override
   Widget build(BuildContext context) {
@@ -1152,30 +1215,14 @@ class _ScopedConnectionBanners extends StatelessWidget {
           prev.errorMessage != next.errorMessage ||
           prev.isConnected != next.isConnected ||
           prev.isMainSessionDegraded != next.isMainSessionDegraded ||
-          prev.degradedReasons != next.degradedReasons,
-      builder: (context, conn) {
-        final showRealtimeDegraded = conn.isRealtimeDegraded;
-        final showMainSessionDegraded =
-            conn.isConnected &&
-            conn.isMainSessionDegraded &&
-            !isMainSessionSection;
-        if (conn.hubReachable &&
-            !showRealtimeDegraded &&
-            !showMainSessionDegraded &&
-            conn.errorMessage == null) {
-          return const SizedBox.shrink();
-        }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!conn.hubReachable) HubUnreachableBanner(conn: conn),
-            if (showRealtimeDegraded) RealtimeDegradedBanner(conn: conn),
-            if (showMainSessionDegraded) MainSessionDegradedBanner(conn: conn),
-            if (conn.errorMessage != null)
-              ErrorNotificationBanner(message: conn.errorMessage!),
-          ],
-        );
-      },
+          prev.degradedReasons != next.degradedReasons ||
+          prev.isPaused != next.isPaused ||
+          prev.hubStatus?.pauseItem != next.hubStatus?.pauseItem ||
+          prev.user?.admin != next.user?.admin,
+      builder: (context, conn) => ShellBannerHost(
+        conn: conn,
+        isMainSessionSection: isMainSessionSection,
+      ),
     );
   }
 }
@@ -1189,16 +1236,22 @@ class _CompactBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tickets = context.select((TicketBoardCubit c) => c.state.tickets);
-    final plans = context.watch<PlansBloc>().state;
+    final plansSlice = context.select(
+      (PlansBloc b) => (
+        plans: b.state.plans,
+        deletedPlanIds: b.state.deletedPlanIds,
+        pendingHumanQuestionCounts: b.state.pendingHumanQuestionCounts,
+      ),
+    );
     final conversationItems = context.select(
       (MainSessionBloc b) => b.state.conversationItems,
     );
     final needsPersonCount = computeAttentionSummary(
       tickets: tickets,
-      plans: plans.plans,
+      plans: plansSlice.plans,
       conversationItems: conversationItems,
-      deletedPlanIds: plans.deletedPlanIds,
-      pendingPlanHumanQuestionCounts: plans.pendingHumanQuestionCounts,
+      deletedPlanIds: plansSlice.deletedPlanIds,
+      pendingPlanHumanQuestionCounts: plansSlice.pendingHumanQuestionCounts,
     ).totalCount;
     final currentIndex = switch (section) {
       NavSection.workbench => 0,

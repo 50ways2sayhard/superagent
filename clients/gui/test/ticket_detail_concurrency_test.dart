@@ -38,11 +38,17 @@ class _TicketDetailTestTransport extends FakeTransport {
   _ConcurrencyBarrier? mutationRefreshBarrier;
   bool omitInputsOnUpdates = false;
   bool lastUpdatesIncludeInputs = false;
+  bool lastUpdatesIncludeMessages = true;
+  int? lastUpdatesInputsAfter;
+  int updatesCallCount = 0;
+  final List<({String ref, int after, int? inputsAfter, bool includeInputs})>
+  updatesCalls = [];
 
   Completer<TraceEntryView>? runArchiveGate;
   Future<TraceEntryView> Function(String assignmentId)? onRunArchive;
   final List<String> runArchiveCalls = [];
   int messagesCallCount = 0;
+  bool failNextMessages = false;
 
   @override
   Future<List<TicketSummary>> tickets() async {
@@ -63,6 +69,10 @@ class _TicketDetailTestTransport extends FakeTransport {
   @override
   Future<TicketConversation> messages(String ticketId) async {
     messagesCallCount++;
+    if (failNextMessages) {
+      failNextMessages = false;
+      throw Exception('transient messages failure');
+    }
     if (syncBarrier != null) {
       await syncBarrier!.arrive('reload_messages');
     }
@@ -79,14 +89,27 @@ class _TicketDetailTestTransport extends FakeTransport {
     int? activityAfter,
     int waitMs = 0,
     bool includeInputs = false,
+    bool includeMessages = true,
+    int? inputsAfter,
   }) async {
+    updatesCallCount++;
     lastUpdatesIncludeInputs = includeInputs;
+    lastUpdatesIncludeMessages = includeMessages;
+    lastUpdatesInputsAfter = inputsAfter;
+    updatesCalls.add((
+      ref: ref,
+      after: after,
+      inputsAfter: inputsAfter,
+      includeInputs: includeInputs,
+    ));
     final snap = await super.updates(
       ref: ref,
       after: after,
       activityAfter: activityAfter,
       waitMs: waitMs,
       includeInputs: omitInputsOnUpdates ? false : includeInputs,
+      includeMessages: includeMessages,
+      inputsAfter: omitInputsOnUpdates ? null : inputsAfter,
     );
     return snap;
   }
@@ -130,8 +153,8 @@ _setupConnected(_TicketDetailTestTransport transport) async {
 }
 
 void main() {
-  group('TicketDetailBloc polling includeInputs', () {
-    test('_onPolled requests includeInputs and calls messages() zero times when updates() returns inputs', () async {
+  group('TicketDetailBloc initial load and cursored input polling', () {
+    test('_loadTicket reads assignee from messages() without issuing a parallel updates() call', () async {
       final transport = _TicketDetailTestTransport();
       final (:conn, :board, :detail) = await _setupConnected(transport);
 
@@ -140,10 +163,62 @@ void main() {
         (s) => s.openTicketId == 'T-101' && !s.isLoading,
       );
 
-      final baselineMessagesCalls = transport.messagesCallCount;
-      expect(baselineMessagesCalls, greaterThanOrEqualTo(1));
+      expect(transport.messagesCallCount, 1);
+      expect(transport.updatesCallCount, 0);
+      expect(detail.state.assignee, const {
+        'agent': 'claude_code',
+        'profile': 'claude',
+      });
+    });
 
-      // Append a new agent message and a new user input, then poll.
+    test('_onPolled sends advancing inputsAfter instead of includeInputs and merges new inputs without re-fetching prior images', () async {
+      final transport = _TicketDetailTestTransport();
+      const originImage = ImageAttachmentView(
+        data: 'AAAA_BASE64_IMAGE_PAYLOAD',
+        mimeType: 'image/png',
+        bytes: 1024,
+      );
+      transport.ticketInputs['T-101'] = const [
+        TicketInput(
+          id: 'trigger:gui:instruct:r-1',
+          source: 'gui',
+          author: 'alice',
+          text: 'initial prompt with screenshot',
+          images: [originImage],
+          at: 1000,
+        ),
+        TicketInput(
+          id: 'input:10',
+          source: 'gui',
+          author: 'alice',
+          text: 'first follow-up with image',
+          images: [originImage],
+          at: 2000,
+        ),
+      ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+
+      final baselineMessagesCalls = transport.messagesCallCount;
+      expect(baselineMessagesCalls, 1);
+      expect(transport.updatesCallCount, 0);
+
+      // Idle poll: should send inputsAfter: 10, includeInputs: false, and receive 0 inputs.
+      final idleDone = Completer<void>();
+      detail.add(TicketDetailPolled(idleDone));
+      await idleDone.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isFalse);
+      expect(transport.lastUpdatesInputsAfter, 10);
+      expect(transport.messagesCallCount, baselineMessagesCalls);
+      expect(detail.state.inputs, hasLength(2));
+      expect(detail.state.inputs.first.images, hasLength(1));
+
+      // Append a new agent message and a new follow-up input (input:12), then poll.
       transport.ticketMessages['T-101'] = [
         ...(transport.ticketMessages['T-101'] ?? const []),
         const TicketMessage(id: 99, body: 'incremental reply', at: 5000),
@@ -151,7 +226,7 @@ void main() {
       transport.ticketInputs['T-101'] = [
         ...(transport.ticketInputs['T-101'] ?? const []),
         const TicketInput(
-          id: 'trigger:cli:reply:new-1',
+          id: 'input:12',
           source: 'cli',
           author: 'alice',
           text: 'follow-up from cli',
@@ -163,16 +238,25 @@ void main() {
       detail.add(TicketDetailPolled(done));
       await done.future;
 
-      expect(transport.lastUpdatesIncludeInputs, isTrue);
+      expect(transport.lastUpdatesIncludeInputs, isFalse);
+      expect(transport.lastUpdatesInputsAfter, 10);
       expect(transport.messagesCallCount, baselineMessagesCalls);
       expect(
         detail.state.messages.any((m) => m.body == 'incremental reply'),
         isTrue,
       );
+      expect(detail.state.inputs, hasLength(3));
       expect(
         detail.state.inputs.any((i) => i.text == 'follow-up from cli'),
         isTrue,
       );
+      expect(detail.state.inputs.first.images, hasLength(1));
+
+      // Next poll must advance inputsAfter to 12.
+      final nextDone = Completer<void>();
+      detail.add(TicketDetailPolled(nextDone));
+      await nextDone.future;
+      expect(transport.lastUpdatesInputsAfter, 12);
     });
 
     test('_onPolled falls back to messages() when older Hub omits inputs from updates()', () async {
@@ -194,7 +278,7 @@ void main() {
       transport.ticketInputs['T-101'] = [
         ...(transport.ticketInputs['T-101'] ?? const []),
         const TicketInput(
-          id: 'trigger:cli:reply:fallback-1',
+          id: 'input:25',
           source: 'cli',
           author: 'alice',
           text: 'fallback input',
@@ -206,12 +290,93 @@ void main() {
       detail.add(TicketDetailPolled(done));
       await done.future;
 
-      expect(transport.lastUpdatesIncludeInputs, isTrue);
+      expect(transport.lastUpdatesIncludeInputs, isFalse);
+      expect(transport.lastUpdatesInputsAfter, isNotNull);
       expect(transport.messagesCallCount, baselineMessagesCalls + 1);
       expect(
         detail.state.inputs.any((i) => i.text == 'fallback input'),
         isTrue,
       );
+    });
+
+    test('_onPolled sends includeInputs: true (not inputsAfter: 0) after initial _loadTicket() failure to recover origin prompt, then resumes incremental inputsAfter', () async {
+      final transport = _TicketDetailTestTransport()..failNextMessages = true;
+      transport.ticketInputs['T-101'] = const [
+        TicketInput(
+          id: 'trigger:gui:instruct:r-origin',
+          source: 'gui',
+          author: 'alice',
+          text: 'original user prompt',
+          at: 1000,
+        ),
+      ];
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      detail.add(const TicketPanelOpened('T-101'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-101' && !s.isLoading,
+      );
+      expect(detail.state.inputs, isEmpty);
+
+      // First poll after failed load must request full inputs (includeInputs: true, inputsAfter: null)
+      // so the origin trigger is not permanently hidden.
+      final firstPoll = Completer<void>();
+      detail.add(TicketDetailPolled(firstPoll));
+      await firstPoll.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isTrue);
+      expect(transport.lastUpdatesInputsAfter, isNull);
+      expect(detail.state.inputs, hasLength(1));
+      expect(detail.state.inputs.single.id, 'trigger:gui:instruct:r-origin');
+      expect(detail.state.inputs.single.text, 'original user prompt');
+
+      // Subsequent poll must resume incremental inputsAfter: 0 instead of includeInputs: true.
+      final secondPoll = Completer<void>();
+      detail.add(TicketDetailPolled(secondPoll));
+      await secondPoll.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isFalse);
+      expect(transport.lastUpdatesInputsAfter, 0);
+    });
+
+    test('evicting cached ticket snapshot also evicts its _inputsCursors entry', () async {
+      final transport = _TicketDetailTestTransport();
+      final (:conn, :board, :detail) = await _setupConnected(transport);
+
+      // Open 31 distinct tickets so T-evict-0 is evicted from the 30-entry LRU cache.
+      for (var i = 0; i <= 30; i++) {
+        final id = 'T-evict-$i';
+        transport.ticketInputs[id] = [
+          TicketInput(
+            id: 'input:${100 + i}',
+            source: 'gui',
+            author: 'alice',
+            text: 'input $i',
+            at: 1000 + i,
+          ),
+        ];
+        detail.add(TicketPanelOpened(id));
+        await detail.stream.firstWhere(
+          (s) => s.openTicketId == id && !s.isLoading,
+        );
+      }
+
+      // Reopen evicted T-evict-0 with a failing initial load; because both its
+      // snapshot and its _inputsCursors entry were evicted, the recovery poll
+      // must request includeInputs: true (inputsAfter: null).
+      transport.failNextMessages = true;
+      detail.add(const TicketPanelOpened('T-evict-0'));
+      await detail.stream.firstWhere(
+        (s) => s.openTicketId == 'T-evict-0' && !s.isLoading,
+      );
+      expect(detail.state.inputs, isEmpty);
+
+      final pollDone = Completer<void>();
+      detail.add(TicketDetailPolled(pollDone));
+      await pollDone.future;
+
+      expect(transport.lastUpdatesIncludeInputs, isTrue);
+      expect(transport.lastUpdatesInputsAfter, isNull);
     });
   });
 

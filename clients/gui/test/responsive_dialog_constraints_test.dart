@@ -23,7 +23,6 @@ import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/board/board_create_task_dialog.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/artifact_detail_dialog.dart';
-import 'package:superagent_gui/features/tickets/ui/inspector/execution_log_dialog.dart';
 
 import 'support/fake_transport.dart';
 
@@ -337,35 +336,6 @@ void main() {
     const compactViewports = [Size(390, 600), Size(420, 500)];
 
     for (final viewport in compactViewports) {
-      testWidgets('ExecutionLogDialog fits cleanly on $viewport', (
-        tester,
-      ) async {
-        const ticket = TicketSummary(
-          id: 'T-1',
-          shortName: 'compact-log',
-          title: 'Compact viewport execution log check',
-          project: 'demo',
-          role: 'coder',
-          source: 'gui',
-          phase: TicketPhase.working,
-        );
-
-        await _pumpDialogHost(
-          tester,
-          viewport: viewport,
-          onOpen: (ctx) =>
-              () => showExecutionLogDialog(ctx, ticket: ticket),
-        );
-
-        expect(tester.takeException(), isNull);
-        _expectWithinViewport(
-          tester,
-          find.byKey(const Key('shell.executionLogDialog')),
-          viewport,
-          label: 'ExecutionLogDialog',
-        );
-      });
-
       testWidgets('IntegrationEditorDialog fits cleanly on $viewport', (
         tester,
       ) async {

@@ -476,7 +476,7 @@ export interface IntegrationManagerPort {
   get(id: string): RedactedIntegrationView | null
   getRaw?(id: string): IntegrationConfig | null
   drivers(): IntegrationDriverDescriptor[]
-  installedPlugins?(): InstalledPluginManifest[]
+  installedPlugins?(): InstalledPluginManifest[] | Promise<InstalledPluginManifest[]>
   previewPluginInstall?(input: {
     source: string
     mode?: PluginInstallMode
@@ -706,6 +706,7 @@ export function isMcpToolReadOnly(
 }
 
 export const DEFAULT_MCP_DISCOVERY_CONCURRENCY = 4
+export const DEFAULT_INTEGRATION_SYNC_CONCURRENCY = 4
 
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],

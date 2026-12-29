@@ -148,19 +148,38 @@ class TicketBoardState extends Equatable {
     return best;
   }
 
+  static final Expando<Map<String, TicketSummary>> _ticketsByIdCache =
+      Expando<Map<String, TicketSummary>>('TicketBoardState.ticketsById');
+
+  /// O(1) indexed lookup map for [tickets], lazily built and memoized per
+  /// [tickets] list identity.
+  Map<String, TicketSummary> get ticketsById {
+    if (tickets.isEmpty) return const {};
+    final cached = _ticketsByIdCache[tickets];
+    if (cached != null) return cached;
+    final map = Map<String, TicketSummary>.unmodifiable({
+      for (final t in tickets) t.id: t,
+    });
+    _ticketsByIdCache[tickets] = map;
+    return map;
+  }
+
+  /// Resolves a raw [TicketSummary] by [id] in O(1) time without merging
+  /// [liveActivityMeta] or allocating copies.
+  TicketSummary? summaryById(String? id) {
+    if (id == null || id.isEmpty) return null;
+    return ticketsById[id];
+  }
+
   TicketSummary? byId(String? id) {
-    if (id == null) return null;
-    for (final t in tickets) {
-      if (t.id == id) {
-        final effLatest = latestActivityFor(t);
-        final effCount = activityCountFor(t);
-        if (effLatest == t.latestActivity && effCount == t.activityCount) {
-          return t;
-        }
-        return t.copyWith(latestActivity: effLatest, activityCount: effCount);
-      }
+    final t = summaryById(id);
+    if (t == null) return null;
+    final effLatest = latestActivityFor(t);
+    final effCount = activityCountFor(t);
+    if (effLatest == t.latestActivity && effCount == t.activityCount) {
+      return t;
     }
-    return null;
+    return t.copyWith(latestActivity: effLatest, activityCount: effCount);
   }
 
   /// Cached live/recent worker activity steps for [ticketId].
@@ -335,13 +354,7 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     ]);
     final nextList = nextActivities[ticketId] ?? const <TicketActivity>[];
 
-    TicketSummary? matchedTicket;
-    for (final t in state.tickets) {
-      if (t.id == ticketId) {
-        matchedTicket = t;
-        break;
-      }
-    }
+    final matchedTicket = state.summaryById(ticketId);
 
     var metaChanged = false;
     Map<String, TicketLiveActivityMeta> nextMeta = state.liveActivityMeta;

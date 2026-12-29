@@ -2,7 +2,7 @@
 // through the same code path as a returned Route, deduped by trigger; eval reads the
 // candidate's real context; replies go through the Outbox with a content-keyed dedupe.
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import type { Trigger } from '../../domain/trigger.ts'
 import type { Report } from '../../protocol/assignment.ts'
 import { truncateHeadTail } from '../../protocol/text.ts'
@@ -652,28 +652,30 @@ export function sessionEngine(
       }
     },
 
-    evalImages(triggerId: string): { data: string; mimeType: string }[] {
+    async evalImages(triggerId: string): Promise<{ data: string; mimeType: string }[]> {
       let t: Trigger
       try {
         t = loadTrigger(c, triggerId)
       } catch {
         return []
       }
-      const out: { data: string; mimeType: string }[] = []
-      for (const img of triggerImages(t)) {
-        if (img.data) {
-          out.push({ data: img.data, mimeType: img.mimeType })
-          continue
-        }
-        if (img.path) {
-          try {
-            out.push({ data: readFileSync(img.path).toString('base64'), mimeType: img.mimeType })
-          } catch {
-            // Skip unreadable image file without dropping eval context.
-          }
-        }
-      }
-      return out
+      const loaded = await Promise.all(
+        triggerImages(t).map(
+          async (img): Promise<{ data: string; mimeType: string } | undefined> => {
+            if (img.data) return { data: img.data, mimeType: img.mimeType }
+            if (img.path) {
+              try {
+                const buf = await readFile(img.path)
+                return { data: buf.toString('base64'), mimeType: img.mimeType }
+              } catch {
+                // Skip unreadable image file without dropping eval context.
+              }
+            }
+            return undefined
+          },
+        ),
+      )
+      return loaded.filter((img): img is { data: string; mimeType: string } => img !== undefined)
     },
 
     reportContext(reportId: number): ReportContext | { error: string } {

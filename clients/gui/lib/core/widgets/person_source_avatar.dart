@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:equatable/equatable.dart';
@@ -16,16 +17,56 @@ const _kAutomationSources = <String>{
   'webhook',
 };
 
-const _kSourceAccentPalette = <Color>[
-  Color(0xFF2563EB), // Blue
-  Color(0xFF059669), // Emerald
-  Color(0xFF7C3AED), // Violet
-  Color(0xFFD97706), // Amber
-  Color(0xFFE11D48), // Rose
-  Color(0xFF0891B2), // Cyan
-  Color(0xFFEA580C), // Orange
-  Color(0xFF4F46E5), // Indigo
+const _kSourceAccentLightPalette = <Color>[
+  Color(0xFF1D4ED8), // Blue
+  Color(0xFF065F46), // Emerald
+  Color(0xFF6D28D9), // Violet
+  Color(0xFF92400E), // Amber
+  Color(0xFF9F1239), // Rose
+  Color(0xFF155E75), // Cyan
+  Color(0xFF9A3412), // Orange
+  Color(0xFF4338CA), // Indigo
 ];
+
+const _kSourceAccentDarkPalette = <Color>[
+  Color(0xFF93C5FD), // Blue
+  Color(0xFF6EE7B7), // Emerald
+  Color(0xFFC4B5FD), // Violet
+  Color(0xFFFCD34D), // Amber
+  Color(0xFFFDA4AF), // Rose
+  Color(0xFF67E8F9), // Cyan
+  Color(0xFFFDBA74), // Orange
+  Color(0xFFA5B4FC), // Indigo
+];
+
+const _kBuiltInSourceLightColors = <String, Color>{
+  'lark': Color(0xFF1D4ED8),
+  'github': Color(0xFF4B5563),
+  'gitlab': Color(0xFF9A3412),
+  'webhook': Color(0xFF6D28D9),
+  'cron': Color(0xFF92400E),
+};
+
+const _kBuiltInSourceDarkColors = <String, Color>{
+  'lark': Color(0xFF93C5FD),
+  'github': Color(0xFFD1D5DB),
+  'gitlab': Color(0xFFFDBA74),
+  'webhook': Color(0xFFC4B5FD),
+  'cron': Color(0xFFFCD34D),
+};
+
+/// Returns the WCAG AA 8-color source accent palette for [brightness].
+List<Color> sourceAccentPaletteForBrightness(Brightness brightness) =>
+    brightness == Brightness.dark
+    ? _kSourceAccentDarkPalette
+    : _kSourceAccentLightPalette;
+
+/// Returns the WCAG AA built-in source accent colors for [brightness].
+Map<String, Color> builtInSourceAccentColorsForBrightness(
+  Brightness brightness,
+) => brightness == Brightness.dark
+    ? _kBuiltInSourceDarkColors
+    : _kBuiltInSourceLightColors;
 
 /// Display metadata exposed for built-in or plugin-provided message sources.
 class SourceDisplayMeta extends Equatable {
@@ -99,20 +140,84 @@ Color? parseHexColor(String? raw) {
   return value == null ? null : Color(value);
 }
 
-Color sourceAccentColor(String? source, {String? accentColorHex}) {
+double _relativeLuminance(Color color) {
+  double linearize(double channel) => channel <= 0.04045
+      ? channel / 12.92
+      : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+  return 0.2126 * linearize(color.r) +
+      0.7152 * linearize(color.g) +
+      0.0722 * linearize(color.b);
+}
+
+double _contrastOnTint(Color accent, Color surface) {
+  final bg = Color.alphaBlend(accent.withValues(alpha: 0.12), surface);
+  final l1 = _relativeLuminance(accent);
+  final l2 = _relativeLuminance(bg);
+  final lighter = math.max(l1, l2);
+  final darker = math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/// Adjusts a plugin-supplied accent color's lightness so it meets >= 4.5:1
+/// contrast (covering both >= 3.0:1 icons and >= 4.5:1 short text glyphs) on
+/// the 12% alpha surface across all primary surfaces for [brightness].
+Color _clampAccentForBrightness(Color raw, Brightness brightness) {
+  final opaque = raw.withValues(alpha: 1.0);
+  final worstSurface = brightness == Brightness.dark
+      ? AppVisualTokens.dark.elevated
+      : AppVisualTokens.light.card;
+  const targetRatio = 4.55;
+  if (_contrastOnTint(opaque, worstSurface) >= targetRatio) {
+    return opaque;
+  }
+  final hsl = HSLColor.fromColor(opaque);
+  if (brightness == Brightness.dark) {
+    var lo = hsl.lightness;
+    var hi = 1.0;
+    for (var i = 0; i < 14; i++) {
+      final mid = (lo + hi) / 2;
+      final candidate = hsl.withLightness(mid).toColor();
+      if (_contrastOnTint(candidate, worstSurface) >= targetRatio) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    return hsl.withLightness(hi).toColor();
+  } else {
+    var lo = 0.0;
+    var hi = hsl.lightness;
+    for (var i = 0; i < 14; i++) {
+      final mid = (lo + hi) / 2;
+      final candidate = hsl.withLightness(mid).toColor();
+      if (_contrastOnTint(candidate, worstSurface) >= targetRatio) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return hsl.withLightness(lo).toColor();
+  }
+}
+
+Color sourceAccentColor(
+  String? source, {
+  String? accentColorHex,
+  Brightness brightness = Brightness.light,
+}) {
   final parsed = parseHexColor(accentColorHex);
-  if (parsed != null) return parsed;
+  if (parsed != null) {
+    return _clampAccentForBrightness(parsed, brightness);
+  }
   final key = (source ?? '').trim().toLowerCase();
-  if (key == 'lark') return const Color(0xFF3370FF);
-  if (key == 'github') return const Color(0xFF6E7681);
-  if (key == 'gitlab') return const Color(0xFFFC6D26);
-  if (key == 'webhook') return const Color(0xFF7C3AED);
-  if (key == 'cron') return const Color(0xFFD97706);
+  final builtIn = builtInSourceAccentColorsForBrightness(brightness)[key];
+  if (builtIn != null) return builtIn;
+  final palette = sourceAccentPaletteForBrightness(brightness);
   var hash = 0;
   for (final code in key.runes) {
     hash = (hash * 31 + code) & 0x7fffffff;
   }
-  return _kSourceAccentPalette[hash % _kSourceAccentPalette.length];
+  return palette[hash % palette.length];
 }
 
 IconData? resolveLucideIcon(String? spec) {
@@ -219,7 +324,11 @@ class SourceAvatarBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final accent = sourceAccentColor(source, accentColorHex: accentColorHex);
+    final accent = sourceAccentColor(
+      source,
+      accentColorHex: accentColorHex,
+      brightness: Theme.of(context).brightness,
+    );
     final imageBytes = _decodeDataImage(avatar);
     final lucideIcon = resolveLucideIcon(avatar);
     final trimmedAvatar = avatar?.trim();

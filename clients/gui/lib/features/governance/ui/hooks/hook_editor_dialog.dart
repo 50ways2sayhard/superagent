@@ -1,10 +1,15 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/app_divider.dart';
+import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
 
@@ -22,8 +27,9 @@ Future<void> showHookEditorDialog(
   return showGovernanceEditorDialog(
     context,
     dialogKey: const Key('hooks.editor.dialog'),
-    minWidth: 360,
-    maxWidth: 560,
+    minWidth: 480,
+    maxWidth: 600,
+    scrollable: false,
     builder: (dialogCtx, conn, gov, onCancel, markAwaitingSave) =>
         _HookEditorDialog(
           existing: existing,
@@ -80,6 +86,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
   late bool _onCompleted;
   late bool _onCancelled;
   late String _visibility;
+  late bool _advancedOpen;
   String? _error;
 
   @override
@@ -98,7 +105,9 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     final hasPreset =
         (widget.presetProjectId?.isNotEmpty ?? false) ||
         (widget.presetProjectName?.isNotEmpty ?? false);
-    _scope = ex?.scope ?? (hasPreset ? 'project' : 'project');
+    _scope =
+        ex?.scope ??
+        (hasPreset || widget.projects.isNotEmpty ? 'project' : 'global');
     _projectKey =
         ex?.projectId ??
         ex?.project ??
@@ -111,6 +120,12 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     _onCompleted = events.contains('plan.completed');
     _onCancelled = events.contains('plan.cancelled');
     _visibility = ex?.visibility ?? 'summary';
+    _advancedOpen =
+        ex != null &&
+        (ex.action.cwd != 'project' ||
+            ex.action.timeoutMs != 60000 ||
+            ex.priority != 100 ||
+            ex.visibility != 'summary');
   }
 
   @override
@@ -123,6 +138,12 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     _priorityCtrl.dispose();
     super.dispose();
   }
+
+  String _visibilityShortLabel(String value) => switch (value) {
+    'on_failure' => '仅失败告警',
+    'silent' => '静默',
+    _ => '回执摘要',
+  };
 
   void _submit() {
     final id = _idCtrl.text.trim();
@@ -153,7 +174,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
       return;
     }
     if (timeoutSec == null || timeoutSec < 1 || timeoutSec > 600) {
-      setState(() => _error = '超时时间需在 1 ~ 600 秒之间');
+      setState(() {
+        _advancedOpen = true;
+        _error = '超时时间需在 1 ~ 600 秒之间';
+      });
       return;
     }
     ProjectView? matched;
@@ -193,256 +217,739 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     );
   }
 
+  List<({String key, String label})> _buildProjectOptions() {
+    final options = <({String key, String label})>[
+      for (final p in widget.projects)
+        (key: p.id ?? p.name, label: '@${p.name}'),
+    ];
+    final currentKey = _projectKey?.trim();
+    if (currentKey != null && currentKey.isNotEmpty) {
+      final found = widget.projects.any(
+        (p) => p.id == currentKey || p.name == currentKey,
+      );
+      if (!found) {
+        options.add((key: currentKey, label: '@$currentKey'));
+      }
+    }
+    return options;
+  }
+
+  String? _resolveEffectiveProjectKey(
+    List<({String key, String label})> options,
+  ) {
+    final currentKey = _projectKey?.trim();
+    if (currentKey == null || currentKey.isEmpty) {
+      return options.isNotEmpty ? options.first.key : null;
+    }
+    for (final p in widget.projects) {
+      if (p.id == currentKey || p.name == currentKey) {
+        return p.id ?? p.name;
+      }
+    }
+    return currentKey;
+  }
+
+  Widget _responsivePair({
+    required bool isNarrow,
+    required Widget first,
+    required Widget second,
+    int firstFlex = 1,
+    int secondFlex = 1,
+    double gap = 10,
+  }) {
+    if (isNarrow) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          first,
+          SizedBox(height: gap),
+          second,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(flex: firstFlex, child: first),
+        SizedBox(width: gap),
+        Expanded(flex: secondFlex, child: second),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final isEdit = widget.existing != null;
+    final existing = widget.existing;
+    final isEdit = existing != null;
     final isSaving = widget.gov.isSaving;
     final errorText = _error ?? widget.gov.saveError;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          isEdit ? '编辑 Hook' : '新建生命周期 Hook',
-          style: theme.typography.body.md.copyWith(fontWeight: FontWeight.w700),
+    final projectOptions = _buildProjectOptions();
+    final effectiveProjectKey = _resolveEffectiveProjectKey(projectOptions);
+    final projectLabels = {for (final o in projectOptions) o.key: o.label};
+    final cwdSummary = _cwdCtrl.text.trim().isEmpty
+        ? 'project'
+        : _cwdCtrl.text.trim();
+    final timeoutSummary = _timeoutCtrl.text.trim().isEmpty
+        ? '60'
+        : _timeoutCtrl.text.trim();
+    final prioritySummary = _priorityCtrl.text.trim().isEmpty
+        ? '100'
+        : _priorityCtrl.text.trim();
+    final visibilitySummary = _visibilityShortLabel(_visibility);
+
+    return Material(
+      type: MaterialType.transparency,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: responsiveDialogMaxHeight(context, maxHeight: 740),
         ),
-        const SizedBox(height: 12),
-        Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            // Fixed Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 16, 14),
+              child: Row(
                 children: [
-                  Text(hookIdLabel, style: theme.typography.body.xs),
-                  const SizedBox(height: 4),
-                  FTextField(
-                    key: const Key('hooks.editor.id'),
-                    control: FTextFieldControl.managed(controller: _idCtrl),
-                    hint: '例如：superagent-cleanup',
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: tokens.softCard,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusSm,
+                      ),
+                    ),
+                    child: Icon(
+                      FLucideIcons.webhook,
+                      size: 16,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isEdit ? '编辑生命周期 Hook' : '新建生命周期 Hook',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.md.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        if (isEdit)
+                          Text(
+                            existing.id,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.xs.copyWith(
+                              fontFamily: 'monospace',
+                              color: tokens.textTertiary,
+                            ),
+                          )
+                        else
+                          Text(
+                            '在计划验收通过或取消后自动执行本机脚本',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.xs.copyWith(
+                              color: tokens.textTertiary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _enabled ? '启用' : '停用',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: theme.typography.body.xs.copyWith(
+                      color: _enabled
+                          ? tokens.textSecondary
+                          : tokens.textTertiary,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Transform.scale(
+                    scale: 0.72,
+                    alignment: Alignment.centerRight,
+                    child: FSwitch(
+                      key: const Key('hooks.editor.enabled'),
+                      value: _enabled,
+                      enabled: !isSaving,
+                      onChange: (v) => setState(() => _enabled = v),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  AppIconButton(
+                    key: const Key('hooks.editor.close'),
+                    semanticLabel: '关闭',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: isSaving ? null : widget.onCancel,
+                    child: const Icon(FLucideIcons.x, size: 15),
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('显示名称', style: theme.typography.body.xs),
-                  const SizedBox(height: 4),
-                  FTextField(
-                    key: const Key('hooks.editor.name'),
-                    control: FTextFieldControl.managed(controller: _nameCtrl),
-                    hint: '例如：验收后清理工作区',
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Text('作用域：', style: theme.typography.body.xs),
-            const SizedBox(width: 8),
-            FButton(
-              variant: _scope == 'project'
-                  ? FButtonVariant.primary
-                  : FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _scope = 'project'),
-              child: const Text('项目级'),
-            ),
-            const SizedBox(width: 6),
-            FButton(
-              variant: _scope == 'global'
-                  ? FButtonVariant.primary
-                  : FButtonVariant.outline,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _scope = 'global'),
-              child: const Text('全局'),
-            ),
-            const Spacer(),
-            FCheckbox(
-              value: _enabled,
-              label: const Text('启用'),
-              onChange: (v) => setState(() => _enabled = v),
-            ),
-          ],
-        ),
-        if (_scope == 'project') ...[
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final p in widget.projects)
-                FButton(
-                  variant: (_projectKey == p.id || _projectKey == p.name)
-                      ? FButtonVariant.secondary
-                      : FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() => _projectKey = p.id ?? p.name),
-                  child: Text('@${p.name}'),
+            const AppDivider(),
+
+            // Scrollable Body
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                child: LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final isNarrow = constraints.maxWidth < 420;
+                    final scopeSelect = FSelect<String>(
+                      key: const Key('hooks.editor.scope'),
+                      label: const Text('作用域'),
+                      enabled: !isSaving,
+                      items: const {'项目级': 'project', '全局（全部项目）': 'global'},
+                      control: FSelectControl.lifted(
+                        value: _scope,
+                        onChange: (v) {
+                          if (v == null) return;
+                          setState(() {
+                            _scope = v;
+                            if (v == 'project' &&
+                                (_projectKey == null ||
+                                    _projectKey!.trim().isEmpty) &&
+                                widget.projects.isNotEmpty) {
+                              _projectKey =
+                                  widget.projects.first.id ??
+                                  widget.projects.first.name;
+                            }
+                          });
+                        },
+                      ),
+                    );
+                    final projectField = projectOptions.isNotEmpty
+                        ? FSelect<String>.rich(
+                            key: const Key('hooks.editor.project'),
+                            label: const Text('绑定项目'),
+                            enabled: !isSaving,
+                            format: (v) => projectLabels[v] ?? '@$v',
+                            control: FSelectControl.lifted(
+                              value: effectiveProjectKey,
+                              onChange: (v) {
+                                if (v != null) {
+                                  setState(() => _projectKey = v);
+                                }
+                              },
+                            ),
+                            children: [
+                              for (final o in projectOptions)
+                                FSelectItem(title: Text(o.label), value: o.key),
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '绑定项目',
+                                style: theme.typography.body.sm.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.softCard,
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusSm,
+                                  ),
+                                  border: Border.all(
+                                    color: tokens.borderSubtle,
+                                  ),
+                                ),
+                                child: Text(
+                                  '暂无可选项目，请切换为全局作用域',
+                                  style: theme.typography.body.xs.copyWith(
+                                    color: tokens.textTertiary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Section 1: 基本信息
+                        const _SectionLabel('基本信息'),
+                        const SizedBox(height: 8),
+                        _responsivePair(
+                          isNarrow: isNarrow,
+                          firstFlex: 6,
+                          secondFlex: 5,
+                          first: FTextField(
+                            key: const Key('hooks.editor.name'),
+                            enabled: !isSaving,
+                            control: FTextFieldControl.managed(
+                              controller: _nameCtrl,
+                            ),
+                            label: const Text('显示名称'),
+                            hint: '例如：验收后清理工作区',
+                          ),
+                          second: FTextField(
+                            key: const Key('hooks.editor.id'),
+                            enabled: !isSaving,
+                            control: FTextFieldControl.managed(
+                              controller: _idCtrl,
+                            ),
+                            label: Text(hookIdLabel),
+                            hint: '例如：superagent-cleanup',
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Section 2: 触发范围与时机
+                        const _SectionLabel('触发范围与时机'),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: tokens.card,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusMd,
+                            ),
+                            border: Border.all(color: tokens.borderSubtle),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_scope == 'project')
+                                _responsivePair(
+                                  isNarrow: isNarrow,
+                                  gap: 12,
+                                  first: scopeSelect,
+                                  second: projectField,
+                                )
+                              else
+                                scopeSelect,
+                              const SizedBox(height: 14),
+                              const AppDivider(),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Text(
+                                    '触发时机',
+                                    style: theme.typography.body.sm.copyWith(
+                                      fontWeight: FontWeight.w500,
+                                      color: tokens.textPrimary,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  Text(
+                                    '至少选一项',
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: tokens.textTertiary,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              _responsivePair(
+                                isNarrow: isNarrow,
+                                gap: 10,
+                                first: _TriggerEventTile(
+                                  key: const Key(
+                                    'hooks.editor.event.completed',
+                                  ),
+                                  title: '验收通过后',
+                                  eventCode: 'plan.completed',
+                                  selected: _onCompleted,
+                                  enabled: !isSaving,
+                                  onTap: () => setState(
+                                    () => _onCompleted = !_onCompleted,
+                                  ),
+                                ),
+                                second: _TriggerEventTile(
+                                  key: const Key(
+                                    'hooks.editor.event.cancelled',
+                                  ),
+                                  title: '计划取消后',
+                                  eventCode: 'plan.cancelled',
+                                  selected: _onCancelled,
+                                  enabled: !isSaving,
+                                  onTap: () => setState(
+                                    () => _onCancelled = !_onCancelled,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Section 3: 执行脚本
+                        const _SectionLabel('执行脚本'),
+                        const SizedBox(height: 8),
+                        FTextField.multiline(
+                          key: const Key('hooks.editor.command'),
+                          enabled: !isSaving,
+                          control: FTextFieldControl.managed(
+                            controller: _commandCtrl,
+                          ),
+                          label: const Text('执行命令'),
+                          minLines: 2,
+                          maxLines: 5,
+                          hint: './scripts/clean-workspace.sh --context "\$SA_HOOK_CONTEXT_FILE"',
+                          style: .delta(
+                            contentTextStyle: .delta([
+                              .all(.delta(fontFamily: 'monospace')),
+                            ]),
+                            hintTextStyle: .delta([
+                              .all(.delta(fontFamily: 'monospace')),
+                            ]),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 1.5),
+                              child: Icon(
+                                FLucideIcons.info,
+                                size: 12,
+                                color: tokens.textTertiary,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '环境变量与目标工作区列表通过 SA_HOOK_CONTEXT_FILE 传入脚本。',
+                                style: theme.typography.body.xs.copyWith(
+                                  color: tokens.textTertiary,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Section 4: Collapsible 高级选项
+                        Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            key: const Key('hooks.editor.advancedToggle'),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusSm,
+                            ),
+                            onTap: () =>
+                                setState(() => _advancedOpen = !_advancedOpen),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  AnimatedDisclosureChevron(
+                                    expanded: _advancedOpen,
+                                    size: 14,
+                                    color: tokens.textTertiary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      '高级选项 · 目录 $cwdSummary · ${timeoutSummary}s · 优先级 $prioritySummary · $visibilitySummary',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.typography.body.xs.copyWith(
+                                        fontWeight: FontWeight.w500,
+                                        color: tokens.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        AnimatedDisclosure(
+                          expanded: _advancedOpen,
+                          builder: (_) => Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: tokens.softCard,
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusMd,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  FTextField(
+                                    key: const Key('hooks.editor.cwd'),
+                                    enabled: !isSaving,
+                                    control: FTextFieldControl.managed(
+                                      controller: _cwdCtrl,
+                                      onChange: (_) => setState(() {}),
+                                    ),
+                                    label: const Text('工作目录'),
+                                    description: const Text(
+                                      '支持 project、hub_dir 或本机绝对路径',
+                                    ),
+                                    hint: 'project',
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _responsivePair(
+                                    isNarrow: isNarrow,
+                                    first: FTextField(
+                                      key: const Key('hooks.editor.timeout'),
+                                      enabled: !isSaving,
+                                      control: FTextFieldControl.managed(
+                                        controller: _timeoutCtrl,
+                                        onChange: (_) => setState(() {}),
+                                      ),
+                                      label: const Text('超时时间（秒）'),
+                                      hint: '60',
+                                      keyboardType: TextInputType.number,
+                                    ),
+                                    second: FTextField(
+                                      key: const Key('hooks.editor.priority'),
+                                      enabled: !isSaving,
+                                      control: FTextFieldControl.managed(
+                                        controller: _priorityCtrl,
+                                        onChange: (_) => setState(() {}),
+                                      ),
+                                      label: const Text('优先级'),
+                                      hint: '100',
+                                      keyboardType: TextInputType.number,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  FSelect<String>(
+                                    key: const Key('hooks.editor.visibility'),
+                                    label: const Text('执行回执可见性'),
+                                    enabled: !isSaving,
+                                    items: const {
+                                      '回执摘要（默认）': 'summary',
+                                      '仅失败时告警': 'on_failure',
+                                      '静默（失败仍告警）': 'silent',
+                                    },
+                                    control: FSelectControl.lifted(
+                                      value: _visibility,
+                                      onChange: (v) {
+                                        if (v != null) {
+                                          setState(() => _visibility = v);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 12),
-        Text('触发时机', style: theme.typography.body.xs),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 14,
-          children: [
-            FCheckbox(
-              value: _onCompleted,
-              label: const Text('验收通过后（plan.completed）'),
-              onChange: (v) => setState(() => _onCompleted = v),
+              ),
             ),
-            FCheckbox(
-              value: _onCancelled,
-              label: const Text('计划取消后（plan.cancelled）'),
-              onChange: (v) => setState(() => _onCancelled = v),
+
+            // Fixed Footer
+            const AppDivider(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (errorText != null) ...[
+                    Container(
+                      key: const Key('hooks.editor.error'),
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.dangerSurface,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusSm,
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 1),
+                            child: Icon(
+                              FLucideIcons.circleAlert,
+                              size: 14,
+                              color: tokens.dangerText,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              errorText,
+                              style: theme.typography.body.xs.copyWith(
+                                color: tokens.dangerText,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      FButton(
+                        key: const Key('hooks.editor.cancel'),
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: isSaving ? null : widget.onCancel,
+                        child: const Text('取消'),
+                      ),
+                      const SizedBox(width: 8),
+                      FButton(
+                        key: const Key('hooks.editor.save'),
+                        variant: FButtonVariant.primary,
+                        size: FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: isSaving ? null : _submit,
+                        child: Text(isSaving ? '保存中…' : (isEdit ? '保存' : '创建')),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Text(
-          '执行命令（环境变量与目标工作区列表见 SA_HOOK_CONTEXT_FILE）',
-          style: theme.typography.body.xs,
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  final String text;
+
+  const _SectionLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: context.theme.typography.body.xs.copyWith(
+        fontWeight: FontWeight.w600,
+        color: context.visualTokens.textSecondary,
+        letterSpacing: 0.2,
+      ),
+    );
+  }
+}
+
+class _TriggerEventTile extends StatelessWidget {
+  final String title;
+  final String eventCode;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _TriggerEventTile({
+    super.key,
+    required this.title,
+    required this.eventCode,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final borderRadius = BorderRadius.circular(AppVisualTokens.radiusSm);
+
+    return FocusableInteractiveControl(
+      enabled: enabled,
+      onTap: onTap,
+      selected: selected,
+      borderRadius: borderRadius,
+      semanticLabel: '$title（$eventCode）',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? tokens.softCard : Colors.transparent,
+          borderRadius: borderRadius,
+          border: Border.all(
+            color: selected
+                ? theme.colors.primary.withValues(alpha: 0.45)
+                : tokens.borderSubtle,
+          ),
         ),
-        const SizedBox(height: 4),
-        FTextField.multiline(
-          key: const Key('hooks.editor.command'),
-          control: FTextFieldControl.managed(controller: _commandCtrl),
-          minLines: 2,
-          maxLines: 4,
-          hint:
-              './scripts/clean-workspace.sh --context "\$SA_HOOK_CONTEXT_FILE"',
-        ),
-        const SizedBox(height: 12),
-        Row(
+        child: Row(
           children: [
+            IgnorePointer(
+              child: ExcludeFocus(
+                child: FCheckbox(value: selected, onChange: (_) {}),
+              ),
+            ),
+            const SizedBox(width: 8),
             Expanded(
-              flex: 2,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    '工作目录 (project / hub_dir / 路径)',
-                    style: theme.typography.body.xs,
-                  ),
-                  const SizedBox(height: 4),
-                  FTextField(
-                    key: const Key('hooks.editor.cwd'),
-                    control: FTextFieldControl.managed(controller: _cwdCtrl),
-                    hint: 'project',
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('超时 (秒)', style: theme.typography.body.xs),
-                  const SizedBox(height: 4),
-                  FTextField(
-                    control: FTextFieldControl.managed(
-                      controller: _timeoutCtrl,
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.sm.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: tokens.textPrimary,
                     ),
-                    hint: '60',
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('优先级', style: theme.typography.body.xs),
-                  const SizedBox(height: 4),
-                  FTextField(
-                    control: FTextFieldControl.managed(
-                      controller: _priorityCtrl,
+                  const SizedBox(height: 1),
+                  Text(
+                    eventCode,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      color: tokens.textTertiary,
                     ),
-                    hint: '100',
                   ),
                 ],
               ),
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Text('可见性：', style: theme.typography.body.xs),
-            const SizedBox(width: 8),
-            for (final opt in const [
-              ('summary', '回执摘要'),
-              ('on_failure', '仅失败告警'),
-              ('silent', '静默（失败仍告警）'),
-            ])
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: FButton(
-                  variant: _visibility == opt.$1
-                      ? FButtonVariant.secondary
-                      : FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() => _visibility = opt.$1),
-                  child: Text(opt.$2),
-                ),
-              ),
-          ],
-        ),
-        if (errorText != null) ...[
-          const SizedBox(height: 10),
-          Container(
-            key: const Key('hooks.editor.error'),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: tokens.dangerSurface,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              errorText,
-              style: theme.typography.body.xs.copyWith(
-                color: tokens.dangerText,
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            FButton(
-              key: const Key('hooks.editor.cancel'),
-              variant: FButtonVariant.outline,
-              mainAxisSize: MainAxisSize.min,
-              onPress: isSaving ? null : widget.onCancel,
-              child: const Text('取消'),
-            ),
-            const SizedBox(width: 8),
-            FButton(
-              key: const Key('hooks.editor.save'),
-              variant: FButtonVariant.primary,
-              mainAxisSize: MainAxisSize.min,
-              onPress: isSaving ? null : _submit,
-              child: Text(isSaving ? '保存中…' : (isEdit ? '保存' : '创建')),
-            ),
-          ],
-        ),
-      ],
+      ),
     );
   }
 }

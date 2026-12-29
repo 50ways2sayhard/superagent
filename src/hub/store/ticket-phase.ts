@@ -214,9 +214,11 @@ export function loadBulkPhasePreload(
     }
   }
 
+  const liveIds = liveRows.map((r) => r.id)
   const state = shared?.state ?? listStateByPrefixes(c.db, PHASE_STATE_PREFIXES)
   const pendingRoleCardTickets = listPendingRoleCardTicketIds(c.db)
-  const latestAssignments = shared?.latestAssignments ?? listLatestAssignmentSummariesByTicket(c.db)
+  const latestAssignments =
+    shared?.latestAssignments ?? listLatestAssignmentSummariesByTicket(c.db, liveIds)
   const activeAssignments = listActiveAssignmentStatusSets(c.db)
   const queuedHandbackTickets = listQueuedHandbackTicketIds(c.db)
   const pendingProposals = listPendingProposalsBySourceTicket(c.db, c.now())

@@ -1,10 +1,37 @@
 #!/usr/bin/env node
 // Standalone ESM JSON-RPC 2.0 stdio MCP server fixture for unit & E2E tests.
 // Reads state JSON from FAKE_MCP_STATE_FILE (or argv[2]).
-import { readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const stateFile = process.env.FAKE_MCP_STATE_FILE || process.argv[2]
+const sigtermDelayMs = Number(process.env.FAKE_MCP_SIGTERM_DELAY_MS || 0)
+const concurrencyLogFile = process.env.FAKE_MCP_CONCURRENCY_LOG_FILE
+const mcpId = process.env.FAKE_MCP_ID || String(process.pid)
+function appendConcurrencyEvent(phase, event) {
+  if (concurrencyLogFile) {
+    appendFileSync(
+      concurrencyLogFile,
+      `${JSON.stringify({ phase, id: mcpId, pid: process.pid, event, at: Date.now() })}\n`,
+      'utf8',
+    )
+  }
+}
+if (sigtermDelayMs > 0) {
+  let exiting = false
+  // Prevent stdin EOF (sent right before SIGTERM in McpClient.close) from racing the SIGTERM handler.
+  const keepAlive = setInterval(() => {}, 60_000)
+  process.on('SIGTERM', () => {
+    if (exiting) return
+    exiting = true
+    appendConcurrencyEvent('sigterm', 'enter')
+    setTimeout(() => {
+      clearInterval(keepAlive)
+      appendConcurrencyEvent('sigterm', 'exit')
+      process.exit(0)
+    }, sigtermDelayMs)
+  })
+}
 
 function readState() {
   if (!stateFile) {

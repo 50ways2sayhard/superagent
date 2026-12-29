@@ -39,109 +39,113 @@ async function freePort(): Promise<number> {
   return port
 }
 
-test('superagent daemon start/status/restart/stop lifecycle with health readiness', async (t) => {
-  const home = tempDir('sa-daemon-home-')
-  const dir = join(home, '.superagent')
-  const port = await freePort()
-  const env = {
-    HOME: home,
-    SA_CLIENT_CONFIG: join(dir, 'client.json'),
-    SA_INIT_NO_MAIN_SESSION: '1',
-  }
+test(
+  'superagent daemon start/status/restart/stop lifecycle with health readiness',
+  { timeout: 30_000 },
+  async (t) => {
+    const home = tempDir('sa-daemon-home-')
+    const dir = join(home, '.superagent')
+    const port = await freePort()
+    const env = {
+      HOME: home,
+      SA_CLIENT_CONFIG: join(dir, 'client.json'),
+      SA_INIT_NO_MAIN_SESSION: '1',
+    }
 
-  t.after(async () => {
-    await sa(['daemon', 'stop', '--dir', dir], env)
-  })
+    t.after(async () => {
+      await sa(['daemon', 'stop', '--dir', dir], env)
+    })
 
-  const init = await sa(
-    ['init', '--dir', dir, '--port', String(port), '--no-start', '--no-project', '--json'],
-    env,
-  )
-  assert.equal(init.code, 0, init.err)
-
-  // Stopped before start (--json returns 0 with running: false; plain status exits 1).
-  const before = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
-  assert.equal(before.code, 0, before.err)
-  const beforeBody = JSON.parse(before.out)
-  assert.equal(beforeBody.running, false)
-  assert.equal(beforeBody.port, port)
-  const beforePlain = await sa(['daemon', 'status', '--dir', dir], env)
-  assert.equal(beforePlain.code, 1)
-
-  // Start waits until /api/v1/health is live.
-  const started = await sa(['daemon', 'start', '--dir', dir, '--json'], env)
-  assert.equal(started.code, 0, started.err)
-  const startBody = JSON.parse(started.out)
-  assert.equal(startBody.running, true)
-  assert.equal(startBody.alreadyRunning, false)
-  assert.equal(startBody.managed, true)
-  assert.equal(startBody.external, false)
-  assert.equal(startBody.port, port)
-  assert.equal(startBody.hubUrl, `http://127.0.0.1:${port}`)
-  assert.ok(Number.isInteger(startBody.pid) && startBody.pid > 0)
-
-  const healthRes = await fetch(`${startBody.hubUrl}/api/v1/health`)
-  assert.equal(healthRes.status, 200)
-  const healthBody = (await healthRes.json()) as {
-    service: string
-    ok: boolean
-    pid: number
-    commit: string | null
-    dirty: boolean
-    startedAt: number
-  }
-  assert.equal(healthBody.service, 'superagent-hub')
-  assert.equal(healthBody.pid, startBody.pid)
-  // The served hub runs from this checkout, so it reports the commit it loaded at boot.
-  const head = await new Promise<string>((done) => {
-    execFile(
-      'git',
-      ['rev-parse', 'HEAD'],
-      { cwd: resolve(import.meta.dirname, '../..') },
-      (err, out) => done(err ? '' : out.trim()),
+    const init = await sa(
+      ['init', '--dir', dir, '--port', String(port), '--no-start', '--no-project', '--json'],
+      env,
     )
-  })
-  assert.equal(healthBody.commit, head || null)
-  assert.equal(typeof healthBody.dirty, 'boolean')
-  assert.ok(Number.isInteger(healthBody.startedAt))
+    assert.equal(init.code, 0, init.err)
 
-  // Idempotent start while already running.
-  const again = await sa(['daemon', 'start', '--dir', dir, '--json'], env)
-  assert.equal(again.code, 0, again.err)
-  const againBody = JSON.parse(again.out)
-  assert.equal(againBody.alreadyRunning, true)
-  assert.equal(againBody.pid, startBody.pid)
+    // Stopped before start (--json returns 0 with running: false; plain status exits 1).
+    const before = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
+    assert.equal(before.code, 0, before.err)
+    const beforeBody = JSON.parse(before.out)
+    assert.equal(beforeBody.running, false)
+    assert.equal(beforeBody.port, port)
+    const beforePlain = await sa(['daemon', 'status', '--dir', dir], env)
+    assert.equal(beforePlain.code, 1)
 
-  // Status reports managed running.
-  const st = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
-  assert.equal(st.code, 0, st.err)
-  const stBody = JSON.parse(st.out)
-  assert.equal(stBody.running, true)
-  assert.equal(stBody.managed, true)
-  assert.equal(stBody.external, false)
-  assert.equal(stBody.pid, startBody.pid)
+    // Start waits until /api/v1/health is live.
+    const started = await sa(['daemon', 'start', '--dir', dir, '--json'], env)
+    assert.equal(started.code, 0, started.err)
+    const startBody = JSON.parse(started.out)
+    assert.equal(startBody.running, true)
+    assert.equal(startBody.alreadyRunning, false)
+    assert.equal(startBody.managed, true)
+    assert.equal(startBody.external, false)
+    assert.equal(startBody.port, port)
+    assert.equal(startBody.hubUrl, `http://127.0.0.1:${port}`)
+    assert.ok(Number.isInteger(startBody.pid) && startBody.pid > 0)
 
-  // Restart replaces the process with a fresh healthy PID.
-  const restarted = await sa(['daemon', 'restart', '--dir', dir, '--json'], env)
-  assert.equal(restarted.code, 0, restarted.err)
-  const restartBody = JSON.parse(restarted.out)
-  assert.equal(restartBody.running, true)
-  assert.equal(restartBody.restarted, true)
-  assert.equal(restartBody.managed, true)
-  assert.notEqual(restartBody.pid, startBody.pid)
+    const healthRes = await fetch(`${startBody.hubUrl}/api/v1/health`)
+    assert.equal(healthRes.status, 200)
+    const healthBody = (await healthRes.json()) as {
+      service: string
+      ok: boolean
+      pid: number
+      commit: string | null
+      dirty: boolean
+      startedAt: number
+    }
+    assert.equal(healthBody.service, 'superagent-hub')
+    assert.equal(healthBody.pid, startBody.pid)
+    // The served hub runs from this checkout, so it reports the commit it loaded at boot.
+    const head = await new Promise<string>((done) => {
+      execFile(
+        'git',
+        ['rev-parse', 'HEAD'],
+        { cwd: resolve(import.meta.dirname, '../..') },
+        (err, out) => done(err ? '' : out.trim()),
+      )
+    })
+    assert.equal(healthBody.commit, head || null)
+    assert.equal(typeof healthBody.dirty, 'boolean')
+    assert.ok(Number.isInteger(healthBody.startedAt))
 
-  // Stop terminates managed daemon cleanly.
-  const stopped = await sa(['daemon', 'stop', '--dir', dir, '--json'], env)
-  assert.equal(stopped.code, 0, stopped.err)
-  const stopBody = JSON.parse(stopped.out)
-  assert.equal(stopBody.stopped, true)
-  assert.equal(stopBody.wasRunning, true)
-  assert.equal(stopBody.pid, restartBody.pid)
+    // Idempotent start while already running.
+    const again = await sa(['daemon', 'start', '--dir', dir, '--json'], env)
+    assert.equal(again.code, 0, again.err)
+    const againBody = JSON.parse(again.out)
+    assert.equal(againBody.alreadyRunning, true)
+    assert.equal(againBody.pid, startBody.pid)
 
-  const after = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
-  assert.equal(after.code, 0, after.err)
-  assert.equal(JSON.parse(after.out).running, false)
-})
+    // Status reports managed running.
+    const st = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
+    assert.equal(st.code, 0, st.err)
+    const stBody = JSON.parse(st.out)
+    assert.equal(stBody.running, true)
+    assert.equal(stBody.managed, true)
+    assert.equal(stBody.external, false)
+    assert.equal(stBody.pid, startBody.pid)
+
+    // Restart replaces the process with a fresh healthy PID.
+    const restarted = await sa(['daemon', 'restart', '--dir', dir, '--json'], env)
+    assert.equal(restarted.code, 0, restarted.err)
+    const restartBody = JSON.parse(restarted.out)
+    assert.equal(restartBody.running, true)
+    assert.equal(restartBody.restarted, true)
+    assert.equal(restartBody.managed, true)
+    assert.notEqual(restartBody.pid, startBody.pid)
+
+    // Stop terminates managed daemon cleanly.
+    const stopped = await sa(['daemon', 'stop', '--dir', dir, '--json'], env)
+    assert.equal(stopped.code, 0, stopped.err)
+    const stopBody = JSON.parse(stopped.out)
+    assert.equal(stopBody.stopped, true)
+    assert.equal(stopBody.wasRunning, true)
+    assert.equal(stopBody.pid, restartBody.pid)
+
+    const after = await sa(['daemon', 'status', '--dir', dir, '--json'], env)
+    assert.equal(after.code, 0, after.err)
+    assert.equal(JSON.parse(after.out).running, false)
+  },
+)
 
 test('daemon detects externally running Hub without spawning or killing it', async (t) => {
   const h = await clientHub(t)
@@ -202,38 +206,42 @@ test('daemon start fails fast on port conflict or broken hub.yaml', async (t) =>
   assert.match(bad.err, /mode was removed in v0\.6/i)
 })
 
-test('daemon start fails with port-mismatch error when managed daemon runs on a different port', async (t) => {
-  const home = tempDir('sa-daemon-mismatch-')
-  const dir = join(home, '.superagent')
-  const portA = await freePort()
-  const portB = await freePort()
-  const env = {
-    HOME: home,
-    SA_CLIENT_CONFIG: join(dir, 'client.json'),
-    SA_INIT_NO_MAIN_SESSION: '1',
-  }
+test(
+  'daemon start fails with port-mismatch error when managed daemon runs on a different port',
+  { timeout: 30_000 },
+  async (t) => {
+    const home = tempDir('sa-daemon-mismatch-')
+    const dir = join(home, '.superagent')
+    const portA = await freePort()
+    const portB = await freePort()
+    const env = {
+      HOME: home,
+      SA_CLIENT_CONFIG: join(dir, 'client.json'),
+      SA_INIT_NO_MAIN_SESSION: '1',
+    }
 
-  t.after(async () => {
-    await sa(['daemon', 'stop', '--dir', dir], env)
-  })
+    t.after(async () => {
+      await sa(['daemon', 'stop', '--dir', dir], env)
+    })
 
-  const init = await sa(
-    ['init', '--dir', dir, '--port', String(portA), '--no-start', '--no-project', '--json'],
-    env,
-  )
-  assert.equal(init.code, 0, init.err)
+    const init = await sa(
+      ['init', '--dir', dir, '--port', String(portA), '--no-start', '--no-project', '--json'],
+      env,
+    )
+    assert.equal(init.code, 0, init.err)
 
-  const started = await sa(['daemon', 'start', '--dir', dir, '--json'], env)
-  assert.equal(started.code, 0, started.err)
+    const started = await sa(['daemon', 'start', '--dir', dir, '--json'], env)
+    assert.equal(started.code, 0, started.err)
 
-  const mismatch = await sa(
-    ['daemon', 'start', '--dir', dir, '--port', String(portB), '--json'],
-    env,
-  )
-  assert.notEqual(mismatch.code, 0)
-  assert.match(mismatch.err, /port mismatch|not responding on port/i)
-  assert.match(mismatch.err, new RegExp(`--port ${portB}`))
-})
+    const mismatch = await sa(
+      ['daemon', 'start', '--dir', dir, '--port', String(portB), '--json'],
+      env,
+    )
+    assert.notEqual(mismatch.code, 0)
+    assert.match(mismatch.err, /port mismatch|not responding on port/i)
+    assert.match(mismatch.err, new RegExp(`--port ${portB}`))
+  },
+)
 
 test('daemon stop and restart accurately report external Hub without killing it', async (t) => {
   const h = await clientHub(t)
@@ -313,66 +321,70 @@ test('stopManaged and daemon stop refuse to kill an unrelated process from a sta
   assert.equal(pidAlive(unrelated.pid), true)
 })
 
-test('daemon restart checks target port before stopping a healthy managed Hub', async (t) => {
-  const home = tempDir('sa-daemon-restart-port-check-')
-  const dir = join(home, '.superagent')
-  const managedPort = await freePort()
-  const env = {
-    HOME: home,
-    SA_CLIENT_CONFIG: join(dir, 'client.json'),
-    SA_INIT_NO_MAIN_SESSION: '1',
-  }
+test(
+  'daemon restart checks target port before stopping a healthy managed Hub',
+  { timeout: 30_000 },
+  async (t) => {
+    const home = tempDir('sa-daemon-restart-port-check-')
+    const dir = join(home, '.superagent')
+    const managedPort = await freePort()
+    const env = {
+      HOME: home,
+      SA_CLIENT_CONFIG: join(dir, 'client.json'),
+      SA_INIT_NO_MAIN_SESSION: '1',
+    }
 
-  t.after(async () => {
-    await sa(['daemon', 'stop', '--dir', dir], env)
-  })
+    t.after(async () => {
+      await sa(['daemon', 'stop', '--dir', dir], env)
+    })
 
-  const init = await sa(
-    ['init', '--dir', dir, '--port', String(managedPort), '--no-start', '--no-project', '--json'],
-    env,
-  )
-  assert.equal(init.code, 0, init.err)
+    const init = await sa(
+      ['init', '--dir', dir, '--port', String(managedPort), '--no-start', '--no-project', '--json'],
+      env,
+    )
+    assert.equal(init.code, 0, init.err)
 
-  const started = await sa(['daemon', 'start', '--dir', dir, '--json'], env)
-  assert.equal(started.code, 0, started.err)
-  const managedPid = JSON.parse(started.out).pid as number
+    const started = await sa(['daemon', 'start', '--dir', dir, '--json'], env)
+    assert.equal(started.code, 0, started.err)
+    const managedPid = JSON.parse(started.out).pid as number
 
-  // 1. Target port occupied by a different external Hub -> abort without stopping managed Hub.
-  const externalHub = await clientHub(t)
-  const externalPort = Number(new URL(externalHub.url).port)
+    // 1. Target port occupied by a different external Hub -> abort without stopping managed Hub.
+    const externalHub = await clientHub(t)
+    const externalPort = Number(new URL(externalHub.url).port)
 
-  const restartExt = await sa(
-    ['daemon', 'restart', '--dir', dir, '--port', String(externalPort), '--json'],
-    env,
-  )
-  assert.notEqual(restartExt.code, 0)
-  const restartExtJson = JSON.parse(restartExt.out)
-  assert.equal(restartExtJson.restarted, false)
-  assert.equal(restartExtJson.external, true)
-  assert.equal(pidAlive(managedPid), true)
-  const managedHealth1 = await probeHealth(managedPort)
-  assert.equal(managedHealth1.ok, true)
-  assert.equal(managedHealth1.pid, managedPid)
+    const restartExt = await sa(
+      ['daemon', 'restart', '--dir', dir, '--port', String(externalPort), '--json'],
+      env,
+    )
+    assert.notEqual(restartExt.code, 0)
+    const restartExtJson = JSON.parse(restartExt.out)
+    assert.equal(restartExtJson.restarted, false)
+    assert.equal(restartExtJson.external, true)
+    assert.equal(pidAlive(managedPid), true)
+    const managedHealth1 = await probeHealth(managedPort)
+    assert.equal(managedHealth1.ok, true)
+    assert.equal(managedHealth1.pid, managedPid)
 
-  // 2. Target port occupied by an unrelated HTTP service -> abort without stopping managed Hub.
-  const other = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/plain' }).end('not superagent')
-  })
-  await new Promise<void>((r) => other.listen(0, '127.0.0.1', () => r()))
-  t.after(() => new Promise<void>((r) => other.close(() => r())))
-  const otherPort = (other.address() as AddressInfo).port
+    // 2. Target port occupied by an unrelated HTTP service -> abort without stopping managed Hub.
+    const other = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' }).end('not superagent')
+    })
+    await new Promise<void>((r) => other.listen(0, '127.0.0.1', () => r()))
+    t.after(() => new Promise<void>((r) => other.close(() => r())))
+    const otherPort = (other.address() as AddressInfo).port
 
-  const restartOther = await sa(
-    ['daemon', 'restart', '--dir', dir, '--port', String(otherPort), '--json'],
-    env,
-  )
-  assert.notEqual(restartOther.code, 0)
-  assert.match(restartOther.err, /already in use by another service/i)
-  assert.equal(pidAlive(managedPid), true)
-  const managedHealth2 = await probeHealth(managedPort)
-  assert.equal(managedHealth2.ok, true)
-  assert.equal(managedHealth2.pid, managedPid)
-})
+    const restartOther = await sa(
+      ['daemon', 'restart', '--dir', dir, '--port', String(otherPort), '--json'],
+      env,
+    )
+    assert.notEqual(restartOther.code, 0)
+    assert.match(restartOther.err, /already in use by another service/i)
+    assert.equal(pidAlive(managedPid), true)
+    const managedHealth2 = await probeHealth(managedPort)
+    assert.equal(managedHealth2.ok, true)
+    assert.equal(managedHealth2.pid, managedPid)
+  },
+)
 
 test('pidAlive treats POSIX zombie (Z) processes as exited so stopManaged does not stall', async (t) => {
   if (process.platform !== 'linux') {

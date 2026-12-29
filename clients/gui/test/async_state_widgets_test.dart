@@ -1237,5 +1237,137 @@ void main() {
         await tester.pump(const Duration(seconds: 7));
       },
     );
+
+    testWidgets(
+      'HubServiceSettingsStage shows loading state, hides static default badges on fetchHubSettings failure, and recovers to editable selectors on retry',
+      (tester) async {
+        final firstLoad =
+            Completer<
+              ({
+                int autoArchiveDays,
+                String controlConfirmMode,
+                bool configurable,
+              })
+            >();
+        var attempts = 0;
+        final fake = FakeTransport(
+          user: const HubUser(login: 'admin', admin: true),
+        );
+        fake.autoArchiveConfigurable = true;
+        fake.onHubSettings = () {
+          attempts += 1;
+          if (attempts == 1) {
+            return firstLoad.future;
+          }
+          return Future.value((
+            autoArchiveDays: 14,
+            controlConfirmMode: 'strict',
+            configurable: true,
+          ));
+        };
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final layout = ShellLayoutCubit();
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          await layout.close();
+          await gov.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-admin',
+          ),
+        );
+        await _until(conn, (s) => s.isConnected);
+        await _until(gov, (s) => !s.isLoading);
+        layout.selectSection(NavSection.hubService);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: gov),
+              BlocProvider.value(value: layout),
+            ],
+            child: _wrapThemed(
+              child: SettingsStage(
+                layout: layout.state,
+                conn: conn.state,
+                gov: gov.state,
+                sizeClass: WindowSizeClass.expanded,
+                scrollControllerFor: (_) => scrollController,
+                onStartChatWithProject: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // While initial fetch is pending, loading indicator renders instead of default badges.
+        expect(
+          find.byKey(const Key('shell.settings.hubSettingsLoading')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.settings.autoArchiveBadge')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.settings.confirmModeBadge')),
+          findsNothing,
+        );
+
+        // Fail initial fetch -> inline AsyncErrorCard appears and static default badges stay hidden.
+        firstLoad.completeError(
+          const SuperAgentApiException(
+            503,
+            'network error: connection refused',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.settings.hubSettingsError')),
+          findsOneWidget,
+        );
+        expect(find.byType(AsyncErrorCard), findsOneWidget);
+        expect(find.text('无法连接到 Hub，请检查服务是否正在运行'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.settings.autoArchiveBadge')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.settings.confirmModeBadge')),
+          findsNothing,
+        );
+
+        // Retry succeeds -> editable admin FSelect controls appear.
+        await tester.tap(
+          find.byKey(const Key('shell.settings.hubSettingsRetry')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(attempts, 2);
+        expect(
+          find.byKey(const Key('shell.settings.hubSettingsError')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.settings.autoArchiveSelect')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.settings.confirmModeSelect')),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }

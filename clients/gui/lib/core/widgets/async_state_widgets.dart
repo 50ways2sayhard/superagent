@@ -282,32 +282,29 @@ class DetailBackHeader extends StatelessWidget {
   }
 }
 
-/// Shared structured loading skeleton for detail panes (such as Plan Detail).
+/// Reusable pulse opacity wrapper for loading skeletons.
 ///
-/// Renders tonal placeholder blocks derived from [AppVisualTokens] with an
-/// optional top header containing a back-to-list button so users can cancel
-/// out of a slow detail load immediately. Repeating pulse motion is gated by
-/// [shouldRunRepeatingMotion] so reduced-motion users and widget tests remain
-/// calm and `pumpAndSettle`-safe.
-class DetailLoadingSkeleton extends StatefulWidget {
-  final String? title;
-  final VoidCallback? onBack;
-  final String backLabel;
-  final Key? backButtonKey;
+/// Repeating pulse motion is gated by [shouldRunRepeatingMotion] so
+/// reduced-motion users and widget tests remain calm and `pumpAndSettle`-safe.
+class SkeletonPulse extends StatefulWidget {
+  final Widget child;
+  final double minOpacity;
+  final double maxOpacity;
+  final Duration duration;
 
-  const DetailLoadingSkeleton({
+  const SkeletonPulse({
     super.key,
-    this.title,
-    this.onBack,
-    this.backLabel = '返回列表',
-    this.backButtonKey,
+    required this.child,
+    this.minOpacity = 0.55,
+    this.maxOpacity = 1.0,
+    this.duration = const Duration(milliseconds: 1200),
   });
 
   @override
-  State<DetailLoadingSkeleton> createState() => _DetailLoadingSkeletonState();
+  State<SkeletonPulse> createState() => _SkeletonPulseState();
 }
 
-class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
+class _SkeletonPulseState extends State<SkeletonPulse>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
 
@@ -316,7 +313,7 @@ class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1200),
+      duration: widget.duration,
       value: 0.5,
     );
   }
@@ -324,6 +321,19 @@ class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _syncAnimation(context);
+  }
+
+  @override
+  void didUpdateWidget(covariant SkeletonPulse oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.duration != widget.duration) {
+      _controller.duration = widget.duration;
+    }
+    _syncAnimation(context);
+  }
+
+  void _syncAnimation(BuildContext context) {
     if (shouldRunRepeatingMotion(context)) {
       if (!_controller.isAnimating) {
         _controller.repeat(reverse: true);
@@ -344,6 +354,236 @@ class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
 
   @override
   Widget build(BuildContext context) {
+    final span = widget.maxOpacity - widget.minOpacity;
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final opacity = (widget.minOpacity + (_controller.value * span)).clamp(
+          0.0,
+          1.0,
+        );
+        return Opacity(opacity: opacity, child: child);
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Tonal rounded skeleton bar derived from [AppVisualTokens].
+class SkeletonBar extends StatelessWidget {
+  final double width;
+  final double height;
+  final double borderRadius;
+  final AppVisualTokens? tokens;
+
+  const SkeletonBar({
+    super.key,
+    required this.width,
+    required this.height,
+    this.borderRadius = AppVisualTokens.radiusXs,
+    this.tokens,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedTokens = tokens ?? context.visualTokens;
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: resolvedTokens.softCard,
+        borderRadius: BorderRadius.circular(borderRadius),
+      ),
+    );
+  }
+}
+
+/// Reserved-dimension skeleton placeholder for KPI metric values.
+///
+/// Preserves the vertical height of a single-line KPI figure so cards do not
+/// shift when async totals arrive.
+class KpiValueSkeleton extends StatelessWidget {
+  final double width;
+  final double barHeight;
+  final double reservedHeight;
+
+  const KpiValueSkeleton({
+    super.key,
+    this.width = 92,
+    this.barHeight = 16,
+    this.reservedHeight = 22,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: SkeletonPulse(
+        child: SizedBox(
+          height: reservedHeight,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: SkeletonBar(width: width, height: barHeight),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared structured loading skeleton for Governance list/card stages.
+///
+/// Renders tonal placeholder cards derived from [AppVisualTokens] and wrapped
+/// in [SkeletonPulse]. Use [dense] for compact sidebar-style lists (such as
+/// Cron jobs and local Skills).
+class StageListSkeleton extends StatelessWidget {
+  final int itemCount;
+  final bool dense;
+  final EdgeInsetsGeometry? padding;
+
+  const StageListSkeleton({
+    super.key,
+    this.itemCount = 3,
+    this.dense = false,
+    this.padding,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    final list = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < itemCount; i++) ...[
+          if (i > 0) SizedBox(height: dense ? 6 : 10),
+          Container(
+            padding: EdgeInsets.all(dense ? 10 : 14),
+            decoration: BoxDecoration(
+              color: dense ? tokens.card : tokens.panel,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+              border: Border.all(
+                color: dense ? tokens.hairline : tokens.borderSubtle,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    SkeletonBar(
+                      width: dense
+                          ? (i.isEven ? 116 : 92)
+                          : (i.isEven ? 168 : 136),
+                      height: dense ? 12 : 14,
+                      tokens: tokens,
+                    ),
+                    const Spacer(),
+                    SkeletonBar(
+                      width: dense ? 40 : 54,
+                      height: dense ? 12 : 14,
+                      tokens: tokens,
+                    ),
+                  ],
+                ),
+                SizedBox(height: dense ? 8 : 10),
+                SkeletonBar(
+                  width: dense ? (i.isEven ? 160 : 128) : double.infinity,
+                  height: dense ? 10 : 12,
+                  tokens: tokens,
+                ),
+                if (!dense) ...[
+                  const SizedBox(height: 6),
+                  SkeletonBar(
+                    width: i.isEven ? 220 : 180,
+                    height: 11,
+                    tokens: tokens,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+
+    final content = padding == null
+        ? list
+        : Padding(padding: padding!, child: list);
+
+    return ExcludeSemantics(child: SkeletonPulse(child: content));
+  }
+}
+
+/// Shared async loading guard for list/card sections.
+///
+/// Renders [loadingBuilder] (or [StageListSkeleton] by default) only while
+/// [isLoading] is `true` and [isEmpty] is `true`, so background refreshes
+/// preserve already-loaded interactive items without blanking them out.
+class AsyncListSection extends StatelessWidget {
+  final bool isLoading;
+  final bool isEmpty;
+  final WidgetBuilder emptyBuilder;
+  final WidgetBuilder contentBuilder;
+  final WidgetBuilder? loadingBuilder;
+  final Key? skeletonKey;
+  final int skeletonItemCount;
+  final bool denseSkeleton;
+
+  const AsyncListSection({
+    super.key,
+    required this.isLoading,
+    required this.isEmpty,
+    required this.emptyBuilder,
+    required this.contentBuilder,
+    this.loadingBuilder,
+    this.skeletonKey,
+    this.skeletonItemCount = 3,
+    this.denseSkeleton = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (isLoading && isEmpty) {
+      if (loadingBuilder != null) {
+        return loadingBuilder!(context);
+      }
+      return StageListSkeleton(
+        key: skeletonKey,
+        itemCount: skeletonItemCount,
+        dense: denseSkeleton,
+      );
+    }
+    if (isEmpty) {
+      return emptyBuilder(context);
+    }
+    return contentBuilder(context);
+  }
+}
+
+/// Shared structured loading skeleton for detail panes (such as Plan Detail).
+///
+/// Renders tonal placeholder blocks derived from [AppVisualTokens] with an
+/// optional top header containing a back-to-list button so users can cancel
+/// out of a slow detail load immediately. Repeating pulse motion is gated by
+/// [shouldRunRepeatingMotion] so reduced-motion users and widget tests remain
+/// calm and `pumpAndSettle`-safe.
+class DetailLoadingSkeleton extends StatelessWidget {
+  final String? title;
+  final VoidCallback? onBack;
+  final String backLabel;
+  final Key? backButtonKey;
+
+  const DetailLoadingSkeleton({
+    super.key,
+    this.title,
+    this.onBack,
+    this.backLabel = '返回列表',
+    this.backButtonKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
 
@@ -353,18 +593,13 @@ class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           DetailBackHeader(
-            title: widget.title,
-            onBack: widget.onBack,
-            backLabel: widget.backLabel,
-            backButtonKey: widget.backButtonKey,
+            title: title,
+            onBack: onBack,
+            backLabel: backLabel,
+            backButtonKey: backButtonKey,
           ),
           Expanded(
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) {
-                final opacity = 0.55 + (_controller.value * 0.45);
-                return Opacity(opacity: opacity, child: child);
-              },
+            child: SkeletonPulse(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
                 child: Column(
@@ -373,11 +608,11 @@ class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
                     // Tab strip placeholder
                     Row(
                       children: [
-                        _SkeletonBar(width: 56, height: 14, tokens: tokens),
+                        SkeletonBar(width: 56, height: 14, tokens: tokens),
                         const SizedBox(width: 18),
-                        _SkeletonBar(width: 56, height: 14, tokens: tokens),
+                        SkeletonBar(width: 56, height: 14, tokens: tokens),
                         const SizedBox(width: 18),
-                        _SkeletonBar(width: 56, height: 14, tokens: tokens),
+                        SkeletonBar(width: 56, height: 14, tokens: tokens),
                       ],
                     ),
                     const SizedBox(height: 20),
@@ -399,23 +634,15 @@ class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _SkeletonBar(
-                              width: 180,
-                              height: 16,
-                              tokens: tokens,
-                            ),
+                            SkeletonBar(width: 180, height: 16, tokens: tokens),
                             const SizedBox(height: 12),
-                            _SkeletonBar(
+                            SkeletonBar(
                               width: double.infinity,
                               height: 12,
                               tokens: tokens,
                             ),
                             const SizedBox(height: 8),
-                            _SkeletonBar(
-                              width: 260,
-                              height: 12,
-                              tokens: tokens,
-                            ),
+                            SkeletonBar(width: 260, height: 12, tokens: tokens),
                           ],
                         ),
                       ),
@@ -439,29 +666,21 @@ class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _SkeletonBar(
-                              width: 140,
-                              height: 14,
-                              tokens: tokens,
-                            ),
+                            SkeletonBar(width: 140, height: 14, tokens: tokens),
                             const SizedBox(height: 14),
-                            _SkeletonBar(
+                            SkeletonBar(
                               width: double.infinity,
                               height: 36,
                               tokens: tokens,
                             ),
                             const SizedBox(height: 10),
-                            _SkeletonBar(
+                            SkeletonBar(
                               width: double.infinity,
                               height: 36,
                               tokens: tokens,
                             ),
                             const SizedBox(height: 10),
-                            _SkeletonBar(
-                              width: 220,
-                              height: 36,
-                              tokens: tokens,
-                            ),
+                            SkeletonBar(width: 220, height: 36, tokens: tokens),
                           ],
                         ),
                       ),
@@ -472,30 +691,6 @@ class _DetailLoadingSkeletonState extends State<DetailLoadingSkeleton>
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SkeletonBar extends StatelessWidget {
-  final double width;
-  final double height;
-  final AppVisualTokens tokens;
-
-  const _SkeletonBar({
-    required this.width,
-    required this.height,
-    required this.tokens,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: width,
-      height: height,
-      decoration: BoxDecoration(
-        color: tokens.softCard,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
     );
   }

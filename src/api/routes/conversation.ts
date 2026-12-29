@@ -73,23 +73,51 @@ async function readConversationWithLongPoll(
   }
 }
 
+function maxInputCursor(inputs: readonly { id: string }[], fallback: number): number {
+  let max = fallback
+  for (const item of inputs) {
+    if (!item.id.startsWith('input:')) continue
+    const id = Number(item.id.slice('input:'.length))
+    if (Number.isInteger(id) && id > max) max = id
+  }
+  return max
+}
+
 function snapshot(
   d: ClientApiDeps,
   ref: string,
   after: number,
   activityAfter?: number,
   includeInputs = false,
+  includeMessages = true,
+  inputsAfter?: number,
 ) {
   const ticket = d.inspect.ticketPollState(ref)
   const why = ticket ? null : d.inspect.why(ref)
   const ticketId = ticket?.id ?? why?.ticketId
   const t = ticket ?? (ticketId ? d.inspect.ticketPollState(ticketId) : undefined)
-  const messages = ticketId ? d.queries.listTicketMessages(ticketId, after) : []
+  const messages = !includeMessages
+    ? []
+    : ticketId
+      ? d.queries.listTicketMessages(ticketId, after)
+      : why?.outcome === 'handled_direct'
+        ? d.queries.listDirectReplyMessages(why.triggerId ?? ref, after)
+        : []
   const activity =
     ticketId && activityAfter !== undefined
       ? d.queries.listTicketActivity(ticketId, activityAfter)
       : []
-  const inputs = includeInputs ? (ticketId ? d.queries.listTicketInputs(ticketId) : []) : undefined
+  const inputs =
+    inputsAfter !== undefined
+      ? ticketId
+        ? d.queries.listTicketInputs(ticketId, inputsAfter)
+        : []
+      : includeInputs
+        ? ticketId
+          ? d.queries.listTicketInputs(ticketId)
+          : []
+        : undefined
+  const inputsCursor = inputs !== undefined ? maxInputCursor(inputs, inputsAfter ?? 0) : undefined
   let settled: boolean
   if (!t) settled = !!why && !['queued', 'accepted', 'unknown'].includes(why.outcome)
   else {
@@ -126,7 +154,7 @@ function snapshot(
     ...(activityAfter !== undefined
       ? { activityCursor: activity.at(-1)?.id ?? activityAfter }
       : {}),
-    ...(inputs !== undefined ? { inputs } : {}),
+    ...(inputs !== undefined ? { inputs, inputsCursor } : {}),
     settled,
   }
 }
@@ -138,12 +166,29 @@ async function pollUpdates(
   waitMs: number,
   activityAfter?: number,
   includeInputs = false,
+  includeMessages = true,
+  inputsAfter?: number,
 ) {
   const deadline = Date.now() + waitMs
   for (;;) {
-    const state = snapshot(d, ref, after, activityAfter, includeInputs)
+    const state = snapshot(
+      d,
+      ref,
+      after,
+      activityAfter,
+      includeInputs,
+      includeMessages,
+      inputsAfter,
+    )
     const remaining = deadline - Date.now()
-    if (state.messages.length > 0 || state.activity.length > 0 || state.settled || remaining <= 0)
+    const hasIncrementalInputs = inputsAfter !== undefined && (state.inputs?.length ?? 0) > 0
+    if (
+      state.messages.length > 0 ||
+      state.activity.length > 0 ||
+      hasIncrementalInputs ||
+      state.settled ||
+      remaining <= 0
+    )
       return state
     await waitForChange(d, remaining, state.ticketId)
   }
@@ -190,7 +235,7 @@ export const conversationRoutes: Record<string, RouteDef> = {
         }
         const req = resolveRequestId(b.requestId)
         if (!req.ok) return fail(400, req.error)
-        const stored = planChannelImages(d, b.images, req.value)
+        const stored = await planChannelImages(d, b.images, req.value)
         if (!stored.ok) return fail(400, stored.error)
         const reply = parseOptionalReplyToId(b.replyToId)
         if (!reply.ok) return fail(400, reply.error)
@@ -283,6 +328,20 @@ export const conversationRoutes: Record<string, RouteDef> = {
     run: (d, user, b) => {
       const ref = requireNonEmpty(b.ref)
       if (!ref) return Promise.resolve(fail(400, 'ref is required'))
+      let inputsAfter: number | undefined
+      if (b.inputsAfter !== undefined && b.inputsAfter !== null && b.inputsAfter !== '') {
+        if (
+          (typeof b.inputsAfter !== 'number' && typeof b.inputsAfter !== 'string') ||
+          (typeof b.inputsAfter === 'string' && b.inputsAfter.trim() === '')
+        ) {
+          return Promise.resolve(fail(400, 'invalid inputsAfter'))
+        }
+        const parsed = Number(b.inputsAfter)
+        if (!Number.isInteger(parsed) || parsed < 0) {
+          return Promise.resolve(fail(400, 'invalid inputsAfter'))
+        }
+        inputsAfter = parsed
+      }
       if (!user.admin) {
         const allowed = d.queries.ticketExists(ref)
           ? canReadTicket(d, user, ref)
@@ -296,6 +355,8 @@ export const conversationRoutes: Record<string, RouteDef> = {
         Math.min(Number(b.waitMs) || 0, MAX_WAIT_MS),
         b.activityAfter == null ? undefined : Number(b.activityAfter) || 0,
         b.includeInputs === true,
+        b.includeMessages !== false,
+        inputsAfter,
       )
     },
   },
@@ -306,10 +367,12 @@ export const conversationRoutes: Record<string, RouteDef> = {
       if (!user.admin && !canReadTicket(d, user, ticketId)) {
         return fail(403, 'forbidden')
       }
+      const assignee = d.queries.latestAssignee(ticketId)
       return {
         messages: d.queries.listTicketMessages(ticketId, 0),
         inputs: d.queries.listTicketInputs(ticketId),
         activity: d.queries.listTicketActivity(ticketId, 0, ACTIVITY_TAIL),
+        ...(assignee ? { assignee } : {}),
       }
     },
   },

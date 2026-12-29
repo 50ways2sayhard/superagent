@@ -17,6 +17,7 @@ import '../../conversation/ui/chat_scroll_coordinator.dart';
 import '../../shell/ui/center/workbench_composer.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/formatting.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../conversation/ui/activity_widgets.dart';
@@ -659,7 +660,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                           vertical: 1.5,
                         ),
                         decoration: BoxDecoration(
-                          color: tokens.dangerText.withValues(alpha: 0.14),
+                          color: tokens.dangerSurface,
                           borderRadius: BorderRadius.circular(
                             AppVisualTokens.radiusXs,
                           ),
@@ -946,17 +947,11 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (showReapprovalBanner)
-          Container(
+          ErrorCallout.custom(
             key: const Key('plans.detail.reapprovalBanner'),
             margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: theme.colors.destructive.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: theme.colors.destructive.withValues(alpha: 0.35),
-              ),
-            ),
+            borderRadius: AppVisualTokens.radiusMd,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -965,7 +960,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                     Icon(
                       FLucideIcons.triangleAlert,
                       size: 15,
-                      color: theme.colors.destructive,
+                      color: tokens.dangerText,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -973,7 +968,7 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                         '重大变更待重审',
                         style: theme.typography.body.sm.copyWith(
                           fontWeight: FontWeight.w700,
-                          color: theme.colors.destructive,
+                          color: tokens.dangerText,
                         ),
                       ),
                     ),

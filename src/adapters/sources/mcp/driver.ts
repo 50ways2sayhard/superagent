@@ -1,8 +1,10 @@
 // MCP integration driver: caches live McpClient instances, enforces accessMode & tool
 // allow/block lists, tracks runtime status, and supports isolated connection tests.
 import {
+  DEFAULT_INTEGRATION_SYNC_CONCURRENCY,
   isMcpToolAllowed,
   isMcpToolReadOnly,
+  mapWithConcurrency,
   type ExternalMcpServerSpec,
   type IntegrationConfig,
   type IntegrationDriverDescriptor,
@@ -52,12 +54,20 @@ function didMcpStatusChange(
 export class McpDriverManager {
   private entries = new Map<string, ManagedMcpEntry>()
   private inflightListTools = new Map<string, Promise<McpToolInfo[]>>()
+  private pendingCloseClients = new Set<McpClient>()
+  private inflightCloses = new Set<Promise<void>>()
   private readonly clientOpts: McpClientOptions | undefined
   private readonly onStatusChanged: (() => void) | undefined
+  private readonly syncConcurrency: number
 
-  constructor(opts?: { clientOpts?: McpClientOptions; onStatusChanged?: () => void }) {
+  constructor(opts?: {
+    clientOpts?: McpClientOptions
+    onStatusChanged?: () => void
+    syncConcurrency?: number
+  }) {
     this.clientOpts = opts?.clientOpts
     this.onStatusChanged = opts?.onStatusChanged
+    this.syncConcurrency = opts?.syncConcurrency ?? DEFAULT_INTEGRATION_SYNC_CONCURRENCY
   }
 
   getStatus(id: string): IntegrationRuntimeStatus {
@@ -71,6 +81,7 @@ export class McpDriverManager {
 
   async sync(configs: readonly IntegrationConfig[]): Promise<void> {
     const nextIds = new Set<string>()
+    const clientsToClose: McpClient[] = []
     for (const cfg of configs) {
       if (cfg.kind !== 'mcp') continue
       nextIds.add(cfg.id)
@@ -85,14 +96,20 @@ export class McpDriverManager {
         tools: [],
         status: cfg.enabled ? { state: 'idle' } : { state: 'disabled' },
       })
-      if (prev?.client) await prev.client.close()
+      if (prev?.client) clientsToClose.push(prev.client)
     }
     for (const [id, entry] of [...this.entries.entries()]) {
       if (nextIds.has(id)) continue
       this.inflightListTools.delete(id)
       this.entries.delete(id)
-      if (entry.client) await entry.client.close()
+      if (entry.client) clientsToClose.push(entry.client)
     }
+    for (const client of clientsToClose) {
+      this.pendingCloseClients.add(client)
+    }
+    await mapWithConcurrency(clientsToClose, this.syncConcurrency, async (client) => {
+      await this.closeClientTracked(client)
+    })
   }
 
   async testConnection(cfg: IntegrationConfig): Promise<IntegrationTestResult> {
@@ -200,7 +217,7 @@ export class McpDriverManager {
           }
           entry.client = undefined
         }
-        await client.close().catch(() => {})
+        await this.closeClientTracked(client)
         throw e
       }
     })().finally(() => {
@@ -252,8 +269,9 @@ export class McpDriverManager {
       const msg = e instanceof Error ? e.message : String(e)
       entry.status = { state: 'error', lastError: msg, lastCheckedAt: Date.now() }
       if (entry.client) {
-        await entry.client.close()
+        const toClose = entry.client
         entry.client = undefined
+        await this.closeClientTracked(toClose)
       }
       throw e
     }
@@ -283,16 +301,32 @@ export class McpDriverManager {
     return out
   }
 
+  private closeClientTracked(client: McpClient): Promise<void> {
+    this.pendingCloseClients.delete(client)
+    const closing = client.close().catch(() => {})
+    this.inflightCloses.add(closing)
+    return closing.finally(() => {
+      this.inflightCloses.delete(closing)
+    })
+  }
+
   async close(): Promise<void> {
     this.inflightListTools.clear()
-    const clients: McpClient[] = []
+    const clients: McpClient[] = [...this.pendingCloseClients]
+    this.pendingCloseClients.clear()
     for (const entry of this.entries.values()) {
       if (entry.client) {
         clients.push(entry.client)
         entry.client = undefined
       }
     }
-    await Promise.all(clients.map((client) => client.close()))
+    await Promise.all([
+      ...clients.map((client) => this.closeClientTracked(client)),
+      ...this.inflightCloses,
+    ])
+    while (this.inflightCloses.size > 0) {
+      await Promise.all([...this.inflightCloses])
+    }
   }
 
   private ensureClient(entry: ManagedMcpEntry): McpClient {

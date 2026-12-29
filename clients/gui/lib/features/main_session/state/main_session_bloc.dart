@@ -1127,6 +1127,7 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
     Emitter<MainSessionState> emit,
   ) async {
     _historyClearEpoch++;
+    _routerSync.pruneEntryCursors(const <String>{});
     emit(state.copyWith(routerHistory: const []));
     _connection.clearError();
     await _persistRouterHistory();
@@ -1258,6 +1259,11 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
                   _hasHubSettledRouterBubble(state.conversationItems, item)))
             item,
       ];
+      if (prunedHistory.length != mergedHistory.length) {
+        _routerSync.pruneEntryCursors({
+          for (final item in prunedHistory) item.requestId,
+        });
+      }
       final historyChanged = !_historyListsEqual(
         prunedHistory,
         state.routerHistory,

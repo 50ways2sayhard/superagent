@@ -82,3 +82,12 @@ export function notFound(ref: string): number {
 export function printMessage(ticketId: string, m: { body: string; at: number }) {
   console.log(`[${formatTimestamp(m.at)}] ${ticketId}  ${m.body.replace(/\n/g, '\n    ')}`)
 }
+
+export function printActivity(
+  ticketId: string,
+  a: { kind: string; text?: string | null; at: number },
+) {
+  const text = (a.text ?? '').replace(/\s+/g, ' ').trim()
+  const label = text ? `[${a.kind}] ${text}` : `[${a.kind}]`
+  console.log(`[${formatTimestamp(a.at)}] ${ticketId}  ${label}`)
+}
