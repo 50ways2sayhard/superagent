@@ -156,6 +156,7 @@ class _McpStageState extends State<McpStage> {
             integration: item,
             isAdmin: isAdmin,
             isBusy: gov.isSaving,
+            saveSuccessNonce: gov.saveSuccessNonce,
             saveError: detailSaveError,
             saveErrorAction: detailSaveError != null
                 ? gov.lastSaveAction

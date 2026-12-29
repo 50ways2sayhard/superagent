@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -7,6 +8,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
+import '../shared/governance_unsaved_guard.dart';
 import '../shared/plan_selector_field.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -140,6 +142,8 @@ class _CronStageState extends State<CronStage> {
   String? _selectedJobName;
   String? _pendingRenameTarget;
   bool _creatingNew = false;
+  bool _awaitingFormSave = false;
+  late _CronFormSnapshot _baselineSnapshot;
   late final CronStageFeedbackTracker _feedbackTracker;
 
   final _nameCtrl = TextEditingController();
@@ -178,7 +182,10 @@ class _CronStageState extends State<CronStage> {
     final toasts = _feedbackTracker.reconcile(
       widget.gov,
       onCronSaveSuccess: _handleCronSaveSuccess,
-      onCronSaveError: () => _pendingRenameTarget = null,
+      onCronSaveError: () {
+        _pendingRenameTarget = null;
+        _awaitingFormSave = false;
+      },
       onCronDeleteSuccess: _handleCronDeleteSuccess,
     );
     _dispatchToasts(toasts);
@@ -190,6 +197,8 @@ class _CronStageState extends State<CronStage> {
   }
 
   void _handleCronSaveSuccess() {
+    final fromForm = _awaitingFormSave;
+    _awaitingFormSave = false;
     if (_pendingRenameTarget != null) {
       final renamed = _pendingRenameTarget!;
       _pendingRenameTarget = null;
@@ -200,6 +209,7 @@ class _CronStageState extends State<CronStage> {
         _loadJobIntoForm(match);
       } else if (widget.gov.lastSaveTargetId == renamed) {
         _selectedJobName = renamed;
+        _baselineSnapshot = _currentSnapshot();
       }
       return;
     }
@@ -211,8 +221,20 @@ class _CronStageState extends State<CronStage> {
       if (match != null) {
         _creatingNew = false;
         _loadJobIntoForm(match);
+      } else if (fromForm) {
+        _baselineSnapshot = _currentSnapshot();
       }
       return;
+    }
+    if (fromForm && _selectedJobName != null) {
+      final updated = widget.gov.cronJobs
+          .where((j) => j.job == _selectedJobName)
+          .firstOrNull;
+      if (updated != null) {
+        _loadJobIntoForm(updated);
+      } else {
+        _baselineSnapshot = _currentSnapshot();
+      }
     }
     _ensureSelectedJobExists();
   }
@@ -291,6 +313,7 @@ class _CronStageState extends State<CronStage> {
       _mode = _CronScheduleMode.daily;
       _timesCtrl.text = job.at.isNotEmpty ? job.at.join(', ') : '09:00';
     }
+    _baselineSnapshot = _currentSnapshot();
   }
 
   void _startCreateNew({bool notify = true}) {
@@ -313,6 +336,7 @@ class _CronStageState extends State<CronStage> {
       _cronExprCtrl.text = '0 9 * * 1-5';
       _weekdays = {1, 2, 3, 4, 5};
       _tzCtrl.clear();
+      _baselineSnapshot = _currentSnapshot();
     }
 
     if (notify) {
@@ -320,6 +344,66 @@ class _CronStageState extends State<CronStage> {
     } else {
       reset();
     }
+  }
+
+  _CronFormSnapshot _currentSnapshot() {
+    final times =
+        (_mode == _CronScheduleMode.daily || _mode == _CronScheduleMode.weekly)
+        ? _timesCtrl.text
+              .split(RegExp(r'[,，\s]+'))
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
+        : const <String>[];
+    return _CronFormSnapshot(
+      name: _nameCtrl.text.trim(),
+      prompt: _promptCtrl.text.trim(),
+      enabled: _enabled,
+      role: _role,
+      project: _project,
+      ticketMode: _ticketMode,
+      targetKind: _targetKind,
+      targetPlanId: _targetKind == 'plan' ? _targetPlanId : null,
+      mode: _mode,
+      weekdays: _mode == _CronScheduleMode.weekly
+          ? (_weekdays.toList()..sort())
+          : const <int>[],
+      times: times,
+      intervalMins: _mode == _CronScheduleMode.interval
+          ? _intervalMinsCtrl.text.trim()
+          : '',
+      cronExpr: _mode == _CronScheduleMode.expression
+          ? _cronExprCtrl.text.trim()
+          : '',
+      timezone: _tzCtrl.text.trim(),
+    );
+  }
+
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
+
+  Future<void> _handleSelectJob(CronJobView job) async {
+    if (!_creatingNew && _selectedJobName == job.job) return;
+    if (_isDirty) {
+      final discard = await confirmDiscardGovernanceChanges(
+        context,
+        title: '放弃未保存的定时任务修改？',
+        description: '当前定时任务表单有尚未保存的更改，切换任务后将丢失。',
+      );
+      if (!discard || !mounted) return;
+    }
+    setState(() => _loadJobIntoForm(job));
+  }
+
+  Future<void> _handleStartCreateNew() async {
+    if (_isDirty) {
+      final discard = await confirmDiscardGovernanceChanges(
+        context,
+        title: '放弃未保存的定时任务修改？',
+        description: '当前定时任务表单有尚未保存的更改，新建任务后将丢失。',
+      );
+      if (!discard || !mounted) return;
+    }
+    _startCreateNew();
   }
 
   CronJobView _draftFromForm() {
@@ -389,6 +473,7 @@ class _CronStageState extends State<CronStage> {
         ? _selectedJobName
         : null;
     _pendingRenameTarget = renameFrom != null ? draft.job : null;
+    _awaitingFormSave = true;
     context.read<GovernanceBloc>().add(
       GovernanceCronJobSaved(job: draft, renameFrom: renameFrom),
     );
@@ -513,7 +598,7 @@ class _CronStageState extends State<CronStage> {
                     size: FButtonSizeVariant.xs,
                     mainAxisSize: MainAxisSize.min,
                     prefix: const Icon(FLucideIcons.plus, size: 12),
-                    onPress: () => _startCreateNew(),
+                    onPress: _handleStartCreateNew,
                     child: const Text('新建'),
                   ),
               ],
@@ -567,7 +652,7 @@ class _CronStageState extends State<CronStage> {
           key: Key('shell.cron.item.${j.job}'),
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           hoverColor: context.visualTokens.hover,
-          onTap: () => setState(() => _loadJobIntoForm(j)),
+          onTap: () => _handleSelectJob(j),
           child: Container(
             padding: const EdgeInsets.all(10),
             child: Column(
@@ -608,7 +693,12 @@ class _CronStageState extends State<CronStage> {
                           onChange: (next) {
                             final toggled = j.copyWith(enabled: next);
                             if (selected) {
-                              setState(() => _enabled = next);
+                              setState(() {
+                                _enabled = next;
+                                _baselineSnapshot = _baselineSnapshot.copyWith(
+                                  enabled: next,
+                                );
+                              });
                             }
                             context.read<GovernanceBloc>().add(
                               GovernanceCronJobSaved(job: toggled),
@@ -1142,4 +1232,94 @@ class _CronStageState extends State<CronStage> {
       ),
     );
   }
+}
+
+class _CronFormSnapshot {
+  final String name;
+  final String prompt;
+  final bool enabled;
+  final String? role;
+  final String? project;
+  final String ticketMode;
+  final String targetKind;
+  final int? targetPlanId;
+  final _CronScheduleMode mode;
+  final List<int> weekdays;
+  final List<String> times;
+  final String intervalMins;
+  final String cronExpr;
+  final String timezone;
+
+  const _CronFormSnapshot({
+    required this.name,
+    required this.prompt,
+    required this.enabled,
+    required this.role,
+    required this.project,
+    required this.ticketMode,
+    required this.targetKind,
+    required this.targetPlanId,
+    required this.mode,
+    required this.weekdays,
+    required this.times,
+    required this.intervalMins,
+    required this.cronExpr,
+    required this.timezone,
+  });
+
+  _CronFormSnapshot copyWith({bool? enabled}) {
+    return _CronFormSnapshot(
+      name: name,
+      prompt: prompt,
+      enabled: enabled ?? this.enabled,
+      role: role,
+      project: project,
+      ticketMode: ticketMode,
+      targetKind: targetKind,
+      targetPlanId: targetPlanId,
+      mode: mode,
+      weekdays: weekdays,
+      times: times,
+      intervalMins: intervalMins,
+      cronExpr: cronExpr,
+      timezone: timezone,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _CronFormSnapshot &&
+          name == other.name &&
+          prompt == other.prompt &&
+          enabled == other.enabled &&
+          role == other.role &&
+          project == other.project &&
+          ticketMode == other.ticketMode &&
+          targetKind == other.targetKind &&
+          targetPlanId == other.targetPlanId &&
+          mode == other.mode &&
+          listEquals(weekdays, other.weekdays) &&
+          listEquals(times, other.times) &&
+          intervalMins == other.intervalMins &&
+          cronExpr == other.cronExpr &&
+          timezone == other.timezone;
+
+  @override
+  int get hashCode => Object.hash(
+    name,
+    prompt,
+    enabled,
+    role,
+    project,
+    ticketMode,
+    targetKind,
+    targetPlanId,
+    mode,
+    Object.hashAll(weekdays),
+    Object.hashAll(times),
+    intervalMins,
+    cronExpr,
+    timezone,
+  );
 }

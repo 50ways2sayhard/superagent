@@ -491,6 +491,7 @@ class _PluginsStageState extends State<PluginsStage> {
             entry: selected,
             isAdmin: isAdmin,
             isBusy: gov.isSaving,
+            saveSuccessNonce: gov.saveSuccessNonce,
             saveError: detailSaveError,
             saveErrorAction: detailSaveError != null
                 ? gov.lastSaveAction

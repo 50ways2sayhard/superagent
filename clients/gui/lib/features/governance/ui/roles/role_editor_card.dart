@@ -6,12 +6,12 @@ import '../../../../core/config/model_presets.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
-import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/role_avatar.dart';
+import '../shared/governance_unsaved_guard.dart';
 import 'role_card.dart';
 import '../shared/thinking_level_options.dart';
 
@@ -121,6 +121,10 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
   int _maxLeadAnswersChoice = -1;
   String? _editingOriginalName;
   String? _formError;
+  late _RoleFormSnapshot _baselineSnapshot;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
+
+  bool _checkDirty() => _isDirty;
 
   @override
   void initState() {
@@ -150,6 +154,7 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
       _leadFirstCustomized = role.leadFirstAnswer != null;
       _maxLeadAnswersChoice = role.maxLeadAnswers ?? -1;
       _promptController.text = role.prompt;
+      _baselineSnapshot = _currentSnapshot();
       return;
     }
 
@@ -179,50 +184,74 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
     _customModelController.text = defaultModel;
     _selectedWorkers = firstProfile != null ? {firstProfile.id} : {};
     _workersFallbackController.text = firstProfile?.id ?? '';
+    _baselineSnapshot = _currentSnapshot();
   }
 
-  bool get _isDirty {
-    final r = widget.initialRole;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的角色修改？',
+        description: '当前角色配置有尚未保存的更改，关闭后将丢失。',
+      );
+    }
+  }
+
+  _RoleFormSnapshot _currentSnapshot() {
     final workers = _workerItems().isNotEmpty
-        ? _selectedWorkers.toList()
+        ? _selectedWorkers.toSet()
         : _workersFallbackController.text
               .split(',')
               .map((w) => w.trim())
               .where((w) => w.isNotEmpty)
-              .toList();
-    if (r == null) {
-      return _nameController.text.trim().isNotEmpty ||
-          _promptController.text.trim().isNotEmpty ||
-          _avatarController.text.trim().isNotEmpty;
-    }
-    return _nameController.text.trim() != r.name ||
-        _promptController.text.trim() != r.prompt ||
-        _avatarController.text.trim() != (r.avatar ?? '') ||
-        _collaboration != r.collaboration ||
-        _thinkingLevel != (r.thinkingLevel ?? kDefaultThinkingSentinel) ||
-        _leadFirstAnswer !=
-            (r.leadFirstAnswer ?? (r.collaboration != 'solo')) ||
-        _maxLeadAnswersChoice != (r.maxLeadAnswers ?? -1) ||
-        !setEquals(workers.toSet(), r.workers.toSet()) ||
-        !setEquals(_selectedSkills, r.skills.toSet());
+              .toSet();
+    final effectiveModel = _customModelMode
+        ? _customModelController.text.trim()
+        : _modelId.trim();
+    return _RoleFormSnapshot(
+      name: _nameController.text.trim(),
+      avatar: _avatarController.text.trim(),
+      prompt: _promptController.text.trim(),
+      collaboration: _collaboration,
+      providerName: _providerName.trim(),
+      providerKind: _providerKind.trim(),
+      modelId: effectiveModel,
+      thinkingLevel: _thinkingLevel,
+      workers: workers,
+      skills: _selectedSkills.toSet(),
+      mcpServers: _selectedMcpServers.toSet(),
+      maxReworkChoice: _collaboration == 'solo' ? -1 : _maxReworkChoice,
+      leadFirstAnswer: _leadFirstAnswer,
+      maxLeadAnswersChoice: _leadFirstAnswer ? _maxLeadAnswersChoice : -1,
+    );
   }
 
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
+
   Future<void> _handleCancel() async {
-    if (_isDirty && _editingOriginalName != null) {
-      final discard = await showConfirmActionDialog(
+    if (_dirtyRegistry != null) {
+      widget.onCancel();
+      return;
+    }
+    if (_isDirty) {
+      final discard = await confirmDiscardGovernanceChanges(
         context,
         title: '放弃未保存的角色修改？',
         description: '当前角色配置有尚未保存的更改，关闭后将丢失。',
-        confirmLabel: '放弃修改',
-        destructive: true,
       );
-      if (!discard) return;
+      if (!discard || !mounted) return;
     }
     widget.onCancel();
   }
 
   @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _nameController.dispose();
     _avatarController.dispose();
     _customModelController.dispose();
@@ -903,4 +932,75 @@ class _RoleEditorCardState extends State<RoleEditorCard> {
       child: Padding(padding: const EdgeInsets.all(14), child: formContent),
     );
   }
+}
+
+class _RoleFormSnapshot {
+  final String name;
+  final String avatar;
+  final String prompt;
+  final String collaboration;
+  final String providerName;
+  final String providerKind;
+  final String modelId;
+  final String thinkingLevel;
+  final Set<String> workers;
+  final Set<String> skills;
+  final Set<String> mcpServers;
+  final int maxReworkChoice;
+  final bool leadFirstAnswer;
+  final int maxLeadAnswersChoice;
+
+  const _RoleFormSnapshot({
+    required this.name,
+    required this.avatar,
+    required this.prompt,
+    required this.collaboration,
+    required this.providerName,
+    required this.providerKind,
+    required this.modelId,
+    required this.thinkingLevel,
+    required this.workers,
+    required this.skills,
+    required this.mcpServers,
+    required this.maxReworkChoice,
+    required this.leadFirstAnswer,
+    required this.maxLeadAnswersChoice,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _RoleFormSnapshot &&
+          name == other.name &&
+          avatar == other.avatar &&
+          prompt == other.prompt &&
+          collaboration == other.collaboration &&
+          providerName == other.providerName &&
+          providerKind == other.providerKind &&
+          modelId == other.modelId &&
+          thinkingLevel == other.thinkingLevel &&
+          setEquals(workers, other.workers) &&
+          setEquals(skills, other.skills) &&
+          setEquals(mcpServers, other.mcpServers) &&
+          maxReworkChoice == other.maxReworkChoice &&
+          leadFirstAnswer == other.leadFirstAnswer &&
+          maxLeadAnswersChoice == other.maxLeadAnswersChoice;
+
+  @override
+  int get hashCode => Object.hash(
+    name,
+    avatar,
+    prompt,
+    collaboration,
+    providerName,
+    providerKind,
+    modelId,
+    thinkingLevel,
+    Object.hashAllUnordered(workers),
+    Object.hashAllUnordered(skills),
+    Object.hashAllUnordered(mcpServers),
+    maxReworkChoice,
+    leadFirstAnswer,
+    maxLeadAnswersChoice,
+  );
 }

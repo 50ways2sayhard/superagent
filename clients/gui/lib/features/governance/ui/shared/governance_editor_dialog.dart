@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
+import 'governance_unsaved_guard.dart';
 
 /// Callback passed to governance editor dialog builders to arm the dialog's
 /// save listener for a specific BLoC action and optional target ID. Returns
@@ -89,7 +90,10 @@ class _GovernanceEditorDialogShell extends StatefulWidget {
 
 class _GovernanceEditorDialogShellState
     extends State<_GovernanceEditorDialogShell> {
+  final GovernanceEditorDirtyRegistry _dirtyRegistry =
+      GovernanceEditorDirtyRegistry();
   bool _awaitingSave = false;
+  bool _confirmingDiscard = false;
   int? _saveStartNonce;
   int? _saveErrorStartNonce;
   String? _expectedAction;
@@ -124,12 +128,38 @@ class _GovernanceEditorDialogShellState
   }
 
   void _close() {
-    if (mounted &&
-        !_awaitingSave &&
-        !context.read<GovernanceBloc>().state.isSaving) {
-      context.read<GovernanceBloc>().add(const GovernanceSaveErrorCleared());
-      Navigator.of(context).pop();
+    _requestClose();
+  }
+
+  Future<void> _requestClose() async {
+    if (!mounted ||
+        _confirmingDiscard ||
+        _awaitingSave ||
+        context.read<GovernanceBloc>().state.isSaving) {
+      return;
     }
+    if (_dirtyRegistry.isDirty) {
+      _confirmingDiscard = true;
+      final copy = _dirtyRegistry.activePromptCopy;
+      bool discard = false;
+      try {
+        discard = await confirmDiscardGovernanceChanges(
+          context,
+          title: copy.title,
+          description: copy.description,
+        );
+      } finally {
+        _confirmingDiscard = false;
+      }
+      if (!discard ||
+          !mounted ||
+          _awaitingSave ||
+          context.read<GovernanceBloc>().state.isSaving) {
+        return;
+      }
+    }
+    context.read<GovernanceBloc>().add(const GovernanceSaveErrorCleared());
+    Navigator.of(context).pop();
   }
 
   @override
@@ -212,18 +242,23 @@ class _GovernanceEditorDialogShellState
                       _markAwaitingSave,
                     ),
                   );
-            return PopScope(
-              canPop: !isBusy,
-              onPopInvokedWithResult: (didPop, _) {
-                if (didPop) {
-                  ctx.read<GovernanceBloc>().add(
-                    const GovernanceSaveErrorCleared(),
-                  );
-                }
-              },
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: maxHeight),
-                child: child,
+            return GovernanceEditorGuardScope(
+              registry: _dirtyRegistry,
+              child: PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (didPop) {
+                    ctx.read<GovernanceBloc>().add(
+                      const GovernanceSaveErrorCleared(),
+                    );
+                    return;
+                  }
+                  _requestClose();
+                },
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxHeight),
+                  child: child,
+                ),
               ),
             );
           },

@@ -1247,8 +1247,12 @@ void main() {
           findsOneWidget,
         );
 
-        // 4) Clicking Cancel closes dialog and clears saveError in BLoC.
+        // 4) Clicking Cancel while dirty prompts for discard; confirming closes
+        //    dialog and clears saveError in BLoC.
         await tester.tap(find.byKey(const Key('hooks.editor.cancel')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('hooks.editor.dialog')), findsNothing);
         expect(gov.state.saveError, isNull);

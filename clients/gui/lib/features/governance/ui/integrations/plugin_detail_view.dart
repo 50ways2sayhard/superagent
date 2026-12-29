@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
@@ -14,6 +15,7 @@ import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../executors/executor_editor_card.dart';
+import '../shared/governance_unsaved_guard.dart';
 import '../shared/plan_selector_field.dart';
 import 'mcp_form_helpers.dart';
 import 'plugin_editor_section.dart';
@@ -41,6 +43,7 @@ class PluginDetailView extends StatefulWidget {
   final PluginListEntry entry;
   final bool isAdmin;
   final bool isBusy;
+  final int saveSuccessNonce;
   final String? saveError;
   final String? saveErrorAction;
   final VoidCallback? onClearSaveError;
@@ -68,6 +71,7 @@ class PluginDetailView extends StatefulWidget {
     required this.entry,
     required this.isAdmin,
     required this.isBusy,
+    this.saveSuccessNonce = 0,
     this.saveError,
     this.saveErrorAction,
     this.onClearSaveError,
@@ -111,7 +115,9 @@ class _PluginDetailViewState extends State<PluginDetailView> {
   int? _targetPlanId;
   bool _advancedOpen = false;
   bool _testedHere = false;
+  bool _reloadOnNextUpdate = false;
   String? _formError;
+  late _PluginFormSnapshot _baselineSnapshot;
 
   @override
   void initState() {
@@ -122,12 +128,29 @@ class _PluginDetailViewState extends State<PluginDetailView> {
   @override
   void didUpdateWidget(covariant PluginDetailView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.entry.id != widget.entry.id ||
+    final entryChanged =
+        oldWidget.entry.id != widget.entry.id ||
         oldWidget.entry.manifest?.id != widget.entry.manifest?.id ||
-        (oldWidget.entry.config == null) != (widget.entry.config == null)) {
-      _testedHere = false;
+        (oldWidget.entry.config == null) != (widget.entry.config == null);
+    final savedSnapshotUpdated =
+        _reloadOnNextUpdate &&
+        (oldWidget.saveSuccessNonce != widget.saveSuccessNonce ||
+            oldWidget.entry.config?.settings != widget.entry.config?.settings ||
+            oldWidget.entry.config?.secretStatus !=
+                widget.entry.config?.secretStatus);
+    if (entryChanged || savedSnapshotUpdated) {
+      if (entryChanged) {
+        _testedHere = false;
+      }
+      _reloadOnNextUpdate = false;
       _formError = null;
       _loadFromEntry(widget.entry);
+    } else if (_reloadOnNextUpdate &&
+        !widget.isBusy &&
+        widget.saveError != null &&
+        (oldWidget.isBusy || oldWidget.saveError != widget.saveError)) {
+      // Preserve unsaved user edits when a Hub save RPC fails.
+      _reloadOnNextUpdate = false;
     }
   }
 
@@ -226,6 +249,47 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         }
       }
     }
+    _baselineSnapshot = _currentSnapshot();
+  }
+
+  _PluginFormSnapshot _currentSnapshot() {
+    final schemaText = <String, String>{
+      for (final e in _schemaTextCtrls.entries) e.key: e.value.text.trim(),
+    };
+    final schemaKv = <String, List<(String, String)>>{
+      for (final e in _schemaKvRows.entries)
+        e.key: [
+          for (final r in e.value) (r.keyCtrl.text.trim(), r.valueCtrl.text),
+        ],
+    };
+    return _PluginFormSnapshot(
+      command: _commandCtrl.text.trim(),
+      args: parseExecutorArgs(_argsCtrl.text),
+      rawConfigJson: _rawConfigJsonCtrl.text.trim(),
+      allowedSenders: splitIntegrationList(_allowedSendersCtrl.text),
+      actorLogin: _actorLoginCtrl.text.trim(),
+      defaultTargetKind: _defaultTargetKind,
+      targetPlanId: _defaultTargetKind == 'plan' ? _targetPlanId : null,
+      schemaText: schemaText,
+      schemaBool: Map<String, bool>.from(_schemaBoolVals),
+      schemaEnum: Map<String, String>.from(_schemaEnumVals),
+      schemaKv: schemaKv,
+      clearedSecrets: _clearedSecrets.toSet(),
+    );
+  }
+
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
+
+  Future<void> _handleBack() async {
+    if (_isDirty) {
+      final discard = await confirmDiscardGovernanceChanges(
+        context,
+        title: '放弃未保存的插件设置？',
+        description: '当前插件有尚未保存的更改，返回列表后将丢失。',
+      );
+      if (!discard || !mounted) return;
+    }
+    widget.onBack();
   }
 
   void _handleSave() {
@@ -426,7 +490,10 @@ class _PluginDetailViewState extends State<PluginDetailView> {
       settings.remove('policy');
     }
 
-    setState(() => _formError = null);
+    setState(() {
+      _formError = null;
+      _reloadOnNextUpdate = true;
+    });
     final nextEnabled = widget.enableAfterSave
         ? true
         : (existing?.enabled ?? true);
@@ -586,7 +653,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
               variant: FButtonVariant.ghost,
               size: FButtonSizeVariant.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.onBack,
+              onPress: _handleBack,
               prefix: const Icon(FLucideIcons.chevronLeft, size: 14),
               child: const Text('插件'),
             ),
@@ -1362,4 +1429,87 @@ class _AttentionBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PluginFormSnapshot {
+  final String command;
+  final List<String> args;
+  final String rawConfigJson;
+  final List<String> allowedSenders;
+  final String actorLogin;
+  final String defaultTargetKind;
+  final int? targetPlanId;
+  final Map<String, String> schemaText;
+  final Map<String, bool> schemaBool;
+  final Map<String, String> schemaEnum;
+  final Map<String, List<(String, String)>> schemaKv;
+  final Set<String> clearedSecrets;
+
+  const _PluginFormSnapshot({
+    required this.command,
+    required this.args,
+    required this.rawConfigJson,
+    required this.allowedSenders,
+    required this.actorLogin,
+    required this.defaultTargetKind,
+    required this.targetPlanId,
+    required this.schemaText,
+    required this.schemaBool,
+    required this.schemaEnum,
+    required this.schemaKv,
+    required this.clearedSecrets,
+  });
+
+  static bool _kvMapEquals(
+    Map<String, List<(String, String)>> a,
+    Map<String, List<(String, String)>> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key)) return false;
+      if (!listEquals(entry.value, b[entry.key])) return false;
+    }
+    return true;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _PluginFormSnapshot &&
+          command == other.command &&
+          listEquals(args, other.args) &&
+          rawConfigJson == other.rawConfigJson &&
+          listEquals(allowedSenders, other.allowedSenders) &&
+          actorLogin == other.actorLogin &&
+          defaultTargetKind == other.defaultTargetKind &&
+          targetPlanId == other.targetPlanId &&
+          mapEquals(schemaText, other.schemaText) &&
+          mapEquals(schemaBool, other.schemaBool) &&
+          mapEquals(schemaEnum, other.schemaEnum) &&
+          _kvMapEquals(schemaKv, other.schemaKv) &&
+          setEquals(clearedSecrets, other.clearedSecrets);
+
+  @override
+  int get hashCode => Object.hash(
+    command,
+    Object.hashAll(args),
+    rawConfigJson,
+    Object.hashAll(allowedSenders),
+    actorLogin,
+    defaultTargetKind,
+    targetPlanId,
+    Object.hashAllUnordered(
+      schemaText.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAllUnordered(
+      schemaBool.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAllUnordered(
+      schemaEnum.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAllUnordered(
+      schemaKv.entries.map((e) => Object.hash(e.key, Object.hashAll(e.value))),
+    ),
+    Object.hashAllUnordered(clearedSecrets),
+  );
 }
