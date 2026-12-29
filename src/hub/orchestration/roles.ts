@@ -2068,6 +2068,9 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         deleteState(c.db, stateKey('lead_waiting_target', ticketId))
         deleteState(c.db, stateKey('role_session_failed', ticketId))
         deleteState(c.db, stateKey('role_session_active', ticketId))
+        if (!findActiveAssignmentId(c.db, ticketId)) {
+          deleteState(c.db, stateKey('ticket_profile_override', ticketId))
+        }
         deleteState(c.db, modelErrorCountKey(ticketId, role))
         setStateJson(c.db, stateKey('role_final_report', ticketId), reportId)
         journal(
@@ -2822,6 +2825,9 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         if (cur && cur.role === role) {
           deleteState(c.db, stateKey('role_session_active', ticketId))
         }
+        if (!findActiveAssignmentId(c.db, ticketId)) {
+          deleteState(c.db, stateKey('ticket_profile_override', ticketId))
+        }
         const handedOverPlanId = getState(c.db, stateKey('plan_handed_over', ticketId))
         if (handedOverPlanId !== undefined) {
           deleteState(c.db, stateKey('plan_handed_over', ticketId))
@@ -2970,6 +2976,9 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         }
         deleteState(c.db, stateKey('role_session_active', ticketId))
         const activeWork = hasActiveWorkAssignment(c.db, ticketId)
+        if (!activeWork) {
+          deleteState(c.db, stateKey('ticket_profile_override', ticketId))
+        }
         if (activeWork) {
           notePhase(c, ticketId)
           return

@@ -67,14 +67,39 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const id = requireNonEmpty(b.ticketId) ?? requireNonEmpty(b.ref)
       if (!id) return fail(400, 'ticketId is required')
       if (!d.retryTicket) return fail(501, 'retry is not supported')
-      const r = d.retryTicket(id, user)
+      if (b.fresh !== undefined && typeof b.fresh !== 'boolean') {
+        return fail(400, 'fresh must be a boolean')
+      }
+      if (b.profile !== undefined && (typeof b.profile !== 'string' || !b.profile.trim())) {
+        return fail(400, 'profile must be a non-empty string')
+      }
+      const fresh = b.fresh === true ? true : undefined
+      const profile = typeof b.profile === 'string' ? b.profile.trim() : undefined
+      const r = d.retryTicket(id, user, {
+        ...(fresh ? { fresh } : {}),
+        ...(profile ? { profile } : {}),
+      })
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can retry it')
       if (r === 'ended')
         return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
       if (r === 'busy')
         return fail(409, 'that ticket is already running or queued', { code: 'TICKET_BUSY' })
-      return { ticketId: id, status: 'retried', phase: d.inspect.ticket(id)?.phase ?? 'working' }
+      if (r === 'unknown_profile') return fail(400, `unknown executor profile: ${profile}`)
+      if (r === 'incompatible_profile')
+        return fail(
+          400,
+          `executor profile "${profile}" is not compatible with this ticket's capability or data class`,
+        )
+      const cursor = d.queries.listTicketMessages(id, 0).at(-1)?.id ?? 0
+      const activityCursor = d.queries.listTicketActivity(id, 0, 1).at(-1)?.id ?? 0
+      return {
+        ticketId: id,
+        status: 'retried',
+        phase: d.inspect.ticket(id)?.phase ?? 'working',
+        cursor,
+        activityCursor,
+      }
     },
   },
   close: {

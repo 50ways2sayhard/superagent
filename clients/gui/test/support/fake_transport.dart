@@ -1646,9 +1646,17 @@ class FakeTransport implements SuperAgentTransport {
     }).toList();
   }
 
+  final List<({String ticketId, bool fresh, String? profile})> retryRequests =
+      [];
+
   @override
-  Future<void> retryTicket({required String ticketId}) async {
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  }) async {
     calls.add('retry:$ticketId');
+    retryRequests.add((ticketId: ticketId, fresh: fresh, profile: profile));
     final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
     if (target == null) {
       throw const SuperAgentApiException(404, 'ticket not found');

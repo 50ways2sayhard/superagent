@@ -120,6 +120,7 @@ import {
   reconcile,
   reopenTicket,
   retryTicket,
+  type RetryTicketOptions,
   runCancel,
   runLaunch,
   runRetry,
@@ -928,6 +929,7 @@ export interface Hub extends Inspector {
   retryTicket(
     ticketId: string,
     by: { login: string; admin: boolean },
+    opts?: RetryTicketOptions,
   ): ReturnType<typeof retryTicket>
   closeTicket(
     ticketId: string,
@@ -1926,8 +1928,12 @@ export function openHub(opts: HubOptions): Hub {
     kick()
     return r
   }
-  const retry = (ticketId: string, by: { login: string; admin: boolean }) => {
-    const r = retryTicket(c, ticketId, by)
+  const retry = (
+    ticketId: string,
+    by: { login: string; admin: boolean },
+    opts?: RetryTicketOptions,
+  ) => {
+    const r = retryTicket(c, ticketId, by, opts)
     kick()
     return r
   }
