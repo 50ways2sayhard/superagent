@@ -466,13 +466,51 @@ class RightDockCubit extends Cubit<RightDockState> {
   }
 
   RightPanelTab? openDiffTab({String? rootPath, String? projectName}) {
+    final normalizedRoot = rootPath?.trim();
+    final normalizedProject = projectName?.trim();
+    for (final t in state.tabs) {
+      if (t.kind != RightPanelTabKind.diff) continue;
+      final sameRoot =
+          normalizedRoot != null &&
+          normalizedRoot.isNotEmpty &&
+          t.rootPath?.trim() == normalizedRoot;
+      final sameProject =
+          (normalizedRoot == null || normalizedRoot.isEmpty) &&
+          normalizedProject != null &&
+          normalizedProject.isNotEmpty &&
+          t.projectName?.trim() == normalizedProject;
+      if (sameRoot || sameProject) {
+        final updated = t.copyWith(
+          rootPath: (normalizedRoot != null && normalizedRoot.isNotEmpty)
+              ? normalizedRoot
+              : t.rootPath,
+          projectName:
+              (normalizedProject != null && normalizedProject.isNotEmpty)
+              ? normalizedProject
+              : t.projectName,
+          openSeq: t.openSeq + 1,
+        );
+        emit(
+          state.copyWith(
+            tabs: [
+              for (final x in state.tabs)
+                if (x.id == t.id) updated else x,
+            ],
+            activeTabId: updated.id,
+          ),
+        );
+        return updated;
+      }
+    }
     if (!state.canAddDiffTab) return null;
     final ordinal = _nextDiffOrdinal++;
     final tab = RightPanelTab(
       id: 'diff-${_nextSerial++}',
       kind: RightPanelTabKind.diff,
-      rootPath: rootPath,
-      projectName: projectName,
+      rootPath: normalizedRoot?.isNotEmpty == true ? normalizedRoot : null,
+      projectName: normalizedProject?.isNotEmpty == true
+          ? normalizedProject
+          : null,
       ordinal: ordinal,
     );
     emit(state.copyWith(tabs: [...state.tabs, tab], activeTabId: tab.id));

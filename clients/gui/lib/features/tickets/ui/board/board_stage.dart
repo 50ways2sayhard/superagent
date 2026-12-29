@@ -1857,7 +1857,7 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                         keyPrefix: 'shell.board.pr.${ticket.id}',
                         prRef: prRef,
                         url: prLink.url,
-                        projectScope: scope,
+                        projectScope: ticket.project ?? scope,
                         compact: false,
                         monoMeta: monoMeta,
                         monoMuted: monoMuted,
@@ -2424,7 +2424,7 @@ class _BoardListView extends StatelessWidget {
                                     keyPrefix: 'shell.board.list.pr.${t.id}',
                                     prRef: prRef,
                                     url: prLink.url,
-                                    projectScope: scope,
+                                    projectScope: t.project ?? scope,
                                     compact: true,
                                     monoMeta: monoMuted,
                                     monoMuted: monoMuted,
@@ -2925,15 +2925,21 @@ class _BoardPrRefActions extends StatelessWidget {
     required this.monoMuted,
   });
 
+  String get _entityLabel => prRef.isPr ? 'PR' : 'Issue';
+
   Future<void> _openInBrowser(BuildContext context) async {
     final uri = Uri.tryParse(url.trim());
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (ok) return;
+      try {
+        final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (ok) return;
+      } on PlatformException {
+        // Fall through to clipboard copy.
+      }
     }
     await Clipboard.setData(ClipboardData(text: url));
     if (context.mounted) {
-      ActionToastScope.maybeOf(context)?.showInfo('已复制 PR 链接');
+      ActionToastScope.maybeOf(context)?.showInfo('已复制 $_entityLabel 链接');
     }
   }
 
@@ -2957,7 +2963,7 @@ class _BoardPrRefActions extends StatelessWidget {
 
   void _copyUrl(BuildContext context) {
     Clipboard.setData(ClipboardData(text: url));
-    ActionToastScope.maybeOf(context)?.showInfo('已复制 PR 链接');
+    ActionToastScope.maybeOf(context)?.showInfo('已复制 $_entityLabel 链接');
   }
 
   @override
@@ -3011,32 +3017,34 @@ class _BoardPrRefActions extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 4),
-        AppTooltip(
-          message: '在右侧打开 Diff / PR 面板',
-          child: FocusableInteractiveControl(
-            key: Key('$keyPrefix.diff'),
-            onTap: () => _openDiffPanel(context),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            semanticLabel: '打开 Diff / PR 面板',
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: Icon(
-                FLucideIcons.gitCompareArrows,
-                size: 11,
-                color: tokens.textTertiary,
+        if (prRef.isPr) ...[
+          const SizedBox(width: 4),
+          AppTooltip(
+            message: '在右侧打开 Diff / PR 面板',
+            child: FocusableInteractiveControl(
+              key: Key('$keyPrefix.diff'),
+              onTap: () => _openDiffPanel(context),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              semanticLabel: '打开 Diff / PR 面板',
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(
+                  FLucideIcons.gitCompareArrows,
+                  size: 11,
+                  color: tokens.textTertiary,
+                ),
               ),
             ),
           ),
-        ),
+        ],
         const SizedBox(width: 2),
         AppTooltip(
-          message: '复制 PR 链接',
+          message: '复制 $_entityLabel 链接',
           child: FocusableInteractiveControl(
             key: Key('$keyPrefix.copy'),
             onTap: () => _copyUrl(context),
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            semanticLabel: '复制 PR 链接',
+            semanticLabel: '复制 $_entityLabel 链接',
             child: Padding(
               padding: const EdgeInsets.all(2),
               child: Icon(

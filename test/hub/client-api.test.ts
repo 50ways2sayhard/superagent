@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -6263,4 +6264,81 @@ test('/api/v1/reply validates optional role via parseTaskScheduleArgs and reject
   assert.equal(goodRole.status, 200)
   const done = await follow(h, first.ticketId)
   assert.equal(done.phase, 'ended')
+})
+
+test('mutating git/PR workspace routes require admin and reject non-admin and readonly_debug tokens', async (t) => {
+  const repoDir = tempDir('sa-api-git-auth-')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'pipe' })
+  writeFileSync(join(repoDir, 'README.md'), 'hello\n')
+  execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, stdio: 'pipe' })
+  writeFileSync(join(repoDir, 'README.md'), 'hello updated\n')
+
+  const h = await clientHub(t, {
+    overrides: {
+      projects: [{ name: 'demo', kind: 'local', path: repoDir }],
+    },
+  })
+  const nonAdmin = await h.call('/api/v1/users/add', { login: 'member', admin: false })
+  assert.equal(nonAdmin.status, 200)
+  const nonAdminToken = nonAdmin.body.token as string
+
+  const debugUser = await h.call('/api/v1/users/add', {
+    login: 'dbg-git',
+    scope: 'readonly_debug',
+  })
+  assert.equal(debugUser.status, 200)
+  const debugToken = debugUser.body.token as string
+
+  const mutatingCalls: Array<[string, Record<string, unknown>]> = [
+    ['/api/v1/fs/git-stage', { path: repoDir, filePaths: ['README.md'] }],
+    ['/api/v1/fs/git-unstage', { path: repoDir, filePaths: ['README.md'] }],
+    ['/api/v1/fs/git-revert', { path: repoDir, filePath: 'README.md' }],
+    ['/api/v1/fs/git-commit', { path: repoDir, message: 'test commit' }],
+    ['/api/v1/fs/git-push', { path: repoDir, remote: 'origin', branch: 'main' }],
+    ['/api/v1/fs/pr-create', { path: repoDir, title: 'test pr' }],
+    ['/api/v1/fs/pr-merge', { path: repoDir, prNumber: 1, method: 'squash' }],
+  ]
+
+  // 1. Non-admin is blocked with 403 admin only on all 7 mutating routes.
+  for (const [route, payload] of mutatingCalls) {
+    const res = await h.call(route, payload, nonAdminToken)
+    assert.equal(res.status, 403, `expected non-admin 403 on ${route}`)
+    assert.equal(res.body.error, 'admin only')
+  }
+
+  // 2. readonly_debug is blocked with 403 on all 7 mutating routes AND fs/pr-status.
+  for (const [route, payload] of [
+    ...mutatingCalls,
+    ['/api/v1/fs/pr-status', { path: repoDir }] as [string, Record<string, unknown>],
+  ]) {
+    const res = await h.call(route, payload, debugToken)
+    assert.equal(res.status, 403, `expected readonly_debug 403 on ${route}`)
+  }
+
+  // 3. Non-admin can read fs/pr-status for a registered project, but not a custom host path.
+  const prStatusMember = await h.call('/api/v1/fs/pr-status', { path: repoDir }, nonAdminToken)
+  assert.equal(prStatusMember.status, 200)
+  assert.equal(prStatusMember.body.isGitRepo, true)
+
+  const outsideDir = tempDir('sa-api-git-outside-')
+  const prStatusOutside = await h.call('/api/v1/fs/pr-status', { path: outsideDir }, nonAdminToken)
+  assert.equal(prStatusOutside.status, 403)
+
+  // 4. Admin can execute mutating git routes (stage + unstage).
+  const stageAdmin = await h.call('/api/v1/fs/git-stage', {
+    path: repoDir,
+    filePaths: ['README.md'],
+  })
+  assert.equal(stageAdmin.status, 200)
+  assert.equal(stageAdmin.body.ok, true)
+
+  const unstageAdmin = await h.call('/api/v1/fs/git-unstage', {
+    path: repoDir,
+    filePaths: ['README.md'],
+  })
+  assert.equal(unstageAdmin.status, 200)
+  assert.equal(unstageAdmin.body.ok, true)
 })

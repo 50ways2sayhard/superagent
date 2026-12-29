@@ -4,21 +4,24 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/widgets/focusable_interactive_control.dart';
 import '../state/review_comment.dart';
 
 /// Embedded inline review comment card rendered directly beneath a diff line,
-/// matching the approved Stitch design (`SA` avatar, `Reviewer`, `Line X · Pending`,
-/// `Edit`, `Delete`).
+/// matching the approved Stitch design (`SA` avatar, reviewer label, line info,
+/// edit and delete actions).
 class InlineReviewCommentCard extends StatefulWidget {
   final ReviewCommentDraft draft;
   final void Function(String newBody) onSaveEdit;
   final VoidCallback onDelete;
+  final ValueChanged<bool>? onEditingChanged;
 
   const InlineReviewCommentCard({
     super.key,
     required this.draft,
     required this.onSaveEdit,
     required this.onDelete,
+    this.onEditingChanged,
   });
 
   @override
@@ -46,16 +49,35 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
 
   @override
   void dispose() {
+    if (_editing) {
+      widget.onEditingChanged?.call(false);
+    }
     _controller.dispose();
     super.dispose();
+  }
+
+  void _setEditing(bool value) {
+    if (_editing == value) return;
+    setState(() => _editing = value);
+    widget.onEditingChanged?.call(value);
   }
 
   void _commitEdit() {
     final trimmed = _controller.text.trim();
     if (trimmed.isEmpty) return;
     widget.onSaveEdit(trimmed);
-    setState(() => _editing = false);
+    _setEditing(false);
   }
+
+  void _cancelEdit() {
+    _controller.text = widget.draft.body;
+    _setEditing(false);
+  }
+
+  String _localizedLineLabel(ReviewCommentDraft draft) =>
+      draft.startLine == draft.endLine
+      ? '第 ${draft.startLine} 行'
+      : '第 ${draft.startLine}-${draft.endLine} 行';
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +102,9 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
             decoration: BoxDecoration(
               color: tokens.canvas,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              border: Border.all(color: tokens.borderSubtle),
+              border: Border.all(
+                color: _editing ? tokens.borderFocus : tokens.borderSubtle,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -107,7 +131,7 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                     ),
                     const SizedBox(width: 7),
                     Text(
-                      'Reviewer',
+                      '评审人',
                       style: theme.typography.body.xs.copyWith(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -117,7 +141,7 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '${widget.draft.lineLabel} · Draft',
+                        '${_localizedLineLabel(widget.draft)} · 草稿',
                         style: theme.typography.body.xs.copyWith(
                           fontSize: 11,
                           color: tokens.textSecondary,
@@ -127,13 +151,14 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                       ),
                     ),
                     if (!_editing) ...[
-                      InkWell(
+                      FocusableInteractiveControl(
                         key: Key(
                           'shell.gitDiff.commentEdit.${widget.draft.id}',
                         ),
+                        semanticLabel: '编辑行内评审意见',
                         onTap: () {
                           _controller.text = widget.draft.body;
-                          setState(() => _editing = true);
+                          _setEditing(true);
                         },
                         borderRadius: BorderRadius.circular(4),
                         child: Padding(
@@ -142,7 +167,7 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                             vertical: 2,
                           ),
                           child: Text(
-                            'Edit',
+                            '编辑',
                             style: theme.typography.body.xs.copyWith(
                               fontSize: 11,
                               color: tokens.textSecondary,
@@ -151,10 +176,11 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                         ),
                       ),
                       const SizedBox(width: 4),
-                      InkWell(
+                      FocusableInteractiveControl(
                         key: Key(
                           'shell.gitDiff.commentDelete.${widget.draft.id}',
                         ),
+                        semanticLabel: '删除行内评审意见',
                         onTap: widget.onDelete,
                         borderRadius: BorderRadius.circular(4),
                         child: Padding(
@@ -163,7 +189,7 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                             vertical: 2,
                           ),
                           child: Text(
-                            'Delete',
+                            '删除',
                             style: theme.typography.body.xs.copyWith(
                               fontSize: 11,
                               color: tokens.dangerText,
@@ -175,45 +201,68 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                if (_editing) ...[
-                  Semantics(
-                    label: 'Edit inline review comment',
-                    child: FTextField(
-                      key: Key(
-                        'shell.gitDiff.commentEditField.${widget.draft.id}',
-                      ),
-                      control: FTextFieldControl.managed(
-                        controller: _controller,
-                      ),
-                      autofocus: true,
-                      maxLines: 3,
-                      minLines: 2,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      FButton(
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: () => setState(() => _editing = false),
-                        child: const Text('Cancel'),
-                      ),
-                      const SizedBox(width: 6),
-                      FButton(
-                        key: Key(
-                          'shell.gitDiff.commentSaveEdit.${widget.draft.id}',
+                if (_editing)
+                  CallbackShortcuts(
+                    bindings: {
+                      const SingleActivator(
+                        LogicalKeyboardKey.enter,
+                        meta: true,
+                      ): _commitEdit,
+                      const SingleActivator(
+                        LogicalKeyboardKey.enter,
+                        control: true,
+                      ): _commitEdit,
+                      const SingleActivator(LogicalKeyboardKey.escape):
+                          _cancelEdit,
+                    },
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Semantics(
+                          label: '编辑行内评审意见',
+                          child: FTextField(
+                            key: Key(
+                              'shell.gitDiff.commentEditField.${widget.draft.id}',
+                            ),
+                            control: FTextFieldControl.managed(
+                              controller: _controller,
+                              onChange: (_) => setState(() {}),
+                            ),
+                            autofocus: true,
+                            maxLines: 3,
+                            minLines: 2,
+                          ),
                         ),
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: _commitEdit,
-                        child: const Text('Save'),
-                      ),
-                    ],
-                  ),
-                ] else
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            FButton(
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: _cancelEdit,
+                              child: const Text('取消'),
+                            ),
+                            const SizedBox(width: 6),
+                            FButton(
+                              key: Key(
+                                'shell.gitDiff.commentSaveEdit.${widget.draft.id}',
+                              ),
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: _controller.text.trim().isNotEmpty
+                                  ? _commitEdit
+                                  : null,
+                              child: const Text('保存'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  )
+                else
                   Text(
                     widget.draft.body,
                     style: theme.typography.body.xs.copyWith(
@@ -303,7 +352,7 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Add comment on ${widget.lineLabel}',
+                    '在 ${widget.lineLabel} 添加评审意见',
                     style: theme.typography.body.xs.copyWith(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
@@ -312,7 +361,7 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                   ),
                   const SizedBox(height: 6),
                   Semantics(
-                    label: 'Add inline review comment',
+                    label: '添加行内评审意见',
                     child: FTextField(
                       key: const Key('shell.gitDiff.commentEditorField'),
                       control: FTextFieldControl.managed(
@@ -322,7 +371,7 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                       autofocus: true,
                       maxLines: 3,
                       minLines: 2,
-                      hint: 'Leave feedback for this line...',
+                      hint: '输入对此行的评审意见...',
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -335,7 +384,7 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
                         onPress: widget.onCancel,
-                        child: const Text('Cancel'),
+                        child: const Text('取消'),
                       ),
                       const SizedBox(width: 6),
                       FButton(
@@ -345,7 +394,7 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
                         onPress: _controller.text.trim().isNotEmpty
                             ? _submit
                             : null,
-                        child: const Text('Add Comment'),
+                        child: const Text('添加批注'),
                       ),
                     ],
                   ),
@@ -364,6 +413,7 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
 class StickyReviewBar extends StatelessWidget {
   final int commentCount;
   final int fileCount;
+  final String? targetLabel;
   final VoidCallback onSubmit;
   final VoidCallback onClear;
 
@@ -371,6 +421,7 @@ class StickyReviewBar extends StatelessWidget {
     super.key,
     required this.commentCount,
     required this.fileCount,
+    this.targetLabel,
     required this.onSubmit,
     required this.onClear,
   });
@@ -381,8 +432,9 @@ class StickyReviewBar extends StatelessWidget {
     final theme = context.theme;
     final isMac = defaultTargetPlatform == TargetPlatform.macOS;
     final shortcutLabel = isMac ? 'Cmd+Enter' : 'Ctrl+Enter';
-    final commentWord = commentCount == 1 ? 'comment' : 'comments';
-    final fileWord = fileCount == 1 ? 'file' : 'files';
+    final summary = targetLabel != null && targetLabel!.isNotEmpty
+        ? '已暂存 $commentCount 条评审意见（$fileCount 个文件）· $targetLabel'
+        : '已暂存 $commentCount 条评审意见（$fileCount 个文件）';
 
     return Container(
       key: const Key('shell.gitDiff.stickyReviewBar'),
@@ -404,7 +456,7 @@ class StickyReviewBar extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '$commentCount draft $commentWord across $fileCount $fileWord',
+              summary,
               key: const Key('shell.gitDiff.pendingCommentsSummary'),
               style: theme.typography.body.xs.copyWith(
                 fontSize: 12,
@@ -416,14 +468,15 @@ class StickyReviewBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          InkWell(
+          FocusableInteractiveControl(
             key: const Key('shell.gitDiff.clearReviewButton'),
+            semanticLabel: '清空评审意见',
             onTap: onClear,
             borderRadius: BorderRadius.circular(4),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               child: Text(
-                'Clear',
+                '清空',
                 style: theme.typography.body.xs.copyWith(
                   fontSize: 11,
                   color: tokens.textSecondary,
@@ -440,8 +493,9 @@ class StickyReviewBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          InkWell(
+          FocusableInteractiveControl(
             key: const Key('shell.gitDiff.submitReviewButton'),
+            semanticLabel: '提交评审（$commentCount）',
             onTap: onSubmit,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
             child: Container(
@@ -451,7 +505,7 @@ class StickyReviewBar extends StatelessWidget {
                 borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               ),
               child: Text(
-                'Submit Review ($commentCount)',
+                '提交评审 ($commentCount)',
                 style: theme.typography.body.xs.copyWith(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,

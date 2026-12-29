@@ -1,7 +1,7 @@
 // Guarded git write actions and `gh` CLI pull request helpers for Hub workspace routes.
 import { execFile } from 'node:child_process'
-import { unlink } from 'node:fs/promises'
-import { relative, resolve } from 'node:path'
+import { lstat, unlink } from 'node:fs/promises'
+import { dirname, relative, resolve } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import {
   realpathLoose,
@@ -152,12 +152,46 @@ export function defaultExecCommand(
   })
 }
 
-function isStrictBranchOrRemote(value: string): boolean {
+function isStrictBranchName(value: string): boolean {
   const trimmed = value.trim()
   if (!isValidGitRef(trimmed)) return false
   // Disallow refspec force-push prefix `+` and colon refspecs.
   if (trimmed.startsWith('+') || trimmed.includes(':')) return false
   return true
+}
+
+function isStrictRemoteName(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.startsWith('-')) return false
+  // Disallow slashes and path-like remote values (e.g. `/tmp/other-repo`).
+  return /^[A-Za-z0-9._-]+$/.test(trimmed)
+}
+
+interface PorcelainEntry {
+  xy: string
+  path: string
+  oldPath?: string
+}
+
+function parsePorcelainZ(stdout: string): PorcelainEntry[] {
+  const entries: PorcelainEntry[] = []
+  const parts = stdout.split('\0')
+  let i = 0
+  while (i < parts.length) {
+    const token = parts[i]
+    i++
+    if (!token || token.length < 4) continue
+    const xy = token.slice(0, 2)
+    const filePath = token.slice(3)
+    if (!filePath) continue
+    let oldPath: string | undefined
+    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
+      oldPath = parts[i] || undefined
+      i++
+    }
+    entries.push({ xy, path: filePath, ...(oldPath ? { oldPath } : {}) })
+  }
+  return entries
 }
 
 async function resolveRepoContext(input: {
@@ -181,9 +215,7 @@ async function resolveRepoContext(input: {
     return { status: 400, error: 'path is not a git repository' }
   }
   if (!allowHostPaths && (!owning || !isPathInside(repoRoot, owning.dir))) {
-    // Allow repo root to be an ancestor only when realDir itself is inside owning.dir,
-    // which resolveDirectoryAccess already verified. Individual file operations will
-    // still enforce owning.dir containment.
+    return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
   }
   return { repoRoot, owning, allowHostPaths }
 }
@@ -202,27 +234,83 @@ async function validateRepoFilePath(
   if (!isPathInside(candidateAbs, repoRoot)) {
     return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
   }
+  const realParent = await realpathLoose(dirname(candidateAbs))
+  if (!isPathInside(realParent, repoRoot)) {
+    return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+  }
+  const realFile = await realpathLoose(candidateAbs)
+  if (!isPathInside(realFile, repoRoot)) {
+    return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+  }
+  const guardBase = owning ? selectGuardBase(candidateAbs, owning.dir, owning.rawDir) : repoRoot
   if (!allowHostPaths) {
     if (!owning || !isPathInside(candidateAbs, owning.dir)) {
       return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
     }
-    const base = selectGuardBase(candidateAbs, owning.dir, owning.rawDir)
-    if (isSensitiveFilePath(candidateAbs, base)) {
-      return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
-    }
-    const realFile = await realpathLoose(candidateAbs)
-    if (!isPathInside(realFile, owning.dir)) {
+    if (!isPathInside(realParent, owning.dir) || !isPathInside(realFile, owning.dir)) {
       return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
     }
-    if (isSensitiveFilePath(realFile, owning.dir)) {
-      return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
-    }
+  }
+  if (
+    isSensitiveFilePath(candidateAbs, guardBase) ||
+    isSensitiveFilePath(realFile, owning ? owning.dir : repoRoot)
+  ) {
+    return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
   }
   const relPath = toPosixPath(relative(repoRoot, candidateAbs))
   if (!relPath || relPath.startsWith('..')) {
     return { status: 400, error: 'invalid filePath' }
   }
   return { relPath, absPath: candidateAbs }
+}
+
+async function stageAllValidatedFiles(
+  run: ExecCommandFn,
+  ctx: { repoRoot: string; owning?: ProjectRoot; allowHostPaths: boolean },
+): Promise<FsBrowseError | null> {
+  const statusRes = await run(
+    'git',
+    ctx.repoRoot,
+    ['status', '--porcelain=v1', '-uall', '-z'],
+    LOCAL_GIT_TIMEOUT_MS,
+  )
+  if (statusRes.timedOut) return { status: 504, error: 'git status timed out' }
+  if (statusRes.exitCode !== 0) {
+    return { status: 400, error: statusRes.stderr.trim() || 'git status failed' }
+  }
+  const entries = parsePorcelainZ(statusRes.stdout)
+  if (entries.length === 0) return null
+
+  const relPaths: string[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    for (const candidate of entry.oldPath ? [entry.path, entry.oldPath] : [entry.path]) {
+      const checked = await validateRepoFilePath(
+        ctx.repoRoot,
+        candidate,
+        ctx.allowHostPaths,
+        ctx.owning,
+      )
+      if ('error' in checked) return checked
+      if (!seen.has(checked.relPath)) {
+        seen.add(checked.relPath)
+        relPaths.push(checked.relPath)
+      }
+    }
+  }
+  if (relPaths.length === 0) return null
+
+  const addRes = await run(
+    'git',
+    ctx.repoRoot,
+    ['add', '-A', '--', ...relPaths],
+    LOCAL_GIT_TIMEOUT_MS,
+  )
+  if (addRes.timedOut) return { status: 504, error: 'git add timed out' }
+  if (addRes.exitCode !== 0) {
+    return { status: 400, error: addRes.stderr.trim() || 'git add failed' }
+  }
+  return null
 }
 
 export async function stageGitFiles(input: {
@@ -237,9 +325,9 @@ export async function stageGitFiles(input: {
   const ctx = await resolveRepoContext(input)
   if ('error' in ctx) return ctx
 
-  const args: string[] = ['add']
   if (input.all === true) {
-    args.push('-A')
+    const err = await stageAllValidatedFiles(run, ctx)
+    if (err) return err
   } else {
     const rawList = Array.isArray(input.filePaths) ? input.filePaths : []
     if (rawList.length === 0) {
@@ -252,13 +340,11 @@ export async function stageGitFiles(input: {
       if ('error' in checked) return checked
       relPaths.push(checked.relPath)
     }
-    args.push('--', ...relPaths)
-  }
-
-  const res = await run('git', ctx.repoRoot, args, LOCAL_GIT_TIMEOUT_MS)
-  if (res.timedOut) return { status: 504, error: 'git add timed out' }
-  if (res.exitCode !== 0) {
-    return { status: 400, error: res.stderr.trim() || 'git add failed' }
+    const res = await run('git', ctx.repoRoot, ['add', '--', ...relPaths], LOCAL_GIT_TIMEOUT_MS)
+    if (res.timedOut) return { status: 504, error: 'git add timed out' }
+    if (res.exitCode !== 0) {
+      return { status: 400, error: res.stderr.trim() || 'git add failed' }
+    }
   }
   const branch = await detectBranch(ctx.repoRoot)
   return { ok: true, repoRoot: ctx.repoRoot, branch }
@@ -329,17 +415,43 @@ export async function revertGitFile(input: {
   )
   if ('error' in checked) return checked
 
-  const statusRes = await run('git', ctx.repoRoot, [
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--',
-    checked.relPath,
-  ])
-  const token = statusRes.stdout.split('\0')[0] ?? ''
-  const xy = token.slice(0, 2)
+  // Reject directories before touching index or disk.
+  try {
+    const st = await lstat(checked.absPath)
+    if (st.isDirectory()) {
+      return { status: 400, error: 'cannot revert a directory; specify a file path' }
+    }
+  } catch (e) {
+    const code = (e as { code?: string } | null)?.code
+    if (code && code !== 'ENOENT') {
+      return { status: 400, error: 'unable to inspect target path' }
+    }
+  }
+
+  // Run without pathspec so git's rename detection can pair `newPath` with `oldPath`.
+  const statusRes = await run(
+    'git',
+    ctx.repoRoot,
+    ['status', '--porcelain=v1', '-uall', '-z'],
+    LOCAL_GIT_TIMEOUT_MS,
+  )
+  if (statusRes.timedOut) return { status: 504, error: 'git status timed out' }
+  if (statusRes.exitCode !== 0) {
+    return { status: 400, error: statusRes.stderr.trim() || 'git status failed' }
+  }
+
+  const entries = parsePorcelainZ(statusRes.stdout)
+  const entry = entries.find((e) => e.path === checked.relPath)
+  if (!entry) {
+    return { status: 400, error: 'file has no local changes to revert' }
+  }
+  const { xy } = entry
 
   if (xy === '??') {
+    const realParent = await realpathLoose(dirname(checked.absPath))
+    if (!isPathInside(realParent, ctx.repoRoot)) {
+      return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+    }
     try {
       await unlink(checked.absPath)
     } catch (e) {
@@ -355,11 +467,87 @@ export async function revertGitFile(input: {
     }
   }
 
-  // If staged as newly added (A ), unstage and remove from worktree if not in HEAD.
-  const headExists =
-    (await run('git', ctx.repoRoot, ['cat-file', '-e', `HEAD:${checked.relPath}`])).exitCode === 0
-  if (!headExists) {
-    await run('git', ctx.repoRoot, ['rm', '--cached', '-f', '--', checked.relPath])
+  // Handle staged renames (`R`): restore oldPath from HEAD before removing newPath.
+  if ((xy[0] === 'R' || xy[1] === 'R') && entry.oldPath) {
+    const checkedOld = await validateRepoFilePath(
+      ctx.repoRoot,
+      entry.oldPath,
+      ctx.allowHostPaths,
+      ctx.owning,
+    )
+    if ('error' in checkedOld) return checkedOld
+
+    const resetRes = await run(
+      'git',
+      ctx.repoRoot,
+      ['reset', 'HEAD', '--', checked.relPath, checkedOld.relPath],
+      LOCAL_GIT_TIMEOUT_MS,
+    )
+    if (resetRes.timedOut) return { status: 504, error: 'git reset timed out' }
+    if (resetRes.exitCode !== 0) {
+      return { status: 400, error: resetRes.stderr.trim() || 'git reset failed' }
+    }
+
+    const checkoutOldRes = await run(
+      'git',
+      ctx.repoRoot,
+      ['checkout', 'HEAD', '--', checkedOld.relPath],
+      LOCAL_GIT_TIMEOUT_MS,
+    )
+    if (checkoutOldRes.timedOut) return { status: 504, error: 'git revert timed out' }
+    if (checkoutOldRes.exitCode !== 0) {
+      return { status: 400, error: checkoutOldRes.stderr.trim() || 'git revert failed' }
+    }
+
+    if (checked.relPath !== checkedOld.relPath) {
+      const realParent = await realpathLoose(dirname(checked.absPath))
+      if (!isPathInside(realParent, ctx.repoRoot)) {
+        return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+      }
+      try {
+        await unlink(checked.absPath)
+      } catch {
+        // New path may already have been removed.
+      }
+    }
+
+    const branch = await detectBranch(ctx.repoRoot)
+    return {
+      ok: true,
+      repoRoot: ctx.repoRoot,
+      branch,
+      summary: `Reverted rename ${checkedOld.relPath} -> ${checked.relPath}`,
+    }
+  }
+
+  // Verify object type in HEAD so tracked directories (`tree`) are never wiped.
+  const headTypeRes = await run(
+    'git',
+    ctx.repoRoot,
+    ['cat-file', '-t', `HEAD:${checked.relPath}`],
+    LOCAL_GIT_TIMEOUT_MS,
+  )
+  const headType = headTypeRes.exitCode === 0 ? headTypeRes.stdout.trim() : ''
+  if (headType === 'tree') {
+    return { status: 400, error: 'cannot revert a directory; specify a file path' }
+  }
+
+  // If staged as newly added (not a blob in HEAD), unstage and remove from worktree.
+  if (headType !== 'blob') {
+    const rmRes = await run(
+      'git',
+      ctx.repoRoot,
+      ['rm', '--cached', '-f', '--', checked.relPath],
+      LOCAL_GIT_TIMEOUT_MS,
+    )
+    if (rmRes.timedOut) return { status: 504, error: 'git unstage timed out' }
+    if (rmRes.exitCode !== 0) {
+      return { status: 400, error: rmRes.stderr.trim() || 'git rm --cached failed' }
+    }
+    const realParent = await realpathLoose(dirname(checked.absPath))
+    if (!isPathInside(realParent, ctx.repoRoot)) {
+      return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+    }
     try {
       await unlink(checked.absPath)
     } catch {
@@ -375,7 +563,16 @@ export async function revertGitFile(input: {
   }
 
   // Reset index entry if staged, then restore working tree from HEAD.
-  await run('git', ctx.repoRoot, ['reset', 'HEAD', '--', checked.relPath], LOCAL_GIT_TIMEOUT_MS)
+  const resetRes = await run(
+    'git',
+    ctx.repoRoot,
+    ['reset', 'HEAD', '--', checked.relPath],
+    LOCAL_GIT_TIMEOUT_MS,
+  )
+  if (resetRes.timedOut) return { status: 504, error: 'git reset timed out' }
+  if (resetRes.exitCode !== 0) {
+    return { status: 400, error: resetRes.stderr.trim() || 'git reset failed' }
+  }
   const checkoutRes = await run(
     'git',
     ctx.repoRoot,
@@ -412,11 +609,8 @@ export async function commitGitChanges(input: {
   if ('error' in ctx) return ctx
 
   if (input.stageAll === true) {
-    const addRes = await run('git', ctx.repoRoot, ['add', '-A'], LOCAL_GIT_TIMEOUT_MS)
-    if (addRes.timedOut) return { status: 504, error: 'git add timed out' }
-    if (addRes.exitCode !== 0) {
-      return { status: 400, error: addRes.stderr.trim() || 'git add failed' }
-    }
+    const err = await stageAllValidatedFiles(run, ctx)
+    if (err) return err
   }
 
   const commitRes = await run('git', ctx.repoRoot, ['commit', '-m', message], LOCAL_GIT_TIMEOUT_MS)
@@ -453,22 +647,33 @@ export async function pushGitBranch(input: {
     return { status: 400, error: 'force push is blocked' }
   }
   const remote = input.remote?.trim() || 'origin'
-  if (!isStrictBranchOrRemote(remote)) {
+  if (!isStrictRemoteName(remote)) {
     return { status: 400, error: 'invalid remote name' }
   }
-  if (input.branch !== undefined && input.branch.trim() && !isStrictBranchOrRemote(input.branch)) {
+  if (input.branch !== undefined && input.branch.trim() && !isStrictBranchName(input.branch)) {
     return { status: 400, error: 'invalid branch name' }
   }
 
   const ctx = await resolveRepoContext(input)
   if ('error' in ctx) return ctx
 
+  const remoteCheck = await run(
+    'git',
+    ctx.repoRoot,
+    ['remote', 'get-url', '--', remote],
+    LOCAL_GIT_TIMEOUT_MS,
+  )
+  if (remoteCheck.timedOut) return { status: 504, error: 'git remote check timed out' }
+  if (remoteCheck.exitCode !== 0) {
+    return { status: 400, error: `unknown git remote: ${remote}` }
+  }
+
   const detectedBranch = await detectBranch(ctx.repoRoot)
   const targetBranch = input.branch?.trim() || detectedBranch
   if (!targetBranch || targetBranch.startsWith('HEAD (')) {
     return { status: 400, error: 'cannot push detached HEAD; specify a branch' }
   }
-  if (!isStrictBranchOrRemote(targetBranch)) {
+  if (!isStrictBranchName(targetBranch)) {
     return { status: 400, error: 'invalid branch name' }
   }
 
@@ -476,7 +681,7 @@ export async function pushGitBranch(input: {
   if (input.setUpstream !== false) {
     args.push('-u')
   }
-  args.push(remote, targetBranch)
+  args.push('--', remote, `refs/heads/${targetBranch}`)
 
   const pushRes = await run('git', ctx.repoRoot, args, NETWORK_TIMEOUT_MS)
   if (pushRes.timedOut) return { status: 504, error: 'git push timed out' }
@@ -514,8 +719,10 @@ function classifyCheckConclusion(rawStatus: string, rawConclusion: string): PrCh
     status === 'IN_PROGRESS' ||
     status === 'QUEUED' ||
     status === 'PENDING' ||
+    status === 'EXPECTED' ||
     status === 'WAITING' ||
     status === 'REQUESTED' ||
+    conclusion === 'EXPECTED' ||
     conclusion === ''
   ) {
     return 'pending'
@@ -643,8 +850,13 @@ export async function getPrStatus(input: {
   }
   const branch = await detectBranch(repoRoot)
 
-  const verRes = await run('gh', repoRoot, ['--version'], LOCAL_GIT_TIMEOUT_MS)
-  if (verRes.enoent || verRes.exitCode !== 0) {
+  const prRes = await run(
+    'gh',
+    repoRoot,
+    ['pr', 'view', '--json', PR_VIEW_FIELDS],
+    NETWORK_TIMEOUT_MS,
+  )
+  if (prRes.enoent) {
     return {
       isGitRepo: true,
       repoRoot,
@@ -656,27 +868,6 @@ export async function getPrStatus(input: {
       pr: null,
     }
   }
-
-  const authRes = await run('gh', repoRoot, ['auth', 'status'], LOCAL_GIT_TIMEOUT_MS)
-  if (authRes.exitCode !== 0) {
-    return {
-      isGitRepo: true,
-      repoRoot,
-      branch,
-      ghAvailable: true,
-      ghAuthenticated: false,
-      ghNotice:
-        'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to enable PR status, creation, and merging.',
-      pr: null,
-    }
-  }
-
-  const prRes = await run(
-    'gh',
-    repoRoot,
-    ['pr', 'view', '--json', PR_VIEW_FIELDS],
-    NETWORK_TIMEOUT_MS,
-  )
   if (prRes.timedOut) {
     return { status: 504, error: 'gh pr view timed out' }
   }
@@ -690,7 +881,7 @@ export async function getPrStatus(input: {
         ghAvailable: true,
         ghAuthenticated: false,
         ghNotice:
-          'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to enable PR actions.',
+          'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to enable PR status, creation, and merging.',
         pr: null,
       }
     }
@@ -741,11 +932,7 @@ export async function createPr(input: {
   if (!title) {
     return { status: 400, error: 'PR title is required' }
   }
-  if (
-    input.baseRef !== undefined &&
-    input.baseRef.trim() &&
-    !isStrictBranchOrRemote(input.baseRef)
-  ) {
+  if (input.baseRef !== undefined && input.baseRef.trim() && !isStrictBranchName(input.baseRef)) {
     return { status: 400, error: 'invalid baseRef' }
   }
 

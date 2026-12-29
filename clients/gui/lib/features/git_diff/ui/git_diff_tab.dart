@@ -11,6 +11,7 @@ import '../../../core/models/governance_models.dart';
 import '../../../core/platform/external_editor.dart';
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
@@ -20,6 +21,7 @@ import '../../file_browser/ui/code_syntax_highlighter.dart';
 import '../../governance/state/governance_bloc.dart';
 import '../../shell/state/right_dock_cubit.dart';
 import '../../shell/state/shell_layout_cubit.dart';
+import '../../tickets/state/ticket_detail_bloc.dart';
 import '../state/diff_parser.dart';
 import '../state/git_diff_cubit.dart';
 import 'git_pr_action_bar.dart';
@@ -39,7 +41,7 @@ class GitDiffTab extends StatefulWidget {
     String? projectName,
   })?
   onQuoteFromFile;
-  final void Function(String message)? onSendReviewBatch;
+  final bool Function(String message)? onSendReviewBatch;
   final Future<bool> Function(Uri uri)? onLaunchUrl;
   final ExternalEditorPort externalEditor;
 
@@ -78,7 +80,7 @@ class _ActiveCommentAnchor {
   });
 
   String get lineLabel =>
-      startLine == endLine ? 'Line $startLine' : 'Lines $startLine-$endLine';
+      startLine == endLine ? '第 $startLine 行' : '第 $startLine-$endLine 行';
 }
 
 class _GitDiffTabState extends State<GitDiffTab> {
@@ -89,6 +91,14 @@ class _GitDiffTabState extends State<GitDiffTab> {
   final FocusNode _tabFocusNode = FocusNode(debugLabel: 'shell.gitDiff.focus');
   bool _narrowShowingDiff = false;
   _ActiveCommentAnchor? _editingAnchor;
+  int _editingCardCount = 0;
+
+  bool _hasActiveTextInputFocus() {
+    final focusCtx = FocusManager.instance.primaryFocus?.context;
+    if (focusCtx == null) return false;
+    if (focusCtx.widget is EditableText) return true;
+    return focusCtx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
 
   List<ProjectView> get _localProjects => widget.gov.projects
       .where((p) => p.isLocal && (p.path?.trim().isNotEmpty ?? false))
@@ -152,10 +162,19 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final uri = Uri.tryParse(rawUrl.trim());
     if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) return;
     final launcher = widget.onLaunchUrl;
-    if (launcher != null) {
-      await launcher(uri);
-    } else {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    var launched = false;
+    try {
+      launched = launcher != null
+          ? await launcher(uri)
+          : await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } on PlatformException {
+      launched = false;
+    }
+    if (!launched) {
+      await Clipboard.setData(ClipboardData(text: uri.toString()));
+      if (mounted) {
+        ActionToastScope.maybeOf(context)?.showInfo('无法打开浏览器，已复制链接');
+      }
     }
   }
 
@@ -176,18 +195,23 @@ class _GitDiffTabState extends State<GitDiffTab> {
     var snippet = '${line.marker}${line.content}';
 
     // If the clicked line is part of an active multi-line selection, anchor
-    // the draft to the full selected line range.
+    // the draft to the selected lines on the same side so endLine always
+    // matches a rendered diff row.
     if (state.hasLineSelection && state.isLineSelected(line.flatIndex)) {
-      final selected = state.selectedLines;
-      final nums = selected
-          .map((l) => l.primaryLineNumber)
-          .whereType<int>()
+      final matching = state.selectedLines.where((l) {
+        if (side == 'old') {
+          return l.kind == DiffLineKind.removed && l.oldLine != null;
+        }
+        return l.kind != DiffLineKind.removed && l.newLine != null;
+      }).toList();
+      final nums = matching
+          .map((l) => side == 'old' ? l.oldLine! : l.newLine!)
           .toList();
       if (nums.isNotEmpty) {
         nums.sort();
         startLine = nums.first;
         endLine = nums.last;
-        snippet = selected.map((l) => '${l.marker}${l.content}').join('\n');
+        snippet = matching.map((l) => '${l.marker}${l.content}').join('\n');
       }
     }
 
@@ -205,31 +229,40 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }
 
   void _submitReviewBatch() {
-    final message = _cubit.takeReviewBatchMessage();
+    final message = _cubit.formatReviewBatch();
     if (message.isEmpty) return;
-    setState(() => _editingAnchor = null);
+    var delivered = false;
     final sender = widget.onSendReviewBatch;
     if (sender != null) {
-      sender(message);
-      return;
+      delivered = sender(message);
+    } else if (widget.onQuoteFromFile != null) {
+      // Fallback when embedded standalone without onSendReviewBatch.
+      final fallbackFile =
+          _cubit.state.activeDiff?.absolutePath ??
+          _cubit.state.selectedFilePath ??
+          '';
+      widget.onQuoteFromFile!(
+        message,
+        filePath: fallbackFile,
+        projectName: _projectNameForPath(fallbackFile),
+      );
+      delivered = true;
     }
-    // Fallback when embedded standalone without onSendReviewBatch.
-    final fallbackFile =
-        _cubit.state.activeDiff?.absolutePath ??
-        _cubit.state.selectedFilePath ??
-        '';
-    widget.onQuoteFromFile?.call(
-      message,
-      filePath: fallbackFile,
-      projectName: _projectNameForPath(fallbackFile),
-    );
+    if (delivered) {
+      _cubit.clearReviewComments();
+      if (mounted) {
+        setState(() => _editingAnchor = null);
+      }
+    }
   }
 
   Future<void> _handleCommitOrPush(GitDiffState state) async {
     final status = state.status;
     if (status == null) return;
-    final branch = status.branch ?? state.prStatus?.branch ?? 'HEAD';
+    final detached = state.isDetachedHead;
+    final branch = state.effectiveBranch ?? 'HEAD';
     if (status.files.isEmpty) {
+      if (detached) return;
       final confirmed = await showPushConfirmDialog(context, branch: branch);
       if (confirmed && mounted) {
         await _cubit.pushBranch(branch: branch);
@@ -240,17 +273,18 @@ class _GitDiffTabState extends State<GitDiffTab> {
       context,
       branch: branch,
       uncommittedCount: status.files.length,
+      isDetachedHead: detached,
     );
     if (input == null || !mounted) return;
     await _cubit.commitAndPush(
       message: input.message,
       stageAll: input.stageAll,
-      push: input.push,
+      push: detached ? false : input.push,
     );
   }
 
   Future<void> _handleCreatePr(GitDiffState state) async {
-    final branch = state.status?.branch ?? state.prStatus?.branch ?? 'feature';
+    final branch = state.effectiveBranch ?? 'feature';
     final input = await showCreatePrDialog(
       context,
       branch: branch,
@@ -277,10 +311,21 @@ class _GitDiffTabState extends State<GitDiffTab> {
     );
   }
 
-  void _handleFixChecks(GitDiffState state) {
+  Future<void> _handleFixChecks(GitDiffState state) async {
     final pr = state.prStatus?.pr;
     if (pr == null) return;
     final failing = pr.checks.where((c) => c.isFailing).toList();
+    final summaryNames = failing.isEmpty
+        ? 'PR #${pr.number} 存在失败的 CI 检查'
+        : failing.map((c) => c.name).join('、');
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '发送 CI 修复请求？',
+      description: '将向当前任务或工作台发送以下失败检查并请求排查修复：$summaryNames',
+      confirmLabel: '发送修复请求',
+      cancelLabel: '取消',
+    );
+    if (!confirmed || !mounted) return;
     final lines = failing.isEmpty
         ? '- Some CI checks are failing on PR #${pr.number}'
         : failing
@@ -291,10 +336,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               .join('\n');
     final prompt =
         'Please investigate and fix the failing CI checks on PR #${pr.number} (${pr.url}):\n$lines';
-    final sender = widget.onSendReviewBatch;
-    if (sender != null) {
-      sender(prompt);
-    }
+    widget.onSendReviewBatch?.call(prompt);
   }
 
   Future<void> _handleRevertFile(String filePath) async {
@@ -344,6 +386,17 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
   @override
   Widget build(BuildContext context) {
+    final isAdmin = context.watch<ConnectionBloc?>()?.state.user?.admin == true;
+    final activeTicket = context.watch<TicketDetailBloc?>()?.state.ticket;
+    final String reviewTargetLabel;
+    if (activeTicket != null && !activeTicket.phase.isInactive) {
+      final ticketLabel = activeTicket.shortName.isNotEmpty
+          ? activeTicket.shortName
+          : activeTicket.id;
+      reviewTargetLabel = '发送到任务 $ticketLabel';
+    } else {
+      reviewTargetLabel = '插入工作台输入框';
+    }
     return BlocProvider<GitDiffCubit>.value(
       value: _cubit,
       child: BlocBuilder<GitDiffCubit, GitDiffState>(
@@ -354,30 +407,26 @@ class _GitDiffTabState extends State<GitDiffTab> {
               final effectiveMode = isWide
                   ? state.viewMode
                   : GitDiffViewMode.unified;
+              void tryShortcutSubmit() {
+                if (state.reviewComments.isNotEmpty &&
+                    _editingAnchor == null &&
+                    _editingCardCount == 0 &&
+                    !_hasActiveTextInputFocus()) {
+                  _submitReviewBatch();
+                }
+              }
+
               return CallbackShortcuts(
                 bindings: {
-                  const SingleActivator(
-                    LogicalKeyboardKey.enter,
-                    meta: true,
-                  ): () {
-                    if (state.reviewComments.isNotEmpty &&
-                        _editingAnchor == null) {
-                      _submitReviewBatch();
-                    }
-                  },
+                  const SingleActivator(LogicalKeyboardKey.enter, meta: true):
+                      tryShortcutSubmit,
                   const SingleActivator(
                     LogicalKeyboardKey.enter,
                     control: true,
-                  ): () {
-                    if (state.reviewComments.isNotEmpty &&
-                        _editingAnchor == null) {
-                      _submitReviewBatch();
-                    }
-                  },
+                  ): tryShortcutSubmit,
                 },
                 child: Focus(
                   focusNode: _tabFocusNode,
-                  autofocus: true,
                   child: Material(
                     type: MaterialType.transparency,
                     child: Column(
@@ -390,9 +439,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             status: state.status!,
                             prStatus: state.prStatus,
                             prLoading: state.prLoading,
+                            prError: state.prError,
                             mutationBusy: state.mutationBusy,
                             mutationError: state.mutationError,
                             mutationNotice: state.mutationNotice,
+                            canMutate: isAdmin,
+                            isDetachedHead: state.isDetachedHead,
                             onCommitOrPush: () =>
                                 unawaited(_handleCommitOrPush(state)),
                             onCreatePr: () => unawaited(_handleCreatePr(state)),
@@ -402,7 +454,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                                 unawaited(_openExternalUrl(url));
                               }
                             },
-                            onFixChecks: () => _handleFixChecks(state),
+                            onFixChecks: () =>
+                                unawaited(_handleFixChecks(state)),
                             onMergePr: () => unawaited(_handleMergePr(state)),
                             onDismissFeedback: _cubit.dismissMutationFeedback,
                           ),
@@ -412,12 +465,14 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             state,
                             isWide: isWide,
                             effectiveMode: effectiveMode,
+                            canMutate: isAdmin,
                           ),
                         ),
                         if (state.reviewComments.isNotEmpty)
                           StickyReviewBar(
                             commentCount: state.reviewComments.length,
                             fileCount: state.reviewCommentFileCount,
+                            targetLabel: reviewTargetLabel,
                             onSubmit: _submitReviewBatch,
                             onClear: _cubit.clearReviewComments,
                           ),
@@ -447,7 +502,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
     final scopeLabel =
         state.scope == GitDiffScope.base && state.status?.baseRef != null
-        ? 'Base: ${state.status!.baseRef}'
+        ? '基线: ${state.status!.baseRef}'
         : state.scope.label;
 
     return Container(
@@ -486,8 +541,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 ],
               ),
             ],
-            builder: (ctx, controller, _) => InkWell(
+            builder: (ctx, controller, _) => FocusableInteractiveControl(
               key: const Key('shell.gitDiff.scopeButton'),
+              semanticLabel: '切换对比范围：$scopeLabel',
               onTap: controller.toggle,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               child: Container(
@@ -535,13 +591,13 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 children: [
                   _ModeSegmentButton(
                     key: const Key('shell.gitDiff.mode.unified'),
-                    label: 'Unified',
+                    label: '统一',
                     active: state.viewMode == GitDiffViewMode.unified,
                     onTap: () => _cubit.setViewMode(GitDiffViewMode.unified),
                   ),
                   _ModeSegmentButton(
                     key: const Key('shell.gitDiff.mode.split'),
-                    label: 'Split',
+                    label: '分栏',
                     active: state.viewMode == GitDiffViewMode.split,
                     onTap: () => _cubit.setViewMode(GitDiffViewMode.split),
                   ),
@@ -555,13 +611,13 @@ class _GitDiffTabState extends State<GitDiffTab> {
             _ToolbarTextButton(
               key: const Key('shell.gitDiff.refreshButton'),
               icon: FLucideIcons.refreshCw,
-              label: 'Refresh',
+              label: '刷新',
               onTap: state.statusLoading ? null : () => _cubit.refreshAll(),
             )
           else
             AppIconButton(
               key: const Key('shell.gitDiff.refreshButton'),
-              semanticLabel: 'Refresh git diff',
+              semanticLabel: '刷新 Git 变更',
               variant: FButtonVariant.ghost,
               size: FButtonSizeVariant.xs,
               onPress: state.statusLoading ? null : () => _cubit.refreshAll(),
@@ -576,13 +632,13 @@ class _GitDiffTabState extends State<GitDiffTab> {
               _ToolbarTextButton(
                 key: const Key('shell.gitDiff.openInIdeButton'),
                 icon: FLucideIcons.externalLink,
-                label: 'Open in IDE',
+                label: '在 IDE 中打开',
                 onTap: () => _openInIde(ideTarget),
               )
             else
               AppIconButton(
                 key: const Key('shell.gitDiff.openInIdeButton'),
-                semanticLabel: 'Open in IDE',
+                semanticLabel: '在 IDE 中打开',
                 variant: FButtonVariant.ghost,
                 size: FButtonSizeVariant.xs,
                 onPress: () => _openInIde(ideTarget),
@@ -599,14 +655,15 @@ class _GitDiffTabState extends State<GitDiffTab> {
     GitDiffState state, {
     required bool isWide,
     required GitDiffViewMode effectiveMode,
+    required bool canMutate,
   }) {
     final root = state.rootPath;
     if (root == null || root.isEmpty) {
       return const _DiffEmptyState(
         key: Key('shell.gitDiff.noProject'),
         icon: FLucideIcons.folderGit2,
-        title: 'No local project selected',
-        subtitle: 'Configure or select a local project to inspect git diffs.',
+        title: '未选择本地项目',
+        subtitle: '请先配置或选择一个本地项目以查看 Git 变更。',
       );
     }
 
@@ -626,9 +683,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
       return _DiffEmptyState(
         key: const Key('shell.gitDiff.error'),
         icon: FLucideIcons.triangleAlert,
-        title: 'Unable to load git status',
+        title: '无法加载 Git 状态',
         subtitle: statusError,
-        actionLabel: 'Retry',
+        actionLabel: '重试',
         onAction: () => _cubit.loadStatus(),
       );
     }
@@ -642,19 +699,19 @@ class _GitDiffTabState extends State<GitDiffTab> {
       return const _DiffEmptyState(
         key: Key('shell.gitDiff.notGitRepo'),
         icon: FLucideIcons.folderGit2,
-        title: 'Not a Git repository',
-        subtitle: 'This directory does not contain a Git repository.',
+        title: '非 Git 仓库',
+        subtitle: '当前目录不包含 Git 仓库。',
       );
     }
 
     if (status.files.isEmpty) {
       final subtitle = state.scope == GitDiffScope.base
-          ? 'No differences found against the base branch.'
-          : 'Working tree is clean. Modified files will appear here.';
+          ? '与基线分支相比没有差异。'
+          : '工作区干净，修改文件后会显示在这里。';
       return _DiffEmptyState(
         key: const Key('shell.gitDiff.noChanges'),
         icon: FLucideIcons.checkCheck,
-        title: 'No changes to display',
+        title: '暂无变更',
         subtitle: subtitle,
       );
     }
@@ -674,6 +731,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               state,
               isWide: true,
               effectiveMode: effectiveMode,
+              canMutate: canMutate,
             ),
           ),
         ],
@@ -686,6 +744,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
         state,
         isWide: false,
         effectiveMode: GitDiffViewMode.unified,
+        canMutate: canMutate,
       );
     }
     return _buildFilesSidebar(context, state, isWide: false);
@@ -713,7 +772,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
               border: Border(bottom: BorderSide(color: tokens.hairline)),
             ),
             child: Text(
-              'Changed Files (${files.length})',
+              '变更文件 (${files.length})',
               style: theme.typography.body.xs.copyWith(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
@@ -761,6 +820,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     GitDiffState state, {
     required bool isWide,
     required GitDiffViewMode effectiveMode,
+    required bool canMutate,
   }) {
     final tokens = context.visualTokens;
     final theme = context.theme;
@@ -771,6 +831,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
         diff?.absolutePath ?? file?.absolutePath ?? state.selectedFilePath;
     final addedCount = diff?.added ?? file?.added ?? 0;
     final removedCount = diff?.removed ?? file?.removed ?? 0;
+    final canUnstage = file != null && file.staged && !file.unstaged;
 
     return ColoredBox(
       key: const Key('shell.gitDiff.diffPane'),
@@ -790,7 +851,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 if (!isWide) ...[
                   AppIconButton(
                     key: const Key('shell.gitDiff.narrowBackButton'),
-                    semanticLabel: 'Back to changed files',
+                    semanticLabel: '返回变更文件列表',
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,
                     onPress: () => setState(() => _narrowShowingDiff = false),
@@ -849,7 +910,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                               ),
                             ),
                             child: Text(
-                              'Truncated (512 KiB)',
+                              '已截断 (512 KiB)',
                               style: theme.typography.body.xs.copyWith(
                                 fontSize: 10,
                                 color: tokens.statusWarning,
@@ -862,19 +923,19 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                if (state.scope == GitDiffScope.working && file != null) ...[
+                if (canMutate &&
+                    state.scope == GitDiffScope.working &&
+                    file != null) ...[
                   AppTooltip(
-                    message: file.staged ? 'Unstage file' : 'Stage file',
+                    message: canUnstage ? '取消暂存文件' : '暂存文件',
                     excludeFromSemantics: true,
                     child: FocusableInteractiveControl(
                       key: const Key('shell.gitDiff.stageFileButton'),
-                      semanticLabel: file.staged
-                          ? 'Unstage file'
-                          : 'Stage file',
+                      semanticLabel: canUnstage ? '取消暂存文件' : '暂存文件',
                       onTap: state.mutationBusy
                           ? null
                           : () {
-                              if (file.staged && !file.unstaged) {
+                              if (canUnstage) {
                                 unawaited(
                                   _cubit.unstageFiles(filePaths: [file.path]),
                                 );
@@ -900,7 +961,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           border: Border.all(color: tokens.borderSubtle),
                         ),
                         child: Text(
-                          file.staged && !file.unstaged ? 'Unstage' : 'Stage',
+                          canUnstage ? '取消暂存' : '暂存',
                           style: theme.typography.body.xs.copyWith(
                             fontSize: 11,
                             fontWeight: FontWeight.w500,
@@ -913,7 +974,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   const SizedBox(width: 4),
                   AppIconButton(
                     key: const Key('shell.gitDiff.revertFileButton'),
-                    semanticLabel: 'Revert file changes',
+                    semanticLabel: '撤回文件修改',
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,
                     onPress: state.mutationBusy
@@ -931,8 +992,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     diff != null &&
                     !diff.binary &&
                     state.hunks.isNotEmpty)
-                  InkWell(
+                  FocusableInteractiveControl(
                     key: const Key('shell.gitDiff.quoteToChatButton'),
+                    semanticLabel: state.hasLineSelection
+                        ? '引用已选 ${state.selectedLines.length} 行到对话'
+                        : '引用到对话',
                     onTap: () => _quoteSelectedOrActiveDiff(state),
                     borderRadius: BorderRadius.circular(
                       AppVisualTokens.radiusXs,
@@ -962,8 +1026,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           const SizedBox(width: 4),
                           Text(
                             state.hasLineSelection
-                                ? 'Quote (${state.selectedLines.length})'
-                                : 'Quote to Chat',
+                                ? '引用 (${state.selectedLines.length})'
+                                : '引用到对话',
                             style: theme.typography.body.xs.copyWith(
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
@@ -980,7 +1044,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   const SizedBox(width: 4),
                   AppIconButton(
                     key: const Key('shell.gitDiff.fileOpenInIdeButton'),
-                    semanticLabel: 'Open file in IDE',
+                    semanticLabel: '在 IDE 中打开文件',
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,
                     onPress: () => _openInIde(fullPath),
@@ -1032,9 +1096,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
     if (diffError != null) {
       return _DiffEmptyState(
         icon: FLucideIcons.triangleAlert,
-        title: 'Unable to load diff',
+        title: '无法加载差异',
         subtitle: diffError,
-        actionLabel: 'Retry',
+        actionLabel: '重试',
         onAction: state.selectedFilePath != null
             ? () => _cubit.loadDiff(state.selectedFilePath!)
             : null,
@@ -1045,8 +1109,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
     if (diff == null) {
       return const _DiffEmptyState(
         icon: FLucideIcons.fileDiff,
-        title: 'Select a file',
-        subtitle: 'Choose a changed file from the list to inspect its diff.',
+        title: '选择文件',
+        subtitle: '从左侧列表中选择一个变更文件以查看差异。',
       );
     }
 
@@ -1054,16 +1118,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
       return const _DiffEmptyState(
         key: Key('shell.gitDiff.binaryNotice'),
         icon: FLucideIcons.fileCode,
-        title: 'Binary file',
-        subtitle: 'Binary file diff preview is not available.',
+        title: '二进制文件',
+        subtitle: '暂不支持预览二进制文件差异。',
       );
     }
 
     if (state.hunks.isEmpty) {
       return const _DiffEmptyState(
         icon: FLucideIcons.fileDiff,
-        title: 'No textual changes',
-        subtitle: 'File has no line-level diff hunks to display.',
+        title: '无文本变更',
+        subtitle: '该文件没有可展示的行级文本差异。',
       );
     }
 
@@ -1100,6 +1164,19 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }) {
     final tokens = context.visualTokens;
     final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
+    // Hoist loop-invariant nullable anchor fields before the loop to avoid
+    // Dart 3.13.7 AOT LICM speculative null dereference.
+    final activeAnchor = _editingAnchor;
+    final anchorFlatIndex =
+        activeAnchor != null && activeAnchor.filePath == filePath
+        ? activeAnchor.flatIndex
+        : null;
+    final anchorLineLabel = activeAnchor?.lineLabel ?? '';
+    final anchorStartLine = activeAnchor?.startLine ?? 1;
+    final anchorEndLine = activeAnchor?.endLine ?? 1;
+    final anchorSide = activeAnchor?.side ?? 'new';
+    final anchorHunkHeader = activeAnchor?.hunkHeader ?? '';
+    final anchorCodeSnippet = activeAnchor?.codeSnippet ?? '';
     final rows = <Widget>[];
     for (final hunk in state.hunks) {
       rows.add(_HunkHeaderRow(header: hunk.header, baseStyle: baseStyle));
@@ -1139,29 +1216,33 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 onSaveEdit: (body) =>
                     _cubit.updateReviewComment(draft.id, body),
                 onDelete: () => _cubit.deleteReviewComment(draft.id),
+                onEditingChanged: (editing) {
+                  if (!mounted) return;
+                  setState(() {
+                    _editingCardCount = (_editingCardCount + (editing ? 1 : -1))
+                        .clamp(0, 999);
+                  });
+                },
               ),
             );
           }
         }
-        final anchor = _editingAnchor;
-        if (anchor != null &&
-            anchor.filePath == filePath &&
-            anchor.flatIndex == line.flatIndex) {
+        if (anchorFlatIndex == line.flatIndex) {
           rows.add(
             InlineReviewCommentEditor(
-              lineLabel: anchor.lineLabel,
+              lineLabel: anchorLineLabel,
               onCancel: () {
                 setState(() => _editingAnchor = null);
                 _tabFocusNode.requestFocus();
               },
               onSubmit: (body) {
                 _cubit.addReviewComment(
-                  filePath: anchor.filePath,
-                  startLine: anchor.startLine,
-                  endLine: anchor.endLine,
-                  side: anchor.side,
-                  hunkHeader: anchor.hunkHeader,
-                  codeSnippet: anchor.codeSnippet,
+                  filePath: filePath,
+                  startLine: anchorStartLine,
+                  endLine: anchorEndLine,
+                  side: anchorSide,
+                  hunkHeader: anchorHunkHeader,
+                  codeSnippet: anchorCodeSnippet,
                   body: body,
                 );
                 setState(() => _editingAnchor = null);
@@ -1204,6 +1285,19 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }) {
     final tokens = context.visualTokens;
     final filePath = state.activeDiff?.filePath ?? state.selectedFilePath ?? '';
+    // Hoist loop-invariant nullable anchor fields before the loop to avoid
+    // Dart 3.13.7 AOT LICM speculative null dereference.
+    final activeAnchor = _editingAnchor;
+    final anchorFlatIndex =
+        activeAnchor != null && activeAnchor.filePath == filePath
+        ? activeAnchor.flatIndex
+        : null;
+    final anchorLineLabel = activeAnchor?.lineLabel ?? '';
+    final anchorStartLine = activeAnchor?.startLine ?? 1;
+    final anchorEndLine = activeAnchor?.endLine ?? 1;
+    final anchorSide = activeAnchor?.side ?? 'new';
+    final anchorHunkHeader = activeAnchor?.hunkHeader ?? '';
+    final anchorCodeSnippet = activeAnchor?.codeSnippet ?? '';
     final rows = <Widget>[];
     for (final hunk in state.hunks) {
       rows.add(_HunkHeaderRow(header: hunk.header, baseStyle: baseStyle));
@@ -1300,6 +1394,16 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   onSaveEdit: (body) =>
                       _cubit.updateReviewComment(draft.id, body),
                   onDelete: () => _cubit.deleteReviewComment(draft.id),
+                  onEditingChanged: (editing) {
+                    if (!mounted) return;
+                    setState(() {
+                      _editingCardCount =
+                          (_editingCardCount + (editing ? 1 : -1)).clamp(
+                            0,
+                            999,
+                          );
+                    });
+                  },
                 ),
               );
             }
@@ -1318,39 +1422,46 @@ class _GitDiffTabState extends State<GitDiffTab> {
                   onSaveEdit: (body) =>
                       _cubit.updateReviewComment(draft.id, body),
                   onDelete: () => _cubit.deleteReviewComment(draft.id),
+                  onEditingChanged: (editing) {
+                    if (!mounted) return;
+                    setState(() {
+                      _editingCardCount =
+                          (_editingCardCount + (editing ? 1 : -1)).clamp(
+                            0,
+                            999,
+                          );
+                    });
+                  },
                 ),
               );
             }
           }
         }
 
-        final anchor = _editingAnchor;
         final matchesLeft =
-            anchor != null &&
+            anchorFlatIndex != null &&
             left != null &&
-            anchor.filePath == filePath &&
-            anchor.flatIndex == left.flatIndex;
+            anchorFlatIndex == left.flatIndex;
         final matchesRight =
-            anchor != null &&
+            anchorFlatIndex != null &&
             right != null &&
-            anchor.filePath == filePath &&
-            anchor.flatIndex == right.flatIndex;
+            anchorFlatIndex == right.flatIndex;
         if (matchesLeft || matchesRight) {
           rows.add(
             InlineReviewCommentEditor(
-              lineLabel: anchor.lineLabel,
+              lineLabel: anchorLineLabel,
               onCancel: () {
                 setState(() => _editingAnchor = null);
                 _tabFocusNode.requestFocus();
               },
               onSubmit: (body) {
                 _cubit.addReviewComment(
-                  filePath: anchor.filePath,
-                  startLine: anchor.startLine,
-                  endLine: anchor.endLine,
-                  side: anchor.side,
-                  hunkHeader: anchor.hunkHeader,
-                  codeSnippet: anchor.codeSnippet,
+                  filePath: filePath,
+                  startLine: anchorStartLine,
+                  endLine: anchorEndLine,
+                  side: anchorSide,
+                  hunkHeader: anchorHunkHeader,
+                  codeSnippet: anchorCodeSnippet,
                   body: body,
                 );
                 setState(() => _editingAnchor = null);
@@ -1392,7 +1503,9 @@ class _ModeSegmentButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final theme = context.theme;
-    return InkWell(
+    return FocusableInteractiveControl(
+      semanticLabel: label,
+      selected: active,
       onTap: onTap,
       borderRadius: BorderRadius.circular(4),
       child: Container(
@@ -1430,7 +1543,8 @@ class _ToolbarTextButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final theme = context.theme;
-    return InkWell(
+    return FocusableInteractiveControl(
+      semanticLabel: label,
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       child: Padding(
@@ -1959,10 +2073,10 @@ class _GutterAddCommentButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     return AppTooltip(
-      message: 'Add inline comment',
+      message: '添加行内评审意见',
       excludeFromSemantics: true,
       child: FocusableInteractiveControl(
-        semanticLabel: 'Add inline comment',
+        semanticLabel: '添加行内评审意见',
         onTap: onTap,
         borderRadius: BorderRadius.circular(3),
         child: Container(

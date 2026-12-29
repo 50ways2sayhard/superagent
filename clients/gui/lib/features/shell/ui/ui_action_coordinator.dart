@@ -127,12 +127,12 @@ class UiActionCoordinator {
             ? rawRoot
             : _projectRootFor(context, projectName: project);
         layoutCubit?.openInspector(sizeClass: sizeClass);
-        dockCubit?.openDiffTab(
+        final opened = dockCubit?.openDiffTab(
           rootPath: rootPath,
           projectName: (project != null && project.isNotEmpty) ? project : null,
         );
         final label = action.label?.trim();
-        if (label != null && label.isNotEmpty) {
+        if (opened != null && label != null && label.isNotEmpty) {
           ActionToastScope.maybeOf(context)?.showInfo('已在右侧打开 $label');
         }
         return;

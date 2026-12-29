@@ -53,6 +53,21 @@ class ReviewCommentDraft extends Equatable {
   ];
 }
 
+String _fenceForSnippet(String snippet) {
+  var maxRun = 0;
+  var current = 0;
+  for (var i = 0; i < snippet.length; i++) {
+    if (snippet.codeUnitAt(i) == 0x60) {
+      current++;
+      if (current > maxRun) maxRun = current;
+    } else {
+      current = 0;
+    }
+  }
+  final len = maxRun >= 3 ? maxRun + 1 : 3;
+  return '`' * len;
+}
+
 /// Formats pending multi-file inline review comments into a single structured
 /// feedback message for the active ticket's agent or the chat composer.
 String formatReviewBatchMessage(List<ReviewCommentDraft> drafts) {
@@ -79,11 +94,14 @@ String formatReviewBatchMessage(List<ReviewCommentDraft> drafts) {
     for (final item in sorted) {
       final sideTag = item.side == 'old' ? ' (removed)' : '';
       buf.writeln('- **${item.lineLabel}$sideTag**: ${item.body.trim()}');
-      if (item.codeSnippet.trim().isNotEmpty) {
-        buf
-          ..writeln('  ```')
-          ..writeln('  ${item.codeSnippet.trim()}')
-          ..writeln('  ```');
+      final trimmedSnippet = item.codeSnippet.trimRight();
+      if (trimmedSnippet.trim().isNotEmpty) {
+        final fence = _fenceForSnippet(trimmedSnippet);
+        buf.writeln('  $fence');
+        for (final snippetLine in trimmedSnippet.split('\n')) {
+          buf.writeln('  $snippetLine');
+        }
+        buf.writeln('  $fence');
       }
     }
   }

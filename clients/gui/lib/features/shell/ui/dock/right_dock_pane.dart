@@ -32,7 +32,7 @@ class RightDockPane extends StatelessWidget {
     String? projectName,
   })?
   onQuoteFromFile;
-  final void Function(String message)? onSendReviewBatch;
+  final bool Function(String message)? onSendReviewBatch;
   final void Function(bool focused)? onTerminalFocusChanged;
 
   const RightDockPane({

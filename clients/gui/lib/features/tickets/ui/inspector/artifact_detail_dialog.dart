@@ -342,6 +342,16 @@ Future<void> showArtifactDetailDialog(
   VoidCallback? onJumpToPlan,
 }) async {
   final toast = ActionToastScope.maybeOf(context);
+  final resolvedOpenPrPanel =
+      onOpenPrPanel ??
+      () {
+        if (!context.mounted) return;
+        openArtifactPrInDiffPanel(
+          context,
+          deliverable,
+          project: deliverable.project,
+        );
+      };
   await showFDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -357,7 +367,7 @@ Future<void> showArtifactDetailDialog(
         deliverable: deliverable,
         toast: toast,
         onOpenFilePath: onOpenFilePath,
-        onOpenPrPanel: onOpenPrPanel,
+        onOpenPrPanel: resolvedOpenPrPanel,
         onLaunchUrl: onLaunchUrl,
         onJumpToSource: onJumpToSource,
         onJumpToPlan: onJumpToPlan,

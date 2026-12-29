@@ -8,8 +8,8 @@ import 'diff_parser.dart';
 import 'review_comment.dart';
 
 enum GitDiffScope {
-  working('working', 'Working Tree'),
-  base('base', 'Base Branch');
+  working('working', '工作区变更'),
+  base('base', '对比基线分支');
 
   final String wireValue;
   final String label;
@@ -80,6 +80,19 @@ class GitDiffState extends Equatable {
 
   bool get hasLineSelection =>
       selectionStartIndex != null && selectionEndIndex != null;
+
+  String? get effectiveBranch {
+    final b = status?.branch?.trim();
+    if (b != null && b.isNotEmpty) return b;
+    final pb = prStatus?.branch?.trim();
+    if (pb != null && pb.isNotEmpty) return pb;
+    return null;
+  }
+
+  bool get isDetachedHead {
+    final b = effectiveBranch;
+    return b == null || b == 'HEAD' || b.startsWith('HEAD (');
+  }
 
   int get reviewCommentFileCount =>
       reviewComments.map((c) => c.filePath).toSet().length;
@@ -284,6 +297,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         hunks: const [],
         clearSelection: true,
         clearDiffError: true,
+        reviewComments: const [],
       ),
     );
     await loadStatus();
@@ -362,6 +376,22 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   void clearReviewComments() {
     if (state.reviewComments.isEmpty) return;
     emit(state.copyWith(reviewComments: const []));
+  }
+
+  void pruneCommentsForFile(String filePath) {
+    if (state.reviewComments.isEmpty) return;
+    final next = state.reviewComments
+        .where((c) => c.filePath != filePath)
+        .toList();
+    if (next.length == state.reviewComments.length) return;
+    emit(state.copyWith(reviewComments: next));
+  }
+
+  /// Formats all pending drafts into one structured message without clearing
+  /// them, allowing callers to clear only after delivery succeeds.
+  String formatReviewBatch() {
+    if (state.reviewComments.isEmpty) return '';
+    return formatReviewBatchMessage(state.reviewComments);
   }
 
   /// Formats all pending drafts into one structured message and clears the
@@ -520,7 +550,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   Future<bool> _runMutation(
     Future<String?> Function(WorkspaceFsRepository fs, String repoPath)
     action, {
-    required String fallbackErrorPrefix,
+    required String Function() fallbackErrorPrefix,
+    void Function()? onSuccessBeforeRefresh,
+    bool refreshOnError = false,
   }) async {
     final fs = _fs;
     final root = _effectiveRepoPath;
@@ -534,28 +566,35 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         clearMutationNotice: true,
       ),
     );
+    var succeeded = false;
+    String? notice;
+    String? errorMessage;
     try {
-      final notice = await action(fs, root);
-      if (isClosed) return false;
-      emit(
-        state.copyWith(
-          mutationBusy: false,
-          mutationNotice: notice,
-          clearMutationNotice: notice == null || notice.isEmpty,
-        ),
-      );
-      await Future.wait([loadStatus(), loadPrStatus()]);
-      return true;
+      notice = await action(fs, root);
+      succeeded = true;
+      onSuccessBeforeRefresh?.call();
+      if (!isClosed) {
+        await Future.wait([loadStatus(), loadPrStatus()]);
+      }
     } catch (e) {
-      if (isClosed) return false;
-      emit(
-        state.copyWith(
-          mutationBusy: false,
-          mutationError: formatHubError(e, fallbackPrefix: fallbackErrorPrefix),
-        ),
-      );
-      return false;
+      errorMessage = formatHubError(e, fallbackPrefix: fallbackErrorPrefix());
+      if (refreshOnError && !isClosed) {
+        await Future.wait([loadStatus(), loadPrStatus()]);
+      }
+    } finally {
+      if (!isClosed) {
+        emit(
+          state.copyWith(
+            mutationBusy: false,
+            mutationNotice: succeeded ? notice : null,
+            clearMutationNotice: !succeeded || notice == null || notice.isEmpty,
+            mutationError: succeeded ? null : errorMessage,
+            clearMutationError: succeeded,
+          ),
+        );
+      }
     }
+    return succeeded;
   }
 
   Future<bool> stageFiles({List<String>? filePaths, bool all = false}) =>
@@ -565,8 +604,8 @@ class GitDiffCubit extends Cubit<GitDiffState> {
           filePaths: filePaths,
           all: all,
         );
-        return res.summary ?? 'Staged changes';
-      }, fallbackErrorPrefix: 'Failed to stage changes');
+        return res.summary ?? '已暂存变更';
+      }, fallbackErrorPrefix: () => '暂存变更失败');
 
   Future<bool> unstageFiles({List<String>? filePaths, bool all = false}) =>
       _runMutation((fs, root) async {
@@ -575,27 +614,35 @@ class GitDiffCubit extends Cubit<GitDiffState> {
           filePaths: filePaths,
           all: all,
         );
-        return res.summary ?? 'Unstaged changes';
-      }, fallbackErrorPrefix: 'Failed to unstage changes');
+        return res.summary ?? '已取消暂存';
+      }, fallbackErrorPrefix: () => '取消暂存失败');
 
-  Future<bool> revertFile(String filePath) => _runMutation((fs, root) async {
-    final res = await fs.gitRevert(path: root, filePath: filePath);
-    return res.summary ?? 'Reverted $filePath';
-  }, fallbackErrorPrefix: 'Failed to revert file');
+  Future<bool> revertFile(String filePath) => _runMutation(
+    (fs, root) async {
+      final res = await fs.gitRevert(path: root, filePath: filePath);
+      return res.summary ?? '已还原 $filePath';
+    },
+    fallbackErrorPrefix: () => '还原文件失败',
+    onSuccessBeforeRefresh: () => pruneCommentsForFile(filePath),
+  );
 
   Future<bool> commitChanges({
     required String message,
     bool stageAll = false,
-  }) => _runMutation((fs, root) async {
-    final res = await fs.gitCommit(
-      path: root,
-      message: message,
-      stageAll: stageAll,
-    );
-    return res.commitSha != null
-        ? 'Committed ${res.commitSha}'
-        : (res.summary ?? 'Committed changes');
-  }, fallbackErrorPrefix: 'Failed to commit changes');
+  }) => _runMutation(
+    (fs, root) async {
+      final res = await fs.gitCommit(
+        path: root,
+        message: message,
+        stageAll: stageAll,
+      );
+      return res.commitSha != null
+          ? '已提交 ${res.commitSha}'
+          : (res.summary ?? '已提交变更');
+    },
+    fallbackErrorPrefix: () => '提交变更失败',
+    onSuccessBeforeRefresh: clearReviewComments,
+  );
 
   Future<bool> pushBranch({
     String? remote,
@@ -608,29 +655,38 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       branch: branch,
       setUpstream: setUpstream,
     );
-    return res.summary ?? 'Pushed branch';
-  }, fallbackErrorPrefix: 'Failed to push branch');
+    return res.summary ?? '已推送分支';
+  }, fallbackErrorPrefix: () => '推送分支失败');
 
   Future<bool> commitAndPush({
     required String message,
     bool stageAll = true,
     bool push = true,
-  }) => _runMutation((fs, root) async {
-    final commitRes = await fs.gitCommit(
-      path: root,
-      message: message,
-      stageAll: stageAll,
+  }) async {
+    var committed = false;
+    return _runMutation(
+      (fs, root) async {
+        final commitRes = await fs.gitCommit(
+          path: root,
+          message: message,
+          stageAll: stageAll,
+        );
+        committed = true;
+        clearReviewComments();
+        if (!push) {
+          return commitRes.commitSha != null
+              ? '已提交 ${commitRes.commitSha}'
+              : (commitRes.summary ?? '已提交变更');
+        }
+        await fs.gitPush(path: root, setUpstream: true);
+        return commitRes.commitSha != null
+            ? '已提交 ${commitRes.commitSha} 并推送'
+            : '已提交并推送';
+      },
+      fallbackErrorPrefix: () => committed ? '已提交本地变更，但推送失败' : '提交并推送失败',
+      refreshOnError: true,
     );
-    if (!push) {
-      return commitRes.commitSha != null
-          ? 'Committed ${commitRes.commitSha}'
-          : (commitRes.summary ?? 'Committed changes');
-    }
-    await fs.gitPush(path: root, setUpstream: true);
-    return commitRes.commitSha != null
-        ? 'Committed ${commitRes.commitSha} & pushed'
-        : 'Committed & pushed';
-  }, fallbackErrorPrefix: 'Commit & push failed');
+  }
 
   Future<bool> createPr({
     required String title,
@@ -645,10 +701,8 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       baseRef: baseRef,
       draft: draft,
     );
-    return res.number != null
-        ? 'Created PR #${res.number}'
-        : 'Created pull request';
-  }, fallbackErrorPrefix: 'Failed to create pull request');
+    return res.number != null ? '已创建 PR #${res.number}' : '已创建 PR';
+  }, fallbackErrorPrefix: () => '创建 PR 失败');
 
   Future<bool> mergePr({
     int? prNumber,
@@ -661,6 +715,6 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       method: method,
       deleteBranch: deleteBranch,
     );
-    return res.message.isNotEmpty ? res.message : 'Merged pull request';
-  }, fallbackErrorPrefix: 'Failed to merge pull request');
+    return res.message.isNotEmpty ? res.message : '已合并 PR';
+  }, fallbackErrorPrefix: () => '合并 PR 失败');
 }

@@ -140,6 +140,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
     },
   },
   'fs/git-stage': {
+    admin: true,
     run: async (d, user, b) => {
       const out = await stageGitFiles({
         path: typeof b?.path === 'string' ? b.path : undefined,
@@ -156,6 +157,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
     },
   },
   'fs/git-unstage': {
+    admin: true,
     run: async (d, user, b) => {
       const out = await unstageGitFiles({
         path: typeof b?.path === 'string' ? b.path : undefined,
@@ -172,6 +174,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
     },
   },
   'fs/git-revert': {
+    admin: true,
     run: async (d, user, b) => {
       const out = await revertGitFile({
         path: typeof b?.path === 'string' ? b.path : undefined,
@@ -185,6 +188,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
     },
   },
   'fs/git-commit': {
+    admin: true,
     run: async (d, user, b) => {
       const out = await commitGitChanges({
         path: typeof b?.path === 'string' ? b.path : undefined,
@@ -199,6 +203,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
     },
   },
   'fs/git-push': {
+    admin: true,
     run: async (d, user, b) => {
       const out = await pushGitBranch({
         path: typeof b?.path === 'string' ? b.path : undefined,
@@ -214,6 +219,10 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         : out
     },
   },
+  // Read-only PR & CI check status inspection for registered project repos
+  // (mirrors `fs/git-status` / `fs/diff`: non-admin users are strictly scoped to
+  // registered project directories via `allowHostPaths: user.admin`, and
+  // `readonly_debug` tokens remain blocked by `READONLY_DEBUG_ALLOWED_ROUTES`).
   'fs/pr-status': {
     run: async (d, user, b) => {
       const out = await getPrStatus({
@@ -227,6 +236,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
     },
   },
   'fs/pr-create': {
+    admin: true,
     run: async (d, user, b) => {
       const out = await createPr({
         path: typeof b?.path === 'string' ? b.path : undefined,
@@ -243,6 +253,7 @@ export const workspaceRoutes: Record<string, RouteDef> = {
     },
   },
   'fs/pr-merge': {
+    admin: true,
     run: async (d, user, b) => {
       const out = await mergePr({
         path: typeof b?.path === 'string' ? b.path : undefined,

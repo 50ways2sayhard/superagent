@@ -184,12 +184,12 @@ class _LobeShellViewState extends State<LobeShellView> {
     );
   }
 
-  void _sendReviewBatch(String message) {
+  bool _sendReviewBatch(String message) {
     final trimmed = message.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty) return false;
     final ticket = context.read<TicketDetailBloc?>()?.state.ticket;
     final mainSession = context.read<MainSessionBloc?>();
-    if (ticket != null && mainSession != null) {
+    if (ticket != null && !ticket.phase.isInactive && mainSession != null) {
       mainSession.add(
         MainSessionReplySubmitted(ticketId: ticket.id, text: trimmed),
       );
@@ -197,10 +197,16 @@ class _LobeShellViewState extends State<LobeShellView> {
           ? ticket.shortName.trim()
           : ticket.id;
       ActionToastScope.maybeOf(context)?.showInfo('已发送评审意见到任务 $label');
-      return;
+      return true;
+    }
+    final layoutCubit = context.read<ShellLayoutCubit?>();
+    if (layoutCubit != null &&
+        layoutCubit.state.section != NavSection.workbench) {
+      layoutCubit.selectSection(NavSection.workbench);
     }
     _composerController.insertPlainBlockAtCaret(trimmed);
-    ActionToastScope.maybeOf(context)?.showInfo('已将评审意见插入输入框');
+    ActionToastScope.maybeOf(context)?.showInfo('已将评审意见插入工作台输入框');
+    return true;
   }
 
   void _openQuickSearch(BuildContext context) {

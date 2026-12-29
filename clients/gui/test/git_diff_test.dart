@@ -13,6 +13,8 @@ import 'package:superagent_gui/features/git_diff/state/diff_parser.dart';
 import 'package:superagent_gui/features/git_diff/state/git_diff_cubit.dart';
 import 'package:superagent_gui/features/git_diff/state/review_comment.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
+import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
+import 'package:superagent_gui/features/git_diff/ui/inline_review_widgets.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
@@ -121,38 +123,48 @@ void main() {
   });
 
   group('RightDockCubit diff tab lifecycle', () {
-    test(
-      'openDiffTab adds diff tab and disambiguates duplicate project tabs',
-      () async {
-        final transport = FakeTransport();
-        final conn = ConnectionBloc(
-          clientFactory: ({required baseUrl, required token}) => transport,
-        );
-        addTearDown(conn.close);
-        final dock = RightDockCubit(connection: conn);
-        addTearDown(dock.close);
+    test('openDiffTab reuses existing diff tab for same rootPath and disambiguates distinct roots', () async {
+      final transport = FakeTransport();
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      addTearDown(conn.close);
+      final dock = RightDockCubit(connection: conn);
+      addTearDown(dock.close);
 
-        final first = dock.openDiffTab(
-          rootPath: projPath,
-          projectName: 'superagent',
-        );
-        expect(first, isNotNull);
-        expect(first!.kind, RightPanelTabKind.diff);
-        expect(dock.state.activeTabId, first.id);
+      final first = dock.openDiffTab(
+        rootPath: projPath,
+        projectName: 'superagent',
+      );
+      expect(first, isNotNull);
+      expect(first!.kind, RightPanelTabKind.diff);
+      expect(dock.state.activeTabId, first.id);
 
-        var labels = resolveRightPanelTabLabels(dock.state.tabs);
-        expect(labels[first.id]?.title, 'Diff · superagent');
+      var labels = resolveRightPanelTabLabels(dock.state.tabs);
+      expect(labels[first.id]?.title, 'Diff · superagent');
 
-        final second = dock.openDiffTab(
-          rootPath: projPath,
-          projectName: 'superagent',
-        );
-        expect(second, isNotNull);
-        labels = resolveRightPanelTabLabels(dock.state.tabs);
-        expect(labels[first.id]?.title, 'Diff · superagent #1');
-        expect(labels[second!.id]?.title, 'Diff · superagent #2');
-      },
-    );
+      // Re-opening the same rootPath activates & reuses the existing tab
+      final reused = dock.openDiffTab(
+        rootPath: projPath,
+        projectName: 'superagent',
+      );
+      expect(reused?.id, first.id);
+      expect(
+        dock.state.tabs.where((t) => t.kind == RightPanelTabKind.diff),
+        hasLength(1),
+      );
+
+      // A different rootPath with the same projectName creates a second tab
+      final second = dock.openDiffTab(
+        rootPath: '$projPath-wt2',
+        projectName: 'superagent',
+      );
+      expect(second, isNotNull);
+      expect(second!.id, isNot(first.id));
+      labels = resolveRightPanelTabLabels(dock.state.tabs);
+      expect(labels[first.id]?.title, 'Diff · superagent #1');
+      expect(labels[second.id]?.title, 'Diff · superagent #2');
+    });
   });
 
   group('RightDockPane + GitDiffTab widget tests', () {
@@ -270,7 +282,7 @@ void main() {
 
         expect(dock.state.activeTab.kind, RightPanelTabKind.diff);
         expect(find.byKey(const Key('shell.gitDiff.root')), findsOneWidget);
-        expect(find.text('Changed Files (2)'), findsOneWidget);
+        expect(find.text('变更文件 (2)'), findsOneWidget);
         expect(find.text('right_dock_cubit.dart'), findsWidgets);
         expect(find.text('workspace.ts'), findsOneWidget);
         expect(
@@ -488,6 +500,21 @@ void main() {
       expect(msg, contains('Line 42'));
     });
 
+    test('formatReviewBatchMessage indents multi-line snippets and uses dynamic fence for triple backticks', () {
+      final msg = formatReviewBatchMessage(const [
+        ReviewCommentDraft(
+          id: 'c1',
+          filePath: 'README.md',
+          startLine: 10,
+          endLine: 12,
+          side: 'new',
+          codeSnippet: '```dart\nfinal x = 1;\n```',
+          body: 'Close fence cleanly.',
+        ),
+      ]);
+      expect(msg, contains('  ````\n  ```dart\n  final x = 1;\n  ```\n  ````'));
+    });
+
     test('GitDiffCubit preserves drafts across file switches and executes mutations', () async {
       final fake = FakeTransport();
       fake.gitStatuses[projPath] = const GitStatusView(
@@ -610,7 +637,7 @@ void main() {
         await cubit.commitAndPush(message: 'feat: review bar', push: true),
         isTrue,
       );
-      expect(await cubit.createPr(title: 'New PR', body: 'Details'), isNotNull);
+      expect(await cubit.createPr(title: 'New PR', body: 'Details'), isTrue);
       expect(await cubit.mergePr(prNumber: 418), isTrue);
 
       expect(fake.calls.any((c) => c.startsWith('gitStage:')), isTrue);
@@ -620,6 +647,38 @@ void main() {
       expect(fake.calls.any((c) => c.startsWith('gitPush:')), isTrue);
       expect(fake.calls.any((c) => c.startsWith('prCreate:')), isTrue);
       expect(fake.calls.any((c) => c.startsWith('prMerge:')), isTrue);
+
+      // Review comment lifecycle: revertFile prunes only reverted file; setScope and commit clear all
+      cubit.addReviewComment(
+        filePath: 'lib/a.dart',
+        startLine: 15,
+        side: 'new',
+        codeSnippet: '+a',
+        body: 'Comment on a',
+      );
+      cubit.addReviewComment(
+        filePath: 'lib/b.dart',
+        startLine: 16,
+        side: 'new',
+        codeSnippet: '+b',
+        body: 'Comment on b',
+      );
+      await cubit.revertFile('lib/a.dart');
+      expect(cubit.state.reviewComments, hasLength(1));
+      expect(cubit.state.reviewComments.single.filePath, 'lib/b.dart');
+
+      await cubit.setScope(GitDiffScope.base);
+      expect(cubit.state.reviewComments, isEmpty);
+
+      cubit.addReviewComment(
+        filePath: 'lib/b.dart',
+        startLine: 16,
+        side: 'new',
+        codeSnippet: '+b',
+        body: 'Comment before commit',
+      );
+      await cubit.commitAndPush(message: 'feat: clear drafts', push: false);
+      expect(cubit.state.reviewComments, isEmpty);
     });
   });
 
@@ -638,7 +697,7 @@ index 3333333..4444444 100644
     Future<ConnectionBloc> pumpDiffTab(
       WidgetTester tester, {
       required FakeTransport fake,
-      void Function(String message)? onSendReviewBatch,
+      bool Function(String message)? onSendReviewBatch,
       Future<bool> Function(Uri uri)? onLaunchUrl,
     }) async {
       final conn = ConnectionBloc(
@@ -692,13 +751,17 @@ index 3333333..4444444 100644
       return conn;
     }
 
-    FakeTransport buildTwoFileFake({PrStatusView? prStatus}) {
-      final fake = FakeTransport();
-      fake.gitStatuses[projPath] = const GitStatusView(
+    FakeTransport buildTwoFileFake({
+      PrStatusView? prStatus,
+      HubUser user = const HubUser(login: 'alice', admin: true),
+      String? branch = 'feat/pr-workflow',
+    }) {
+      final fake = FakeTransport(user: user);
+      fake.gitStatuses[projPath] = GitStatusView(
         isGitRepo: true,
         repoRoot: projPath,
-        branch: 'feat/pr-workflow',
-        files: [
+        branch: branch,
+        files: const [
           GitChangedFileView(
             path: 'lib/right_dock_cubit.dart',
             absolutePath: '$projPath/lib/right_dock_cubit.dart',
@@ -748,7 +811,14 @@ index 3333333..4444444 100644
       (tester) async {
         final fake = buildTwoFileFake();
         final submitted = <String>[];
-        await pumpDiffTab(tester, fake: fake, onSendReviewBatch: submitted.add);
+        await pumpDiffTab(
+          tester,
+          fake: fake,
+          onSendReviewBatch: (msg) {
+            submitted.add(msg);
+            return true;
+          },
+        );
 
         // Select line 2 in first file so `+` gutter trigger is visible
         await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
@@ -768,8 +838,8 @@ index 3333333..4444444 100644
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Line 15 · Draft'), findsOneWidget);
-        expect(find.text('Submit Review (1)'), findsOneWidget);
+        expect(find.text('第 15 行 · 草稿'), findsOneWidget);
+        expect(find.text('提交评审 (1)'), findsOneWidget);
 
         // Switch to second file and add a second comment
         await tester.tap(find.text('other.dart'));
@@ -789,7 +859,7 @@ index 3333333..4444444 100644
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Submit Review (2)'), findsOneWidget);
+        expect(find.text('提交评审 (2)'), findsOneWidget);
 
         // Submit review batch
         await tester.tap(
@@ -820,7 +890,14 @@ index 3333333..4444444 100644
       (tester) async {
         final fake = buildTwoFileFake();
         final submitted = <String>[];
-        await pumpDiffTab(tester, fake: fake, onSendReviewBatch: submitted.add);
+        await pumpDiffTab(
+          tester,
+          fake: fake,
+          onSendReviewBatch: (msg) {
+            submitted.add(msg);
+            return true;
+          },
+        );
 
         // Switch to Split view
         await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
@@ -841,7 +918,7 @@ index 3333333..4444444 100644
           find.byKey(const Key('shell.gitDiff.commentAddButton')),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Submit Review (1)'), findsOneWidget);
+        expect(find.text('提交评审 (1)'), findsOneWidget);
 
         // Send Ctrl+Enter shortcut
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -893,7 +970,7 @@ index 3333333..4444444 100644
         );
 
         expect(find.text('PR #418'), findsOneWidget);
-        expect(find.text('Checks Passing (4/4)'), findsOneWidget);
+        expect(find.text('检查通过 (4/4)'), findsOneWidget);
 
         // Open PR
         await tester.tap(find.byKey(const Key('shell.gitDiff.openPrButton')));
@@ -981,12 +1058,19 @@ index 3333333..4444444 100644
         await pumpDiffTab(
           tester,
           fake: fakeFailing,
-          onSendReviewBatch: fixMessages.add,
+          onSendReviewBatch: (msg) {
+            fixMessages.add(msg);
+            return true;
+          },
         );
-        expect(find.text('Checks Failing (1/2)'), findsOneWidget);
+        expect(find.text('检查失败 (1/2)'), findsOneWidget);
         await tester.tap(
           find.byKey(const Key('shell.gitDiff.fixChecksButton')),
         );
+        await tester.pumpAndSettle();
+        // Confirm Fix Checks dialog
+        expect(find.text('发送 CI 修复请求？'), findsOneWidget);
+        await tester.tap(find.text('发送修复请求'));
         await tester.pumpAndSettle();
         expect(fixMessages, hasLength(1));
         expect(fixMessages.single, contains('unit-tests'));
@@ -1105,6 +1189,213 @@ index 3333333..4444444 100644
         );
         await tester.pumpAndSettle();
         expect(openedPrPanel, isTrue);
+      },
+    );
+
+    testWidgets(
+      'non-admin user hides mutating git and PR buttons while keeping read-only review working',
+      (tester) async {
+        final fake = buildTwoFileFake(
+          user: const HubUser(login: 'bob', admin: false),
+          prStatus: const PrStatusView(
+            isGitRepo: true,
+            repoRoot: projPath,
+            ghAvailable: true,
+            ghAuthenticated: true,
+            branch: 'feat/pr-workflow',
+            pr: PullRequestInfoView(
+              number: 418,
+              title: 'Inline review comments',
+              url: 'https://github.com/org/repo/pull/418',
+              state: 'OPEN',
+              isDraft: false,
+              mergeable: 'MERGEABLE',
+              headRefName: 'feat/pr-workflow',
+              baseRefName: 'master',
+              checksTotal: 2,
+              checksPassed: 0,
+              checksFailed: 0,
+              checksPending: 0,
+              checks: [],
+            ),
+          ),
+        );
+        await pumpDiffTab(tester, fake: fake);
+
+        expect(
+          find.byKey(const Key('shell.gitDiff.stageFileButton')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.revertFileButton')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.commitPushButton')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.mergePrButton')),
+          findsNothing,
+        );
+        // Open PR (read-only) and skipped checks label still render
+        expect(
+          find.byKey(const Key('shell.gitDiff.openPrButton')),
+          findsOneWidget,
+        );
+        expect(find.text('检查已跳过 (2)'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Ctrl+Enter inside editing comment card saves edit without submitting review batch, and failed submit retains drafts',
+      (tester) async {
+        final fake = buildTwoFileFake();
+        final submitted = <String>[];
+        var shouldDeliver = false;
+        await pumpDiffTab(
+          tester,
+          fake: fake,
+          onSendReviewBatch: (msg) {
+            submitted.add(msg);
+            return shouldDeliver;
+          },
+        );
+
+        // Add a comment on line 2
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Original body',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        // Enter edit mode on the saved comment card
+        await tester.tap(find.text('编辑'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(FTextField), 'Edited body');
+        await tester.pumpAndSettle();
+
+        // Ctrl+Enter saves the edit and does NOT submit the review batch
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(submitted, isEmpty);
+        expect(find.text('Edited body'), findsOneWidget);
+        expect(find.text('提交评审 (1)'), findsOneWidget);
+
+        // Clicking Submit when callback returns false retains drafts
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.submitReviewButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(submitted, hasLength(1));
+        expect(find.text('提交评审 (1)'), findsOneWidget);
+
+        // When callback returns true, drafts are cleared
+        shouldDeliver = true;
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.submitReviewButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(submitted, hasLength(2));
+        expect(
+          find.byKey(const Key('shell.gitDiff.stickyReviewBar')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'GitPrActionBar and inline review widgets render cleanly inside FScaffold without outer Material',
+      (tester) async {
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme.toApproximateMaterialTheme().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: theme,
+              child: FScaffold(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    GitPrActionBar(
+                      status: const GitStatusView(
+                        isGitRepo: true,
+                        repoRoot: projPath,
+                        branch: 'HEAD',
+                        files: [],
+                      ),
+                      prStatus: const PrStatusView(
+                        isGitRepo: true,
+                        repoRoot: projPath,
+                        ghAvailable: true,
+                        ghAuthenticated: true,
+                        branch: 'HEAD',
+                        ghNotice: 'gh pr view warning',
+                      ),
+                      prLoading: false,
+                      prError: 'Network timeout',
+                      mutationBusy: false,
+                      mutationError: null,
+                      mutationNotice: null,
+                      canMutate: true,
+                      isDetachedHead: true,
+                      onCommitOrPush: () {},
+                      onCreatePr: () {},
+                      onOpenPr: () {},
+                      onFixChecks: () {},
+                      onMergePr: () {},
+                      onDismissFeedback: () {},
+                    ),
+                    InlineReviewCommentCard(
+                      draft: const ReviewCommentDraft(
+                        id: 'd1',
+                        filePath: 'lib/a.dart',
+                        startLine: 5,
+                        endLine: 5,
+                        side: 'new',
+                        codeSnippet: '+x',
+                        body: 'Looks good',
+                      ),
+                      onSaveEdit: (_) {},
+                      onDelete: () {},
+                    ),
+                    StickyReviewBar(
+                      commentCount: 1,
+                      fileCount: 1,
+                      targetLabel: '插入工作台输入框',
+                      onSubmit: () {},
+                      onClear: () {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Both ghNotice (even when ghReady == true) and prError render
+        expect(
+          find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.prErrorBanner')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('插入工作台输入框'), findsOneWidget);
       },
     );
   });

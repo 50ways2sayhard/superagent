@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProjectConfig } from '../../src/config/defaults.ts'
@@ -393,4 +401,207 @@ test('getPrStatus, createPr, and mergePr handle gh states including missing/unau
   })
   assert.ok('error' in badMethod)
   assert.equal(badMethod.status, 400)
+})
+
+test('monorepo containment and bulk staging sensitive-file guards block escapes and secrets', async (t) => {
+  // 1. Monorepo subdirectory project cannot mutate parent repo when allowHostPaths is false.
+  const monorepoDir = makeTempDir(t, 'sa-git-monorepo-')
+  initRepo(monorepoDir)
+  const subDir = join(monorepoDir, 'packages', 'app')
+  mkdirSync(subDir, { recursive: true })
+  writeFileSync(join(subDir, 'index.ts'), 'export const a = 1\n')
+  const monoProjects: ProjectConfig[] = [{ name: 'app', kind: 'local', path: subDir }]
+
+  const monoStage = await stageGitFiles({
+    path: subDir,
+    all: true,
+    projects: monoProjects,
+    allowHostPaths: false,
+  })
+  assert.ok('error' in monoStage)
+  assert.equal(monoStage.status, 403)
+  assert.equal(monoStage.code, 'CUSTOM_PATH_FORBIDDEN')
+
+  // 2. Bulk staging (`all: true` and `stageAll: true`) rejects sensitive files (.env, *.pem) even for admin.
+  const repoDir = makeTempDir(t, 'sa-git-bulk-sensitive-')
+  initRepo(repoDir)
+  writeFileSync(join(repoDir, 'ok.ts'), 'export const ok = true\n')
+  writeFileSync(join(repoDir, '.env'), 'API_KEY=secret\n')
+
+  const stageAllSensitive = await stageGitFiles({
+    path: repoDir,
+    all: true,
+    allowHostPaths: true,
+  })
+  assert.ok('error' in stageAllSensitive)
+  assert.equal(stageAllSensitive.status, 403)
+  assert.equal(stageAllSensitive.code, 'SENSITIVE_FILE_BLOCKED')
+
+  const commitAllSensitive = await commitGitChanges({
+    path: repoDir,
+    message: 'should block .env',
+    stageAll: true,
+    allowHostPaths: true,
+  })
+  assert.ok('error' in commitAllSensitive)
+  assert.equal(commitAllSensitive.status, 403)
+  assert.equal(commitAllSensitive.code, 'SENSITIVE_FILE_BLOCKED')
+})
+
+test('revertGitFile safely handles renames and rejects ignored, clean, directory, and admin symlinked-parent paths', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-revert-edge-')
+  const outsideDir = makeTempDir(t, 'sa-git-revert-out-')
+  initRepo(repoDir)
+  mkdirSync(join(repoDir, 'src'), { recursive: true })
+  writeFileSync(join(repoDir, 'src', 'app.ts'), 'export const v = 1\n')
+  writeFileSync(join(repoDir, '.gitignore'), 'ignored.log\n')
+  git(repoDir, ['add', '.'])
+  git(repoDir, ['commit', '-m', 'add src and gitignore'])
+
+  // 1. Staged rename (`R`): restores oldPath from HEAD and removes newPath.
+  git(repoDir, ['mv', 'src/app.ts', 'src/renamed.ts'])
+  const revertRename = await revertGitFile({
+    path: repoDir,
+    filePath: 'src/renamed.ts',
+    allowHostPaths: true,
+  })
+  assert.ok(!('error' in revertRename))
+  assert.equal(existsSync(join(repoDir, 'src', 'app.ts')), true)
+  assert.equal(readFileSync(join(repoDir, 'src', 'app.ts'), 'utf8'), 'export const v = 1\n')
+  assert.equal(existsSync(join(repoDir, 'src', 'renamed.ts')), false)
+
+  // 2. .gitignore'd file is rejected with 400 and NOT deleted.
+  writeFileSync(join(repoDir, 'ignored.log'), 'keep me\n')
+  const revertIgnored = await revertGitFile({
+    path: repoDir,
+    filePath: 'ignored.log',
+    allowHostPaths: true,
+  })
+  assert.ok('error' in revertIgnored)
+  assert.equal(revertIgnored.status, 400)
+  assert.equal(existsSync(join(repoDir, 'ignored.log')), true)
+
+  // 3. Clean tracked file is rejected with 400.
+  const revertClean = await revertGitFile({
+    path: repoDir,
+    filePath: 'README.md',
+    allowHostPaths: true,
+  })
+  assert.ok('error' in revertClean)
+  assert.equal(revertClean.status, 400)
+
+  // 4. Tracked directory is rejected with 400 and NOT wiped.
+  writeFileSync(join(repoDir, 'src', 'app.ts'), 'export const v = 2\n')
+  const revertDir = await revertGitFile({
+    path: repoDir,
+    filePath: 'src',
+    allowHostPaths: true,
+  })
+  assert.ok('error' in revertDir)
+  assert.equal(revertDir.status, 400)
+  assert.equal(existsSync(join(repoDir, 'src', 'app.ts')), true)
+
+  // 5. Admin symlinked parent dir escape is rejected with 403 and target outside repo is untouched.
+  writeFileSync(join(outsideDir, 'victim.txt'), 'do not delete\n')
+  symlinkSync(outsideDir, join(repoDir, 'linked-dir'))
+  const revertSymlinkParent = await revertGitFile({
+    path: repoDir,
+    filePath: 'linked-dir/victim.txt',
+    allowHostPaths: true,
+  })
+  assert.ok('error' in revertSymlinkParent)
+  assert.equal(revertSymlinkParent.status, 403)
+  assert.equal(existsSync(join(outsideDir, 'victim.txt')), true)
+})
+
+test('pushGitBranch blocks local filesystem paths as remote and passes refs/heads/<branch>', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-push-remote-')
+  const otherDir = makeTempDir(t, 'sa-git-push-other-')
+  initRepo(repoDir)
+  git(otherDir, ['init', '--bare', '-b', 'main'])
+
+  // Local path as remote must be rejected with 400.
+  const localPathRemote = await pushGitBranch({
+    path: repoDir,
+    remote: otherDir,
+    branch: 'main',
+    allowHostPaths: true,
+  })
+  assert.ok('error' in localPathRemote)
+  assert.equal(localPathRemote.status, 400)
+
+  // Unknown remote name must be rejected with 400.
+  const unknownRemote = await pushGitBranch({
+    path: repoDir,
+    remote: 'nonexistent',
+    branch: 'main',
+    allowHostPaths: true,
+  })
+  assert.ok('error' in unknownRemote)
+  assert.equal(unknownRemote.status, 400)
+
+  // Valid remote passes `-- <remote> refs/heads/<branch>`.
+  git(repoDir, ['remote', 'add', 'origin', otherDir])
+  const recorded: string[][] = []
+  const spyExec: ExecCommandFn = async (_bin, _cwd, args) => {
+    recorded.push(args)
+    return {
+      stdout: 'https://example.com/repo.git\n',
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+      enoent: false,
+    }
+  }
+  const okPush = await pushGitBranch({
+    path: repoDir,
+    remote: 'origin',
+    branch: 'main',
+    allowHostPaths: true,
+    exec: spyExec,
+  })
+  assert.ok(!('error' in okPush))
+  assert.deepEqual(recorded[0], ['remote', 'get-url', '--', 'origin'])
+  assert.deepEqual(recorded[1], ['push', '-u', '--', 'origin', 'refs/heads/main'])
+})
+
+test('getPrStatus invokes gh pr view in a single spawn and maps EXPECTED status to pending', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-pr-single-')
+  initRepo(repoDir)
+
+  let callCount = 0
+  const singleGh: ExecCommandFn = async (binary, _cwd, args) => {
+    callCount++
+    assert.equal(binary, 'gh')
+    assert.equal(args[0], 'pr')
+    assert.equal(args[1], 'view')
+    return {
+      stdout: JSON.stringify({
+        number: 99,
+        title: 'test',
+        url: 'https://github.com/org/repo/pull/99',
+        state: 'OPEN',
+        isDraft: false,
+        headRefName: 'feat/x',
+        baseRefName: 'main',
+        mergeable: 'MERGEABLE',
+        reviewDecision: '',
+        statusCheckRollup: [
+          { context: 'ci/expected', state: 'EXPECTED' },
+          { name: 'ci/skip', status: 'COMPLETED', conclusion: 'SKIPPED' },
+        ],
+      }),
+      stderr: '',
+      exitCode: 0,
+      timedOut: false,
+      enoent: false,
+    }
+  }
+
+  const res = await getPrStatus({ path: repoDir, allowHostPaths: true, exec: singleGh })
+  assert.ok(!('error' in res))
+  assert.equal(callCount, 1)
+  assert.equal(res.pr?.checksPending, 1)
+  assert.equal(res.pr?.checksPassed, 0)
+  assert.equal(res.pr?.checksTotal, 2)
 })
