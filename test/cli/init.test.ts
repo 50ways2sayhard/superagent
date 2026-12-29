@@ -869,15 +869,29 @@ test('degraded init with no agent CLIs or provider keys uses plain language, omi
 
 test('ready init with both agent CLI and provider key prints superagent ask and ready status in --json', async (t) => {
   const m = machine(t, { claude: fakeClaude })
+  const port = await freePort()
   const readyEnv = { ...m.env, ANTHROPIC_API_KEY: 'sk-ant-ready-check-key' }
 
-  const plain = await sa(['init', '--admin', 'me', '--no-start', '--no-project'], readyEnv)
+  const plain = await sa(
+    ['init', '--admin', 'me', '--port', String(port), '--no-start', '--no-project'],
+    readyEnv,
+  )
   assert.equal(plain.code, 0, plain.err)
   assert.match(plain.out, /superagent ask "write hello\.py"/)
   assert.doesNotMatch(plain.out, /superagent setup/)
 
   const jsonRes = await sa(
-    ['init', '--admin', 'me', '--force', '--no-start', '--no-project', '--json'],
+    [
+      'init',
+      '--admin',
+      'me',
+      '--port',
+      String(port),
+      '--force',
+      '--no-start',
+      '--no-project',
+      '--json',
+    ],
     readyEnv,
   )
   assert.equal(jsonRes.code, 0, jsonRes.err)
@@ -1317,7 +1331,7 @@ test('superagent setup rejects empty modelId for custom provider in interactive 
   await assert.rejects(
     () =>
       setup(api, parseCliArgs(['setup', '--skip-agents']).values, [], {
-        env: {},
+        env: { SA_PI_AGENT_DIR: join(tempDir('sa-setup-empty-pi-'), 'pi') },
         stdin: {
           isTTY: true,
           isRaw: false,
