@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -561,6 +562,69 @@ void main() {
         expect(foldFocus.focusNode!.hasFocus, isTrue);
         await tester.pump(const Duration(seconds: 1));
         await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'Quick search exposes a screen-reader reachable close control',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        try {
+          await _pumpConnectedShell(tester, size: const Size(1440, 900));
+
+          // Open Quick Search via Ctrl+K.
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('shell.quickSearch.overlay')),
+            findsOneWidget,
+          );
+
+          // The scrim stays a pointer-only dismiss layer (ModalOverlayShell
+          // wraps it in ExcludeSemantics), so the overlay itself must expose a
+          // labelled close control for assistive technology.
+          final closeFinder = find.byKey(const Key('shell.quickSearch.close'));
+          expect(closeFinder, findsOneWidget);
+
+          final closeSem = tester.getSemantics(closeFinder).getSemanticsData();
+          expect(closeSem.label, '关闭快速搜索');
+          expect(closeSem.flagsCollection.isButton, isTrue);
+          expect(closeSem.hasAction(SemanticsAction.tap), isTrue);
+
+          // The control is reachable by Tab from the search input.
+          final inputFinder = find.byKey(const Key('shell.quickSearch.input'));
+          expect(inputFinder, findsOneWidget);
+          var reachedClose = false;
+          for (var i = 0; i < 8 && !reachedClose; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+            final primary = FocusManager.instance.primaryFocus;
+            reachedClose = _isDescendantOfFinder(
+              tester,
+              primary?.context,
+              closeFinder,
+            );
+          }
+          expect(
+            reachedClose,
+            isTrue,
+            reason: 'Close control never became keyboard reachable',
+          );
+
+          // Activating it dismisses the overlay.
+          await tester.tap(closeFinder);
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('shell.quickSearch.overlay')),
+            findsNothing,
+          );
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+        } finally {
+          handle.dispose();
+        }
       },
     );
 

@@ -685,6 +685,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   ) {
     final theme = context.theme;
     final tokens = context.visualTokens;
+    final hooksSupported = widget.gov.hooksSupported;
     final hasSummary = _hasCompletionSummary(plan);
 
     return ListView(
