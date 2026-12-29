@@ -5918,3 +5918,144 @@ test('sessions/notify enforces target authorization and forces sourceKind to ext
   checkDb.close()
   await h.hub.drain()
 })
+
+test('updates returns router direct replies for handled_direct triggers and respects after cursor', async (t) => {
+  let replyText: string | undefined = 'All systems healthy; no ticket needed.'
+  const directSession: MainSession = {
+    bind(engine) {
+      this._engine = engine
+    },
+    async route(candidates) {
+      for (const c of candidates) {
+        if (replyText) this._engine.reply(c.threadId, replyText)
+      }
+      return candidates.map((c) => ({
+        triggerId: c.triggerId,
+        decision: 'direct' as const,
+        note: 'control_direct',
+      }))
+    },
+  } as MainSession & { _engine: { reply(threadId: string, text: string): unknown } }
+
+  const h = await clientHub(t, { overrides: { mainSession: directSession } })
+
+  const asked = await h.call('/api/v1/ask', { text: 'how are things?', requestId: 'r-direct-1' })
+  assert.equal(asked.status, 200)
+  const done = await follow(h, asked.body.triggerId)
+  assert.equal(done.settled, true)
+  assert.equal(done.outcome, 'handled_direct')
+  assert.equal(done.ticketId, undefined)
+  assert.deepEqual(done.messages, ['All systems healthy; no ticket needed.'])
+  assert.ok(done.cursor > 0)
+
+  // Respects `after` cursor on subsequent polls.
+  const again = await h.call('/api/v1/updates', {
+    ref: asked.body.triggerId,
+    after: done.cursor,
+    waitMs: 0,
+  })
+  assert.equal(again.status, 200)
+  assert.equal(again.body.settled, true)
+  assert.equal(again.body.outcome, 'handled_direct')
+  assert.deepEqual(again.body.messages, [])
+  assert.equal(again.body.cursor, done.cursor)
+
+  // A handled_direct trigger with no router conversation text still settles cleanly with empty messages.
+  replyText = undefined
+  const silent = await h.call('/api/v1/ask', { text: 'silent check', requestId: 'r-direct-2' })
+  assert.equal(silent.status, 200)
+  const silentDone = await follow(h, silent.body.triggerId)
+  assert.equal(silentDone.settled, true)
+  assert.equal(silentDone.outcome, 'handled_direct')
+  assert.deepEqual(silentDone.messages, [])
+})
+
+test('reply and reopen return pre-submit activityCursor so updates skips historical activity', async (t) => {
+  let run = 0
+  const agent = new ScriptedAgent(() => {
+    run++
+    if (run === 1) {
+      return [
+        { type: 'tool', name: 'Read' },
+        {
+          type: 'report',
+          status: 'waiting',
+          summary: 'Need clarification.',
+          question: 'Which file?',
+        },
+      ]
+    }
+    if (run === 2) {
+      return [
+        { type: 'tool', name: 'Edit' },
+        { type: 'report', status: 'ready', summary: 'Applied clarification.' },
+      ]
+    }
+    return [
+      { type: 'tool', name: 'Bash' },
+      { type: 'report', status: 'ready', summary: 'Reopen finished.' },
+    ]
+  })
+  const h = await clientHub(t, { agent })
+
+  const asked = await h.call('/api/v1/ask', { text: 'initial task', requestId: 'r-act-cur-1' })
+  assert.equal(asked.status, 200)
+  const first = await follow(h, asked.body.triggerId)
+  assert.ok(first.ticketId)
+  assert.equal(first.phase, 'person/answer')
+
+  const initialMsgs = await h.call('/api/v1/messages', { ticketId: first.ticketId })
+  const firstLastActId = (initialMsgs.body.activity as { id: number }[]).at(-1)?.id ?? 0
+  assert.ok(firstLastActId > 0)
+
+  const replied = await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: 'here is the answer',
+    requestId: 'r-act-cur-2',
+  })
+  assert.equal(replied.status, 200)
+  assert.equal(replied.body.activityCursor, firstLastActId)
+
+  await h.hub.drain()
+
+  const afterReplyUpdates = await h.call('/api/v1/updates', {
+    ref: first.ticketId,
+    after: replied.body.cursor,
+    activityAfter: replied.body.activityCursor,
+    waitMs: 0,
+  })
+  assert.equal(afterReplyUpdates.status, 200)
+  assert.equal(afterReplyUpdates.body.phase, 'ended')
+  const replyActivities = afterReplyUpdates.body.activity as { id: number; text: string }[]
+  assert.ok(replyActivities.length >= 1)
+  assert.ok(replyActivities.every((a) => a.id > firstLastActId))
+  assert.ok(replyActivities.some((a) => a.text.includes('Edit')))
+  assert.ok(!replyActivities.some((a) => a.text.includes('Read')))
+
+  const secondLastActId = afterReplyUpdates.body.activityCursor as number
+  assert.ok(secondLastActId > firstLastActId)
+
+  const reopened = await h.call('/api/v1/reopen', {
+    ticketId: first.ticketId,
+    text: 'one more check',
+    requestId: 'r-act-cur-3',
+  })
+  assert.equal(reopened.status, 200)
+  assert.equal(reopened.body.activityCursor, secondLastActId)
+
+  await h.hub.drain()
+
+  const afterReopenUpdates = await h.call('/api/v1/updates', {
+    ref: first.ticketId,
+    after: reopened.body.cursor,
+    activityAfter: reopened.body.activityCursor,
+    waitMs: 0,
+  })
+  assert.equal(afterReopenUpdates.status, 200)
+  assert.equal(afterReopenUpdates.body.phase, 'ended')
+  const reopenActivities = afterReopenUpdates.body.activity as { id: number; text: string }[]
+  assert.ok(reopenActivities.length >= 1)
+  assert.ok(reopenActivities.every((a) => a.id > secondLastActId))
+  assert.ok(reopenActivities.some((a) => a.text.includes('Bash')))
+  assert.ok(!reopenActivities.some((a) => a.text.includes('Read') || a.text.includes('Edit')))
+})

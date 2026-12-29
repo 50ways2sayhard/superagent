@@ -2,7 +2,14 @@
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline/promises'
 import { type Client, UsageError } from '../client.ts'
-import { formatTimestamp, line, parseTimeoutSeconds, print, printMessage } from '../format.ts'
+import {
+  formatTimestamp,
+  line,
+  parseTimeoutSeconds,
+  print,
+  printActivity,
+  printMessage,
+} from '../format.ts'
 import type { Opts } from '../options.ts'
 import { runWatchLoop } from '../watch.ts'
 
@@ -129,6 +136,7 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
     else printMessage(ticketId, m)
   }
   let cursor = initialMsgs.at(-1)?.id ?? 0
+  let activityCursor = (initial.activity as { id?: number }[] | undefined)?.at(-1)?.id ?? 0
   let lastPhase: string | undefined
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
@@ -142,11 +150,18 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
         {
           ref: ticketId,
           after: cursor,
+          ...(!o.json ? { activityAfter: activityCursor } : {}),
           waitMs: Math.min(20_000, ctx.remainingMs()),
         },
         { signal: ctx.signal },
       )
       if (u.phase) lastPhase = u.phase
+      if (!o.json && Array.isArray(u.activity)) {
+        for (const a of u.activity as { id: number; kind: string; text: string; at: number }[]) {
+          printActivity(ticketId, a)
+        }
+      }
+      if (typeof u.activityCursor === 'number') activityCursor = u.activityCursor
       for (const m of u.messages as { id: number; body: string; at: number }[]) {
         if (o.json) console.log(JSON.stringify(m))
         else printMessage(ticketId, m)
@@ -246,6 +261,7 @@ async function submit(
     triggerId: string
     ticketId?: string
     cursor?: number
+    activityCursor?: number
     fileWarnings?: string[]
   },
 ): Promise<number> {
@@ -278,6 +294,7 @@ async function submit(
 
   const ref = r.ticketId ?? r.triggerId
   let cursor = r.cursor ?? 0
+  let activityCursor = r.activityCursor ?? 0
   let announced = false
   let assignee = ''
   let lastTicketId = r.ticketId
@@ -293,7 +310,12 @@ async function submit(
     step: async (ctx) => {
       const u = await api.call(
         'updates',
-        { ref, after: cursor, waitMs: Math.min(20_000, ctx.remainingMs()) },
+        {
+          ref,
+          after: cursor,
+          ...(!o.json ? { activityAfter: activityCursor } : {}),
+          waitMs: Math.min(20_000, ctx.remainingMs()),
+        },
         { signal: ctx.signal },
       )
       if (u.ticketId) lastTicketId = u.ticketId
@@ -307,12 +329,22 @@ async function submit(
         if (!o.json) console.log(`${u.ticketId}  taken by ${who}`)
         assignee = who
       }
+      if (!o.json && Array.isArray(u.activity)) {
+        for (const a of u.activity as { id: number; kind: string; text: string; at: number }[]) {
+          printActivity(u.ticketId ?? lastTicketId ?? 'router', a)
+        }
+      }
+      if (typeof u.activityCursor === 'number') activityCursor = u.activityCursor
       if (!o.json) {
-        for (const m of u.messages) printMessage(u.ticketId, m)
+        for (const m of u.messages) printMessage(u.ticketId ?? 'router', m)
       }
       cursor = u.cursor
       if (u.settled) {
         if (!u.ticketId) {
+          if (u.outcome === 'handled_direct') {
+            if (o.json) print(u)
+            return { done: true, exitCode: 0 }
+          }
           if (o.json) {
             print(u)
             return { done: true, exitCode: 1 }

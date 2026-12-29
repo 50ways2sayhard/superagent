@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { writeFileSync } from 'node:fs'
@@ -907,4 +907,225 @@ sys.exit(rc)
   })
   assert.equal(check.code, 0, check.err)
   assert.equal(JSON.parse(check.out).login, 'alice')
+})
+
+test('superagent ask --wait and instruct --wait print handled_direct replies and exit 0', async (t) => {
+  let replyText: string | undefined = 'Answered directly by the router.'
+  let engineRef: { reply(threadId: string, text: string): unknown } | undefined
+  const h = await clientHub(t, {
+    overrides: {
+      mainSession: {
+        bind(engine) {
+          engineRef = engine
+        },
+        async route(candidates) {
+          for (const c of candidates) {
+            if (replyText) engineRef?.reply(c.threadId, replyText)
+          }
+          return candidates.map((c) => ({
+            triggerId: c.triggerId,
+            decision: 'direct' as const,
+            note: 'control_direct',
+          }))
+        },
+      },
+    },
+  })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  const askRes = await sa(['ask', 'quick question', '--wait'], env)
+  assert.equal(askRes.code, 0, askRes.err)
+  assert.match(askRes.out, /router\s+Answered directly by the router\./)
+  assert.doesNotMatch(askRes.err, /turned away/)
+
+  const instructRes = await sa(['instruct', 'status check', '--wait'], env)
+  assert.equal(instructRes.code, 0, instructRes.err)
+  assert.match(instructRes.out, /router\s+Answered directly by the router\./)
+  assert.doesNotMatch(instructRes.err, /turned away/)
+
+  const jsonRes = await sa(['ask', 'quick json question', '--wait', '--json'], env)
+  assert.equal(jsonRes.code, 0, jsonRes.err)
+  const parsed = JSON.parse(jsonRes.out)
+  assert.equal(parsed.settled, true)
+  assert.equal(parsed.outcome, 'handled_direct')
+  assert.equal(parsed.messages.length, 1)
+  assert.equal(parsed.messages[0].body, 'Answered directly by the router.')
+
+  // Direct reply with no conversation text exits 0 without printing an error.
+  replyText = undefined
+  const emptyRes = await sa(['ask', 'no text direct', '--wait'], env)
+  assert.equal(emptyRes.code, 0, emptyRes.err)
+  assert.equal(emptyRes.err, '')
+})
+
+test('superagent ask --wait and messages --follow stream live activity without altering --json output', async (t) => {
+  let releaseSecondStep!: () => void
+  const secondStepGate = new Promise<void>((r) => {
+    releaseSecondStep = r
+  })
+  let runCount = 0
+  const agent = new ScriptedAgent(() => {
+    runCount++
+    if (runCount === 1) {
+      return [
+        { type: 'tool', name: 'Read' },
+        { type: 'report', status: 'progress', summary: 'Scanning repository files.' },
+        { type: 'report', status: 'ready', summary: 'Finished scan.' },
+      ]
+    }
+    return [
+      { type: 'tool', name: 'Grep' },
+      { type: 'report', status: 'progress', summary: 'Checking references.' },
+      { type: 'report', status: 'ready', summary: 'Done checking.' },
+    ]
+  })
+  const h = await clientHub(t, { agent })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  // Human-readable ask --wait streams activity lines.
+  const askRes = await sa(['ask', 'scan repo', '--wait'], env)
+  assert.equal(askRes.code, 0, askRes.err)
+  assert.match(askRes.out, /\[tool\] Read/)
+  assert.match(askRes.out, /\[text\] Scanning repository files\./)
+  assert.match(askRes.out, /Finished scan\./)
+
+  // --json ask --wait stays pure JSON without interleaved text lines or activityAfter side effects.
+  const jsonRes = await sa(['ask', 'check refs', '--wait', '--json'], env)
+  assert.equal(jsonRes.code, 0, jsonRes.err)
+  const parsed = JSON.parse(jsonRes.out)
+  assert.equal(parsed.settled, true)
+  assert.equal(parsed.phase, 'ended')
+  assert.equal('activityCursor' in parsed, false)
+  assert.deepEqual(parsed.activity, [])
+
+  // messages --follow streams new activity during a running ticket without altering --json output.
+  const delayedAgent = new ScriptedAgent(() => [])
+  delayedAgent.events = async function* () {
+    yield { type: 'tool', name: 'Bash' }
+    await secondStepGate
+    yield { type: 'report', status: 'progress', summary: 'Running verification suite.' }
+    yield { type: 'report', status: 'ready', summary: 'Verification passed.' }
+  }
+  const h2 = await clientHub(t, { agent: delayedAgent })
+  const env2 = { SA_HUB: h2.url, SA_TOKEN: h2.tokens.alice }
+  const started = await h2.call('/api/v1/ask', { text: 'run suite', requestId: 'r-act-follow-1' })
+  assert.equal(started.status, 200)
+  // Wait for ticket to exist.
+  let ticketId = ''
+  for (let i = 0; i < 50; i++) {
+    const u = await h2.call('/api/v1/updates', {
+      ref: started.body.triggerId,
+      after: 0,
+      waitMs: 50,
+    })
+    if (u.body.ticketId) {
+      ticketId = u.body.ticketId
+      break
+    }
+  }
+  assert.match(ticketId, /^T-/)
+
+  const startFollow = (args: string[]) => {
+    const child = spawn(process.execPath, ['--no-warnings', CLI, ...args], {
+      env: { ...process.env, SA_CLIENT_CONFIG: join(tempDir('sa-cfg-'), 'client.json'), ...env2 },
+    })
+    let out = ''
+    let err = ''
+    let attachedResolve!: () => void
+    const attached = new Promise<void>((r) => {
+      attachedResolve = r
+    })
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8')
+      if (out.includes('On it')) attachedResolve()
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      err += chunk.toString('utf8')
+    })
+    const done = new Promise<{ code: number; out: string; err: string }>((resolve) => {
+      child.on('close', (code) => resolve({ code: code ?? 1, out, err }))
+    })
+    return { attached, done }
+  }
+
+  const followProc = startFollow(['messages', ticketId, '--follow'])
+  const followJsonProc = startFollow(['messages', ticketId, '--follow', '--json'])
+  await Promise.all([followProc.attached, followJsonProc.attached])
+  releaseSecondStep()
+
+  const [followRes, followJsonRes] = await Promise.all([followProc.done, followJsonProc.done])
+  assert.equal(followRes.code, 0, followRes.err)
+  assert.match(followRes.out, /\[text\] Running verification suite\./)
+  assert.match(followRes.out, /Verification passed\./)
+
+  assert.equal(followJsonRes.code, 0, followJsonRes.err)
+  const jsonLines = followJsonRes.out
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as { id: number; body: string; at: number })
+  assert.ok(jsonLines.length >= 1)
+  assert.ok(jsonLines.every((m) => typeof m.id === 'number' && typeof m.body === 'string'))
+  assert.ok(jsonLines.some((m) => /Verification passed\./.test(m.body)))
+})
+
+test('superagent reply --wait and reopen --wait do not replay historical activity', async (t) => {
+  let runCount = 0
+  const agent = new ScriptedAgent(() => {
+    runCount++
+    if (runCount === 1) {
+      return [
+        { type: 'tool', name: 'Read' },
+        { type: 'report', status: 'progress', summary: 'Initial scan progress.' },
+        {
+          type: 'report',
+          status: 'waiting',
+          summary: 'Need clarification.',
+          question: 'Which file should I edit?',
+        },
+      ]
+    }
+    if (runCount === 2) {
+      return [
+        { type: 'tool', name: 'Edit' },
+        { type: 'report', status: 'progress', summary: 'Applying reply edits.' },
+        { type: 'report', status: 'ready', summary: 'Reply work done.' },
+      ]
+    }
+    return [
+      { type: 'tool', name: 'Bash' },
+      { type: 'report', status: 'progress', summary: 'Running reopen check.' },
+      { type: 'report', status: 'ready', summary: 'Reopen work done.' },
+    ]
+  })
+  const h = await clientHub(t, { agent })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  const askRes = await sa(['ask', 'start multi-turn task', '--wait'], env)
+  assert.equal(askRes.code, 0, askRes.err)
+  const ticketMatch = askRes.out.match(/ticket (T-[a-z0-9]+)/i)
+  assert.ok(ticketMatch, `expected ticket id in ask output: ${askRes.out}`)
+  const ticketId = ticketMatch[1]
+  assert.match(askRes.out, /\[tool\] Read/)
+  assert.match(askRes.out, /\[text\] Initial scan progress\./)
+
+  // reply --wait must only stream new activity from the reply turn, not replay Run 1.
+  const replyRes = await sa(['reply', ticketId, 'edit app.ts', '--wait'], env)
+  assert.equal(replyRes.code, 0, replyRes.err)
+  assert.match(replyRes.out, /\[tool\] Edit/)
+  assert.match(replyRes.out, /\[text\] Applying reply edits\./)
+  assert.match(replyRes.out, /Reply work done\./)
+  assert.doesNotMatch(replyRes.out, /\[tool\] Read/)
+  assert.doesNotMatch(replyRes.out, /Initial scan progress\./)
+
+  // reopen --wait must only stream new activity from the reopen turn, not replay Run 1 or Run 2.
+  const reopenRes = await sa(['reopen', ticketId, 'verify build', '--wait'], env)
+  assert.equal(reopenRes.code, 0, reopenRes.err)
+  assert.match(reopenRes.out, /\[tool\] Bash/)
+  assert.match(reopenRes.out, /\[text\] Running reopen check\./)
+  assert.match(reopenRes.out, /Reopen work done\./)
+  assert.doesNotMatch(reopenRes.out, /\[tool\] Read/)
+  assert.doesNotMatch(reopenRes.out, /Initial scan progress\./)
+  assert.doesNotMatch(reopenRes.out, /\[tool\] Edit/)
+  assert.doesNotMatch(reopenRes.out, /Applying reply edits\./)
 })
