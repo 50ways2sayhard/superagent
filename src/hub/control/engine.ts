@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import {
+  maskProfileEnv,
   parseThinkingLevel,
   type LocalSkillSummary,
   type ProfileInfo,
@@ -1205,6 +1206,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             idx >= 0 ? current.map((x, i) => (i === idx ? entry : x)) : [...current, entry]
           const updated = deps.setProfiles(by, next)
           const saved = updated.find((x) => x.id === entry.id) ?? entry
+          const maskedSaved = saved.env ? { ...saved, env: maskProfileEnv(saved.env) } : saved
           const receipt: ControlActionReceipt = {
             domain: 'executors',
             action: 'upsert',
@@ -1213,7 +1215,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             proposalId: prop.id,
             navSection: 'executors',
           }
-          return { ok: true, result: { profile: saved }, receipt }
+          return { ok: true, result: { profile: maskedSaved }, receipt }
         }
         if (prop.action === 'delete') {
           const id = String(p.id ?? '')
@@ -2944,6 +2946,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         try {
           const updated = deps.setProfiles(auth.caller.login, next)
           const saved = updated.find((p) => p.id === id) ?? candidate
+          const maskedSaved = saved.env ? { ...saved, env: maskProfileEnv(saved.env) } : saved
           const receipt: ControlActionReceipt = {
             domain: 'executors',
             action: 'upsert',
@@ -2952,7 +2955,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             navSection: 'executors',
           }
           recordDirectAudit(triggerId, auth.caller.login, receipt)
-          return { ok: true, status: 'applied', profile: saved, receipt }
+          return { ok: true, status: 'applied', profile: maskedSaved, receipt }
         } catch (e) {
           return { ok: false, error: e instanceof Error ? e.message : String(e) }
         }
@@ -2966,6 +2969,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
 
       const profiles = (c.executor.profiles ?? []).map((p) => ({
         ...p,
+        ...(p.env ? { env: maskProfileEnv(p.env) } : {}),
         referencedByRoles: c.roles.filter((r) => r.workers.includes(p.id)).map((r) => r.name),
       }))
       return {

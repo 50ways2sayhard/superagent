@@ -283,6 +283,11 @@ export function adapterFor(
     | 'permissionMode'
     | 'sandbox_policy'
     | 'sandboxPolicy'
+    | 'max_cost_usd'
+    | 'maxCostUsd'
+    | 'max_turns'
+    | 'maxTurns'
+    | 'env'
     | 'args'
     | 'pi_provider'
   >,
@@ -294,6 +299,7 @@ export function adapterFor(
         model: p.model,
         effort: p.effort,
         sandboxPolicy: p.sandboxPolicy ?? p.sandbox_policy,
+        profileEnv: p.env,
         extraArgs: p.args,
       })
     case 'pi':
@@ -302,6 +308,7 @@ export function adapterFor(
         provider: p.pi_provider,
         model: p.model,
         thinkingLevel: p.effort,
+        profileEnv: p.env,
         extraArgs: p.args,
       })
     default:
@@ -309,6 +316,9 @@ export function adapterFor(
         bin: p.bin,
         effort: p.effort,
         permissionMode: p.permissionMode ?? p.permission_mode,
+        maxCostUsd: p.maxCostUsd ?? p.max_cost_usd,
+        maxTurns: p.maxTurns ?? p.max_turns,
+        profileEnv: p.env,
         extraArgs: [...(p.model ? ['--model', p.model] : []), ...(p.args ?? [])],
       })
   }

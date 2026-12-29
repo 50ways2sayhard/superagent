@@ -423,6 +423,148 @@ export function assertNoPermissionArgConflicts(opts: {
   }
 }
 
+export const PROFILE_ENV_MASK = '••••••••'
+export const PROFILE_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+export function parseMaxConcurrent(raw: unknown, label: string): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+    throw new Error(`${label} must be a positive integer`)
+  }
+  return raw
+}
+
+export function parseMaxCostUsd(raw: unknown, label: string): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    throw new Error(`${label} must be a positive number`)
+  }
+  return raw
+}
+
+export function parseMaxTurns(raw: unknown, label: string): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+    throw new Error(`${label} must be a positive integer`)
+  }
+  return raw
+}
+
+export function parseProfileEnv(raw: unknown, label: string): Record<string, string> | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${label} must be a key-value map of strings`)
+  }
+  const out: Record<string, string> = {}
+  for (const [rawKey, rawVal] of Object.entries(raw as Record<string, unknown>)) {
+    const key = rawKey.trim()
+    if (!PROFILE_ENV_KEY_RE.test(key)) {
+      throw new Error(
+        `${label}: invalid environment variable name "${rawKey}" (must match ^[A-Za-z_][A-Za-z0-9_]*$)`,
+      )
+    }
+    if (typeof rawVal !== 'string') {
+      throw new Error(`${label}.${key} must be a string`)
+    }
+    out[key] = rawVal
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+export function maskProfileEnv(env?: Record<string, string>): Record<string, string> | undefined {
+  if (!env) return undefined
+  const keys = Object.keys(env)
+  if (keys.length === 0) return undefined
+  const masked: Record<string, string> = {}
+  for (const k of keys) {
+    masked[k] = PROFILE_ENV_MASK
+  }
+  return masked
+}
+
+export function mergeMaskedProfileEnv(
+  incoming: Record<string, string> | undefined,
+  existing: Record<string, string> | undefined,
+  label: string,
+): Record<string, string> | undefined {
+  if (!incoming) return undefined
+  const out: Record<string, string> = {}
+  for (const [key, val] of Object.entries(incoming)) {
+    if (val === PROFILE_ENV_MASK) {
+      if (existing && Object.prototype.hasOwnProperty.call(existing, key)) {
+        out[key] = existing[key]
+      } else {
+        throw new Error(
+          `${label}: environment variable "${key}" cannot use the masked placeholder without an existing saved value`,
+        )
+      }
+    } else {
+      out[key] = val
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+export function extractClaudeMaxBudgetUsdArg(args?: readonly string[]): string | undefined {
+  if (!args?.length) return undefined
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '--max-budget-usd') {
+      return args[i + 1] ?? ''
+    }
+    if (token.startsWith('--max-budget-usd=')) {
+      return token.slice('--max-budget-usd='.length)
+    }
+  }
+  return undefined
+}
+
+export function extractClaudeMaxTurnsArg(args?: readonly string[]): string | undefined {
+  if (!args?.length) return undefined
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '--max-turns') {
+      return args[i + 1] ?? ''
+    }
+    if (token.startsWith('--max-turns=')) {
+      return token.slice('--max-turns='.length)
+    }
+  }
+  return undefined
+}
+
+export function assertNoBudgetArgConflicts(opts: {
+  label: string
+  agent: string
+  maxCostUsd?: number
+  maxTurns?: number
+  args?: readonly string[]
+}): void {
+  if (opts.agent !== 'claude_code') return
+  if (opts.maxCostUsd !== undefined) {
+    const argBudget = extractClaudeMaxBudgetUsdArg(opts.args)
+    if (argBudget !== undefined) {
+      const parsed = Number(argBudget)
+      if (!argBudget.trim() || !Number.isFinite(parsed) || parsed !== opts.maxCostUsd) {
+        throw new Error(
+          `${opts.label}: max_cost_usd (${opts.maxCostUsd}) conflicts with --max-budget-usd${argBudget ? ` ${argBudget}` : ''} in args`,
+        )
+      }
+    }
+  }
+  if (opts.maxTurns !== undefined) {
+    const argTurns = extractClaudeMaxTurnsArg(opts.args)
+    if (argTurns !== undefined) {
+      const parsed = Number(argTurns)
+      if (!argTurns.trim() || !Number.isInteger(parsed) || parsed !== opts.maxTurns) {
+        throw new Error(
+          `${opts.label}: max_turns (${opts.maxTurns}) conflicts with --max-turns${argTurns ? ` ${argTurns}` : ''} in args`,
+        )
+      }
+    }
+  }
+}
+
 export interface ProfileInfo {
   id: string
   agent: string
@@ -438,6 +580,12 @@ export interface ProfileInfo {
   piProvider?: string
   // Optional per-profile concurrency cap (>= 1; unset = unlimited).
   maxConcurrent?: number
+  // Optional per-run dollar spend cap (> 0; unset = unlimited).
+  maxCostUsd?: number
+  // Optional per-run turn cap (>= 1 integer; unset = unlimited).
+  maxTurns?: number
+  // Optional per-profile environment variables passed to spawned agent processes.
+  env?: Record<string, string>
 }
 
 export interface LocalSkillSummary {

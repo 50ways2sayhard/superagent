@@ -5,6 +5,8 @@ import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
+  extractClaudeMaxBudgetUsdArg,
+  extractClaudeMaxTurnsArg,
   extractClaudePermissionModeArg,
   type ClaudePermissionMode,
 } from '../../../protocol/assignment.ts'
@@ -30,6 +32,9 @@ export interface ClaudeCodeOptions {
   bin?: string
   effort?: string
   permissionMode?: ClaudePermissionMode
+  maxCostUsd?: number
+  maxTurns?: number
+  profileEnv?: Record<string, string>
   extraArgs?: string[]
 }
 
@@ -53,14 +58,18 @@ export class ClaudeCodeAdapter extends CliAgent {
   kind = 'claude_code'
   effort?: string
   permissionMode?: ClaudePermissionMode
+  maxCostUsd?: number
+  maxTurns?: number
   extraArgs: string[]
   // Runs whose first result already carried `total_cost_usd` (per CliHandle, spans repair turns).
   private reportedCost = new WeakSet<CliHandle>()
 
   constructor(opts: ClaudeCodeOptions = {}) {
-    super(opts.bin ?? 'claude')
+    super(opts.bin ?? 'claude', opts.profileEnv)
     this.effort = opts.effort
     this.permissionMode = opts.permissionMode
+    this.maxCostUsd = opts.maxCostUsd
+    this.maxTurns = opts.maxTurns
     this.extraArgs = opts.extraArgs ?? []
   }
 
@@ -149,6 +158,15 @@ export class ClaudeCodeAdapter extends CliAgent {
       : this.permissionMode && extractClaudePermissionModeArg(this.extraArgs) === undefined
         ? ['--permission-mode', this.permissionMode]
         : []
+    const budgetArgs = [
+      ...(this.maxCostUsd !== undefined &&
+      extractClaudeMaxBudgetUsdArg(effectiveExtraArgs) === undefined
+        ? ['--max-budget-usd', String(this.maxCostUsd)]
+        : []),
+      ...(this.maxTurns !== undefined && extractClaudeMaxTurnsArg(effectiveExtraArgs) === undefined
+        ? ['--max-turns', String(this.maxTurns)]
+        : []),
+    ]
     return [
       '-p',
       prompt,
@@ -171,6 +189,7 @@ export class ClaudeCodeAdapter extends CliAgent {
       ...addDirs.flatMap((d) => ['--add-dir', d]),
       ...(this.effort ? ['--effort', this.effort] : []),
       ...permissionArgs,
+      ...budgetArgs,
       ...(mode === 'new' ? ['--session-id', ref] : ['--resume', ref]),
       ...effectiveExtraArgs,
     ]

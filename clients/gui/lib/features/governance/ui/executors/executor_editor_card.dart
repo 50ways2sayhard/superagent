@@ -85,6 +85,37 @@ List<String> stripCodexSandboxArgs(List<String> args) {
   return out;
 }
 
+/// Pattern for valid POSIX environment variable names.
+final RegExp kProfileEnvKeyPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+
+/// Extracts the `--max-budget-usd` value from a Claude Code CLI argument list.
+String? extractClaudeMaxBudgetUsdArg(List<String> args) {
+  for (var i = 0; i < args.length; i++) {
+    final token = args[i];
+    if (token == '--max-budget-usd') {
+      return i + 1 < args.length ? args[i + 1] : '';
+    }
+    if (token.startsWith('--max-budget-usd=')) {
+      return token.substring('--max-budget-usd='.length);
+    }
+  }
+  return null;
+}
+
+/// Extracts the `--max-turns` value from a Claude Code CLI argument list.
+String? extractClaudeMaxTurnsArg(List<String> args) {
+  for (var i = 0; i < args.length; i++) {
+    final token = args[i];
+    if (token == '--max-turns') {
+      return i + 1 < args.length ? args[i + 1] : '';
+    }
+    if (token.startsWith('--max-turns=')) {
+      return token.substring('--max-turns='.length);
+    }
+  }
+  return null;
+}
+
 /// Validates local executor form fields and returns a localized error, or `null`.
 String? validateExecutorForm({
   required String id,
@@ -96,6 +127,10 @@ String? validateExecutorForm({
   String? editingOriginalId,
   String? permissionMode,
   String? sandboxPolicy,
+  String? maxConcurrentText,
+  String? maxCostUsdText,
+  String? maxTurnsText,
+  List<({String key, String value})> envEntries = const [],
   List<String> args = const [],
 }) {
   final cleanId = id.trim();
@@ -149,6 +184,69 @@ String? validateExecutorForm({
     final argSandbox = extractCodexSandboxArg(args);
     if (argSandbox != null && argSandbox != cleanSandbox) {
       return '沙箱策略「$cleanSandbox」与附加 CLI 参数中的 -s/--sandbox${argSandbox.isEmpty ? '' : ' $argSandbox'} 冲突，请移除重复参数';
+    }
+  }
+  final cleanMaxConcurrent = maxConcurrentText?.trim() ?? '';
+  if (cleanMaxConcurrent.isNotEmpty) {
+    final parsed = int.tryParse(cleanMaxConcurrent);
+    if (parsed == null || parsed < 1) {
+      return '最大并发数必须是大于等于 1 的整数';
+    }
+  }
+  double? parsedMaxCost;
+  final cleanMaxCost = maxCostUsdText?.trim() ?? '';
+  if (cleanMaxCost.isNotEmpty) {
+    parsedMaxCost = double.tryParse(cleanMaxCost);
+    if (parsedMaxCost == null ||
+        !parsedMaxCost.isFinite ||
+        parsedMaxCost <= 0) {
+      return '单次费用上限 (USD) 必须是大于 0 的数值';
+    }
+  }
+  int? parsedMaxTurns;
+  final cleanMaxTurns = maxTurnsText?.trim() ?? '';
+  if (cleanMaxTurns.isNotEmpty) {
+    parsedMaxTurns = int.tryParse(cleanMaxTurns);
+    if (parsedMaxTurns == null || parsedMaxTurns < 1) {
+      return '最大轮次必须是大于等于 1 的整数';
+    }
+  }
+  if (cleanAgent == 'claude_code') {
+    if (parsedMaxCost != null) {
+      final argBudget = extractClaudeMaxBudgetUsdArg(args);
+      if (argBudget != null) {
+        final argVal = double.tryParse(argBudget.trim());
+        if (argVal == null || argVal != parsedMaxCost) {
+          return '单次费用上限「$cleanMaxCost」与附加 CLI 参数中的 --max-budget-usd${argBudget.isEmpty ? '' : ' $argBudget'} 冲突，请移除重复参数';
+        }
+      }
+    }
+    if (parsedMaxTurns != null) {
+      final argTurns = extractClaudeMaxTurnsArg(args);
+      if (argTurns != null) {
+        final argVal = int.tryParse(argTurns.trim());
+        if (argVal == null || argVal != parsedMaxTurns) {
+          return '最大轮次「$cleanMaxTurns」与附加 CLI 参数中的 --max-turns${argTurns.isEmpty ? '' : ' $argTurns'} 冲突，请移除重复参数';
+        }
+      }
+    }
+  }
+  final seenEnvKeys = <String>{};
+  for (final entry in envEntries) {
+    final k = entry.key.trim();
+    final v = entry.value;
+    if (k.isEmpty && v.isEmpty) continue;
+    if (k.isEmpty) {
+      return '环境变量名称不能为空';
+    }
+    if (!kProfileEnvKeyPattern.hasMatch(k)) {
+      return '环境变量名称「$k」格式无效（仅支持字母、数字和下划线，且不能以数字开头）';
+    }
+    if (k.toUpperCase().startsWith('SA_')) {
+      return '环境变量「$k」使用了系统保留前缀 SA_，不允许覆盖';
+    }
+    if (!seenEnvKeys.add(k)) {
+      return '环境变量「$k」重复';
     }
   }
   return null;
@@ -229,6 +327,21 @@ class ExecutorEditorCard extends StatefulWidget {
   State<ExecutorEditorCard> createState() => _ExecutorEditorCardState();
 }
 
+class _EnvRow {
+  final TextEditingController keyCtrl;
+  final TextEditingController valueCtrl;
+  bool obscure;
+
+  _EnvRow({String key = '', String value = '', this.obscure = true})
+    : keyCtrl = TextEditingController(text: key),
+      valueCtrl = TextEditingController(text: value);
+
+  void dispose() {
+    keyCtrl.dispose();
+    valueCtrl.dispose();
+  }
+}
+
 class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
   static const _defaultClaudePermissionMode = 'acceptEdits';
   static const _defaultCodexSandboxPolicy = 'workspace-write';
@@ -250,6 +363,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
   final _capabilitiesController = TextEditingController();
   final _binController = TextEditingController();
   final _argsController = TextEditingController();
+  final _maxConcurrentController = TextEditingController();
+  final _maxCostUsdController = TextEditingController();
+  final _maxTurnsController = TextEditingController();
+  final List<_EnvRow> _envRows = [];
 
   String _agent = 'claude_code';
   String _providerKind = 'approved_saas';
@@ -298,6 +415,14 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           : {'coder.high'};
       _capabilitiesController.text = p.capabilities.join(', ');
       _binController.text = p.bin ?? '';
+      _maxConcurrentController.text = p.maxConcurrent?.toString() ?? '';
+      _maxCostUsdController.text = p.maxCostUsd?.toString() ?? '';
+      _maxTurnsController.text = p.maxTurns?.toString() ?? '';
+      for (final entry in p.env.entries) {
+        _envRows.add(
+          _EnvRow(key: entry.key, value: entry.value, obscure: true),
+        );
+      }
 
       var editableArgs = List<String>.from(p.args);
       if (_agent == 'claude_code') {
@@ -400,6 +525,32 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
   String? get _effectiveSandboxPolicy =>
       _agent == 'codex' ? _sandboxPolicy : null;
 
+  Map<String, String> _parsedEnvMap() {
+    final map = <String, String>{};
+    for (final row in _envRows) {
+      final k = row.keyCtrl.text.trim();
+      final v = row.valueCtrl.text;
+      if (k.isEmpty && v.isEmpty) continue;
+      if (k.isNotEmpty) {
+        map[k] = v;
+      }
+    }
+    return map;
+  }
+
+  void _addEnvRow() {
+    setState(() {
+      _envRows.add(_EnvRow(obscure: true));
+    });
+  }
+
+  void _removeEnvRow(int index) {
+    if (index < 0 || index >= _envRows.length) return;
+    final removed = _envRows.removeAt(index);
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
+  }
+
   bool get _isDirty {
     final p = widget.initialProfile;
     final effectiveModel = _customModelMode
@@ -408,6 +559,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     final effectiveEffort = _effort == kDefaultThinkingSentinel
         ? null
         : _effort;
+    final envMap = _parsedEnvMap();
     if (p == null) {
       return _idController.text.trim().isNotEmpty ||
           effectiveModel.isNotEmpty ||
@@ -415,6 +567,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           _permissionMode != _defaultClaudePermissionMode ||
           _sandboxPolicy != _defaultCodexSandboxPolicy ||
           _binController.text.trim().isNotEmpty ||
+          _maxConcurrentController.text.trim().isNotEmpty ||
+          _maxCostUsdController.text.trim().isNotEmpty ||
+          _maxTurnsController.text.trim().isNotEmpty ||
+          envMap.isNotEmpty ||
           parseExecutorArgs(_argsController.text).isNotEmpty;
     }
     return _idController.text.trim() != p.id ||
@@ -429,6 +585,11 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
         !setEquals(_selectedSatisfies, p.satisfies.toSet()) ||
         !listEquals(_parsedCapabilities(), p.capabilities) ||
         _binController.text.trim() != (p.bin ?? '') ||
+        _maxConcurrentController.text.trim() !=
+            (p.maxConcurrent?.toString() ?? '') ||
+        _maxCostUsdController.text.trim() != (p.maxCostUsd?.toString() ?? '') ||
+        _maxTurnsController.text.trim() != (p.maxTurns?.toString() ?? '') ||
+        !mapEquals(envMap, p.env) ||
         !listEquals(parseExecutorArgs(_argsController.text), _initialArgs);
   }
 
@@ -455,6 +616,12 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     _capabilitiesController.dispose();
     _binController.dispose();
     _argsController.dispose();
+    _maxConcurrentController.dispose();
+    _maxCostUsdController.dispose();
+    _maxTurnsController.dispose();
+    for (final row in _envRows) {
+      row.dispose();
+    }
     super.dispose();
   }
 
@@ -578,6 +745,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     final args = parseExecutorArgs(_argsController.text);
     final permissionMode = _effectivePermissionMode;
     final sandboxPolicy = _effectiveSandboxPolicy;
+    final envEntries = [
+      for (final row in _envRows)
+        (key: row.keyCtrl.text, value: row.valueCtrl.text),
+    ];
     final error = validateExecutorForm(
       id: _idController.text,
       agent: _agent,
@@ -588,6 +759,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       editingOriginalId: _editingOriginalId,
       permissionMode: permissionMode,
       sandboxPolicy: sandboxPolicy,
+      maxConcurrentText: _maxConcurrentController.text,
+      maxCostUsdText: _maxCostUsdController.text,
+      maxTurnsText: _maxTurnsController.text,
+      envEntries: envEntries,
       args: args,
     );
     if (error != null) {
@@ -601,6 +776,16 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     final bin = _binController.text.trim();
     final piProvider = _piProviderController.text.trim();
     final capabilities = _parsedCapabilities();
+    final maxConcurrent = _maxConcurrentController.text.trim().isEmpty
+        ? null
+        : int.parse(_maxConcurrentController.text.trim());
+    final maxCostUsd = _maxCostUsdController.text.trim().isEmpty
+        ? null
+        : double.parse(_maxCostUsdController.text.trim());
+    final maxTurns = _maxTurnsController.text.trim().isEmpty
+        ? null
+        : int.parse(_maxTurnsController.text.trim());
+    final env = _parsedEnvMap();
     final profile = FleetProfileView(
       id: _idController.text.trim(),
       agent: _agent,
@@ -615,6 +800,10 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       bin: bin.isEmpty ? null : bin,
       args: args,
       piProvider: _agent == 'pi' && piProvider.isNotEmpty ? piProvider : null,
+      maxConcurrent: maxConcurrent,
+      maxCostUsd: maxCostUsd,
+      maxTurns: maxTurns,
+      env: env,
     );
     widget.onSave(profile, _editingOriginalId);
   }
@@ -899,6 +1088,76 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        Container(
+          key: const Key('shell.executors.runLimitsSection'),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: context.visualTokens.panel,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: context.visualTokens.borderSubtle),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '运行限制与保护',
+                style: theme.typography.body.sm.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: FTextField(
+                      key: const Key('shell.executors.maxConcurrentField'),
+                      control: FTextFieldControl.managed(
+                        controller: _maxConcurrentController,
+                        onChange: (_) => setState(() {}),
+                      ),
+                      keyboardType: TextInputType.number,
+                      label: const Text('最大并发数'),
+                      hint: '例如：2',
+                      description: const Text('留空表示不限制'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FTextField(
+                      key: const Key('shell.executors.maxCostUsdField'),
+                      control: FTextFieldControl.managed(
+                        controller: _maxCostUsdController,
+                        onChange: (_) => setState(() {}),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      label: const Text('单次费用上限 (USD)'),
+                      hint: '例如：5.00',
+                      description: const Text('单次运行硬上限'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FTextField(
+                      key: const Key('shell.executors.maxTurnsField'),
+                      control: FTextFieldControl.managed(
+                        controller: _maxTurnsController,
+                        onChange: (_) => setState(() {}),
+                      ),
+                      keyboardType: TextInputType.number,
+                      label: const Text('最大轮次'),
+                      hint: '例如：40',
+                      description: const Text('最大 Agent 轮次'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 8),
         FocusableInteractiveControl(
           key: const Key('shell.executors.advancedToggle'),
@@ -918,7 +1177,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                 const SizedBox(width: 4),
                 Flexible(
                   child: Text(
-                    '高级设置：服务商（${_providerNameController.text.trim()} / $_providerKind）· 能力声明与附加 CLI 参数',
+                    '高级设置：服务商（${_providerNameController.text.trim()} / $_providerKind）· 环境变量与附加 CLI 参数',
                     overflow: TextOverflow.ellipsis,
                     style: theme.typography.body.xs.copyWith(
                       color: theme.colors.mutedForeground,
@@ -1007,6 +1266,138 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                key: const Key('shell.executors.envSection'),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: context.visualTokens.panel,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+                  border: Border.all(color: context.visualTokens.borderSubtle),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '环境变量',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: theme.colors.foreground,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '仅注入此执行器子进程；归档与接口返回均不暴露明文（SA_* 为系统保留前缀）',
+                                style: theme.typography.body.xs.copyWith(
+                                  color: theme.colors.mutedForeground,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FButton(
+                          key: const Key('shell.executors.addEnvButton'),
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: const Icon(FLucideIcons.plus, size: 13),
+                          onPress: _addEnvRow,
+                          child: const Text('添加变量'),
+                        ),
+                      ],
+                    ),
+                    if (_envRows.isEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '未配置自定义环境变量，默认继承宿主机安全环境。',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 8),
+                      for (var i = 0; i < _envRows.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 6),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: Semantics(
+                                label: '环境变量名 ${i + 1}',
+                                child: FTextField(
+                                  key: Key('shell.executors.envKey.$i'),
+                                  control: FTextFieldControl.managed(
+                                    controller: _envRows[i].keyCtrl,
+                                    onChange: (_) => setState(() {}),
+                                  ),
+                                  hint: '例如：ANTHROPIC_BASE_URL',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              flex: 3,
+                              child: Semantics(
+                                label: '环境变量值 ${i + 1}',
+                                child: FTextField(
+                                  key: Key('shell.executors.envValue.$i'),
+                                  control: FTextFieldControl.managed(
+                                    controller: _envRows[i].valueCtrl,
+                                    onChange: (_) => setState(() {}),
+                                  ),
+                                  obscureText: _envRows[i].obscure,
+                                  hint: '输入变量值（已掩码保护）',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            AppIconButton.compact(
+                              key: Key('shell.executors.envReveal.$i'),
+                              semanticLabel: _envRows[i].obscure
+                                  ? '显示变量值'
+                                  : '隐藏变量值',
+                              tooltip: _envRows[i].obscure ? '显示变量值' : '隐藏变量值',
+                              onPress: () => setState(
+                                () =>
+                                    _envRows[i].obscure = !_envRows[i].obscure,
+                              ),
+                              child: Icon(
+                                _envRows[i].obscure
+                                    ? FLucideIcons.eye
+                                    : FLucideIcons.eyeOff,
+                                size: 15,
+                                color: theme.colors.mutedForeground,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            AppIconButton.compact(
+                              key: Key('shell.executors.envRemove.$i'),
+                              semanticLabel: '删除环境变量',
+                              tooltip: '删除环境变量',
+                              onPress: () => _removeEnvRow(i),
+                              child: Icon(
+                                FLucideIcons.trash2,
+                                size: 15,
+                                color: theme.colors.destructive,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
               ),
             ],
           ),

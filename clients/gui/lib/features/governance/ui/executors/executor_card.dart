@@ -81,6 +81,11 @@ class ExecutorCard extends StatelessWidget {
       '模型服务：${profile.providerName}（${executorProviderKindLabel(profile.providerKind)}）${profile.model != null && profile.model!.isNotEmpty ? ' / ${profile.model}' : ''}',
       if (profile.effort != null && profile.effort!.isNotEmpty)
         '思考强度：${thinkingLevelLabel(profile.effort!)}',
+      if (profile.maxConcurrent != null) '最大并发：${profile.maxConcurrent}',
+      if (profile.maxCostUsd != null)
+        '费用上限：\$${profile.maxCostUsd!.toStringAsFixed(2)}',
+      if (profile.maxTurns != null) '最大轮次：${profile.maxTurns}',
+      if (profile.env.isNotEmpty) '环境变量：${profile.env.length} 项',
       if (profile.satisfies.isNotEmpty) '适用能力：${profile.satisfies.join("、")}',
       if (profile.capabilities.isNotEmpty)
         '声明权限：${profile.capabilities.join("、")}',

@@ -71,9 +71,12 @@ export interface CliHandle extends SessionHandle {
 export abstract class CliAgent implements AgentAdapter {
   abstract kind: string
   bin: string
+  protected profileEnv?: Record<string, string>
 
-  constructor(bin: string) {
+  constructor(bin: string, profileEnv?: Record<string, string>) {
     this.bin = bin
+    this.profileEnv =
+      profileEnv && Object.keys(profileEnv).length > 0 ? { ...profileEnv } : undefined
   }
 
   // The session id to start with: chosen up front when the CLI lets us, '' when it only tells us.
@@ -217,8 +220,11 @@ export abstract class CliAgent implements AgentAdapter {
     const { ctx } = h
     const args = this.args(ctx, prompt, h.ref, mode)
     const baseEnv = cleanEnv()
+    const mergedEnv: NodeJS.ProcessEnv = this.profileEnv
+      ? { ...baseEnv, ...this.profileEnv }
+      : baseEnv
     const env = {
-      ...this.env(ctx, baseEnv),
+      ...this.env(ctx, mergedEnv),
       SA_TICKET: ctx.ticketId,
       SA_ASSIGNMENT: ctx.assignmentId,
       SA_NAME: ctx.shortName,

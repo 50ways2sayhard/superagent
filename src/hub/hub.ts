@@ -48,8 +48,13 @@ import {
 } from './orchestration/notices.ts'
 import {
   allowedEffortsForAgent,
+  assertNoBudgetArgConflicts,
   assertNoPermissionArgConflicts,
+  parseMaxConcurrent,
+  parseMaxCostUsd,
+  parseMaxTurns,
   parsePermissionMode,
+  parseProfileEnv,
   parseSandboxPolicy,
   parseThinkingLevel,
   type DebugMcpConfig,
@@ -1046,11 +1051,22 @@ export function validateProfiles(profiles: ProfileInfo[], settings: Settings): P
     const args = Array.isArray(p.args)
       ? p.args.map((a) => String(a)).filter((a) => a.length > 0)
       : undefined
+    const maxConcurrent = parseMaxConcurrent(p.maxConcurrent, `profile ${id}: max_concurrent`)
+    const maxCostUsd = parseMaxCostUsd(p.maxCostUsd, `profile ${id}: max_cost_usd`)
+    const maxTurns = parseMaxTurns(p.maxTurns, `profile ${id}: max_turns`)
+    const env = parseProfileEnv(p.env, `profile ${id}: env`)
     assertNoPermissionArgConflicts({
       label: `profile ${id}`,
       agent,
       permissionMode,
       sandboxPolicy,
+      args,
+    })
+    assertNoBudgetArgConflicts({
+      label: `profile ${id}`,
+      agent,
+      maxCostUsd,
+      maxTurns,
       args,
     })
     const normalized: ProfileInfo = {
@@ -1066,6 +1082,10 @@ export function validateProfiles(profiles: ProfileInfo[], settings: Settings): P
       ...(bin !== undefined ? { bin } : {}),
       ...(args?.length ? { args } : {}),
       ...(piProvider !== undefined ? { piProvider } : {}),
+      ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
+      ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
+      ...(env ? { env } : {}),
     }
     for (const cls of sat) {
       const spec = settings.placement.classes[cls]

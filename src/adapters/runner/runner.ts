@@ -227,6 +227,7 @@ export class Runner implements Executor {
       satisfies: [...p.satisfies],
       ...(p.capabilities ? { capabilities: [...p.capabilities] } : {}),
       ...(p.args ? { args: [...p.args] } : {}),
+      ...(p.env ? { env: { ...p.env } } : {}),
     }))
     this.agents = Object.fromEntries(
       next.map((p) => [
@@ -238,6 +239,9 @@ export class Runner implements Executor {
           effort: p.effort,
           permissionMode: p.permissionMode,
           sandboxPolicy: p.sandboxPolicy,
+          maxCostUsd: p.maxCostUsd,
+          maxTurns: p.maxTurns,
+          env: p.env,
           args: p.args,
           pi_provider: p.piProvider,
         }),
@@ -507,6 +511,11 @@ export class Runner implements Executor {
               ? { activeForm: sanitizeActivityText(item.activeForm, dir, 200) }
               : {}),
           }))
+        const activeProfile = this.profiles?.find((p) => p.id === entry.profile)
+        const maxCostUsd = activeProfile?.maxCostUsd
+        const maxTurns = activeProfile?.maxTurns
+        let turns = 0
+        let sawUsageInTurn = false
         for await (const ev of entry.agent.events(handle)) {
           if (stopped()) return
           // `session` init frames (e.g. Claude `system/init`, Codex `thread.started`) arrive before
@@ -518,8 +527,40 @@ export class Runner implements Executor {
           }
           if (ev.type === 'session')
             sink.started(spec.assignmentId, ev.ref, who, { archive: archive.dir })
-          else if (ev.type === 'usage') usage = addUsage(usage, ev)
-          else if (ev.type === 'report') {
+          else if (ev.type === 'usage') {
+            usage = addUsage(usage, ev)
+            turns += 1
+            sawUsageInTurn = true
+            const budgetError = checkBudgetExceeded({
+              profileId: entry.profile,
+              costUsd: usage?.costUsd,
+              maxCostUsd,
+              turns,
+              maxTurns,
+            })
+            if (budgetError) {
+              await entry.agent.cancel(handle)
+              outcome = { reason: 'error', kind: 'environment', message: budgetError }
+              break
+            }
+          } else if (ev.type === 'turn_end') {
+            if (!sawUsageInTurn) {
+              turns += 1
+            }
+            sawUsageInTurn = false
+            const budgetError = checkBudgetExceeded({
+              profileId: entry.profile,
+              costUsd: usage?.costUsd,
+              maxCostUsd,
+              turns,
+              maxTurns,
+            })
+            if (budgetError) {
+              await entry.agent.cancel(handle)
+              outcome = { reason: 'error', kind: 'environment', message: budgetError }
+              break
+            }
+          } else if (ev.type === 'report') {
             const { type: _, ...report } = ev
             sink.report(spec.assignmentId, report)
           } else if (ev.type === 'thinking') {
@@ -684,6 +725,26 @@ export class Runner implements Executor {
       await archive.close()
     }
   }
+}
+
+function checkBudgetExceeded(opts: {
+  profileId: string
+  costUsd?: number
+  maxCostUsd?: number
+  turns: number
+  maxTurns?: number
+}): string | null {
+  if (
+    opts.maxCostUsd !== undefined &&
+    opts.costUsd !== undefined &&
+    opts.costUsd > opts.maxCostUsd
+  ) {
+    return `Budget exceeded for profile ${opts.profileId}: cost $${opts.costUsd.toFixed(4)} exceeded max_cost_usd ($${opts.maxCostUsd.toFixed(2)}).`
+  }
+  if (opts.maxTurns !== undefined && opts.turns > opts.maxTurns) {
+    return `Budget exceeded for profile ${opts.profileId}: ${opts.turns} turns exceeded max_turns (${opts.maxTurns}).`
+  }
+  return null
 }
 
 function addUsage(

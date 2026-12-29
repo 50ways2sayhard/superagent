@@ -27,6 +27,7 @@ export interface CodexOptions {
   model?: string
   effort?: string
   sandboxPolicy?: CodexSandboxPolicy
+  profileEnv?: Record<string, string>
   extraArgs?: string[]
 }
 
@@ -54,7 +55,7 @@ export class CodexAdapter extends CliAgent {
   extraArgs: string[]
 
   constructor(opts: CodexOptions = {}) {
-    super(opts.bin ?? 'codex')
+    super(opts.bin ?? 'codex', opts.profileEnv)
     this.model = opts.model
     this.effort = opts.effort
     this.sandboxPolicy = opts.sandboxPolicy
