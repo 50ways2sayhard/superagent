@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -10,6 +11,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/governance_bloc.dart';
 import '../executors/executor_editor_card.dart';
 import '../shared/governance_editor_dialog.dart';
+import '../shared/governance_unsaved_guard.dart';
 import 'mcp_form_helpers.dart';
 import 'mcp_form_sections.dart';
 
@@ -94,6 +96,10 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
   bool _settingIdProgrammatically = false;
   bool _testedInDialog = false;
   String? _formError;
+  late _IntegrationFormSnapshot _baselineSnapshot;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
+
+  bool _checkDirty() => _isDirty;
 
   bool get _isEditing => widget.existing != null;
 
@@ -101,32 +107,77 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
   void initState() {
     super.initState();
     final e = widget.existing;
-    if (e == null) return;
-    _idManuallyEdited = true;
-    _idCtrl.text = e.id;
-    _nameCtrl.text = e.name;
-    _enabled = e.enabled;
-    final s = e.settings;
-    _transport = e.transport;
-    _accessMode = e.accessMode;
-    _commandCtrl.text = (s['command'] as String?) ?? '';
-    final args = (s['args'] as List<dynamic>? ?? const [])
-        .map((x) => x.toString())
-        .toList();
-    _argsCtrl.text = formatExecutorArgs(args);
-    _urlCtrl.text = (s['url'] as String?) ?? '';
-    final allowed = s['allowedTools'] as List<dynamic>? ?? const [];
-    _allowedToolsCtrl.text = allowed.map((x) => x.toString()).join(', ');
-    final blocked = s['blockedTools'] as List<dynamic>? ?? const [];
-    _blockedToolsCtrl.text = blocked.map((x) => x.toString()).join(', ');
-    final timeout = s['timeoutMs'];
-    if (timeout is num) _timeoutCtrl.text = '${timeout.toInt()}';
-    populateMcpKvRows(_envRows, 'env', e);
-    populateMcpKvRows(_headerRows, 'headers', e);
+    if (e != null) {
+      _idManuallyEdited = true;
+      _idCtrl.text = e.id;
+      _nameCtrl.text = e.name;
+      _enabled = e.enabled;
+      final s = e.settings;
+      _transport = e.transport;
+      _accessMode = e.accessMode;
+      _commandCtrl.text = (s['command'] as String?) ?? '';
+      final args = (s['args'] as List<dynamic>? ?? const [])
+          .map((x) => x.toString())
+          .toList();
+      _argsCtrl.text = formatExecutorArgs(args);
+      _urlCtrl.text = (s['url'] as String?) ?? '';
+      final allowed = s['allowedTools'] as List<dynamic>? ?? const [];
+      _allowedToolsCtrl.text = allowed.map((x) => x.toString()).join(', ');
+      final blocked = s['blockedTools'] as List<dynamic>? ?? const [];
+      _blockedToolsCtrl.text = blocked.map((x) => x.toString()).join(', ');
+      final timeout = s['timeoutMs'];
+      if (timeout is num) _timeoutCtrl.text = '${timeout.toInt()}';
+      populateMcpKvRows(_envRows, 'env', e);
+      populateMcpKvRows(_headerRows, 'headers', e);
+    }
+    _baselineSnapshot = _currentSnapshot();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的 MCP 服务修改？',
+        description: '当前 MCP 服务配置有尚未保存的更改，关闭后将丢失。',
+      );
+    }
+  }
+
+  _IntegrationFormSnapshot _currentSnapshot() {
+    return _IntegrationFormSnapshot(
+      id: _idCtrl.text.trim(),
+      name: _nameCtrl.text.trim(),
+      enabled: _enabled,
+      transport: _transport,
+      accessMode: _accessMode,
+      command: _commandCtrl.text.trim(),
+      args: parseExecutorArgs(_argsCtrl.text),
+      url: _urlCtrl.text.trim(),
+      envRows: [
+        for (final r in _envRows)
+          (r.keyCtrl.text.trim(), r.valueCtrl.text.trim(), r.originalSavedKey),
+      ],
+      headerRows: [
+        for (final r in _headerRows)
+          (r.keyCtrl.text.trim(), r.valueCtrl.text.trim(), r.originalSavedKey),
+      ],
+      clearSecrets: _clearSecrets.toSet(),
+      allowedTools: splitIntegrationList(_allowedToolsCtrl.text),
+      blockedTools: splitIntegrationList(_blockedToolsCtrl.text),
+      timeout: _timeoutCtrl.text.trim(),
+    );
+  }
+
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
+
+  @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _idCtrl.dispose();
     _nameCtrl.dispose();
     _commandCtrl.dispose();
@@ -329,6 +380,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                   ),
                   const SizedBox(width: 6),
                   AppIconButton(
+                    key: const Key('shell.integrations.editor.close'),
                     semanticLabel: '关闭',
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,
@@ -631,6 +683,77 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
       ),
     );
   }
+}
+
+class _IntegrationFormSnapshot {
+  final String id;
+  final String name;
+  final bool enabled;
+  final String transport;
+  final String accessMode;
+  final String command;
+  final List<String> args;
+  final String url;
+  final List<(String, String, String?)> envRows;
+  final List<(String, String, String?)> headerRows;
+  final Set<String> clearSecrets;
+  final List<String> allowedTools;
+  final List<String> blockedTools;
+  final String timeout;
+
+  const _IntegrationFormSnapshot({
+    required this.id,
+    required this.name,
+    required this.enabled,
+    required this.transport,
+    required this.accessMode,
+    required this.command,
+    required this.args,
+    required this.url,
+    required this.envRows,
+    required this.headerRows,
+    required this.clearSecrets,
+    required this.allowedTools,
+    required this.blockedTools,
+    required this.timeout,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _IntegrationFormSnapshot &&
+          id == other.id &&
+          name == other.name &&
+          enabled == other.enabled &&
+          transport == other.transport &&
+          accessMode == other.accessMode &&
+          command == other.command &&
+          listEquals(args, other.args) &&
+          url == other.url &&
+          listEquals(envRows, other.envRows) &&
+          listEquals(headerRows, other.headerRows) &&
+          setEquals(clearSecrets, other.clearSecrets) &&
+          listEquals(allowedTools, other.allowedTools) &&
+          listEquals(blockedTools, other.blockedTools) &&
+          timeout == other.timeout;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    enabled,
+    transport,
+    accessMode,
+    command,
+    Object.hashAll(args),
+    url,
+    Object.hashAll(envRows),
+    Object.hashAll(headerRows),
+    Object.hashAllUnordered(clearSecrets),
+    Object.hashAll(allowedTools),
+    Object.hashAll(blockedTools),
+    timeout,
+  );
 }
 
 class _SectionLabel extends StatelessWidget {

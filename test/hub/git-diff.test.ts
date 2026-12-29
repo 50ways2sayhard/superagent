@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProjectConfig } from '../../src/config/defaults.ts'
@@ -9,7 +17,9 @@ import {
   buildReadOnlyGitArgs,
   getGitFileDiff,
   getGitStatus,
+  listGitRefs,
   MAX_DIFF_BYTES,
+  verifyGitDiffTargetsSync,
 } from '../../src/hub/shared/git-diff.ts'
 
 function git(cwd: string, args: string[]) {
@@ -764,4 +774,376 @@ test('working scope does not set truncated when disallowed files sort after the 
     truncatedStatus.files.map((f) => f.path),
     expectedPaths,
   )
+})
+
+test('compare scope supports three-dot vs two-dot while checked out on a third dirty branch', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-compare-')
+  initRepo(repoDir)
+  writeFileSync(join(repoDir, 'old_name.txt'), 'rename body\nline 2\nline 3\n')
+  git(repoDir, ['add', 'old_name.txt'])
+  git(repoDir, ['commit', '-m', 'add old_name'])
+
+  // Diverge main with a commit touching main_only.txt
+  writeFileSync(join(repoDir, 'main_only.txt'), 'only on main\n')
+  git(repoDir, ['add', 'main_only.txt'])
+  git(repoDir, ['commit', '-m', 'main diverges'])
+
+  // Create feat-a from the common ancestor before main diverged (HEAD~1)
+  git(repoDir, ['checkout', '-b', 'feat-a', 'HEAD~1'])
+  writeFileSync(join(repoDir, 'feat.ts'), 'export const feat = 42\n')
+  writeFileSync(join(repoDir, 'README.md'), 'line 1\nline 2 feat-a\nline 3\n')
+  unlinkSync(join(repoDir, 'remove_me.txt'))
+  git(repoDir, ['mv', 'old_name.txt', 'new_name.txt'])
+  git(repoDir, ['add', '-A'])
+  git(repoDir, ['commit', '-m', 'feat-a changes'])
+
+  // Checkout a third branch with unrelated state and dirty working tree
+  git(repoDir, ['checkout', '-b', 'other', 'main'])
+  writeFileSync(join(repoDir, 'other_dirty.txt'), 'dirty\n')
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+
+  // 1. three-dot (default) includes only feat-a changes, excludes main_only.txt
+  const threeDot = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'feat-a',
+    targetRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in threeDot), 'error' in threeDot ? threeDot.error : '')
+  assert.equal(threeDot.scope, 'compare')
+  assert.equal(threeDot.compareMode, 'three-dot')
+  assert.equal(threeDot.checkedOutBranch, 'other')
+  assert.equal(threeDot.sourceRef, 'feat-a')
+  assert.equal(threeDot.targetRef, 'main')
+  assert.ok(threeDot.mergeBase && threeDot.mergeBase.length >= 7)
+  assert.equal(threeDot.workingTreeDirty, true)
+  assert.equal(threeDot.uncommittedCount, 1)
+
+  // Clean working tree on feat-a reports uncommittedCount: 0 and workingTreeDirty: false
+  unlinkSync(join(repoDir, 'other_dirty.txt'))
+  const cleanCompare = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'feat-a',
+    targetRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in cleanCompare))
+  assert.equal(cleanCompare.workingTreeDirty, false)
+  assert.equal(cleanCompare.uncommittedCount, 0)
+  assert.ok(cleanCompare.files.length >= 4)
+
+  // Base scope on clean committed branch reports uncommittedCount: 0 and workingTreeDirty: false
+  git(repoDir, ['checkout', 'feat-a'])
+  const baseStatus = await getGitStatus({
+    path: repoDir,
+    scope: 'base',
+    baseRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in baseStatus))
+  assert.equal(baseStatus.workingTreeDirty, false)
+  assert.equal(baseStatus.uncommittedCount, 0)
+  assert.ok(baseStatus.files.length >= 4)
+  git(repoDir, ['checkout', 'other'])
+  writeFileSync(join(repoDir, 'other_dirty.txt'), 'dirty\n')
+
+  const byPath3 = new Map(threeDot.files.map((f) => [f.path, f]))
+  assert.equal(byPath3.has('main_only.txt'), false)
+  assert.equal(byPath3.get('feat.ts')?.status, 'A')
+  assert.equal(byPath3.get('README.md')?.status, 'M')
+  assert.equal(byPath3.get('remove_me.txt')?.status, 'D')
+  assert.equal(byPath3.get('new_name.txt')?.status, 'R')
+  assert.equal(byPath3.get('new_name.txt')?.oldPath, 'old_name.txt')
+
+  // Single-file diffs succeed even though checked-out branch `other` lacks feat.ts / new_name.txt
+  const addedDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'feat.ts',
+    scope: 'compare',
+    sourceRef: 'feat-a',
+    targetRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in addedDiff))
+  assert.equal(addedDiff.status, 'A')
+  assert.match(addedDiff.diff, /\+export const feat = 42/)
+
+  const renamedDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'new_name.txt',
+    oldPath: 'old_name.txt',
+    scope: 'compare',
+    sourceRef: 'feat-a',
+    targetRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in renamedDiff))
+  assert.equal(renamedDiff.status, 'R')
+  assert.equal(renamedDiff.oldPath, 'old_name.txt')
+
+  const deletedDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'remove_me.txt',
+    scope: 'compare',
+    sourceRef: 'feat-a',
+    targetRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in deletedDiff))
+  assert.equal(deletedDiff.status, 'D')
+  assert.match(deletedDiff.diff, /-goodbye/)
+
+  const modifiedDiff = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'README.md',
+    scope: 'compare',
+    sourceRef: 'feat-a',
+    targetRef: 'main',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in modifiedDiff))
+  assert.equal(modifiedDiff.status, 'M')
+  assert.match(modifiedDiff.diff, /\+line 2 feat-a/)
+
+  // 2. two-dot includes main_only.txt difference too and has null mergeBase
+  const twoDot = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'feat-a',
+    targetRef: 'main',
+    compareMode: 'two-dot',
+    projects,
+    allowHostPaths: false,
+  })
+  assert.ok(!('error' in twoDot))
+  assert.equal(twoDot.compareMode, 'two-dot')
+  assert.equal(twoDot.mergeBase, null)
+  assert.ok(twoDot.files.some((f) => f.path === 'main_only.txt'))
+})
+
+test('compare scope validates missing/invalid refs and orphan history errors explicitly', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-compare-err-')
+  initRepo(repoDir)
+  git(repoDir, ['checkout', '--orphan', 'orphan-branch'])
+  git(repoDir, ['rm', '-rf', '.'])
+  writeFileSync(join(repoDir, 'orphan.txt'), 'unrelated\n')
+  git(repoDir, ['add', 'orphan.txt'])
+  git(repoDir, ['commit', '-m', 'orphan root'])
+  git(repoDir, ['checkout', 'main'])
+
+  const missingSrc = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'no-such-branch',
+    targetRef: 'main',
+  })
+  assert.ok('error' in missingSrc)
+  assert.equal(missingSrc.status, 400)
+  assert.match(missingSrc.error, /sourceRef not found/)
+
+  const missingDst = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'main',
+    targetRef: 'no-such-target',
+  })
+  assert.ok('error' in missingDst)
+  assert.equal(missingDst.status, 400)
+  assert.match(missingDst.error, /targetRef not found/)
+
+  const optRef = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: '--upload-pack=evil',
+    targetRef: 'main',
+  })
+  assert.ok('error' in optRef)
+  assert.equal(optRef.status, 400)
+
+  const rangeRef = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'foo..bar',
+    targetRef: 'main',
+  })
+  assert.ok('error' in rangeRef)
+  assert.equal(rangeRef.status, 400)
+
+  const orphanThreeDot = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'orphan-branch',
+    targetRef: 'main',
+    compareMode: 'three-dot',
+  })
+  assert.ok('error' in orphanThreeDot)
+  assert.equal(orphanThreeDot.status, 400)
+  assert.match(orphanThreeDot.error, /two-dot/)
+
+  const orphanTwoDot = await getGitStatus({
+    path: repoDir,
+    scope: 'compare',
+    sourceRef: 'orphan-branch',
+    targetRef: 'main',
+    compareMode: 'two-dot',
+  })
+  assert.ok(!('error' in orphanTwoDot))
+  assert.ok(orphanTwoDot.files.some((f) => f.path === 'orphan.txt'))
+})
+
+test('listGitRefs lists local and remote branches, excludes origin/HEAD, filters, and truncates', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-refs-')
+  initRepo(repoDir)
+  git(repoDir, ['checkout', '-b', 'feat/alpha'])
+  git(repoDir, ['checkout', '-b', 'feat/beta'])
+  git(repoDir, ['checkout', 'main'])
+  const headSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: repoDir,
+    encoding: 'utf8',
+  }).trim()
+  git(repoDir, ['update-ref', 'refs/remotes/origin/main', headSha])
+  git(repoDir, ['update-ref', 'refs/remotes/origin/feat/remote-one', headSha])
+  git(repoDir, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'])
+
+  const all = await listGitRefs({ path: repoDir })
+  assert.ok(!('error' in all))
+  assert.equal(all.isGitRepo, true)
+  assert.equal(all.currentBranch, 'main')
+  assert.equal(all.defaultBaseRef, 'origin/main')
+  assert.ok(all.localBranches.includes('main'))
+  assert.ok(all.localBranches.includes('feat/alpha'))
+  assert.ok(all.localBranches.includes('feat/beta'))
+  assert.ok(all.remoteBranches.includes('origin/main'))
+  assert.ok(all.remoteBranches.includes('origin/feat/remote-one'))
+  assert.equal(all.remoteBranches.includes('origin/HEAD'), false)
+  assert.equal(all.truncated, false)
+
+  const filtered = await listGitRefs({ path: repoDir, query: 'feat/' })
+  assert.ok(!('error' in filtered))
+  assert.deepEqual(filtered.localBranches.sort(), ['feat/alpha', 'feat/beta'])
+  assert.deepEqual(filtered.remoteBranches, ['origin/feat/remote-one'])
+
+  const limited = await listGitRefs({ path: repoDir, limit: 2 })
+  assert.ok(!('error' in limited))
+  assert.equal(limited.localBranches.length + limited.remoteBranches.length, 2)
+  assert.equal(limited.truncated, true)
+})
+
+test('extraAllowedRoots grants non-admin access to authorized external repo while blocking sensitive files', async (t) => {
+  const externalRepo = makeTempDir(t, 'sa-git-ext-auth-')
+  initRepo(externalRepo)
+  writeFileSync(join(externalRepo, '.env'), 'SECRET=1\n')
+  writeFileSync(join(externalRepo, 'cert.pem'), 'PEMDATA\n')
+  git(externalRepo, ['checkout', '-b', 'feat/ext'])
+  writeFileSync(join(externalRepo, 'app.ts'), 'export const ok = true\n')
+  git(externalRepo, ['add', '.'])
+  git(externalRepo, ['commit', '-m', 'ext commit'])
+  git(externalRepo, ['checkout', 'main'])
+  writeFileSync(join(externalRepo, '.env'), 'SECRET=2\n')
+
+  const denied = await getGitStatus({
+    path: externalRepo,
+    projects: [],
+    allowHostPaths: false,
+  })
+  assert.ok('error' in denied)
+  assert.equal(denied.status, 403)
+  assert.equal(denied.code, 'CUSTOM_PATH_FORBIDDEN')
+
+  const refs = await listGitRefs({
+    path: externalRepo,
+    projects: [],
+    allowHostPaths: false,
+    extraAllowedRoots: [externalRepo],
+  })
+  assert.ok(!('error' in refs))
+  assert.ok(refs.localBranches.includes('feat/ext'))
+
+  const workingStatus = await getGitStatus({
+    path: externalRepo,
+    scope: 'working',
+    projects: [],
+    allowHostPaths: false,
+    extraAllowedRoots: [externalRepo],
+  })
+  assert.ok(!('error' in workingStatus))
+  assert.equal(
+    workingStatus.files.some((f) => f.path === '.env' || f.path === 'cert.pem'),
+    false,
+  )
+
+  const compareStatus = await getGitStatus({
+    path: externalRepo,
+    scope: 'compare',
+    sourceRef: 'feat/ext',
+    targetRef: 'main',
+    projects: [],
+    allowHostPaths: false,
+    extraAllowedRoots: [externalRepo],
+  })
+  assert.ok(!('error' in compareStatus))
+  assert.equal(
+    compareStatus.files.some((f) => f.path === 'app.ts'),
+    true,
+  )
+  assert.equal(
+    compareStatus.files.some((f) => f.path === '.env' || f.path === 'cert.pem'),
+    false,
+  )
+
+  const envDiff = await getGitFileDiff({
+    path: externalRepo,
+    filePath: '.env',
+    scope: 'compare',
+    sourceRef: 'feat/ext',
+    targetRef: 'main',
+    projects: [],
+    allowHostPaths: false,
+    extraAllowedRoots: [externalRepo],
+  })
+  assert.ok('error' in envDiff)
+  assert.equal(envDiff.status, 403)
+  assert.equal(envDiff.code, 'SENSITIVE_FILE_BLOCKED')
+
+  const pemDiff = await getGitFileDiff({
+    path: externalRepo,
+    filePath: 'cert.pem',
+    scope: 'working',
+    projects: [],
+    allowHostPaths: false,
+    extraAllowedRoots: [externalRepo],
+  })
+  assert.ok('error' in pemDiff)
+  assert.equal(pemDiff.status, 403)
+  assert.equal(pemDiff.code, 'SENSITIVE_FILE_BLOCKED')
+})
+
+test('verifyGitDiffTargetsSync normalizes subdirectories to repo root, deduplicates, and rejects invalid dirs', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-verify-')
+  initRepo(repoDir)
+  const subDir = join(repoDir, 'packages', 'sub')
+  mkdirSync(subDir, { recursive: true })
+  const nonGit = makeTempDir(t, 'sa-git-nongit-')
+  const realRoot = realpathSync(repoDir)
+
+  const res = verifyGitDiffTargetsSync([
+    { repoPath: subDir, scope: 'compare', sourceRef: 'feat', targetRef: 'main', label: 'Sub' },
+    { repoPath: repoDir, scope: 'compare', sourceRef: 'feat', targetRef: 'main', label: 'Dup' },
+    { repoPath: nonGit, scope: 'working' },
+    { repoPath: join(nonGit, 'missing-dir'), scope: 'working' },
+  ])
+  assert.equal(res.verified.length, 1)
+  assert.equal(res.verified[0].repoPath, realRoot)
+  assert.equal(res.verified[0].scope, 'compare')
+  assert.equal(res.errors.length, 2)
 })

@@ -7,12 +7,12 @@ import '../../../../core/models/hub_models.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
-import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../shared/governance_unsaved_guard.dart';
 import '../shared/thinking_level_options.dart';
 
 /// Extracts the `--permission-mode` value from a Claude Code CLI argument list.
@@ -425,10 +425,11 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
   bool _providerCustomized = false;
   bool _capabilitiesCustomized = false;
   String? _editingOriginalId;
-  String? _initialPermissionMode;
-  String? _initialSandboxPolicy;
-  List<String> _initialArgs = const [];
   String? _formError;
+  late _ExecutorFormSnapshot _baselineSnapshot;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
+
+  bool _checkDirty() => _isDirty;
 
   @override
   void initState() {
@@ -490,9 +491,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
             _permissionMode = _defaultClaudePermissionMode;
           }
         }
-        _initialPermissionMode = _permissionMode;
         _sandboxPolicy = _defaultCodexSandboxPolicy;
-        _initialSandboxPolicy = null;
       } else if (_agent == 'codex') {
         final typedPolicy = p.sandboxPolicy?.trim();
         if (typedPolicy != null &&
@@ -508,17 +507,13 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
             _sandboxPolicy = _defaultCodexSandboxPolicy;
           }
         }
-        _initialSandboxPolicy = _sandboxPolicy;
         _permissionMode = _defaultClaudePermissionMode;
-        _initialPermissionMode = null;
       } else {
         _permissionMode = _defaultClaudePermissionMode;
         _sandboxPolicy = _defaultCodexSandboxPolicy;
-        _initialPermissionMode = null;
-        _initialSandboxPolicy = null;
       }
-      _initialArgs = editableArgs;
       _argsController.text = formatExecutorArgs(editableArgs);
+      _baselineSnapshot = _currentSnapshot();
       return;
     }
 
@@ -531,6 +526,22 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     _permissionMode = _defaultClaudePermissionMode;
     _sandboxPolicy = _defaultCodexSandboxPolicy;
     _argsController.text = '';
+    _baselineSnapshot = _currentSnapshot();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的执行器修改？',
+        description: '当前执行器配置有尚未保存的更改，关闭后将丢失。',
+      );
+    }
   }
 
   static (String, String) _defaultProviderForAgent(String agent) {
@@ -608,64 +619,55 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
   }
 
-  bool get _isDirty {
-    final p = widget.initialProfile;
+  _ExecutorFormSnapshot _currentSnapshot() {
     final effectiveModel = _customModelMode
         ? _customModelController.text.trim()
         : _model.trim();
     final effectiveEffort = _effort == kDefaultThinkingSentinel
         ? null
         : _effort;
-    final envMap = _parsedEnvMap();
-    if (p == null) {
-      return _idController.text.trim().isNotEmpty ||
-          effectiveModel.isNotEmpty ||
-          effectiveEffort != null ||
-          _permissionMode != _defaultClaudePermissionMode ||
-          _sandboxPolicy != _defaultCodexSandboxPolicy ||
-          _binController.text.trim().isNotEmpty ||
-          _maxConcurrentController.text.trim().isNotEmpty ||
-          _maxCostUsdController.text.trim().isNotEmpty ||
-          _maxTurnsController.text.trim().isNotEmpty ||
-          envMap.isNotEmpty ||
-          parseExecutorArgs(_argsController.text).isNotEmpty;
-    }
-    return _idController.text.trim() != p.id ||
-        _agent != p.agent ||
-        _providerNameController.text.trim() != p.providerName ||
-        _providerKind != p.providerKind ||
-        effectiveModel != (p.model ?? '') ||
-        effectiveEffort != p.effort ||
-        _effectivePermissionMode != _initialPermissionMode ||
-        _effectiveSandboxPolicy != _initialSandboxPolicy ||
-        _piProviderController.text.trim() != (p.piProvider ?? '') ||
-        !setEquals(_selectedSatisfies, p.satisfies.toSet()) ||
-        !listEquals(_parsedCapabilities(), p.capabilities) ||
-        _binController.text.trim() != (p.bin ?? '') ||
-        _maxConcurrentController.text.trim() !=
-            (p.maxConcurrent?.toString() ?? '') ||
-        _maxCostUsdController.text.trim() != (p.maxCostUsd?.toString() ?? '') ||
-        _maxTurnsController.text.trim() != (p.maxTurns?.toString() ?? '') ||
-        !mapEquals(envMap, p.env) ||
-        !listEquals(parseExecutorArgs(_argsController.text), _initialArgs);
+    return _ExecutorFormSnapshot(
+      id: _idController.text.trim(),
+      agent: _agent,
+      providerName: _providerNameController.text.trim(),
+      providerKind: _providerKind,
+      model: effectiveModel,
+      effort: effectiveEffort,
+      permissionMode: _effectivePermissionMode,
+      sandboxPolicy: _effectiveSandboxPolicy,
+      piProvider: _agent == 'pi' ? _piProviderController.text.trim() : '',
+      satisfies: _selectedSatisfies.toSet(),
+      capabilities: _parsedCapabilities(),
+      bin: _binController.text.trim(),
+      maxConcurrent: _maxConcurrentController.text.trim(),
+      maxCostUsd: _maxCostUsdController.text.trim(),
+      maxTurns: _maxTurnsController.text.trim(),
+      env: _parsedEnvMap(),
+      args: parseExecutorArgs(_argsController.text),
+    );
   }
 
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
+
   Future<void> _handleCancel() async {
-    if (_isDirty && _editingOriginalId != null) {
-      final discard = await showConfirmActionDialog(
+    if (_dirtyRegistry != null) {
+      widget.onCancel();
+      return;
+    }
+    if (_isDirty) {
+      final discard = await confirmDiscardGovernanceChanges(
         context,
         title: '放弃未保存的执行器修改？',
         description: '当前执行器配置有尚未保存的更改，关闭后将丢失。',
-        confirmLabel: '放弃修改',
-        destructive: true,
       );
-      if (!discard) return;
+      if (!discard || !mounted) return;
     }
     widget.onCancel();
   }
 
   @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _idController.dispose();
     _customModelController.dispose();
     _piProviderController.dispose();
@@ -1551,4 +1553,89 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       child: Padding(padding: const EdgeInsets.all(14), child: formContent),
     );
   }
+}
+
+class _ExecutorFormSnapshot {
+  final String id;
+  final String agent;
+  final String providerName;
+  final String providerKind;
+  final String model;
+  final String? effort;
+  final String? permissionMode;
+  final String? sandboxPolicy;
+  final String piProvider;
+  final Set<String> satisfies;
+  final List<String> capabilities;
+  final String bin;
+  final String maxConcurrent;
+  final String maxCostUsd;
+  final String maxTurns;
+  final Map<String, String> env;
+  final List<String> args;
+
+  const _ExecutorFormSnapshot({
+    required this.id,
+    required this.agent,
+    required this.providerName,
+    required this.providerKind,
+    required this.model,
+    required this.effort,
+    required this.permissionMode,
+    required this.sandboxPolicy,
+    required this.piProvider,
+    required this.satisfies,
+    required this.capabilities,
+    required this.bin,
+    required this.maxConcurrent,
+    required this.maxCostUsd,
+    required this.maxTurns,
+    required this.env,
+    required this.args,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ExecutorFormSnapshot &&
+          id == other.id &&
+          agent == other.agent &&
+          providerName == other.providerName &&
+          providerKind == other.providerKind &&
+          model == other.model &&
+          effort == other.effort &&
+          permissionMode == other.permissionMode &&
+          sandboxPolicy == other.sandboxPolicy &&
+          piProvider == other.piProvider &&
+          setEquals(satisfies, other.satisfies) &&
+          listEquals(capabilities, other.capabilities) &&
+          bin == other.bin &&
+          maxConcurrent == other.maxConcurrent &&
+          maxCostUsd == other.maxCostUsd &&
+          maxTurns == other.maxTurns &&
+          mapEquals(env, other.env) &&
+          listEquals(args, other.args);
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    agent,
+    providerName,
+    providerKind,
+    model,
+    effort,
+    permissionMode,
+    sandboxPolicy,
+    piProvider,
+    Object.hashAllUnordered(satisfies),
+    Object.hashAll(capabilities),
+    bin,
+    maxConcurrent,
+    maxCostUsd,
+    maxTurns,
+    Object.hashAllUnordered(
+      env.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAll(args),
+  );
 }
