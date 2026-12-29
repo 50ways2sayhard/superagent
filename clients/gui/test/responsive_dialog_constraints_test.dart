@@ -935,6 +935,93 @@ void main() {
     });
 
     testWidgets(
+      'QuickSearchOverlay preserves minimum usable list height without overflow under tight keyboard viewInsets',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final storage = ConnectionStorage(prefs);
+        final fake = FakeTransport(
+          initialTickets: [
+            for (var i = 1; i <= 12; i++)
+              TicketSummary(
+                id: 'T-$i',
+                shortName: 'T-$i',
+                title: 'Quick search ticket item $i',
+                phase: TicketPhase.working,
+                project: 'demo',
+                updatedAt: 1000 + i,
+              ),
+          ],
+        );
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final plans = PlansBloc(connection: conn, pollInterval: null);
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        addTearDown(() async {
+          await detail.close();
+          await board.close();
+          await plans.close();
+          await conn.close();
+        });
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:4321',
+            token: 'test-token',
+          ),
+        );
+        await tester.pump();
+        await board.refresh();
+
+        const tightViewport = Size(320, 256);
+        const keyboardInsets = EdgeInsets.only(bottom: 130);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: plans),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+            ],
+            child: _buildProbeApp(
+              size: tightViewport,
+              viewInsets: keyboardInsets,
+              child: Scaffold(
+                resizeToAvoidBottomInset: false,
+                body: QuickSearchOverlay(
+                  onDismiss: () {},
+                  onSelectTicket: (_) {},
+                  onSelectPlan: (_) {},
+                  onSelectDeliverable: (_) {},
+                  onApplyToWorkSearch: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final overlayRect = tester.getRect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+        );
+        expect(
+          overlayRect.height,
+          lessThanOrEqualTo(
+            tightViewport.height - keyboardInsets.vertical - 16.0 + 0.01,
+          ),
+        );
+        final resultsSize = tester.getSize(
+          find.byKey(const Key('shell.quickSearch.resultsScroll')),
+        );
+        expect(resultsSize.height, equals(88.0));
+      },
+    );
+
+    testWidgets(
       'HubUnreachableBanner and RealtimeDegradedBanner reflow cleanly at 320px width',
       (tester) async {
         final blocs = await _createDialogBlocs(tester);
