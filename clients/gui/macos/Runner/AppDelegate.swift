@@ -10,15 +10,17 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
   var managedHubPidFile: String? = nil
   var notificationsChannel: FlutterMethodChannel? = nil
   private var pendingNotificationClick: [String: Any]? = nil
+  private var dartReadyForNotificationClicks: Bool = false
 
-  override func applicationDidFinishLaunching(_ notification: Notification) {
-    super.applicationDidFinishLaunching(notification)
+  override func applicationWillFinishLaunching(_ notification: Notification) {
+    super.applicationWillFinishLaunching(notification)
     if Bundle.main.bundleIdentifier != nil {
       UNUserNotificationCenter.current().delegate = self
     }
   }
 
   func consumePendingNotificationClick() -> [String: Any]? {
+    dartReadyForNotificationClicks = true
     let payload = pendingNotificationClick
     pendingNotificationClick = nil
     return payload
@@ -30,17 +32,25 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     let isTest = (notification.request.content.userInfo["isTest"] as? Bool) ?? false
-    if isTest {
-      if #available(macOS 11.0, *) {
-        completionHandler([.banner, .sound])
-      } else {
-        completionHandler([.alert, .sound])
+    DispatchQueue.main.async { [weak self] in
+      let window = self?.mainFlutterWindow
+      let isWindowFocused =
+        NSApp.isActive
+        && (window?.isKeyWindow == true)
+        && !(window?.isMiniaturized ?? false)
+        && (window?.isVisible ?? false)
+      if isTest || !isWindowFocused {
+        if #available(macOS 11.0, *) {
+          completionHandler([.banner, .sound])
+        } else {
+          completionHandler([.alert, .sound])
+        }
+        return
       }
-      return
+      // Suppress OS banners while the main window is visibly focused; Dart also
+      // suppresses banners when focused, so this acts as defense-in-depth.
+      completionHandler([])
     }
-    // Suppress OS banners while the app is active/focused; Dart also suppresses
-    // banners when focused, so this acts as defense-in-depth.
-    completionHandler([])
   }
 
   func userNotificationCenter(
@@ -48,6 +58,12 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
+      DispatchQueue.main.async {
+        completionHandler()
+      }
+      return
+    }
     let userInfo = response.notification.request.content.userInfo
     var payload: [String: Any] = [:]
     if let targetKey = userInfo["targetKey"] as? String, !targetKey.isEmpty {
@@ -72,11 +88,11 @@ class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
         }
         window.makeKeyAndOrderFront(nil)
       }
-      if !payload.isEmpty {
-        if let channel = self?.notificationsChannel {
+      if !payload.isEmpty, let self = self {
+        if self.dartReadyForNotificationClicks, let channel = self.notificationsChannel {
           channel.invokeMethod("onNotificationClicked", arguments: payload)
         } else {
-          self?.pendingNotificationClick = payload
+          self.pendingNotificationClick = payload
         }
       }
       completionHandler()

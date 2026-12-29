@@ -509,79 +509,79 @@ class _LobeShellViewState extends State<LobeShellView> {
 
   @override
   Widget build(BuildContext context) {
-    return DesktopNotificationCoordinator(
-      child: BlocListener<ConnectionBloc, HubConnectionState>(
-        listener: (context, conn) {
-          _syncUiActionSubscription(
-            conn.isConnected ? context.read<ConnectionBloc>().uiActions : null,
-          );
-          if (conn.isConnected) {
-            context.read<ShellLayoutCubit>().setActiveUser(conn.user?.login);
-          }
-        },
-        child: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
-          builder: (context, layout) {
-            final sectionLabel = layout.section.label.trim();
-            final pageTitle = sectionLabel.isEmpty
-                ? 'SuperAgent'
-                : '$sectionLabel - SuperAgent';
-            return Title(
-              title: pageTitle,
-              color: Theme.of(context).colorScheme.primary
-                  .withValues(alpha: 1.0),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final showLeftList = primaryNavSections.contains(
-                    layout.section,
-                  );
-                  final viewport = ShellViewportLayout.resolve(
-                    layout: layout,
-                    maxWidth: constraints.maxWidth,
-                    showLeftList: showLeftList,
-                  );
-                  final sizeClass = viewport.sizeClass;
-                  if (_lastSizeClass != sizeClass) {
-                    _lastSizeClass = sizeClass;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) {
-                        context
-                            .read<ShellLayoutCubit>()
-                            .clearSidebarAutoFoldOverride();
-                      }
-                    });
-                  }
-                  _lastShowSidebar = viewport.showSidebar;
-                  _lastSidebarVisuallyOpen = viewport.sidebarOpen;
-                  final toastStartInset =
-                      sizeClass != WindowSizeClass.compact &&
-                          viewport.showSidebar
-                      ? viewport.sidebarWidth + 1.0
-                      : 0.0;
-                  final toastEndInset =
-                      sizeClass != WindowSizeClass.compact &&
-                          viewport.rightDockVisible &&
-                          !viewport.rightDockAsOverlay
-                      ? viewport.rightDockWidth + 1.0
-                      : 0.0;
-                  final compactNavInset = sizeClass == WindowSizeClass.compact
-                      ? 64.0
-                      : 0.0;
-                  final hasCenterComposer =
-                      layout.section == NavSection.workbench;
-                  return ValueListenableBuilder<double>(
-                    valueListenable: _centerComposerHeight,
-                    builder: (context, composerHeight, child) {
-                      final composerInset = hasCenterComposer
-                          ? math.max(composerHeight, 108.0)
-                          : 0.0;
-                      return ActionToastHost(
-                        bottomInset: compactNavInset + composerInset,
-                        startInset: toastStartInset,
-                        endInset: toastEndInset,
-                        child: child!,
-                      );
-                    },
-                    child: GovernanceEditorGuardHost(
+    return BlocListener<ConnectionBloc, HubConnectionState>(
+      listener: (context, conn) {
+        _syncUiActionSubscription(
+          conn.isConnected ? context.read<ConnectionBloc>().uiActions : null,
+        );
+        if (conn.isConnected) {
+          context.read<ShellLayoutCubit>().setActiveUser(conn.user?.login);
+        }
+      },
+      child: BlocBuilder<ShellLayoutCubit, ShellLayoutState>(
+        builder: (context, layout) {
+          final sectionLabel = layout.section.label.trim();
+          final pageTitle = sectionLabel.isEmpty
+              ? 'SuperAgent'
+              : '$sectionLabel - SuperAgent';
+          return Title(
+            title: pageTitle,
+            color: Theme.of(context).colorScheme.primary.withValues(alpha: 1.0),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final showLeftList = primaryNavSections.contains(
+                  layout.section,
+                );
+                final viewport = ShellViewportLayout.resolve(
+                  layout: layout,
+                  maxWidth: constraints.maxWidth,
+                  showLeftList: showLeftList,
+                );
+                final sizeClass = viewport.sizeClass;
+                if (_lastSizeClass != sizeClass) {
+                  _lastSizeClass = sizeClass;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) {
+                      context
+                          .read<ShellLayoutCubit>()
+                          .clearSidebarAutoFoldOverride();
+                    }
+                  });
+                }
+                _lastShowSidebar = viewport.showSidebar;
+                _lastSidebarVisuallyOpen = viewport.sidebarOpen;
+                final toastStartInset =
+                    sizeClass != WindowSizeClass.compact && viewport.showSidebar
+                    ? viewport.sidebarWidth + 1.0
+                    : 0.0;
+                final toastEndInset =
+                    sizeClass != WindowSizeClass.compact &&
+                        viewport.rightDockVisible &&
+                        !viewport.rightDockAsOverlay
+                    ? viewport.rightDockWidth + 1.0
+                    : 0.0;
+                final compactNavInset = sizeClass == WindowSizeClass.compact
+                    ? 64.0
+                    : 0.0;
+                final hasCenterComposer =
+                    layout.section == NavSection.workbench;
+                return ValueListenableBuilder<double>(
+                  valueListenable: _centerComposerHeight,
+                  builder: (context, composerHeight, child) {
+                    final composerInset = hasCenterComposer
+                        ? math.max(composerHeight, 108.0)
+                        : 0.0;
+                    return ActionToastHost(
+                      bottomInset: compactNavInset + composerInset,
+                      startInset: toastStartInset,
+                      endInset: toastEndInset,
+                      child: child!,
+                    );
+                  },
+                  child: GovernanceEditorGuardHost(
+                    child: DesktopNotificationCoordinator(
+                      onBeforeNavigate: () =>
+                          _closeQuickSearch(restoreFocus: false),
                       child: TicketActionOutcomeListener(
                         child: Builder(
                           builder: (toastCtx) => _ShellShortcutsScope(
@@ -699,12 +699,12 @@ class _LobeShellViewState extends State<LobeShellView> {
                         ),
                       ),
                     ),
-                  );
-                },
-              ),
-            );
-          },
-        ),
+                  ),
+                );
+              },
+            ),
+          );
+        },
       ),
     );
   }

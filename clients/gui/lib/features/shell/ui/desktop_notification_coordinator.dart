@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/platform/desktop_notifications.dart';
 import '../../connect/state/connection_bloc.dart';
+import '../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../main_session/state/main_session_bloc.dart';
 import '../../plans/state/plans_bloc.dart';
 import '../../tickets/state/ticket_board_cubit.dart';
@@ -13,16 +14,45 @@ import '../../tickets/ui/shared/ticket_actions.dart';
 import '../state/attention_summary.dart';
 import '../state/shell_layout_cubit.dart';
 
+const int _kMaxNotificationBodyChars = 160;
+const int _kMaxNotificationSubtitleChars = 80;
+final RegExp _kWhitespaceRun = RegExp(r'\s+');
+
+String _sanitizeNotificationText(
+  String raw, {
+  int maxChars = _kMaxNotificationBodyChars,
+}) {
+  final collapsed = raw.replaceAll(_kWhitespaceRun, ' ').trim();
+  if (collapsed.isEmpty) return '';
+  final chars = collapsed.characters;
+  if (chars.length <= maxChars) return collapsed;
+  return '${chars.take(maxChars - 1)}…';
+}
+
 /// Builds a native macOS notification payload for an [AttentionItem].
 DesktopNotificationPayload buildDesktopNotificationPayload(AttentionItem item) {
-  final detail = (item.subtitle != null && item.subtitle!.trim().isNotEmpty)
-      ? '${item.title} — ${item.subtitle!.trim()}'
-      : item.title;
+  final cleanTitle = _sanitizeNotificationText(item.title);
+  final cleanSubtitle = item.subtitle != null
+      ? _sanitizeNotificationText(item.subtitle!)
+      : '';
+  final rawDetail = cleanSubtitle.isNotEmpty
+      ? (cleanTitle.isNotEmpty ? '$cleanTitle — $cleanSubtitle' : cleanSubtitle)
+      : cleanTitle;
+  final body = _sanitizeNotificationText(
+    rawDetail,
+    maxChars: _kMaxNotificationBodyChars,
+  );
+  final project = item.project != null
+      ? _sanitizeNotificationText(
+          item.project!,
+          maxChars: _kMaxNotificationSubtitleChars,
+        )
+      : null;
   return DesktopNotificationPayload(
     id: item.key,
     title: 'SuperAgent · 待你决定',
-    subtitle: item.project,
-    body: detail,
+    subtitle: (project != null && project.isNotEmpty) ? project : null,
+    body: body,
     targetKey: item.key,
     targetKind: item.kind.name,
     targetId: item.targetId,
@@ -35,8 +65,13 @@ DesktopNotificationPayload buildDesktopNotificationPayload(AttentionItem item) {
 /// linking.
 class DesktopNotificationCoordinator extends StatefulWidget {
   final Widget child;
+  final VoidCallback? onBeforeNavigate;
 
-  const DesktopNotificationCoordinator({super.key, required this.child});
+  const DesktopNotificationCoordinator({
+    super.key,
+    required this.child,
+    this.onBeforeNavigate,
+  });
 
   @override
   State<DesktopNotificationCoordinator> createState() =>
@@ -49,7 +84,11 @@ class _DesktopNotificationCoordinatorState
   StreamSubscription<DesktopNotificationClick>? _clickSub;
   AttentionSummary _previousSummary = AttentionSummary.empty;
   final Set<String> _notifiedKeys = <String>{};
+  final Set<String> _inFlightNotificationKeys = <String>{};
   int? _lastBadgeCount;
+  int? _syncedGeneration;
+  bool _hydrated = false;
+  bool _permissionAutoRequestChecked = false;
   bool _initialized = false;
 
   @override
@@ -61,7 +100,10 @@ class _DesktopNotificationCoordinatorState
     if (!identical(nextPort, _port)) {
       unawaited(_clickSub?.cancel());
       _port = nextPort;
-      _clickSub = _port.clicks.listen(_handleNotificationClick);
+      _permissionAutoRequestChecked = false;
+      _clickSub = _port.clicks.listen(
+        (click) => unawaited(_handleNotificationClick(click)),
+      );
       unawaited(_port.checkPendingClick());
     }
     if (!_initialized) {
@@ -72,9 +114,49 @@ class _DesktopNotificationCoordinatorState
 
   @override
   void dispose() {
+    if (_lastBadgeCount != null && _lastBadgeCount != 0) {
+      _lastBadgeCount = 0;
+      unawaited(_port.setDockBadge(0));
+    }
     unawaited(_clickSub?.cancel());
     _clickSub = null;
     super.dispose();
+  }
+
+  bool _isSessionActive(HubConnectionState? conn) =>
+      conn != null && conn.isConnected && !conn.switchingHub;
+
+  bool _isHydrationComplete() {
+    final mainSession = context.read<MainSessionBloc?>()?.state;
+    final plans = context.read<PlansBloc?>()?.state;
+    final mainReady = mainSession == null || mainSession.initialLoaded;
+    final plansReady = plans == null || plans.hasLoaded;
+    return mainReady && plansReady;
+  }
+
+  void _resetSessionState() {
+    _hydrated = false;
+    _syncedGeneration = null;
+    _previousSummary = AttentionSummary.empty;
+    _notifiedKeys.clear();
+    _inFlightNotificationKeys.clear();
+    _syncDockBadge(0);
+  }
+
+  void _maybeRequestInitialPermissionIfNeeded(bool osEnabled) {
+    if (!osEnabled || !_port.isSupported || _permissionAutoRequestChecked) {
+      return;
+    }
+    _permissionAutoRequestChecked = true;
+    unawaited(_requestPermissionIfNotDetermined());
+  }
+
+  Future<void> _requestPermissionIfNotDetermined() async {
+    final status = await _port.getPermissionStatus();
+    if (!mounted) return;
+    if (status == NotificationPermissionStatus.notDetermined) {
+      await _port.requestPermission();
+    }
   }
 
   AttentionSummary _computeCurrentSummary() {
@@ -94,18 +176,22 @@ class _DesktopNotificationCoordinatorState
   void _seedInitialState() {
     final conn = context.read<ConnectionBloc?>()?.state;
     final layout = context.read<ShellLayoutCubit?>()?.state;
-    if (conn == null || !conn.isConnected) {
-      _previousSummary = AttentionSummary.empty;
-      _notifiedKeys.clear();
-      _syncDockBadge(0);
+    if (!_isSessionActive(conn)) {
+      _resetSessionState();
       return;
     }
+    _syncedGeneration = conn!.syncGeneration;
+    _hydrated = _isHydrationComplete();
     final summary = _computeCurrentSummary();
     _previousSummary = summary;
     _notifiedKeys
       ..clear()
       ..addAll(summary.items.keys);
+    _inFlightNotificationKeys.clear();
     _syncDockBadge((layout?.dockBadgeEnabled ?? true) ? summary.totalCount : 0);
+    _maybeRequestInitialPermissionIfNeeded(
+      layout?.osNotificationsEnabled ?? true,
+    );
   }
 
   void _syncDockBadge(int count) {
@@ -115,35 +201,79 @@ class _DesktopNotificationCoordinatorState
     unawaited(_port.setDockBadge(normalized));
   }
 
+  Future<void> _deliverNotification(AttentionItem item) async {
+    try {
+      final delivered = await _port.showNotification(
+        buildDesktopNotificationPayload(item),
+      );
+      if (!mounted) return;
+      if (delivered && _previousSummary.items.containsKey(item.key)) {
+        _notifiedKeys.add(item.key);
+      }
+    } finally {
+      _inFlightNotificationKeys.remove(item.key);
+    }
+  }
+
   void _reconcile({bool attentionInputsChanged = true}) {
     if (!mounted) return;
     final conn = context.read<ConnectionBloc?>()?.state;
     final layout = context.read<ShellLayoutCubit?>()?.state;
-    if (conn == null || !conn.isConnected) {
-      _previousSummary = AttentionSummary.empty;
-      _notifiedKeys.clear();
-      _syncDockBadge(0);
+    if (!_isSessionActive(conn)) {
+      _resetSessionState();
       return;
     }
 
-    final summary = attentionInputsChanged
+    var shouldRecompute = attentionInputsChanged;
+    if (_syncedGeneration != conn!.syncGeneration) {
+      _syncedGeneration = conn.syncGeneration;
+      _hydrated = false;
+      shouldRecompute = true;
+    }
+
+    final osEnabled = layout?.osNotificationsEnabled ?? true;
+    _maybeRequestInitialPermissionIfNeeded(osEnabled);
+
+    final summary = shouldRecompute
         ? _computeCurrentSummary()
         : _previousSummary;
     final dockEnabled = layout?.dockBadgeEnabled ?? true;
     _syncDockBadge(dockEnabled ? summary.totalCount : 0);
 
-    if (!attentionInputsChanged) return;
+    if (!shouldRecompute) return;
+
+    if (!_hydrated) {
+      _previousSummary = summary;
+      _notifiedKeys
+        ..clear()
+        ..addAll(summary.items.keys);
+      _inFlightNotificationKeys.retainWhere(summary.items.containsKey);
+      if (_isHydrationComplete()) {
+        _hydrated = true;
+      }
+      return;
+    }
 
     final added = diffNewAttentionItems(
       previous: _previousSummary,
       current: summary,
     );
+    final resolvedIds = <String>[];
+    _notifiedKeys.removeWhere((key) {
+      if (!summary.items.containsKey(key)) {
+        resolvedIds.add(key);
+        return true;
+      }
+      return false;
+    });
+    _inFlightNotificationKeys.retainWhere(summary.items.containsKey);
+    if (resolvedIds.isNotEmpty) {
+      unawaited(_port.removeDeliveredNotifications(resolvedIds));
+    }
     _previousSummary = summary;
-    _notifiedKeys.retainWhere(summary.items.containsKey);
 
     if (added.isEmpty) return;
 
-    final osEnabled = layout?.osNotificationsEnabled ?? true;
     final windowFocus = context.read<WindowFocusTracker?>();
     final isFocused = windowFocus?.isFocused ?? conn.isForeground;
     if (isFocused || !osEnabled) {
@@ -154,16 +284,27 @@ class _DesktopNotificationCoordinatorState
     }
 
     for (final item in added) {
-      if (_notifiedKeys.add(item.key)) {
-        unawaited(
-          _port.showNotification(buildDesktopNotificationPayload(item)),
-        );
+      if (_notifiedKeys.contains(item.key) ||
+          !_inFlightNotificationKeys.add(item.key)) {
+        continue;
       }
+      unawaited(_deliverNotification(item));
     }
   }
 
-  void _handleNotificationClick(DesktopNotificationClick click) {
+  Future<bool> _confirmNavigationTo(NavSection targetSection) async {
+    final cubit = context.read<ShellLayoutCubit?>();
+    if (cubit != null && cubit.state.section != targetSection) {
+      final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
+      if (!proceed || !mounted) return false;
+    }
+    return mounted;
+  }
+
+  Future<void> _handleNotificationClick(DesktopNotificationClick click) async {
     if (!mounted) return;
+    widget.onBeforeNavigate?.call();
+
     var kind = click.targetKind?.trim();
     var targetId = click.targetId?.trim();
     final key = click.targetKey?.trim();
@@ -174,17 +315,23 @@ class _DesktopNotificationCoordinatorState
         key != null &&
         key.contains(':')) {
       final idx = key.indexOf(':');
-      kind ??= key.substring(0, idx);
-      targetId ??= key.substring(idx + 1);
+      if (kind == null || kind.isEmpty) {
+        kind = key.substring(0, idx);
+      }
+      if (targetId == null || targetId.isEmpty) {
+        targetId = key.substring(idx + 1);
+      }
     }
 
     switch (kind) {
       case 'ticket':
         if (targetId != null && targetId.isNotEmpty) {
+          if (!await _confirmNavigationTo(NavSection.work) || !mounted) return;
           openTicketInRightPanel(context, targetId);
         }
       case 'plan':
         if (targetId != null && targetId.isNotEmpty) {
+          if (!await _confirmNavigationTo(NavSection.work) || !mounted) return;
           context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
           context.read<ShellLayoutCubit?>()?.openWork(mode: 'plans');
           final parsedPlanId = int.tryParse(targetId);
@@ -194,6 +341,9 @@ class _DesktopNotificationCoordinatorState
         }
       case 'proposal':
       case 'question':
+        if (!await _confirmNavigationTo(NavSection.workbench) || !mounted) {
+          return;
+        }
         context.read<TicketDetailBloc?>()?.add(const TicketPanelClosed());
         final convTarget = click.conversationTargetId?.trim();
         if (convTarget != null && convTarget.isNotEmpty) {
@@ -223,12 +373,14 @@ class _DesktopNotificationCoordinatorState
               !identical(
                 prev.pendingHumanQuestionCounts,
                 curr.pendingHumanQuestionCounts,
-              ),
+              ) ||
+              prev.hasLoaded != curr.hasLoaded,
           listener: (_, _) => _reconcile(),
         ),
         BlocListener<MainSessionBloc, MainSessionState>(
           listenWhen: (prev, curr) =>
-              !identical(prev.conversationItems, curr.conversationItems),
+              !identical(prev.conversationItems, curr.conversationItems) ||
+              prev.initialLoaded != curr.initialLoaded,
           listener: (_, _) => _reconcile(),
         ),
         BlocListener<ShellLayoutCubit, ShellLayoutState>(
@@ -240,9 +392,11 @@ class _DesktopNotificationCoordinatorState
         BlocListener<ConnectionBloc, HubConnectionState>(
           listenWhen: (prev, curr) =>
               prev.isConnected != curr.isConnected ||
+              prev.switchingHub != curr.switchingHub ||
+              prev.syncGeneration != curr.syncGeneration ||
               prev.isForeground != curr.isForeground,
           listener: (_, curr) {
-            if (!curr.isConnected) {
+            if (!_isSessionActive(curr)) {
               _reconcile(attentionInputsChanged: false);
             } else {
               _reconcile(attentionInputsChanged: true);

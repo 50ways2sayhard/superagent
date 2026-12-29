@@ -171,6 +171,8 @@ abstract interface class DesktopNotificationsPort {
 
   Future<void> setDockBadge(int count);
 
+  Future<void> removeDeliveredNotifications(List<String> ids);
+
   Future<bool> openSystemSettings();
 
   Future<void> checkPendingClick();
@@ -206,6 +208,9 @@ class NoopDesktopNotificationsPort implements DesktopNotificationsPort {
   Future<void> setDockBadge(int count) async {}
 
   @override
+  Future<void> removeDeliveredNotifications(List<String> ids) async {}
+
+  @override
   Future<bool> openSystemSettings() async => false;
 
   @override
@@ -225,6 +230,7 @@ class MethodChannelDesktopNotificationsPort
   final MethodChannel _channel;
   final StreamController<DesktopNotificationClick> _clicksController =
       StreamController<DesktopNotificationClick>.broadcast();
+  DesktopNotificationClick? _bufferedClick;
   bool _disposed = false;
 
   MethodChannelDesktopNotificationsPort({MethodChannel? channel})
@@ -240,12 +246,21 @@ class MethodChannelDesktopNotificationsPort
   @override
   Stream<DesktopNotificationClick> get clicks => _clicksController.stream;
 
+  void _emitOrBufferClick(DesktopNotificationClick click) {
+    if (_disposed || _clicksController.isClosed) return;
+    if (_clicksController.hasListener) {
+      _clicksController.add(click);
+    } else {
+      _bufferedClick = click;
+    }
+  }
+
   Future<dynamic> _handleNativeCall(MethodCall call) async {
     if (_disposed) return null;
     if (call.method == 'onNotificationClicked') {
       final click = DesktopNotificationClick.fromChannelArgs(call.arguments);
-      if (click != null && !_clicksController.isClosed) {
-        _clicksController.add(click);
+      if (click != null) {
+        _emitOrBufferClick(click);
       }
     }
     return null;
@@ -309,6 +324,21 @@ class MethodChannelDesktopNotificationsPort
   }
 
   @override
+  Future<void> removeDeliveredNotifications(List<String> ids) async {
+    if (!isSupported || ids.isEmpty) return;
+    try {
+      await _channel.invokeMethod<void>(
+        'removeDeliveredNotifications',
+        <String, Object>{'ids': ids},
+      );
+    } on MissingPluginException {
+      // No native side in tests or non-macOS embeds.
+    } on PlatformException {
+      // Ignore transient Notification Center errors.
+    }
+  }
+
+  @override
   Future<bool> openSystemSettings() async {
     if (!isSupported) return false;
     try {
@@ -324,13 +354,20 @@ class MethodChannelDesktopNotificationsPort
   @override
   Future<void> checkPendingClick() async {
     if (!isSupported || _disposed) return;
+    final buffered = _bufferedClick;
+    if (buffered != null &&
+        _clicksController.hasListener &&
+        !_clicksController.isClosed) {
+      _bufferedClick = null;
+      _clicksController.add(buffered);
+    }
     try {
       final raw = await _channel.invokeMethod<Object?>(
         'consumePendingNotificationClick',
       );
       final click = DesktopNotificationClick.fromChannelArgs(raw);
-      if (click != null && !_clicksController.isClosed) {
-        _clicksController.add(click);
+      if (click != null) {
+        _emitOrBufferClick(click);
       }
     } on MissingPluginException {
       // No native side in tests or non-macOS embeds.
@@ -343,6 +380,7 @@ class MethodChannelDesktopNotificationsPort
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _bufferedClick = null;
     if (isSupported) {
       _channel.setMethodCallHandler(null);
     }

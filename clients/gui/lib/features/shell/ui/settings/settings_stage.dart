@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -709,6 +711,7 @@ class _NotificationsSettingsStageState
       NotificationPermissionStatus.unsupported;
   bool _loadingPermission = true;
   bool _sendingTest = false;
+  AppLifecycleListener? _lifecycleListener;
 
   DesktopNotificationsPort _resolvePort(BuildContext context) =>
       context.read<DesktopNotificationsPort?>() ??
@@ -717,11 +720,24 @@ class _NotificationsSettingsStageState
   @override
   void initState() {
     super.initState();
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        if (mounted) {
+          unawaited(_refreshPermission());
+        }
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _refreshPermission();
+        unawaited(_refreshPermission());
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener?.dispose();
+    super.dispose();
   }
 
   Future<void> _refreshPermission() async {
@@ -754,10 +770,19 @@ class _NotificationsSettingsStageState
     final toast = ActionToastScope.maybeOf(context);
     setState(() => _sendingTest = true);
     try {
-      if (_permissionStatus == NotificationPermissionStatus.notDetermined) {
-        final updated = await port.requestPermission();
+      var status = await port.getPermissionStatus();
+      if (!mounted) return;
+      if (status == NotificationPermissionStatus.notDetermined) {
+        status = await port.requestPermission();
         if (!mounted) return;
-        setState(() => _permissionStatus = updated);
+      }
+      setState(() {
+        _permissionStatus = status;
+        _loadingPermission = false;
+      });
+      if (!status.isGranted) {
+        toast?.showInfo('当前平台不支持或尚未授予系统通知权限');
+        return;
       }
       final sent = await port.showNotification(
         const DesktopNotificationPayload(

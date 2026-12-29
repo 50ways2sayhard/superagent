@@ -12,6 +12,7 @@ import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/shell/state/attention_summary.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/desktop_notification_coordinator.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 
@@ -22,9 +23,11 @@ class _FakeDesktopNotificationsPort implements DesktopNotificationsPort {
   bool isSupported;
 
   NotificationPermissionStatus permissionStatus;
+  bool showNotificationResult;
 
   final List<DesktopNotificationPayload> shownNotifications = [];
   final List<int> dockBadges = [];
+  final List<List<String>> removedDeliveredIds = [];
   int openSystemSettingsCalls = 0;
   int requestPermissionCalls = 0;
   int checkPendingClickCalls = 0;
@@ -35,6 +38,7 @@ class _FakeDesktopNotificationsPort implements DesktopNotificationsPort {
   _FakeDesktopNotificationsPort({
     this.isSupported = true,
     this.permissionStatus = NotificationPermissionStatus.authorized,
+    this.showNotificationResult = true,
   });
 
   @override
@@ -58,12 +62,17 @@ class _FakeDesktopNotificationsPort implements DesktopNotificationsPort {
   @override
   Future<bool> showNotification(DesktopNotificationPayload payload) async {
     shownNotifications.add(payload);
-    return true;
+    return showNotificationResult;
   }
 
   @override
   Future<void> setDockBadge(int count) async {
     dockBadges.add(count);
+  }
+
+  @override
+  Future<void> removeDeliveredNotifications(List<String> ids) async {
+    removedDeliveredIds.add(List<String>.from(ids));
   }
 
   @override
@@ -80,6 +89,27 @@ class _FakeDesktopNotificationsPort implements DesktopNotificationsPort {
   @override
   void dispose() {
     unawaited(_clicksController.close());
+  }
+}
+
+class _DelayedPlansTransport extends FakeTransport {
+  Completer<void>? plansGate;
+
+  @override
+  Future<List<PlanSummary>> plans({
+    String? project,
+    String? status,
+    bool includeArchived = false,
+  }) async {
+    final gate = plansGate;
+    if (gate != null && !gate.isCompleted) {
+      await gate.future;
+    }
+    return super.plans(
+      project: project,
+      status: status,
+      includeArchived: includeArchived,
+    );
   }
 }
 
@@ -241,6 +271,27 @@ void main() {
       // Repeated identical snapshot yields zero new items.
       expect(diffNewAttentionItems(previous: after, current: after), isEmpty);
     });
+
+    test('buildDesktopNotificationPayload collapses whitespace and caps body length', () {
+      final longTitle =
+          'Line 1\n\t  Line 2   ${List.filled(60, 'word').join(' ')}';
+      final payload = buildDesktopNotificationPayload(
+        AttentionItem(
+          key: 'ticket:t-long',
+          kind: AttentionItemKind.ticket,
+          targetId: 't-long',
+          title: longTitle,
+          subtitle: '  待验收\n详情  ',
+          project: '  core\n\tapi  ',
+        ),
+      );
+      expect(payload.subtitle, 'core api');
+      expect(payload.body, isNot(contains('\n')));
+      expect(payload.body, isNot(contains('\t')));
+      expect(payload.body.startsWith('Line 1 Line 2 '), isTrue);
+      expect(payload.body.characters.length, lessThanOrEqualTo(160));
+      expect(payload.body.endsWith('…'), isTrue);
+    });
   });
 
   group('Preferences persistence', () {
@@ -366,6 +417,68 @@ void main() {
           targetKey: 'ticket:t-9',
           targetKind: 'ticket',
           targetId: 't-9',
+        ),
+      ]);
+
+      await port.removeDeliveredNotifications(const ['ticket:t-9']);
+      expect(recordedCalls.last.method, 'removeDeliveredNotifications');
+      expect(recordedCalls.last.arguments, {
+        'ids': ['ticket:t-9'],
+      });
+    });
+
+    test('buffers clicks when no listener is attached and replays on checkPendingClick()', () async {
+      Map<String, Object?>? nativePending = const {
+        'targetKey': 'plan:12',
+        'targetKind': 'plan',
+        'targetId': '12',
+      };
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            recordedCalls.add(call);
+            if (call.method == 'consumePendingNotificationClick') {
+              final next = nativePending;
+              nativePending = null;
+              return next;
+            }
+            return null;
+          });
+
+      final port = MethodChannelDesktopNotificationsPort();
+      addTearDown(port.dispose);
+
+      // 1. Native invokes onNotificationClicked while broadcast stream has zero listeners.
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              const MethodCall('onNotificationClicked', {
+                'targetKey': 'ticket:t-buffered',
+                'targetKind': 'ticket',
+                'targetId': 't-buffered',
+              }),
+            ),
+            (_) {},
+          );
+
+      // 2. Listener attaches later and calls checkPendingClick() -> replays both
+      //    Dart-buffered click and native pending click.
+      final received = <DesktopNotificationClick>[];
+      final sub = port.clicks.listen(received.add);
+      addTearDown(sub.cancel);
+
+      await port.checkPendingClick();
+      await Future<void>.delayed(Duration.zero);
+      expect(received, const [
+        DesktopNotificationClick(
+          targetKey: 'ticket:t-buffered',
+          targetKind: 'ticket',
+          targetId: 't-buffered',
+        ),
+        DesktopNotificationClick(
+          targetKey: 'plan:12',
+          targetKind: 'plan',
+          targetId: '12',
         ),
       ]);
     });
@@ -686,6 +799,494 @@ void main() {
           find.byKey(const Key('shell.notificationsSettingsStage')),
           findsOneWidget,
         );
+      },
+    );
+
+    testWidgets(
+      'Hydration gate suppresses banners during unfocused initial connect even when tickets arrive before plans, then notifies on new items and clears delivered on resolve',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final transport = _DelayedPlansTransport();
+        final plansGate = Completer<void>();
+        transport.plansGate = plansGate;
+        // Pre-existing attention items including a planning ticket covered by a plan.
+        transport.currentTickets = [
+          _makeTicket(
+            't-plan',
+            phase: TicketPhase.personReview,
+            title: 'Plan ticket',
+            project: 'core',
+          ),
+          _makeTicket(
+            't-existing',
+            phase: TicketPhase.personAnswer,
+            title: 'Existing question ticket',
+            project: 'core',
+          ),
+        ];
+        transport.currentPlans = [
+          const PlanDetailView(
+            id: 9,
+            slug: 'plan-9',
+            title: 'Rollout plan',
+            status: PlanStatus.pendingReview,
+            project: 'core',
+            planningTicketId: 't-plan',
+            createdAt: 1000,
+            updatedAt: 1000,
+          ),
+        ];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+        );
+        final plansBloc = PlansBloc(connection: conn);
+        final notifications = _FakeDesktopNotificationsPort();
+
+        addTearDown(() {
+          if (!plansGate.isCompleted) plansGate.complete();
+          conn.close();
+          layoutCubit.close();
+          boardCubit.close();
+          detailBloc.close();
+          plansBloc.close();
+          notifications.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn,
+            layoutCubit: layoutCubit,
+            ticketBoardCubit: boardCubit,
+            ticketDetailBloc: detailBloc,
+            plansBloc: plansBloc,
+            desktopNotifications: notifications,
+          ),
+        );
+
+        // Unfocus window BEFORE connecting.
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        // Let MainSessionBloc + TicketBoardCubit finish while PlansBloc is still gated.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(notifications.shownNotifications, isEmpty);
+        // Dock badge updates silently during hydration (2 tickets before plan deduplication).
+        expect(notifications.dockBadges.last, 2);
+
+        // Now complete PlansBloc hydration -> coveredPlanningTicketIds deduplicates t-plan,
+        // still ZERO banners emitted!
+        plansGate.complete();
+        await tester.pumpAndSettle();
+        expect(notifications.shownNotifications, isEmpty);
+        expect(notifications.dockBadges.last, 2);
+
+        // A genuinely new attention item arriving AFTER hydration fires 1 banner.
+        transport.currentTickets = [
+          ...transport.currentTickets,
+          _makeTicket(
+            't-brand-new',
+            phase: TicketPhase.personFailed,
+            title: 'Deploy failed',
+            project: 'infra',
+          ),
+        ];
+        transport.emitHubChange('ticket', ticketId: 't-brand-new');
+        await tester.pumpAndSettle();
+        expect(notifications.shownNotifications, hasLength(1));
+        expect(
+          notifications.shownNotifications.single.targetKey,
+          'ticket:t-brand-new',
+        );
+        expect(notifications.dockBadges.last, 3);
+
+        // Resolving the notified ticket removes its delivered notification.
+        transport.currentTickets = [
+          transport.currentTickets[0],
+          transport.currentTickets[1],
+          _makeTicket(
+            't-brand-new',
+            phase: TicketPhase.ended,
+            project: 'infra',
+          ),
+        ];
+        transport.emitHubChange('ticket', ticketId: 't-brand-new');
+        await tester.pumpAndSettle();
+        expect(notifications.dockBadges.last, 2);
+        expect(
+          notifications.removedDeliveredIds.expand((e) => e),
+          contains('ticket:t-brand-new'),
+        );
+      },
+    );
+
+    testWidgets(
+      'Disconnect, switchingHub, and coordinator dispose clear dock badge to 0',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final transport = FakeTransport();
+        transport.currentTickets = [
+          _makeTicket('t-1', phase: TicketPhase.personReview),
+        ];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+        );
+        final plansBloc = PlansBloc(connection: conn);
+        final notifications = _FakeDesktopNotificationsPort();
+
+        addTearDown(() {
+          conn.close();
+          layoutCubit.close();
+          boardCubit.close();
+          detailBloc.close();
+          plansBloc.close();
+          notifications.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn,
+            layoutCubit: layoutCubit,
+            ticketBoardCubit: boardCubit,
+            ticketDetailBloc: detailBloc,
+            plansBloc: plansBloc,
+            desktopNotifications: notifications,
+          ),
+        );
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(notifications.dockBadges.last, 1);
+
+        // switchingHub unmounts LobeShellView -> dispose() resets dock badge to 0.
+        conn.add(const ConnectionSwitchRequested());
+        await tester.pumpAndSettle();
+        expect(notifications.dockBadges.last, 0);
+
+        // Reconnect restores badge to 1, then disconnect clears badge to 0.
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(notifications.dockBadges.last, 1);
+
+        conn.add(const ConnectionDisconnected());
+        await tester.pumpAndSettle();
+        expect(notifications.dockBadges.last, 0);
+      },
+    );
+
+    testWidgets(
+      'Auto-requests permission once from notDetermined, does not suppress retry when showNotification returns false, and navigates proposal/question clicks (with empty-string fallback and QuickSearch close)',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final transport = FakeTransport()..currentTickets = const [];
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+        );
+        final plansBloc = PlansBloc(connection: conn);
+        final notifications = _FakeDesktopNotificationsPort(
+          permissionStatus: NotificationPermissionStatus.notDetermined,
+          showNotificationResult: false,
+        );
+
+        addTearDown(() {
+          conn.close();
+          layoutCubit.close();
+          boardCubit.close();
+          detailBloc.close();
+          plansBloc.close();
+          notifications.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn,
+            layoutCubit: layoutCubit,
+            ticketBoardCubit: boardCubit,
+            ticketDetailBloc: detailBloc,
+            plansBloc: plansBloc,
+            desktopNotifications: notifications,
+          ),
+        );
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Coordinator automatically requested permission once from notDetermined.
+        expect(notifications.requestPermissionCalls, 1);
+
+        // Unfocus and trigger a new ticket while showNotification returns false.
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        transport.currentTickets = [
+          _makeTicket('t-fail-once', phase: TicketPhase.personReview),
+        ];
+        transport.emitHubChange('ticket', ticketId: 't-fail-once');
+        await tester.pumpAndSettle();
+        expect(notifications.shownNotifications, hasLength(1));
+
+        // Removing the ticket should NOT call removeDeliveredNotifications since
+        // failed delivery was never recorded in _notifiedKeys.
+        transport.currentTickets = const [];
+        transport.emitHubChange('ticket', ticketId: 't-fail-once');
+        await tester.pumpAndSettle();
+        expect(notifications.removedDeliveredIds, isEmpty);
+
+        // Navigate away to Work, then click a proposal notification with empty
+        // targetKind/targetId (forcing targetKey fallback) and conversationTargetId.
+        layoutCubit.openWork();
+        await tester.pumpAndSettle();
+        notifications.emitClick(
+          const DesktopNotificationClick(
+            targetKey: 'proposal:prop-1',
+            targetKind: '',
+            targetId: '',
+            conversationTargetId: 'conv:42',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(layoutCubit.state.section, NavSection.workbench);
+
+        // Navigate away to Work, then click a question notification without
+        // conversationTargetId -> opens workbench.
+        layoutCubit.openWork();
+        await tester.pumpAndSettle();
+        notifications.emitClick(
+          const DesktopNotificationClick(
+            targetKey: 'question:q-1',
+            targetKind: 'question',
+            targetId: 'q-1',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(layoutCubit.state.section, NavSection.workbench);
+      },
+    );
+
+    testWidgets(
+      'Settings UI handles notDetermined, denied (no false-positive test toast + resume refresh), and unsupported states',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // 1. Denied state: test notification must not send or claim success;
+        //    AppLifecycleState.resumed refreshes permission status.
+        final transport1 = FakeTransport();
+        final conn1 = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport1,
+        );
+        final layout1 = ShellLayoutCubit();
+        final portDenied = _FakeDesktopNotificationsPort(
+          isSupported: true,
+          permissionStatus: NotificationPermissionStatus.denied,
+        );
+        addTearDown(() {
+          conn1.close();
+          layout1.close();
+          portDenied.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn1,
+            layoutCubit: layout1,
+            desktopNotifications: portDenied,
+          ),
+        );
+        conn1.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+        layout1.openSettings(NavSection.notifications);
+        await tester.pumpAndSettle();
+
+        expect(find.text('已拒绝'), findsOneWidget);
+        expect(find.text('打开系统设置'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('shell.settings.sendTestNotificationButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(portDenied.shownNotifications, isEmpty);
+        expect(find.text('已发送测试通知'), findsNothing);
+
+        // User grants permission in System Settings and returns to SuperAgent.
+        portDenied.permissionStatus = NotificationPermissionStatus.authorized;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('已授权'), findsOneWidget);
+
+        // 2. notDetermined state: shows 未授权 and 请求权限 button.
+        portDenied.permissionStatus =
+            NotificationPermissionStatus.notDetermined;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('未授权'), findsOneWidget);
+        expect(find.text('请求权限'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('shell.settings.notificationPermissionAction')),
+        );
+        await tester.pumpAndSettle();
+        expect(portDenied.requestPermissionCalls, 1);
+        expect(find.text('已授权'), findsOneWidget);
+
+        // 3. Unsupported state: shows 仅限 macOS 桌面端.
+        portDenied.isSupported = false;
+        portDenied.permissionStatus = NotificationPermissionStatus.unsupported;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('仅限 macOS 桌面端'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ticket.activity bursts trigger zero computeAttentionSummary scans',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        debugResetAttentionSummaryCache();
+        final transport = FakeTransport();
+        transport.currentTickets = [
+          _makeTicket('t-act', phase: TicketPhase.working),
+        ];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+        );
+        final plansBloc = PlansBloc(connection: conn);
+        final notifications = _FakeDesktopNotificationsPort();
+
+        addTearDown(() {
+          conn.close();
+          layoutCubit.close();
+          boardCubit.close();
+          detailBloc.close();
+          plansBloc.close();
+          notifications.dispose();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn,
+            layoutCubit: layoutCubit,
+            ticketBoardCubit: boardCubit,
+            ticketDetailBloc: detailBloc,
+            plansBloc: plansBloc,
+            desktopNotifications: notifications,
+          ),
+        );
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final baselineComputes = debugAttentionSummaryComputeCount;
+        for (var i = 1; i <= 25; i++) {
+          transport.emitHubChange(
+            'ticket.activity',
+            ticketId: 't-act',
+            activity: TicketActivity(
+              id: i,
+              assignmentId: 'A-1',
+              kind: 'tool',
+              text: 'Step $i',
+              at: 1_700_000_000_000 + i * 1000,
+            ),
+          );
+        }
+        await tester.pumpAndSettle();
+
+        expect(debugAttentionSummaryComputeCount, baselineComputes);
       },
     );
   });

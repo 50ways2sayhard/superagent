@@ -181,10 +181,13 @@ class MainFlutterWindow: NSWindow {
       case "setDockBadge":
         let count = (args?["count"] as? Int) ?? 0
         DispatchQueue.main.async {
-          NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : ""
+          NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
           NSApp.dockTile.display()
           result(nil)
         }
+      case "removeDeliveredNotifications":
+        let ids = (args?["ids"] as? [String]) ?? []
+        window.removeDeliveredNativeNotifications(ids: ids, result: result)
       case "openSystemSettings":
         window.openNotificationSystemSettings(result: result)
       case "consumePendingNotificationClick":
@@ -482,7 +485,7 @@ class MainFlutterWindow: NSWindow {
     return NSHomeDirectory()
   }
 
-  private func authorizationStatusString(_ status: UNAuthorizationStatus) -> String {
+  private static func authorizationStatusString(_ status: UNAuthorizationStatus) -> String {
     switch status {
     case .authorized:
       return "authorized"
@@ -502,8 +505,8 @@ class MainFlutterWindow: NSWindow {
       result("unsupported")
       return
     }
-    UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
-      let status = self?.authorizationStatusString(settings.authorizationStatus) ?? "notDetermined"
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      let status = Self.authorizationStatusString(settings.authorizationStatus)
       DispatchQueue.main.async {
         result(status)
       }
@@ -516,9 +519,9 @@ class MainFlutterWindow: NSWindow {
       return
     }
     let center = UNUserNotificationCenter.current()
-    center.requestAuthorization(options: [.alert, .badge, .sound]) { [weak self] _, _ in
+    center.requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in
       center.getNotificationSettings { settings in
-        let status = self?.authorizationStatusString(settings.authorizationStatus) ?? "notDetermined"
+        let status = Self.authorizationStatusString(settings.authorizationStatus)
         DispatchQueue.main.async {
           result(status)
         }
@@ -564,24 +567,45 @@ class MainFlutterWindow: NSWindow {
     }
     content.userInfo = userInfo
 
-    let request = UNNotificationRequest(identifier: requestId, content: content, trigger: nil)
-    UNUserNotificationCenter.current().add(request) { error in
-      DispatchQueue.main.async {
-        result(error == nil)
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+      let status = settings.authorizationStatus
+      guard status == .authorized || status == .provisional else {
+        DispatchQueue.main.async {
+          result(false)
+        }
+        return
       }
+      let request = UNNotificationRequest(identifier: requestId, content: content, trigger: nil)
+      center.add(request) { error in
+        DispatchQueue.main.async {
+          result(error == nil)
+        }
+      }
+    }
+  }
+
+  private func removeDeliveredNativeNotifications(ids: [String], result: @escaping FlutterResult) {
+    guard Bundle.main.bundleIdentifier != nil, !ids.isEmpty else {
+      result(nil)
+      return
+    }
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+    DispatchQueue.main.async {
+      result(nil)
     }
   }
 
   private func openNotificationSystemSettings(result: @escaping FlutterResult) {
     DispatchQueue.main.async {
-      let modernUrl = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
-      let legacyUrl = URL(string: "x-apple.systempreferences:com.apple.preference.notifications")
       var opened = false
-      if let url = modernUrl {
-        opened = NSWorkspace.shared.open(url)
+      if #available(macOS 13.0, *),
+         let modernUrl = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+        opened = NSWorkspace.shared.open(modernUrl)
       }
-      if !opened, let url = legacyUrl {
-        opened = NSWorkspace.shared.open(url)
+      if !opened,
+         let legacyUrl = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
+        opened = NSWorkspace.shared.open(legacyUrl)
       }
       result(opened)
     }
