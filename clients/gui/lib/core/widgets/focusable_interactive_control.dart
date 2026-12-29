@@ -30,10 +30,12 @@ class FocusableInteractiveControl extends StatefulWidget {
   final Color? focusRingColor;
   final bool button;
   final bool? selected;
+  final bool? checked;
   final bool? expanded;
   final String? semanticLabel;
   final String? semanticHint;
   final bool? excludeSemantics;
+  final bool explicitChildNodes;
   final ValueChanged<bool>? onHoverChanged;
   final ValueChanged<bool>? onFocusChanged;
   final Widget? child;
@@ -55,10 +57,12 @@ class FocusableInteractiveControl extends StatefulWidget {
     this.focusRingColor,
     this.button = true,
     this.selected,
+    this.checked,
     this.expanded,
     this.semanticLabel,
     this.semanticHint,
     this.excludeSemantics,
+    this.explicitChildNodes = false,
     this.onHoverChanged,
     this.onFocusChanged,
     this.child,
@@ -207,6 +211,7 @@ class _FocusableInteractiveControlState
       container: true,
       button: widget.button,
       selected: widget.selected,
+      checked: widget.checked,
       expanded: widget.expanded,
       label: widget.semanticLabel,
       hint: widget.semanticHint,
@@ -214,6 +219,7 @@ class _FocusableInteractiveControlState
       onTap: interactive ? widget.onTap : null,
       excludeSemantics:
           widget.excludeSemantics ?? (widget.semanticLabel != null),
+      explicitChildNodes: widget.explicitChildNodes,
       child: detector,
     );
   }

@@ -33,6 +33,7 @@ import { plan, proposal, question } from './commands/governance.ts'
 import {
   decide,
   decisions,
+  deliverables,
   feedback,
   metrics,
   projects,
@@ -74,6 +75,7 @@ const COMMANDS: Record<string, Command> = {
   checkpoints,
   rewind,
   tickets,
+  deliverables,
   status,
   doctor,
   debug,

@@ -27,7 +27,8 @@ let proc
 let restartTimer
 let backoffIndex = 0
 let consumerStarted = false
-let inboundQueue = Promise.resolve()
+const inboundQueues = new Map()
+const shutdownController = new AbortController()
 
 const LARK_INSTALL_REMEDIATION = {
   missing: ['lark-cli'],
@@ -119,18 +120,23 @@ function startConsumer() {
     }
     const ev = translateLarkRawEvent(raw, config)
     if (!ev) return
-    inboundQueue = inboundQueue
+    const chatKey = String(ev.replyAddress?.chatId || ev.threadId || 'default')
+    const prev = inboundQueues.get(chatKey) ?? Promise.resolve()
+    const next = prev
       .then(async () => {
         if (stopping) return
         const { event: enriched, warnings } = await enrichLarkEventImages(raw, ev, config, {
           dataDir: process.env.SA_DATA_DIR,
+          signal: shutdownController.signal,
         })
+        if (stopping) return
         for (const msg of warnings) {
           sendNotification('log', { level: 'warn', msg })
         }
         if (!stopping) sendNotification('channel/event', enriched)
       })
       .catch((err) => {
+        if (stopping) return
         const msg = err instanceof Error ? err.message : String(err)
         sendNotification('log', {
           level: 'warn',
@@ -138,6 +144,12 @@ function startConsumer() {
         })
         if (!stopping) sendNotification('channel/event', ev)
       })
+    const tail = next.finally(() => {
+      if (inboundQueues.get(chatKey) === tail) {
+        inboundQueues.delete(chatKey)
+      }
+    })
+    inboundQueues.set(chatKey, tail)
   })
 
   const errRl = createInterface({ input: child.stderr, crlfDelay: Infinity })
@@ -231,6 +243,19 @@ async function stopConsumer() {
     }, GRACEFUL_STOP_TIMEOUT_MS)
     killTimer.unref()
   })
+}
+
+async function beginShutdown() {
+  stopping = true
+  shutdownController.abort()
+  await stopConsumer()
+  const pending = Array.from(inboundQueues.values())
+  if (pending.length > 0) {
+    await Promise.race([
+      Promise.allSettled(pending),
+      new Promise((resolve) => setTimeout(resolve, GRACEFUL_STOP_TIMEOUT_MS).unref()),
+    ])
+  }
 }
 
 async function handleRequest(msg) {
@@ -365,8 +390,7 @@ async function handleRequest(msg) {
   }
 
   if (method === 'shutdown') {
-    stopping = true
-    await stopConsumer()
+    await beginShutdown()
     sendResult(id, { ok: true })
     setImmediate(() => process.exit(0))
     return
@@ -394,6 +418,5 @@ rl.on('line', (line) => {
 
 rl.on('close', () => {
   if (stopping) return
-  stopping = true
-  void stopConsumer().finally(() => process.exit(0))
+  void beginShutdown().finally(() => process.exit(0))
 })

@@ -16,21 +16,21 @@ const workersYaml = (profile: string) => {
   return path
 }
 
-test('every profile in workers.yaml names the Capability Classes Placement may give it', () => {
+test('every profile in workers.yaml names the Capability Classes Placement may give it', async () => {
   const base = 'id: claude, agent: claude_code, provider: { name: anthropic, kind: approved_saas }'
 
-  assert.throws(
+  await assert.rejects(
     () => loadRunnerConfig(workersYaml(`{ ${base} }`)),
     /profile claude: satisfies must list at least one Capability Class/,
   )
   assert.deepEqual(
-    loadRunnerConfig(workersYaml(`{ ${base}, satisfies: [coder.high] }`)).config.profiles[0]
+    (await loadRunnerConfig(workersYaml(`{ ${base}, satisfies: [coder.high] }`))).config.profiles[0]
       .satisfies,
     ['coder.high'],
   )
 })
 
-test('saveRunnerProfiles persists profiles and preserves workspace and skills.local', () => {
+test('saveRunnerProfiles persists profiles and preserves workspace and skills.local', async () => {
   const path = join(dirname(tempDbPath()), 'workers.yaml')
   writeFileSync(
     path,
@@ -76,7 +76,7 @@ test('saveRunnerProfiles persists profiles and preserves workspace and skills.lo
   ]
 
   saveRunnerProfiles(path, profiles)
-  const loaded = loadRunnerConfig(path, { allowEmpty: true })
+  const loaded = await loadRunnerConfig(path, { allowEmpty: true })
   assert.deepEqual(loaded.config.workspace, { root: 'custom-work', prepare: 'echo prep' })
   assert.deepEqual(loaded.config.skills, {
     local: [{ path: '~/my-skills', bind: 'match', when: { capability: 'researcher.browser' } }],
@@ -90,7 +90,7 @@ test('saveRunnerProfiles persists profiles and preserves workspace and skills.lo
       effort: 'off',
     },
   ])
-  assert.throws(() => loadRunnerConfig(path, { allowEmpty: true }), /effort must be one of/)
+  await assert.rejects(() => loadRunnerConfig(path, { allowEmpty: true }), /effort must be one of/)
 
   saveRunnerProfiles(path, [])
   const rawAfterClear = parse(readFileSync(path, 'utf8')) as Record<string, unknown>
@@ -98,7 +98,7 @@ test('saveRunnerProfiles persists profiles and preserves workspace and skills.lo
   assert.deepEqual(rawAfterClear.profiles, [])
 })
 
-test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mode and sandbox_policy', () => {
+test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mode and sandbox_policy', async () => {
   const path = join(dirname(tempDbPath()), 'workers.yaml')
   const profiles = [
     {
@@ -126,11 +126,11 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   assert.equal(raw.profiles[0].permission_mode, 'acceptEdits')
   assert.equal(raw.profiles[1].sandbox_policy, 'workspace-write')
 
-  const loaded = loadRunnerConfig(path)
+  const loaded = await loadRunnerConfig(path)
   assert.deepEqual(loaded.config.profiles.map(toProfileInfo), profiles)
 
   // Invalid permission_mode value is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -141,7 +141,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // permission_mode on non-claude_code agent is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -152,7 +152,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // Invalid sandbox_policy value is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -163,7 +163,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // sandbox_policy on non-codex agent is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -174,7 +174,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // Conflicting permission_mode and --permission-mode in args is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -185,7 +185,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // --dangerously-skip-permissions in args is rejected both with and without permission_mode.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -194,7 +194,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
       ),
     /conflicts with --dangerously-skip-permissions/,
   )
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -205,7 +205,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // Conflicting sandbox_policy and -s in args is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -216,7 +216,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // Legacy profile without permission_mode using --permission-mode in args still loads cleanly.
-  const legacy = loadRunnerConfig(
+  const legacy = await loadRunnerConfig(
     workersYaml(
       '{ id: c-legacy, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], args: ["--permission-mode", "bypassPermissions"] }',
     ),

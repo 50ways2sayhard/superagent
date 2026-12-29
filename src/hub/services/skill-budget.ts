@@ -98,10 +98,10 @@ export type OnDemandSkillReadResult =
     }
   | { error: string; availableFiles?: string[] }
 
-export function readSkillContentOnDemand(opts: {
+export async function readSkillContentOnDemand(opts: {
   db: Db
   now: number
-  readSkillFile: (name: string, relPath: string) => SkillFileContent | null
+  readSkillFile: (name: string, relPath: string) => Promise<SkillFileContent | null>
   listSkills: () => LocalSkillSummary[]
   getSkillSummary?: (name: string) => LocalSkillSummary | undefined
   name: string
@@ -109,11 +109,11 @@ export function readSkillContentOnDemand(opts: {
   offset?: number
   limit?: number
   recordUsage?: boolean
-}): OnDemandSkillReadResult {
+}): Promise<OnDemandSkillReadResult> {
   const name = opts.name.trim()
   if (!name) return { error: 'skill name is required' }
   const relPath = opts.path?.trim() || 'SKILL.md'
-  const file = opts.readSkillFile(name, relPath)
+  const file = await opts.readSkillFile(name, relPath)
   const summary = opts.getSkillSummary
     ? opts.getSkillSummary(name)
     : opts.listSkills().find((s) => s.name === name)

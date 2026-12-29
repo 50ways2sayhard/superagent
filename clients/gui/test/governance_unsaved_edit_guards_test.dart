@@ -749,9 +749,7 @@ void main() {
         await tester.pumpAndSettle();
 
         Future<void> openAddDialog() async {
-          await tester.tap(find.byKey(const Key('shell.mcps.moreMenu')));
-          await tester.pumpAndSettle();
-          await tester.tap(find.byKey(const Key('shell.mcps.menu.add')));
+          await tester.tap(find.byKey(const Key('shell.mcps.addButton')));
           await tester.pumpAndSettle();
         }
 

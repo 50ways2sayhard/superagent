@@ -1919,10 +1919,12 @@ void main() {
         await tester.scrollUntilVisible(
           find.byKey(const Key('shell.roles.card.researcher')),
           200,
-          scrollable: find.descendant(
-            of: find.byKey(const Key('shell.fleetStage')),
-            matching: find.byType(Scrollable),
-          ),
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('shell.fleetStage')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
         expect(
           find.byKey(const Key('shell.roles.card.researcher')),
@@ -3560,7 +3562,15 @@ void main() {
 
         expect(fake.calls, contains('projects/save:backend'));
         expect(
+          fake.currentProjects.firstWhere((p) => p.name == 'backend').isolation,
+          'worktree',
+        );
+        expect(
           find.byKey(const Key('shell.projects.card.backend')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.projects.isolationBadge.backend')),
           findsOneWidget,
         );
         expect(
@@ -3605,8 +3615,16 @@ void main() {
         expect(savedGit.gitUrl, 'https://github.com/acme/web-ui.git');
         expect(savedGit.branch, 'main');
 
-        // Edit backend project description.
+        // Edit backend project description and switch isolation mode to direct.
         await tester.tap(find.byKey(const Key('shell.projects.edit.backend')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.projects.isolationSelect')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.projects.isolation.direct')),
+        );
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('shell.projects.descriptionField')),
@@ -3614,12 +3632,11 @@ void main() {
         );
         await tester.tap(find.byKey(const Key('shell.projects.saveButton')));
         await tester.pumpAndSettle();
-        expect(
-          fake.currentProjects
-              .firstWhere((p) => p.name == 'backend')
-              .description,
-          'Updated backend API',
+        final updatedBackend = fake.currentProjects.firstWhere(
+          (p) => p.name == 'backend',
         );
+        expect(updatedBackend.description, 'Updated backend API');
+        expect(updatedBackend.isolation, 'direct');
 
         // Tap 去对话 -> navigates back to Router workbench and prefills '@backend '.
         await tester.tap(find.byKey(const Key('shell.projects.chat.backend')));
@@ -6207,11 +6224,19 @@ void main() {
 
         await tester.tap(find.byKey(const Key('shell.nav.observability')));
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.health')),
+        );
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.health.retry.51')), findsOneWidget);
         await tester.tap(find.byKey(const Key('shell.health.retry.51')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('health/retry:effect:51'));
 
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.overview')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.observability.jumpTicket.T-101')),
         );
@@ -13307,15 +13332,13 @@ void main() {
           isTrue,
         );
 
-        // Return to list and open Add MCP dialog via overflow menu.
+        // Return to list and open Add MCP dialog via header primary CTA.
         final backFinder = find.byKey(const Key('shell.mcps.detail.back'));
         await tester.ensureVisible(backFinder);
         await tester.pumpAndSettle();
         await tester.tap(backFinder);
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.mcps.moreMenu')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.mcps.menu.add')));
+        await tester.tap(find.byKey(const Key('shell.mcps.addButton')));
         await tester.pumpAndSettle();
 
         expect(find.text('添加 MCP 服务'), findsOneWidget);

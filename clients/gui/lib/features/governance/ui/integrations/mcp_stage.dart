@@ -222,75 +222,67 @@ class _McpStageState extends State<McpStage> {
         key: const Key('shell.mcpsStage'),
         controller: widget.scrollController,
         children: [
-          // Header: clean title + top-right overflow menu
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'MCP 工具',
-                  style: theme.typography.body.lg.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: tokens.textPrimary,
-                  ),
-                ),
-              ),
-              if (isAdmin)
-                FPopoverMenu(
-                  menuAnchor: Alignment.topRight,
-                  childAnchor: Alignment.bottomRight,
-                  spacing: const FPortalSpacing(4),
-                  divider: FItemDivider.none,
-                  menuBuilder: (menuContext, controller, _) => [
-                    FItemGroup(
-                      divider: FItemDivider.none,
-                      children: [
-                        FItem(
-                          key: const Key('shell.mcps.menu.add'),
-                          prefix: const Icon(FLucideIcons.plus, size: 14),
-                          title: const Text('添加服务'),
-                          onPress: () {
-                            controller.hide();
-                            _openAddDialog(context);
-                          },
-                        ),
-                        FItem(
-                          key: const Key('shell.mcps.menu.sync'),
-                          prefix: const Icon(FLucideIcons.refreshCw, size: 14),
-                          title: const Text('同步全部'),
-                          onPress: () {
-                            controller.hide();
-                            _feedback.trackPendingAction(
-                              'integration.sync',
-                              '已同步 MCP 工具',
-                            );
-                            context.read<GovernanceBloc>().add(
-                              const GovernanceIntegrationsSynced(),
-                            );
-                          },
-                        ),
-                        if (hasAnyEnabled)
+          // Header: shared StageHeader with promoted primary CTA + overflow menu
+          StageHeader(
+            title: 'MCP 工具',
+            primaryAction: isAdmin
+                ? StageHeaderAction(
+                    key: const Key('shell.mcps.addButton'),
+                    label: '添加服务',
+                    onPress: () => _openAddDialog(context),
+                  )
+                : null,
+            overflowMenu: isAdmin
+                ? FPopoverMenu(
+                    menuAnchor: Alignment.topRight,
+                    childAnchor: Alignment.bottomRight,
+                    spacing: const FPortalSpacing(4),
+                    divider: FItemDivider.none,
+                    menuBuilder: (menuContext, controller, _) => [
+                      FItemGroup(
+                        divider: FItemDivider.none,
+                        children: [
                           FItem(
-                            key: const Key('shell.mcps.menu.disableAll'),
-                            prefix: const Icon(FLucideIcons.power, size: 14),
-                            title: const Text('全部停用'),
+                            key: const Key('shell.mcps.menu.sync'),
+                            prefix: const Icon(
+                              FLucideIcons.refreshCw,
+                              size: 14,
+                            ),
+                            title: const Text('同步全部'),
                             onPress: () {
                               controller.hide();
-                              _handleDisableAll(context, mcps);
+                              _feedback.trackPendingAction(
+                                'integration.sync',
+                                '已同步 MCP 工具',
+                              );
+                              context.read<GovernanceBloc>().add(
+                                const GovernanceIntegrationsSynced(),
+                              );
                             },
                           ),
-                      ],
+                          if (hasAnyEnabled)
+                            FItem(
+                              key: const Key('shell.mcps.menu.disableAll'),
+                              prefix: const Icon(FLucideIcons.power, size: 14),
+                              title: const Text('全部停用'),
+                              onPress: () {
+                                controller.hide();
+                                _handleDisableAll(context, mcps);
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    builder: (ctx, controller, _) => AppIconButton(
+                      key: const Key('shell.mcps.moreMenu'),
+                      semanticLabel: '更多操作',
+                      variant: FButtonVariant.ghost,
+                      size: FButtonSizeVariant.xs,
+                      onPress: controller.toggle,
+                      child: const Icon(FLucideIcons.ellipsis, size: 16),
                     ),
-                  ],
-                  builder: (ctx, controller, _) => AppIconButton(
-                    key: const Key('shell.mcps.moreMenu'),
-                    semanticLabel: '更多操作',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    onPress: controller.toggle,
-                    child: const Icon(FLucideIcons.ellipsis, size: 16),
-                  ),
-                ),
-            ],
+                  )
+                : null,
           ),
           const SizedBox(height: 12),
 
@@ -373,7 +365,7 @@ class _McpStageState extends State<McpStage> {
               icon: FLucideIcons.globe,
               title: '暂无 MCP 服务',
               isAdmin: isAdmin,
-              adminDescription: '点击右上角「...」菜单添加服务。',
+              adminDescription: '点击右上角「添加服务」配置新的 MCP 服务。',
               readOnlyDescription: '暂未配置 MCP 服务，请联系管理员添加。',
             ),
             contentBuilder: (_) => filtered.isEmpty

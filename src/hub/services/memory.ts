@@ -17,6 +17,7 @@ import {
   insertMemoryRow,
   listMemoriesForScopes,
   listMemoryRecords,
+  markMemoryPromotionDismissed,
   markMemoryStatus,
   setMemoryPromotionProposal,
   updateMemoryRow,
@@ -1044,6 +1045,14 @@ export function proposeMemoryPromotion(
       return { ok: false, status: 400, error: 'sourceMemoryId or planId is required' }
     }
 
+    if (source.promotionDismissedAt !== undefined) {
+      return {
+        ok: false,
+        status: 409,
+        error: `promotion proposal for memory M-${source.id} was already dismissed`,
+      }
+    }
+
     const proposal: MemoryPromotionProposal = {
       targetScopeKind: targetKind,
       targetScopeId: scopeRes.scopeId,
@@ -1173,7 +1182,11 @@ export function dismissMemoryPromotion(
     if (!source || source.status === 'deleted') {
       return { ok: false, status: 404, error: `no such memory ${memoryId}` }
     }
-    setMemoryPromotionProposal(c.db, memoryId, null, c.now())
+    const now = c.now()
+    markMemoryPromotionDismissed(c.db, memoryId, now)
+    if (source.createdBy === 'consolidation' && source.trust === 'note') {
+      markMemoryStatus(c.db, memoryId, 'deleted', now, { clearPromotionProposal: true })
+    }
     const updated = getMemoryById(c.db, memoryId)!
     journal(c, 'memory.promotion_dismissed', { ref: `M-${memoryId}` }, { memoryId, by })
     c.notifyChange?.({
@@ -1192,6 +1205,24 @@ export function listAllMemories(
   filter?: Parameters<typeof listMemoryRecords>[1],
 ): MemoryRecord[] {
   return listMemoryRecords(db, filter)
+}
+
+export function buildPlanQuestionMemoryKey(input: {
+  questionId?: string
+  answerQuestionId?: string
+  index?: number
+}): string {
+  const rawId = (input.answerQuestionId || `q${(input.index ?? 0) + 1}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32)
+  const qTag = (input.questionId ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '')
+    .slice(0, 12)
+  const suffix = [rawId || 'item', qTag].filter(Boolean).join('_').slice(0, 48)
+  return `plan.q_${suffix || 'item'}`
 }
 
 export function inferQuestionMemoryKey(input: {

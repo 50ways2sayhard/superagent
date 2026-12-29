@@ -12,10 +12,25 @@ export interface ContextItem {
   text: string
 }
 
+export type ProjectIsolation = 'worktree' | 'direct'
+
 // Where a project-scoped Assignment runs: either an existing local directory or a cloned git repo.
 export type ProjectWorkspace =
-  | { kind: 'local'; name: string; path: string }
-  | { kind: 'git'; name: string; gitUrl: string; branch?: string }
+  | {
+      kind: 'local'
+      name: string
+      path: string
+      isolation?: ProjectIsolation
+      baseBranch?: string
+    }
+  | {
+      kind: 'git'
+      name: string
+      gitUrl: string
+      branch?: string
+      isolation?: ProjectIsolation
+      baseBranch?: string
+    }
 
 // Controlled read-only diagnostic MCP mount passed by the Hub only for roles with
 // `debugTools: true` on direct human-originated tickets (never GitHub/Cron/inferred).
@@ -463,8 +478,8 @@ export interface Executor {
   updateProfiles?(profiles: ProfileInfo[]): void
   listSkills?(): LocalSkillSummary[]
   getSkillSummary?(name: string): LocalSkillSummary | undefined
-  readSkillFile?(name: string, relPath: string): SkillFileContent | null
-  reloadSkills?(): LocalSkillSummary[]
+  readSkillFile?(name: string, relPath: string): Promise<SkillFileContent | null>
+  reloadSkills?(): Promise<LocalSkillSummary[]>
   probeRuntimes?(): Promise<RuntimeProbeResult[]>
   attach(events: ExecutorEvents): void
   launch(spec: AssignmentSpec): void
@@ -477,6 +492,12 @@ export interface Executor {
   close(): Promise<void>
   // Periodic housekeeping. Returns whether anything changed.
   sweep?(): boolean
+  // Clean up Runner-managed workspace/worktree for a finished or archived ticket without deleting unmerged branches.
+  cleanupWorkspace?(ticket: {
+    ticketId: string
+    shortName: string
+    workspace?: ProjectWorkspace
+  }): void | Promise<void>
   // Capture a private Git ref checkpoint for a ticket workspace (returns null for non-Git dirs).
   captureCheckpoint?(args: {
     ticketId: string

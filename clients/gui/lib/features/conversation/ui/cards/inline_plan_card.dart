@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../plans/state/plans_bloc.dart';
+import '../../../plans/ui/plan_accept_hooks_dialog.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 
 class InlinePlanCard extends StatelessWidget {
@@ -249,7 +250,7 @@ class InlinePlanCard extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     onPress: mutating
                         ? null
-                        : () => plansBloc.add(PlanAccepted(card.planId)),
+                        : () => confirmAndAcceptPlanById(context, card.planId),
                     child: const Text('验收通过'),
                   ),
                 if (canApproveReapproval && !canExecute)

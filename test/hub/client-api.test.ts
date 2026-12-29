@@ -3969,7 +3969,7 @@ test('Eta Phase 3 (E8): /api/v1/skills, skills/file traversal guard, skills/relo
   const runner = new Runner({
     agent: new ScriptedAgent(() => []),
     workRoot: join(root, 'work'),
-    localSkills: discoverLocalSkills([{ path: skillDir, bind: 'always' }]),
+    localSkills: await discoverLocalSkills([{ path: skillDir, bind: 'always' }]),
     localSkillConfigs: [{ path: skillDir, bind: 'always' }],
     runtimeBins: {
       claude_code: fakeBin,
@@ -6110,4 +6110,157 @@ test('reply and reopen return pre-submit activityCursor so updates skips histori
   assert.ok(reopenActivities.every((a) => a.id > secondLastActId))
   assert.ok(reopenActivities.some((a) => a.text.includes('Bash')))
   assert.ok(!reopenActivities.some((a) => a.text.includes('Read') || a.text.includes('Edit')))
+})
+
+test('/api/v1/tickets supports phase, project, search, and limit filters with 400 validation and non-admin scoping', async (t) => {
+  let first = true
+  const agent = new ScriptedAgent(() => {
+    if (first) {
+      first = false
+      return [
+        { type: 'text', text: 'x' },
+        { type: 'report', status: 'waiting', summary: 'Need input' },
+      ]
+    }
+    return [
+      { type: 'text', text: 'x' },
+      { type: 'report', status: 'ready', summary: 'Done' },
+    ]
+  })
+  const h = await clientHub(t, { agent })
+
+  const a1 = await h.call('/api/v1/ask', {
+    text: 'migrate billing tables',
+    scope: 'Backend',
+    requestId: 'tf-1',
+  })
+  const d1 = await follow(h, a1.body.triggerId)
+
+  const a2 = await h.call('/api/v1/ask', {
+    text: 'refactor billing webhooks',
+    scope: 'Backend',
+    requestId: 'tf-2',
+  })
+  const d2 = await follow(h, a2.body.triggerId)
+
+  const a3 = await h.call('/api/v1/ask', {
+    text: 'update landing copy',
+    scope: 'Frontend',
+    requestId: 'tf-3',
+  })
+  const d3 = await follow(h, a3.body.triggerId)
+
+  // Filter by exact phase.
+  const byPhase = await h.call('/api/v1/tickets', { phase: 'person/answer' })
+  assert.equal(byPhase.status, 200)
+  assert.deepEqual(
+    (byPhase.body.tickets as { id: string }[]).map((x) => x.id),
+    [d1.ticketId],
+  )
+
+  // Filter by case-insensitive project/scope.
+  const byProject = await h.call('/api/v1/tickets', { project: 'frontend' })
+  assert.equal(byProject.status, 200)
+  assert.deepEqual(
+    (byProject.body.tickets as { id: string }[]).map((x) => x.id),
+    [d3.ticketId],
+  )
+
+  // Filter by case-insensitive search across title/id/shortName.
+  const bySearch = await h.call('/api/v1/tickets', { search: 'WEBHOOKS' })
+  assert.equal(bySearch.status, 200)
+  assert.deepEqual(
+    (bySearch.body.tickets as { id: string }[]).map((x) => x.id),
+    [d2.ticketId],
+  )
+
+  const byIdSearch = await h.call('/api/v1/tickets', { search: d1.ticketId.toLowerCase() })
+  assert.equal(byIdSearch.status, 200)
+  assert.deepEqual(
+    (byIdSearch.body.tickets as { id: string }[]).map((x) => x.id),
+    [d1.ticketId],
+  )
+
+  // Limit results.
+  const limited = await h.call('/api/v1/tickets', { limit: 2 })
+  assert.equal(limited.status, 200)
+  assert.equal(limited.body.tickets.length, 2)
+
+  // Invalid limit returns HTTP 400.
+  for (const bad of [0, -3, 1.5, 'abc']) {
+    const res = await h.call('/api/v1/tickets', { limit: bad })
+    assert.equal(res.status, 400)
+    assert.match(res.body.error, /limit must be a positive integer/)
+  }
+
+  // Non-admin scoping still enforced with filters.
+  const bobFiltered = await h.call(
+    '/api/v1/tickets',
+    { phase: 'ended', project: 'backend', search: 'billing', limit: 10 },
+    h.tokens.bob,
+  )
+  assert.equal(bobFiltered.status, 200)
+  assert.deepEqual(bobFiltered.body.tickets, [])
+})
+
+test('/api/v1/reply validates optional role via parseTaskScheduleArgs and rejects unknown role with 400', async (t) => {
+  const agent = new ScriptedAgent((ctx) =>
+    ctx.resumeRef
+      ? [{ type: 'report', status: 'ready', summary: 'Resumed with role' }]
+      : [{ type: 'report', status: 'waiting', summary: 'Which role next?' }],
+  )
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      roles: [
+        {
+          name: 'eng',
+          prompt: 'Engineer',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-sonnet-4-5',
+          },
+          workers: ['default'],
+          collaboration: 'solo',
+        },
+        {
+          name: 'reviewer',
+          prompt: 'Reviewer',
+          model: {
+            provider: { name: 'anthropic', kind: 'approved_saas' },
+            modelId: 'claude-sonnet-4-5',
+          },
+          workers: ['default'],
+          collaboration: 'solo',
+        },
+      ],
+    },
+  })
+
+  const asked = await h.call('/api/v1/ask', {
+    text: 'start task',
+    role: 'eng',
+    requestId: 'rep-role-1',
+  })
+  const first = await follow(h, asked.body.triggerId)
+  assert.equal(first.phase, 'person/answer')
+
+  const badRole = await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: 'try invalid role',
+    role: 'missing-role',
+    requestId: 'rep-role-2',
+  })
+  assert.equal(badRole.status, 400)
+  assert.match(badRole.body.error, /unknown role missing-role/)
+
+  const goodRole = await h.call('/api/v1/reply', {
+    ticketId: first.ticketId,
+    text: 'hand off to reviewer',
+    role: 'reviewer',
+    requestId: 'rep-role-3',
+  })
+  assert.equal(goodRole.status, 200)
+  const done = await follow(h, first.ticketId)
+  assert.equal(done.phase, 'ended')
 })

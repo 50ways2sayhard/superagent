@@ -21,6 +21,57 @@ enum _ExecutionViewMode { live, raw, diagnostics }
 
 enum _ExecutionStepFilter { all, key, errors }
 
+typedef _ToolStats = ({int read, int write, int shell, int error});
+typedef _AssignmentMeta = ({
+  String? profile,
+  String? agent,
+  bool running,
+  int? durationMs,
+});
+
+sealed class _ExecutionTimelineItem {
+  const _ExecutionTimelineItem();
+}
+
+final class _SummaryRowItem extends _ExecutionTimelineItem {
+  final String text;
+  const _SummaryRowItem(this.text);
+}
+
+final class _SegmentHeaderItem extends _ExecutionTimelineItem {
+  final String assignmentId;
+  final _AssignmentMeta? info;
+  final Key segmentKey;
+  final bool nested;
+  final bool isFirstNested;
+
+  const _SegmentHeaderItem({
+    required this.assignmentId,
+    required this.info,
+    required this.segmentKey,
+    required this.nested,
+    required this.isFirstNested,
+  });
+}
+
+final class _StepRowItem extends _ExecutionTimelineItem {
+  final TicketActivity activity;
+  final bool live;
+  final bool nested;
+
+  const _StepRowItem({
+    required this.activity,
+    required this.live,
+    required this.nested,
+  });
+}
+
+final class _SegmentSpacerItem extends _ExecutionTimelineItem {
+  final bool nested;
+
+  const _SegmentSpacerItem({required this.nested});
+}
+
 /// First-class `执行过程` view hosted inside Right Panel:
 /// - **L1**: Sticky execution summary header, unclamped scrollable timeline grouped
 ///   by Role vs Worker assignment segments, and inline live run analysis.
@@ -57,12 +108,22 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
   bool _autoFollow = true;
   bool _settledExpanded = false;
   int _lastActivityLength = 0;
+  bool _programmaticScroll = false;
+
+  _ToolStats _stats = (read: 0, write: 0, shell: 0, error: 0);
+  int? _cachedElapsedMs;
+  List<TodoProgressItem> _todos = const [];
+  String _summaryLine = '';
+  Map<String, _AssignmentMeta> _cachedAssignmentMeta = const {};
+  bool _hasFilteredSteps = false;
+  List<_ExecutionTimelineItem> _timelineItems = const [];
 
   @override
   void initState() {
     super.initState();
     _lastActivityLength = widget.detail.activity.length;
     _liveScrollController.addListener(_handleScroll);
+    _rebuildAllCaches();
   }
 
   @override
@@ -75,24 +136,156 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
       _autoFollow = true;
       _settledExpanded = false;
       _lastActivityLength = widget.detail.activity.length;
+      _rebuildAllCaches();
       return;
     }
+
+    final activityChanged = !identical(
+      oldWidget.detail.activity,
+      widget.detail.activity,
+    );
+    final traceChanged = !identical(
+      oldWidget.detail.trace,
+      widget.detail.trace,
+    );
+    final workingChanged =
+        oldWidget.ticket.phase.isWorking != widget.ticket.phase.isWorking;
+
+    if (activityChanged) {
+      _recomputeActivityCaches();
+    }
+    if (traceChanged) {
+      _cachedAssignmentMeta = _assignmentMeta();
+    }
+    if (activityChanged || traceChanged || workingChanged) {
+      _cachedElapsedMs = _elapsedMs();
+      _rebuildTimelineItems();
+    }
+
     final nextLen = widget.detail.activity.length;
-    if (nextLen > _lastActivityLength) {
-      _lastActivityLength = nextLen;
-      if (_mode == _ExecutionViewMode.live && _autoFollow) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_liveScrollController.hasClients) return;
-          _liveScrollController.jumpTo(
-            _liveScrollController.position.maxScrollExtent,
-          );
-        });
-      }
+    final appended = nextLen > _lastActivityLength;
+    _lastActivityLength = nextLen;
+    if (appended && _mode == _ExecutionViewMode.live && _autoFollow) {
+      _scheduleScrollToBottom();
     }
   }
 
-  void _handleScroll() {
+  void _rebuildAllCaches() {
+    _recomputeActivityCaches();
+    _cachedAssignmentMeta = _assignmentMeta();
+    _cachedElapsedMs = _elapsedMs();
+    _rebuildTimelineItems();
+  }
+
+  void _recomputeActivityCaches() {
+    final activities = widget.detail.activity;
+    _stats = _toolStats(activities);
+    _todos = _latestTodos(activities);
+    _summaryLine = ticketSessionSummaryLine(activities);
+  }
+
+  void _rebuildTimelineItems() {
+    final allActivities = widget.detail.activity;
+    final filtered = _filteredActivities(allActivities);
+    _hasFilteredSteps = filtered.isNotEmpty;
+    if (filtered.isEmpty) {
+      _timelineItems = const [];
+      return;
+    }
+
+    final isTicketWorking = widget.ticket.phase.isWorking;
+    final showSummaryRow =
+        !isTicketWorking && _filter == _ExecutionStepFilter.all;
+    final showSteps =
+        isTicketWorking ||
+        _filter != _ExecutionStepFilter.all ||
+        _settledExpanded;
+
+    final items = <_ExecutionTimelineItem>[];
+    if (showSummaryRow) {
+      items.add(_SummaryRowItem(_summaryLine));
+    }
+    if (showSteps) {
+      final groups = _groupByAssignment(filtered);
+      final seenAssignments = <String>{};
+      var isFirstNested = showSummaryRow;
+      for (final (gIdx, group) in groups.indexed) {
+        final segKey = Key(
+          seenAssignments.add(group.assignmentId)
+              ? 'shell.execution.segment.${group.assignmentId}'
+              : 'shell.execution.segment.${group.assignmentId}.${group.items.first.id}',
+        );
+        items.add(
+          _SegmentHeaderItem(
+            assignmentId: group.assignmentId,
+            info: _cachedAssignmentMeta[group.assignmentId],
+            segmentKey: segKey,
+            nested: showSummaryRow,
+            isFirstNested: isFirstNested,
+          ),
+        );
+        isFirstNested = false;
+        for (final (iIdx, act) in group.items.indexed) {
+          items.add(
+            _StepRowItem(
+              activity: act,
+              live:
+                  isTicketWorking &&
+                  gIdx == groups.length - 1 &&
+                  iIdx == group.items.length - 1,
+              nested: showSummaryRow,
+            ),
+          );
+        }
+        items.add(_SegmentSpacerItem(nested: showSummaryRow));
+      }
+    }
+    _timelineItems = items;
+  }
+
+  void _setFilter(_ExecutionStepFilter next) {
+    if (_filter == next) return;
+    setState(() {
+      _filter = next;
+      _rebuildTimelineItems();
+    });
+  }
+
+  void _toggleSettledExpanded() {
+    setState(() {
+      _settledExpanded = !_settledExpanded;
+      _rebuildTimelineItems();
+    });
+  }
+
+  void _jumpToBottomNow() {
     if (!_liveScrollController.hasClients) return;
+    _programmaticScroll = true;
+    try {
+      _liveScrollController.jumpTo(
+        _liveScrollController.position.maxScrollExtent,
+      );
+    } finally {
+      _programmaticScroll = false;
+    }
+  }
+
+  void _scheduleScrollToBottom({int remainingPasses = 2}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_liveScrollController.hasClients || !_autoFollow) return;
+      final pos = _liveScrollController.position;
+      final target = pos.maxScrollExtent;
+      if ((target - pos.pixels).abs() > 0.5) {
+        _jumpToBottomNow();
+        if (remainingPasses > 0) {
+          _scheduleScrollToBottom(remainingPasses: remainingPasses - 1);
+        }
+      }
+    });
+  }
+
+  void _handleScroll() {
+    if (_programmaticScroll || !_liveScrollController.hasClients) return;
     final pos = _liveScrollController.position;
     final nearBottom = pos.maxScrollExtent - pos.pixels <= 40;
     if (nearBottom != _autoFollow && mounted) {
@@ -255,9 +448,9 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
     final tokens = context.visualTokens;
     final t = widget.ticket;
     final allActivities = widget.detail.activity;
-    final stats = _toolStats(allActivities);
-    final elapsed = _elapsedMs();
-    final todos = _latestTodos(allActivities);
+    final stats = _stats;
+    final elapsed = _cachedElapsedMs;
+    final todos = _todos;
 
     return Column(
       key: Key('shell.execution.view.${t.id}'),
@@ -532,13 +725,7 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
   ) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final hasErrors = allActivities.any(
-      (a) => a.isTool && a.meta?.isError == true,
-    );
-    final filtered = _filteredActivities(allActivities);
-    final groups = _groupByAssignment(filtered);
-    final metaByAid = _assignmentMeta();
-    final seenAssignments = <String>{};
+    final hasErrors = _stats.error > 0;
     final isTicketWorking = widget.ticket.phase.isWorking;
 
     return Column(
@@ -552,14 +739,14 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                 pillKey: const Key('shell.execution.filter.all'),
                 label: '全部 (${allActivities.length})',
                 active: _filter == _ExecutionStepFilter.all,
-                onTap: () => setState(() => _filter = _ExecutionStepFilter.all),
+                onTap: () => _setFilter(_ExecutionStepFilter.all),
               ),
               const SizedBox(width: 4),
               _ModePill(
                 pillKey: const Key('shell.execution.filter.key'),
                 label: '关键节点',
                 active: _filter == _ExecutionStepFilter.key,
-                onTap: () => setState(() => _filter = _ExecutionStepFilter.key),
+                onTap: () => _setFilter(_ExecutionStepFilter.key),
               ),
               if (hasErrors) ...[
                 const SizedBox(width: 4),
@@ -567,15 +754,14 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                   pillKey: const Key('shell.execution.filter.errors'),
                   label: '仅报错',
                   active: _filter == _ExecutionStepFilter.errors,
-                  onTap: () =>
-                      setState(() => _filter = _ExecutionStepFilter.errors),
+                  onTap: () => _setFilter(_ExecutionStepFilter.errors),
                 ),
               ],
             ],
           ),
         ),
         Expanded(
-          child: filtered.isEmpty
+          child: !_hasFilteredSteps
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
@@ -589,66 +775,13 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                 )
               : Stack(
                   children: [
-                    ListView(
+                    ListView.builder(
                       key: const Key('shell.execution.liveList'),
                       controller: _liveScrollController,
                       padding: const EdgeInsets.fromLTRB(12, 2, 12, 16),
-                      children: [
-                        // Two-stage rhythm: while the ticket works every step
-                        // streams in order; once it settles the whole run folds
-                        // into one summary line that replays on tap.
-                        if (!isTicketWorking &&
-                            _filter == _ExecutionStepFilter.all)
-                          TicketSessionSummaryRow(
-                            text: ticketSessionSummaryLine(allActivities),
-                            expanded: _settledExpanded,
-                            onTap: () => setState(
-                              () => _settledExpanded = !_settledExpanded,
-                            ),
-                          ),
-                        AnimatedDisclosure(
-                          expanded:
-                              isTicketWorking ||
-                              _filter != _ExecutionStepFilter.all ||
-                              _settledExpanded,
-                          builder: (_) => TicketSessionStepNest(
-                            enabled:
-                                !isTicketWorking &&
-                                _filter == _ExecutionStepFilter.all,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                // An assignment can come back after another one
-                                // (role → worker → role), so only its first
-                                // segment keeps the plain key.
-                                for (final (gIdx, group) in groups.indexed) ...[
-                                  _buildSegmentHeader(
-                                    context,
-                                    group.assignmentId,
-                                    metaByAid[group.assignmentId],
-                                    segmentKey: Key(
-                                      seenAssignments.add(group.assignmentId)
-                                          ? 'shell.execution.segment.${group.assignmentId}'
-                                          : 'shell.execution.segment.${group.assignmentId}.${group.items.first.id}',
-                                    ),
-                                  ),
-                                  for (final (iIdx, act) in group.items.indexed)
-                                    TicketSessionStepRow(
-                                      activity: act,
-                                      live:
-                                          isTicketWorking &&
-                                          gIdx == groups.length - 1 &&
-                                          iIdx == group.items.length - 1,
-                                      monoFontFamily: widget.monoFontFamily,
-                                      monoFontSize: widget.monoFontSize,
-                                    ),
-                                  const SizedBox(height: 8),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                      itemCount: _timelineItems.length,
+                      itemBuilder: (context, index) =>
+                          _buildTimelineItem(context, _timelineItems[index]),
                     ),
                     if (!_autoFollow)
                       Positioned(
@@ -661,11 +794,8 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                           mainAxisSize: MainAxisSize.min,
                           onPress: () {
                             setState(() => _autoFollow = true);
-                            if (_liveScrollController.hasClients) {
-                              _liveScrollController.jumpTo(
-                                _liveScrollController.position.maxScrollExtent,
-                              );
-                            }
+                            _jumpToBottomNow();
+                            _scheduleScrollToBottom();
                           },
                           child: const Text('↓ 跟随最新'),
                         ),
@@ -675,6 +805,69 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
         ),
       ],
     );
+  }
+
+  Widget _wrapNested(
+    BuildContext context, {
+    required bool nested,
+    bool isFirstNested = false,
+    required Widget child,
+  }) {
+    if (!nested) return child;
+    return Padding(
+      padding: EdgeInsets.only(left: 7, top: isFirstNested ? 2 : 0),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(color: context.visualTokens.hairline, width: 1),
+          ),
+        ),
+        child: Padding(padding: const EdgeInsets.only(left: 13), child: child),
+      ),
+    );
+  }
+
+  Widget _buildTimelineItem(BuildContext context, _ExecutionTimelineItem item) {
+    return switch (item) {
+      _SummaryRowItem(:final text) => TicketSessionSummaryRow(
+        text: text,
+        expanded: _settledExpanded,
+        onTap: _toggleSettledExpanded,
+      ),
+      _SegmentHeaderItem(
+        :final assignmentId,
+        :final info,
+        :final segmentKey,
+        :final nested,
+        :final isFirstNested,
+      ) =>
+        _wrapNested(
+          context,
+          nested: nested,
+          isFirstNested: isFirstNested,
+          child: _buildSegmentHeader(
+            context,
+            assignmentId,
+            info,
+            segmentKey: segmentKey,
+          ),
+        ),
+      _StepRowItem(:final activity, :final live, :final nested) => _wrapNested(
+        context,
+        nested: nested,
+        child: TicketSessionStepRow(
+          activity: activity,
+          live: live,
+          monoFontFamily: widget.monoFontFamily,
+          monoFontSize: widget.monoFontSize,
+        ),
+      ),
+      _SegmentSpacerItem(:final nested) => _wrapNested(
+        context,
+        nested: nested,
+        child: const SizedBox(height: 8),
+      ),
+    };
   }
 
   Widget _buildSegmentHeader(

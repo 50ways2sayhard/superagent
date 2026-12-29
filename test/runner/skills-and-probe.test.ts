@@ -12,7 +12,7 @@ import {
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import { ScriptedAgent } from '../support/fakes.ts'
 
-test('E8 Skills: parseSkillFrontmatter, summarizeLocalSkill, readLocalSkillFile path-traversal guard, and Runner.reloadSkills', (t) => {
+test('E8 Skills: parseSkillFrontmatter, summarizeLocalSkill, readLocalSkillFile path-traversal guard, and Runner.reloadSkills', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'sa-e8-skills-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -30,11 +30,11 @@ test('E8 Skills: parseSkillFrontmatter, summarizeLocalSkill, readLocalSkillFile 
   assert.deepEqual(fm.frontmatter, { name: 'demo', description: 'Hello' })
   assert.equal(fm.body, 'Body text')
 
-  const discovered = discoverLocalSkills([
+  const discovered = await discoverLocalSkills([
     { path: skillsDir, bind: 'match', when: { capability: 'coder.high' } },
   ])
   assert.equal(discovered.length, 1)
-  const summary = summarizeLocalSkill(discovered[0])
+  const summary = await summarizeLocalSkill(discovered[0])
   assert.equal(summary.name, 'my-skills/alpha')
   assert.equal(summary.bind, 'match')
   assert.equal(summary.when?.capability, 'coder.high')
@@ -42,14 +42,14 @@ test('E8 Skills: parseSkillFrontmatter, summarizeLocalSkill, readLocalSkillFile 
   assert.deepEqual(summary.files, ['SKILL.md', 'refs/checklist.md'])
 
   // Valid reads work; traversal & absolute paths are blocked.
-  const okFile = readLocalSkillFile(discovered[0], 'refs/checklist.md')
+  const okFile = await readLocalSkillFile(discovered[0], 'refs/checklist.md')
   assert.ok(okFile)
   assert.equal(okFile.path, 'refs/checklist.md')
   assert.match(okFile.content, /Run typecheck/)
-  assert.equal(readLocalSkillFile(discovered[0], '../secret.txt'), null)
-  assert.equal(readLocalSkillFile(discovered[0], '../../secret.txt'), null)
-  assert.equal(readLocalSkillFile(discovered[0], join(root, 'secret.txt')), null)
-  assert.equal(readLocalSkillFile(discovered[0], 'missing.md'), null)
+  assert.equal(await readLocalSkillFile(discovered[0], '../secret.txt'), null)
+  assert.equal(await readLocalSkillFile(discovered[0], '../../secret.txt'), null)
+  assert.equal(await readLocalSkillFile(discovered[0], join(root, 'secret.txt')), null)
+  assert.equal(await readLocalSkillFile(discovered[0], 'missing.md'), null)
 
   // Runner.reloadSkills picks up newly added skill directory on disk.
   const runner = new Runner({
@@ -66,7 +66,7 @@ test('E8 Skills: parseSkillFrontmatter, summarizeLocalSkill, readLocalSkillFile 
     join(betaDir, 'SKILL.md'),
     '---\nname: beta\ndescription: Beta skill\n---\n# Beta\n',
   )
-  const reloaded = runner.reloadSkills()
+  const reloaded = await runner.reloadSkills()
   assert.equal(reloaded.length, 2)
   assert.ok(reloaded.some((s) => s.name === 'my-skills/beta' && s.description === 'Beta skill'))
 })
@@ -124,7 +124,7 @@ test('E8 Role-bound Skills: Runner.launch injects explicitly requested localSkil
     '---\nname: review\ndescription: Review workflow\n---\n# Review\n',
   )
 
-  const discovered = discoverLocalSkills([
+  const discovered = await discoverLocalSkills([
     { path: skillsDir, bind: 'match', when: { capability: 'reviewer.readonly' } },
   ])
 
@@ -159,7 +159,7 @@ test('E8 Role-bound Skills: Runner.launch injects explicitly requested localSkil
   )
 })
 
-test('Runner caches listSkills summaries until reloadSkills and protects against caller array mutations', (t) => {
+test('Runner caches listSkills summaries until reloadSkills and protects against caller array mutations', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'sa-skill-cache-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -171,7 +171,7 @@ test('Runner caches listSkills summaries until reloadSkills and protects against
     '---\nname: alpha\ndescription: Alpha v1\n---\n# Alpha v1\n',
   )
 
-  const discovered = discoverLocalSkills([{ path: skillsDir, bind: 'always' }])
+  const discovered = await discoverLocalSkills([{ path: skillsDir, bind: 'always' }])
   // Intentionally omit runnerConfigPath and localSkillConfigs to verify injected localSkills also refresh on reloadSkills.
   const runner = new Runner({
     agent: new ScriptedAgent(() => []),
@@ -209,14 +209,14 @@ test('Runner caches listSkills summaries until reloadSkills and protects against
   assert.equal(afterMutation.length, 1)
   assert.equal(afterMutation[0].name, 'cached-skills/alpha')
 
-  // reloadSkills clears caches unconditionally and observes disk changes.
-  const reloaded = runner.reloadSkills()
+  // reloadSkills refreshes caches asynchronously and observes disk changes.
+  const reloaded = await runner.reloadSkills()
   assert.equal(reloaded.length, 1)
   assert.equal(reloaded[0].description, 'Alpha v2')
   assert.deepEqual(reloaded[0].files, ['SKILL.md', 'extra.md'])
 })
 
-test('Runner.getSkillSummary avoids scanning unrelated skills and preserves first-entry precedence', (t) => {
+test('Runner.getSkillSummary serves precomputed snapshot without disk I/O and preserves first-entry precedence', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'sa-skill-single-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -234,19 +234,18 @@ test('Runner.getSkillSummary avoids scanning unrelated skills and preserves firs
     '---\nname: beta\ndescription: Beta v1\n---\nBETA_BODY\n',
   )
 
-  const discovered = discoverLocalSkills([{ path: skillsDir, bind: 'always' }])
+  const discovered = await discoverLocalSkills([{ path: skillsDir, bind: 'always' }])
   const runner = new Runner({
     agent: new ScriptedAgent(() => []),
     workRoot: join(root, 'work'),
     localSkills: discovered,
   })
 
-  // Cold lookup of alpha summarizes only alpha.
   const alpha1 = runner.getSkillSummary('local/alpha')
   assert.equal(alpha1?.description, 'Alpha v1')
   assert.equal(runner.getSkillSummary('local/unknown'), undefined)
 
-  // Update both skills on disk after alpha was cached; beta was never scanned yet.
+  // Update both skills on disk; getSkillSummary/listSkills serve precomputed snapshot without touching disk.
   writeFileSync(
     join(alphaDir, 'SKILL.md'),
     '---\nname: alpha\ndescription: Alpha v2\n---\nALPHA_BODY_V2\n',
@@ -256,13 +255,13 @@ test('Runner.getSkillSummary avoids scanning unrelated skills and preserves firs
     '---\nname: beta\ndescription: Beta v2\n---\nBETA_BODY_V2\n',
   )
 
-  // Alpha stays cached at v1; beta reads v2 from disk proving alpha lookup did not scan beta.
   assert.equal(runner.getSkillSummary('local/alpha')?.description, 'Alpha v1')
-  assert.equal(runner.getSkillSummary('local/beta')?.description, 'Beta v2')
+  assert.equal(runner.getSkillSummary('local/beta')?.description, 'Beta v1')
 
-  // Subsequent listSkills reuses per-skill cached entries.
+  // Reload updates both summaries asynchronously.
+  await runner.reloadSkills()
   const listed = runner.listSkills()
-  assert.equal(listed.find((s) => s.name === 'local/alpha')?.description, 'Alpha v1')
+  assert.equal(listed.find((s) => s.name === 'local/alpha')?.description, 'Alpha v2')
   assert.equal(listed.find((s) => s.name === 'local/beta')?.description, 'Beta v2')
 
   // Duplicate skill names preserve first-entry precedence for getSkillSummary and readSkillFile.
@@ -281,8 +280,9 @@ test('Runner.getSkillSummary avoids scanning unrelated skills and preserves firs
       { name: 'dup', version: 'local', dir: dup2Dir, bind: 'always', report: 'none' },
     ],
   })
+  await dupRunner.reloadSkills()
   assert.equal(dupRunner.getSkillSummary('dup')?.description, 'First')
-  assert.match(dupRunner.readSkillFile('dup', 'SKILL.md')?.content ?? '', /FIRST_BODY/)
+  assert.match((await dupRunner.readSkillFile('dup', 'SKILL.md'))?.content ?? '', /FIRST_BODY/)
   assert.deepEqual(
     dupRunner.listSkills().map((s) => s.description),
     ['First', 'Second'],

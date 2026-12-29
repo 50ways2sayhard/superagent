@@ -47,6 +47,37 @@ class _ForbiddenDebugTransport extends FakeTransport {
   }
 }
 
+class _IsolatedFailureDebugTransport extends FakeTransport {
+  _IsolatedFailureDebugTransport({this.onDebugQueues, this.onDebugJournal});
+
+  final Future<DebugQueuesView> Function()? onDebugQueues;
+  final Future<DebugJournalView> Function()? onDebugJournal;
+
+  @override
+  Future<DebugQueuesView> debugQueues({
+    String queue = 'all',
+    String state = 'all',
+    int limit = 30,
+  }) async {
+    if (onDebugQueues != null) return onDebugQueues!();
+    return super.debugQueues(queue: queue, state: state, limit: limit);
+  }
+
+  @override
+  Future<DebugJournalView> debugJournal({
+    String? kindPrefix,
+    String? ticketId,
+    int limit = 40,
+  }) async {
+    if (onDebugJournal != null) return onDebugJournal!();
+    return super.debugJournal(
+      kindPrefix: kindPrefix,
+      ticketId: ticketId,
+      limit: limit,
+    );
+  }
+}
+
 void main() {
   group('InsightsBloc debug diagnostics', () {
     test('admin connect loads doctor, queues, journal, supports prefix filter and bundle export', () async {
@@ -313,9 +344,54 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
+          find.byKey(const Key('shell.observability.subTabs')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.tab.overview')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.tab.health')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.tab.diagnostics')),
+          findsOneWidget,
+        );
+
+        // Switch to Health & Doctor tab.
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.health')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
           find.byKey(const Key('shell.observability.doctorCard')),
           findsOneWidget,
         );
+        expect(find.textContaining('SQLite ok'), findsOneWidget);
+
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.exportBundleMd')),
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.observability.exportBundleMd')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(copiedText, contains('Diagnostic Bundle'));
+        expect(
+          find.byKey(const Key('shell.observability.bundleCopiedHint')),
+          findsOneWidget,
+        );
+
+        // Switch to Queues & Event Journal tab.
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.diagnostics')),
+        );
+        await tester.pumpAndSettle();
+
         expect(
           find.byKey(const Key('shell.observability.queuesCard')),
           findsOneWidget,
@@ -324,7 +400,6 @@ void main() {
           find.byKey(const Key('shell.observability.journalSection')),
           findsOneWidget,
         );
-        expect(find.textContaining('SQLite ok'), findsOneWidget);
         expect(find.text('外部同步 / 消息投递队列监控'), findsOneWidget);
         expect(
           find.text(
@@ -339,18 +414,631 @@ void main() {
         expect(find.textContaining('#7 · 创建工单 · T-101'), findsOneWidget);
         expect(find.textContaining('ticket.created'), findsNothing);
         expect(find.textContaining('timeout'), findsOneWidget);
+      },
+    );
 
-        await tester.ensureVisible(
-          find.byKey(const Key('shell.observability.exportBundleMd')),
+    testWidgets(
+      'Overview tab displays total ticket count and expands past 10 rows',
+      (tester) async {
+        final tickets = List<TicketUsageItem>.generate(
+          14,
+          (i) => TicketUsageItem(
+            ticketId: 'T-${100 + i}',
+            title: '工单 ${i + 1}',
+            runs: i + 1,
+            inputTokens: 1000,
+            outputTokens: 500,
+            costUsd: (14 - i) * 0.01,
+            durationMs: 5000,
+          ),
         );
-        await tester.tap(
-          find.byKey(const Key('shell.observability.exportBundleMd')),
+        final transport = FakeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final insights = InsightsBloc(connection: conn);
+        final layout = ShellLayoutCubit();
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          await layout.close();
+          await insights.close();
+          await detail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+              BlocProvider.value(value: insights),
+              BlocProvider.value(value: layout),
+            ],
+            child: MaterialApp(
+              builder: (context, child) =>
+                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+              home: Scaffold(
+                body: ObservabilityStage(
+                  conn: const HubConnectionState(
+                    phase: HubConnectionPhase.connected,
+                    hubUrl: 'http://localhost:7788',
+                    token: 'tok-alice',
+                    user: HubUser(login: 'alice', admin: true),
+                  ),
+                  insights: InsightsState(
+                    hasLoaded: true,
+                    usage: UsageSummaryView(
+                      runs: 105,
+                      inputTokens: 14000,
+                      outputTokens: 7000,
+                      costUsd: 1.05,
+                      durationMs: 70000,
+                      tickets: tickets,
+                    ),
+                  ),
+                  scrollController: scrollController,
+                ),
+              ),
+            ),
+          ),
         );
         await tester.pumpAndSettle();
 
-        expect(copiedText, contains('Diagnostic Bundle'));
+        expect(find.text('按工单消耗排行（共 14 个）'), findsOneWidget);
         expect(
-          find.byKey(const Key('shell.observability.bundleCopiedHint')),
+          find.byKey(const Key('shell.observability.ticketUsage.T-100')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.ticketUsage.T-113')),
+          findsNothing,
+        );
+
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.toggleAllTickets')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.toggleAllTickets')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.ticketUsage.T-113')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.observability.ticketUsage.T-113')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'non-admin hides Queues & Event Journal tab and admin debug controls, and Health tab shows anomaly badge',
+      (tester) async {
+        final transport = _ForbiddenDebugTransport(
+          user: const HubUser(login: 'bob', admin: false),
+        );
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final insights = InsightsBloc(connection: conn);
+        final layout = ShellLayoutCubit();
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          await layout.close();
+          await insights.close();
+          await detail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+              BlocProvider.value(value: insights),
+              BlocProvider.value(value: layout),
+            ],
+            child: MaterialApp(
+              builder: (context, child) =>
+                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+              home: Scaffold(
+                body: ObservabilityStage(
+                  conn: const HubConnectionState(
+                    phase: HubConnectionPhase.connected,
+                    hubUrl: 'http://localhost:7788',
+                    token: 'tok-bob',
+                    user: HubUser(login: 'bob', admin: false),
+                    hubStatus: HubStatus(
+                      code: 1,
+                      items: [
+                        HubStatusItem(
+                          kind: 'assignment_silent',
+                          ticketId: 'T-202',
+                          reason: 'silent > 5m',
+                        ),
+                      ],
+                    ),
+                  ),
+                  insights: const InsightsState(hasLoaded: true),
+                  scrollController: scrollController,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.observability.tab.overview')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.tab.health')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.tab.diagnostics')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.healthAnomalyBadge')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.observability.healthAnomalyBadge')),
+            matching: find.text('1'),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.observability.tab.health')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.observability.doctorCard')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.debugRefresh')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.queuesCard')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.journalSection')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'Queues & Event Journal tab supports filtering, pagination beyond 10/20 rows, and expanding journal metadata',
+      (tester) async {
+        final manyEffects = List<DebugQueueItemView>.generate(
+          25,
+          (i) => DebugQueueItemView(
+            queue: 'effect',
+            id: i + 1,
+            state: i.isEven ? 'dead' : 'retrying',
+            kind: 'relay',
+            ticketId: 'T-${200 + i}',
+            attempts: 2,
+          ),
+        );
+        final manyOutbox = List<DebugQueueItemView>.generate(
+          5,
+          (i) => DebugQueueItemView(
+            queue: 'outbox',
+            id: 100 + i,
+            state: 'pending',
+            kind: 'role_card',
+            ticketId: 'T-300',
+            attempts: 1,
+          ),
+        );
+        final manyJournalEntries = List<TraceEntryView>.generate(
+          45,
+          (i) => TraceEntryView(
+            seq: i + 1,
+            at: 1000 + i * 10,
+            kind: i == 0 ? 'ticket.created' : 'assignment.started',
+            ticketId: i < 25 ? 'T-101' : 'T-999',
+            data: i == 0
+                ? const {
+                    'k1': 'v1',
+                    'k2': 'v2',
+                    'k3': 'v3',
+                    'k4': 'v4',
+                    'k5': 'hidden_until_expanded',
+                    'k6': 'sixth_metadata_field',
+                  }
+                : {'index': '$i'},
+          ),
+        );
+
+        final transport = FakeTransport()
+          ..currentDebugQueues = DebugQueuesView(
+            effectCounts: const DebugQueueCountsView(
+              pending: 0,
+              retrying: 12,
+              dead: 13,
+            ),
+            outboxCounts: const DebugQueueCountsView(
+              pending: 5,
+              retrying: 0,
+              dead: 0,
+            ),
+            effects: manyEffects,
+            outbox: manyOutbox,
+          )
+          ..currentDebugJournal = DebugJournalView(
+            total: manyJournalEntries.length,
+            limit: 40,
+            entries: manyJournalEntries,
+          );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final insights = InsightsBloc(connection: conn);
+        final layout = ShellLayoutCubit();
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          await layout.close();
+          await insights.close();
+          await detail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://localhost:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await _until(insights, (s) => !s.isLoading && s.debugQueues != null);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+              BlocProvider.value(value: insights),
+              BlocProvider.value(value: layout),
+            ],
+            child: MaterialApp(
+              builder: (context, child) =>
+                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+              home: Scaffold(
+                body: BlocBuilder<InsightsBloc, InsightsState>(
+                  builder: (context, state) => ObservabilityStage(
+                    conn: conn.state,
+                    insights: state,
+                    scrollController: scrollController,
+                    initialTab: ObservabilitySubTab.diagnostics,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Queue items past row 10 are visible without silent truncation.
+        expect(
+          find.byKey(const Key('shell.observability.queueItem.effect.15')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.queuesLoadMore')),
+          findsOneWidget,
+        );
+
+        // Load more queues -> increases limit from 20 to 40, revealing item 25.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.queuesLoadMore')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.queuesLoadMore')),
+        );
+        await tester.pumpAndSettle();
+        expect(insights.state.debugQueuesLimit, 40);
+        expect(
+          find.byKey(const Key('shell.observability.queueItem.effect.25')),
+          findsOneWidget,
+        );
+
+        // Filter queues by queue=effect and state=dead.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.queueFilter.effect')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.queueFilter.effect')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.queueStateFilter.dead')),
+        );
+        await tester.pumpAndSettle();
+        expect(transport.calls, contains('debug/queues:effect:dead'));
+        expect(
+          find.byKey(const Key('shell.observability.queueItem.outbox.100')),
+          findsNothing,
+        );
+
+        // Journal entries past row 20 are rendered (initial limit 40), and load more unlocks row 45.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.journalEntry.25')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.observability.journalEntry.25')),
+          findsOneWidget,
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.journalLoadMore')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.observability.journalLoadMore')),
+        );
+        await tester.pumpAndSettle();
+        expect(insights.state.debugJournalLimit, 80);
+        expect(
+          find.byKey(const Key('shell.observability.journalEntry.45')),
+          findsOneWidget,
+        );
+
+        // Expand journal entry #1 to reveal keys past take(4).
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.journalEntry.toggle.1')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('hidden_until_expanded'), findsNothing);
+        await tester.tap(
+          find.byKey(const Key('shell.observability.journalEntry.toggle.1')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.observability.journalEntry.details.1')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('hidden_until_expanded'), findsOneWidget);
+        expect(find.textContaining('sixth_metadata_field'), findsOneWidget);
+
+        // Filter journal by ticketId.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.journalTicketFilter')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.observability.journalTicketFilter')),
+          'T-999',
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.observability.journalTicketApply')),
+        );
+        await tester.pumpAndSettle();
+        expect(insights.state.debugJournalTicketId, 'T-999');
+        expect(
+          find.byKey(const Key('shell.observability.journalEntry.1')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.journalEntry.26')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Queues and Journal show loading skeletons while fetching and AsyncErrorCard with working retry on isolated RPC failures',
+      (tester) async {
+        var queuesCalls = 0;
+        var journalCalls = 0;
+        final transport = _IsolatedFailureDebugTransport(
+          onDebugQueues: () async {
+            queuesCalls++;
+            if (queuesCalls == 1) {
+              throw const SuperAgentApiException(500, 'queues rpc down');
+            }
+            return const DebugQueuesView(
+              effectCounts: DebugQueueCountsView(
+                pending: 1,
+                retrying: 0,
+                dead: 0,
+              ),
+              effects: [
+                DebugQueueItemView(
+                  queue: 'effect',
+                  id: 42,
+                  state: 'pending',
+                  kind: 'launch',
+                ),
+              ],
+            );
+          },
+          onDebugJournal: () async {
+            journalCalls++;
+            if (journalCalls == 1) {
+              throw const SuperAgentApiException(502, 'journal rpc down');
+            }
+            return const DebugJournalView(
+              total: 1,
+              limit: 40,
+              entries: [
+                TraceEntryView(
+                  seq: 99,
+                  at: 5000,
+                  kind: 'ticket.created',
+                  ticketId: 'T-500',
+                ),
+              ],
+            );
+          },
+        );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final insights = InsightsBloc(connection: conn);
+        final layout = ShellLayoutCubit();
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          await layout.close();
+          await insights.close();
+          await detail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        // 1. Verify loading skeletons when debug queues & journal are loading with null data.
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+              BlocProvider.value(value: insights),
+              BlocProvider.value(value: layout),
+            ],
+            child: MaterialApp(
+              builder: (context, child) =>
+                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+              home: Scaffold(
+                body: ObservabilityStage(
+                  conn: const HubConnectionState(
+                    phase: HubConnectionPhase.connected,
+                    hubUrl: 'http://localhost:7788',
+                    token: 'tok-alice',
+                    user: HubUser(login: 'alice', admin: true),
+                  ),
+                  insights: const InsightsState(
+                    isLoading: true,
+                    isDebugQueuesLoading: true,
+                    isDebugJournalLoading: true,
+                  ),
+                  scrollController: scrollController,
+                  initialTab: ObservabilitySubTab.diagnostics,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.observability.queuesCard.loading')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.journalSection.loading')),
+          findsOneWidget,
+        );
+
+        // 2. Connect with failing queues & journal RPCs while Doctor succeeds.
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://localhost:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await _until(insights, (s) => s.hasLoaded && !s.isLoading);
+        expect(insights.state.debugDoctor, isNotNull);
+        expect(insights.state.debugQueuesError, isNotNull);
+        expect(insights.state.debugJournalError, isNotNull);
+        expect(insights.state.debugError, isNotNull);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+              BlocProvider.value(value: insights),
+              BlocProvider.value(value: layout),
+            ],
+            child: MaterialApp(
+              builder: (context, child) =>
+                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+              home: Scaffold(
+                body: BlocBuilder<InsightsBloc, InsightsState>(
+                  builder: (context, state) => ObservabilityStage(
+                    conn: conn.state,
+                    insights: state,
+                    scrollController: scrollController,
+                    initialTab: ObservabilitySubTab.diagnostics,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.observability.queuesCard.error')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.observability.journalSection.error')),
+          findsOneWidget,
+        );
+
+        // Retry queues -> recovers independently while journal error remains.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.queuesRetry')),
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.observability.queuesRetry')),
+        );
+        await tester.pumpAndSettle();
+        expect(insights.state.debugQueuesError, isNull);
+        expect(insights.state.debugJournalError, isNotNull);
+        expect(
+          find.byKey(const Key('shell.observability.queueItem.effect.42')),
+          findsOneWidget,
+        );
+
+        // Retry journal -> recovers as well.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.observability.journalRetry')),
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.observability.journalRetry')),
+        );
+        await tester.pumpAndSettle();
+        expect(insights.state.debugJournalError, isNull);
+        expect(insights.state.debugError, isNull);
+        expect(
+          find.byKey(const Key('shell.observability.journalEntry.99')),
           findsOneWidget,
         );
       },

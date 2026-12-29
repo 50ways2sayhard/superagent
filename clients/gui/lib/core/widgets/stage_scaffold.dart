@@ -2,8 +2,119 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'live_status_region.dart';
 import 'search_result_status.dart';
 import 'semantic_heading.dart';
+
+/// Primary creation action displayed in [StageHeader].
+class StageHeaderAction {
+  final Key? key;
+  final String label;
+  final VoidCallback? onPress;
+  final IconData icon;
+
+  const StageHeaderAction({
+    this.key,
+    required this.label,
+    required this.onPress,
+    this.icon = FLucideIcons.plus,
+  });
+}
+
+/// Shared stage header with consistent title, optional count, optional
+/// subtitle, primary creation CTA (`FButtonVariant.primary`,
+/// `FButtonSizeVariant.sm`, `FLucideIcons.plus` prefix), and optional overflow
+/// menu. Wraps cleanly at narrow widths without clipping.
+class StageHeader extends StatelessWidget {
+  final String title;
+  final Key? titleKey;
+  final String? subtitle;
+  final int? itemCount;
+  final String Function(int count)? itemCountFormatter;
+  final StageHeaderAction? primaryAction;
+  final Widget? overflowMenu;
+  final TextStyle? titleStyle;
+
+  const StageHeader({
+    super.key,
+    required this.title,
+    this.titleKey,
+    this.subtitle,
+    this.itemCount,
+    this.itemCountFormatter,
+    this.primaryAction,
+    this.overflowMenu,
+    this.titleStyle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final displayTitle = itemCount == null
+        ? title
+        : (itemCountFormatter != null
+              ? '$title${itemCountFormatter!(itemCount!)}'
+              : '$title（$itemCount）');
+    final effectiveTitleStyle =
+        titleStyle ??
+        theme.typography.body.lg.copyWith(
+          fontWeight: FontWeight.w600,
+          color: tokens.textPrimary,
+        );
+
+    final hasActions = primaryAction != null || overflowMenu != null;
+    final trimmedSubtitle = subtitle?.trim();
+    final hasSubtitle = trimmedSubtitle != null && trimmedSubtitle.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              Text(displayTitle, key: titleKey, style: effectiveTitleStyle),
+              if (hasActions)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (primaryAction != null)
+                      FButton(
+                        key: primaryAction!.key,
+                        variant: FButtonVariant.primary,
+                        size: FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        prefix: Icon(primaryAction!.icon, size: 14),
+                        onPress: primaryAction!.onPress,
+                        child: Text(primaryAction!.label),
+                      ),
+                    if (primaryAction != null && overflowMenu != null)
+                      const SizedBox(width: 6),
+                    ?overflowMenu,
+                  ],
+                ),
+            ],
+          ),
+        ),
+        if (hasSubtitle) ...[
+          const SizedBox(height: 4),
+          Text(
+            trimmedSubtitle,
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
 
 /// Shared scrollable shell for secondary stages (`maxWidth: 920`, centered,
 /// consistent padding) so Projects, Roles/Fleet, Decisions, and Observability
@@ -73,6 +184,73 @@ class StageReadOnlyBanner extends StatelessWidget {
         style: theme.typography.body.xs.copyWith(
           color: theme.colors.mutedForeground,
         ),
+      ),
+    );
+  }
+}
+
+/// Consistent warning banner for degraded or unsupported Hub capabilities.
+/// Wraps only the message text in [LiveStatusRegion] so interactive retry
+/// controls remain accessible outside `excludeSemantics: true`.
+class StageWarningBanner extends StatelessWidget {
+  final String message;
+  final VoidCallback? onRetry;
+  final String retryLabel;
+  final Key? retryKey;
+
+  const StageWarningBanner({
+    super.key,
+    required this.message,
+    this.onRetry,
+    this.retryLabel = '重新检测',
+    this.retryKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: tokens.statusWarningSurface,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        border: Border.all(color: tokens.statusWarningBorder),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            FLucideIcons.triangleAlert,
+            size: 15,
+            color: tokens.statusWarning,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: LiveStatusRegion(
+              label: message,
+              kind: LiveStatusKind.alert,
+              child: Text(
+                message,
+                style: theme.typography.body.xs.copyWith(
+                  color: tokens.statusWarning,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+          if (onRetry != null) ...[
+            const SizedBox(width: 8),
+            FButton(
+              key: retryKey,
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: onRetry,
+              child: Text(retryLabel),
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -303,7 +303,7 @@ export interface ClientApiDeps {
   readPluginInstallLog?(
     id: string,
     opts?: { tailBytes?: number },
-  ): {
+  ): Promise<{
     ok: boolean
     status?: number
     error?: string
@@ -311,7 +311,7 @@ export interface ClientApiDeps {
     logPath?: string
     content: string
     truncated: boolean
-  }
+  }>
   beginIntegrationAuth?(input: {
     id: string
     mode?: IntegrationAuthMode
@@ -372,8 +372,8 @@ export interface ClientApiDeps {
     | { ok: true; noticeId: string; deduped?: boolean }
     | { ok: false; status: number; error: string }
   listSkills?(): LocalSkillSummary[]
-  readSkillFile?(name: string, relPath: string): SkillFileContent | null
-  reloadSkills?(by: string): LocalSkillSummary[]
+  readSkillFile?(name: string, relPath: string): Promise<SkillFileContent | null>
+  reloadSkills?(by: string): Promise<LocalSkillSummary[]>
   probeRuntimes?(): Promise<RuntimeProbeResult[]>
   setTicketDeps?(
     ticketId: string,
@@ -895,6 +895,8 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
   if (!String(b.text ?? '').trim() && !Array.isArray(b.images)) return fail(400, 'text is empty')
   const req = resolveRequestId(b.requestId)
   if (!req.ok) return fail(400, req.error)
+  const sched = parseTaskScheduleArgs(d, user, { role: b.role })
+  if (!sched.ok) return fail(400, sched.error)
   const placement = d.queries.getTicketPlacement(ticketId)
   if (!user.admin && placement?.initiator !== user.login) {
     return fail(403, 'only the person who asked or an admin can reply to this ticket')
@@ -931,6 +933,7 @@ export async function submitClientReply(d: ClientApiDeps, user: User, b: any) {
       text: b.text,
       thread,
       ...(placement?.scope ? { scope: placement.scope } : {}),
+      ...(sched.role ? { role: sched.role } : {}),
       to,
       ...replyMeta,
     },

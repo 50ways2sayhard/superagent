@@ -430,6 +430,296 @@ void main() {
         ['bot-b'],
       );
     });
+
+    test('projects, roles, executors, cron, and hooks match qualifiers and build facets', () {
+      const projects = [
+        ProjectView(
+          id: 'prj_1',
+          name: 'acme/app',
+          kind: 'local',
+          path: '/work/acme',
+          ownerRole: 'coder',
+          description: 'Frontend app',
+        ),
+        ProjectView(
+          id: 'prj_2',
+          name: 'beta/api',
+          kind: 'git',
+          gitUrl: 'https://github.com/beta/api.git',
+          branch: 'main',
+        ),
+      ];
+      expect(
+        projects
+            .where(
+              (p) => matchesProjectSearchQuery(
+                parseProjectSearchQuery('kind:git branch:main'),
+                p,
+              ),
+            )
+            .map((p) => p.name),
+        ['beta/api'],
+      );
+      expect(
+        projects
+            .where(
+              (p) => matchesProjectSearchQuery(
+                parseProjectSearchQuery('owner:coder is:owned'),
+                p,
+              ),
+            )
+            .map((p) => p.name),
+        ['acme/app'],
+      );
+      final projectFacets = buildProjectSearchFacets(projects);
+      expect(projectFacets.countFor('kind', 'local'), 1);
+      expect(projectFacets.countFor('kind', 'git'), 1);
+      expect(projectFacets.countFor('owner', 'coder'), 1);
+      expect(projectFacets.countFor('is', 'unowned'), 1);
+
+      const roles = [
+        RoleView(
+          name: 'coder',
+          prompt: 'Write clean code',
+          providerKind: 'approved_saas',
+          providerName: 'anthropic',
+          modelId: 'claude-sonnet',
+          collaboration: 'delegate',
+          workers: ['claude-local'],
+          skills: ['tdd'],
+          mcpServers: ['docs'],
+        ),
+        RoleView(
+          name: 'reviewer',
+          prompt: 'Review PRs',
+          providerKind: 'approved_saas',
+          providerName: 'openai',
+          modelId: 'gpt-5',
+          collaboration: 'solo',
+        ),
+      ];
+      expect(
+        roles
+            .where(
+              (r) => matchesRoleSearchQuery(
+                parseRoleSearchQuery(
+                  'collaboration:委派协同 executor:claude-local',
+                ),
+                r,
+              ),
+            )
+            .map((r) => r.name),
+        ['coder'],
+      );
+      expect(
+        roles
+            .where(
+              (r) => matchesRoleSearchQuery(
+                parseRoleSearchQuery('provider:openai -skill:tdd'),
+                r,
+              ),
+            )
+            .map((r) => r.name),
+        ['reviewer'],
+      );
+      final roleFacets = buildRoleSearchFacets(roles);
+      expect(roleFacets.countFor('collaboration', 'delegate'), 1);
+      expect(roleFacets.countFor('executor', 'claude-local'), 1);
+      expect(roleFacets.countFor('provider', 'openai'), 1);
+
+      const profiles = [
+        FleetProfileView(
+          id: 'claude-local',
+          agent: 'claude_code',
+          providerKind: 'approved_saas',
+          providerName: 'anthropic',
+          capabilities: ['tools:write', 'network:git'],
+          satisfies: ['coder.high'],
+        ),
+        FleetProfileView(
+          id: 'codex-local',
+          agent: 'codex',
+          providerKind: 'approved_saas',
+          providerName: 'openai',
+          capabilities: ['tools:write'],
+          satisfies: ['coder.fast'],
+        ),
+      ];
+      expect(
+        profiles
+            .where(
+              (p) => matchesExecutorSearchQuery(
+                parseExecutorSearchQuery('agent:codex provider:openai'),
+                p,
+              ),
+            )
+            .map((p) => p.id),
+        ['codex-local'],
+      );
+      expect(
+        profiles
+            .where(
+              (p) => matchesExecutorSearchQuery(
+                parseExecutorSearchQuery('capability:network:git'),
+                p,
+              ),
+            )
+            .map((p) => p.id),
+        ['claude-local'],
+      );
+      final executorFacets = buildExecutorSearchFacets(profiles);
+      expect(executorFacets.countFor('agent', 'claude_code'), 1);
+      expect(executorFacets.countFor('capability', 'tools:write'), 2);
+
+      const cronJobs = [
+        CronJobView(
+          job: 'daily-sync',
+          enabled: true,
+          targetKind: 'ticket',
+          role: 'coder',
+          project: 'acme/app',
+          prompt: 'Sync repos',
+        ),
+        CronJobView(
+          job: 'weekly-brief',
+          enabled: false,
+          targetKind: 'main',
+          prompt: 'Summarize progress',
+        ),
+      ];
+      expect(
+        cronJobs
+            .where(
+              (j) => matchesCronSearchQuery(
+                parseCronSearchQuery('status:enabled target:ticket role:coder'),
+                j,
+              ),
+            )
+            .map((j) => j.job),
+        ['daily-sync'],
+      );
+      expect(
+        cronJobs
+            .where(
+              (j) => matchesCronSearchQuery(
+                parseCronSearchQuery('status:disabled target:主会话'),
+                j,
+              ),
+            )
+            .map((j) => j.job),
+        ['weekly-brief'],
+      );
+      final cronFacets = buildCronSearchFacets(cronJobs);
+      expect(cronFacets.countFor('status', 'enabled'), 1);
+      expect(cronFacets.countFor('status', 'disabled'), 1);
+      expect(cronFacets.countFor('target', 'main'), 1);
+
+      const hooks = [
+        HookConfigView(
+          id: 'clean-proj',
+          name: '项目清理',
+          enabled: true,
+          scope: 'project',
+          projectId: 'prj_1',
+          project: 'acme/app',
+          on: ['plan.completed'],
+          action: HookCommandActionView(command: './clean.sh'),
+        ),
+        HookConfigView(
+          id: 'global-audit',
+          name: '全局审计',
+          enabled: false,
+          scope: 'global',
+          on: ['plan.cancelled'],
+          action: HookCommandActionView(command: './audit.sh'),
+        ),
+      ];
+      const hookRuns = [
+        HookRunView(
+          id: 'hr_1',
+          hookId: 'clean-proj',
+          hookName: '项目清理',
+          sourceScope: 'project',
+          event: 'plan.completed',
+          entityId: '1',
+          planSlug: 'rollout-v2',
+          project: 'acme/app',
+          command: './clean.sh',
+          cwd: '/work/acme',
+          status: 'failed',
+          error: 'permission denied',
+        ),
+        HookRunView(
+          id: 'hr_2',
+          hookId: 'global-audit',
+          hookName: '全局审计',
+          sourceScope: 'global',
+          event: 'plan.cancelled',
+          entityId: '2',
+          planSlug: 'cleanup-v1',
+          command: './audit.sh',
+          cwd: '/work',
+          status: 'succeeded',
+        ),
+      ];
+      expect(
+        hooks
+            .where(
+              (h) => matchesHookSearchQuery(
+                parseHookSearchQuery('scope:project status:enabled'),
+                h,
+              ),
+            )
+            .map((h) => h.id),
+        ['clean-proj'],
+      );
+      expect(
+        hooks
+            .where(
+              (h) => matchesHookSearchQuery(
+                parseHookSearchQuery('scope:global'),
+                h,
+              ),
+            )
+            .map((h) => h.id),
+        ['global-audit'],
+      );
+      expect(
+        hookRuns
+            .where(
+              (r) => matchesHookRunSearchQuery(
+                parseHookSearchQuery('status:failed'),
+                r,
+              ),
+            )
+            .map((r) => r.id),
+        ['hr_1'],
+      );
+      expect(
+        hookRuns
+            .where(
+              (r) => matchesHookRunSearchQuery(
+                parseHookSearchQuery('plan:rollout-v2'),
+                r,
+              ),
+            )
+            .map((r) => r.id),
+        ['hr_1'],
+      );
+      expect(
+        hookRuns
+            .where(
+              (r) => matchesHookRunSearchQuery(parseHookSearchQuery('全局审计'), r),
+            )
+            .map((r) => r.id),
+        ['hr_2'],
+      );
+      final hookFacets = buildHookSearchFacets(hooks, hookRuns);
+      expect(hookFacets.countFor('scope', 'project'), 2);
+      expect(hookFacets.countFor('scope', 'global'), 2);
+      expect(hookFacets.countFor('status', 'failed'), 1);
+      expect(hookFacets.countFor('plan', 'rollout-v2'), 1);
+    });
   });
 
   testWidgets(

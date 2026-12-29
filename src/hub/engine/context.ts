@@ -21,8 +21,10 @@ import {
   getTicketChannel,
   getTicketFollows,
   getTicketLifecycle,
+  getTicketMeta,
   getTicketPlacementRaw,
   isTicketLive,
+  listTicketChannelsByIds,
   markTicketArchived,
   markTicketEnded,
   updateTicketFollows,
@@ -31,6 +33,7 @@ import {
   type FollowedThread,
   type TicketPlacement,
 } from '../repos/tickets.ts'
+import { findProjectByRef, projectWorkspaceOf } from '../shared/projects.ts'
 import { loadTriggerById } from '../repos/triggers.ts'
 import type { RoleCard, RoleSessions } from '../orchestration/roles.ts'
 import type { ProjectConfig, RoleConfig, Settings, Timing } from '../../config/defaults.ts'
@@ -186,6 +189,13 @@ export function ticketChannel(c: Ctx, ticketId: string): ChannelAddress {
   return getTicketChannel(c.db, ticketId)
 }
 
+export function ticketChannels(
+  c: Pick<Ctx, 'db'>,
+  ticketIds: readonly string[],
+): Map<string, ChannelAddress> {
+  return listTicketChannelsByIds(c.db, ticketIds)
+}
+
 export function ticketFollows(c: Ctx, ticketId: string): FollowedThread[] {
   return getTicketFollows(c.db, ticketId)
 }
@@ -228,6 +238,30 @@ export function archiveTicketRecord(c: Ctx, ticketId: string, info: ArchivedInfo
   if (changed) {
     for (const unlockedId of unlockDependentTickets(c, ticketId)) {
       notePhase(c, unlockedId)
+    }
+    if (c.executor.cleanupWorkspace) {
+      const meta = getTicketMeta(c.db, ticketId)
+      const p = ticketPlacement(c, ticketId)
+      if (meta?.shortName) {
+        const project =
+          p && (p.projectId || p.project)
+            ? findProjectByRef(c.projects, { id: p.projectId, name: p.project })
+            : undefined
+        const workspace = p?.workspace ?? (project ? projectWorkspaceOf(project) : undefined)
+        void Promise.resolve(
+          c.executor.cleanupWorkspace({
+            ticketId,
+            shortName: meta.shortName,
+            ...(workspace ? { workspace } : {}),
+          }),
+        ).catch((err) => {
+          c.log?.({
+            event: 'worktree.cleanup_error',
+            ticketId,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        })
+      }
     }
   }
 }

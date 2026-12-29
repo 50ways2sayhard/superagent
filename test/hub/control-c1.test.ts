@@ -652,21 +652,21 @@ test('C1 read-only tools: historical/archived ticket search & diagnostics, statu
   assert.equal(execProbe.ok, true)
 
   // sa_settings(get / list_models / list_skills)
-  const settingsRes = ctrl.settings(tid, { action: 'get' }) as {
+  const settingsRes = (await ctrl.settings(tid, { action: 'get' })) as {
     ok: boolean
     autoArchiveDays: number
   }
   assert.equal(settingsRes.ok, true)
   assert.equal(typeof settingsRes.autoArchiveDays, 'number')
 
-  const modelsRes = ctrl.settings(tid, { action: 'list_models' }) as {
+  const modelsRes = (await ctrl.settings(tid, { action: 'list_models' })) as {
     ok: boolean
     providers: { id: string }[]
   }
   assert.equal(modelsRes.ok, true)
   assert.equal(modelsRes.providers[0].id, 'anthropic')
 
-  const skillsRes = ctrl.settings(tid, { action: 'list_skills' }) as {
+  const skillsRes = (await ctrl.settings(tid, { action: 'list_skills' })) as {
     ok: boolean
     skills: unknown[]
   }
@@ -742,7 +742,7 @@ test('ticket control helpers: 501/404/403/409 mapping, reopen DB guard, and rece
         getAutoArchiveDays: () => 14,
         listCronJobs: () => [],
         listSkills: () => [],
-        readSkillFile: () => null,
+        readSkillFile: async () => null,
         proposals,
         ...overrides,
       })

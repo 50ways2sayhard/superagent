@@ -671,7 +671,7 @@ export interface Hub extends Inspector {
   }): Promise<PluginInstallResult>
   removePlugin(input: { id: string; force?: boolean }): Promise<PluginRemoveResult>
   reloadPlugin(id: string): Promise<PluginReloadResult>
-  readPluginInstallLog(id: string, opts?: { tailBytes?: number }): PluginLogsResult
+  readPluginInstallLog(id: string, opts?: { tailBytes?: number }): Promise<PluginLogsResult>
   beginIntegrationAuth(input: {
     id: string
     mode?: IntegrationAuthMode
@@ -739,8 +739,8 @@ export interface Hub extends Inspector {
     | { ok: true; noticeId: string; deduped?: boolean }
     | { ok: false; status: number; error: string }
   listSkills(): LocalSkillSummary[]
-  readSkillFile(name: string, relPath: string): SkillFileContent | null
-  reloadSkills(by: string): LocalSkillSummary[]
+  readSkillFile(name: string, relPath: string): Promise<SkillFileContent | null>
+  reloadSkills(by: string): Promise<LocalSkillSummary[]>
   probeRuntimes(): Promise<RuntimeProbeResult[]>
   setTicketDeps(
     ticketId: string,
@@ -2992,7 +2992,10 @@ export function openHub(opts: HubOptions): Hub {
     notifyChange({ kind: 'integrations' })
     return res
   }
-  const readPluginInstallLog = (id: string, logOpts?: { tailBytes?: number }) => {
+  const readPluginInstallLog = async (
+    id: string,
+    logOpts?: { tailBytes?: number },
+  ): Promise<PluginLogsResult> => {
     if (!c.integrations?.readPluginInstallLog) {
       return {
         ok: false,
@@ -3320,10 +3323,10 @@ export function openHub(opts: HubOptions): Hub {
   }
 
   const listSkills = (): LocalSkillSummary[] => c.executor.listSkills?.() ?? []
-  const readSkillFile = (name: string, relPath: string): SkillFileContent | null =>
-    c.executor.readSkillFile?.(name, relPath) ?? null
-  const reloadSkills = (by: string): LocalSkillSummary[] => {
-    const next = c.executor.reloadSkills ? c.executor.reloadSkills() : listSkills()
+  const readSkillFile = async (name: string, relPath: string): Promise<SkillFileContent | null> =>
+    (await c.executor.readSkillFile?.(name, relPath)) ?? null
+  const reloadSkills = async (by: string): Promise<LocalSkillSummary[]> => {
+    const next = c.executor.reloadSkills ? await c.executor.reloadSkills() : listSkills()
     journal(c, 'skills.reloaded', {}, { by, count: next.length })
     notifyChange({ kind: 'skills' })
     return next

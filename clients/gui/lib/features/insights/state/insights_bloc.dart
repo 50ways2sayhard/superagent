@@ -12,6 +12,9 @@ import '../../../data/sync/hub_sync_coordinator.dart';
 /// Decision log, layered memories, usage summary, and admin debug diagnostics
 /// of the connected Hub.
 class InsightsState extends Equatable {
+  static const int defaultDebugQueuesLimit = 20;
+  static const int defaultDebugJournalLimit = 40;
+
   final List<DecisionLogEntryView> decisionLog;
   final List<MemoryEntryView> memories;
   final List<MemoryStandardKeyInfo> standardKeys;
@@ -19,10 +22,21 @@ class InsightsState extends Equatable {
   final DebugDoctorView? debugDoctor;
   final DebugQueuesView? debugQueues;
   final DebugJournalView? debugJournal;
+  final String debugQueuesQueue;
+  final String debugQueuesState;
+  final int debugQueuesLimit;
   final String debugJournalKindPrefix;
+  final String debugJournalTicketId;
+  final int debugJournalLimit;
+  final String? debugDoctorError;
+  final String? debugQueuesError;
+  final String? debugJournalError;
   final bool isLoading;
   final bool hasLoaded;
   final bool isDebugLoading;
+  final bool isDebugDoctorLoading;
+  final bool isDebugQueuesLoading;
+  final bool isDebugJournalLoading;
   final bool isExportingBundle;
   final String? lastExportedBundle;
   final int bundleExportNonce;
@@ -42,10 +56,21 @@ class InsightsState extends Equatable {
     this.debugDoctor,
     this.debugQueues,
     this.debugJournal,
+    this.debugQueuesQueue = 'all',
+    this.debugQueuesState = 'all',
+    this.debugQueuesLimit = defaultDebugQueuesLimit,
     this.debugJournalKindPrefix = '',
+    this.debugJournalTicketId = '',
+    this.debugJournalLimit = defaultDebugJournalLimit,
+    this.debugDoctorError,
+    this.debugQueuesError,
+    this.debugJournalError,
     this.isLoading = false,
     this.hasLoaded = false,
     this.isDebugLoading = false,
+    this.isDebugDoctorLoading = false,
+    this.isDebugQueuesLoading = false,
+    this.isDebugJournalLoading = false,
     this.isExportingBundle = false,
     this.lastExportedBundle,
     this.bundleExportNonce = 0,
@@ -61,6 +86,10 @@ class InsightsState extends Equatable {
   int get pendingPromotionCount =>
       memories.where((m) => m.hasPendingPromotion).length;
 
+  /// First active diagnostics error across Doctor, queues, and journal panels.
+  String? get debugError =>
+      debugDoctorError ?? debugQueuesError ?? debugJournalError;
+
   InsightsState copyWith({
     List<DecisionLogEntryView>? decisionLog,
     List<MemoryEntryView>? memories,
@@ -72,10 +101,24 @@ class InsightsState extends Equatable {
     bool clearDebugQueues = false,
     DebugJournalView? debugJournal,
     bool clearDebugJournal = false,
+    String? debugQueuesQueue,
+    String? debugQueuesState,
+    int? debugQueuesLimit,
     String? debugJournalKindPrefix,
+    String? debugJournalTicketId,
+    int? debugJournalLimit,
+    String? debugDoctorError,
+    bool clearDebugDoctorError = false,
+    String? debugQueuesError,
+    bool clearDebugQueuesError = false,
+    String? debugJournalError,
+    bool clearDebugJournalError = false,
     bool? isLoading,
     bool? hasLoaded,
     bool? isDebugLoading,
+    bool? isDebugDoctorLoading,
+    bool? isDebugQueuesLoading,
+    bool? isDebugJournalLoading,
     bool? isExportingBundle,
     String? lastExportedBundle,
     bool clearLastExportedBundle = false,
@@ -102,11 +145,29 @@ class InsightsState extends Equatable {
       debugJournal: clearDebugJournal
           ? null
           : (debugJournal ?? this.debugJournal),
+      debugQueuesQueue: debugQueuesQueue ?? this.debugQueuesQueue,
+      debugQueuesState: debugQueuesState ?? this.debugQueuesState,
+      debugQueuesLimit: debugQueuesLimit ?? this.debugQueuesLimit,
       debugJournalKindPrefix:
           debugJournalKindPrefix ?? this.debugJournalKindPrefix,
+      debugJournalTicketId: debugJournalTicketId ?? this.debugJournalTicketId,
+      debugJournalLimit: debugJournalLimit ?? this.debugJournalLimit,
+      debugDoctorError: clearDebugDoctorError
+          ? null
+          : (debugDoctorError ?? this.debugDoctorError),
+      debugQueuesError: clearDebugQueuesError
+          ? null
+          : (debugQueuesError ?? this.debugQueuesError),
+      debugJournalError: clearDebugJournalError
+          ? null
+          : (debugJournalError ?? this.debugJournalError),
       isLoading: isLoading ?? this.isLoading,
       hasLoaded: hasLoaded ?? this.hasLoaded,
       isDebugLoading: isDebugLoading ?? this.isDebugLoading,
+      isDebugDoctorLoading: isDebugDoctorLoading ?? this.isDebugDoctorLoading,
+      isDebugQueuesLoading: isDebugQueuesLoading ?? this.isDebugQueuesLoading,
+      isDebugJournalLoading:
+          isDebugJournalLoading ?? this.isDebugJournalLoading,
       isExportingBundle: isExportingBundle ?? this.isExportingBundle,
       lastExportedBundle: clearLastExportedBundle
           ? null
@@ -137,10 +198,21 @@ class InsightsState extends Equatable {
     debugDoctor,
     debugQueues,
     debugJournal,
+    debugQueuesQueue,
+    debugQueuesState,
+    debugQueuesLimit,
     debugJournalKindPrefix,
+    debugJournalTicketId,
+    debugJournalLimit,
+    debugDoctorError,
+    debugQueuesError,
+    debugJournalError,
     isLoading,
     hasLoaded,
     isDebugLoading,
+    isDebugDoctorLoading,
+    isDebugQueuesLoading,
+    isDebugJournalLoading,
     isExportingBundle,
     lastExportedBundle,
     bundleExportNonce,
@@ -315,12 +387,40 @@ final class InsightsSaveErrorCleared extends InsightsEvent {
 }
 
 final class InsightsDebugRefreshed extends InsightsEvent {
+  final String? queuesQueue;
+  final String? queuesState;
+  final int? queuesLimit;
   final String? journalKindPrefix;
+  final String? journalTicketId;
+  final int? journalLimit;
+  final bool includeDoctor;
+  final bool includeQueues;
+  final bool includeJournal;
 
-  const InsightsDebugRefreshed({this.journalKindPrefix});
+  const InsightsDebugRefreshed({
+    this.queuesQueue,
+    this.queuesState,
+    this.queuesLimit,
+    this.journalKindPrefix,
+    this.journalTicketId,
+    this.journalLimit,
+    this.includeDoctor = true,
+    this.includeQueues = true,
+    this.includeJournal = true,
+  });
 
   @override
-  List<Object?> get props => [journalKindPrefix];
+  List<Object?> get props => [
+    queuesQueue,
+    queuesState,
+    queuesLimit,
+    journalKindPrefix,
+    journalTicketId,
+    journalLimit,
+    includeDoctor,
+    includeQueues,
+    includeJournal,
+  ];
 }
 
 final class InsightsDebugBundleExported extends InsightsEvent {
@@ -413,46 +513,75 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     }
   }
 
-  Future<DebugDoctorView?> _fetchDebugDoctorSafe(
+  Future<({DebugDoctorView? data, String? error})> _fetchDebugDoctorIsolated(
     InsightsRepository client,
   ) async {
     try {
-      return await client.debugDoctor();
+      return (data: await client.debugDoctor(), error: null);
     } on SuperAgentApiException catch (e) {
       if (e.status == 403 || e.status == 404 || e.status == 501) {
-        return null;
+        return (data: null, error: null);
       }
-      rethrow;
+      return (
+        data: null,
+        error: formatHubError(e, fallbackPrefix: '加载 Doctor 自检失败'),
+      );
+    } catch (e) {
+      return (
+        data: null,
+        error: formatHubError(e, fallbackPrefix: '加载 Doctor 自检失败'),
+      );
     }
   }
 
-  Future<DebugQueuesView?> _fetchDebugQueuesSafe(
-    InsightsRepository client,
-  ) async {
-    try {
-      return await client.debugQueues(limit: 20);
-    } on SuperAgentApiException catch (e) {
-      if (e.status == 403 || e.status == 404 || e.status == 501) {
-        return null;
-      }
-      rethrow;
-    }
-  }
-
-  Future<DebugJournalView?> _fetchDebugJournalSafe(
+  Future<({DebugQueuesView? data, String? error})> _fetchDebugQueuesIsolated(
     InsightsRepository client, {
-    String kindPrefix = '',
+    required String queue,
+    required String state,
+    required int limit,
   }) async {
     try {
-      return await client.debugJournal(
-        kindPrefix: kindPrefix.isEmpty ? null : kindPrefix,
-        limit: 40,
+      return (
+        data: await client.debugQueues(
+          queue: queue,
+          state: state,
+          limit: limit,
+        ),
+        error: null,
       );
     } on SuperAgentApiException catch (e) {
       if (e.status == 403 || e.status == 404 || e.status == 501) {
-        return null;
+        return (data: null, error: null);
       }
-      rethrow;
+      return (data: null, error: formatHubError(e, fallbackPrefix: '加载队列监控失败'));
+    } catch (e) {
+      return (data: null, error: formatHubError(e, fallbackPrefix: '加载队列监控失败'));
+    }
+  }
+
+  Future<({DebugJournalView? data, String? error})> _fetchDebugJournalIsolated(
+    InsightsRepository client, {
+    String kindPrefix = '',
+    String ticketId = '',
+    required int limit,
+  }) async {
+    try {
+      final trimmedTicketId = ticketId.trim();
+      return (
+        data: await client.debugJournal(
+          kindPrefix: kindPrefix.isEmpty ? null : kindPrefix,
+          ticketId: trimmedTicketId.isEmpty ? null : trimmedTicketId,
+          limit: limit,
+        ),
+        error: null,
+      );
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 403 || e.status == 404 || e.status == 501) {
+        return (data: null, error: null);
+      }
+      return (data: null, error: formatHubError(e, fallbackPrefix: '加载事件流失败'));
+    } catch (e) {
+      return (data: null, error: formatHubError(e, fallbackPrefix: '加载事件流失败'));
     }
   }
 
@@ -463,44 +592,82 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     final active = _client;
     if (active == null) return;
     final isAdmin = _connection.currentSession.isAdmin;
-    emit(state.copyWith(isLoading: true));
+    emit(
+      state.copyWith(
+        isLoading: true,
+        isDebugDoctorLoading: isAdmin,
+        isDebugQueuesLoading: isAdmin,
+        isDebugJournalLoading: isAdmin,
+      ),
+    );
     try {
       final results = await Future.wait([
         active.decisionLog(),
         active.usage(),
         _fetchMemoriesSafe(active),
-        if (isAdmin) _fetchDebugDoctorSafe(active),
-        if (isAdmin) _fetchDebugQueuesSafe(active),
+        if (isAdmin) _fetchDebugDoctorIsolated(active),
         if (isAdmin)
-          _fetchDebugJournalSafe(
+          _fetchDebugQueuesIsolated(
+            active,
+            queue: state.debugQueuesQueue,
+            state: state.debugQueuesState,
+            limit: state.debugQueuesLimit,
+          ),
+        if (isAdmin)
+          _fetchDebugJournalIsolated(
             active,
             kindPrefix: state.debugJournalKindPrefix,
+            ticketId: state.debugJournalTicketId,
+            limit: state.debugJournalLimit,
           ),
       ]);
       final decisions = results[0] as List<DecisionLogEntryView>;
       final usage = results[1] as UsageSummaryView;
       final memRes = results[2] as MemoriesResponse;
-      final doctor = isAdmin ? results[3] as DebugDoctorView? : null;
-      final queues = isAdmin ? results[4] as DebugQueuesView? : null;
-      final journal = isAdmin ? results[5] as DebugJournalView? : null;
+      final doctorRes = isAdmin
+          ? results[3] as ({DebugDoctorView? data, String? error})
+          : (data: null, error: null);
+      final queuesRes = isAdmin
+          ? results[4] as ({DebugQueuesView? data, String? error})
+          : (data: null, error: null);
+      final journalRes = isAdmin
+          ? results[5] as ({DebugJournalView? data, String? error})
+          : (data: null, error: null);
       emit(
         state.copyWith(
           decisionLog: decisions,
           memories: memRes.memories,
           standardKeys: memRes.standardKeys,
           usage: usage,
-          debugDoctor: doctor,
-          clearDebugDoctor: !isAdmin || doctor == null,
-          debugQueues: queues,
-          clearDebugQueues: !isAdmin || queues == null,
-          debugJournal: journal,
-          clearDebugJournal: !isAdmin || journal == null,
+          debugDoctor: doctorRes.data,
+          clearDebugDoctor: !isAdmin || doctorRes.data == null,
+          debugDoctorError: doctorRes.error,
+          clearDebugDoctorError: !isAdmin || doctorRes.error == null,
+          debugQueues: queuesRes.data,
+          clearDebugQueues: !isAdmin || queuesRes.data == null,
+          debugQueuesError: queuesRes.error,
+          clearDebugQueuesError: !isAdmin || queuesRes.error == null,
+          debugJournal: journalRes.data,
+          clearDebugJournal: !isAdmin || journalRes.data == null,
+          debugJournalError: journalRes.error,
+          clearDebugJournalError: !isAdmin || journalRes.error == null,
           isLoading: false,
           hasLoaded: true,
+          isDebugDoctorLoading: false,
+          isDebugQueuesLoading: false,
+          isDebugJournalLoading: false,
         ),
       );
     } catch (e) {
-      emit(state.copyWith(isLoading: false, hasLoaded: true));
+      emit(
+        state.copyWith(
+          isLoading: false,
+          hasLoaded: true,
+          isDebugDoctorLoading: false,
+          isDebugQueuesLoading: false,
+          isDebugJournalLoading: false,
+        ),
+      );
       _connection.reportError(formatHubError(e, fallbackPrefix: '加载记忆与用量失败'));
     }
   }
@@ -511,31 +678,97 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
   ) async {
     final active = _client;
     if (active == null || !_connection.currentSession.isAdmin) return;
+    final queuesQueue = event.queuesQueue ?? state.debugQueuesQueue;
+    final queuesState = event.queuesState ?? state.debugQueuesState;
+    final queuesLimit = event.queuesLimit ?? state.debugQueuesLimit;
     final prefix = event.journalKindPrefix ?? state.debugJournalKindPrefix;
-    emit(state.copyWith(isDebugLoading: true, debugJournalKindPrefix: prefix));
-    try {
-      final results = await Future.wait([
-        _fetchDebugDoctorSafe(active),
-        _fetchDebugQueuesSafe(active),
-        _fetchDebugJournalSafe(active, kindPrefix: prefix),
-      ]);
-      final doctor = results[0] as DebugDoctorView?;
-      final queues = results[1] as DebugQueuesView?;
-      final journal = results[2] as DebugJournalView?;
-      emit(
-        state.copyWith(
-          debugDoctor: doctor,
-          clearDebugDoctor: doctor == null,
-          debugQueues: queues,
-          clearDebugQueues: queues == null,
-          debugJournal: journal,
-          clearDebugJournal: journal == null,
-          isDebugLoading: false,
-        ),
-      );
-    } catch (e) {
-      emit(state.copyWith(isDebugLoading: false));
-      _connection.reportError(formatHubError(e, fallbackPrefix: '刷新排查数据失败'));
+    final ticketId = (event.journalTicketId ?? state.debugJournalTicketId)
+        .trim();
+    final journalLimit = event.journalLimit ?? state.debugJournalLimit;
+    final includeDoctor = event.includeDoctor;
+    final includeQueues = event.includeQueues;
+    final includeJournal = event.includeJournal;
+    emit(
+      state.copyWith(
+        isDebugLoading: true,
+        isDebugDoctorLoading: includeDoctor ? true : state.isDebugDoctorLoading,
+        isDebugQueuesLoading: includeQueues ? true : state.isDebugQueuesLoading,
+        isDebugJournalLoading: includeJournal
+            ? true
+            : state.isDebugJournalLoading,
+        debugQueuesQueue: queuesQueue,
+        debugQueuesState: queuesState,
+        debugQueuesLimit: queuesLimit,
+        debugJournalKindPrefix: prefix,
+        debugJournalTicketId: ticketId,
+        debugJournalLimit: journalLimit,
+        clearDebugDoctorError: includeDoctor,
+        clearDebugQueuesError: includeQueues,
+        clearDebugJournalError: includeJournal,
+      ),
+    );
+    final doctorFuture = includeDoctor
+        ? _fetchDebugDoctorIsolated(active)
+        : Future.value((
+            data: state.debugDoctor,
+            error: state.debugDoctorError,
+          ));
+    final queuesFuture = includeQueues
+        ? _fetchDebugQueuesIsolated(
+            active,
+            queue: queuesQueue,
+            state: queuesState,
+            limit: queuesLimit,
+          )
+        : Future.value((
+            data: state.debugQueues,
+            error: state.debugQueuesError,
+          ));
+    final journalFuture = includeJournal
+        ? _fetchDebugJournalIsolated(
+            active,
+            kindPrefix: prefix,
+            ticketId: ticketId,
+            limit: journalLimit,
+          )
+        : Future.value((
+            data: state.debugJournal,
+            error: state.debugJournalError,
+          ));
+    final results = await Future.wait([
+      doctorFuture,
+      queuesFuture,
+      journalFuture,
+    ]);
+    final doctorRes = results[0] as ({DebugDoctorView? data, String? error});
+    final queuesRes = results[1] as ({DebugQueuesView? data, String? error});
+    final journalRes = results[2] as ({DebugJournalView? data, String? error});
+    emit(
+      state.copyWith(
+        debugDoctor: doctorRes.data,
+        clearDebugDoctor: includeDoctor && doctorRes.data == null,
+        debugDoctorError: doctorRes.error,
+        clearDebugDoctorError: includeDoctor && doctorRes.error == null,
+        debugQueues: queuesRes.data,
+        clearDebugQueues: includeQueues && queuesRes.data == null,
+        debugQueuesError: queuesRes.error,
+        clearDebugQueuesError: includeQueues && queuesRes.error == null,
+        debugJournal: journalRes.data,
+        clearDebugJournal: includeJournal && journalRes.data == null,
+        debugJournalError: journalRes.error,
+        clearDebugJournalError: includeJournal && journalRes.error == null,
+        isDebugLoading: false,
+        isDebugDoctorLoading: false,
+        isDebugQueuesLoading: false,
+        isDebugJournalLoading: false,
+      ),
+    );
+    final firstError =
+        (includeDoctor ? doctorRes.error : null) ??
+        (includeQueues ? queuesRes.error : null) ??
+        (includeJournal ? journalRes.error : null);
+    if (firstError != null) {
+      _connection.reportError(firstError);
     }
   }
 

@@ -252,6 +252,8 @@ class ProjectView extends Equatable {
   final String? path;
   final String? gitUrl;
   final String? branch;
+  final String? isolation;
+  final String? baseBranch;
   final String? ownerRole;
   final String? description;
 
@@ -262,6 +264,8 @@ class ProjectView extends Equatable {
     this.path,
     this.gitUrl,
     this.branch,
+    this.isolation,
+    this.baseBranch,
     this.ownerRole,
     this.description,
   });
@@ -284,6 +288,8 @@ class ProjectView extends Equatable {
       path: opt('path'),
       gitUrl: opt('gitUrl', 'git_url'),
       branch: opt('branch'),
+      isolation: opt('isolation'),
+      baseBranch: opt('baseBranch', 'base_branch'),
       ownerRole: opt('ownerRole', 'owner_role'),
       description: opt('description'),
     );
@@ -299,6 +305,10 @@ class ProjectView extends Equatable {
       'gitUrl': gitUrl!.trim(),
     if (isGit && branch != null && branch!.trim().isNotEmpty)
       'branch': branch!.trim(),
+    if (isolation != null && isolation!.trim().isNotEmpty)
+      'isolation': isolation!.trim(),
+    if (baseBranch != null && baseBranch!.trim().isNotEmpty)
+      'baseBranch': baseBranch!.trim(),
     if (ownerRole != null && ownerRole!.trim().isNotEmpty)
       'ownerRole': ownerRole!.trim(),
     if (description != null && description!.trim().isNotEmpty)
@@ -313,6 +323,8 @@ class ProjectView extends Equatable {
     path,
     gitUrl,
     branch,
+    isolation,
+    baseBranch,
     ownerRole,
     description,
   ];

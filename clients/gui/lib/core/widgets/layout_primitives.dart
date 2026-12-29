@@ -238,12 +238,14 @@ class SegmentedPillItem<T> {
   final String label;
   final Key? key;
   final IconData? icon;
+  final Widget? trailing;
 
   const SegmentedPillItem({
     required this.value,
     required this.label,
     this.key,
     this.icon,
+    this.trailing,
   });
 }
 
@@ -358,6 +360,10 @@ class _SegmentedPillOption<T> extends StatelessWidget {
                 color: selected ? tokens.textPrimary : tokens.textSecondary,
               ),
             ),
+            if (item.trailing != null) ...[
+              const SizedBox(width: 5),
+              item.trailing!,
+            ],
           ],
         ),
       ),

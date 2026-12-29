@@ -1471,3 +1471,624 @@ test('Bounded incremental deliverables preserves PR hydration transitions, curat
     'https://example.com/sib-303',
   ])
 })
+
+test('Pre-filtered bounded deliverables matches unfiltered-then-filtered parity across project, role, kind, query, curated enrichment, multi-report batches, and cross-ticket PR merges', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const projects: ProjectConfig[] = Array.from({ length: 30 }, (_, i) => ({
+    id: `proj_${i}`,
+    name: `project-${i}`,
+    kind: 'local',
+    path: `/tmp/project-${i}`,
+  }))
+  const roles = ['coder', 'writer', 'reviewer', 'analyst', 'planner']
+  let now = 1_700_000_000_000
+
+  const plan29 = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (session_id, slug, title, summary, body_markdown, status, project_id, project_name, initiator, created_at, updated_at)
+         VALUES ('sess-p29', 'plan-p29', 'Plan 29', 'sum', 'body', 2, 'proj_29', 'project-29', 'alice', ?, ?)`,
+      )
+      .run(now, now).lastInsertRowid,
+  )
+  const planNoProj = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (session_id, slug, title, summary, body_markdown, status, project_id, project_name, initiator, created_at, updated_at)
+         VALUES ('sess-noproj', 'plan-noproj', 'Plan NoProj', 'sum', 'body', 2, NULL, NULL, 'alice', ?, ?)`,
+      )
+      .run(now, now).lastInsertRowid,
+  )
+
+  const addTicket = (opts: {
+    id: string
+    title: string
+    role?: string
+    projectId?: string
+    project?: string
+    planId?: number
+    longLived?: boolean
+  }) => {
+    const placement: Record<string, unknown> = { initiator: 'alice' }
+    if (opts.role) placement.role = opts.role
+    if (opts.projectId) placement.projectId = opts.projectId
+    if (opts.project) placement.project = opts.project
+    const mandate = opts.longLived ? JSON.stringify({ longLived: true }) : '{}'
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at, plan_id)
+       VALUES (?, ?, '{}', '[]', ?, ?, ?, ?)`,
+    ).run(
+      opts.id,
+      opts.id.toLowerCase(),
+      mandate,
+      JSON.stringify(placement),
+      now,
+      opts.planId ?? null,
+    )
+    setState(db, `ticket_title:${opts.id}`, opts.title)
+  }
+
+  const addReport = (
+    ticketId: string,
+    suffix: string,
+    data: Record<string, unknown>,
+    at: number,
+  ) => {
+    const assignmentId = `A-${ticketId}-${suffix}`
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, 'work', 'done', '', ?)`,
+    ).run(assignmentId, ticketId, at)
+    return insertReport(db, {
+      ticketId,
+      assignmentId,
+      origin: 'role',
+      status: 'ready',
+      data: { status: 'ready', summary: 'ok', ...data },
+      at,
+    })
+  }
+
+  // 1. Cross-ticket PR #701: older disqualified ticket enriches newer qualifying ticket.
+  addTicket({
+    id: 'T-PR-DISQ-OLD',
+    title: 'Disqualified Older PR 701',
+    role: 'reviewer',
+    projectId: 'proj_0',
+    project: 'project-0',
+  })
+  addReport(
+    'T-PR-DISQ-OLD',
+    '1',
+    {
+      pr: 'https://GITHUB.COM/org/repo/pull/701/files',
+      deliverable: {
+        title: 'Older Sibling 701',
+        body: 'older sibling body',
+        links: ['https://example.com/disq-old-701'],
+      },
+      files: ['src/disq-old-701.ts'],
+    },
+    (now += 100),
+  )
+
+  // 2. Cross-ticket PR #702: older qualifying ticket superseded by newer disqualified ticket.
+  addTicket({
+    id: 'T-PR-QUAL-OLD',
+    title: 'Qualifying Older PR 702',
+    role: 'planner',
+    projectId: 'proj_29',
+    project: 'project-29',
+  })
+  addReport(
+    'T-PR-QUAL-OLD',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/702',
+      deliverable: { title: 'Qualifying 702', body: 'qualifying 702 body' },
+    },
+    (now += 100),
+  )
+
+  // 3. Cross-ticket PR #703: older qualifying ticket provides fallback project to newer no-project ticket.
+  addTicket({
+    id: 'T-PR-PROJ-OLD',
+    title: 'Fallback Project Provider 703',
+    role: 'reviewer',
+    projectId: 'proj_29',
+    project: 'project-29',
+  })
+  addReport(
+    'T-PR-PROJ-OLD',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/703',
+      deliverable: { title: 'Fallback 703 Old', body: 'provides project-29' },
+      files: ['src/fallback-703.ts'],
+    },
+    (now += 100),
+  )
+
+  // 4. Disqualified tickets enriching curated artifacts (via sourceReportId, shared PR, and fallback project).
+  addTicket({
+    id: 'T-CUR-SRC',
+    title: 'Curated Source Disqualified',
+    role: 'coder',
+    projectId: 'proj_0',
+    project: 'project-0',
+    planId: plan29,
+  })
+  const curSrcReportId = addReport(
+    'T-CUR-SRC',
+    '1',
+    {
+      deliverable: {
+        kind: 'document',
+        title: 'Raw Source Doc',
+        body: 'source body',
+        links: ['https://example.com/cur-src-link'],
+      },
+      files: ['src/cur-src.ts'],
+    },
+    (now += 100),
+  )
+
+  addTicket({
+    id: 'T-CUR-PR-SIB',
+    title: 'Curated PR Sibling Disqualified',
+    role: 'reviewer',
+    projectId: 'proj_2',
+    project: 'project-2',
+  })
+  addReport(
+    'T-CUR-PR-SIB',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/704',
+      deliverable: {
+        title: 'Curated PR Sibling',
+        body: 'sibling body',
+        links: ['https://example.com/cur-pr-sib'],
+      },
+      files: ['src/cur-pr-sib.ts'],
+    },
+    (now += 100),
+  )
+
+  addTicket({
+    id: 'T-CUR-PROJ-SIB',
+    title: 'Curated Fallback Project Sibling',
+    role: 'reviewer',
+    projectId: 'proj_29',
+    project: 'project-29',
+  })
+  addReport(
+    'T-CUR-PROJ-SIB',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/705',
+      deliverable: { title: 'Curated Fallback PR 705', body: 'provides fallback project' },
+    },
+    (now += 100),
+  )
+
+  // 5. Long-lived ticket in project-29.
+  addTicket({
+    id: 'T-LONGLIVED-29',
+    title: 'Long Lived 29',
+    role: 'planner',
+    projectId: 'proj_29',
+    project: 'project-29',
+    longLived: true,
+  })
+  addReport(
+    'T-LONGLIVED-29',
+    '1',
+    { deliverable: { kind: 'report', title: 'LongLived Run 1', body: 'run 1 body' } },
+    (now += 100),
+  )
+
+  // 6. Filler tickets with multi-report runs interleaved across batch boundaries.
+  const fillerCount = 120
+  for (let i = 0; i < fillerCount; i++) {
+    const id = `T-FILL-${String(i).padStart(3, '0')}`
+    const pIdx = i % 30
+    addTicket({
+      id,
+      title: `Filler Title ${i}`,
+      role: roles[i % roles.length],
+      projectId: projects[pIdx].id,
+      project: projects[pIdx].name,
+    })
+  }
+  for (let r = 0; r < 2; r++) {
+    for (let i = 0; i < fillerCount; i++) {
+      const id = `T-FILL-${String(i).padStart(3, '0')}`
+      addReport(
+        id,
+        String(r),
+        {
+          deliverable: {
+            kind: (i + r) % 2 === 0 ? 'report' : 'document',
+            title: `Filler Deliverable ${i}-${r}`,
+            body: `Filler body for ${i} run ${r}`,
+            links: [`https://example.com/fill/${i}/${r}`],
+          },
+          files: [`src/fill-${i}-${r}.ts`],
+        },
+        (now += 10),
+      )
+    }
+  }
+
+  // Newer reports after filler to ensure cross-batch hydration is exercised.
+  addReport(
+    'T-LONGLIVED-29',
+    '2',
+    { deliverable: { kind: 'report', title: 'LongLived Run 2', body: 'run 2 body' } },
+    (now += 100),
+  )
+
+  addTicket({
+    id: 'T-PR-QUAL-NEW',
+    title: 'Qualifying Newer PR 701',
+    role: 'coder',
+    projectId: 'proj_29',
+    project: 'project-29',
+  })
+  addReport(
+    'T-PR-QUAL-NEW',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/701',
+      deliverable: {
+        title: 'Qualifying 701',
+        body: 'newer qualifying body',
+        links: ['https://example.com/qual-new-701'],
+      },
+    },
+    (now += 100),
+  )
+
+  addTicket({
+    id: 'T-PR-DISQ-NEW',
+    title: 'Disqualified Newer PR 702',
+    role: 'reviewer',
+    projectId: 'proj_1',
+    project: 'project-1',
+  })
+  addReport(
+    'T-PR-DISQ-NEW',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/702',
+      deliverable: { title: 'Disqualified Winner 702', body: 'wins over older qualifying 702' },
+    },
+    (now += 100),
+  )
+
+  addTicket({
+    id: 'T-PR-NOPROJ-NEW',
+    title: 'No Project Newer PR 703',
+    role: 'coder',
+  })
+  addReport(
+    'T-PR-NOPROJ-NEW',
+    '1',
+    {
+      pr: 'https://github.com/org/repo/pull/703',
+      deliverable: { title: 'NoProj 703 New', body: 'inherits project-29 from older sibling' },
+    },
+    (now += 100),
+  )
+
+  upsertPlanArtifact(db, {
+    planId: plan29,
+    key: 'curated-from-disq-source',
+    kind: 'document',
+    title: 'Curated From Disq Source',
+    body: 'curated source doc',
+    sourceTicketId: 'T-CUR-SRC',
+    sourceReportId: curSrcReportId,
+    role: 'planner',
+    at: (now += 100),
+  })
+  upsertPlanArtifact(db, {
+    planId: plan29,
+    key: 'curated-from-disq-pr',
+    kind: 'pr',
+    title: 'Curated From Disq PR',
+    pr: 'https://github.com/org/repo/pull/704',
+    role: 'planner',
+    at: (now += 100),
+  })
+  upsertPlanArtifact(db, {
+    planId: planNoProj,
+    key: 'curated-fallback-proj',
+    kind: 'pr',
+    title: 'Curated Fallback Proj',
+    pr: 'https://github.com/org/repo/pull/705',
+    role: 'planner',
+    at: (now += 100),
+  })
+
+  const ctx = { db, now: () => now + 1000, projects }
+  const allUnfiltered = deliverables(ctx)
+  const unfilteredThenFiltered = (f: DeliverableFilter): DeliverableView[] => {
+    const project = f.project?.trim().toLowerCase()
+    const role = f.role?.trim().toLowerCase()
+    const kinds =
+      f.kind !== undefined ? new Set(Array.isArray(f.kind) ? f.kind : [f.kind]) : undefined
+    const query = f.query?.trim().toLowerCase()
+    const res = allUnfiltered.filter((d) => {
+      if (d.kind === 'handoff') return false
+      if (project) {
+        const p = d.project?.toLowerCase() ?? ''
+        const pid = d.projectId?.toLowerCase() ?? ''
+        if (p !== project && pid !== project) return false
+      }
+      if (role && (d.role?.toLowerCase() ?? '') !== role) return false
+      if (kinds && kinds.size > 0 && (!d.kind || !kinds.has(d.kind))) return false
+      if (typeof f.planId === 'number' && d.planId !== f.planId) return false
+      if (typeof f.curated === 'boolean' && Boolean(d.curated) !== f.curated) return false
+      if (query) {
+        const fields = [
+          d.title,
+          d.body,
+          d.ticketTitle,
+          d.ticketId,
+          d.project,
+          d.role,
+          d.planTitle,
+          d.planSlug,
+          d.kind,
+          d.pr,
+          d.filePath,
+          ...(d.files ?? []),
+          ...d.links,
+        ]
+        if (!fields.some((val) => val !== undefined && val.toLowerCase().includes(query))) {
+          return false
+        }
+      }
+      return true
+    })
+    return typeof f.limit === 'number' ? res.slice(0, f.limit) : res
+  }
+
+  const filterCases: DeliverableFilter[] = [
+    { project: 'project-29', limit: 20 },
+    { project: 'proj_29', limit: 20 },
+    { project: '  PROJECT-29  ', limit: 3 },
+    { role: 'planner', limit: 20 },
+    { role: 'coder', limit: 5 },
+    { project: 'project-29', role: 'planner', limit: 20 },
+    { project: 'project-29', role: 'coder', limit: 20 },
+    { project: 'project-29', kind: 'report', limit: 20 },
+    { project: 'project-29', kind: 'pr', limit: 20 },
+    { role: 'coder', kind: ['pr', 'document'], limit: 10 },
+    { query: 'src/disq-old-701.ts', limit: 10 },
+    { query: 'cur-pr-sib', limit: 10 },
+    { query: 'Filler Title 119', limit: 10 },
+    { query: 'Filler body', project: 'project-29', limit: 10 },
+    { curated: true, project: 'project-29', limit: 10 },
+    { curated: false, project: 'project-29', limit: 20 },
+    { curated: false, role: 'coder', limit: 10 },
+    { curated: false, role: 'planner', limit: 20 },
+  ]
+
+  for (const fc of filterCases) {
+    assert.deepEqual(
+      deliverables(ctx, fc),
+      unfilteredThenFiltered(fc),
+      `filtered vs unfiltered-then-filtered mismatch for ${JSON.stringify(fc)}`,
+    )
+  }
+
+  // Also verify planId-scoped filtered parity against unbounded planId scan.
+  assert.deepEqual(
+    deliverables(ctx, { planId: plan29, role: 'planner', limit: 10 }),
+    deliverables(ctx, { planId: plan29, role: 'planner' }).slice(0, 10),
+  )
+
+  // Explicit assertions for the tricky cross-ticket PR & curated enrichment cases.
+  const proj29 = deliverables(ctx, { project: 'project-29', limit: 20 })
+  const pr701 = proj29.find((d) => d.pr === 'https://github.com/org/repo/pull/701')!
+  assert.ok(pr701)
+  assert.deepEqual(pr701.files, ['src/disq-old-701.ts'])
+  assert.deepEqual(pr701.links.sort(), [
+    'https://example.com/disq-old-701',
+    'https://example.com/qual-new-701',
+  ])
+  assert.equal(
+    proj29.find((d) => d.pr === 'https://github.com/org/repo/pull/702'),
+    undefined,
+    'newer disqualified ticket must supersede older qualifying ticket on PR #702',
+  )
+  const pr703 = proj29.find((d) => d.pr === 'https://github.com/org/repo/pull/703')!
+  assert.ok(pr703, 'no-project newer ticket must inherit project-29 from older PR sibling')
+  assert.equal(pr703.ticketId, 'T-PR-NOPROJ-NEW')
+  assert.equal(pr703.project, 'project-29')
+
+  const curSrc = proj29.find((d) => d.title === 'Curated From Disq Source')!
+  assert.ok(curSrc)
+  assert.deepEqual(curSrc.files, ['src/cur-src.ts'])
+  assert.ok(curSrc.links.includes('https://example.com/cur-src-link'))
+
+  const curPr = proj29.find((d) => d.title === 'Curated From Disq PR')!
+  assert.ok(curPr)
+  assert.deepEqual(curPr.files, ['src/cur-pr-sib.ts'])
+  assert.ok(curPr.links.includes('https://example.com/cur-pr-sib'))
+
+  const curFallback = proj29.find((d) => d.title === 'Curated Fallback Proj')!
+  assert.ok(curFallback)
+  assert.equal(curFallback.project, 'project-29')
+
+  // Single-ticket deliverables(ticketId) remains unchanged.
+  const single = deliverables(ctx, 'T-PR-QUAL-NEW')
+  assert.equal(single.length, 1)
+  assert.equal(single[0].ticketId, 'T-PR-QUAL-NEW')
+})
+
+test('Multi-batch sparse project, role, and query scans skip disqualified report parsing and parse each report row at most once', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const ticketCount = 300
+  const reportsPerTicket = 3
+  const projects: ProjectConfig[] = Array.from({ length: 30 }, (_, i) => ({
+    id: `proj_${i}`,
+    name: `project-${i}`,
+    kind: 'local',
+    path: `/tmp/project-${i}`,
+  }))
+  const roles = ['coder', 'writer', 'reviewer', 'analyst', 'planner']
+  const now = 1_700_000_000_000
+
+  const ticketMeta = new Map<string, { project: string; role: string }>()
+  const reportDataToInfo = new Map<string, { rowId: number; ticketId: string }>()
+
+  db.exec('BEGIN')
+  const insertTicket = db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+     VALUES (?, ?, '{}', '[]', '{}', ?, ?)`,
+  )
+  const insertAssign = db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES (?, ?, 'work', 'done', '', ?)`,
+  )
+  for (let i = 0; i < ticketCount; i++) {
+    const ticketId = `T-${String(i).padStart(4, '0')}`
+    const project = projects[i % 30]
+    const role = roles[i % roles.length]
+    ticketMeta.set(ticketId, { project: project.name, role })
+    insertTicket.run(
+      ticketId,
+      `t-${i}`,
+      JSON.stringify({
+        role,
+        projectId: project.id,
+        project: project.name,
+        initiator: 'alice',
+      }),
+      now + i,
+    )
+    setState(db, `ticket_title:${ticketId}`, `Ticket Title ${i}`)
+  }
+
+  // Interleave report timestamps so every ticket's 3 reports span multiple bounded batches.
+  for (let r = 0; r < reportsPerTicket; r++) {
+    for (let i = 0; i < ticketCount; i++) {
+      const ticketId = `T-${String(i).padStart(4, '0')}`
+      const assignmentId = `A-${ticketId}-${r}`
+      const at = now + (r + 1) * 10_000 + i
+      insertAssign.run(assignmentId, ticketId, at)
+      const data = {
+        status: 'ready' as const,
+        summary: `Summary ${ticketId}-${r}`,
+        deliverable: {
+          kind: (r === 2 ? 'report' : 'document') as 'report' | 'document',
+          title: `Deliverable ${ticketId}-${r}`,
+          body: `Body for ${ticketId} run ${r}`,
+          links: [`https://example.com/${ticketId}/${r}`],
+        },
+        ...(r === 0 && i % 10 === 0 ? { pr: `https://github.com/org/repo/pull/${1000 + i}` } : {}),
+      }
+      const rowId = insertReport(db, {
+        ticketId,
+        assignmentId,
+        origin: 'role',
+        status: 'ready',
+        data,
+        at,
+      })
+      reportDataToInfo.set(JSON.stringify(data), { rowId, ticketId })
+    }
+  }
+  db.exec('COMMIT')
+
+  const ctx = { db, now: () => now + 100_000, projects }
+
+  const measureReportParses = <T>(
+    fn: () => T,
+  ): {
+    result: T
+    parseCountByRowId: Map<number, number>
+    parsedTicketIds: Set<string>
+  } => {
+    const parseCountByRowId = new Map<number, number>()
+    const parsedTicketIds = new Set<string>()
+    const origParse = JSON.parse
+    JSON.parse = ((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+      if (typeof text === 'string') {
+        const info = reportDataToInfo.get(text)
+        if (info) {
+          parseCountByRowId.set(info.rowId, (parseCountByRowId.get(info.rowId) ?? 0) + 1)
+          parsedTicketIds.add(info.ticketId)
+        }
+      }
+      return origParse(text, reviver)
+    }) as typeof JSON.parse
+    try {
+      const result = fn()
+      return { result, parseCountByRowId, parsedTicketIds }
+    } finally {
+      JSON.parse = origParse
+    }
+  }
+
+  // 1. Sparse project scan: no disqualified ticket may trigger report parsing or title KV lookups.
+  const projectScan = instrumentDb(db, () =>
+    measureReportParses(() =>
+      deliverables(ctx, { project: 'project-29', kind: 'report', limit: 20 }),
+    ),
+  )
+  assert.equal(projectScan.result.result.length, 10)
+  for (const tid of projectScan.result.parsedTicketIds) {
+    assert.equal(
+      ticketMeta.get(tid)?.project,
+      'project-29',
+      `disqualified ticket ${tid} must not trigger report JSON.parse for project filter`,
+    )
+  }
+  for (const [rowId, count] of projectScan.result.parseCountByRowId) {
+    assert.equal(count, 1, `report row ${rowId} parsed ${count} times (expected at most 1)`)
+  }
+  assert.ok(
+    projectScan.titleKeysQueried <= 10,
+    `expected <= 10 ticket_title KV lookups for project-29, got ${projectScan.titleKeysQueried}`,
+  )
+
+  // 2. Sparse role scan: no disqualified ticket may trigger report parsing or title KV lookups.
+  const roleScan = instrumentDb(db, () =>
+    measureReportParses(() => deliverables(ctx, { role: 'planner', kind: 'document', limit: 20 })),
+  )
+  assert.equal(roleScan.result.result.length, 0)
+  for (const tid of roleScan.result.parsedTicketIds) {
+    assert.equal(
+      ticketMeta.get(tid)?.role,
+      'planner',
+      `disqualified ticket ${tid} must not trigger report JSON.parse for role filter`,
+    )
+  }
+  for (const [rowId, count] of roleScan.result.parseCountByRowId) {
+    assert.equal(count, 1, `report row ${rowId} parsed ${count} times (expected at most 1)`)
+  }
+  assert.ok(
+    roleScan.titleKeysQueried <= 60,
+    `expected <= 60 ticket_title KV lookups for planner role, got ${roleScan.titleKeysQueried}`,
+  )
+
+  // 3. Sparse multi-batch query scan: each report row parsed at most once across all batches.
+  const queryScan = measureReportParses(() =>
+    deliverables(ctx, { query: 'Ticket Title 299', limit: 20 }),
+  )
+  assert.equal(queryScan.result.length, 1)
+  assert.equal(queryScan.result[0].ticketId, 'T-0299')
+  for (const [rowId, count] of queryScan.parseCountByRowId) {
+    assert.equal(count, 1, `report row ${rowId} parsed ${count} times during query scan`)
+  }
+  assert.ok(queryScan.parseCountByRowId.size <= ticketCount * reportsPerTicket)
+})
