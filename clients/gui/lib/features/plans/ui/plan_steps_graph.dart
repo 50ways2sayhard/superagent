@@ -386,6 +386,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
             ),
             if (showGrid && widget.onTapBackground != null)
               Positioned.fill(
+                key: const ValueKey<String>('graph.backgroundDismiss'),
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerDown: (event) {
@@ -407,6 +408,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
               ),
             for (final header in layerHeaders)
               Positioned(
+                key: ValueKey<String>('graph.layerHeader.${header.layerIndex}'),
                 left: header.x + 2,
                 top: padY,
                 child: Text(
@@ -421,6 +423,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
               ),
             for (final entry in nodeRects.entries)
               Positioned.fromRect(
+                key: ValueKey<String>('graph.stepNode.${entry.key}'),
                 rect: entry.value,
                 child: _buildStepNode(
                   context,
