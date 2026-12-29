@@ -1,6 +1,7 @@
 // workers.yaml (§8.3): which agents this machine can run. Used by `superagent serve` to build the
 // in-process Runner.
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parse } from 'yaml'
 import type {
@@ -8,10 +9,9 @@ import type {
   RuntimeProbeResult,
   SkillFileContent,
 } from '../../protocol/assignment.ts'
-import { skillHash } from '../../protocol/skills.ts'
 import {
   expandHome,
-  loadRunnerConfigFile,
+  loadRunnerConfigFileAsync,
   saveRunnerProfiles,
   toProfileInfo,
   type LocalSkillConfig,
@@ -36,6 +36,7 @@ export interface DiscoveredLocalSkill extends InstalledSkill {
   bind: 'always' | 'match'
   when?: { capability?: string }
   report: 'name_and_hash' | 'none'
+  summary?: LocalSkillSummary
 }
 
 export interface LoadedRunner {
@@ -45,12 +46,15 @@ export interface LoadedRunner {
   localSkills: DiscoveredLocalSkill[]
 }
 
-export function loadRunnerConfig(path: string, opts: { allowEmpty?: boolean } = {}): LoadedRunner {
-  const c = loadRunnerConfigFile(path, opts)
+export async function loadRunnerConfig(
+  path: string,
+  opts: { allowEmpty?: boolean } = {},
+): Promise<LoadedRunner> {
+  const c = await loadRunnerConfigFileAsync(path, opts)
   const agents: Record<string, AgentAdapter> = Object.fromEntries(
     c.profiles.map((p) => [p.id, adapterFor(p)]),
   )
-  const localSkills = discoverLocalSkills(c.skills?.local ?? [])
+  const localSkills = await discoverLocalSkills(c.skills?.local ?? [])
   return {
     config: c,
     agents,
@@ -59,52 +63,213 @@ export function loadRunnerConfig(path: string, opts: { allowEmpty?: boolean } = 
   }
 }
 
-export function discoverLocalSkills(configs: LocalSkillConfig[]): DiscoveredLocalSkill[] {
+interface ScannedSkillDir {
+  version: string
+  files: string[]
+  description?: string
+  frontmatter?: Record<string, string>
+}
+
+async function statOrNull(p: string) {
+  try {
+    return await stat(p)
+  } catch {
+    return null
+  }
+}
+
+function sortSkillFiles(files: string[]): string[] {
+  return files.sort((a, b) => {
+    if (a === 'SKILL.md') return -1
+    if (b === 'SKILL.md') return 1
+    return a.localeCompare(b)
+  })
+}
+
+async function collectSkillFiles(
+  dir: string,
+): Promise<Array<{ rel: string; full: string }> | null> {
+  let rootReal: string
+  try {
+    rootReal = await realpath(dir)
+  } catch {
+    return null
+  }
+  const collected: Array<{ rel: string; full: string }> = []
+  const visitedDirs = new Set<string>([rootReal])
+  const walk = async (current: string): Promise<void> => {
+    let names: string[]
+    try {
+      names = (await readdir(current)).sort()
+    } catch {
+      return
+    }
+    for (const name of names) {
+      if (name === '.git' || name === '.DS_Store') continue
+      const full = join(current, name)
+      let st
+      try {
+        st = await lstat(full)
+      } catch {
+        continue
+      }
+      let nextDirReal = full
+      if (st.isSymbolicLink()) {
+        try {
+          const targetReal = await realpath(full)
+          if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep)) continue
+          st = await stat(targetReal)
+          nextDirReal = targetReal
+        } catch {
+          continue
+        }
+      }
+      if (st.isDirectory()) {
+        if (visitedDirs.has(nextDirReal)) continue
+        visitedDirs.add(nextDirReal)
+        await walk(full)
+      } else if (st.isFile()) {
+        const rel = relative(rootReal, full).split(sep).join('/')
+        collected.push({ rel, full })
+      }
+    }
+  }
+  await walk(rootReal)
+  return collected
+}
+
+async function scanSkillDir(dir: string): Promise<ScannedSkillDir | null> {
+  const collected = await collectSkillFiles(dir)
+  if (!collected) return null
+
+  collected.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
+
+  const hash = createHash('sha256')
+  let description: string | undefined
+  let frontmatter: Record<string, string> | undefined
+
+  for (const { rel, full } of collected) {
+    let buf: Buffer
+    try {
+      buf = await readFile(full)
+    } catch {
+      continue
+    }
+    hash.update(rel).update('\0').update(buf).update('\0')
+    if (rel === 'SKILL.md') {
+      try {
+        const parsed = parseSkillFrontmatter(buf.toString('utf8'))
+        if (Object.keys(parsed.frontmatter).length > 0) {
+          frontmatter = parsed.frontmatter
+          if (parsed.frontmatter.description) description = parsed.frontmatter.description
+        }
+      } catch {
+        // ignore unreadable frontmatter
+      }
+    }
+  }
+
+  return {
+    version: hash.digest('hex').slice(0, 16),
+    files: sortSkillFiles(collected.map((entry) => entry.rel)),
+    ...(description ? { description } : {}),
+    ...(frontmatter ? { frontmatter } : {}),
+  }
+}
+
+function buildLocalSkillSummary(
+  skill: Pick<DiscoveredLocalSkill, 'name' | 'version' | 'bind' | 'when' | 'report'>,
+  scanned: Pick<ScannedSkillDir, 'files' | 'description' | 'frontmatter'> | null,
+): LocalSkillSummary {
+  return {
+    name: skill.name,
+    version: skill.version,
+    bind: skill.bind,
+    ...(skill.when ? { when: skill.when } : {}),
+    report: skill.report,
+    ...(scanned?.description ? { description: scanned.description } : {}),
+    ...(scanned?.frontmatter ? { frontmatter: scanned.frontmatter } : {}),
+    files: scanned ? [...scanned.files] : [],
+  }
+}
+
+async function discoverSingleSkill(
+  name: string,
+  dir: string,
+  bind: 'always' | 'match',
+  report: 'name_and_hash' | 'none',
+  when?: { capability?: string },
+): Promise<DiscoveredLocalSkill> {
+  const scanned = await scanSkillDir(dir)
+  const version = scanned?.version ?? createHash('sha256').digest('hex').slice(0, 16)
+  const base: DiscoveredLocalSkill = {
+    name,
+    version,
+    dir,
+    bind,
+    ...(when ? { when } : {}),
+    report,
+  }
+  base.summary = buildLocalSkillSummary(base, scanned)
+  return base
+}
+
+export async function discoverLocalSkills(
+  configs: LocalSkillConfig[],
+): Promise<DiscoveredLocalSkill[]> {
   const out: DiscoveredLocalSkill[] = []
   for (const cfg of configs) {
     const root = expandHome(cfg.path)
-    if (!existsSync(root) || !statSync(root).isDirectory()) continue
+    const rootStat = await statOrNull(root)
+    if (!rootStat?.isDirectory()) continue
     const bind = cfg.bind ?? 'always'
     const report = cfg.report ?? 'name_and_hash'
-    if (existsSync(join(root, 'SKILL.md'))) {
-      out.push({
-        name: `local/${basename(root)}`,
-        version: hashDir(root),
-        dir: root,
-        bind,
-        ...(cfg.when ? { when: cfg.when } : {}),
-        report,
-      })
+    if (await statOrNull(join(root, 'SKILL.md'))) {
+      out.push(await discoverSingleSkill(`local/${basename(root)}`, root, bind, report, cfg.when))
     } else {
-      for (const entry of readdirSync(root).sort()) {
+      let entries: string[]
+      try {
+        entries = (await readdir(root)).sort()
+      } catch {
+        continue
+      }
+      const candidates: Array<{ name: string; dir: string }> = []
+      for (const entry of entries) {
         const sub = join(root, entry)
-        if (statSync(sub).isDirectory() && existsSync(join(sub, 'SKILL.md'))) {
-          out.push({
-            name: `${basename(root)}/${entry}`,
-            version: hashDir(sub),
-            dir: sub,
-            bind,
-            ...(cfg.when ? { when: cfg.when } : {}),
-            report,
-          })
+        const subStat = await statOrNull(sub)
+        if (subStat?.isDirectory() && (await statOrNull(join(sub, 'SKILL.md')))) {
+          candidates.push({ name: `${basename(root)}/${entry}`, dir: sub })
         }
       }
+      const discovered: DiscoveredLocalSkill[] = new Array(candidates.length)
+      let nextIndex = 0
+      const workerCount = Math.min(4, candidates.length)
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (nextIndex < candidates.length) {
+            const idx = nextIndex++
+            const { name, dir } = candidates[idx]
+            discovered[idx] = await discoverSingleSkill(name, dir, bind, report, cfg.when)
+          }
+        }),
+      )
+      out.push(...discovered)
     }
   }
   return out
 }
 
-function hashDir(dir: string): string {
-  const files: Record<string, string> = {}
-  const walk = (d: string): string[] =>
-    readdirSync(d)
-      .sort()
-      .flatMap((n) => {
-        const p = join(d, n)
-        return statSync(p).isDirectory() ? walk(p) : [p]
-      })
-  for (const f of walk(dir)) files[relative(dir, f)] = readFileSync(f).toString('base64')
-  return skillHash(files)
+export async function refreshLocalSkill(
+  skill: DiscoveredLocalSkill,
+): Promise<DiscoveredLocalSkill> {
+  const scanned = await scanSkillDir(skill.dir)
+  const version = scanned?.version ?? skill.version
+  const next: DiscoveredLocalSkill = {
+    ...skill,
+    version,
+  }
+  next.summary = buildLocalSkillSummary(next, scanned)
+  return next
 }
 
 export function adapterFor(
@@ -174,110 +339,55 @@ export function parseSkillFrontmatter(markdown: string): {
   }
 }
 
-export function listSkillFiles(dir: string): string[] {
-  if (!existsSync(dir)) return []
-  let rootReal: string
-  try {
-    rootReal = realpathSync(dir)
-  } catch {
-    return []
-  }
-  const files: string[] = []
-  const walk = (current: string) => {
-    for (const name of readdirSync(current).sort()) {
-      if (name === '.git' || name === '.DS_Store') continue
-      const full = join(current, name)
-      let st
-      try {
-        st = lstatSync(full)
-      } catch {
-        continue
-      }
-      if (st.isSymbolicLink()) {
-        try {
-          const targetReal = realpathSync(full)
-          if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep)) continue
-          st = statSync(targetReal)
-        } catch {
-          continue
-        }
-      }
-      if (st.isDirectory()) {
-        walk(full)
-      } else if (st.isFile()) {
-        const rel = relative(rootReal, full).split(sep).join('/')
-        files.push(rel)
-      }
-    }
-  }
-  walk(rootReal)
-  files.sort((a, b) => {
-    if (a === 'SKILL.md') return -1
-    if (b === 'SKILL.md') return 1
-    return a.localeCompare(b)
-  })
-  return files
+export async function listSkillFiles(dir: string): Promise<string[]> {
+  const collected = await collectSkillFiles(dir)
+  if (!collected) return []
+  return sortSkillFiles(collected.map((entry) => entry.rel))
 }
 
-export function summarizeLocalSkill(skill: DiscoveredLocalSkill): LocalSkillSummary {
-  const files = listSkillFiles(skill.dir)
-  let description: string | undefined
-  let frontmatter: Record<string, string> | undefined
-  const skillMd = join(skill.dir, 'SKILL.md')
-  if (existsSync(skillMd)) {
-    try {
-      const raw = readFileSync(skillMd, 'utf8')
-      const parsed = parseSkillFrontmatter(raw)
-      if (Object.keys(parsed.frontmatter).length > 0) {
-        frontmatter = parsed.frontmatter
-        if (parsed.frontmatter.description) description = parsed.frontmatter.description
-      }
-    } catch {
-      // ignore unreadable frontmatter
-    }
-  }
-  return {
-    name: skill.name,
-    version: skill.version,
-    bind: skill.bind,
-    ...(skill.when ? { when: skill.when } : {}),
-    report: skill.report,
-    ...(description ? { description } : {}),
-    ...(frontmatter ? { frontmatter } : {}),
-    files,
-  }
+export async function summarizeLocalSkill(skill: DiscoveredLocalSkill): Promise<LocalSkillSummary> {
+  const scanned = await scanSkillDir(skill.dir)
+  return buildLocalSkillSummary(skill, scanned)
 }
 
-export function readLocalSkillFile(
+export async function readLocalSkillFile(
   skill: DiscoveredLocalSkill,
   relPath: string,
-): SkillFileContent | null {
+): Promise<SkillFileContent | null> {
   const trimmed = relPath.trim()
   if (!trimmed || trimmed.includes('\0') || isAbsolute(trimmed)) return null
   const normalized = trimmed.replaceAll('\\', '/')
   if (normalized.split('/').some((seg) => seg === '..' || seg === '')) return null
   let rootReal: string
   try {
-    rootReal = realpathSync(skill.dir)
+    rootReal = await realpath(skill.dir)
   } catch {
     return null
   }
   const candidate = resolve(rootReal, normalized)
   if (candidate !== rootReal && !candidate.startsWith(rootReal + sep)) return null
-  if (!existsSync(candidate)) return null
   let targetReal: string
   try {
-    targetReal = realpathSync(candidate)
+    targetReal = await realpath(candidate)
   } catch {
     return null
   }
   if (targetReal !== rootReal && !targetReal.startsWith(rootReal + sep)) return null
-  const st = statSync(targetReal)
+  let st
+  try {
+    st = await stat(targetReal)
+  } catch {
+    return null
+  }
   if (!st.isFile() || st.size > MAX_SKILL_FILE_BYTES) return null
-  return {
-    name: skill.name,
-    path: relative(rootReal, targetReal).split(sep).join('/'),
-    content: readFileSync(targetReal, 'utf8'),
+  try {
+    return {
+      name: skill.name,
+      path: relative(rootReal, targetReal).split(sep).join('/'),
+      content: await readFile(targetReal, 'utf8'),
+    }
+  } catch {
+    return null
   }
 }
 

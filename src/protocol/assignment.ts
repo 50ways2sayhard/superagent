@@ -463,8 +463,8 @@ export interface Executor {
   updateProfiles?(profiles: ProfileInfo[]): void
   listSkills?(): LocalSkillSummary[]
   getSkillSummary?(name: string): LocalSkillSummary | undefined
-  readSkillFile?(name: string, relPath: string): SkillFileContent | null
-  reloadSkills?(): LocalSkillSummary[]
+  readSkillFile?(name: string, relPath: string): Promise<SkillFileContent | null>
+  reloadSkills?(): Promise<LocalSkillSummary[]>
   probeRuntimes?(): Promise<RuntimeProbeResult[]>
   attach(events: ExecutorEvents): void
   launch(spec: AssignmentSpec): void

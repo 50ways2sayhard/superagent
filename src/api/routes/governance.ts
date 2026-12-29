@@ -682,7 +682,7 @@ export const governanceRoutes: Record<string, RouteDef> = {
       ) {
         return fail(400, 'invalid skill file path')
       }
-      const file = d.readSkillFile(name, relPath)
+      const file = await d.readSkillFile(name, relPath)
       if (!file) return fail(404, 'skill file not found')
       return { file }
     },
@@ -691,7 +691,7 @@ export const governanceRoutes: Record<string, RouteDef> = {
     admin: true,
     run: async (d, user) => {
       if (!d.reloadSkills) return fail(501, 'skill reloading is not enabled on this hub')
-      return { skills: d.reloadSkills(user.login) }
+      return { skills: await d.reloadSkills(user.login) }
     },
   },
   'runtimes/probe': {

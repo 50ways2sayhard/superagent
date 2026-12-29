@@ -1706,7 +1706,7 @@ test('superagent proposal list, confirm, and cancel work end to end', async (t) 
     async route(candidates: Candidate[]): Promise<Route[]> {
       for (const c of candidates) {
         if (!p1Id) {
-          const p1 = boundEngine.control!.settings(c.triggerId, {
+          const p1 = await boundEngine.control!.settings(c.triggerId, {
             action: 'pause',
             reason: 'maintenance-1',
           })
@@ -1714,7 +1714,7 @@ test('superagent proposal list, confirm, and cancel work end to end', async (t) 
           assert.equal(p1.status, 'proposal_created')
           p1Id = (p1.proposal as { proposalId: string }).proposalId
 
-          const p2 = boundEngine.control!.settings(c.triggerId, {
+          const p2 = await boundEngine.control!.settings(c.triggerId, {
             action: 'pause',
             reason: 'maintenance-2',
           })

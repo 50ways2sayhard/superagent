@@ -372,8 +372,8 @@ export interface ClientApiDeps {
     | { ok: true; noticeId: string; deduped?: boolean }
     | { ok: false; status: number; error: string }
   listSkills?(): LocalSkillSummary[]
-  readSkillFile?(name: string, relPath: string): SkillFileContent | null
-  reloadSkills?(by: string): LocalSkillSummary[]
+  readSkillFile?(name: string, relPath: string): Promise<SkillFileContent | null>
+  reloadSkills?(by: string): Promise<LocalSkillSummary[]>
   probeRuntimes?(): Promise<RuntimeProbeResult[]>
   setTicketDeps?(
     ticketId: string,
