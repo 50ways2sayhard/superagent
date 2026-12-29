@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
@@ -81,8 +82,13 @@ class _HooksStageState extends State<HooksStage> {
         context: context,
         builder: (dialogCtx, style, animation) => FDialog(
           animation: animation,
-          constraints: const BoxConstraints(maxWidth: 680, minWidth: 380),
-          builder: (innerCtx, _) => Padding(
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 380,
+            maxWidth: 680,
+            maxHeight: 540,
+          ),
+          builder: (innerCtx, _) => SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -95,8 +101,14 @@ class _HooksStageState extends State<HooksStage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  height: 360,
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: responsiveDialogMaxHeight(
+                      innerCtx,
+                      maxHeight: 360,
+                      reservedHeight: 140,
+                    ),
+                  ),
                   child: SingleChildScrollView(
                     child: SelectableText(
                       (log?.content.isNotEmpty ?? false)
