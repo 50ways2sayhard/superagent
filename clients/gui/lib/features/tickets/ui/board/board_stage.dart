@@ -32,6 +32,7 @@ import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
+import '../../../../core/widgets/uniform_selection_area.dart';
 import '../inspector/ticket_inspector_pane.dart';
 import 'board_create_task_dialog.dart';
 import 'deliverables_library_view.dart';
@@ -73,9 +74,19 @@ class BoardStage extends StatefulWidget {
 }
 
 class _BoardStageState extends State<BoardStage> {
+  static const _blockedShortcutScopeLabels = <String>{
+    'shell.quickSearch',
+    'shell.overlayDock',
+    'shell.compactInspector',
+    'shell.mobileDrawer',
+    'shell.terminal.input',
+    'shell.shortcutsDialog.focus',
+  };
+
   ScrollController? _ownedPlansScrollController;
   bool _bulkActionInProgress = false;
   bool _allowBoardShortcuts = false;
+  bool _isCurrentRoute = true;
   List<String> _orderedVisibleTicketIds = const [];
   String? _currentOpenTicketId;
 
@@ -90,30 +101,57 @@ class _BoardStageState extends State<BoardStage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isCurrentRoute = ModalRoute.isCurrentOf(context) ?? true;
+  }
+
+  @override
   void dispose() {
     FocusManager.instance.removeLateKeyEventHandler(_handleBoardKeyEvent);
     _ownedPlansScrollController?.dispose();
     super.dispose();
   }
 
-  KeyEventResult _handleBoardKeyEvent(KeyEvent event) {
-    if (!mounted || !_allowBoardShortcuts || event is! KeyDownEvent) {
-      return KeyEventResult.ignored;
+  bool _isInBlockedOverlayOrTerminal(FocusNode? primary) {
+    if (primary == null) return false;
+    bool matchesLabel(String? label) {
+      if (label == null) return false;
+      if (_blockedShortcutScopeLabels.contains(label)) return true;
+      return label.startsWith('shell.quickSearch');
     }
-    if (!(ModalRoute.isCurrentOf(context) ?? true)) {
+
+    if (matchesLabel(primary.debugLabel)) return true;
+    return primary.ancestors.any((node) => matchesLabel(node.debugLabel));
+  }
+
+  KeyEventResult _handleBoardKeyEvent(KeyEvent event) {
+    if (!mounted ||
+        !_allowBoardShortcuts ||
+        !_isCurrentRoute ||
+        event is! KeyDownEvent) {
       return KeyEventResult.ignored;
     }
     final primary = FocusManager.instance.primaryFocus;
+    if (_isInBlockedOverlayOrTerminal(primary)) {
+      return KeyEventResult.ignored;
+    }
     final primaryCtx = primary?.context;
     final inTextInput =
         primaryCtx != null &&
         (primaryCtx.widget is EditableText ||
             primaryCtx.findAncestorWidgetOfExactType<EditableText>() != null);
-    final inQuickSearch =
-        primary != null &&
-        ((primary.debugLabel?.startsWith('shell.quickSearch') ?? false) ||
-            primary.ancestors.any((n) => n.debugLabel == 'shell.quickSearch'));
-    if (inQuickSearch) return KeyEventResult.ignored;
+    final inSelectableText =
+        primaryCtx != null &&
+        (primaryCtx.widget is SelectableText ||
+            primaryCtx.findAncestorWidgetOfExactType<SelectableText>() !=
+                null ||
+            primaryCtx.widget is SelectableRegion ||
+            primaryCtx.findAncestorWidgetOfExactType<SelectableRegion>() !=
+                null ||
+            primaryCtx.widget is UniformSelectionArea ||
+            primaryCtx.findAncestorWidgetOfExactType<UniformSelectionArea>() !=
+                null);
 
     final key = event.logicalKey;
     final hw = HardwareKeyboard.instance;
@@ -125,7 +163,7 @@ class _BoardStageState extends State<BoardStage> {
       return KeyEventResult.handled;
     }
 
-    if (inTextInput) return KeyEventResult.ignored;
+    if (inTextInput || inSelectableText) return KeyEventResult.ignored;
 
     if (key == LogicalKeyboardKey.keyA &&
         (hw.isMetaPressed || hw.isControlPressed) &&
@@ -174,13 +212,27 @@ class _BoardStageState extends State<BoardStage> {
     }
   }
 
+  String _formatBulkFailureReason(
+    Map<String, Object> failedErrors, {
+    required String fallbackPrefix,
+  }) {
+    if (failedErrors.isEmpty) return '';
+    return formatHubError(
+      failedErrors.values.first,
+      fallbackPrefix: fallbackPrefix,
+    );
+  }
+
   Future<void> _runBulkAction(
     BuildContext context, {
     required String actionLabel,
+    List<String>? targetIds,
     required Future<BulkTicketActionResult> Function(List<String> ids) action,
+    void Function(ActionToastController? toast, BulkTicketActionResult result)?
+    onSuccess,
   }) async {
     if (_bulkActionInProgress) return;
-    final ids = widget.board.selectedTicketIds.toList();
+    final ids = targetIds ?? widget.board.selectedTicketIds.toList();
     if (ids.isEmpty) return;
     final toast = ActionToastScope.maybeOf(context);
     setState(() => _bulkActionInProgress = true);
@@ -188,18 +240,96 @@ class _BoardStageState extends State<BoardStage> {
       final result = await action(ids);
       if (!context.mounted) return;
       if (result.isPartialFailure) {
+        final reason = _formatBulkFailureReason(
+          result.failedErrors,
+          fallbackPrefix: '$actionLabel失败',
+        );
         toast?.showError(
-          '已$actionLabel ${result.succeededCount} 项，${result.failedCount} 项失败',
+          '已$actionLabel ${result.succeededCount} 项，${result.failedCount} 项失败：$reason',
         );
       } else if (result.hasFailures) {
-        toast?.showError('$actionLabel失败（${result.failedCount} 项）');
+        final reason = _formatBulkFailureReason(
+          result.failedErrors,
+          fallbackPrefix: '$actionLabel失败',
+        );
+        toast?.showError('$actionLabel失败（${result.failedCount} 项）：$reason');
       } else if (result.succeededCount > 0) {
-        toast?.showInfo('已$actionLabel ${result.succeededCount} 项工单');
+        if (onSuccess != null) {
+          onSuccess(toast, result);
+        } else {
+          toast?.showInfo('已$actionLabel ${result.succeededCount} 项工单');
+        }
       }
     } finally {
       if (mounted) {
         setState(() => _bulkActionInProgress = false);
       }
+    }
+  }
+
+  Future<void> _bulkCloseSelected(BuildContext context) async {
+    if (_bulkActionInProgress) return;
+    final ids = widget.board.selectedTicketIds.toList();
+    if (ids.isEmpty) return;
+    final workingCount = ids
+        .where((id) => widget.board.summaryById(id)?.phase.isWorking == true)
+        .length;
+    if (workingCount > 0) {
+      final confirmed = await showConfirmActionDialog(
+        context,
+        title: '确定直接结束运行中的工单？',
+        description:
+            '所选 ${ids.length} 项工单中有 $workingCount 项仍在执行中，结束会直接标记为已完成并停止工作区。确定继续关闭？',
+        confirmLabel: '直接结束',
+        destructive: true,
+      );
+      if (!confirmed || !context.mounted) return;
+    }
+    await _runBulkAction(
+      context,
+      actionLabel: '关闭',
+      targetIds: ids,
+      action: (targetIds) =>
+          context.read<TicketBoardCubit>().bulkCloseTickets(targetIds),
+    );
+  }
+
+  Future<void> _bulkArchiveSelected(BuildContext context) async {
+    await _runBulkAction(
+      context,
+      actionLabel: '归档',
+      action: (ids) => context.read<TicketBoardCubit>().bulkArchiveTickets(ids),
+      onSuccess: (toast, result) {
+        toast?.showUndo(
+          message: '已归档 ${result.succeededCount} 项工单',
+          onUndo: () => _undoBulkArchive(context, result.succeededIds),
+        );
+      },
+    );
+  }
+
+  Future<void> _undoBulkArchive(
+    BuildContext context,
+    List<String> archivedIds,
+  ) async {
+    if (!mounted || archivedIds.isEmpty) return;
+    final toast = ActionToastScope.maybeOf(context);
+    final result = await context.read<TicketBoardCubit>().bulkUnarchiveTickets(
+      archivedIds,
+    );
+    if (!context.mounted) return;
+    if (result.hasFailures) {
+      final reason = _formatBulkFailureReason(
+        result.failedErrors,
+        fallbackPrefix: '取消归档失败',
+      );
+      toast?.showError(
+        result.isPartialFailure
+            ? '已取消归档 ${result.succeededCount} 项，${result.failedCount} 项失败：$reason'
+            : '取消归档失败（${result.failedCount} 项）：$reason',
+      );
+    } else if (result.succeededCount > 0) {
+      toast?.showInfo('已取消归档 ${result.succeededCount} 项工单');
     }
   }
 
@@ -763,18 +893,25 @@ class _BoardStageState extends State<BoardStage> {
           standaloneProposals.length;
     }
 
-    _allowBoardShortcuts = !isPlansOrArtifacts;
+    final isKanban = viewMode == 'kanban';
+    _allowBoardShortcuts = isKanban;
     _currentOpenTicketId = selectedTicketId;
-    _orderedVisibleTicketIds = isPlansOrArtifacts
-        ? const <String>[]
-        : viewMode == 'kanban'
+    _orderedVisibleTicketIds = isKanban
         ? <String>[
             for (final t in inProgress) t.id,
             for (final t in needsPerson) t.id,
             for (final t in ended) t.id,
             for (final t in archived) t.id,
           ]
-        : <String>[for (final t in filtered) t.id];
+        : const <String>[];
+    final snoozeableSelectedIds = isKanban
+        ? <String>[
+            for (final id in board.selectedTicketIds)
+              if (board.summaryById(id) case final t?
+                  when !t.phase.isInactive && t.phase.needsPerson)
+                id,
+          ]
+        : const <String>[];
 
     Widget buildMasterBody() => switch (viewMode) {
       'list' => _BoardListView(
@@ -980,9 +1117,15 @@ class _BoardStageState extends State<BoardStage> {
                         ),
                       ],
                       selected: viewMode,
-                      onSelected: (mode) => context
-                          .read<ShellLayoutCubit>()
-                          .setBoardViewMode(mode),
+                      onSelected: (mode) {
+                        if (mode != 'kanban' &&
+                            board.selectedTicketIds.isNotEmpty) {
+                          context
+                              .read<TicketBoardCubit>()
+                              .clearTicketSelection();
+                        }
+                        context.read<ShellLayoutCubit>().setBoardViewMode(mode);
+                      },
                     ),
                     Wrap(
                       spacing: 8,
@@ -1209,13 +1352,15 @@ class _BoardStageState extends State<BoardStage> {
                 );
               },
             ),
-          if (!isPlansOrArtifacts && board.selectedTicketIds.isNotEmpty)
+          if (isKanban && board.selectedTicketIds.isNotEmpty)
             _BulkTriageActionBar(
               selectedCount: board.selectedTicketIds.length,
               busy: _bulkActionInProgress,
+              canSnooze: snoozeableSelectedIds.isNotEmpty,
               onSnooze: (duration) => _runBulkAction(
                 context,
                 actionLabel: '暂缓',
+                targetIds: snoozeableSelectedIds,
                 action: (ids) =>
                     context.read<TicketBoardCubit>().bulkSnoozeTickets(
                       ids,
@@ -1224,18 +1369,8 @@ class _BoardStageState extends State<BoardStage> {
                           .millisecondsSinceEpoch,
                     ),
               ),
-              onClose: () => _runBulkAction(
-                context,
-                actionLabel: '关闭',
-                action: (ids) =>
-                    context.read<TicketBoardCubit>().bulkCloseTickets(ids),
-              ),
-              onArchive: () => _runBulkAction(
-                context,
-                actionLabel: '归档',
-                action: (ids) =>
-                    context.read<TicketBoardCubit>().bulkArchiveTickets(ids),
-              ),
+              onClose: () => _bulkCloseSelected(context),
+              onArchive: () => _bulkArchiveSelected(context),
               onClear: () =>
                   context.read<TicketBoardCubit>().clearTicketSelection(),
             ),
@@ -1509,6 +1644,8 @@ class _KanbanTicketCard extends StatefulWidget {
 
 class _KanbanTicketCardState extends State<_KanbanTicketCard> {
   bool _hovered = false;
+  bool _cardFocused = false;
+  bool _checkboxFocused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1525,7 +1662,11 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
     final onSnooze = widget.onSnooze;
     final showCheckbox =
         onToggleSelect != null &&
-        (checked || _hovered || widget.multiSelectActive);
+        (checked ||
+            _hovered ||
+            _cardFocused ||
+            _checkboxFocused ||
+            widget.multiSelectActive);
 
     final theme = context.theme;
     final tokens = context.visualTokens;
@@ -1572,6 +1713,8 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
         onTap: onOpen,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         semanticLabel: '${ticket.title}，${ticket.phase.label}',
+        excludeSemantics: false,
+        onFocusChanged: (focused) => setState(() => _cardFocused = focused),
         child: _BoardCardSurface(
           alertTint: highlightAlert,
           selected: selected || checked,
@@ -1587,52 +1730,49 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (onToggleSelect != null)
-                          AnimatedOpacity(
-                            opacity: showCheckbox ? 1.0 : 0.0,
-                            duration:
-                                FocusableInteractiveControl.transitionDuration(
-                                  context,
-                                  normal: const Duration(milliseconds: 120),
-                                ),
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 1, right: 8),
-                              child: FocusableInteractiveControl(
-                                key: Key(
-                                  'shell.board.card.checkbox.${ticket.id}',
-                                ),
-                                onTap: onToggleSelect,
-                                borderRadius: BorderRadius.circular(4),
-                                selected: checked,
-                                semanticLabel: checked
-                                    ? '取消选择 ${ticket.displayTitle}'
-                                    : '选择 ${ticket.displayTitle}',
-                                child: Semantics(
-                                  checked: checked,
-                                  child: Container(
-                                    width: 18,
-                                    height: 18,
-                                    decoration: BoxDecoration(
+                        if (showCheckbox)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: FocusableInteractiveControl(
+                              key: Key(
+                                'shell.board.card.checkbox.${ticket.id}',
+                              ),
+                              onTap: onToggleSelect,
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusXs,
+                              ),
+                              selected: checked,
+                              checked: checked,
+                              semanticLabel: checked
+                                  ? '取消选择 ${ticket.displayTitle}'
+                                  : '选择 ${ticket.displayTitle}',
+                              onFocusChanged: (focused) =>
+                                  setState(() => _checkboxFocused = focused),
+                              child: MinTargetBox(
+                                child: Container(
+                                  width: 18,
+                                  height: 18,
+                                  decoration: BoxDecoration(
+                                    color: checked
+                                        ? theme.colors.primary
+                                        : tokens.canvas,
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusXs,
+                                    ),
+                                    border: Border.all(
                                       color: checked
                                           ? theme.colors.primary
-                                          : tokens.canvas,
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(
-                                        color: checked
-                                            ? theme.colors.primary
-                                            : tokens.borderFocus,
-                                      ),
+                                          : tokens.borderFocus,
                                     ),
-                                    alignment: Alignment.center,
-                                    child: checked
-                                        ? Icon(
-                                            FLucideIcons.check,
-                                            size: 12,
-                                            color:
-                                                theme.colors.primaryForeground,
-                                          )
-                                        : null,
                                   ),
+                                  alignment: Alignment.center,
+                                  child: checked
+                                      ? Icon(
+                                          FLucideIcons.check,
+                                          size: 12,
+                                          color: theme.colors.primaryForeground,
+                                        )
+                                      : null,
                                 ),
                               ),
                             ),
@@ -1846,6 +1986,7 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
 class _BulkTriageActionBar extends StatelessWidget {
   final int selectedCount;
   final bool busy;
+  final bool canSnooze;
   final ValueChanged<Duration> onSnooze;
   final VoidCallback onClose;
   final VoidCallback onArchive;
@@ -1854,6 +1995,7 @@ class _BulkTriageActionBar extends StatelessWidget {
   const _BulkTriageActionBar({
     required this.selectedCount,
     required this.busy,
+    required this.canSnooze,
     required this.onSnooze,
     required this.onClose,
     required this.onArchive,
@@ -1871,7 +2013,7 @@ class _BulkTriageActionBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
           color: tokens.canvas,
-          borderRadius: BorderRadius.circular(11),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           border: Border.all(color: tokens.borderSubtle),
           boxShadow: tokens.cardShadow,
         ),
@@ -1908,60 +2050,15 @@ class _BulkTriageActionBar extends StatelessWidget {
                   ],
                 ),
                 Container(width: 1, height: 16, color: tokens.hairline),
-                FPopover(
-                  popoverBuilder: (popoverCtx, controller) => Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        FButton(
-                          key: const Key('shell.board.bulk.snooze.4h'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          onPress: busy
-                              ? null
-                              : () {
-                                  controller.hide();
-                                  onSnooze(const Duration(hours: 4));
-                                },
-                          child: const Text('暂缓 4 小时'),
-                        ),
-                        FButton(
-                          key: const Key('shell.board.bulk.snooze.1d'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          onPress: busy
-                              ? null
-                              : () {
-                                  controller.hide();
-                                  onSnooze(const Duration(days: 1));
-                                },
-                          child: const Text('暂缓 1 天'),
-                        ),
-                        FButton(
-                          key: const Key('shell.board.bulk.snooze.3d'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          onPress: busy
-                              ? null
-                              : () {
-                                  controller.hide();
-                                  onSnooze(const Duration(days: 3));
-                                },
-                          child: const Text('暂缓 3 天'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  builder: (btnCtx, controller, _) => FButton(
-                    key: const Key('shell.board.bulk.snooze'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: busy ? null : controller.toggle,
-                    child: const Text('暂缓'),
-                  ),
+                EditorialSnoozeMenu(
+                  triggerKey: const Key('shell.board.bulk.snooze'),
+                  key4h: const Key('shell.board.bulk.snooze.4h'),
+                  key1d: const Key('shell.board.bulk.snooze.1d'),
+                  key3d: const Key('shell.board.bulk.snooze.3d'),
+                  disabled: busy || !canSnooze,
+                  compact: true,
+                  label: '暂缓',
+                  onSnooze: onSnooze,
                 ),
                 FButton(
                   key: const Key('shell.board.bulk.close'),

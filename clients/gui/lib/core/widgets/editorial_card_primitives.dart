@@ -479,7 +479,7 @@ class EditorialSnoozeMenu extends StatelessWidget {
           trailingIcon: FLucideIcons.chevronDown,
           compact: compact,
           tooltip: '暂缓提醒',
-          onTap: disabled ? () {} : controller.toggle,
+          onTap: disabled ? null : controller.toggle,
         ),
       ),
     );

@@ -429,7 +429,31 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     );
   }
 
-  void searchChanged(String query) => emit(state.copyWith(searchQuery: query));
+  TicketBoardState _pruneSelection(TicketBoardState candidate) {
+    if (candidate.selectedTicketIds.isEmpty &&
+        candidate.lastToggledTicketId == null) {
+      return candidate;
+    }
+    final visibleIds = {for (final t in candidate.filteredTickets) t.id};
+    final pruned = candidate.selectedTicketIds.isEmpty
+        ? candidate.selectedTicketIds
+        : Set<String>.unmodifiable(
+            candidate.selectedTicketIds.where(visibleIds.contains),
+          );
+    final clearAnchor =
+        candidate.lastToggledTicketId != null &&
+        !visibleIds.contains(candidate.lastToggledTicketId);
+    if (pruned.length == candidate.selectedTicketIds.length && !clearAnchor) {
+      return candidate;
+    }
+    return candidate.copyWith(
+      selectedTicketIds: pruned,
+      clearLastToggledTicketId: clearAnchor,
+    );
+  }
+
+  void searchChanged(String query) =>
+      emit(_pruneSelection(state.copyWith(searchQuery: query)));
 
   void artifactsSearchChanged(String query) =>
       emit(state.copyWith(artifactsSearchQuery: query));
@@ -437,9 +461,11 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   void projectScopeChanged(String? scope) {
     final s = scope?.trim();
     emit(
-      state.copyWith(
-        selectedProjectScope: s,
-        clearProjectScope: s == null || s.isEmpty,
+      _pruneSelection(
+        state.copyWith(
+          selectedProjectScope: s,
+          clearProjectScope: s == null || s.isEmpty,
+        ),
       ),
     );
   }
@@ -619,6 +645,17 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     localChangeKind: 'ticket',
   );
 
+  /// Unarchives [ticketIds] in bulk (for example, from an Undo toast),
+  /// continuing past individual failures and returning succeeded and failed
+  /// ticket outcomes.
+  Future<BulkTicketActionResult> bulkUnarchiveTickets(
+    Iterable<String> ticketIds,
+  ) => _runBulkTicketAction(
+    ticketIds,
+    (repo, id) => repo.unarchiveTicket(ticketId: id),
+    localChangeKind: 'ticket',
+  );
+
   /// Closes [ticketIds] in bulk, continuing past individual failures and
   /// returning succeeded and failed ticket outcomes.
   Future<BulkTicketActionResult> bulkCloseTickets(
@@ -633,18 +670,26 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   /// Snoozes (or unsnoozes when [snoozedUntil] is null) [ticketIds] in bulk,
   /// continuing past individual failures and returning succeeded and failed
   /// ticket outcomes.
+  ///
+  /// Only active `needsPerson` tickets can be snoozed because non-`needsPerson`
+  /// columns do not render an unsnooze affordance.
   Future<BulkTicketActionResult> bulkSnoozeTickets(
     Iterable<String> ticketIds, {
     required int? snoozedUntil,
-  }) => _runBulkTicketAction(
-    ticketIds,
-    (repo, id) => repo.setSnooze(
+  }) => _runBulkTicketAction(ticketIds, (repo, id) async {
+    if (snoozedUntil != null) {
+      final ticket = state.summaryById(id);
+      if (ticket != null &&
+          (ticket.phase.isInactive || !ticket.phase.needsPerson)) {
+        throw StateError('仅「待你决定」中的工单支持暂缓提醒');
+      }
+    }
+    await repo.setSnooze(
       targetKind: 'ticket',
       targetId: id,
       snoozedUntil: snoozedUntil,
-    ),
-    localChangeKind: 'snooze',
-  );
+    );
+  }, localChangeKind: 'snooze');
 
   /// Count of full-list writes; a poll captures it and hands it to
   /// [replaceTickets] so a list derived from an older snapshot never
@@ -653,22 +698,7 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
 
   void _storeTickets(List<TicketSummary> tickets) {
     _listVersion++;
-    final existingIds = {for (final t in tickets) t.id};
-    final prunedSelection = state.selectedTicketIds.isEmpty
-        ? state.selectedTicketIds
-        : Set<String>.unmodifiable(
-            state.selectedTicketIds.where(existingIds.contains),
-          );
-    final clearAnchor =
-        state.lastToggledTicketId != null &&
-        !existingIds.contains(state.lastToggledTicketId);
-    emit(
-      state.copyWith(
-        tickets: tickets,
-        selectedTicketIds: prunedSelection,
-        clearLastToggledTicketId: clearAnchor,
-      ),
-    );
+    emit(_pruneSelection(state.copyWith(tickets: tickets)));
   }
 
   /// Applies a full list a poll derived from the [listVersion] snapshot.
@@ -693,21 +723,23 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     int? retryAt,
   }) {
     emit(
-      state.copyWith(
-        tickets: [
-          for (final t in state.tickets)
-            t.id == ticketId
-                ? ticketWithPhase(
-                    t,
-                    phase,
-                    endedReason,
-                    archivedReason: archivedReason,
-                    statusReason: statusReason,
-                    clearStatusReason: clearStatusReason,
-                    retryAt: retryAt,
-                  )
-                : t,
-        ],
+      _pruneSelection(
+        state.copyWith(
+          tickets: [
+            for (final t in state.tickets)
+              t.id == ticketId
+                  ? ticketWithPhase(
+                      t,
+                      phase,
+                      endedReason,
+                      archivedReason: archivedReason,
+                      statusReason: statusReason,
+                      clearStatusReason: clearStatusReason,
+                      retryAt: retryAt,
+                    )
+                  : t,
+          ],
+        ),
       ),
     );
   }

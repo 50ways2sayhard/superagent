@@ -7,24 +7,27 @@ import '../../tickets/state/ticket_search_query.dart';
 
 enum QuickSearchResultKind { command, ticket, plan, deliverable, applyToWork }
 
-enum QuickSearchCommandIcon {
-  rightDock,
-  terminal,
-  composer,
-  theme,
-  sidebar,
-  settings,
-  createTicket,
-  shortcuts,
+enum QuickSearchCommandId {
+  toggleRightDock('toggle_right_dock'),
+  newTerminalTab('new_terminal_tab'),
+  focusComposer('focus_composer'),
+  showShortcuts('show_shortcuts'),
+  toggleTheme('toggle_theme'),
+  toggleSidebar('toggle_sidebar'),
+  openSettings('open_settings'),
+  createTicket('create_ticket');
+
+  final String key;
+
+  const QuickSearchCommandId(this.key);
 }
 
 class QuickSearchCommand extends Equatable {
-  final String id;
+  final QuickSearchCommandId id;
   final String title;
   final String? subtitle;
   final String? shortcutHint;
   final List<String> keywords;
-  final QuickSearchCommandIcon icon;
 
   const QuickSearchCommand({
     required this.id,
@@ -32,27 +35,20 @@ class QuickSearchCommand extends Equatable {
     this.subtitle,
     this.shortcutHint,
     this.keywords = const [],
-    this.icon = QuickSearchCommandIcon.shortcuts,
   });
 
   @override
-  List<Object?> get props => [
-    id,
-    title,
-    subtitle,
-    shortcutHint,
-    keywords,
-    icon,
-  ];
+  List<Object?> get props => [id, title, subtitle, shortcutHint, keywords];
 }
 
 List<QuickSearchCommand> defaultShellQuickSearchCommands({
   bool isMacOs = false,
+  bool canCreateTerminal = true,
 }) {
   String mod(String mac, String other) => isMacOs ? mac : other;
   return [
     QuickSearchCommand(
-      id: 'toggle_right_dock',
+      id: QuickSearchCommandId.toggleRightDock,
       title: '切换右侧工作区',
       subtitle: '展开或收起右侧工作区面板',
       shortcutHint: mod('⌘⌥B', 'Ctrl+Alt+B'),
@@ -65,26 +61,24 @@ List<QuickSearchCommand> defaultShellQuickSearchCommands({
         '工作区',
         '面板',
       ],
-      icon: QuickSearchCommandIcon.rightDock,
     ),
+    if (canCreateTerminal)
+      QuickSearchCommand(
+        id: QuickSearchCommandId.newTerminalTab,
+        title: '新建终端标签',
+        subtitle: '在右侧工作区打开新终端',
+        shortcutHint: mod('⌘J', 'Ctrl+J'),
+        keywords: const ['terminal', 'shell', 'pty', 'console', '终端', '命令行'],
+      ),
     QuickSearchCommand(
-      id: 'new_terminal_tab',
-      title: '新建终端标签',
-      subtitle: '在右侧工作区打开新终端',
-      shortcutHint: mod('⌘J', 'Ctrl+J'),
-      keywords: const ['terminal', 'shell', 'pty', 'console', '终端', '命令行'],
-      icon: QuickSearchCommandIcon.terminal,
-    ),
-    QuickSearchCommand(
-      id: 'focus_composer',
+      id: QuickSearchCommandId.focusComposer,
       title: '聚焦主会话输入框',
       subtitle: '跳转到对话并聚焦输入胶囊',
       shortcutHint: mod('⌘L', 'Ctrl+L'),
       keywords: const ['composer', 'chat', 'input', 'focus', '对话', '输入框', '聚焦'],
-      icon: QuickSearchCommandIcon.composer,
     ),
     QuickSearchCommand(
-      id: 'show_shortcuts',
+      id: QuickSearchCommandId.showShortcuts,
       title: '快捷键速查',
       subtitle: '查看所有全局与看板快捷键',
       shortcutHint: mod('⌘/', 'Ctrl+/'),
@@ -97,10 +91,9 @@ List<QuickSearchCommand> defaultShellQuickSearchCommands({
         '帮助',
         '速查',
       ],
-      icon: QuickSearchCommandIcon.shortcuts,
     ),
     const QuickSearchCommand(
-      id: 'toggle_theme',
+      id: QuickSearchCommandId.toggleTheme,
       title: '切换浅色 / 深色主题',
       subtitle: '在浅色与深色外观之间切换',
       keywords: [
@@ -113,30 +106,26 @@ List<QuickSearchCommand> defaultShellQuickSearchCommands({
         '浅色',
         '外观',
       ],
-      icon: QuickSearchCommandIcon.theme,
     ),
     QuickSearchCommand(
-      id: 'toggle_sidebar',
+      id: QuickSearchCommandId.toggleSidebar,
       title: '切换左侧边栏',
       subtitle: '展开或收起左侧导航栏',
       shortcutHint: mod('⌘\\', 'Ctrl+\\'),
       keywords: const ['sidebar', 'nav', 'fold', 'left', '侧边栏', '导航'],
-      icon: QuickSearchCommandIcon.sidebar,
     ),
     QuickSearchCommand(
-      id: 'open_settings',
+      id: QuickSearchCommandId.openSettings,
       title: '打开设置',
       subtitle: '前往项目、模型、角色与外观设置',
       shortcutHint: mod('⌘,', 'Ctrl+,'),
       keywords: const ['settings', 'preferences', 'config', '设置', '偏好'],
-      icon: QuickSearchCommandIcon.settings,
     ),
     const QuickSearchCommand(
-      id: 'create_ticket',
+      id: QuickSearchCommandId.createTicket,
       title: '新建任务',
       subtitle: '打开新建任务弹窗并分配执行器',
       keywords: ['new', 'create', 'task', 'ticket', '新建', '任务', '工单'],
-      icon: QuickSearchCommandIcon.createTicket,
     ),
   ];
 }
@@ -187,7 +176,7 @@ bool _matchesQuickSearchCommand(QuickSearchCommand command, String rawQuery) {
       .toList();
   if (tokens.isEmpty) return true;
   final haystack = <String>[
-    command.id,
+    command.id.key,
     command.title,
     if (command.subtitle != null) command.subtitle!,
     if (command.shortcutHint != null) command.shortcutHint!,
@@ -202,7 +191,7 @@ bool _matchesQuickSearchCommand(QuickSearchCommand command, String rawQuery) {
 QuickSearchItem _toCommandItem(QuickSearchCommand command) {
   return QuickSearchItem(
     kind: QuickSearchResultKind.command,
-    id: 'command:${command.id}',
+    id: 'command:${command.id.key}',
     title: command.title,
     subtitle: command.subtitle,
     badge: command.shortcutHint,

@@ -11,6 +11,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/shortcut_keycap.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
@@ -171,7 +172,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   Key _keyForItem(QuickSearchItem item) {
     return switch (item.kind) {
       QuickSearchResultKind.command => Key(
-        'shell.quickSearch.item.command.${item.command!.id}',
+        'shell.quickSearch.item.command.${item.command!.id.key}',
       ),
       QuickSearchResultKind.ticket => Key(
         'shell.quickSearch.item.ticket.${item.ticket!.id}',
@@ -189,15 +190,15 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   }
 
   IconData _iconForCommand(QuickSearchCommand command) {
-    return switch (command.icon) {
-      QuickSearchCommandIcon.rightDock => FLucideIcons.panelRight,
-      QuickSearchCommandIcon.terminal => FLucideIcons.terminal,
-      QuickSearchCommandIcon.composer => FLucideIcons.squarePen,
-      QuickSearchCommandIcon.theme => FLucideIcons.sunMoon,
-      QuickSearchCommandIcon.sidebar => FLucideIcons.panelLeft,
-      QuickSearchCommandIcon.settings => FLucideIcons.settings,
-      QuickSearchCommandIcon.createTicket => FLucideIcons.plus,
-      QuickSearchCommandIcon.shortcuts => FLucideIcons.keyboard,
+    return switch (command.id) {
+      QuickSearchCommandId.toggleRightDock => FLucideIcons.panelRight,
+      QuickSearchCommandId.newTerminalTab => FLucideIcons.terminal,
+      QuickSearchCommandId.focusComposer => FLucideIcons.squarePen,
+      QuickSearchCommandId.toggleTheme => FLucideIcons.sunMoon,
+      QuickSearchCommandId.toggleSidebar => FLucideIcons.panelLeft,
+      QuickSearchCommandId.openSettings => FLucideIcons.settings,
+      QuickSearchCommandId.createTicket => FLucideIcons.plus,
+      QuickSearchCommandId.showShortcuts => FLucideIcons.keyboard,
     };
   }
 
@@ -274,7 +275,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
             width: cardWidth,
             decoration: BoxDecoration(
               color: tokens.canvas,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
               border: Border.all(color: tokens.hairline),
               boxShadow: [
                 BoxShadow(
@@ -341,7 +342,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                         ),
                       ] else ...[
                         const SizedBox(width: 6),
-                        _ShortcutKeycap(label: 'Esc', active: false),
+                        const ShortcutKeycap(label: 'Esc'),
                       ],
                     ],
                   ),
@@ -562,7 +563,7 @@ class _QuickSearchResultRow extends StatelessWidget {
               if (item.badge != null && item.badge!.isNotEmpty) ...[
                 const SizedBox(width: 8),
                 if (item.kind == QuickSearchResultKind.command)
-                  _ShortcutKeycap(label: item.badge!, active: selected)
+                  ShortcutKeycap(label: item.badge!, active: selected)
                 else
                   FBadge(
                     variant: FBadgeVariant.secondary,
@@ -571,34 +572,6 @@ class _QuickSearchResultRow extends StatelessWidget {
               ],
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ShortcutKeycap extends StatelessWidget {
-  final String label;
-  final bool active;
-
-  const _ShortcutKeycap({required this.label, required this.active});
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: active ? tokens.canvas : tokens.panel,
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Text(
-        label,
-        style: buildMonoTextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          color: active ? tokens.textPrimary : tokens.textSecondary,
         ),
       ),
     );

@@ -1613,6 +1613,13 @@ class FakeTransport implements SuperAgentTransport {
   @override
   Future<void> closeTicket({required String ticketId, String? reason}) async {
     calls.add('close:$ticketId');
+    final target = currentTickets.where((t) => t.id == ticketId).firstOrNull;
+    if (target == null) {
+      throw const SuperAgentApiException(404, 'no such ticket');
+    }
+    if (target.phase.isEnded || target.phase.isArchived) {
+      throw const SuperAgentApiException(409, 'that ticket has already ended');
+    }
     currentTickets = currentTickets.map((t) {
       if (t.id != ticketId) return t;
       return TicketSummary(

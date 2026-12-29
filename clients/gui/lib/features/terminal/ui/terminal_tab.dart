@@ -42,7 +42,7 @@ class TerminalTab extends StatefulWidget {
 }
 
 class _TerminalTabState extends State<TerminalTab> {
-  final FocusNode _focusNode = FocusNode();
+  final FocusNode _focusNode = FocusNode(debugLabel: 'shell.terminal.input');
   final FocusNode _clearButtonFocusNode = FocusNode();
   TerminalTabSession? _session;
 

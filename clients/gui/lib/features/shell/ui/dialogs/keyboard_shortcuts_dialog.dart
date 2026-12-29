@@ -1,11 +1,11 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/shortcut_keycap.dart';
 
 /// Opens the keyboard shortcuts cheat sheet dialog (`Cmd/Ctrl+/`).
 Future<void> showKeyboardShortcutsDialog(BuildContext context) async {
@@ -33,10 +33,14 @@ class _ShortcutSection {
 /// Modal cheat sheet listing global shell, command palette, and board triage
 /// keyboard shortcuts.
 class KeyboardShortcutsDialog extends StatefulWidget {
-  final FDialogStyle? style;
-  final Animation<double>? animation;
+  final FDialogStyle style;
+  final Animation<double> animation;
 
-  const KeyboardShortcutsDialog({super.key, this.style, this.animation});
+  const KeyboardShortcutsDialog({
+    super.key,
+    required this.style,
+    required this.animation,
+  });
 
   @override
   State<KeyboardShortcutsDialog> createState() =>
@@ -77,9 +81,7 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
   }
 
   List<_ShortcutSection> _sectionsFor(BuildContext context) {
-    final isMac =
-        !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS ||
-        Theme.of(context).platform == TargetPlatform.macOS;
+    final isMac = isMacOsShortcutPlatform(context);
     String mod(String mac, String other) => isMac ? mac : other;
     return [
       _ShortcutSection('全局快捷键', [
@@ -89,7 +91,10 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
         _ShortcutEntry('聚焦主会话输入框', mod('⌘ L', 'Ctrl + L')),
         _ShortcutEntry('切换左侧边栏', mod('⌘ \\', 'Ctrl + \\')),
         _ShortcutEntry('打开设置', mod('⌘ ,', 'Ctrl + ,')),
-        _ShortcutEntry('切换顶级视图（对话 / 工作 / 定时任务）', mod('⌘ 1–3', 'Ctrl + 1–3')),
+        _ShortcutEntry(
+          '切换顶级视图（对话 / 工作 / 定时任务 / 记忆 / 健康与用量）',
+          mod('⌘ 1–5', 'Ctrl + 1–5'),
+        ),
         _ShortcutEntry('打开 / 关闭快捷键速查', mod('⌘ /', 'Ctrl + /')),
       ]),
       const _ShortcutSection('命令面板', [
@@ -112,9 +117,19 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final sections = _sectionsFor(context);
+    final dialogConstraints = responsiveDialogConstraints(
+      context,
+      minWidth: 280,
+      maxWidth: 560,
+    );
+    final bodyMaxHeight = responsiveDialogMaxHeight(
+      context,
+      maxHeight: 560,
+      reservedHeight: 32,
+    );
 
     final body = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 520, maxHeight: 560),
+      constraints: BoxConstraints(maxHeight: bodyMaxHeight),
       child: Focus(
         focusNode: _dialogFocusNode,
         autofocus: true,
@@ -185,25 +200,11 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
                                 ),
                               ),
                               const SizedBox(width: 12),
-                              Container(
+                              ShortcutKeycap(
+                                label: entry.keys,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 7,
                                   vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.panel,
-                                  borderRadius: BorderRadius.circular(5),
-                                  border: Border.all(
-                                    color: tokens.borderSubtle,
-                                  ),
-                                ),
-                                child: Text(
-                                  entry.keys,
-                                  style: buildMonoTextStyle(
-                                    fontSize: 11,
-                                    color: tokens.textSecondary,
-                                    fontWeight: FontWeight.w500,
-                                  ),
                                 ),
                               ),
                             ],
@@ -228,25 +229,11 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
       ),
     );
 
-    if (widget.style != null && widget.animation != null) {
-      return FDialog(
-        style: widget.style!,
-        animation: widget.animation!,
-        constraints: const BoxConstraints(maxWidth: 560),
-        builder: (ctx, _) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-          child: body,
-        ),
-      );
-    }
-
-    return Dialog(
-      backgroundColor: tokens.canvas,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: tokens.hairline),
-      ),
-      child: Padding(
+    return FDialog(
+      style: widget.style,
+      animation: widget.animation,
+      constraints: dialogConstraints,
+      builder: (ctx, _) => Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
         child: body,
       ),

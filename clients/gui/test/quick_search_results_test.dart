@@ -125,7 +125,7 @@ void main() {
         items.every((e) => e.kind == QuickSearchResultKind.command),
         isTrue,
       );
-      expect(items.first.command?.id, 'toggle_right_dock');
+      expect(items.first.command?.id, QuickSearchCommandId.toggleRightDock);
       expect(items.first.badge, '⌘⌥B');
     });
 
@@ -140,7 +140,7 @@ void main() {
         commands: commands,
       );
       expect(terminalItems.map((e) => e.command?.id).toList(), [
-        'new_terminal_tab',
+        QuickSearchCommandId.newTerminalTab,
       ]);
       expect(terminalItems.single.badge, 'Ctrl+J');
 
@@ -152,8 +152,19 @@ void main() {
         commands: commands,
       );
       expect(dockItems.map((e) => e.command?.id).toList(), [
-        'toggle_right_dock',
+        QuickSearchCommandId.toggleRightDock,
       ]);
+    });
+
+    test('omits newTerminalTab command when canCreateTerminal is false', () {
+      final commands = defaultShellQuickSearchCommands(
+        isMacOs: false,
+        canCreateTerminal: false,
+      );
+      expect(
+        commands.any((c) => c.id == QuickSearchCommandId.newTerminalTab),
+        isFalse,
+      );
     });
 
     test('matches command keywords in normal search queries too', () {
@@ -170,7 +181,7 @@ void main() {
         items.any(
           (e) =>
               e.kind == QuickSearchResultKind.command &&
-              e.command?.id == 'toggle_theme',
+              e.command?.id == QuickSearchCommandId.toggleTheme,
         ),
         isTrue,
       );

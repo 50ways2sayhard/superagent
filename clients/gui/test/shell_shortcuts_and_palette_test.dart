@@ -20,13 +20,18 @@ void main() {
       RightDockCubit dock,
     })
   >
-  pumpConnectedShell(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1440, 900);
+  pumpConnectedShell(
+    WidgetTester tester, {
+    bool isAdmin = true,
+    Size surfaceSize = const Size(1440, 900),
+  }) async {
+    tester.view.physicalSize = surfaceSize;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final fake = FakeTransport(
+      user: HubUser(login: isAdmin ? 'alice' : 'bob', admin: isAdmin),
       initialProjects: const [
         ProjectView(
           id: 'proj-1',
@@ -79,7 +84,7 @@ void main() {
 
   group('Shell shortcuts & executable command palette', () {
     testWidgets(
-      'Cmd/Ctrl+/ toggles KeyboardShortcutsDialog and palette > commands execute',
+      'Cmd/Ctrl+/ toggles KeyboardShortcutsDialog with 1-5 nav copy and palette > commands execute',
       (tester) async {
         final env = await pumpConnectedShell(tester);
 
@@ -89,6 +94,7 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.shortcutsDialog')), findsOneWidget);
+        expect(find.textContaining('1–5'), findsOneWidget);
 
         // Ctrl+/ closes shortcuts dialog
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -103,6 +109,22 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsOneWidget,
+        );
+
+        // Shell shortcuts must be ignored while QuickSearchOverlay is open
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(env.layout.state.rightInspectorOpen, isFalse);
+        expect(env.layout.state.section, NavSection.workbench);
         expect(
           find.byKey(const Key('shell.quickSearch.overlay')),
           findsOneWidget,
@@ -127,6 +149,146 @@ void main() {
           findsNothing,
         );
         expect(env.layout.state.rightInspectorOpen, isTrue);
+      },
+    );
+
+    testWidgets(
+      'palette focus_composer focuses composer and open_settings keeps settings open when already in settings',
+      (tester) async {
+        final env = await pumpConnectedShell(tester);
+
+        // Navigate to Settings first
+        env.layout.openSettings();
+        await tester.pumpAndSettle();
+        expect(env.layout.state.section.isSettings, isTrue);
+
+        // Open palette and run open_settings -> stays in Settings
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          '> 设置',
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(env.layout.state.section.isSettings, isTrue);
+
+        // Open palette and run focus_composer -> switches to workbench and focuses composer
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          '> 聚焦主会话',
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(env.layout.state.section, NavSection.workbench);
+        final composerEditable = tester.widget<EditableText>(
+          find.descendant(
+            of: find.byKey(const Key('shell.composerField')),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(composerEditable.focusNode.hasFocus, isTrue);
+      },
+    );
+
+    testWidgets(
+      'non-admin cannot create terminal via Ctrl+J or palette, and 4-tab cap blocks 5th terminal with toast',
+      (tester) async {
+        final nonAdminEnv = await pumpConnectedShell(tester, isAdmin: false);
+
+        // Ctrl+J does not open dock or add a terminal tab
+        final initialTabs = nonAdminEnv.dock.state.tabs.length;
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(nonAdminEnv.layout.state.rightInspectorOpen, isFalse);
+        expect(nonAdminEnv.dock.state.tabs.length, initialTabs);
+        expect(find.textContaining('仅管理员'), findsOneWidget);
+
+        // Palette omits new_terminal_tab for non-admin
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          '> 终端',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(
+            const Key('shell.quickSearch.item.command.new_terminal_tab'),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      '4-tab terminal cap prevents 5th terminal tab via Ctrl+J and palette',
+      (tester) async {
+        final env = await pumpConnectedShell(tester, isAdmin: true);
+
+        // Fill all 4 terminal tabs
+        for (var i = 0; i < RightDockState.maxTerminalTabs; i++) {
+          final tab = env.dock.openTerminalTab();
+          expect(tab, isNotNull);
+        }
+        await tester.pumpAndSettle();
+        expect(env.dock.state.canAddTerminalTab, isFalse);
+
+        // Switch dock tab to files so Ctrl+J is not swallowed by terminal focus
+        env.dock.selectTab(env.dock.state.tabs.first.id);
+        await tester.pumpAndSettle();
+
+        final tabsBefore = env.dock.state.tabs.length;
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(env.dock.state.tabs.length, tabsBefore);
+        expect(find.textContaining('上限'), findsOneWidget);
+
+        // Palette omits new_terminal_tab when capped
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          '> 终端',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(
+            const Key('shell.quickSearch.item.command.new_terminal_tab'),
+          ),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'KeyboardShortcutsDialog fits narrow viewports without overflow',
+      (tester) async {
+        await pumpConnectedShell(tester, surfaceSize: const Size(390, 600));
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('shell.shortcutsDialog')), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
 
