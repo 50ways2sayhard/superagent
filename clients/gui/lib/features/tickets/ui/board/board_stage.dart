@@ -1698,6 +1698,7 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
         key: Key('shell.board.card.${ticket.id}'),
         onTap: onOpen,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
+        semanticLabel: ticket.displayTitle,
         excludeSemantics: false,
         explicitChildNodes: true,
         onFocusChanged: (focused) => setState(() => _cardFocused = focused),

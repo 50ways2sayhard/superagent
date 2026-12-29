@@ -384,10 +384,13 @@ class _LobeShellViewState extends State<LobeShellView> {
     }
     _shortcutsDialogOpen = true;
     final isAdmin = context.read<ConnectionBloc?>()?.state.user?.admin == true;
+    final canAddTerminal =
+        context.read<RightDockCubit?>()?.state.canAddTerminalTab ?? false;
     unawaited(
       showKeyboardShortcutsDialog(
         context,
-        canCreateTerminal: kTerminalNativeSupported && isAdmin,
+        canCreateTerminal:
+            kTerminalNativeSupported && isAdmin && canAddTerminal,
       ).whenComplete(() {
         if (mounted) {
           _shortcutsDialogOpen = false;
@@ -590,18 +593,20 @@ class _LobeShellViewState extends State<LobeShellView> {
                               ),
                               if (_quickSearchOpen) ...[
                                 Positioned.fill(
-                                  child: FocusableInteractiveControl(
-                                    key: const Key('shell.quickSearch.scrim'),
-                                    onTap: _closeQuickSearch,
-                                    borderRadius: BorderRadius.zero,
-                                    semanticLabel: '关闭快速搜索',
-                                    child: ColoredBox(
-                                      color: Colors.black.withValues(
-                                        alpha:
-                                            Theme.of(toastCtx).brightness ==
-                                                Brightness.dark
-                                            ? 0.56
-                                            : 0.34,
+                                  child: BoardShortcutIsolationScope(
+                                    child: FocusableInteractiveControl(
+                                      key: const Key('shell.quickSearch.scrim'),
+                                      onTap: _closeQuickSearch,
+                                      borderRadius: BorderRadius.zero,
+                                      semanticLabel: '关闭快速搜索',
+                                      child: ColoredBox(
+                                        color: Colors.black.withValues(
+                                          alpha:
+                                              Theme.of(toastCtx).brightness ==
+                                                  Brightness.dark
+                                              ? 0.56
+                                              : 0.34,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -887,13 +892,15 @@ class _LobeShellViewState extends State<LobeShellView> {
           ),
         if (hasOverlay) ...[
           Positioned.fill(
-            child: FocusableInteractiveControl(
-              key: const Key('shell.mediumInspectorScrim'),
-              onTap: closeOverlayDock,
-              borderRadius: BorderRadius.zero,
-              semanticLabel: '关闭侧栏',
-              child: ColoredBox(
-                color: Colors.black.withValues(alpha: isDark ? 0.56 : 0.34),
+            child: BoardShortcutIsolationScope(
+              child: FocusableInteractiveControl(
+                key: const Key('shell.mediumInspectorScrim'),
+                onTap: closeOverlayDock,
+                borderRadius: BorderRadius.zero,
+                semanticLabel: '关闭侧栏',
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: isDark ? 0.56 : 0.34),
+                ),
               ),
             ),
           ),
@@ -1108,13 +1115,15 @@ class _CompactMobileDrawerState extends State<_CompactMobileDrawer>
           child: Stack(
             children: [
               Positioned.fill(
-                child: FocusableInteractiveControl(
-                  key: const Key('shell.mobileDrawerScrim'),
-                  onTap: widget.onClose,
-                  borderRadius: BorderRadius.zero,
-                  semanticLabel: '关闭导航抽屉',
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: scrimAlpha),
+                child: BoardShortcutIsolationScope(
+                  child: FocusableInteractiveControl(
+                    key: const Key('shell.mobileDrawerScrim'),
+                    onTap: widget.onClose,
+                    borderRadius: BorderRadius.zero,
+                    semanticLabel: '关闭导航抽屉',
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: scrimAlpha),
+                    ),
                   ),
                 ),
               ),

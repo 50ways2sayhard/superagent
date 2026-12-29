@@ -327,11 +327,12 @@ void main() {
             findsNothing,
           );
 
-          // Card semantics do not duplicate the title
+          // Outer card button exposes an accessible name without duplicating
+          // descendant text (explicitChildNodes keeps children separate).
           final cardSem = tester.getSemantics(
             find.byKey(const Key('shell.board.card.T-10')),
           );
-          expect(cardSem.label, isNot(contains('Alpha task，')));
+          expect(cardSem.label, 'Alpha task');
 
           // Hover card T-10 to reveal checkbox without shifting title layout
           final mouse = await tester.createGesture(

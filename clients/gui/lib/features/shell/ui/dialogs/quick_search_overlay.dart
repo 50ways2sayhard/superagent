@@ -397,16 +397,16 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                       10,
                                       6,
                                     ),
-                                  child: SearchResultStatus(
-                                    message: isCommandMode
-                                        ? '未找到匹配的命令'
-                                        : (loadingDeliverables
-                                              ? '未找到匹配的工单或计划，正在加载产物…'
-                                              : '未找到匹配的工单、计划或产物'),
-                                    style: theme.typography.body.xs.copyWith(
-                                      color: tokens.textSecondary,
+                                    child: SearchResultStatus(
+                                      message: isCommandMode
+                                          ? '未找到匹配的命令'
+                                          : (loadingDeliverables
+                                                ? '未找到匹配的工单或计划，正在加载产物…'
+                                                : '未找到匹配的工单、计划或产物'),
+                                      style: theme.typography.body.xs.copyWith(
+                                        color: tokens.textSecondary,
+                                      ),
                                     ),
-                                  ),
                                   ),
                                 for (var i = 0; i < items.length; i++) ...[
                                   if (i == 0 ||
