@@ -200,7 +200,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
           if (insights.isLoading && hubStatus == null)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
-              child: Center(child: FCircularProgress()),
+              child: Center(child: AsyncLoadingIndicator(label: '正在加载系统健康状态…')),
             )
           else if (hubStatus == null)
             AsyncErrorCard(

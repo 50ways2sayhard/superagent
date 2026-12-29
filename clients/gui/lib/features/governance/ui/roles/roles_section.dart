@@ -6,6 +6,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../shared/governance_editor_dialog.dart';
 import 'role_card.dart';
@@ -150,7 +151,7 @@ class _RolesSectionState extends State<RolesSection> {
         if (gov.isLoading && gov.roles.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 16),
-            child: Center(child: FCircularProgress()),
+            child: Center(child: AsyncLoadingIndicator(label: '正在加载团队角色…')),
           )
         else if (gov.roles.isEmpty)
           StageEmptyCard.roleAware(

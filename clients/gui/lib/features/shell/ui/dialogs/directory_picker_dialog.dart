@@ -6,7 +6,10 @@ import 'package:forui/forui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_divider.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
 typedef DirectoryListLoader = Future<DirectoryListingView> Function({
@@ -497,10 +500,10 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
     final theme = context.theme;
     if (_loading) {
       return const Center(
-        child: SizedBox(
-          width: 22,
-          height: 22,
-          child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+        child: AsyncLoadingIndicator(
+          label: '正在加载目录…',
+          size: FCircularProgressSizeVariant.xs,
+          dimension: 22,
         ),
       );
     }
@@ -511,9 +514,9 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                _error!,
-                key: Key('shell.$_keyPrefix.error'),
+              FormErrorBanner.inline(
+                message: _error!,
+                messageKey: Key('shell.$_keyPrefix.error'),
                 style: theme.typography.body.sm.copyWith(
                   color: theme.colors.destructive,
                 ),
@@ -536,8 +539,8 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Text(
-            _filterController.text.trim().isNotEmpty
+          child: SearchResultStatus(
+            message: _filterController.text.trim().isNotEmpty
                 ? '没有匹配的条目'
                 : '当前目录下没有子文件夹，可直接点击「选择当前目录」',
             style: theme.typography.body.xs.copyWith(

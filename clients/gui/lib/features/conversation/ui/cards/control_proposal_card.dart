@@ -8,6 +8,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/form_error_banner.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
@@ -306,8 +307,8 @@ class _ControlProposalCardState extends State<ControlProposalCard> {
           ],
           if (_error != null) ...[
             const SizedBox(height: 10),
-            Text(
-              _error!,
+            FormErrorBanner.inline(
+              message: _error!,
               style: theme.typography.body.xs.copyWith(
                 height: 1.5,
                 color: tokens.dangerText,

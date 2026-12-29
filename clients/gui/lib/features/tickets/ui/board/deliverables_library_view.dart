@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../state/artifact_search_query.dart';
 import '../../state/ticket_board_cubit.dart';
 import '../../state/ticket_detail_bloc.dart';
@@ -154,9 +155,10 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                 const SizedBox(height: 6),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: Text(
-                    '匹配 ${filtered.length} / ${libraryArtifacts.length}',
-                    key: const Key('shell.rightPanel.artifactsMatchCount'),
+                  child: SearchResultStatus(
+                    message:
+                        '匹配 ${filtered.length} / ${libraryArtifacts.length}',
+                    textKey: const Key('shell.rightPanel.artifactsMatchCount'),
                     style: theme.typography.body.xs.copyWith(
                       fontSize: 11,
                       color: theme.colors.mutedForeground,
@@ -176,7 +178,9 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                   libraryArtifacts.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 28),
-                  child: Center(child: FCircularProgress()),
+                  child: Center(
+                    child: AsyncLoadingIndicator(label: '正在加载产物库…'),
+                  ),
                 )
               else if (deliverablesError != null && libraryArtifacts.isEmpty)
                 Padding(
@@ -212,12 +216,20 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          libraryArtifacts.isEmpty ? '还没有产物' : '没有匹配当前筛选条件的产物',
-                          style: theme.typography.body.xs.copyWith(
-                            color: theme.colors.mutedForeground,
+                        if (libraryArtifacts.isEmpty)
+                          Text(
+                            '还没有产物',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
+                          )
+                        else
+                          SearchResultStatus(
+                            message: '没有匹配当前筛选条件的产物',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
                           ),
-                        ),
                         if (libraryArtifacts.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           FButton(

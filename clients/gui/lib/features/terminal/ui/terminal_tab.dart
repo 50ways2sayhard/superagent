@@ -7,6 +7,7 @@ import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
+import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../adapter/terminal_adapter.dart';
 import '../state/terminal_session_registry.dart';
@@ -173,10 +174,14 @@ class _TerminalTabState extends State<TerminalTab> {
               children: [
                 _statusDot(tokens, session.status),
                 const SizedBox(width: 6),
-                Text(
-                  _statusLabel(session),
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
+                LiveStatusRegion(
+                  label: _liveStatusLabel(session),
+                  kind: _statusKind(session.status),
+                  child: Text(
+                    _statusLabel(session),
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -349,6 +354,23 @@ class _TerminalTabState extends State<TerminalTab> {
       height: 7,
       decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
+  }
+
+  LiveStatusKind _statusKind(TerminalSessionStatus status) {
+    return status == TerminalSessionStatus.error
+        ? LiveStatusKind.alert
+        : LiveStatusKind.status;
+  }
+
+  String _liveStatusLabel(TerminalTabSession session) {
+    final status = _statusLabel(session);
+    if (session.status == TerminalSessionStatus.error) {
+      final detail = session.errorMessage?.trim();
+      if (detail != null && detail.isNotEmpty) {
+        return '终端状态：$status，$detail';
+      }
+    }
+    return '终端状态：$status';
   }
 
   String _statusLabel(TerminalTabSession session) {
