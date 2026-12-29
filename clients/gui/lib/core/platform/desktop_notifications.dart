@@ -1,0 +1,351 @@
+import 'dart:async';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, MissingPluginException, PlatformException;
+
+/// Tracks whether the desktop application window currently has user focus.
+///
+/// Kept separate from `ConnectionBloc.state.isForeground` so `inactive`
+/// (switching focus to another macOS window) suppresses focused-window banner
+/// gating without pausing Hub polling or WebSocket health checks.
+class WindowFocusTracker {
+  bool _isFocused;
+
+  WindowFocusTracker({bool initialFocused = true})
+    : _isFocused = initialFocused;
+
+  bool get isFocused => _isFocused;
+
+  void setFocused(bool focused) {
+    _isFocused = focused;
+  }
+}
+
+/// Test seam: overrides macOS native desktop notification support detection.
+@visibleForTesting
+bool? debugDesktopNotificationsSupportedOverride;
+
+/// Whether native macOS desktop notifications and dock badges are supported.
+bool get isDesktopNotificationsSupported =>
+    debugDesktopNotificationsSupportedOverride ??
+    (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS);
+
+/// macOS `UNAuthorizationStatus` mapped into a platform-neutral enum.
+enum NotificationPermissionStatus {
+  authorized,
+  denied,
+  notDetermined,
+  provisional,
+  unsupported;
+
+  bool get isGranted =>
+      this == NotificationPermissionStatus.authorized ||
+      this == NotificationPermissionStatus.provisional;
+
+  static NotificationPermissionStatus fromWire(String? raw) {
+    return switch (raw?.trim()) {
+      'authorized' => NotificationPermissionStatus.authorized,
+      'denied' => NotificationPermissionStatus.denied,
+      'notDetermined' => NotificationPermissionStatus.notDetermined,
+      'provisional' => NotificationPermissionStatus.provisional,
+      _ => NotificationPermissionStatus.unsupported,
+    };
+  }
+}
+
+/// Outbound native desktop notification banner payload.
+class DesktopNotificationPayload extends Equatable {
+  final String id;
+  final String title;
+  final String? subtitle;
+  final String body;
+  final String? targetKey;
+  final String? targetKind;
+  final String? targetId;
+  final String? conversationTargetId;
+  final bool isTest;
+
+  const DesktopNotificationPayload({
+    required this.id,
+    required this.title,
+    this.subtitle,
+    required this.body,
+    this.targetKey,
+    this.targetKind,
+    this.targetId,
+    this.conversationTargetId,
+    this.isTest = false,
+  });
+
+  Map<String, Object?> toChannelArgs() => <String, Object?>{
+    'id': id,
+    'title': title,
+    if (subtitle != null && subtitle!.isNotEmpty) 'subtitle': subtitle,
+    'body': body,
+    if (targetKey != null && targetKey!.isNotEmpty) 'targetKey': targetKey,
+    if (targetKind != null && targetKind!.isNotEmpty) 'targetKind': targetKind,
+    if (targetId != null && targetId!.isNotEmpty) 'targetId': targetId,
+    if (conversationTargetId != null && conversationTargetId!.isNotEmpty)
+      'conversationTargetId': conversationTargetId,
+    if (isTest) 'isTest': true,
+  };
+
+  @override
+  List<Object?> get props => [
+    id,
+    title,
+    subtitle,
+    body,
+    targetKey,
+    targetKind,
+    targetId,
+    conversationTargetId,
+    isTest,
+  ];
+}
+
+/// Inbound click payload forwarded from macOS `UNUserNotificationCenterDelegate`.
+class DesktopNotificationClick extends Equatable {
+  final String? targetKey;
+  final String? targetKind;
+  final String? targetId;
+  final String? conversationTargetId;
+
+  const DesktopNotificationClick({
+    this.targetKey,
+    this.targetKind,
+    this.targetId,
+    this.conversationTargetId,
+  });
+
+  static DesktopNotificationClick? fromChannelArgs(Object? raw) {
+    if (raw is! Map) return null;
+    String? readString(String key) {
+      final value = raw[key];
+      if (value is! String) return null;
+      final trimmed = value.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+
+    final targetKey = readString('targetKey');
+    final targetKind = readString('targetKind');
+    final targetId = readString('targetId');
+    final conversationTargetId = readString('conversationTargetId');
+    if (targetKey == null &&
+        targetKind == null &&
+        targetId == null &&
+        conversationTargetId == null) {
+      return null;
+    }
+    return DesktopNotificationClick(
+      targetKey: targetKey,
+      targetKind: targetKind,
+      targetId: targetId,
+      conversationTargetId: conversationTargetId,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    targetKey,
+    targetKind,
+    targetId,
+    conversationTargetId,
+  ];
+}
+
+/// Narrow platform port for native macOS notifications and dock tile badges.
+abstract interface class DesktopNotificationsPort {
+  bool get isSupported;
+
+  Stream<DesktopNotificationClick> get clicks;
+
+  Future<NotificationPermissionStatus> getPermissionStatus();
+
+  Future<NotificationPermissionStatus> requestPermission();
+
+  Future<bool> showNotification(DesktopNotificationPayload payload);
+
+  Future<void> setDockBadge(int count);
+
+  Future<bool> openSystemSettings();
+
+  Future<void> checkPendingClick();
+
+  void dispose();
+}
+
+/// Safe no-op implementation for unsupported platforms (Web, Linux, Windows)
+/// and tests that mount shell widgets without injecting a notification port.
+class NoopDesktopNotificationsPort implements DesktopNotificationsPort {
+  const NoopDesktopNotificationsPort();
+
+  @override
+  bool get isSupported => false;
+
+  @override
+  Stream<DesktopNotificationClick> get clicks =>
+      const Stream<DesktopNotificationClick>.empty();
+
+  @override
+  Future<NotificationPermissionStatus> getPermissionStatus() async =>
+      NotificationPermissionStatus.unsupported;
+
+  @override
+  Future<NotificationPermissionStatus> requestPermission() async =>
+      NotificationPermissionStatus.unsupported;
+
+  @override
+  Future<bool> showNotification(DesktopNotificationPayload payload) async =>
+      false;
+
+  @override
+  Future<void> setDockBadge(int count) async {}
+
+  @override
+  Future<bool> openSystemSettings() async => false;
+
+  @override
+  Future<void> checkPendingClick() async {}
+
+  @override
+  void dispose() {}
+}
+
+/// macOS `superagent/notifications` MethodChannel implementation.
+class MethodChannelDesktopNotificationsPort
+    implements DesktopNotificationsPort {
+  static const MethodChannel _defaultChannel = MethodChannel(
+    'superagent/notifications',
+  );
+
+  final MethodChannel _channel;
+  final StreamController<DesktopNotificationClick> _clicksController =
+      StreamController<DesktopNotificationClick>.broadcast();
+  bool _disposed = false;
+
+  MethodChannelDesktopNotificationsPort({MethodChannel? channel})
+    : _channel = channel ?? _defaultChannel {
+    if (isSupported) {
+      _channel.setMethodCallHandler(_handleNativeCall);
+    }
+  }
+
+  @override
+  bool get isSupported => isDesktopNotificationsSupported;
+
+  @override
+  Stream<DesktopNotificationClick> get clicks => _clicksController.stream;
+
+  Future<dynamic> _handleNativeCall(MethodCall call) async {
+    if (_disposed) return null;
+    if (call.method == 'onNotificationClicked') {
+      final click = DesktopNotificationClick.fromChannelArgs(call.arguments);
+      if (click != null && !_clicksController.isClosed) {
+        _clicksController.add(click);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<NotificationPermissionStatus> getPermissionStatus() async {
+    if (!isSupported) return NotificationPermissionStatus.unsupported;
+    try {
+      final raw = await _channel.invokeMethod<String>('getPermissionStatus');
+      return NotificationPermissionStatus.fromWire(raw);
+    } on MissingPluginException {
+      return NotificationPermissionStatus.unsupported;
+    } on PlatformException {
+      return NotificationPermissionStatus.unsupported;
+    }
+  }
+
+  @override
+  Future<NotificationPermissionStatus> requestPermission() async {
+    if (!isSupported) return NotificationPermissionStatus.unsupported;
+    try {
+      final raw = await _channel.invokeMethod<String>('requestPermission');
+      return NotificationPermissionStatus.fromWire(raw);
+    } on MissingPluginException {
+      return NotificationPermissionStatus.unsupported;
+    } on PlatformException {
+      return NotificationPermissionStatus.unsupported;
+    }
+  }
+
+  @override
+  Future<bool> showNotification(DesktopNotificationPayload payload) async {
+    if (!isSupported) return false;
+    try {
+      final sent = await _channel.invokeMethod<bool>(
+        'showNotification',
+        payload.toChannelArgs(),
+      );
+      return sent == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> setDockBadge(int count) async {
+    if (!isSupported) return;
+    final clamped = count < 0 ? 0 : count;
+    try {
+      await _channel.invokeMethod<void>('setDockBadge', <String, Object>{
+        'count': clamped,
+      });
+    } on MissingPluginException {
+      // No native side in tests or non-macOS embeds.
+    } on PlatformException {
+      // Ignore transient dock tile errors.
+    }
+  }
+
+  @override
+  Future<bool> openSystemSettings() async {
+    if (!isSupported) return false;
+    try {
+      final opened = await _channel.invokeMethod<bool>('openSystemSettings');
+      return opened == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> checkPendingClick() async {
+    if (!isSupported || _disposed) return;
+    try {
+      final raw = await _channel.invokeMethod<Object?>(
+        'consumePendingNotificationClick',
+      );
+      final click = DesktopNotificationClick.fromChannelArgs(raw);
+      if (click != null && !_clicksController.isClosed) {
+        _clicksController.add(click);
+      }
+    } on MissingPluginException {
+      // No native side in tests or non-macOS embeds.
+    } on PlatformException {
+      // Ignore native lookup errors.
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    if (isSupported) {
+      _channel.setMethodCallHandler(null);
+    }
+    unawaited(_clicksController.close());
+  }
+}

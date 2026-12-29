@@ -11,6 +11,7 @@ import '../core/config/app_defaults.dart';
 import '../core/local_hub/local_hub_models.dart';
 import '../core/theme/app_material_theme.dart';
 import '../core/theme/app_visual_tokens.dart';
+import '../core/platform/desktop_notifications.dart';
 import '../core/platform/image_picker.dart';
 import '../core/platform/macos_window_chrome.dart';
 import '../core/platform/system_fonts.dart';
@@ -67,6 +68,7 @@ class SuperAgentGuiApp extends StatefulWidget {
   final RightDockCubit? rightDockCubit;
   final TerminalSessionRegistry? terminalSessionRegistry;
   final ImagePickerPort? imagePicker;
+  final DesktopNotificationsPort? desktopNotifications;
 
   const SuperAgentGuiApp({
     required this.connectionBloc,
@@ -82,6 +84,7 @@ class SuperAgentGuiApp extends StatefulWidget {
     this.rightDockCubit,
     this.terminalSessionRegistry,
     this.imagePicker,
+    this.desktopNotifications,
     super.key,
   });
 
@@ -91,6 +94,8 @@ class SuperAgentGuiApp extends StatefulWidget {
 
 class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   TerminalSessionRegistry? _ownedTerminalRegistry;
+  DesktopNotificationsPort? _ownedDesktopNotifications;
+  final WindowFocusTracker _windowFocus = WindowFocusTracker();
   AppLifecycleListener? _lifecycleListener;
 
   @override
@@ -102,6 +107,16 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   }
 
   void _handleAppLifecycleStateChange(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _windowFocus.setFocused(true);
+      case AppLifecycleState.inactive:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _windowFocus.setFocused(false);
+    }
+
     final bloc = widget.connectionBloc;
     if (bloc.isClosed) return;
     switch (state) {
@@ -112,8 +127,18 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
       case AppLifecycleState.detached:
         bloc.add(const ConnectionLifecycleChanged(isForeground: false));
       case AppLifecycleState.inactive:
+        // Keep Hub polling and health checks alive while the desktop window is
+        // merely unfocused (e.g. user switched to an editor or terminal);
+        // `_windowFocus` already marks the window unfocused for OS banners.
         break;
     }
+  }
+
+  DesktopNotificationsPort _resolveDesktopNotifications() {
+    final injected = widget.desktopNotifications;
+    if (injected != null) return injected;
+    return _ownedDesktopNotifications ??=
+        MethodChannelDesktopNotificationsPort();
   }
 
   TerminalSessionRegistry _resolveTerminalRegistry() {
@@ -131,6 +156,8 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   void dispose() {
     _lifecycleListener?.dispose();
     _lifecycleListener = null;
+    _ownedDesktopNotifications?.dispose();
+    _ownedDesktopNotifications = null;
     _ownedTerminalRegistry?.dispose();
     _ownedTerminalRegistry = null;
     super.dispose();
@@ -140,6 +167,7 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   Widget build(BuildContext context) {
     final connectionBloc = widget.connectionBloc;
     final terminalRegistry = _resolveTerminalRegistry();
+    final desktopNotifications = _resolveDesktopNotifications();
     return MultiBlocProvider(
       providers: [
         BlocProvider<ConnectionBloc>.value(value: connectionBloc),
@@ -198,6 +226,10 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
         RepositoryProvider<ImagePickerPort>.value(
           value: widget.imagePicker ?? const FileSelectorImagePickerPort(),
         ),
+        RepositoryProvider<DesktopNotificationsPort>.value(
+          value: desktopNotifications,
+        ),
+        RepositoryProvider<WindowFocusTracker>.value(value: _windowFocus),
         BlocProvider<RightDockCubit>(
           lazy: false,
           create: (context) {

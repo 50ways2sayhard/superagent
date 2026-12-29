@@ -10,6 +10,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/config/app_defaults.dart';
 import '../../../../core/local_hub/local_hub_models.dart';
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/desktop_notifications.dart';
 import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../connect/state/connection_bloc.dart';
@@ -54,6 +55,7 @@ const List<_SettingsNavItem> _kExtensionsSettingsItems = [
 
 const List<_SettingsNavItem> _kAppAndHubSettingsItems = [
   (section: NavSection.appearance, icon: FLucideIcons.palette, label: '外观'),
+  (section: NavSection.notifications, icon: FLucideIcons.bell, label: '通知'),
   (section: NavSection.general, icon: FLucideIcons.plug, label: '连接与账号'),
   (
     section: NavSection.hubService,
@@ -134,6 +136,12 @@ class SettingsStage extends StatelessWidget {
         layout: layout,
         scrollController: scrollControllerFor(
           'shell.scroll.appearanceSettings',
+        ),
+      ),
+      NavSection.notifications => _NotificationsSettingsStage(
+        layout: layout,
+        scrollController: scrollControllerFor(
+          'shell.scroll.notificationsSettings',
         ),
       ),
       NavSection.hubService => _HubServiceSettingsStage(
@@ -642,6 +650,367 @@ class _AppearanceSettingsStageState extends State<_AppearanceSettingsStage> {
             onChange: (v) => context
                 .read<ShellLayoutCubit>()
                 .setConversationMinimapEnabled(v),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 通知设置页：macOS 通知权限状态、后台桌面横幅开关、程序坞角标计数与测试通知。
+class _NotificationsSettingsStage extends StatefulWidget {
+  final ShellLayoutState layout;
+  final ScrollController scrollController;
+
+  const _NotificationsSettingsStage({
+    required this.layout,
+    required this.scrollController,
+  });
+
+  @override
+  State<_NotificationsSettingsStage> createState() =>
+      _NotificationsSettingsStageState();
+}
+
+class _NotificationsSettingsStageState
+    extends State<_NotificationsSettingsStage> {
+  NotificationPermissionStatus _permissionStatus =
+      NotificationPermissionStatus.unsupported;
+  bool _loadingPermission = true;
+  bool _sendingTest = false;
+
+  DesktopNotificationsPort _resolvePort(BuildContext context) =>
+      context.read<DesktopNotificationsPort?>() ??
+      const NoopDesktopNotificationsPort();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _refreshPermission();
+      }
+    });
+  }
+
+  Future<void> _refreshPermission() async {
+    final port = _resolvePort(context);
+    final status = await port.getPermissionStatus();
+    if (!mounted) return;
+    setState(() {
+      _permissionStatus = status;
+      _loadingPermission = false;
+    });
+  }
+
+  Future<void> _handlePermissionAction() async {
+    final port = _resolvePort(context);
+    if (_permissionStatus == NotificationPermissionStatus.notDetermined) {
+      final updated = await port.requestPermission();
+      if (!mounted) return;
+      setState(() {
+        _permissionStatus = updated;
+        _loadingPermission = false;
+      });
+      return;
+    }
+    await port.openSystemSettings();
+  }
+
+  Future<void> _handleSendTestNotification() async {
+    if (_sendingTest) return;
+    final port = _resolvePort(context);
+    final toast = ActionToastScope.maybeOf(context);
+    setState(() => _sendingTest = true);
+    try {
+      if (_permissionStatus == NotificationPermissionStatus.notDetermined) {
+        final updated = await port.requestPermission();
+        if (!mounted) return;
+        setState(() => _permissionStatus = updated);
+      }
+      final sent = await port.showNotification(
+        const DesktopNotificationPayload(
+          id: 'superagent.test',
+          title: 'SuperAgent · 待你决定',
+          subtitle: '测试通知',
+          body: '示例通知：桌面横幅投递正常，点击可快速回到应用。',
+          isTest: true,
+        ),
+      );
+      if (!mounted) return;
+      if (sent) {
+        toast?.showInfo('已发送测试通知');
+      } else {
+        toast?.showInfo('当前平台不支持或尚未授予系统通知权限');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _sendingTest = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = widget.layout;
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final port = _resolvePort(context);
+    final isSupported = port.isSupported;
+
+    final (
+      String permissionLabel,
+      Color badgeBg,
+      Color badgeBorder,
+      Color badgeFg,
+      String actionLabel,
+    ) = switch (_permissionStatus) {
+      NotificationPermissionStatus.authorized ||
+      NotificationPermissionStatus.provisional => (
+        '已授权',
+        tokens.statusSuccessSurface,
+        tokens.statusSuccessBorder,
+        tokens.statusSuccess,
+        '打开系统设置',
+      ),
+      NotificationPermissionStatus.denied => (
+        '已拒绝',
+        tokens.dangerSurface,
+        tokens.alertBorder,
+        tokens.dangerText,
+        '打开系统设置',
+      ),
+      NotificationPermissionStatus.notDetermined => (
+        '未授权',
+        tokens.statusWarningSurface,
+        tokens.statusWarningBorder,
+        tokens.statusWarning,
+        '请求权限',
+      ),
+      NotificationPermissionStatus.unsupported => (
+        isSupported ? '检测中' : '仅限 macOS 桌面端',
+        tokens.softCard,
+        tokens.borderSubtle,
+        tokens.textTertiary,
+        '打开系统设置',
+      ),
+    };
+
+    return StageScrollBody(
+      scrollKey: const Key('shell.notificationsSettingsStage'),
+      controller: widget.scrollController,
+      maxWidth: 680,
+      children: [
+        SemanticHeading(
+          level: 2,
+          child: Text(
+            '通知',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: tokens.textPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          '当后台任务完成或需要你决策，且 SuperAgent 处于后台时及时提醒。',
+          style: theme.typography.body.xs.copyWith(
+            fontSize: 12.5,
+            color: tokens.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 12),
+        const AppDivider(),
+        // Row 1: macOS Notification Permission status + action.
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'macOS 通知权限',
+                    style: theme.typography.body.sm.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    key: const Key(
+                      'shell.settings.notificationPermissionBadge',
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _loadingPermission ? tokens.softCard : badgeBg,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusSm,
+                      ),
+                      border: Border.all(
+                        color: _loadingPermission
+                            ? tokens.borderSubtle
+                            : badgeBorder,
+                      ),
+                    ),
+                    child: Text(
+                      _loadingPermission ? '检测中' : permissionLabel,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: _loadingPermission
+                            ? tokens.textTertiary
+                            : badgeFg,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              FButton(
+                key: const Key('shell.settings.notificationPermissionAction'),
+                variant: FButtonVariant.outline,
+                size: FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: isSupported ? _handlePermissionAction : null,
+                child: Text(actionLabel),
+              ),
+            ],
+          ),
+        ),
+        const AppDivider(),
+        // Row 2: Desktop banners when unfocused.
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '后台时发送桌面通知',
+                      style: theme.typography.body.sm.copyWith(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '当任务或计划需要你输入时发送原生 macOS 通知，点击通知将直接聚焦对应条目。',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 12.5,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              FSwitch(
+                key: const Key('shell.settings.osNotificationsSwitch'),
+                semanticsLabel: '后台时发送桌面通知',
+                value: layout.osNotificationsEnabled,
+                onChange: (enabled) => context
+                    .read<ShellLayoutCubit>()
+                    .setOsNotificationsEnabled(enabled),
+              ),
+            ],
+          ),
+        ),
+        const AppDivider(),
+        // Row 3: Dock icon badge count.
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '程序坞图标角标计数',
+                      style: theme.typography.body.sm.copyWith(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '在 SuperAgent 程序坞图标上实时同步待你决定的条目数量。',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 12.5,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              FSwitch(
+                key: const Key('shell.settings.dockBadgeSwitch'),
+                semanticsLabel: '程序坞图标角标计数',
+                value: layout.dockBadgeEnabled,
+                onChange: (enabled) => context
+                    .read<ShellLayoutCubit>()
+                    .setDockBadgeEnabled(enabled),
+              ),
+            ],
+          ),
+        ),
+        const AppDivider(),
+        // Row 4: Verify delivery.
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '验证通知投递',
+                      style: theme.typography.body.sm.copyWith(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '发送一条示例 macOS 通知，确认桌面横幅正常显示。',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 12.5,
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              FButton(
+                key: const Key('shell.settings.sendTestNotificationButton'),
+                size: FButtonSizeVariant.sm,
+                mainAxisSize: MainAxisSize.min,
+                onPress: isSupported && !_sendingTest
+                    ? _handleSendTestNotification
+                    : null,
+                child: const Text('发送测试通知'),
+              ),
+            ],
           ),
         ),
       ],

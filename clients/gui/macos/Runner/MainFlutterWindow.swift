@@ -2,6 +2,7 @@ import Cocoa
 import Darwin
 import FlutterMacOS
 import UniformTypeIdentifiers
+import UserNotifications
 
 class MainFlutterWindow: NSWindow {
   private var directoryPickerChannel: FlutterMethodChannel?
@@ -9,6 +10,7 @@ class MainFlutterWindow: NSWindow {
   private var appLifecycleChannel: FlutterMethodChannel?
   private var systemFontsChannel: FlutterMethodChannel?
   private var windowDragChannel: FlutterMethodChannel?
+  private var notificationsChannel: FlutterMethodChannel?
   private var titlebarMouseTarget: NSView?
   private var rightTitlebarMouseTarget: NSView?
   private var lastLeftMouseEvent: NSEvent?
@@ -158,6 +160,47 @@ class MainFlutterWindow: NSWindow {
       }
     }
     self.windowDragChannel = windowDrag
+
+    let notifications = FlutterMethodChannel(
+      name: "superagent/notifications",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    notifications.setMethodCallHandler { [weak self] call, result in
+      guard let window = self else {
+        result(nil)
+        return
+      }
+      let args = call.arguments as? [String: Any]
+      switch call.method {
+      case "getPermissionStatus":
+        window.getNotificationPermissionStatus(result: result)
+      case "requestPermission":
+        window.requestNotificationPermission(result: result)
+      case "showNotification":
+        window.showNativeNotification(args: args ?? [:], result: result)
+      case "setDockBadge":
+        let count = (args?["count"] as? Int) ?? 0
+        DispatchQueue.main.async {
+          NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : ""
+          NSApp.dockTile.display()
+          result(nil)
+        }
+      case "openSystemSettings":
+        window.openNotificationSystemSettings(result: result)
+      case "consumePendingNotificationClick":
+        if let appDelegate = NSApp.delegate as? AppDelegate {
+          result(appDelegate.consumePendingNotificationClick())
+        } else {
+          result(nil)
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    self.notificationsChannel = notifications
+    if let appDelegate = NSApp.delegate as? AppDelegate {
+      appDelegate.notificationsChannel = notifications
+    }
 
     // Immersive transparent titlebar: the Flutter chrome band extends to the
     // very top edge of the window, with the traffic lights floating over the
@@ -437,6 +480,111 @@ class MainFlutterWindow: NSWindow {
       return String(cString: dir)
     }
     return NSHomeDirectory()
+  }
+
+  private func authorizationStatusString(_ status: UNAuthorizationStatus) -> String {
+    switch status {
+    case .authorized:
+      return "authorized"
+    case .denied:
+      return "denied"
+    case .notDetermined:
+      return "notDetermined"
+    case .provisional:
+      return "provisional"
+    @unknown default:
+      return "notDetermined"
+    }
+  }
+
+  private func getNotificationPermissionStatus(result: @escaping FlutterResult) {
+    guard Bundle.main.bundleIdentifier != nil else {
+      result("unsupported")
+      return
+    }
+    UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+      let status = self?.authorizationStatusString(settings.authorizationStatus) ?? "notDetermined"
+      DispatchQueue.main.async {
+        result(status)
+      }
+    }
+  }
+
+  private func requestNotificationPermission(result: @escaping FlutterResult) {
+    guard Bundle.main.bundleIdentifier != nil else {
+      result("unsupported")
+      return
+    }
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert, .badge, .sound]) { [weak self] _, _ in
+      center.getNotificationSettings { settings in
+        let status = self?.authorizationStatusString(settings.authorizationStatus) ?? "notDetermined"
+        DispatchQueue.main.async {
+          result(status)
+        }
+      }
+    }
+  }
+
+  private func showNativeNotification(args: [String: Any], result: @escaping FlutterResult) {
+    guard Bundle.main.bundleIdentifier != nil else {
+      result(false)
+      return
+    }
+    let identifier = (args["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let requestId = (identifier != nil && !identifier!.isEmpty) ? identifier! : UUID().uuidString
+    let title = (args["title"] as? String) ?? "SuperAgent"
+    let subtitle = (args["subtitle"] as? String) ?? ""
+    let body = (args["body"] as? String) ?? ""
+
+    let content = UNMutableNotificationContent()
+    content.title = title
+    if !subtitle.isEmpty {
+      content.subtitle = subtitle
+    }
+    content.body = body
+    content.sound = .default
+
+    var userInfo: [String: Any] = [:]
+    if let targetKey = args["targetKey"] as? String, !targetKey.isEmpty {
+      userInfo["targetKey"] = targetKey
+    }
+    if let targetKind = args["targetKind"] as? String, !targetKind.isEmpty {
+      userInfo["targetKind"] = targetKind
+    }
+    if let targetId = args["targetId"] as? String, !targetId.isEmpty {
+      userInfo["targetId"] = targetId
+    }
+    if let conversationTargetId = args["conversationTargetId"] as? String,
+       !conversationTargetId.isEmpty {
+      userInfo["conversationTargetId"] = conversationTargetId
+    }
+    if let isTest = args["isTest"] as? Bool, isTest {
+      userInfo["isTest"] = true
+    }
+    content.userInfo = userInfo
+
+    let request = UNNotificationRequest(identifier: requestId, content: content, trigger: nil)
+    UNUserNotificationCenter.current().add(request) { error in
+      DispatchQueue.main.async {
+        result(error == nil)
+      }
+    }
+  }
+
+  private func openNotificationSystemSettings(result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      let modernUrl = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+      let legacyUrl = URL(string: "x-apple.systempreferences:com.apple.preference.notifications")
+      var opened = false
+      if let url = modernUrl {
+        opened = NSWorkspace.shared.open(url)
+      }
+      if !opened, let url = legacyUrl {
+        opened = NSWorkspace.shared.open(url)
+      }
+      result(opened)
+    }
   }
 }
 
