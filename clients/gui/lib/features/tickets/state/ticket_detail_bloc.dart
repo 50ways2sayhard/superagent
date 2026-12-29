@@ -336,11 +336,17 @@ final class TicketStopRequested extends TicketDetailEvent {
 
 final class TicketRetryRequested extends TicketDetailEvent {
   final String ticketId;
+  final bool fresh;
+  final String? profile;
 
-  const TicketRetryRequested({required this.ticketId});
+  const TicketRetryRequested({
+    required this.ticketId,
+    this.fresh = false,
+    this.profile,
+  });
 
   @override
-  List<Object?> get props => [ticketId];
+  List<Object?> get props => [ticketId, fresh, profile];
 }
 
 final class TicketRunDetailRequested extends TicketDetailEvent {
@@ -927,7 +933,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     emit(state.copyWith(retrying: true));
     try {
-      await active.retryTicket(ticketId: event.ticketId);
+      await active.retryTicket(
+        ticketId: event.ticketId,
+        fresh: event.fresh,
+        profile: event.profile,
+      );
       await Future.wait([
         _board.refresh(active),
         if (state.openTicketId == event.ticketId)

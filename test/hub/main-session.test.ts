@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createModels, createProvider } from '@earendil-works/pi-ai/models'
 import * as openaiCompletions from '@earendil-works/pi-ai/api/openai-completions'
 import { openHub } from '../../src/hub/hub.ts'
+import { readConversationPage } from '../../src/hub/store/conversation.ts'
 import { applyDecision } from '../../src/hub/engine/eval.ts'
 import { guiSource } from '../../src/adapters/sources/gui.ts'
 import {
@@ -1395,4 +1396,107 @@ test('evalContext recentTickets exposes endedReason and lastFailedReason, and Ro
     .join('\n')
   assert.match(promptText, /endedReason:\s*"closed"/)
   assert.match(promptText, /lastFailedReason/)
+})
+
+test('quota wait posts immediate notice with retryAt and retryTicket supports fresh and profile switching', async (t) => {
+  let now = 1_750_000_000_000
+  const retryAt = now + 45 * 60_000
+  const retryAtIso = new Date(retryAt).toISOString()
+  const primaryAgent = new ScriptedAgent((_ctx, n) =>
+    n === 1
+      ? [
+          { type: 'text', text: 'working' },
+          { type: 'error', message: 'usage limit reached', kind: 'quota', retryAt },
+        ]
+      : [{ type: 'report', status: 'ready', summary: 'Primary completed' }],
+  )
+  const fallbackAgent = new ScriptedAgent(() => [
+    { type: 'report', status: 'ready', summary: 'Fallback executor completed' },
+  ])
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'claude-primary',
+      agent: 'claude',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: [DEFAULT_SETTINGS.defaultClass],
+      capabilities: ['tools:write'],
+    },
+    {
+      id: 'codex-fallback',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: [DEFAULT_SETTINGS.defaultClass],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const dbPath = tempDbPath()
+  const session = new ToolCallingSession()
+  const hub = openHub({
+    dbPath,
+    now: () => now,
+    allowlist: ['alice'],
+    clientSources: defaultClientSources(),
+    sources: [guiSource({ deliver: () => {} })],
+    mainSession: session,
+    executor: new Runner({
+      agents: { 'claude-primary': primaryAgent, 'codex-fallback': fallbackAgent },
+      profiles,
+      workRoot: dbPath + '.work',
+    }),
+    settings: {
+      ...DEFAULT_SETTINGS,
+      placement: {
+        ...DEFAULT_SETTINGS.placement,
+        approvedSaas: ['anthropic', 'openai'],
+      },
+    },
+  })
+  t.after(() => hub.close())
+
+  hub.receive(guiInstruct('req-quota-direct', 'implement quota banner'))
+  await hub.drain()
+  const ticketId = hub.tickets()[0].id
+
+  // Quota wait notice is immediately written with the scheduled ISO retryAt and notified: true in journal.
+  const db = new DatabaseSync(dbPath)
+  t.after(() => db.close())
+  const conv = readConversationPage(db, { limit: 50 }).items
+  assert.ok(
+    conv.some(
+      (m) => m.ticketId === ticketId && m.text.includes(retryAtIso) && /quota/i.test(m.text),
+    ),
+    `expected quota wait notice with ${retryAtIso}, got: ${conv.map((m) => m.text).join(' | ')}`,
+  )
+  const scheduled = hub
+    .trace(ticketId)
+    .entries.find((e) => e.kind === 'retry.scheduled' && e.data?.failure === 'quota')
+  assert.ok(scheduled, 'expected retry.scheduled journal entry for quota')
+  assert.equal(scheduled.data?.notified, true)
+  assert.equal(scheduled.data?.at, retryAt)
+
+  // Unknown profile is rejected before mutating state.
+  assert.equal(
+    hub.retryTicket(ticketId, { login: 'alice', admin: true }, { profile: 'does-not-exist' }),
+    'unknown_profile',
+  )
+
+  // Switching to codex-fallback forces a fresh session (no resumeRef), reuses the original prompt,
+  // launches on codex-fallback, and cancels the pending quota retry effect.
+  assert.equal(
+    hub.retryTicket(ticketId, { login: 'alice', admin: true }, { profile: 'codex-fallback' }),
+    'retried',
+  )
+  await hub.drain()
+  assert.equal(primaryAgent.starts.length, 1)
+  assert.equal(fallbackAgent.starts.length, 1)
+  assert.equal(fallbackAgent.starts[0].resumeRef, undefined)
+  assert.match(fallbackAgent.starts[0].prompt, /You are working on ticket/)
+  assert.doesNotMatch(fallbackAgent.starts[0].prompt, /Retry requested by user/)
+  assert.equal(hub.ticket(ticketId)?.phase, 'ended')
+
+  // Advancing past the original quota retryAt must NOT trigger a duplicate delayed retry.
+  now = retryAt + 60_000
+  await hub.drain()
+  assert.equal(primaryAgent.starts.length, 1)
+  assert.equal(fallbackAgent.starts.length, 1)
 })

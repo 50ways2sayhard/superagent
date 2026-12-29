@@ -261,12 +261,67 @@ export async function stop(api: Client, o: Opts, rest: string[]): Promise<number
 }
 
 export async function retry(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent ticket retry <ticket>')
+  if (rest.length !== 1)
+    throw new UsageError(
+      'superagent ticket retry <ticket> [--fresh] [--profile <id>] [--wait] [--timeout <duration>]',
+    )
   const ticketId = rest[0]
-  const res = await api.call('retry', { ticketId })
-  if (o.json) return print(res)
-  console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
-  return 0
+  const rawTimeout = o.timeout ?? '3600'
+  const timeoutSec = o.wait ? parseTimeoutSeconds(rawTimeout) : 0
+  const res = await api.call('retry', {
+    ticketId,
+    ...(o.fresh ? { fresh: true } : {}),
+    ...(o.profile ? { profile: o.profile } : {}),
+  })
+  if (!o.wait) {
+    if (o.json) return print(res)
+    console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
+    return 0
+  }
+
+  let cursor = typeof res.cursor === 'number' ? res.cursor : 0
+  let activityCursor = 0
+  let lastPhase: string | undefined = typeof res.phase === 'string' ? res.phase : undefined
+  if (!o.json) console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
+  return runWatchLoop({
+    timeoutMs: timeoutSec * 1000,
+    onInterrupt: () =>
+      `\nDetached from ${ticketId}. Follow again with: superagent ticket messages ${ticketId} --follow`,
+    onTimeout: () =>
+      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent ticket messages ${ticketId} --follow`,
+    step: async (ctx) => {
+      const u = await api.call(
+        'updates',
+        {
+          ref: ticketId,
+          after: cursor,
+          ...(!o.json ? { activityAfter: activityCursor } : {}),
+          waitMs: Math.min(20_000, ctx.remainingMs()),
+        },
+        { signal: ctx.signal },
+      )
+      if (u.phase) lastPhase = u.phase
+      if (!o.json && Array.isArray(u.activity)) {
+        for (const a of u.activity as { id: number; kind: string; text: string; at: number }[]) {
+          printActivity(ticketId, a)
+        }
+      }
+      if (typeof u.activityCursor === 'number') activityCursor = u.activityCursor
+      for (const m of u.messages as { id: number; body: string; at: number }[]) {
+        if (o.json) console.log(JSON.stringify(m))
+        else printMessage(ticketId, m)
+      }
+      cursor = u.cursor
+      if (u.settled) {
+        if (!o.json) console.log(`${ticketId}  ${u.phase}`)
+        return {
+          done: true,
+          exitCode: ['person/failed', 'person/blocked'].includes(u.phase) ? 1 : 0,
+        }
+      }
+      return { done: false }
+    },
+  })
 }
 
 export async function close(api: Client, o: Opts, rest: string[]): Promise<number> {

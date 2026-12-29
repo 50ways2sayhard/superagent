@@ -381,6 +381,19 @@ export function getLatestAssignmentForRetry(
   }
 }
 
+export function getOriginalAssignmentPrompt(
+  db: Db,
+  ticketId: string,
+  role: AssignmentRole,
+): string | undefined {
+  const row = db
+    .prepare(
+      'SELECT prompt FROM assignment WHERE ticket_id = ? AND role = ? ORDER BY created_at ASC, rowid ASC LIMIT 1',
+    )
+    .get(ticketId, role) as { prompt: string } | undefined
+  return row?.prompt
+}
+
 export function listRunningAssignments(db: Db): {
   id: string
   ticketId: string

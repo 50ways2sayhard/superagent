@@ -1839,3 +1839,49 @@ sys.stdout.write(json.dumps({"code": rc, "stdout": out_buf.decode("utf-8", "repl
   assert.doesNotMatch(ttyJson.stderr, /deprecated/i)
   assert.ok(Array.isArray(JSON.parse(ttyJson.stdout)))
 })
+
+test('superagent retry and ticket retry parse --fresh, --profile, --wait, and --timeout and follow updates with --wait', async (t) => {
+  assert.deepEqual(Object.keys(COMMAND_REGISTRY.retry.options).sort(), [
+    'fresh',
+    'profile',
+    'timeout',
+    'wait',
+  ])
+  assert.deepEqual([...(COMMAND_REGISTRY.ticket.subcommands?.retry?.optionNames ?? [])].sort(), [
+    'fresh',
+    'profile',
+    'timeout',
+    'wait',
+  ])
+  assert.match(commandUsage('retry'), /--fresh/)
+  assert.match(commandUsage('retry'), /--profile/)
+  assert.match(commandUsage('retry'), /--wait/)
+  assert.match(commandUsage('retry'), /--timeout/)
+
+  const agent = new ScriptedAgent((_ctx, n) =>
+    n === 1
+      ? [
+          { type: 'text', text: 'first try' },
+          { type: 'error', message: 'env broken', kind: 'environment' },
+        ]
+      : [{ type: 'report', status: 'ready', summary: 'Fresh retry succeeded' }],
+  )
+  const h = await clientHub(t, { agent })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  const asked = await sa(['ask', 'fix quota handling', '--wait'], env)
+  const ticket = /T-[0-9a-f]{8}/.exec(asked.out)![0]
+
+  // Unknown profile maps to HTTP 400.
+  const bad = await sa(['ticket', 'retry', ticket, '--profile', 'nonexistent-profile'], env)
+  assert.equal(bad.code, 1)
+  assert.match(bad.err, /unknown executor profile: nonexistent-profile/)
+
+  // Retry with --fresh --wait omits resumeRef, follows updates from returned cursor, and exits 0.
+  const retried = await sa(['retry', ticket, '--fresh', '--wait', '--timeout', '30'], env)
+  assert.equal(retried.code, 0, retried.err)
+  assert.match(retried.out, /Fresh retry succeeded/)
+  assert.match(retried.out, /\bended\b/)
+  assert.equal(agent.starts.length, 2)
+  assert.equal(agent.starts[1].resumeRef, undefined)
+})

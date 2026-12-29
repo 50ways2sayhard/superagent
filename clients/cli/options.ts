@@ -370,6 +370,18 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Force close without interactive confirmation',
       },
+      fresh: {
+        type: 'boolean',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Start a fresh session instead of resuming the previous run',
+      },
+      profile: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Lifecycle',
+        description: 'Switch to a specific configured executor profile for the retry',
+      },
     },
     subcommands: {
       list: {
@@ -389,8 +401,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       retry: {
         summary: 'Retry a failed, stopped, or unplaced ticket',
         args: '<ticket>',
-        optionNames: [],
-        examples: ['superagent ticket retry T-1234abcd'],
+        optionNames: ['fresh', 'profile', 'wait', 'timeout'],
+        examples: [
+          'superagent ticket retry T-1234abcd',
+          'superagent ticket retry T-1234abcd --fresh --wait',
+          'superagent ticket retry T-1234abcd --profile codex-default --wait',
+        ],
       },
       stop: {
         summary: 'Stop active work on a ticket without closing it',
@@ -732,8 +748,34 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     group: 'agents',
     hiddenInUsage: true,
     args: '<ticket>',
-    options: {},
-    examples: ['superagent retry T-1234abcd'],
+    options: {
+      fresh: {
+        type: 'boolean',
+        default: false,
+        description: 'Start a fresh session instead of resuming the previous run',
+      },
+      profile: {
+        type: 'string',
+        valueHint: '<id>',
+        description: 'Switch to a specific configured executor profile for the retry',
+      },
+      wait: {
+        type: 'boolean',
+        default: false,
+        description: 'Stream subsequent replies until the ticket pauses or ends',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        description: 'Maximum wait duration when --wait is set (default: 3600)',
+      },
+    },
+    examples: [
+      'superagent retry T-1234abcd',
+      'superagent retry T-1234abcd --fresh --wait',
+      'superagent retry T-1234abcd --profile codex-default --wait',
+    ],
   },
   stop: {
     summary: 'Stop active work on a ticket without closing it (alias for `ticket stop`)',
@@ -1897,6 +1939,9 @@ export interface Opts {
   phase?: string
   project?: string
   active: boolean
+  // ticket retry
+  fresh: boolean
+  profile?: string
   // plan execution / lifecycle
   steps?: string
   tickets?: string
@@ -2020,6 +2065,8 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         phase: typeof v.phase === 'string' ? v.phase : undefined,
         project: typeof v.project === 'string' ? v.project : undefined,
         active: Boolean(v.active),
+        fresh: Boolean(v.fresh),
+        profile: typeof v.profile === 'string' ? v.profile : undefined,
         steps: typeof v.steps === 'string' ? v.steps : undefined,
         tickets: typeof v.tickets === 'string' ? v.tickets : undefined,
         'stop-running': Boolean(v['stop-running']),

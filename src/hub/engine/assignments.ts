@@ -17,6 +17,7 @@ import {
   getAssignmentStatusAndRole,
   getLastLaunchedProfile,
   getLatestAssignmentForRetry,
+  getOriginalAssignmentPrompt,
   hasActiveAssignment,
   insertReport,
   listOpenAssignmentIds,
@@ -297,17 +298,26 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
   const activeSlots = tx(c.db, () => listActiveWorkerSlots(c, true)).filter(
     (s) => s.assignmentId !== a.id,
   )
+  const profileOverride = getStateJson<{ profile?: string }>(
+    c.db,
+    `${PROFILE_OVERRIDE_PREFIX}${a.ticketId}`,
+  )?.profile
   if (c.executor.profiles?.length) {
-    const candidateProfiles = roleCfg
-      ? c.executor.profiles.filter((prof) => roleCfg.workers.includes(prof.id))
-      : c.executor.profiles
+    const candidateProfiles = profileOverride
+      ? c.executor.profiles
+      : roleCfg
+        ? c.executor.profiles.filter((prof) => roleCfg.workers.includes(prof.id))
+        : c.executor.profiles
     const req = {
       capability,
       dataClass: p?.dataClass ?? c.settings.placement.dataClasses.levels[0],
-      affinity: getLastLaunchedProfile(c.db, { ticketId: a.ticketId, role: a.role }),
-      pinned: a.sessionRef
-        ? getLastLaunchedProfile(c.db, { sessionRef: a.sessionRef, role: a.role })
-        : undefined,
+      affinity:
+        profileOverride ?? getLastLaunchedProfile(c.db, { ticketId: a.ticketId, role: a.role }),
+      pinned:
+        profileOverride ??
+        (a.sessionRef
+          ? getLastLaunchedProfile(c.db, { sessionRef: a.sessionRef, role: a.role })
+          : undefined),
     }
     let placed = !req.pinned
       ? place(
@@ -390,6 +400,9 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
   const externalMcps = resolveTicketExternalMcps(c, a.ticketId, roleCfg?.mcpServers)
   tx(c.db, () => {
     deleteState(c.db, `${WORKER_SLOT_WAIT_PREFIX}${a.id}`)
+    if (profileOverride) {
+      deleteState(c.db, `${PROFILE_OVERRIDE_PREFIX}${a.ticketId}`)
+    }
     setStateJson(c.db, `${WORKER_SLOT_PREFIX}${a.id}`, {
       assignmentId: a.id,
       ticketId: a.ticketId,
@@ -451,6 +464,21 @@ function resolveTicketExternalMcps(
 }
 
 const DIRECT_DEBUG_MCP_SOURCES = new Set(['gui', 'cli'])
+
+const PROFILE_OVERRIDE_PREFIX = 'ticket_profile_override:'
+
+export interface RetryTicketOptions {
+  fresh?: boolean
+  profile?: string
+}
+
+export type RetryTicketResult =
+  | 'retried'
+  | 'not_found'
+  | 'forbidden'
+  | 'ended'
+  | 'busy'
+  | 'unknown_profile'
 
 function resolveTicketDebugMcp(
   c: Ctx,
@@ -634,12 +662,90 @@ function scheduleRetry(
 ) {
   if (outcome.kind === 'quota') {
     const at = outcome.retryAt ?? c.now() + c.timing.quotaWaitMs
+    const retryAtIso = new Date(at).toISOString()
+    const notice = `${ticketId} hit a usage quota limit and is paused until ${retryAtIso}. You can retry sooner with \`superagent ticket retry ${ticketId} --fresh\` or switch executor with \`--profile <id>\`.`
+    const channel = ticketChannel(c, ticketId)
+    const suppressIntermediateReply = Boolean(channel.integrationId)
+    const p = ticketPlacement(c, ticketId)
     enqueueEffect(c, 'retry', { ticketId, after: assignmentId }, at)
+    if (!suppressIntermediateReply) {
+      enqueueReply(c, ticketId, channel, notice, { skipConversation: !!p?.role })
+    }
+    if (p?.role) {
+      const isPlanScoped = typeof p.planId === 'number' && p.mode !== 'plan'
+      if (isPlanScoped) {
+        appendConversation(
+          c.db,
+          c.now,
+          {
+            speaker: 'router',
+            author: 'router',
+            ticketId,
+            planId: p.planId!,
+            to: planConversationScope(p.planId!),
+            origin: 'system',
+            originMeta: { sourceKind: 'system', ticketId, planId: p.planId! },
+            status: 'waiting',
+            text: notice,
+          },
+          c.notifyChange,
+        )
+      }
+      const taskCard = buildTaskCard(c.db, ticketId, {
+        event: 'waiting',
+        role: p.role,
+        rawText: notice,
+        needsPerson: false,
+        projects: c.projects,
+      })
+      appendConversation(
+        c.db,
+        c.now,
+        {
+          speaker: 'router',
+          author: 'router',
+          ticketId,
+          ...(isPlanScoped ? { planId: p.planId!, to: 'main' } : {}),
+          origin: 'forwarded',
+          originMeta: {
+            sourceKind: 'system',
+            ticketId,
+            ...(p.role ? { role: p.role } : {}),
+            ...(isPlanScoped ? { planId: p.planId! } : {}),
+          },
+          status: 'waiting',
+          taskCard,
+          text: taskCard.summary,
+        },
+        c.notifyChange,
+      )
+    } else if (suppressIntermediateReply) {
+      appendConversation(
+        c.db,
+        c.now,
+        {
+          speaker: 'router',
+          author: 'router',
+          ticketId,
+          origin: 'system',
+          originMeta: { sourceKind: 'system', ticketId },
+          status: 'waiting',
+          text: notice,
+        },
+        c.notifyChange,
+      )
+    }
     journal(
       c,
       'retry.scheduled',
       { ticketId, assignmentId },
-      { failure: 'quota', at, counted: false },
+      {
+        failure: 'quota',
+        at,
+        counted: false,
+        notified: true,
+        ...(suppressIntermediateReply ? { retriedOnFailureSuppressed: true } : {}),
+      },
     )
     return
   }
@@ -844,7 +950,15 @@ export function retryTicket(
   c: Ctx,
   ticketId: string,
   by: { login: string; admin: boolean },
-): 'retried' | 'not_found' | 'forbidden' | 'ended' | 'busy' {
+  opts?: RetryTicketOptions,
+): RetryTicketResult {
+  const requestedProfile = opts?.profile !== undefined ? opts.profile.trim() : undefined
+  if (opts?.profile !== undefined) {
+    const valid =
+      Boolean(requestedProfile) &&
+      (c.executor.profiles ?? []).some((prof) => prof.id === requestedProfile)
+    if (!valid) return 'unknown_profile'
+  }
   return tx(c.db, () => {
     const row = getTicketLifecycle(c.db, ticketId)
     if (!row) return 'not_found'
@@ -864,6 +978,14 @@ export function retryTicket(
       `lead_answer_count:${ticketId}`,
     ])
     cancelPendingEffectsForTicket(c.db, ticketId, ['retry'])
+    if (requestedProfile) {
+      setStateJson(c.db, `${PROFILE_OVERRIDE_PREFIX}${ticketId}`, {
+        profile: requestedProfile,
+        at: c.now(),
+      })
+    } else {
+      deleteState(c.db, `${PROFILE_OVERRIDE_PREFIX}${ticketId}`)
+    }
     if (placement && 'roleUnplaced' in placement) {
       const cleaned = { ...placement }
       delete cleaned.roleUnplaced
@@ -871,12 +993,24 @@ export function retryTicket(
     }
 
     if (typeof placement?.role === 'string' && placement.role && c.roles.length > 0) {
+      if (opts?.fresh) {
+        setStateJson(c.db, `role_session_reset:${ticketId}:${placement.role}`, {
+          reason: 'manual_retry',
+          trigger: 'fresh_retry',
+          at: c.now(),
+        })
+      }
+      const notes = [
+        'Retry requested by user.',
+        ...(opts?.fresh ? ['Start a fresh session.'] : []),
+        ...(requestedProfile ? [`Preferred executor profile: ${requestedProfile}.`] : []),
+      ]
       const item: ContextItem = {
         source: 'superagent',
         author: by.login,
         url: `superagent://${ticketId}/retry`,
         title: 'Manual retry',
-        text: 'Retry requested by user.',
+        text: notes.join(' '),
       }
       const inputId = insertTicketInput(c.db, ticketId, null, item)
       c.hooks?.enqueueRoleCard?.(c, {
@@ -888,11 +1022,15 @@ export function retryTicket(
     } else {
       const last = getLatestAssignmentForRetry(c.db, ticketId)
       if (last) {
-        const resume = !!(last.accepted && last.sessionRef)
+        const lastProfile = getLastLaunchedProfile(c.db, { ticketId, role: last.role })
+        const profileChanged = Boolean(requestedProfile && requestedProfile !== lastProfile)
+        const forceFresh = Boolean(opts?.fresh) || profileChanged
+        const resume = !forceFresh && !!(last.accepted && last.sessionRef)
+        const freshPrompt = getOriginalAssignmentPrompt(c.db, ticketId, last.role) ?? last.prompt
         createAssignment(
           c,
           ticketId,
-          resume ? 'Retry requested by user. Check the workspace and continue.' : last.prompt,
+          resume ? 'Retry requested by user. Check the workspace and continue.' : freshPrompt,
           last.context,
           {
             ...(resume ? { resumeRef: last.sessionRef! } : {}),
@@ -922,7 +1060,16 @@ export function retryTicket(
       }
     }
 
-    journal(c, 'ticket.retried', { ticketId }, { by: by.login })
+    journal(
+      c,
+      'ticket.retried',
+      { ticketId },
+      {
+        by: by.login,
+        ...(opts?.fresh ? { fresh: true } : {}),
+        ...(requestedProfile ? { profile: requestedProfile } : {}),
+      },
+    )
     notePhase(c, ticketId)
     return 'retried'
   })

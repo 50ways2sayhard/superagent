@@ -2229,6 +2229,28 @@ void main() {
         (s) => !s.retrying && s.ticket?.phase == TicketPhase.working,
       );
       expect(transport.calls, contains('retry:T-fail'));
+      expect(transport.retryRequests.last, (
+        ticketId: 'T-fail',
+        fresh: false,
+        profile: null,
+      ));
+
+      detail.add(
+        const TicketRetryRequested(
+          ticketId: 'T-fail',
+          fresh: true,
+          profile: 'codex-alt',
+        ),
+      );
+      await _until(
+        detail,
+        (s) => !s.retrying && transport.retryRequests.length >= 2,
+      );
+      expect(transport.retryRequests.last, (
+        ticketId: 'T-fail',
+        fresh: true,
+        profile: 'codex-alt',
+      ));
     });
   });
   group('RightDockCubit', () {

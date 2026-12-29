@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { createModels, createProvider } from '@earendil-works/pi-ai/models'
 import * as openaiCompletions from '@earendil-works/pi-ai/api/openai-completions'
 import { openHub, validateRoles } from '../../src/hub/hub.ts'
+import { readConversationPage } from '../../src/hub/store/conversation.ts'
 import { createClientApi } from '../../src/api/http.ts'
 import { reopenTicket } from '../../src/hub/engine/assignments.ts'
 import type { Ctx } from '../../src/hub/engine/context.ts'
@@ -3962,4 +3963,92 @@ test('PiRoleSessions.reset deletes the session.sqlite dir and opens a fresh sess
   assert.equal(existsSync(join(sessionDir, 'session.sqlite')), true)
   // Fresh session does not replay reply-1 from the deleted session history.
   assert.equal(seenBodies[1].includes('reply-1'), false)
+})
+
+test('role-owned quota wait emits taskCard conversation notice with retryAt and fresh retry resets role session', async (t) => {
+  const now = 1_750_100_000_000
+  const retryAt = now + 30 * 60_000
+  const retryAtIso = new Date(retryAt).toISOString()
+  const dbPath = tempDbPath()
+  const github = new FakeGitHub()
+  const main = new ScriptedMainSession()
+  main.routeRole = 'coder'
+  const resetCalls: { ticketId: string; role: string }[] = []
+  let spawnedCount = 0
+  const roleSessions: RoleSessions = Object.assign(
+    new ScriptedRoleSessions((engine, card) => {
+      if (card.kind === 'dispatch' && spawnedCount === 0) {
+        spawnedCount++
+        const res = engine.spawn(card.ticketId, card.role, { prompt: 'Build feature' })
+        assert.equal(res.ok, true)
+      } else if (card.kind === 'followup') {
+        spawnedCount++
+        const res = engine.spawn(card.ticketId, card.role, { prompt: 'Build feature (retry)' })
+        assert.equal(res.ok, true)
+      } else if (card.kind === 'worker_report' && card.status === 'ready') {
+        engine.report(card.ticketId, card.role, { status: 'ready', summary: 'Retried cleanly' })
+      }
+    }),
+    {
+      reset: async (ticketId: string, role: string) => {
+        resetCalls.push({ ticketId, role })
+      },
+    },
+  )
+  const wCoder = new ScriptedAgent(() => [
+    { type: 'text', text: 'working' },
+    { type: 'error', message: 'rate limit reached', kind: 'quota', retryAt },
+  ])
+  const wRes = new ScriptedAgent(() => [
+    { type: 'report', status: 'ready', summary: 'Completed on fallback worker' },
+    { type: 'turn_end' },
+  ])
+  const hub = openHub({
+    dbPath,
+    now: () => now,
+    allowlist: ['alice'],
+    sources: [githubSource({ botLogin: 'superagent', repos: ['acme/*'], client: github })],
+    mainSession: main,
+    roleSessions,
+    executor: new Runner({
+      agents: { 'w-coder': wCoder, 'w-rev': wCoder, 'w-res': wRes },
+      profiles: PROFILES,
+      workRoot: dbPath + '.work',
+    }),
+    settings: { ...SETTINGS, review: undefined },
+    roles: ROLES,
+    timing: { relayWaitMs: 0 },
+  })
+  t.after(async () => {
+    await hub.close()
+  })
+
+  hub.receive(issueComment({ issue: 6101, commentId: 6101, body: '@superagent build feature' }))
+  await hub.drain()
+  const ticketId = hub.tickets()[0].id
+
+  const db = new DatabaseSync(dbPath)
+  t.after(() => db.close())
+  const conv = readConversationPage(db, { limit: 50 }).items
+  const quotaCard = conv.find(
+    (item) =>
+      item.ticketId === ticketId &&
+      item.taskCard?.event === 'waiting' &&
+      item.text.includes(retryAtIso),
+  )
+  assert.ok(quotaCard, `expected waiting taskCard with ${retryAtIso} in conversation`)
+  const scheduled = hub
+    .trace(ticketId)
+    .entries.find((e) => e.kind === 'retry.scheduled' && e.data?.failure === 'quota')
+  assert.equal(scheduled?.data?.notified, true)
+
+  // Manual fresh retry with profile override resets the role session and runs spawned worker on w-res.
+  assert.equal(
+    hub.retryTicket(ticketId, { login: 'alice', admin: true }, { fresh: true, profile: 'w-res' }),
+    'retried',
+  )
+  await hub.drain()
+  assert.deepEqual(resetCalls, [{ ticketId, role: 'coder' }])
+  assert.equal(wRes.starts.length, 1)
+  assert.equal(hub.ticket(ticketId)?.phase, 'ended')
 })

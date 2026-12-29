@@ -37,7 +37,11 @@ abstract interface class TicketRepository {
     List<ImageAttachmentView>? images,
   });
   Future<void> stopTicket({required String ticketId, String? reason});
-  Future<void> retryTicket({required String ticketId});
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  });
   Future<void> closeTicket({required String ticketId, String? reason});
   Future<void> archiveTicket({required String ticketId, String? reason});
   Future<void> unarchiveTicket({required String ticketId});
@@ -147,8 +151,15 @@ class TransportTicketRepository implements TicketRepository {
       _transport.stopTicket(ticketId: ticketId, reason: reason);
 
   @override
-  Future<void> retryTicket({required String ticketId}) =>
-      _transport.retryTicket(ticketId: ticketId);
+  Future<void> retryTicket({
+    required String ticketId,
+    bool fresh = false,
+    String? profile,
+  }) => _transport.retryTicket(
+    ticketId: ticketId,
+    fresh: fresh,
+    profile: profile,
+  );
 
   @override
   Future<void> closeTicket({required String ticketId, String? reason}) =>
