@@ -179,6 +179,7 @@ class _CronStageState extends State<CronStage> {
   String _searchQuery = '';
   String? _selectedJobName;
   String? _pendingRenameTarget;
+  String? _pendingFormSaveTargetId;
   bool _creatingNew = false;
   late final CronStageFeedbackTracker _feedbackTracker;
 
@@ -192,8 +193,8 @@ class _CronStageState extends State<CronStage> {
   void _reconcileGovernance(GovernanceState next) {
     final toasts = _feedbackTracker.reconcile(
       next,
-      onCronSaveSuccess: _handleCronSaveSuccess,
-      onCronSaveError: () => _pendingRenameTarget = null,
+      onCronSaveSuccess: () => _handleCronSaveSuccess(next),
+      onCronSaveError: () => _handleCronSaveError(next),
       onCronDeleteSuccess: _handleCronDeleteSuccess,
     );
     _dispatchToasts(toasts);
@@ -205,7 +206,22 @@ class _CronStageState extends State<CronStage> {
     _reconcileGovernance(widget.gov);
   }
 
-  void _handleCronSaveSuccess() {
+  void _handleCronSaveError(GovernanceState next) {
+    final target = next.lastSaveTargetId;
+    if (_pendingFormSaveTargetId != null &&
+        (target == null || target == _pendingFormSaveTargetId)) {
+      _pendingRenameTarget = null;
+      _pendingFormSaveTargetId = null;
+    }
+  }
+
+  void _handleCronSaveSuccess(GovernanceState next) {
+    final target = next.lastSaveTargetId;
+    final matchesFormSave =
+        _pendingFormSaveTargetId != null &&
+        (target == null || target == _pendingFormSaveTargetId);
+    if (!matchesFormSave) return;
+    _pendingFormSaveTargetId = null;
     if (_pendingRenameTarget != null) {
       final renamed = _pendingRenameTarget!;
       _pendingRenameTarget = null;
@@ -233,6 +249,7 @@ class _CronStageState extends State<CronStage> {
 
   void _handleCronDeleteSuccess() {
     _pendingRenameTarget = null;
+    _pendingFormSaveTargetId = null;
     if (mounted) {
       setState(() {
         _selectedJobName = null;
@@ -275,6 +292,7 @@ class _CronStageState extends State<CronStage> {
       _creatingNew = true;
       _selectedJobName = null;
       _pendingRenameTarget = null;
+      _pendingFormSaveTargetId = null;
     });
   }
 
@@ -286,6 +304,7 @@ class _CronStageState extends State<CronStage> {
       _creatingNew = false;
       _selectedJobName = job.job;
       _pendingRenameTarget = null;
+      _pendingFormSaveTargetId = null;
     });
   }
 
@@ -297,11 +316,13 @@ class _CronStageState extends State<CronStage> {
       _creatingNew = false;
       _selectedJobName = null;
       _pendingRenameTarget = null;
+      _pendingFormSaveTargetId = null;
     });
   }
 
   void _handleSaveJob(CronJobView draft, {String? renameFrom}) {
     _pendingRenameTarget = renameFrom != null ? draft.job : null;
+    _pendingFormSaveTargetId = draft.job;
     context.read<GovernanceBloc>().add(
       GovernanceCronJobSaved(job: draft, renameFrom: renameFrom),
     );
@@ -407,7 +428,9 @@ class _CronStageState extends State<CronStage> {
               gov.runningCronJobs.contains(selectedJob.job),
           saveError: detailError,
           lastSaveAction: gov.lastSaveAction,
+          lastSaveTargetId: gov.lastSaveTargetId,
           saveSuccessNonce: gov.saveSuccessNonce,
+          saveErrorNonce: gov.saveErrorNonce,
           roles: gov.roles,
           projects: gov.projects,
           scrollController: widget.scrollController,

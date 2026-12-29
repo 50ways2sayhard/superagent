@@ -19,6 +19,7 @@ import '../../../../core/widgets/persistent_scroll_controller.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
+import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../../insights/state/insights_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
@@ -126,6 +127,20 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
 
   void _togglePlansExpanded() {
     setState(() => _plansExpanded = !_plansExpanded);
+  }
+
+  Future<void> _navigateGuarded(
+    BuildContext context, {
+    required bool alreadyActive,
+    required VoidCallback navigate,
+    VoidCallback? onSelectItem,
+  }) async {
+    if (!alreadyActive) {
+      final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
+      if (!proceed || !context.mounted) return;
+    }
+    navigate();
+    onSelectItem?.call();
   }
 
   @override
@@ -488,12 +503,14 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 labelOpacity: labelOpacity,
                 railOpacity: railOpacity,
                 isFolded: isFolded,
-                onTap: () {
-                  context.read<ShellLayoutCubit>().selectSection(
-                    NavSection.workbench,
-                  );
-                  onSelectItem?.call();
-                },
+                onTap: () => _navigateGuarded(
+                  context,
+                  alreadyActive: layout.section == NavSection.workbench,
+                  navigate: () => context
+                      .read<ShellLayoutCubit>()
+                      .selectSection(NavSection.workbench),
+                  onSelectItem: onSelectItem,
+                ),
               ),
               const SizedBox(height: 6),
               _buildWorkEntry(
@@ -528,12 +545,14 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 labelOpacity: labelOpacity,
                 railOpacity: railOpacity,
                 isFolded: isFolded,
-                onTap: () {
-                  context.read<ShellLayoutCubit>().selectSection(
-                    NavSection.cron,
-                  );
-                  onSelectItem?.call();
-                },
+                onTap: () => _navigateGuarded(
+                  context,
+                  alreadyActive: layout.section == NavSection.cron,
+                  navigate: () => context
+                      .read<ShellLayoutCubit>()
+                      .selectSection(NavSection.cron),
+                  onSelectItem: onSelectItem,
+                ),
               ),
               _SidebarGroupHeader(label: '运行与记忆', labelOpacity: labelOpacity),
               _SidebarNavEntryTile(
@@ -551,12 +570,14 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 labelOpacity: labelOpacity,
                 railOpacity: railOpacity,
                 isFolded: isFolded,
-                onTap: () {
-                  context.read<ShellLayoutCubit>().selectSection(
-                    NavSection.decisions,
-                  );
-                  onSelectItem?.call();
-                },
+                onTap: () => _navigateGuarded(
+                  context,
+                  alreadyActive: layout.section == NavSection.decisions,
+                  navigate: () => context
+                      .read<ShellLayoutCubit>()
+                      .selectSection(NavSection.decisions),
+                  onSelectItem: onSelectItem,
+                ),
               ),
               const SizedBox(height: 2),
               _SidebarNavEntryTile(
@@ -576,12 +597,14 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 labelOpacity: labelOpacity,
                 railOpacity: railOpacity,
                 isFolded: isFolded,
-                onTap: () {
-                  context.read<ShellLayoutCubit>().selectSection(
-                    NavSection.observability,
-                  );
-                  onSelectItem?.call();
-                },
+                onTap: () => _navigateGuarded(
+                  context,
+                  alreadyActive: layout.section == NavSection.observability,
+                  navigate: () => context
+                      .read<ShellLayoutCubit>()
+                      .selectSection(NavSection.observability),
+                  onSelectItem: onSelectItem,
+                ),
               ),
             ],
           ),
@@ -609,10 +632,12 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
               radius: _kControlRadius,
               semanticLabel:
                   '${conn.user?.login ?? "未登录"}，设置与管理，${conn.hubReachable ? "已连接" : "未连接"}',
-              onTap: () {
-                context.read<ShellLayoutCubit>().openSettings();
-                onSelectItem?.call();
-              },
+              onTap: () => _navigateGuarded(
+                context,
+                alreadyActive: layout.section.isSettings,
+                navigate: () => context.read<ShellLayoutCubit>().openSettings(),
+                onSelectItem: onSelectItem,
+              ),
               builder: (context, hovered, focused) {
                 final avatarSlotSize = isCompact
                     ? _kCompactRowHeight
@@ -792,9 +817,15 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 title: const Text('打开工作看板'),
                 onPress: () {
                   controller.hide();
-                  context.read<PlansBloc>().add(const PlanCleared());
-                  context.read<ShellLayoutCubit>().openWork(mode: 'kanban');
-                  onSelectItem?.call();
+                  _navigateGuarded(
+                    context,
+                    alreadyActive: layout.section == NavSection.work,
+                    navigate: () {
+                      context.read<PlansBloc>().add(const PlanCleared());
+                      context.read<ShellLayoutCubit>().openWork(mode: 'kanban');
+                    },
+                    onSelectItem: onSelectItem,
+                  );
                 },
               ),
               FItem(
@@ -803,9 +834,15 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                 title: const Text('查看全部计划'),
                 onPress: () {
                   controller.hide();
-                  context.read<PlansBloc>().add(const PlanCleared());
-                  context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                  onSelectItem?.call();
+                  _navigateGuarded(
+                    context,
+                    alreadyActive: layout.section == NavSection.work,
+                    navigate: () {
+                      context.read<PlansBloc>().add(const PlanCleared());
+                      context.read<ShellLayoutCubit>().openWork(mode: 'plans');
+                    },
+                    onSelectItem: onSelectItem,
+                  );
                 },
               ),
             ],
@@ -831,9 +868,17 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                   ),
                   onPress: () {
                     controller.hide();
-                    context.read<PlansBloc>().add(PlanSelected(plan.id));
-                    context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                    onSelectItem?.call();
+                    _navigateGuarded(
+                      context,
+                      alreadyActive: layout.section == NavSection.work,
+                      navigate: () {
+                        context.read<PlansBloc>().add(PlanSelected(plan.id));
+                        context.read<ShellLayoutCubit>().openWork(
+                          mode: 'plans',
+                        );
+                      },
+                      onSelectItem: onSelectItem,
+                    );
                   },
                 ),
             ],
@@ -882,13 +927,17 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
           labelOpacity: labelOpacity,
           railOpacity: railOpacity,
           isFolded: isFolded,
-          onTap: () {
-            if (inPlansDetail) {
-              context.read<PlansBloc>().add(const PlanCleared());
-            }
-            context.read<ShellLayoutCubit>().openWork();
-            onSelectItem?.call();
-          },
+          onTap: () => _navigateGuarded(
+            context,
+            alreadyActive: layout.section == NavSection.work,
+            navigate: () {
+              if (inPlansDetail) {
+                context.read<PlansBloc>().add(const PlanCleared());
+              }
+              context.read<ShellLayoutCubit>().openWork();
+            },
+            onSelectItem: onSelectItem,
+          ),
         ),
         AnimatedDisclosure(
           clipKey: const Key('shell.sidebar.activePlansClip'),
@@ -909,20 +958,32 @@ class _LeftSidebarPaneState extends State<LeftSidebarPane> {
                     selected: inPlansDetail && plans.selectedPlanId == plan.id,
                     rowHeight: rowHeight,
                     expandedInnerWidth: expandedInnerWidth,
-                    onTap: () {
-                      context.read<PlansBloc>().add(PlanSelected(plan.id));
-                      context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                      onSelectItem?.call();
-                    },
+                    onTap: () => _navigateGuarded(
+                      context,
+                      alreadyActive: layout.section == NavSection.work,
+                      navigate: () {
+                        context.read<PlansBloc>().add(PlanSelected(plan.id));
+                        context.read<ShellLayoutCubit>().openWork(
+                          mode: 'plans',
+                        );
+                      },
+                      onSelectItem: onSelectItem,
+                    ),
                   ),
                 if (activePlans.length > 8)
                   _SidebarMorePlansRow(
                     overflowCount: activePlans.length - 8,
-                    onTap: () {
-                      context.read<PlansBloc>().add(const PlanCleared());
-                      context.read<ShellLayoutCubit>().openWork(mode: 'plans');
-                      onSelectItem?.call();
-                    },
+                    onTap: () => _navigateGuarded(
+                      context,
+                      alreadyActive: layout.section == NavSection.work,
+                      navigate: () {
+                        context.read<PlansBloc>().add(const PlanCleared());
+                        context.read<ShellLayoutCubit>().openWork(
+                          mode: 'plans',
+                        );
+                      },
+                      onSelectItem: onSelectItem,
+                    ),
                   ),
               ],
             ),
