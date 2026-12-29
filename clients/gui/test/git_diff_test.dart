@@ -1398,5 +1398,72 @@ index 3333333..4444444 100644
         expect(find.textContaining('插入工作台输入框'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'unmounting an editing comment card on file switch or Clear does not throw and deleting earlier card does not leak edit state',
+      (tester) async {
+        final fake = buildTwoFileFake();
+        await pumpDiffTab(tester, fake: fake);
+
+        // Add two comments on the same line
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'First comment',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Second comment',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        // Enter edit mode on the second comment card (the first card keeps its Delete action)
+        await tester.tap(find.text('编辑').last);
+        await tester.pumpAndSettle();
+        expect(find.byType(FTextField), findsOneWidget);
+
+        // 1. Delete the first card -> must not throw and second card keeps its own keyed edit state
+        await tester.tap(find.text('删除').first);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('First comment'), findsNothing);
+        expect(find.byType(FTextField), findsOneWidget);
+
+        // 2. Switch files while the remaining card is still in edit mode -> must unmount cleanly without throwing
+        await tester.tap(find.text('other.dart'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // 3. Switch back, enter edit mode again, then click Clear -> must unmount cleanly without throwing
+        await tester.tap(find.text('right_dock_cubit.dart'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('编辑'));
+        await tester.pumpAndSettle();
+        expect(find.byType(FTextField), findsOneWidget);
+
+        await tester.tap(find.text('清空'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const Key('shell.gitDiff.stickyReviewBar')),
+          findsNothing,
+        );
+      },
+    );
   });
 }

@@ -605,3 +605,116 @@ test('getPrStatus invokes gh pr view in a single spawn and maps EXPECTED status 
   assert.equal(res.pr?.checksPassed, 0)
   assert.equal(res.pr?.checksTotal, 2)
 })
+
+test('stageGitFiles({ all: true }) and commitGitChanges({ stageAll: true }) handle staged deletions (D ) and staged renames (R , RM)', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-stage-all-renames-')
+  initRepo(repoDir)
+  writeFileSync(join(repoDir, 'gone.txt'), 'to be deleted\n')
+  writeFileSync(join(repoDir, 'old-clean.txt'), 'clean rename content\n')
+  writeFileSync(join(repoDir, 'old-mod.txt'), 'modified rename content\n')
+  git(repoDir, ['add', '.'])
+  git(repoDir, ['commit', '-m', 'add fixtures'])
+
+  // 1. Staged deletion (`D `) + staged pure rename (`R `) -> stageAll succeeds without exit 128
+  git(repoDir, ['rm', 'gone.txt'])
+  git(repoDir, ['mv', 'old-clean.txt', 'new-clean.txt'])
+
+  const stageCleanRes = await stageGitFiles({
+    path: repoDir,
+    all: true,
+    allowHostPaths: true,
+  })
+  assert.ok(!('error' in stageCleanRes), `stageGitFiles failed: ${JSON.stringify(stageCleanRes)}`)
+
+  const commitCleanRes = await commitGitChanges({
+    path: repoDir,
+    message: 'commit staged deletion and rename',
+    stageAll: true,
+    allowHostPaths: true,
+  })
+  assert.ok(
+    !('error' in commitCleanRes),
+    `commitGitChanges failed: ${JSON.stringify(commitCleanRes)}`,
+  )
+  assert.equal(existsSync(join(repoDir, 'gone.txt')), false)
+  assert.equal(existsSync(join(repoDir, 'old-clean.txt')), false)
+  assert.equal(readFileSync(join(repoDir, 'new-clean.txt'), 'utf8'), 'clean rename content\n')
+
+  // 2. Staged rename with further unstaged modification (`RM`) -> stages new path and commits
+  git(repoDir, ['mv', 'old-mod.txt', 'new-mod.txt'])
+  writeFileSync(join(repoDir, 'new-mod.txt'), 'modified rename content\nplus extra line\n')
+
+  const stageRmRes = await stageGitFiles({
+    path: repoDir,
+    all: true,
+    allowHostPaths: true,
+  })
+  assert.ok(!('error' in stageRmRes), `stageGitFiles(RM) failed: ${JSON.stringify(stageRmRes)}`)
+
+  const commitRmRes = await commitGitChanges({
+    path: repoDir,
+    message: 'commit RM rename',
+    stageAll: true,
+    allowHostPaths: true,
+  })
+  assert.ok(
+    !('error' in commitRmRes),
+    `commitGitChanges(RM) failed: ${JSON.stringify(commitRmRes)}`,
+  )
+  assert.equal(existsSync(join(repoDir, 'old-mod.txt')), false)
+  assert.equal(
+    readFileSync(join(repoDir, 'new-mod.txt'), 'utf8'),
+    'modified rename content\nplus extra line\n',
+  )
+
+  const finalStatus = await getGitStatus({ path: repoDir, allowHostPaths: true })
+  assert.ok(!('error' in finalStatus))
+  assert.equal(finalStatus.files.length, 0)
+})
+
+test('revertGitFile restores overwritten HEAD blob when reverting a staged rename onto an existing HEAD path', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-revert-overwrite-')
+  initRepo(repoDir)
+  writeFileSync(join(repoDir, 'old.ts'), 'export const source = "old"\n')
+  writeFileSync(join(repoDir, 'existing.ts'), 'export const target = "existing"\n')
+  git(repoDir, ['add', '.'])
+  git(repoDir, ['commit', '-m', 'add old and existing'])
+
+  const recorded: string[][] = []
+  const spyExec: ExecCommandFn = async (_bin, _cwd, args) => {
+    recorded.push(args)
+    if (args[0] === 'status') {
+      return {
+        stdout: 'R  existing.ts\0old.ts\0',
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }
+    if (args[0] === 'cat-file' && args[1] === '-t' && args[2] === 'HEAD:existing.ts') {
+      return {
+        stdout: 'blob\n',
+        stderr: '',
+        exitCode: 0,
+        timedOut: false,
+        enoent: false,
+      }
+    }
+    return { stdout: '', stderr: '', exitCode: 0, timedOut: false, enoent: false }
+  }
+
+  const revertRes = await revertGitFile({
+    path: repoDir,
+    filePath: 'existing.ts',
+    allowHostPaths: true,
+    exec: spyExec,
+  })
+  assert.ok(!('error' in revertRes), `revertGitFile failed: ${JSON.stringify(revertRes)}`)
+  assert.deepEqual(recorded[1], ['reset', 'HEAD', '--', 'existing.ts', 'old.ts'])
+  assert.deepEqual(recorded[2], ['checkout', 'HEAD', '--', 'old.ts'])
+  assert.deepEqual(recorded[3], ['cat-file', '-t', 'HEAD:existing.ts'])
+  assert.deepEqual(recorded[4], ['checkout', 'HEAD', '--', 'existing.ts'])
+  // existing.ts must NOT be unlinked when HEAD:existing.ts is a blob.
+  assert.equal(existsSync(join(repoDir, 'existing.ts')), true)
+})

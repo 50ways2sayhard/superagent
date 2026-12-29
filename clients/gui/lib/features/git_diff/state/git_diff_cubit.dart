@@ -479,10 +479,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       emit(
         state.copyWith(
           prLoading: false,
-          prError: formatHubError(
-            e,
-            fallbackPrefix: 'Failed to load PR status',
-          ),
+          prError: formatHubError(e, fallbackPrefix: '加载 PR 状态失败'),
         ),
       );
     }
@@ -572,8 +569,8 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     try {
       notice = await action(fs, root);
       succeeded = true;
-      onSuccessBeforeRefresh?.call();
       if (!isClosed) {
+        onSuccessBeforeRefresh?.call();
         await Future.wait([loadStatus(), loadPrStatus()]);
       }
     } catch (e) {
@@ -672,7 +669,9 @@ class GitDiffCubit extends Cubit<GitDiffState> {
           stageAll: stageAll,
         );
         committed = true;
-        clearReviewComments();
+        if (!isClosed) {
+          clearReviewComments();
+        }
         if (!push) {
           return commitRes.commitSha != null
               ? '已提交 ${commitRes.commitSha}'

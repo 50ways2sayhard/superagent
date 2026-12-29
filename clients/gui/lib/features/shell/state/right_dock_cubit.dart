@@ -466,28 +466,26 @@ class RightDockCubit extends Cubit<RightDockState> {
   }
 
   RightPanelTab? openDiffTab({String? rootPath, String? projectName}) {
-    final normalizedRoot = rootPath?.trim();
-    final normalizedProject = projectName?.trim();
+    final trimmedRoot = rootPath?.trim();
+    final effectiveRoot = (trimmedRoot != null && trimmedRoot.isNotEmpty)
+        ? trimmedRoot
+        : '';
+    final trimmedProject = projectName?.trim();
+    final effectiveProject =
+        (trimmedProject != null && trimmedProject.isNotEmpty)
+        ? trimmedProject
+        : '';
+    final hasRoot = effectiveRoot.isNotEmpty;
+    final hasProject = effectiveProject.isNotEmpty;
     for (final t in state.tabs) {
       if (t.kind != RightPanelTabKind.diff) continue;
-      final sameRoot =
-          normalizedRoot != null &&
-          normalizedRoot.isNotEmpty &&
-          t.rootPath?.trim() == normalizedRoot;
+      final sameRoot = hasRoot && t.rootPath?.trim() == effectiveRoot;
       final sameProject =
-          (normalizedRoot == null || normalizedRoot.isEmpty) &&
-          normalizedProject != null &&
-          normalizedProject.isNotEmpty &&
-          t.projectName?.trim() == normalizedProject;
+          !hasRoot && hasProject && t.projectName?.trim() == effectiveProject;
       if (sameRoot || sameProject) {
         final updated = t.copyWith(
-          rootPath: (normalizedRoot != null && normalizedRoot.isNotEmpty)
-              ? normalizedRoot
-              : t.rootPath,
-          projectName:
-              (normalizedProject != null && normalizedProject.isNotEmpty)
-              ? normalizedProject
-              : t.projectName,
+          rootPath: hasRoot ? effectiveRoot : t.rootPath,
+          projectName: hasProject ? effectiveProject : t.projectName,
           openSeq: t.openSeq + 1,
         );
         emit(
@@ -507,10 +505,8 @@ class RightDockCubit extends Cubit<RightDockState> {
     final tab = RightPanelTab(
       id: 'diff-${_nextSerial++}',
       kind: RightPanelTabKind.diff,
-      rootPath: normalizedRoot?.isNotEmpty == true ? normalizedRoot : null,
-      projectName: normalizedProject?.isNotEmpty == true
-          ? normalizedProject
-          : null,
+      rootPath: hasRoot ? effectiveRoot : null,
+      projectName: hasProject ? effectiveProject : null,
       ordinal: ordinal,
     );
     emit(state.copyWith(tabs: [...state.tabs, tab], activeTabId: tab.id));

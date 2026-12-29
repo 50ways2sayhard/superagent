@@ -93,6 +93,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
   _ActiveCommentAnchor? _editingAnchor;
   int _editingCardCount = 0;
 
+  void _handleCardEditingChanged(bool editing) {
+    _editingCardCount = (_editingCardCount + (editing ? 1 : -1)).clamp(0, 999);
+  }
+
   bool _hasActiveTextInputFocus() {
     final focusCtx = FocusManager.instance.primaryFocus?.context;
     if (focusCtx == null) return false;
@@ -535,6 +539,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       title: Text(scope.label),
                       onPress: () {
                         controller.hide();
+                        if (_editingAnchor != null) {
+                          setState(() => _editingAnchor = null);
+                        }
                         unawaited(_cubit.setScope(scope));
                       },
                     ),
@@ -1212,17 +1219,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
           for (final draft in drafts) {
             rows.add(
               InlineReviewCommentCard(
+                key: ValueKey('comment.${draft.id}'),
                 draft: draft,
                 onSaveEdit: (body) =>
                     _cubit.updateReviewComment(draft.id, body),
                 onDelete: () => _cubit.deleteReviewComment(draft.id),
-                onEditingChanged: (editing) {
-                  if (!mounted) return;
-                  setState(() {
-                    _editingCardCount = (_editingCardCount + (editing ? 1 : -1))
-                        .clamp(0, 999);
-                  });
-                },
+                onEditingChanged: _handleCardEditingChanged,
               ),
             );
           }
@@ -1390,20 +1392,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
             if (seenIds.add(draft.id)) {
               rows.add(
                 InlineReviewCommentCard(
+                  key: ValueKey('comment.${draft.id}'),
                   draft: draft,
                   onSaveEdit: (body) =>
                       _cubit.updateReviewComment(draft.id, body),
                   onDelete: () => _cubit.deleteReviewComment(draft.id),
-                  onEditingChanged: (editing) {
-                    if (!mounted) return;
-                    setState(() {
-                      _editingCardCount =
-                          (_editingCardCount + (editing ? 1 : -1)).clamp(
-                            0,
-                            999,
-                          );
-                    });
-                  },
+                  onEditingChanged: _handleCardEditingChanged,
                 ),
               );
             }
@@ -1418,20 +1412,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
             if (seenIds.add(draft.id)) {
               rows.add(
                 InlineReviewCommentCard(
+                  key: ValueKey('comment.${draft.id}'),
                   draft: draft,
                   onSaveEdit: (body) =>
                       _cubit.updateReviewComment(draft.id, body),
                   onDelete: () => _cubit.deleteReviewComment(draft.id),
-                  onEditingChanged: (editing) {
-                    if (!mounted) return;
-                    setState(() {
-                      _editingCardCount =
-                          (_editingCardCount + (editing ? 1 : -1)).clamp(
-                            0,
-                            999,
-                          );
-                    });
-                  },
+                  onEditingChanged: _handleCardEditingChanged,
                 ),
               );
             }

@@ -264,6 +264,8 @@ async function validateRepoFilePath(
   return { relPath, absPath: candidateAbs }
 }
 
+const STAGE_BATCH_SIZE = 200
+
 async function stageAllValidatedFiles(
   run: ExecCommandFn,
   ctx: { repoRoot: string; owning?: ProjectRoot; allowHostPaths: boolean },
@@ -281,34 +283,52 @@ async function stageAllValidatedFiles(
   const entries = parsePorcelainZ(statusRes.stdout)
   if (entries.length === 0) return null
 
-  const relPaths: string[] = []
+  const toStage: string[] = []
   const seen = new Set<string>()
   for (const entry of entries) {
-    for (const candidate of entry.oldPath ? [entry.path, entry.oldPath] : [entry.path]) {
-      const checked = await validateRepoFilePath(
+    // Validate every entry.path and entry.oldPath so sensitive files and path
+    // escapes remain blocked even when already staged.
+    const checkedPath = await validateRepoFilePath(
+      ctx.repoRoot,
+      entry.path,
+      ctx.allowHostPaths,
+      ctx.owning,
+    )
+    if ('error' in checkedPath) return checkedPath
+    if (entry.oldPath) {
+      const checkedOld = await validateRepoFilePath(
         ctx.repoRoot,
-        candidate,
+        entry.oldPath,
         ctx.allowHostPaths,
         ctx.owning,
       )
-      if ('error' in checked) return checked
-      if (!seen.has(checked.relPath)) {
-        seen.add(checked.relPath)
-        relPaths.push(checked.relPath)
-      }
+      if ('error' in checkedOld) return checkedOld
+    }
+
+    // Only pass entry.path (never oldPath) to `git add -A -- ...` when there
+    // are unstaged changes (`??` or non-space working-tree column `xy[1]`).
+    // Staged deletions (`D `) and staged renames (`R `) have no unstaged change
+    // on `oldPath` and would otherwise fail `git add` with exit 128.
+    const hasUnstagedChange = entry.xy === '??' || (entry.xy.length >= 2 && entry.xy[1] !== ' ')
+    if (hasUnstagedChange && !seen.has(checkedPath.relPath)) {
+      seen.add(checkedPath.relPath)
+      toStage.push(checkedPath.relPath)
     }
   }
-  if (relPaths.length === 0) return null
+  if (toStage.length === 0) return null
 
-  const addRes = await run(
-    'git',
-    ctx.repoRoot,
-    ['add', '-A', '--', ...relPaths],
-    LOCAL_GIT_TIMEOUT_MS,
-  )
-  if (addRes.timedOut) return { status: 504, error: 'git add timed out' }
-  if (addRes.exitCode !== 0) {
-    return { status: 400, error: addRes.stderr.trim() || 'git add failed' }
+  for (let i = 0; i < toStage.length; i += STAGE_BATCH_SIZE) {
+    const batch = toStage.slice(i, i + STAGE_BATCH_SIZE)
+    const addRes = await run(
+      'git',
+      ctx.repoRoot,
+      ['add', '-A', '--', ...batch],
+      LOCAL_GIT_TIMEOUT_MS,
+    )
+    if (addRes.timedOut) return { status: 504, error: 'git add timed out' }
+    if (addRes.exitCode !== 0) {
+      return { status: 400, error: addRes.stderr.trim() || 'git add failed' }
+    }
   }
   return null
 }
@@ -500,14 +520,34 @@ export async function revertGitFile(input: {
     }
 
     if (checked.relPath !== checkedOld.relPath) {
-      const realParent = await realpathLoose(dirname(checked.absPath))
-      if (!isPathInside(realParent, ctx.repoRoot)) {
-        return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
-      }
-      try {
-        await unlink(checked.absPath)
-      } catch {
-        // New path may already have been removed.
+      const newHeadTypeRes = await run(
+        'git',
+        ctx.repoRoot,
+        ['cat-file', '-t', `HEAD:${checked.relPath}`],
+        LOCAL_GIT_TIMEOUT_MS,
+      )
+      const newHeadType = newHeadTypeRes.exitCode === 0 ? newHeadTypeRes.stdout.trim() : ''
+      if (newHeadType === 'blob') {
+        const checkoutNewRes = await run(
+          'git',
+          ctx.repoRoot,
+          ['checkout', 'HEAD', '--', checked.relPath],
+          LOCAL_GIT_TIMEOUT_MS,
+        )
+        if (checkoutNewRes.timedOut) return { status: 504, error: 'git revert timed out' }
+        if (checkoutNewRes.exitCode !== 0) {
+          return { status: 400, error: checkoutNewRes.stderr.trim() || 'git revert failed' }
+        }
+      } else {
+        const realParent = await realpathLoose(dirname(checked.absPath))
+        if (!isPathInside(realParent, ctx.repoRoot)) {
+          return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+        }
+        try {
+          await unlink(checked.absPath)
+        } catch {
+          // New path may already have been removed.
+        }
       }
     }
 
