@@ -5,6 +5,7 @@ import { type Client, UsageError } from '../client.ts'
 import {
   formatTimestamp,
   line,
+  normalizePlanRef,
   parseTimeoutSeconds,
   print,
   printActivity,
@@ -12,11 +13,66 @@ import {
 } from '../format.ts'
 import type { Opts } from '../options.ts'
 import { runWatchLoop } from '../watch.ts'
+import { tickets } from './inspect.ts'
 
 export async function ask(api: Client, o: Opts, rest: string[]): Promise<number> {
   if (rest.length === 0) throw new UsageError('superagent ask <task...>')
+  if (o.plan && o.to) {
+    throw new UsageError('pass either --plan <id|slug> or --to <target>, not both')
+  }
+  const isPlanChannel = Boolean(o.plan) || Boolean(o.to && /^plan:\d+$/.test(o.to.trim()))
+  if (isPlanChannel) {
+    const unsupported: string[] = []
+    if (o.wait) unsupported.push('--wait')
+    if (o.explicitOptions?.has('timeout')) unsupported.push('--timeout')
+    if (o.scope) unsupported.push('--scope')
+    if (o['main-session']) unsupported.push('--main-session')
+    if (unsupported.length > 0) {
+      throw new UsageError(`${unsupported.join(', ')} cannot be used when messaging a plan session`)
+    }
+  }
   const text = rest.join(' ').trim()
   if (!text) throw new Error('text is empty')
+  if (o.plan) {
+    const res = await api.call<{
+      ok: true
+      planId: number
+      sessionId?: string
+      messageId?: number
+      routedTo: string
+    }>('plans/message', {
+      planId: normalizePlanRef(o.plan),
+      text,
+      requestId: randomUUID(),
+    })
+    if (o.json) return print(res)
+    console.log(
+      line([`plan:${res.planId}`, 'sent'], {
+        session: res.sessionId,
+        message: res.messageId,
+      }),
+    )
+    return 0
+  }
+  if (o['main-session'] || o.to) {
+    const res = await api.call('instruct', {
+      text,
+      requestId: randomUUID(),
+      ...(o.scope ? { scope: o.scope } : {}),
+      ...(o.to ? { to: o.to } : {}),
+    })
+    if (res.routedTo === 'plan_session') {
+      if (o.json) return print(res)
+      console.log(
+        line([`plan:${res.planId}`, 'sent'], {
+          session: res.sessionId,
+          message: res.messageId,
+        }),
+      )
+      return 0
+    }
+    return submit(api, o, res)
+  }
   return submit(
     api,
     o,
@@ -25,6 +81,22 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       requestId: randomUUID(),
       ...(o.scope ? { scope: o.scope } : {}),
     }),
+  )
+}
+
+export async function ticket(api: Client, o: Opts, rest: string[]): Promise<number> {
+  const [sub, ...args] = rest
+  if (!sub || sub === 'list') return tickets(api, o, args)
+  if (sub === 'reply') return reply(api, o, args)
+  if (sub === 'retry') return retry(api, o, args)
+  if (sub === 'stop') return stop(api, o, args)
+  if (sub === 'close') return close(api, o, args)
+  if (sub === 'archive') return archive(api, o, args)
+  if (sub === 'unarchive') return unarchive(api, o, args)
+  if (sub === 'reopen') return reopen(api, o, args)
+  if (sub === 'messages') return messages(api, o, args)
+  throw new UsageError(
+    `unknown ticket subcommand "${sub}" (expected list, reply, retry, stop, close, archive, unarchive, reopen, or messages)`,
   )
 }
 
@@ -99,7 +171,7 @@ export async function conversation(api: Client, o: Opts): Promise<number> {
 }
 
 export async function reply(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length < 2) throw new UsageError('superagent reply <ticket> <text...>')
+  if (rest.length < 2) throw new UsageError('superagent ticket reply <ticket> <text...>')
   const [ticketId, ...words] = rest
   const text = words.join(' ').trim()
   if (!text) throw new Error('text is empty')
@@ -107,7 +179,7 @@ export async function reply(api: Client, o: Opts, rest: string[]): Promise<numbe
 }
 
 export async function reopen(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length < 2) throw new UsageError('superagent reopen <ticket> <text...>')
+  if (rest.length < 2) throw new UsageError('superagent ticket reopen <ticket> <text...>')
   const [ticketId, ...words] = rest
   const text = words.join(' ').trim()
   if (!text) throw new Error('say what to do next')
@@ -115,7 +187,7 @@ export async function reopen(api: Client, o: Opts, rest: string[]): Promise<numb
 }
 
 export async function messages(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent messages <ticket> [--follow]')
+  if (rest.length !== 1) throw new UsageError('superagent ticket messages <ticket> [--follow]')
   const ticketId = rest[0]
   const rawTimeout = o.timeout ?? '3600'
   const timeoutSec = o.follow ? parseTimeoutSeconds(rawTimeout) : 0
@@ -141,9 +213,9 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
     onInterrupt: () =>
-      `\nDetached from ${ticketId}. Follow again with: superagent messages ${ticketId} --follow`,
+      `\nDetached from ${ticketId}. Follow again with: superagent ticket messages ${ticketId} --follow`,
     onTimeout: () =>
-      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent messages ${ticketId} --follow`,
+      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent ticket messages ${ticketId} --follow`,
     step: async (ctx) => {
       const u = await api.call(
         'updates',
@@ -180,7 +252,7 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
 }
 
 export async function stop(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent stop <ticket> [--reason "<why>"]')
+  if (rest.length !== 1) throw new UsageError('superagent ticket stop <ticket> [--reason "<why>"]')
   const ticketId = rest[0]
   const res = await api.call('stop', { ticketId, ...(o.reason ? { reason: o.reason } : {}) })
   if (o.json) return print(res)
@@ -189,7 +261,7 @@ export async function stop(api: Client, o: Opts, rest: string[]): Promise<number
 }
 
 export async function retry(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent retry <ticket>')
+  if (rest.length !== 1) throw new UsageError('superagent ticket retry <ticket>')
   const ticketId = rest[0]
   const res = await api.call('retry', { ticketId })
   if (o.json) return print(res)
@@ -199,7 +271,7 @@ export async function retry(api: Client, o: Opts, rest: string[]): Promise<numbe
 
 export async function close(api: Client, o: Opts, rest: string[]): Promise<number> {
   if (rest.length !== 1)
-    throw new UsageError('superagent close <ticket> [--reason "<why>"] [--yes]')
+    throw new UsageError('superagent ticket close <ticket> [--reason "<why>"] [--yes]')
   const ticketId = rest[0]
   if (process.stdin.isTTY && !o.yes && !o.force) {
     try {
@@ -220,12 +292,13 @@ export async function close(api: Client, o: Opts, rest: string[]): Promise<numbe
   }
   await api.call('close', { ticketId, reason: o.reason })
   if (o.json) return print({ ticketId, status: 'closed' })
-  console.log(`${ticketId}  closed (reopen anytime: superagent reopen ${ticketId} "<next>")`)
+  console.log(`${ticketId}  closed (reopen anytime: superagent ticket reopen ${ticketId} "<next>")`)
   return 0
 }
 
 export async function archive(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent archive <ticket> [--reason "<why>"]')
+  if (rest.length !== 1)
+    throw new UsageError('superagent ticket archive <ticket> [--reason "<why>"]')
   const ticketId = rest[0]
   await api.call('archive', { ticketId, reason: o.reason })
   if (o.json) return print({ ticketId, status: 'archived' })
@@ -234,7 +307,7 @@ export async function archive(api: Client, o: Opts, rest: string[]): Promise<num
 }
 
 export async function unarchive(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent unarchive <ticket>')
+  if (rest.length !== 1) throw new UsageError('superagent ticket unarchive <ticket>')
   const ticketId = rest[0]
   await api.call('unarchive', { ticketId })
   if (o.json) return print({ ticketId, status: 'unarchived' })
@@ -303,10 +376,10 @@ async function submit(
     timeoutMs: timeoutSec * 1000,
     onInterrupt: () => {
       const id = lastTicketId ?? ref
-      return `\nDetached — ${id} is still running. Follow with 'superagent messages ${id} --follow' or stop with 'superagent stop ${id}'.`
+      return `\nDetached — ${id} is still running. Follow with 'superagent ticket messages ${id} --follow' or stop with 'superagent ticket stop ${id}'.`
     },
     onTimeout: () =>
-      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; follow it with: superagent messages ${lastTicketId ?? ref} --follow`,
+      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; follow it with: superagent ticket messages ${lastTicketId ?? ref} --follow`,
     step: async (ctx) => {
       const u = await api.call(
         'updates',

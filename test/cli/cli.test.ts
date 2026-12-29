@@ -9,7 +9,15 @@ import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { ApiError, formatApiError, resolveConfig } from '../../clients/cli/client.ts'
 import { readHiddenInput } from '../../clients/cli/commands/admin.ts'
+import {
+  PromptInterruptedError,
+  promptQuestionAnswers,
+  resolveInteractiveAnswer,
+} from '../../clients/cli/commands/governance.ts'
 import { COMMAND_REGISTRY, commandUsage } from '../../clients/cli/options.ts'
+import { ScriptedPlanSessions } from '../../src/hub/orchestration/plans/plan-sessions.ts'
+import type { Candidate, MainSession, Route } from '../../src/hub/session/main-session.ts'
+import type { SessionEngine } from '../../src/hub/session/types.ts'
 import { ScriptedAgent } from '../support/fakes.ts'
 import { clientHub } from '../support/client-hub.ts'
 import { tempDir } from '../support/tmp.ts'
@@ -1128,4 +1136,706 @@ test('superagent reply --wait and reopen --wait do not replay historical activit
   assert.doesNotMatch(reopenRes.out, /Initial scan progress\./)
   assert.doesNotMatch(reopenRes.out, /\[tool\] Edit/)
   assert.doesNotMatch(reopenRes.out, /Applying reply edits\./)
+})
+
+test('default --help lists 15 or fewer top-level commands with resource taxonomy and hides legacy aliases', async () => {
+  const defaultVisible = Object.entries(COMMAND_REGISTRY).filter(
+    ([, def]) => !def.hiddenInUsage && def.group !== 'advanced',
+  )
+  assert.ok(
+    defaultVisible.length <= 15,
+    `expected <= 15 default top-level commands, got ${defaultVisible.length}: ${defaultVisible.map(([k]) => k).join(', ')}`,
+  )
+
+  const top = await sa(['--help'])
+  assert.equal(top.code, 0, top.err)
+  for (const cmd of ['ask', 'ticket', 'plan', 'question', 'proposal', 'status', 'doctor']) {
+    assert.match(top.out, new RegExp(`\\n  ${cmd}\\b`), `expected ${cmd} in default --help`)
+  }
+  assert.doesNotMatch(top.out, /\n  instruct\b/)
+  assert.doesNotMatch(top.out, /\n  tickets\b/)
+  assert.doesNotMatch(top.out, /\n  close\b/)
+  assert.doesNotMatch(top.out, /\n  messages\b/)
+
+  const all = await sa(['help', '--all'])
+  assert.equal(all.code, 0, all.err)
+  for (const cmd of [
+    'trace',
+    'why',
+    'usage',
+    'metrics',
+    'pause',
+    'resume',
+    'user',
+    'conversation',
+  ]) {
+    assert.match(all.out, new RegExp(`\\n  ${cmd}\\b`), `expected ${cmd} in help --all`)
+  }
+  assert.doesNotMatch(all.out, /\n  instruct\b/)
+  assert.doesNotMatch(all.out, /\n  tickets\b/)
+
+  // Cross-subcommand flag validation on new resource commands (explicit and omitted default subcommand).
+  const badTicketFlag = await sa(['ticket', 'list', '--reason', 'nope'])
+  assert.equal(badTicketFlag.code, 64)
+  assert.match(badTicketFlag.err, /usage: superagent ticket list/)
+
+  const badDefaultTicketFlag = await sa(['ticket', '--reason', 'nope'])
+  assert.equal(badDefaultTicketFlag.code, 64)
+
+  const badPlanFlag = await sa(['plan', 'show', '1', '--mode', 'backlog'])
+  assert.equal(badPlanFlag.code, 64)
+  assert.match(badPlanFlag.err, /usage: superagent plan show/)
+
+  const badDefaultPlanFlag = await sa(['plan', '--mode', 'backlog'])
+  assert.equal(badDefaultPlanFlag.code, 64)
+
+  const badDefaultQuestionFlag = await sa(['question', '--option', 'a'])
+  assert.equal(badDefaultQuestionFlag.code, 64)
+
+  // Global --help still works on commands with a default subcommand.
+  const ticketHelp = await sa(['ticket', '--help'])
+  assert.equal(ticketHelp.code, 0, ticketHelp.err)
+  assert.match(ticketHelp.out, /Subcommands:/)
+})
+
+test('superagent ticket subcommands and filters (--active, --project, --phase, --limit) work end to end', async (t) => {
+  let firstCall = true
+  const agent = new ScriptedAgent((ctx) => {
+    if (ctx.resumeRef) {
+      return [
+        { type: 'text', text: 'x' },
+        { type: 'report', status: 'ready', summary: 'Resumed and done' },
+      ]
+    }
+    if (firstCall) {
+      firstCall = false
+      return [
+        { type: 'text', text: 'x' },
+        { type: 'report', status: 'waiting', summary: 'Need clarification' },
+      ]
+    }
+    return [
+      { type: 'text', text: 'x' },
+      { type: 'report', status: 'ready', summary: 'Completed quickly' },
+    ]
+  })
+  const h = await clientHub(t, { agent })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  // 1. Active ticket in scope "demo" (waiting -> person/answer).
+  const t1Res = await sa(['ask', 'task one', '--scope', 'demo', '--wait', '--json'], env)
+  assert.equal(t1Res.code, 0, t1Res.err)
+  const t1Id = JSON.parse(t1Res.out).ticketId as string
+
+  // 2. Ended ticket in scope "demo".
+  const t2Res = await sa(['ask', 'task two', '--scope', 'demo', '--wait', '--json'], env)
+  assert.equal(t2Res.code, 0, t2Res.err)
+  const t2Id = JSON.parse(t2Res.out).ticketId as string
+
+  // 3. Ended ticket in scope "other".
+  const t3Res = await sa(['ask', 'task three', '--scope', 'other', '--wait', '--json'], env)
+  assert.equal(t3Res.code, 0, t3Res.err)
+  assert.ok(JSON.parse(t3Res.out).ticketId)
+
+  // Independent read-only filter checks and invalid --limit check.
+  const [activeDemo, endedDemo, limited, legacyFiltered, invalidLimit] = await Promise.all([
+    sa(['ticket', 'list', '--active', '--project', 'demo', '--json'], env),
+    sa(['ticket', 'list', '--phase', 'ended', '--project', 'demo', '--json'], env),
+    sa(['ticket', 'list', '--limit', '2', '--json'], env),
+    sa(['tickets', '--active', '--limit', '1', '--json'], env),
+    sa(['ticket', 'list', '--limit', '0'], env),
+  ])
+  assert.equal(activeDemo.code, 0, activeDemo.err)
+  const activeDemoList = JSON.parse(activeDemo.out) as { id: string; phase: string }[]
+  assert.equal(activeDemoList.length, 1)
+  assert.equal(activeDemoList[0].id, t1Id)
+  assert.equal(activeDemoList[0].phase, 'person/answer')
+
+  assert.equal(endedDemo.code, 0, endedDemo.err)
+  const endedDemoList = JSON.parse(endedDemo.out) as { id: string }[]
+  assert.equal(endedDemoList.length, 1)
+  assert.equal(endedDemoList[0].id, t2Id)
+
+  assert.equal(limited.code, 0, limited.err)
+  assert.equal(JSON.parse(limited.out).length, 2)
+
+  assert.equal(legacyFiltered.code, 0, legacyFiltered.err)
+  assert.equal(JSON.parse(legacyFiltered.out)[0].id, t1Id)
+
+  // Invalid --limit exits 64.
+  assert.equal(invalidLimit.code, 64)
+})
+
+test('superagent ticket lifecycle subcommands (messages, reply, archive, unarchive) work end to end', async (t) => {
+  let firstCall = true
+  const agent = new ScriptedAgent((ctx) => {
+    if (ctx.resumeRef) {
+      return [
+        { type: 'text', text: 'x' },
+        { type: 'report', status: 'ready', summary: 'Resumed and done' },
+      ]
+    }
+    if (firstCall) {
+      firstCall = false
+      return [
+        { type: 'text', text: 'x' },
+        { type: 'report', status: 'waiting', summary: 'Need clarification' },
+      ]
+    }
+    return [
+      { type: 'text', text: 'x' },
+      { type: 'report', status: 'ready', summary: 'Completed quickly' },
+    ]
+  })
+  const h = await clientHub(t, { agent })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  const t1Res = await sa(['ask', 'task one', '--scope', 'demo', '--wait', '--json'], env)
+  assert.equal(t1Res.code, 0, t1Res.err)
+  const t1Id = JSON.parse(t1Res.out).ticketId as string
+
+  const t2Res = await sa(['ask', 'task two', '--scope', 'other', '--wait', '--json'], env)
+  assert.equal(t2Res.code, 0, t2Res.err)
+  const t2Id = JSON.parse(t2Res.out).ticketId as string
+
+  // Ticket lifecycle subcommands: messages, reply, archive, unarchive.
+  const msgs = await sa(['ticket', 'messages', t1Id, '--json'], env)
+  assert.equal(msgs.code, 0, msgs.err)
+  assert.ok(JSON.parse(msgs.out).length >= 1)
+
+  const replied = await sa(['ticket', 'reply', t1Id, 'go ahead', '--wait', '--json'], env)
+  assert.equal(replied.code, 0, replied.err)
+  assert.equal(JSON.parse(replied.out).phase, 'ended')
+
+  const archived = await sa(['ticket', 'archive', t2Id, '--reason', 'done', '--json'], env)
+  assert.equal(archived.code, 0, archived.err)
+  assert.equal(JSON.parse(archived.out).status, 'archived')
+
+  const unarchived = await sa(['ticket', 'unarchive', t2Id, '--json'], env)
+  assert.equal(unarchived.code, 0, unarchived.err)
+  assert.equal(JSON.parse(unarchived.out).status, 'unarchived')
+})
+
+test('superagent plan list, show, execute, start-backlog, accept, and cancel work end to end', async (t) => {
+  const h = await clientHub(t, {
+    overrides: { planSessions: new ScriptedPlanSessions(() => {}) },
+  })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  // Non-TTY empty lists match `tickets` behavior (empty stdout, exit 0).
+  const [emptyPlans, emptyQuestions, emptyProposals] = await Promise.all([
+    sa(['plan', 'list'], env),
+    sa(['question', 'list'], env),
+    sa(['proposal', 'list'], env),
+  ])
+  assert.equal(emptyPlans.code, 0, emptyPlans.err)
+  assert.equal(emptyPlans.out, '')
+  assert.equal(emptyQuestions.code, 0, emptyQuestions.err)
+  assert.equal(emptyQuestions.out, '')
+  assert.equal(emptyProposals.code, 0, emptyProposals.err)
+  assert.equal(emptyProposals.out, '')
+
+  // Create plan 1 via Hub API.
+  const created1 = await h.call('/api/v1/plans/create', {
+    title: 'Auth refactor',
+    summary: 'Harden auth middleware',
+    steps: [
+      { stepKey: 'S1', title: 'Add token check' },
+      { stepKey: 'S2', title: 'Add unit tests', dependsOn: ['S1'] },
+    ],
+  })
+  assert.equal(created1.status, 200)
+  const plan1Id = created1.body.plan.id as number
+
+  // plan list & plan show (human & json)
+  const [listHuman, listJson, show, showJson] = await Promise.all([
+    sa(['plan', 'list'], env),
+    sa(['plan', 'list', '--status', 'pending_review', '--json'], env),
+    sa(['plan', 'show', String(plan1Id)], env),
+    sa(['plan', 'show', `P-${plan1Id}`, '--json'], env),
+  ])
+  assert.equal(listHuman.code, 0, listHuman.err)
+  assert.match(listHuman.out, /auth-refactor/)
+  assert.match(listHuman.out, /pending_review/)
+
+  assert.equal(listJson.code, 0, listJson.err)
+  assert.equal(JSON.parse(listJson.out).length, 1)
+
+  assert.equal(show.code, 0, show.err)
+  assert.match(show.out, /Auth refactor/)
+  assert.match(show.out, /S1/)
+  assert.match(show.out, /S2/)
+
+  assert.equal(showJson.code, 0, showJson.err)
+  assert.equal(JSON.parse(showJson.out).id, plan1Id)
+
+  // plan execute --mode backlog -> plan start-backlog -> plan cancel
+  const execBacklog = await sa(
+    ['plan', 'execute', String(plan1Id), '--mode', 'backlog', '--json'],
+    env,
+  )
+  assert.equal(execBacklog.code, 0, execBacklog.err)
+  const execData = JSON.parse(execBacklog.out)
+  assert.equal(execData.createdTicketIds.length, 2)
+  assert.equal(execData.backlogTicketIds.length, 2)
+
+  const started = await sa(['plan', 'start-backlog', String(plan1Id), '--json'], env)
+  assert.equal(started.code, 0, started.err)
+  assert.ok(JSON.parse(started.out).startedTicketIds.length >= 1)
+
+  const cancelled = await sa(
+    ['plan', 'cancel', String(plan1Id), '--reason', 'superseded', '--stop-running', '--json'],
+    env,
+  )
+  assert.equal(cancelled.code, 0, cancelled.err)
+  assert.equal(JSON.parse(cancelled.out).plan.status, 'cancelled')
+
+  // Create plan 2, execute auto, and accept once done.
+  const created2 = await h.call('/api/v1/plans/create', {
+    title: 'Quick docs update',
+    steps: [{ stepKey: 'S1', title: 'Update README' }],
+  })
+  assert.equal(created2.status, 200)
+  const plan2Id = created2.body.plan.id as number
+
+  const execAuto = await sa(['plan', 'execute', String(plan2Id), '--json'], env)
+  assert.equal(execAuto.code, 0, execAuto.err)
+  assert.equal(JSON.parse(execAuto.out).startedTicketIds.length, 1)
+
+  // Wait briefly for the scripted agent to finish the single step.
+  const deadline = Date.now() + 5_000
+  while (Date.now() < deadline) {
+    const detail = await h.call('/api/v1/plans/detail', { planId: plan2Id })
+    if (detail.body.plan.completedTaskCount === 1) break
+    await new Promise((r) => setTimeout(r, 40))
+  }
+
+  const accepted = await sa(['plan', 'accept', String(plan2Id), '--json'], env)
+  assert.equal(accepted.code, 0, accepted.err)
+  assert.equal(JSON.parse(accepted.out).plan.status, 'completed')
+})
+
+test('superagent ask --plan, --to plan:<id>, and --main-session route cleanly and reject incompatible flags', async (t) => {
+  const h = await clientHub(t, {
+    overrides: { planSessions: new ScriptedPlanSessions(() => {}) },
+  })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  const created = await h.call('/api/v1/plans/create', {
+    title: 'Plan routing test',
+    steps: [{ stepKey: 'S1', title: 'Update README' }],
+  })
+  assert.equal(created.status, 200)
+  const planId = created.body.plan.id as number
+
+  // ask --plan <id> / P-<id> and ask --to plan:<id> route to the plan session.
+  const planMsgJson = await sa(
+    ['ask', 'split step S2 into two tasks', '--plan', String(planId), '--json'],
+    env,
+  )
+  assert.equal(planMsgJson.code, 0, planMsgJson.err)
+  const planMsgData = JSON.parse(planMsgJson.out) as {
+    ok: boolean
+    planId: number
+    routedTo: string
+    messageId: number
+  }
+  assert.equal(planMsgData.ok, true)
+  assert.equal(planMsgData.planId, planId)
+  assert.equal(planMsgData.routedTo, 'plan_session')
+  assert.ok(planMsgData.messageId > 0)
+
+  const planMsgHuman = await sa(['ask', 'clarify step S1', '--plan', `P-${planId}`], env)
+  assert.equal(planMsgHuman.code, 0, planMsgHuman.err)
+  assert.match(planMsgHuman.out, new RegExp(`plan:${planId}\\s+sent`))
+
+  const toPlanJson = await sa(
+    ['ask', 'review plan details', '--to', `plan:${planId}`, '--json'],
+    env,
+  )
+  assert.equal(toPlanJson.code, 0, toPlanJson.err)
+  assert.equal(JSON.parse(toPlanJson.out).routedTo, 'plan_session')
+  assert.equal(JSON.parse(toPlanJson.out).planId, planId)
+
+  // Incompatible flags on ask --plan / --to plan:<id> and conflicting --plan + --to exit 64.
+  const badArgSets = [
+    ['ask', 'hi', '--plan', String(planId), '--wait'],
+    ['ask', 'hi', '--plan', String(planId), '--timeout', '30s'],
+    ['ask', 'hi', '--plan', String(planId), '--scope', 'demo'],
+    ['ask', 'hi', '--plan', String(planId), '--main-session'],
+    ['ask', 'hi', '--to', `plan:${planId}`, '--wait'],
+    ['ask', 'hi', '--to', `plan:${planId}`, '--timeout', '30s'],
+    ['ask', 'hi', '--to', `plan:${planId}`, '--scope', 'demo'],
+    ['ask', 'hi', '--to', `plan:${planId}`, '--main-session'],
+    ['ask', 'hi', '--plan', String(planId), '--to', 'plan:1'],
+  ]
+  const badResults = await Promise.all(badArgSets.map((badArgs) => sa(badArgs, env)))
+  for (let i = 0; i < badArgSets.length; i++) {
+    assert.equal(
+      badResults[i].code,
+      64,
+      `expected exit 64 for ${badArgSets[i].join(' ')}, got ${badResults[i].code}`,
+    )
+  }
+
+  // ask --main-session routes through instruct cleanly.
+  const mainAsk = await sa(['ask', 'hello main session', '--main-session', '--json'], env)
+  assert.equal(mainAsk.code, 0, mainAsk.err)
+  assert.ok(JSON.parse(mainAsk.out).triggerId)
+})
+
+test('superagent question list, answer (flags, JSON, non-TTY fail-fast, interactive helper), and dismiss work end to end', async (t) => {
+  let boundEngine!: SessionEngine
+  const mainSession: MainSession = {
+    bind(e) {
+      boundEngine = e
+    },
+    async route(candidates: Candidate[]): Promise<Route[]> {
+      return candidates.map((c) => ({ triggerId: c.triggerId, decision: 'direct' as const }))
+    },
+  }
+  const h = await clientHub(t, { overrides: { mainSession } })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  // Seed a trigger so we can raise questions from the bound router engine.
+  const askRes = await h.call('/api/v1/ask', { text: 'deploy release', requestId: 'q-req-1' })
+  assert.equal(askRes.status, 200)
+  const triggerId = askRes.body.triggerId as string
+
+  const q1 = boundEngine.askUserQuestion!({
+    triggerId,
+    title: 'Choose deployment target',
+    questions: [
+      {
+        id: 'env',
+        prompt: 'Which environment?',
+        options: [
+          { key: 'staging', label: 'Staging' },
+          { key: 'prod', label: 'Production' },
+        ],
+      },
+    ],
+  })
+  assert.equal(q1.ok, true)
+  const q1Id = q1.ok ? q1.questionId : ''
+
+  const q2 = boundEngine.askUserQuestion!({
+    triggerId,
+    title: 'Second question to dismiss',
+    questions: [{ id: 'confirm', prompt: 'Proceed?' }],
+  })
+  assert.equal(q2.ok, true)
+  const q2Id = q2.ok ? q2.questionId : ''
+
+  // Seed > 50 historical dismissed questions so q1 falls outside the default limit=50 window.
+  for (let i = 0; i < 55; i++) {
+    const hist = boundEngine.askUserQuestion!({
+      triggerId,
+      title: `Historical question ${i}`,
+      questions: [{ id: 'ack', prompt: 'Ack?' }],
+    })
+    assert.equal(hist.ok, true)
+    if (hist.ok) {
+      const d = await h.call('/api/v1/questions/dismiss', { questionId: hist.questionId })
+      assert.equal(d.status, 200)
+    }
+  }
+
+  // Independent read-only question list & non-TTY fail-fast checks.
+  const [byPlan, badPlanFilter, list, nonTtyFail] = await Promise.all([
+    sa(['question', 'list', '--plan', 'P-1', '--json'], env),
+    sa(['question', 'list', '--plan', 'not-a-plan'], env),
+    sa(['question', 'list', '--status', 'pending'], env),
+    sa(['question', 'answer', q1Id], env),
+  ])
+  assert.equal(byPlan.code, 0, byPlan.err)
+  assert.ok(Array.isArray(JSON.parse(byPlan.out)))
+  assert.equal(badPlanFilter.code, 64)
+
+  assert.equal(list.code, 0, list.err)
+  assert.ok(list.out.includes(q1Id))
+  assert.match(list.out, /Which environment\?/)
+  assert.match(list.out, /staging/)
+
+  // Non-TTY answer without flags must fail fast with exit 64.
+  assert.equal(nonTtyFail.code, 64)
+  assert.match(nonTtyFail.err, /not a TTY/i)
+
+  // Answer q1 non-interactively via --option (must find q1 despite >50 newer dismissed questions).
+  const answered = await sa(['question', 'answer', q1Id, '--option', 'staging', '--json'], env)
+  assert.equal(answered.code, 0, answered.err)
+  assert.equal(JSON.parse(answered.out).question.status, 'answered')
+
+  // Interactive PTY Ctrl+C (SIGINT) during `question answer` exits 130 cleanly.
+  const ctrlCResult = await new Promise<{ code: number; out: string }>((done) => {
+    const pyScript = `
+import os, pty, select, subprocess, sys, time
+master, slave = pty.openpty()
+env = dict(os.environ)
+env["SA_HUB"] = sys.argv[3]
+env["SA_TOKEN"] = sys.argv[4]
+proc = subprocess.Popen(
+  [sys.argv[1], "--no-warnings", sys.argv[2], "question", "answer", sys.argv[5]],
+  stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True,
+)
+os.close(slave)
+buf = bytearray()
+sent = False
+deadline = time.time() + 10.0
+while time.time() < deadline:
+  r, _, _ = select.select([master], [], [], 0.1)
+  if r:
+    try:
+      chunk = os.read(master, 4096)
+    except OSError:
+      break
+    if not chunk:
+      break
+    buf.extend(chunk)
+    if not sent and b"Answer:" in buf:
+      sent = True
+      os.write(master, b"\\x03")
+  if proc.poll() is not None and not r:
+    break
+os.close(master)
+rc = proc.wait(timeout=5)
+import json
+sys.stdout.write(json.dumps({"code": rc, "out": buf.decode("utf-8", "replace")}))
+`
+    execFile(
+      'python3',
+      ['-c', pyScript, process.execPath, CLI, h.url, h.tokens.alice, q2Id],
+      (err, out) => {
+        if (err && !out) done({ code: 1, out: String(err) })
+        else done(JSON.parse(out) as { code: number; out: string })
+      },
+    )
+  })
+  assert.equal(ctrlCResult.code, 130, `expected exit 130 on Ctrl+C, got: ${ctrlCResult.out}`)
+
+  // Dismiss q2.
+  const dismissed = await sa(['question', 'dismiss', q2Id, '--json'], env)
+  assert.equal(dismissed.code, 0, dismissed.err)
+  assert.equal(JSON.parse(dismissed.out).question.status, 'dismissed')
+
+  // Unit test interactive question answer parsing & prompting helper (including empty-Enter re-prompt and EOF).
+  assert.deepEqual(
+    resolveInteractiveAnswer(
+      {
+        id: 'env',
+        prompt: 'Pick',
+        multiSelect: true,
+        options: [
+          { key: 'staging', label: 'Staging' },
+          { key: 'prod', label: 'Prod' },
+        ],
+      },
+      '1, prod',
+    ),
+    { questionId: 'env', selectedKeys: ['staging', 'prod'] },
+  )
+
+  const { PassThrough } = await import('node:stream')
+  const fakeIn = new PassThrough()
+  const fakeOut = new PassThrough()
+  let promptOut = ''
+  let sentSecond = false
+  fakeOut.on('data', (c) => {
+    promptOut += c.toString()
+    if (!sentSecond && promptOut.includes('Please enter an answer')) {
+      sentSecond = true
+      setImmediate(() => fakeIn.write('2\n'))
+    }
+  })
+  const promptPromise = promptQuestionAnswers(
+    {
+      questionId: 'Q-test',
+      title: 'Deploy check',
+      status: 'pending',
+      questions: [
+        {
+          id: 'env',
+          prompt: 'Pick env',
+          options: [
+            { key: 'a', label: 'Alpha' },
+            { key: 'b', label: 'Beta' },
+          ],
+        },
+      ],
+    },
+    fakeIn,
+    fakeOut,
+  )
+  // Empty Enter re-prompts gracefully instead of throwing UsageError.
+  fakeIn.write('\n')
+  const interactiveAnswers = await promptPromise
+  assert.deepEqual(interactiveAnswers, [{ questionId: 'env', selectedKeys: ['b'] }])
+  assert.match(promptOut, /Deploy check/)
+  assert.match(promptOut, /Beta/)
+  assert.match(promptOut, /Please enter an answer/i)
+
+  // EOF throws PromptInterruptedError (exit 130).
+  const eofIn = new PassThrough()
+  const eofOut = new PassThrough()
+  const eofPromise = promptQuestionAnswers(
+    {
+      questionId: 'Q-eof',
+      status: 'pending',
+      questions: [{ id: 'q1', prompt: 'Say something' }],
+    },
+    eofIn,
+    eofOut,
+  )
+  eofIn.end('')
+  await assert.rejects(
+    eofPromise,
+    (err) => err instanceof PromptInterruptedError && err.exitCode === 130,
+  )
+})
+
+test('superagent proposal list, confirm, and cancel work end to end', async (t) => {
+  let boundEngine!: SessionEngine
+  let p1Id = ''
+  let p2Id = ''
+  let resolveReady!: () => void
+  const ready = new Promise<void>((r) => (resolveReady = r))
+  const mainSession: MainSession = {
+    bind(e) {
+      boundEngine = e
+    },
+    async route(candidates: Candidate[]): Promise<Route[]> {
+      for (const c of candidates) {
+        if (!p1Id) {
+          const p1 = boundEngine.control!.settings(c.triggerId, {
+            action: 'pause',
+            reason: 'maintenance-1',
+          })
+          assert.equal(p1.ok, true, JSON.stringify(p1))
+          assert.equal(p1.status, 'proposal_created')
+          p1Id = (p1.proposal as { proposalId: string }).proposalId
+
+          const p2 = boundEngine.control!.settings(c.triggerId, {
+            action: 'pause',
+            reason: 'maintenance-2',
+          })
+          assert.equal(p2.ok, true, JSON.stringify(p2))
+          assert.equal(p2.status, 'proposal_created')
+          p2Id = (p2.proposal as { proposalId: string }).proposalId
+          resolveReady()
+        }
+      }
+      return candidates.map((c) => ({ triggerId: c.triggerId, decision: 'direct' as const }))
+    },
+  }
+  const h = await clientHub(t, { overrides: { mainSession } })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  // Seed a GUI trigger so mainSession.route creates two L2 pause proposals while queued.
+  const askRes = await h.call('/api/v1/instruct', {
+    text: 'pause for maintenance',
+    requestId: 'p-req-1',
+  })
+  assert.equal(askRes.status, 200)
+  await ready
+
+  // proposal list --status pending
+  const listHuman = await sa(['proposal', 'list', '--status', 'pending'], env)
+  assert.equal(listHuman.code, 0, listHuman.err)
+  assert.ok(listHuman.out.includes(p1Id))
+  assert.ok(listHuman.out.includes(p2Id))
+
+  const listJson = await sa(['proposal', 'list', '--status', 'pending', '--json'], env)
+  assert.equal(listJson.code, 0, listJson.err)
+  assert.equal(JSON.parse(listJson.out).length, 2)
+
+  // proposal confirm p1 -> applies pause
+  const confirmed = await sa(['proposal', 'confirm', p1Id, '--json'], env)
+  assert.equal(confirmed.code, 0, confirmed.err)
+  assert.equal(JSON.parse(confirmed.out).proposal.status, 'applied')
+
+  // proposal cancel p2 -> rejects proposal
+  const cancelled = await sa(['proposal', 'cancel', p2Id, '--json'], env)
+  assert.equal(cancelled.code, 0, cancelled.err)
+  assert.equal(JSON.parse(cancelled.out).proposal.status, 'rejected')
+})
+
+test('legacy compatibility aliases work silently in non-TTY/--json and hint on stderr only in TTY mode', async (t) => {
+  const h = await clientHub(t)
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  // Non-TTY legacy invocations emit no deprecation warning on stdout or stderr.
+  const inst = await sa(['instruct', 'check status', '--json'], env)
+  assert.equal(inst.code, 0, inst.err)
+  assert.equal(inst.err, '')
+  assert.ok(JSON.parse(inst.out).triggerId)
+
+  const conv = await sa(['conversation', '--json'], env)
+  assert.equal(conv.code, 0, conv.err)
+  assert.equal(conv.err, '')
+  assert.ok(Array.isArray(JSON.parse(conv.out)))
+
+  const tix = await sa(['tickets', '--json'], env)
+  assert.equal(tix.code, 0, tix.err)
+  assert.equal(tix.err, '')
+  assert.ok(Array.isArray(JSON.parse(tix.out)))
+
+  // Real PTY test: stderr is a TTY -> deprecation hint appears without --json, suppressed with --json.
+  const runInPty = (cliArgs: string[]) =>
+    new Promise<{ code: number; stdout: string; stderr: string }>((done) => {
+      const pyScript = `
+import os, pty, select, subprocess, sys, time
+out_m, out_s = pty.openpty()
+err_m, err_s = pty.openpty()
+env = dict(os.environ)
+env["SA_HUB"] = sys.argv[3]
+env["SA_TOKEN"] = sys.argv[4]
+proc = subprocess.Popen(
+  [sys.argv[1], "--no-warnings", sys.argv[2], *sys.argv[5:]],
+  stdin=subprocess.DEVNULL, stdout=out_s, stderr=err_s, env=env, close_fds=True,
+)
+os.close(out_s)
+os.close(err_s)
+out_buf = bytearray()
+err_buf = bytearray()
+open_fds = {out_m: out_buf, err_m: err_buf}
+deadline = time.time() + 10.0
+while open_fds and time.time() < deadline:
+  r, _, _ = select.select(list(open_fds.keys()), [], [], 0.1)
+  for fd in r:
+    try:
+      chunk = os.read(fd, 4096)
+    except OSError:
+      chunk = b""
+    if not chunk:
+      os.close(fd)
+      del open_fds[fd]
+    else:
+      open_fds[fd].extend(chunk)
+  if proc.poll() is not None and not r:
+    break
+for fd in list(open_fds.keys()):
+  os.close(fd)
+rc = proc.wait(timeout=5)
+import json
+sys.stdout.write(json.dumps({"code": rc, "stdout": out_buf.decode("utf-8", "replace"), "stderr": err_buf.decode("utf-8", "replace")}))
+`
+      execFile(
+        'python3',
+        ['-c', pyScript, process.execPath, CLI, h.url, h.tokens.alice, ...cliArgs],
+        (err, out) => {
+          if (err && !out) done({ code: 1, stdout: '', stderr: String(err) })
+          else done(JSON.parse(out) as { code: number; stdout: string; stderr: string })
+        },
+      )
+    })
+
+  const ttyHuman = await runInPty(['tickets'])
+  assert.equal(ttyHuman.code, 0, ttyHuman.stderr)
+  assert.match(ttyHuman.stderr, /deprecated.*superagent ticket list/i)
+  assert.doesNotMatch(ttyHuman.stdout, /deprecated/i)
+
+  const ttyJson = await runInPty(['tickets', '--json'])
+  assert.equal(ttyJson.code, 0, ttyJson.stderr)
+  assert.doesNotMatch(ttyJson.stderr, /deprecated/i)
+  assert.ok(Array.isArray(JSON.parse(ttyJson.stdout)))
 })

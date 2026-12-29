@@ -27,6 +27,7 @@ export interface CommandDef {
   usageSummary?: string
   options: Record<string, OptionDef>
   subcommands?: Record<string, SubcommandDef>
+  defaultSubcommand?: string
   examples?: string[]
   hiddenInUsage?: boolean
 }
@@ -114,7 +115,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   serve: {
     summary: 'Run the Hub in the foreground',
-    group: 'getting_started',
+    group: 'advanced',
     options: {
       dir: {
         type: 'string',
@@ -186,19 +187,19 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   whoami: {
     summary: 'Show the authenticated user and Hub URL',
-    group: 'getting_started',
+    group: 'advanced',
     options: {},
     examples: ['superagent whoami', 'superagent whoami --json'],
   },
   logout: {
     summary: 'Remove saved CLI credentials',
-    group: 'getting_started',
+    group: 'advanced',
     options: {},
     examples: ['superagent logout'],
   },
 
   ask: {
-    summary: 'Give the agents a task and optionally wait for completion',
+    summary: 'Send a task or instruction to agents, main session, or a plan',
     group: 'agents',
     args: '<task...>',
     options: {
@@ -218,15 +219,413 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<project>',
         description: 'Target project scope for the task',
       },
+      'main-session': {
+        type: 'boolean',
+        default: false,
+        description: 'Send the instruction directly to the main session',
+      },
+      to: {
+        type: 'string',
+        valueHint: '<target>',
+        description: 'Route the instruction to a specific target channel (e.g. plan:<id>)',
+      },
+      plan: {
+        type: 'string',
+        valueHint: '<id|slug>',
+        description: 'Send a message directly to a plan session by ID or slug',
+      },
     },
     examples: [
       'superagent ask "fix the failing tests" --wait',
       'superagent ask "add health endpoint" --scope backend --wait --timeout 10m',
+      'superagent ask "prioritize release blockers" --main-session --wait',
+      'superagent ask "split step S2 into two tasks" --plan 12',
     ],
   },
-  instruct: {
-    summary: 'Send an instruction to the main session',
+  ticket: {
+    summary: 'List and manage tickets (list, reply, retry, stop, close, archive, reopen, messages)',
     group: 'agents',
+    args: '<list|reply|retry|stop|close|archive|unarchive|reopen|messages>',
+    defaultSubcommand: 'list',
+    options: {
+      active: {
+        type: 'boolean',
+        default: false,
+        group: 'Filters',
+        description: 'Show only active tickets (exclude ended and archived)',
+      },
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Filters',
+        description: 'Filter tickets by project name, ID, or scope',
+      },
+      phase: {
+        type: 'string',
+        valueHint: '<phase>',
+        group: 'Filters',
+        description: 'Filter tickets by phase (comma-separated, e.g. working,person/answer)',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        group: 'Filters',
+        description: 'Maximum number of tickets to return',
+      },
+      wait: {
+        type: 'boolean',
+        default: false,
+        group: 'Interaction',
+        description: 'Stream subsequent replies until the ticket pauses or ends',
+      },
+      follow: {
+        type: 'boolean',
+        default: false,
+        group: 'Interaction',
+        description: 'Keep streaming new messages until interrupted or timed out',
+      },
+      timeout: {
+        type: 'string',
+        default: '3600',
+        valueHint: '<duration>',
+        group: 'Interaction',
+        description: 'Maximum wait/follow duration (default: 3600)',
+      },
+      reason: {
+        type: 'string',
+        valueHint: '<why>',
+        group: 'Lifecycle',
+        description: 'Optional reason recorded when stopping, closing, or archiving a ticket',
+      },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Skip interactive confirmation prompt',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Force close without interactive confirmation',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List tickets with optional filters (default when no subcommand is given)',
+        optionNames: ['active', 'project', 'phase', 'limit'],
+        examples: [
+          'superagent ticket list --active --project backend --limit 20',
+          'superagent ticket list --phase working,person/answer --json',
+        ],
+      },
+      reply: {
+        summary: 'Answer a question or follow up on an existing ticket',
+        args: '<ticket> <text...>',
+        optionNames: ['wait', 'timeout'],
+        examples: ['superagent ticket reply T-1234abcd "use Python 3 and add unit tests" --wait'],
+      },
+      retry: {
+        summary: 'Retry a failed, stopped, or unplaced ticket',
+        args: '<ticket>',
+        optionNames: [],
+        examples: ['superagent ticket retry T-1234abcd'],
+      },
+      stop: {
+        summary: 'Stop active work on a ticket without closing it',
+        args: '<ticket>',
+        optionNames: ['reason'],
+        examples: ['superagent ticket stop T-1234abcd --reason "changing approach"'],
+      },
+      close: {
+        summary: 'End a ticket and stop its active work',
+        args: '<ticket>',
+        optionNames: ['reason', 'yes', 'force'],
+        examples: ['superagent ticket close T-1234abcd --reason "superseded" --yes'],
+      },
+      archive: {
+        summary: 'Archive a ticket',
+        args: '<ticket>',
+        optionNames: ['reason'],
+        examples: ['superagent ticket archive T-1234abcd'],
+      },
+      unarchive: {
+        summary: 'Restore an archived ticket',
+        args: '<ticket>',
+        optionNames: [],
+        examples: ['superagent ticket unarchive T-1234abcd'],
+      },
+      reopen: {
+        summary: 'Reopen an ended or archived ticket with a new message',
+        args: '<ticket> <text...>',
+        optionNames: ['wait', 'timeout'],
+        examples: ['superagent ticket reopen T-1234abcd "also handle empty input" --wait'],
+      },
+      messages: {
+        summary: 'Show or follow messages on a ticket',
+        args: '<ticket>',
+        optionNames: ['follow', 'timeout'],
+        examples: [
+          'superagent ticket messages T-1234abcd',
+          'superagent ticket messages T-1234abcd --follow',
+        ],
+      },
+    },
+    examples: [
+      'superagent ticket list --active --limit 20',
+      'superagent ticket reply T-1234abcd "looks good" --wait',
+      'superagent ticket close T-1234abcd --yes',
+    ],
+  },
+  plan: {
+    summary: 'Inspect and act on plans (list, show, execute, start-backlog, accept, cancel)',
+    group: 'agents',
+    args: '<list|show|execute|start-backlog|accept|cancel>',
+    defaultSubcommand: 'list',
+    options: {
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Filters',
+        description: 'Filter plans by project name',
+      },
+      status: {
+        type: 'string',
+        valueHint: '<status>',
+        group: 'Filters',
+        description: 'Filter plans by status (e.g. pending_review, executing, completed)',
+      },
+      all: {
+        type: 'boolean',
+        default: false,
+        group: 'Filters',
+        description: 'Include archived plans when listing',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        group: 'Filters',
+        description: 'Maximum number of plans to return',
+      },
+      mode: {
+        type: 'string',
+        valueHint: '<auto|backlog>',
+        group: 'Execution',
+        description: 'Execution mode for `plan execute` (auto or backlog; default: auto)',
+      },
+      steps: {
+        type: 'string',
+        valueHint: '<k1,k2>',
+        group: 'Execution',
+        description: 'Comma-separated step keys to expand during `plan execute`',
+      },
+      tickets: {
+        type: 'string',
+        valueHint: '<t1,t2>',
+        group: 'Execution',
+        description: 'Comma-separated backlog ticket IDs to start in `plan start-backlog`',
+      },
+      reason: {
+        type: 'string',
+        valueHint: '<why>',
+        group: 'Lifecycle',
+        description: 'Optional reason recorded when cancelling a plan',
+      },
+      'stop-running': {
+        type: 'boolean',
+        default: false,
+        group: 'Lifecycle',
+        description: 'Also stop running execution tickets when cancelling a plan',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List plans (default when no subcommand is given)',
+        optionNames: ['project', 'status', 'all', 'limit'],
+        examples: ['superagent plan list', 'superagent plan list --status pending_review --json'],
+      },
+      show: {
+        summary: 'Show plan details, steps, and task progress',
+        args: '<id|slug>',
+        optionNames: [],
+        examples: ['superagent plan show 12', 'superagent plan show auth-refactor --json'],
+      },
+      execute: {
+        summary: 'Approve and expand a plan into execution tickets',
+        args: '<id|slug>',
+        optionNames: ['mode', 'steps'],
+        examples: [
+          'superagent plan execute 12',
+          'superagent plan execute 12 --mode backlog --steps S1,S2',
+        ],
+      },
+      'start-backlog': {
+        summary: 'Start deferred backlog tickets in a plan',
+        args: '<id|slug>',
+        optionNames: ['tickets'],
+        examples: [
+          'superagent plan start-backlog 12',
+          'superagent plan start-backlog 12 --tickets T-1234abcd',
+        ],
+      },
+      accept: {
+        summary: 'Accept and complete a finished plan',
+        args: '<id|slug>',
+        optionNames: [],
+        examples: ['superagent plan accept 12'],
+      },
+      cancel: {
+        summary: 'Cancel a plan and optionally stop its running tickets',
+        args: '<id|slug>',
+        optionNames: ['reason', 'stop-running'],
+        examples: ['superagent plan cancel 12 --reason "superseded" --stop-running'],
+      },
+    },
+    examples: [
+      'superagent plan list',
+      'superagent plan show 12',
+      'superagent plan execute 12',
+      'superagent plan accept 12',
+    ],
+  },
+  question: {
+    summary: 'List, answer, or dismiss blocking agent questions',
+    group: 'agents',
+    args: '<list|answer|dismiss>',
+    defaultSubcommand: 'list',
+    options: {
+      status: {
+        type: 'string',
+        valueHint: '<status>',
+        group: 'Filters',
+        description: 'Filter questions by status (pending, answered, dismissed, declined)',
+      },
+      ticket: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Filters',
+        description: 'Filter questions by ticket ID',
+      },
+      plan: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Filters',
+        description: 'Filter questions by plan ID',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        group: 'Filters',
+        description: 'Maximum number of questions to return',
+      },
+      option: {
+        type: 'string',
+        valueHint: '<k1,k2>',
+        group: 'Answering',
+        description: 'Comma-separated option key(s) to select non-interactively',
+      },
+      text: {
+        type: 'string',
+        valueHint: '<text>',
+        group: 'Answering',
+        description: 'Free-text answer for a question item',
+      },
+      item: {
+        type: 'string',
+        valueHint: '<subId>',
+        group: 'Answering',
+        description: 'Sub-question ID when answering with --option or --text',
+      },
+      answers: {
+        type: 'string',
+        valueHint: '<json>',
+        group: 'Answering',
+        description: 'JSON array of answer objects for multi-question cards',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List agent questions (default when no subcommand is given)',
+        optionNames: ['status', 'ticket', 'plan', 'limit'],
+        examples: [
+          'superagent question list --status pending',
+          'superagent question list --ticket T-1234abcd --json',
+        ],
+      },
+      answer: {
+        summary: 'Answer a pending question interactively or via flags',
+        args: '<id>',
+        optionNames: ['option', 'text', 'item', 'answers'],
+        examples: [
+          'superagent question answer Q-1234abcd',
+          'superagent question answer Q-1234abcd --option a',
+          'superagent question answer Q-1234abcd --answers \'[{"questionId":"q1","selectedKeys":["a"]}]\'',
+        ],
+      },
+      dismiss: {
+        summary: 'Dismiss a pending question without answering',
+        args: '<id>',
+        optionNames: [],
+        examples: ['superagent question dismiss Q-1234abcd'],
+      },
+    },
+    examples: [
+      'superagent question list --status pending',
+      'superagent question answer Q-1234abcd --option a',
+      'superagent question dismiss Q-1234abcd',
+    ],
+  },
+  proposal: {
+    summary: 'List, confirm, or cancel pending control proposals',
+    group: 'agents',
+    args: '<list|confirm|cancel>',
+    defaultSubcommand: 'list',
+    options: {
+      status: {
+        type: 'string',
+        valueHint: '<status>',
+        description: 'Filter proposals by status (pending, applied, rejected, expired, stale)',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        description: 'Maximum number of proposals to return',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List control proposals (default when no subcommand is given)',
+        optionNames: ['status', 'limit'],
+        examples: [
+          'superagent proposal list --status pending',
+          'superagent proposal list --limit 10 --json',
+        ],
+      },
+      confirm: {
+        summary: 'Confirm and apply a pending control proposal',
+        args: '<id>',
+        optionNames: [],
+        examples: ['superagent proposal confirm P-1234abcd'],
+      },
+      cancel: {
+        summary: 'Cancel a pending control proposal',
+        args: '<id>',
+        optionNames: [],
+        examples: ['superagent proposal cancel P-1234abcd'],
+      },
+    },
+    examples: [
+      'superagent proposal list --status pending',
+      'superagent proposal confirm P-1234abcd',
+      'superagent proposal cancel P-1234abcd',
+    ],
+  },
+
+  instruct: {
+    summary: 'Send an instruction to the main session (alias for `ask --main-session`)',
+    group: 'agents',
+    hiddenInUsage: true,
     args: '<text...>',
     options: {
       wait: {
@@ -249,8 +648,9 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent instruct "prioritize release blockers" --wait'],
   },
   reply: {
-    summary: 'Answer a question or follow up on an existing ticket',
+    summary: 'Answer a question or follow up on an existing ticket (alias for `ticket reply`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket> <text...>',
     options: {
       wait: {
@@ -268,15 +668,17 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent reply T-1234abcd "use Python 3 and add unit tests" --wait'],
   },
   retry: {
-    summary: 'Retry a failed, stopped, or unplaced ticket',
+    summary: 'Retry a failed, stopped, or unplaced ticket (alias for `ticket retry`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket>',
     options: {},
     examples: ['superagent retry T-1234abcd'],
   },
   stop: {
-    summary: 'Stop active work on a ticket without closing it',
+    summary: 'Stop active work on a ticket without closing it (alias for `ticket stop`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket>',
     options: {
       reason: {
@@ -288,8 +690,9 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent stop T-1234abcd --reason "changing approach"'],
   },
   close: {
-    summary: 'End a ticket and stop its active work',
+    summary: 'End a ticket and stop its active work (alias for `ticket close`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket>',
     options: {
       reason: {
@@ -312,8 +715,9 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent close T-1234abcd --reason "superseded" --yes'],
   },
   archive: {
-    summary: 'Archive a ticket',
+    summary: 'Archive a ticket (alias for `ticket archive`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket>',
     options: {
       reason: {
@@ -325,15 +729,17 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent archive T-1234abcd'],
   },
   unarchive: {
-    summary: 'Restore an archived ticket',
+    summary: 'Restore an archived ticket (alias for `ticket unarchive`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket>',
     options: {},
     examples: ['superagent unarchive T-1234abcd'],
   },
   reopen: {
-    summary: 'Reopen an ended or archived ticket with a new message',
+    summary: 'Reopen an ended or archived ticket with a new message (alias for `ticket reopen`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket> <text...>',
     options: {
       wait: {
@@ -351,8 +757,9 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     examples: ['superagent reopen T-1234abcd "also handle empty input" --wait'],
   },
   messages: {
-    summary: 'Show or follow messages on a ticket',
+    summary: 'Show or follow messages on a ticket (alias for `ticket messages`)',
     group: 'agents',
+    hiddenInUsage: true,
     args: '<ticket>',
     options: {
       follow: {
@@ -371,7 +778,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   conversation: {
     summary: 'Show or stream the main session conversation',
-    group: 'agents',
+    group: 'advanced',
     options: {
       follow: {
         type: 'boolean',
@@ -389,10 +796,32 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
 
   tickets: {
-    summary: 'List tickets on the Hub',
+    summary: 'List tickets on the Hub (alias for `ticket list`)',
     group: 'inspect',
-    options: {},
-    examples: ['superagent tickets', 'superagent tickets --json'],
+    hiddenInUsage: true,
+    options: {
+      active: {
+        type: 'boolean',
+        default: false,
+        description: 'Show only active tickets (exclude ended and archived)',
+      },
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        description: 'Filter tickets by project name, ID, or scope',
+      },
+      phase: {
+        type: 'string',
+        valueHint: '<phase>',
+        description: 'Filter tickets by phase (comma-separated, e.g. working,person/answer)',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        description: 'Maximum number of tickets to return',
+      },
+    },
+    examples: ['superagent tickets', 'superagent tickets --active --limit 20 --json'],
   },
   status: {
     summary: 'Check Hub health and component status',
@@ -436,6 +865,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         description: 'Short description of the project',
       },
     },
+    defaultSubcommand: 'list',
     subcommands: {
       list: {
         summary: 'List configured projects (default when no subcommand is given)',
@@ -469,6 +899,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     summary: 'List, add, or remove configured roles',
     group: 'inspect',
     args: '[list|add|remove]',
+    defaultSubcommand: 'list',
     options: {
       prompt: {
         type: 'string',
@@ -550,34 +981,34 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   usage: {
     summary: 'Show token and cost usage overall or for a ticket',
-    group: 'inspect',
+    group: 'advanced',
     args: '[ticket]',
     options: {},
     examples: ['superagent usage', 'superagent usage T-1234abcd --json'],
   },
   metrics: {
     summary: 'Show Hub operational metrics',
-    group: 'inspect',
+    group: 'advanced',
     options: {},
     examples: ['superagent metrics', 'superagent metrics --json'],
   },
   trace: {
     summary: 'Inspect the causal event trace for a ticket, trigger, or link',
-    group: 'inspect',
+    group: 'advanced',
     args: '<ticket|trigger|link>',
     options: {},
     examples: ['superagent trace T-1234abcd'],
   },
   why: {
     summary: 'Explain why a trigger, ticket, or link was handled or ignored',
-    group: 'inspect',
+    group: 'advanced',
     args: '<trigger|ticket|link>',
     options: {},
     examples: ['superagent why T-1234abcd'],
   },
   run: {
     summary: 'Inspect a worker assignment run archive',
-    group: 'inspect',
+    group: 'advanced',
     args: '<assignment>',
     options: {},
     examples: ['superagent run A-1234abcd'],
@@ -811,7 +1242,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   mcp: {
     summary: 'Start read-only stdio MCP server for external coding agents',
-    group: 'admin',
+    group: 'advanced',
     options: {
       offline: {
         type: 'boolean',
@@ -993,7 +1424,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   pause: {
     summary: 'Pause Hub execution for all users (admin)',
-    group: 'admin',
+    group: 'advanced',
     options: {
       reason: {
         type: 'string',
@@ -1016,13 +1447,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
   },
   resume: {
     summary: 'Resume paused Hub execution (admin)',
-    group: 'admin',
+    group: 'advanced',
     options: {},
     examples: ['superagent resume'],
   },
   user: {
     summary: 'Add a Hub user or rotate an existing token (admin)',
-    group: 'admin',
+    group: 'advanced',
     args: 'add <login>',
     options: {
       admin: {
@@ -1172,7 +1603,7 @@ function buildTopLevelUsage(includeAdvanced: boolean): string {
   lines.push('')
   if (!includeAdvanced) {
     lines.push(
-      'Run `superagent help --all` for feedback/replay/decisions, or `superagent <cmd> --help`.',
+      'Run `superagent help --all` for diagnostic/policy commands, or `superagent <cmd> --help`.',
     )
   } else {
     lines.push('Run `superagent <cmd> [subcommand] --help` for detailed options and examples.')
@@ -1388,6 +1819,23 @@ export interface Opts {
   branch?: string
   'owner-role'?: string
   description?: string
+  // ask targeting
+  to?: string
+  plan?: string
+  'main-session': boolean
+  // ticket filtering
+  phase?: string
+  project?: string
+  active: boolean
+  // plan execution / lifecycle
+  steps?: string
+  tickets?: string
+  'stop-running': boolean
+  // question answering
+  option?: string
+  text?: string
+  item?: string
+  answers?: string
   // roles add
   prompt?: string
   'prompt-file'?: string
@@ -1396,6 +1844,8 @@ export interface Opts {
   collaboration?: string
   'thinking-level'?: string
   skills?: string
+  // internal metadata: option names explicitly passed on the command line (not defaults)
+  explicitOptions?: ReadonlySet<string>
 }
 
 export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
@@ -1404,7 +1854,8 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
   let cmdOpts: Record<string, ParseOptionSpec> = {}
   if (cmd && cmd in COMMAND_REGISTRY) {
     const def = COMMAND_REGISTRY[cmd]
-    const sub = subcmd && def.subcommands ? def.subcommands[subcmd] : undefined
+    const effectiveSubcmd = subcmd ?? def.defaultSubcommand
+    const sub = effectiveSubcmd && def.subcommands ? def.subcommands[effectiveSubcmd] : undefined
     if (sub?.optionNames) {
       const allowedDefs: Record<string, OptionDef> = {}
       for (const name of sub.optionNames) {
@@ -1421,7 +1872,12 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
       args,
       options,
       allowPositionals: true,
+      tokens: true,
     })
+    const explicitOptions = new Set<string>()
+    for (const tok of parsed.tokens) {
+      if (tok.kind === 'option') explicitOptions.add(tok.name)
+    }
     const v = parsed.values as Record<string, unknown>
     return {
       cmd,
@@ -1480,6 +1936,19 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         branch: typeof v.branch === 'string' ? v.branch : undefined,
         'owner-role': typeof v['owner-role'] === 'string' ? v['owner-role'] : undefined,
         description: typeof v.description === 'string' ? v.description : undefined,
+        to: typeof v.to === 'string' ? v.to : undefined,
+        plan: typeof v.plan === 'string' ? v.plan : undefined,
+        'main-session': Boolean(v['main-session']),
+        phase: typeof v.phase === 'string' ? v.phase : undefined,
+        project: typeof v.project === 'string' ? v.project : undefined,
+        active: Boolean(v.active),
+        steps: typeof v.steps === 'string' ? v.steps : undefined,
+        tickets: typeof v.tickets === 'string' ? v.tickets : undefined,
+        'stop-running': Boolean(v['stop-running']),
+        option: typeof v.option === 'string' ? v.option : undefined,
+        text: typeof v.text === 'string' ? v.text : undefined,
+        item: typeof v.item === 'string' ? v.item : undefined,
+        answers: typeof v.answers === 'string' ? v.answers : undefined,
         prompt: typeof v.prompt === 'string' ? v.prompt : undefined,
         'prompt-file': typeof v['prompt-file'] === 'string' ? v['prompt-file'] : undefined,
         model: typeof v.model === 'string' ? v.model : undefined,
@@ -1487,6 +1956,7 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         collaboration: typeof v.collaboration === 'string' ? v.collaboration : undefined,
         'thinking-level': typeof v['thinking-level'] === 'string' ? v['thinking-level'] : undefined,
         skills: typeof v.skills === 'string' ? v.skills : undefined,
+        explicitOptions,
       },
     }
   } catch (e) {

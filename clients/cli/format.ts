@@ -44,6 +44,14 @@ export function parseTimeoutSeconds(raw: string): number {
   return seconds
 }
 
+export function normalizePlanRef(raw: string): number | string {
+  const trimmed = raw.trim()
+  const pMatch = /^P-(\d+)$/i.exec(trimmed)
+  if (pMatch) return Number(pMatch[1])
+  if (/^\d+$/.test(trimmed)) return Number(trimmed)
+  return trimmed
+}
+
 export function formatCost(costUsd: number): number {
   return Number(costUsd.toFixed(6))
 }
