@@ -4015,13 +4015,25 @@ third_line
         );
 
         // Tapping Save before checking confirmation does not invoke onSave.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.executors.saveButton')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.executors.saveButton')));
         await tester.pumpAndSettle();
         expect(saved, isNull);
 
         // Check isolated-sandbox confirmation -> Save succeeds with bypassPermissions.
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.executors.isolatedSandboxCheckbox')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('shell.executors.isolatedSandboxCheckbox')),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.executors.saveButton')),
         );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.executors.saveButton')));
