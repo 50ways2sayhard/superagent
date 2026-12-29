@@ -402,7 +402,11 @@ test('when roles are configured, route picks the role (rule > hint > default_rol
   assert.equal(t2.role, 'groq-role')
   assert.equal(t2.phase, 'person/answer')
   assert.ok(hub.trace(t2.id).entries.some((e) => e.kind === 'role.unplaced'))
-  assert.match(github.comments.at(-1)!.body, /Role groq-role may not take .*provider_not_allowed/)
+  assert.match(
+    github.comments.at(-1)!.body,
+    /角色 groq-role 暂时无法承接工单 .*模型服务商不符合当前数据安全级别要求/,
+  )
+  assert.doesNotMatch(github.comments.at(-1)!.body, /provider_not_allowed/)
   assert.equal(agent.starts.length, 1)
 
   await hub.close()
@@ -1428,6 +1432,13 @@ test('quota wait posts immediate notice with retryAt and retryTicket supports fr
       satisfies: [DEFAULT_SETTINGS.defaultClass],
       capabilities: ['tools:write'],
     },
+    {
+      id: 'review-only',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['review-only-class'],
+      capabilities: ['tools:read'],
+    },
   ]
   const dbPath = tempDbPath()
   const session = new ToolCallingSession()
@@ -1474,10 +1485,24 @@ test('quota wait posts immediate notice with retryAt and retryTicket supports fr
   assert.equal(scheduled.data?.notified, true)
   assert.equal(scheduled.data?.at, retryAt)
 
-  // Unknown profile is rejected before mutating state.
+  // Existence and auth checks run before profile validation so unauthorized callers cannot probe profiles.
+  assert.equal(
+    hub.retryTicket('T-missing', { login: 'alice', admin: true }, { profile: 'does-not-exist' }),
+    'not_found',
+  )
+  assert.equal(
+    hub.retryTicket(ticketId, { login: 'bob', admin: false }, { profile: 'does-not-exist' }),
+    'forbidden',
+  )
+
+  // Unknown or incompatible profile is rejected before mutating state.
   assert.equal(
     hub.retryTicket(ticketId, { login: 'alice', admin: true }, { profile: 'does-not-exist' }),
     'unknown_profile',
+  )
+  assert.equal(
+    hub.retryTicket(ticketId, { login: 'alice', admin: true }, { profile: 'review-only' }),
+    'incompatible_profile',
   )
 
   // Switching to codex-fallback forces a fresh session (no resumeRef), reuses the original prompt,
@@ -1499,4 +1524,180 @@ test('quota wait posts immediate notice with retryAt and retryTicket supports fr
   await hub.drain()
   assert.equal(primaryAgent.starts.length, 1)
   assert.equal(fallbackAgent.starts.length, 1)
+})
+
+test('fresh retry after follow-up/reopen uses the latest task prompt instead of the initial assignment', async (t) => {
+  const now = 1_750_000_000_000
+  const agent = new ScriptedAgent((_ctx, n) => {
+    if (n === 1) return [{ type: 'report', status: 'ready', summary: 'Initial turn done' }]
+    if (n === 2) {
+      return [
+        { type: 'text', text: 'working on followup' },
+        { type: 'error', message: 'env failure on followup', kind: 'environment' },
+      ]
+    }
+    if (n === 3) {
+      return [{ type: 'error', message: 'resumed retry also failed', kind: 'environment' }]
+    }
+    return [{ type: 'report', status: 'ready', summary: 'Followup fresh retry done' }]
+  })
+  const dbPath = tempDbPath()
+  const session = new ToolCallingSession()
+  const hub = openHub({
+    dbPath,
+    now: () => now,
+    allowlist: ['alice'],
+    clientSources: defaultClientSources(),
+    sources: [guiSource({ deliver: () => {} })],
+    mainSession: session,
+    executor: new Runner({ agents: { default: agent }, workRoot: dbPath + '.work' }),
+  })
+  t.after(() => hub.close())
+
+  hub.receive(guiInstruct('req-orig-turn', 'initial feature work'))
+  await hub.drain()
+  const ticketId = hub.tickets()[0].id
+  assert.equal(hub.ticket(ticketId)?.phase, 'ended')
+
+  // Reopen with a new follow-up instruction attached to the ended ticket.
+  session.plan = (c) => [{ triggerId: c.triggerId, decision: 'attach', ticketId }]
+  hub.receive(guiInstruct('req-followup-turn', 'now add unit tests for edge case'))
+  await hub.drain()
+  assert.equal(agent.starts.length, 2)
+  assert.match(agent.starts[1].prompt, /new message\(s\) arrived/)
+
+  // First manual retry (resumed) uses synthetic prompt and fails.
+  assert.equal(hub.retryTicket(ticketId, { login: 'alice', admin: true }), 'retried')
+  await hub.drain()
+  assert.equal(agent.starts.length, 3)
+  assert.match(agent.starts[2].prompt, /Retry requested by user/)
+
+  // Fresh retry must reuse the latest follow-up prompt, NOT the initial assignment prompt or synthetic retry prompt.
+  assert.equal(
+    hub.retryTicket(ticketId, { login: 'alice', admin: true }, { fresh: true }),
+    'retried',
+  )
+  await hub.drain()
+  assert.equal(agent.starts.length, 4)
+  assert.equal(agent.starts[3].resumeRef, undefined)
+  assert.equal(agent.starts[3].prompt.split('\n')[0], agent.starts[1].prompt.split('\n')[0])
+  assert.match(agent.starts[3].prompt, /new message\(s\) arrived/)
+  assert.doesNotMatch(agent.starts[3].prompt, /Retry requested by user/)
+  assert.equal(hub.ticket(ticketId)?.phase, 'ended')
+})
+
+test('quota wait guards invalid retryAt, deduplicates repeated notices, and suppresses external replies on integration channels', async (t) => {
+  let now = 1_750_000_000_000
+  const quotaWaitMs = 60_000
+  const expectedFallbackIso = new Date(now + quotaWaitMs).toISOString()
+  const delivered: string[] = []
+  const agent = new ScriptedAgent((_ctx, n) => {
+    if (n === 1) {
+      // Invalid out-of-range retryAt must fall back safely without throwing RangeError.
+      return [{ type: 'error', message: 'quota exceeded', kind: 'quota', retryAt: Number.NaN }]
+    }
+    if (n === 2) {
+      // Consecutive quota error within the same window must deduplicate the user notice.
+      return [
+        {
+          type: 'error',
+          message: 'still over quota',
+          kind: 'quota',
+          retryAt: now + quotaWaitMs,
+        },
+      ]
+    }
+    return [{ type: 'report', status: 'ready', summary: 'Recovered after quota reset' }]
+  })
+  const dbPath = tempDbPath()
+  const integrationSource = {
+    name: 'webhook',
+    translate(event: { source: string; requestId?: string; text?: string }) {
+      const reqId = event.requestId ?? 'wh-1'
+      return {
+        kind: 'trigger' as const,
+        trigger: {
+          id: `wh:${reqId}`,
+          source: 'webhook',
+          kind: 'message' as const,
+          threadId: 'webhook:thread-1',
+          threadUrl: 'webhook://thread-1',
+          actor: { login: 'alice', human: true },
+          text: event.text ?? '',
+          addressed: 'direct' as const,
+          guidance: 'Complete the integration task.',
+          channel: {
+            source: 'webhook',
+            target: 'webhook:thread-1',
+            integrationId: 'int-webhook-1',
+          },
+          meta: { url: 'webhook://thread-1' },
+          at: now,
+        },
+      }
+    },
+    async send(_address: unknown, body: string) {
+      delivered.push(body)
+    },
+    resolveArtifact: () => null,
+  }
+  const hub = openHub({
+    dbPath,
+    now: () => now,
+    allowlist: ['alice'],
+    clientSources: defaultClientSources(),
+    sources: [integrationSource],
+    mainSession: new ToolCallingSession(),
+    executor: new Runner({ agents: { default: agent }, workRoot: dbPath + '.work' }),
+    timing: { quotaWaitMs },
+  })
+  t.after(() => hub.close())
+
+  hub.receive({
+    source: 'webhook',
+    requestId: 'quota-int-1',
+    text: 'run integration task',
+  } as unknown as { source: string })
+  await hub.drain()
+  const ticketId = hub.tickets()[0].id
+
+  // External integration channel reply is suppressed, while internal conversation still receives the notice.
+  assert.equal(
+    delivered.some((m) => /quota/i.test(m)),
+    false,
+    `expected external intermediate quota reply to be suppressed, got: ${delivered.join(' | ')}`,
+  )
+  const db = new DatabaseSync(dbPath)
+  t.after(() => db.close())
+  const conv1 = readConversationPage(db, { limit: 50 }).items.filter(
+    (m) => m.ticketId === ticketId && /quota/i.test(m.text),
+  )
+  assert.equal(conv1.length, 1)
+  assert.ok(conv1[0].text.includes(expectedFallbackIso))
+  const scheduledEntries1 = hub
+    .trace(ticketId)
+    .entries.filter((e) => e.kind === 'retry.scheduled' && e.data?.failure === 'quota')
+  assert.equal(scheduledEntries1.length, 1)
+  assert.equal(scheduledEntries1[0].data?.notified, true)
+  assert.equal(scheduledEntries1[0].data?.retriedOnFailureSuppressed, true)
+  assert.equal(scheduledEntries1[0].data?.at, now + quotaWaitMs)
+
+  // Advance to the fallback retryAt: consecutive quota failure is deduplicated (no second notice).
+  now += quotaWaitMs
+  await hub.drain()
+  assert.equal(agent.starts.length, 2)
+  assert.equal(
+    delivered.some((m) => /quota/i.test(m)),
+    false,
+  )
+  const conv2 = readConversationPage(db, { limit: 50 }).items.filter(
+    (m) => m.ticketId === ticketId && /quota/i.test(m.text),
+  )
+  assert.equal(conv2.length, 1, 'expected consecutive quota wait notice to be deduplicated')
+  const scheduledEntries2 = hub
+    .trace(ticketId)
+    .entries.filter((e) => e.kind === 'retry.scheduled' && e.data?.failure === 'quota')
+  assert.equal(scheduledEntries2.length, 2)
+  assert.equal(scheduledEntries2[1].data?.notified, false)
+  assert.equal(scheduledEntries2[1].data?.deduplicated, true)
 })

@@ -1861,10 +1861,13 @@ test('superagent retry and ticket retry parse --fresh, --profile, --wait, and --
   const agent = new ScriptedAgent((_ctx, n) =>
     n === 1
       ? [
-          { type: 'text', text: 'first try' },
+          { type: 'text', text: 'stale-activity-from-run-1' },
           { type: 'error', message: 'env broken', kind: 'environment' },
         ]
-      : [{ type: 'report', status: 'ready', summary: 'Fresh retry succeeded' }],
+      : [
+          { type: 'text', text: 'fresh-activity-from-run-2' },
+          { type: 'report', status: 'ready', summary: 'Fresh retry succeeded' },
+        ],
   )
   const h = await clientHub(t, { agent })
   const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
@@ -1877,9 +1880,12 @@ test('superagent retry and ticket retry parse --fresh, --profile, --wait, and --
   assert.equal(bad.code, 1)
   assert.match(bad.err, /unknown executor profile: nonexistent-profile/)
 
-  // Retry with --fresh --wait omits resumeRef, follows updates from returned cursor, and exits 0.
+  // Retry with --fresh --wait omits resumeRef, follows updates from returned cursor/activityCursor,
+  // does not replay historical activity from run 1, and exits 0.
   const retried = await sa(['retry', ticket, '--fresh', '--wait', '--timeout', '30'], env)
   assert.equal(retried.code, 0, retried.err)
+  assert.doesNotMatch(retried.out, /stale-activity-from-run-1/)
+  assert.match(retried.out, /fresh-activity-from-run-2/)
   assert.match(retried.out, /Fresh retry succeeded/)
   assert.match(retried.out, /\bended\b/)
   assert.equal(agent.starts.length, 2)

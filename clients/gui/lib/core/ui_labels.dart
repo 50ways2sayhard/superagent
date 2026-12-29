@@ -291,15 +291,121 @@ String traceEventLabel(String kind) => switch (kind) {
 };
 
 /// Human-readable Chinese label for `WhyExplanation.outcome`.
-String whyOutcomeLabel(String outcome) => switch (outcome) {
+String whyOutcomeLabel(String outcome) => switch (outcome.trim()) {
   'dispatched' || 'queued' || 'started' => '已派发执行',
   'replied' || 'fanned_out' => '已跟进处理',
   'handled_direct' => '主会话直接回复',
-  'dropped' => '已忽略未建单',
+  'attached' => '已关联到现有工单',
+  'dropped' || 'ignored' => '已忽略未建单',
+  'filtered' => '已过滤',
+  'not_admitted' => '未通过准入校验',
+  'stopped' => '已停止',
   'eval_failed' => '分单评估失败',
   'unknown' => '暂无分单记录',
   _ => outcome,
 };
+
+/// Human-readable Chinese label for routing/intake outcome reason codes.
+String routingReasonLabel(String reason) => switch (reason.trim()) {
+  'model_error' => '模型服务异常',
+  'eval_failed' => '意图评估失败',
+  'no_decision' => '未得出分单决策',
+  'timeout' => '响应超时',
+  'rate_limited' => '请求过于频繁',
+  'aborted' => '已中断',
+  'not_allowlisted' => '当前账号暂无执行任务权限',
+  'provider_not_allowed' => '模型服务商不符合当前数据安全级别要求',
+  'reviewer_model_provider_not_allowed' => '审核角色所用模型服务商不符合当前数据安全级别要求',
+  'class_not_satisfied' => '本机执行器不满足所需能力级别',
+  'pinned_elsewhere' => '会话已绑定到其他执行器',
+  'out_of_scope' => '超出处理范围',
+  'self' => '系统自身消息',
+  'unhandled' => '暂不支持的事件类型',
+  'no_rule' => '未匹配触发规则',
+  'not_addressed' => '未提及机器人',
+  'awaiting_eval' => '等待意图评估',
+  'control_plane' => '主会话直接处理',
+  'followup' => '跟进消息',
+  _ => reason,
+};
+
+/// Human-readable Chinese label for review verdicts (`approve`, `changes`).
+String reviewVerdictLabel(String verdict) => switch (verdict.trim()) {
+  'approve' => '审核通过',
+  'changes' => '需修改',
+  _ => verdict,
+};
+
+/// Formats a secondary reviewer verdict badge (`角色：审核通过`).
+String formatSecondaryReviewVerdict(String role, String verdict) {
+  final trimmedRole = role.trim();
+  final label = reviewVerdictLabel(verdict);
+  if (trimmedRole.isEmpty) return label;
+  return '$trimmedRole：$label';
+}
+
+/// Human-readable Chinese label for lifecycle hook events.
+String hookEventLabel(String event) => switch (event.trim()) {
+  'plan.completed' => '计划验收通过',
+  'plan.cancelled' => '计划取消',
+  _ => event,
+};
+
+/// Human-readable Chinese label for external watch modes (`mcp_poll`, `webhook`).
+String watchModeLabel(String mode) => switch (mode.trim()) {
+  'mcp_poll' => '定时轮询',
+  'webhook' => '实时推送',
+  _ => mode,
+};
+
+/// Human-readable Chinese label for watch and wakeup owner kinds.
+String watchOwnerKindLabel(String ownerKind) => switch (ownerKind.trim()) {
+  'plan' => '计划',
+  'ticket' => '工单',
+  'user' => '用户',
+  'role' => '角色',
+  _ => ownerKind,
+};
+
+/// Formats a watch or wakeup owner target (e.g. `计划 12`, `工单 T-1`).
+String formatWatchOwnerTarget(String ownerKind, String ownerId) {
+  final kindLabel = watchOwnerKindLabel(ownerKind);
+  final trimmedId = ownerId.trim();
+  if (trimmedId.isEmpty) return kindLabel;
+  return '$kindLabel $trimmedId';
+}
+
+/// Human-readable Chinese label for memory `sourceKind` values.
+String memorySourceKindLabel(String sourceKind) => switch (sourceKind.trim()) {
+  'human' => '人工录入',
+  'question' => '问答沉淀',
+  'agent' => '智能体总结',
+  'decision_log' => '历史定论',
+  _ => sourceKind,
+};
+
+/// Display labels for local executor agent adapters.
+const Map<String, String> kExecutorAgentLabels = <String, String>{
+  'claude_code': 'Claude Code',
+  'codex': 'Codex CLI',
+  'pi': 'pi Agent',
+};
+
+/// Display labels for executor provider data-safety kinds.
+const Map<String, String> kExecutorProviderKindLabels = <String, String>{
+  'approved_saas': '受信任云端 SaaS',
+  'private': '私有部署',
+  'local': '本机模型',
+  'any': '任意服务',
+};
+
+/// Human-readable display name for local executor agent adapters.
+String executorAgentLabel(String agent) =>
+    kExecutorAgentLabels[agent.trim()] ?? agent;
+
+/// Human-readable Chinese data-safety label for executor provider kinds.
+String executorProviderKindLabel(String providerKind) =>
+    kExecutorProviderKindLabels[providerKind.trim()] ?? providerKind;
 
 /// Formats millisecond duration concisely in Chinese (`1.2 秒`, `3 分 12 秒`).
 String formatDurationHuman(int durationMs) {

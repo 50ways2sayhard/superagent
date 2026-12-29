@@ -1539,7 +1539,8 @@ void main() {
         // Router/default role speaks only when no custom role claimed it.
         expect(find.byKey(const Key('shell.conversation.4')), findsNothing);
         expect(find.byKey(const Key('shell.conversation.7')), findsOneWidget);
-        expect(find.text('approve'), findsOneWidget);
+        expect(find.text('审核通过'), findsOneWidget);
+        expect(find.text('approve'), findsNothing);
         expect(find.text('ready'), findsNothing);
         // Ticket IDs belong in the diagnostic Inspector, not the main stage or sidebar.
         expect(find.textContaining('T-101'), findsNothing);
@@ -8391,6 +8392,11 @@ void main() {
               title: 'Quota paused ticket',
               scope: 'acme/app',
               role: 'coder',
+              worker: const TicketWorker(
+                profile: 'claude-primary',
+                agent: 'claude',
+                kind: 'work',
+              ),
               phase: TicketPhase.idle,
               statusReason: 'retrying',
               statusDetail: 'Usage quota limit reached',
@@ -8460,6 +8466,8 @@ void main() {
           find.byKey(const Key('shell.ticket.retryFreshItem')),
           findsOneWidget,
         );
+        expect(find.text('claude-primary（当前执行器）'), findsOneWidget);
+        expect(find.text('切换至 codex-alt'), findsOneWidget);
         expect(
           find.byKey(const Key('shell.ticket.retryProfile.codex-alt')),
           findsOneWidget,
@@ -8473,6 +8481,72 @@ void main() {
         expect(
           fake.retryRequests,
           contains((ticketId: 'T-QUOTA1', fresh: true, profile: 'codex-alt')),
+        );
+      },
+    );
+
+    testWidgets(
+      'Status action card renders direct Retry Fresh button when no profiles are configured',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fake = FakeTransport(
+          initialTickets: [
+            TicketSummary(
+              id: 'T-QUOTA2',
+              shortName: 't-quota2',
+              title: 'Empty profiles retrying ticket',
+              scope: 'acme/app',
+              phase: TicketPhase.idle,
+              statusReason: 'retrying',
+              statusDetail: 'Usage quota limit reached',
+              retryAt: DateTime.now()
+                  .add(const Duration(minutes: 20))
+                  .millisecondsSinceEpoch,
+              canRetry: true,
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          ],
+          initialProfiles: const [],
+        );
+
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        addTearDown(() {
+          bloc.close();
+          layoutCubit.close();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.textContaining('Empty profiles retrying ticket').first,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.ticket.retryOptionsButton')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          fake.retryRequests,
+          contains((ticketId: 'T-QUOTA2', fresh: true, profile: null)),
         );
       },
     );

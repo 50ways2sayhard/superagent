@@ -207,47 +207,14 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
     if (o.json) console.log(JSON.stringify(m))
     else printMessage(ticketId, m)
   }
-  let cursor = initialMsgs.at(-1)?.id ?? 0
-  let activityCursor = (initial.activity as { id?: number }[] | undefined)?.at(-1)?.id ?? 0
-  let lastPhase: string | undefined
-  return runWatchLoop({
-    timeoutMs: timeoutSec * 1000,
-    onInterrupt: () =>
-      `\nDetached from ${ticketId}. Follow again with: superagent ticket messages ${ticketId} --follow`,
-    onTimeout: () =>
-      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent ticket messages ${ticketId} --follow`,
-    step: async (ctx) => {
-      const u = await api.call(
-        'updates',
-        {
-          ref: ticketId,
-          after: cursor,
-          ...(!o.json ? { activityAfter: activityCursor } : {}),
-          waitMs: Math.min(20_000, ctx.remainingMs()),
-        },
-        { signal: ctx.signal },
-      )
-      if (u.phase) lastPhase = u.phase
-      if (!o.json && Array.isArray(u.activity)) {
-        for (const a of u.activity as { id: number; kind: string; text: string; at: number }[]) {
-          printActivity(ticketId, a)
-        }
-      }
-      if (typeof u.activityCursor === 'number') activityCursor = u.activityCursor
-      for (const m of u.messages as { id: number; body: string; at: number }[]) {
-        if (o.json) console.log(JSON.stringify(m))
-        else printMessage(ticketId, m)
-      }
-      cursor = u.cursor
-      if (u.settled) {
-        if (!o.json) console.log(`${ticketId}  ${u.phase}`)
-        return {
-          done: true,
-          exitCode: ['person/failed', 'person/blocked'].includes(u.phase) ? 1 : 0,
-        }
-      }
-      return { done: false }
-    },
+  const cursor = initialMsgs.at(-1)?.id ?? 0
+  const activityCursor = (initial.activity as { id?: number }[] | undefined)?.at(-1)?.id ?? 0
+  return watchTicketUpdates(api, o, {
+    ticketId,
+    cursor,
+    activityCursor,
+    timeoutSec,
+    rawTimeout,
   })
 }
 
@@ -279,10 +246,36 @@ export async function retry(api: Client, o: Opts, rest: string[]): Promise<numbe
     return 0
   }
 
-  let cursor = typeof res.cursor === 'number' ? res.cursor : 0
-  let activityCursor = 0
-  let lastPhase: string | undefined = typeof res.phase === 'string' ? res.phase : undefined
+  const cursor = typeof res.cursor === 'number' ? res.cursor : 0
+  const activityCursor = typeof res.activityCursor === 'number' ? res.activityCursor : 0
+  const initialPhase = typeof res.phase === 'string' ? res.phase : undefined
   if (!o.json) console.log(`${ticketId}  retried (${res.phase ?? 'working'})`)
+  return watchTicketUpdates(api, o, {
+    ticketId,
+    cursor,
+    activityCursor,
+    initialPhase,
+    timeoutSec,
+    rawTimeout,
+  })
+}
+
+async function watchTicketUpdates(
+  api: Client,
+  o: Opts,
+  params: {
+    ticketId: string
+    cursor: number
+    activityCursor: number
+    initialPhase?: string
+    timeoutSec: number
+    rawTimeout: string
+  },
+): Promise<number> {
+  const { ticketId, timeoutSec, rawTimeout } = params
+  let cursor = params.cursor
+  let activityCursor = params.activityCursor
+  let lastPhase = params.initialPhase
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
     onInterrupt: () =>

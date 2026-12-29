@@ -4052,3 +4052,79 @@ test('role-owned quota wait emits taskCard conversation notice with retryAt and 
   assert.equal(wRes.starts.length, 1)
   assert.equal(hub.ticket(ticketId)?.phase, 'ended')
 })
+
+test('role-owned ticket --profile switch resets role session without --fresh and clears stale override if no worker launches', async (t) => {
+  const dbPath = tempDbPath()
+  const github = new FakeGitHub()
+  const main = new ScriptedMainSession()
+  main.routeRole = 'coder'
+  const resetCalls: { ticketId: string; role: string }[] = []
+  const roleSessions: RoleSessions = Object.assign(
+    new ScriptedRoleSessions((engine, card) => {
+      if (card.role !== 'coder') return
+      if (card.kind === 'dispatch') {
+        const res = engine.spawn(card.ticketId, card.role, { prompt: 'Run first attempt' })
+        assert.equal(res.ok, true)
+        return
+      }
+      // Manual retry followup resolves directly without spawning a worker.
+      if (card.kind === 'followup') {
+        engine.report(card.ticketId, card.role, {
+          status: 'waiting',
+          summary: 'Need clarification before relaunching',
+        })
+      }
+    }),
+    {
+      reset: async (ticketId: string, role: string) => {
+        resetCalls.push({ ticketId, role })
+      },
+    },
+  )
+  const wCoder = new ScriptedAgent(() => [
+    { type: 'error', message: 'env error', kind: 'environment' },
+  ])
+  const wRes = new ScriptedAgent(() => [
+    { type: 'report', status: 'ready', summary: 'Fallback worker completed' },
+    { type: 'turn_end' },
+  ])
+  const hub = openHub({
+    dbPath,
+    allowlist: ['alice'],
+    sources: [githubSource({ botLogin: 'superagent', repos: ['acme/*'], client: github })],
+    mainSession: main,
+    roleSessions,
+    executor: new Runner({
+      agents: { 'w-coder': wCoder, 'w-rev': wCoder, 'w-res': wRes },
+      profiles: PROFILES,
+      workRoot: dbPath + '.work',
+    }),
+    settings: { ...SETTINGS, review: undefined },
+    roles: ROLES,
+    timing: { relayWaitMs: 0 },
+  })
+  t.after(async () => {
+    await hub.close()
+  })
+
+  hub.receive(issueComment({ issue: 6102, commentId: 6102, body: '@superagent check profile' }))
+  await hub.drain()
+  const ticketId = hub.tickets()[0].id
+
+  // Switching --profile without --fresh must still reset the role session.
+  assert.equal(
+    hub.retryTicket(ticketId, { login: 'alice', admin: true }, { profile: 'w-res' }),
+    'retried',
+  )
+  await hub.drain()
+  assert.deepEqual(resetCalls, [{ ticketId, role: 'coder' }])
+  assert.equal(wRes.starts.length, 0)
+
+  // Because the role turn finished without launching a worker, ticket_profile_override must be cleared.
+  const db = new DatabaseSync(dbPath)
+  t.after(() => db.close())
+  const stale = db
+    .prepare('SELECT value FROM hub_state WHERE key = ?')
+    .get(`ticket_profile_override:${ticketId}`)
+  assert.equal(stale, undefined)
+})

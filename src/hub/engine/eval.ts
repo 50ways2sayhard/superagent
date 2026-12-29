@@ -47,6 +47,12 @@ import { clearSnoozeInTx } from '../services/snooze.ts'
 import { tx } from '../store/db.ts'
 import { activeAssignment, createAssignment, deliverFollowUp } from './assignments.ts'
 import {
+  formatDeferredTrackingNotice,
+  formatEvalFailureNotice,
+  formatEvalFailureReason,
+  formatRoleUnplacedNotice,
+} from './copy.ts'
+import {
   enqueueEffect,
   enqueueReply,
   loadTrigger,
@@ -218,7 +224,7 @@ export function failEval(c: Ctx, payload: { triggerId: string }, err: unknown) {
     // decide with the person instead of waiting on a turn that will not come.
     const declined = declineAgentQuestionInTx(c, {
       questionId: agentQuestionId,
-      reason: `Router 回合失败（${reason}）`,
+      reason: `主会话回合失败（${formatEvalFailureReason(reason)}）`,
       by: 'router',
     })
     if (declined.ok && typeof declined.question.planId === 'number')
@@ -239,7 +245,7 @@ export function failEval(c: Ctx, payload: { triggerId: string }, err: unknown) {
       triggerId: payload.triggerId,
       ...(to ? { to } : {}),
       status: 'failed',
-      text: `未能完成任务分派（${reason}）：${error || '请稍后重试。'}`,
+      text: formatEvalFailureNotice(reason, error),
     },
     c.notifyChange,
   )
@@ -625,7 +631,7 @@ export function applyDecision(
     const unmetDeps = validDeps.length > 0 && hasUnmetDependencies(c.db, ticketId)
     if (roleUnplaced) {
       journal(c, 'role.unplaced', { ticketId }, { role: roleName, reason: roleUnplaced })
-      const msg = `Role ${roleName} may not take ${ticketId} (${roleUnplaced}). Update the role settings and reply to try again.`
+      const msg = formatRoleUnplacedNotice(roleName!, ticketId, roleUnplaced)
       enqueueReply(c, ticketId, trigger.channel, msg, { skipConversation: true })
       appendConversation(
         c.db,
@@ -663,7 +669,7 @@ export function applyDecision(
           c,
           ticketId,
           trigger.channel,
-          `Tracked as ${ticketId} (${isBacklog ? 'in backlog' : 'waiting on dependencies'}).`,
+          formatDeferredTrackingNotice(ticketId, isBacklog ? 'backlog' : 'deps'),
         )
       }
     } else if (roleName) {
