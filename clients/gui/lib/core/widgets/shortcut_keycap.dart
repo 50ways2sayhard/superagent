@@ -1,15 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../platform/system_fonts.dart';
 import '../theme/app_visual_tokens.dart';
 
-/// Returns whether the active UI should render macOS-style shortcut glyphs
-/// (`⌘`, `⌥`) rather than `Ctrl` / `Alt`.
-bool isMacOsShortcutPlatform(BuildContext context) {
-  return (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) ||
-      Theme.of(context).platform == TargetPlatform.macOS;
-}
+export '../platform/shortcut_platform.dart' show isMacOsShortcutPlatform;
 
 /// Compact monospace keyboard shortcut keycap pill shared by the quick-search
 /// command palette and keyboard shortcuts cheat sheet dialog.

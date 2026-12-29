@@ -248,6 +248,7 @@ class FakeTransport implements SuperAgentTransport {
   Object? deleteMemoryError;
   Object? promoteMemoryError;
   Map<String, List<String>> activeTicketsByRole = {};
+  Set<String> closeForbiddenTicketIds = const {};
   List<String> nextFileWarnings = const [];
   final bool echoRepliesToConversation;
 
@@ -1671,6 +1672,12 @@ class FakeTransport implements SuperAgentTransport {
     if (target == null) {
       throw const SuperAgentApiException(404, 'no such ticket');
     }
+    if (closeForbiddenTicketIds.contains(ticketId)) {
+      throw const SuperAgentApiException(
+        403,
+        'only the person who asked or an admin can close it',
+      );
+    }
     if (target.phase.isEnded || target.phase.isArchived) {
       throw const SuperAgentApiException(409, 'that ticket has already ended');
     }
@@ -1953,6 +1960,22 @@ class FakeTransport implements SuperAgentTransport {
     int? snoozedUntil,
   }) async {
     calls.add('snooze:$targetKind:$targetId:${snoozedUntil ?? 'clear'}');
+    if (snoozedUntil != null) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      const maxDurationMs = 30 * 24 * 60 * 60 * 1000;
+      if (snoozedUntil <= nowMs) {
+        throw const SuperAgentApiException(
+          400,
+          'snoozedUntil must be in the future',
+        );
+      }
+      if (snoozedUntil - nowMs > maxDurationMs) {
+        throw const SuperAgentApiException(
+          400,
+          'snooze duration cannot exceed 30 days',
+        );
+      }
+    }
     if (targetKind == 'ticket') {
       currentTickets = [
         for (final t in currentTickets)

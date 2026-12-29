@@ -35,6 +35,7 @@ class FocusableInteractiveControl extends StatefulWidget {
   final String? semanticLabel;
   final String? semanticHint;
   final bool? excludeSemantics;
+  final bool explicitChildNodes;
   final ValueChanged<bool>? onHoverChanged;
   final ValueChanged<bool>? onFocusChanged;
   final Widget? child;
@@ -61,6 +62,7 @@ class FocusableInteractiveControl extends StatefulWidget {
     this.semanticLabel,
     this.semanticHint,
     this.excludeSemantics,
+    this.explicitChildNodes = false,
     this.onHoverChanged,
     this.onFocusChanged,
     this.child,
@@ -217,6 +219,7 @@ class _FocusableInteractiveControlState
       onTap: interactive ? widget.onTap : null,
       excludeSemantics:
           widget.excludeSemantics ?? (widget.semanticLabel != null),
+      explicitChildNodes: widget.explicitChildNodes,
       child: detector,
     );
   }

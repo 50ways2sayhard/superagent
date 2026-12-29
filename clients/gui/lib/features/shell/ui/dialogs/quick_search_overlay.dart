@@ -9,6 +9,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/shortcut_keycap.dart';
@@ -262,252 +263,257 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     final viewInsets = MediaQuery.viewInsetsOf(context);
     final cardWidth = math.max(0.0, math.min(mediaSize.width - 32.0, 620.0));
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final boundedHeight = constraints.hasBoundedHeight
-            ? math.min(
-                constraints.maxHeight,
-                mediaSize.height - viewInsets.vertical,
-              )
-            : mediaSize.height - viewInsets.vertical;
-        final availableHeight = math.max(0.0, boundedHeight - 16.0);
-        const reservedChromeHeight = 116.0;
-        const minListHeight = 88.0;
-        final maxListHeight = math.max(
-          minListHeight,
-          math.min(
-            math.min(availableHeight * 0.56, 440.0),
-            availableHeight - reservedChromeHeight,
-          ),
-        );
+    return BoardShortcutIsolationScope(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final boundedHeight = constraints.hasBoundedHeight
+              ? math.min(
+                  constraints.maxHeight,
+                  mediaSize.height - viewInsets.vertical,
+                )
+              : mediaSize.height - viewInsets.vertical;
+          final availableHeight = math.max(0.0, boundedHeight - 16.0);
+          const reservedChromeHeight = 116.0;
+          const minListHeight = 88.0;
+          final maxListHeight = math.max(
+            minListHeight,
+            math.min(
+              math.min(availableHeight * 0.56, 440.0),
+              availableHeight - reservedChromeHeight,
+            ),
+          );
 
-        return Align(
-          alignment: const Alignment(0, -0.35),
-          child: Material(
-            type: MaterialType.transparency,
-            child: TextFieldTapRegion(
-              child: Container(
-                key: const Key('shell.quickSearch.overlay'),
-                width: cardWidth,
-                constraints: BoxConstraints(maxHeight: availableHeight),
-                decoration: BoxDecoration(
-                  color: tokens.canvas,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                  border: Border.all(color: tokens.hairline),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.22),
-                      blurRadius: 28,
-                      offset: const Offset(0, 12),
+          return Align(
+            alignment: const Alignment(0, -0.35),
+            child: Material(
+              type: MaterialType.transparency,
+              child: TextFieldTapRegion(
+                child: Container(
+                  key: const Key('shell.quickSearch.overlay'),
+                  width: cardWidth,
+                  constraints: BoxConstraints(maxHeight: availableHeight),
+                  decoration: BoxDecoration(
+                    color: tokens.canvas,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusLg,
                     ),
-                  ],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: SingleChildScrollView(
-                  primary: false,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
-                        child: Row(
-                          children: [
-                            Icon(
-                              isCommandMode
-                                  ? FLucideIcons.chevronRight
-                                  : FLucideIcons.search,
-                              size: 16,
-                              color: isCommandMode
-                                  ? tokens.textPrimary
-                                  : tokens.textSecondary,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: FTextField(
-                                key: const Key('shell.quickSearch.input'),
-                                control: FTextFieldControl.managed(
-                                  controller: _controller,
-                                  onChange: (value) {
+                    border: Border.all(color: tokens.hairline),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.22),
+                        blurRadius: 28,
+                        offset: const Offset(0, 12),
+                      ),
+                    ],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SingleChildScrollView(
+                    primary: false,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
+                          child: Row(
+                            children: [
+                              Icon(
+                                isCommandMode
+                                    ? FLucideIcons.chevronRight
+                                    : FLucideIcons.search,
+                                size: 16,
+                                color: isCommandMode
+                                    ? tokens.textPrimary
+                                    : tokens.textSecondary,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: FTextField(
+                                  key: const Key('shell.quickSearch.input'),
+                                  control: FTextFieldControl.managed(
+                                    controller: _controller,
+                                    onChange: (value) {
+                                      setState(() {
+                                        _query = value.text;
+                                        _selectedIndex = 0;
+                                      });
+                                      _scrollSelectedIntoView();
+                                    },
+                                  ),
+                                  focusNode: _inputFocusNode,
+                                  autofocus: true,
+                                  hint: '输入 > 执行命令，或搜索工单、计划、产物…',
+                                ),
+                              ),
+                              if (_query.isNotEmpty) ...[
+                                const SizedBox(width: 4),
+                                AppIconButton(
+                                  key: const Key('shell.quickSearch.clear'),
+                                  semanticLabel: '清空搜索',
+                                  variant: FButtonVariant.ghost,
+                                  size: FButtonSizeVariant.xs,
+                                  onPress: () {
+                                    _controller.clear();
                                     setState(() {
-                                      _query = value.text;
+                                      _query = '';
                                       _selectedIndex = 0;
                                     });
                                     _scrollSelectedIntoView();
+                                    _inputFocusNode.requestFocus();
                                   },
+                                  child: const Icon(FLucideIcons.x, size: 14),
                                 ),
-                                focusNode: _inputFocusNode,
-                                autofocus: true,
-                                hint: '输入 > 执行命令，或搜索工单、计划、产物…',
-                              ),
-                            ),
-                            if (_query.isNotEmpty) ...[
-                              const SizedBox(width: 4),
-                              AppIconButton(
-                                key: const Key('shell.quickSearch.clear'),
-                                semanticLabel: '清空搜索',
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
-                                onPress: () {
-                                  _controller.clear();
-                                  setState(() {
-                                    _query = '';
-                                    _selectedIndex = 0;
-                                  });
-                                  _scrollSelectedIntoView();
-                                  _inputFocusNode.requestFocus();
-                                },
-                                child: const Icon(FLucideIcons.x, size: 14),
-                              ),
-                            ] else ...[
-                              const SizedBox(width: 6),
-                              const ShortcutKeycap(label: 'Esc'),
+                              ] else ...[
+                                const SizedBox(width: 6),
+                                const ShortcutKeycap(label: 'Esc'),
+                              ],
                             ],
-                          ],
-                        ),
-                      ),
-                      Container(height: 1, color: tokens.hairline),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxHeight: maxListHeight),
-                        child: SingleChildScrollView(
-                          key: const Key('shell.quickSearch.resultsScroll'),
-                          controller: _scrollController,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
                           ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (!hasEntityMatches && _query.trim().isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    10,
-                                    10,
-                                    10,
-                                    6,
-                                  ),
-                                  child: Text(
-                                    isCommandMode
-                                        ? '未找到匹配的命令'
-                                        : (loadingDeliverables
-                                              ? '未找到匹配的工单或计划，正在加载产物…'
-                                              : '未找到匹配的工单、计划或产物'),
-                                    style: theme.typography.body.xs.copyWith(
-                                      color: tokens.textSecondary,
+                        ),
+                        Container(height: 1, color: tokens.hairline),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxHeight: maxListHeight),
+                          child: SingleChildScrollView(
+                            key: const Key('shell.quickSearch.resultsScroll'),
+                            controller: _scrollController,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 6,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (!hasEntityMatches &&
+                                    _query.trim().isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      10,
+                                      10,
+                                      10,
+                                      6,
                                     ),
+                                    child: Text(
+                                      isCommandMode
+                                          ? '未找到匹配的命令'
+                                          : (loadingDeliverables
+                                                ? '未找到匹配的工单或计划，正在加载产物…'
+                                                : '未找到匹配的工单、计划或产物'),
+                                      style: theme.typography.body.xs.copyWith(
+                                        color: tokens.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                for (var i = 0; i < items.length; i++) ...[
+                                  if (i == 0 ||
+                                      items[i].kind != items[i - 1].kind)
+                                    Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                        10,
+                                        i == 0 ? 4 : 10,
+                                        10,
+                                        4,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Text(
+                                            _sectionLabelFor(items[i].kind),
+                                            style: theme.typography.body.xs
+                                                .copyWith(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: tokens.textSecondary,
+                                                ),
+                                          ),
+                                          if (items[i].kind ==
+                                                  QuickSearchResultKind
+                                                      .deliverable &&
+                                              loadingDeliverables) ...[
+                                            const SizedBox(width: 6),
+                                            const SizedBox(
+                                              width: 10,
+                                              height: 10,
+                                              child: FCircularProgress(),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  _QuickSearchResultRow(
+                                    key: _itemKeys.putIfAbsent(
+                                      items[i].id,
+                                      () => GlobalKey(),
+                                    ),
+                                    rowKey: _keyForItem(items[i]),
+                                    item: items[i],
+                                    icon: _iconForItem(items[i]),
+                                    selected: i == safeIndex,
+                                    onHover: () {
+                                      if (_selectedIndex != i) {
+                                        setState(() => _selectedIndex = i);
+                                      }
+                                    },
+                                    onTap: () => _activateItem(items[i]),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        Container(height: 1, color: tokens.hairline),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '↑↓ 选择 · Enter 执行 · Esc 关闭',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 11,
+                                    color: tokens.textSecondary,
                                   ),
                                 ),
-                              for (var i = 0; i < items.length; i++) ...[
-                                if (i == 0 ||
-                                    items[i].kind != items[i - 1].kind)
-                                  Padding(
-                                    padding: EdgeInsets.fromLTRB(
-                                      10,
-                                      i == 0 ? 4 : 10,
-                                      10,
-                                      4,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Text(
-                                          _sectionLabelFor(items[i].kind),
-                                          style: theme.typography.body.xs
-                                              .copyWith(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: tokens.textSecondary,
-                                              ),
-                                        ),
-                                        if (items[i].kind ==
-                                                QuickSearchResultKind
-                                                    .deliverable &&
-                                            loadingDeliverables) ...[
-                                          const SizedBox(width: 6),
-                                          const SizedBox(
-                                            width: 10,
-                                            height: 10,
-                                            child: FCircularProgress(),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
+                              ),
+                              if (loadingDeliverables) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  '正在加载产物…',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 11,
+                                    color: tokens.textSecondary,
                                   ),
-                                _QuickSearchResultRow(
-                                  key: _itemKeys.putIfAbsent(
-                                    items[i].id,
-                                    () => GlobalKey(),
+                                ),
+                              ] else if (cardWidth >= 360) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  'SuperAgent Palette',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: buildMonoTextStyle(
+                                    fontSize: 11,
+                                    color: tokens.textTertiary,
                                   ),
-                                  rowKey: _keyForItem(items[i]),
-                                  item: items[i],
-                                  icon: _iconForItem(items[i]),
-                                  selected: i == safeIndex,
-                                  onHover: () {
-                                    if (_selectedIndex != i) {
-                                      setState(() => _selectedIndex = i);
-                                    }
-                                  },
-                                  onTap: () => _activateItem(items[i]),
                                 ),
                               ],
                             ],
                           ),
                         ),
-                      ),
-                      Container(height: 1, color: tokens.hairline),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '↑↓ 选择 · Enter 执行 · Esc 关闭',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11,
-                                  color: tokens.textSecondary,
-                                ),
-                              ),
-                            ),
-                            if (loadingDeliverables) ...[
-                              const SizedBox(width: 8),
-                              Text(
-                                '正在加载产物…',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11,
-                                  color: tokens.textSecondary,
-                                ),
-                              ),
-                            ] else if (cardWidth >= 360) ...[
-                              const SizedBox(width: 8),
-                              Text(
-                                'SuperAgent Palette',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: buildMonoTextStyle(
-                                  fontSize: 11,
-                                  color: tokens.textTertiary,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

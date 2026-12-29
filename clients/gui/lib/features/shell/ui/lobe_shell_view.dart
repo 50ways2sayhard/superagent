@@ -31,9 +31,10 @@ import 'chrome/banners.dart';
 import 'dialogs/keyboard_shortcuts_dialog.dart';
 import 'dialogs/quick_search_overlay.dart';
 import '../../../core/widgets/action_feedback.dart';
+import '../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
-import '../../../core/widgets/shortcut_keycap.dart';
+import '../../../core/platform/shortcut_platform.dart';
 import 'dock/right_dock_pane.dart';
 import 'sidebar/divided_sidebar_slot.dart';
 import 'sidebar/left_sidebar_pane.dart';
@@ -338,14 +339,10 @@ class _LobeShellViewState extends State<LobeShellView> {
       selectedProjectScope: boardState?.selectedProjectScope,
       projects: govState?.projects ?? const [],
     );
-    final created = dockCubit.openTerminalTab(
+    dockCubit.openTerminalTab(
       cwd: dockCtx.path,
       projectName: dockCtx.projectName,
     );
-    if (created == null) {
-      toast?.showInfo('已达终端标签上限 (${RightDockState.maxTerminalTabs})');
-      return;
-    }
     context.read<ShellLayoutCubit>().openInspector(sizeClass: _lastSizeClass);
   }
 
@@ -386,8 +383,12 @@ class _LobeShellViewState extends State<LobeShellView> {
       return;
     }
     _shortcutsDialogOpen = true;
+    final isAdmin = context.read<ConnectionBloc?>()?.state.user?.admin == true;
     unawaited(
-      showKeyboardShortcutsDialog(context).whenComplete(() {
+      showKeyboardShortcutsDialog(
+        context,
+        canCreateTerminal: kTerminalNativeSupported && isAdmin,
+      ).whenComplete(() {
         if (mounted) {
           _shortcutsDialogOpen = false;
         }
@@ -1212,23 +1213,25 @@ class _ModalOverlayFocusTrapState extends State<_ModalOverlayFocusTrap> {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.escape): widget.onEscape,
-      },
-      child: FocusScope(
-        node: _scopeNode,
-        autofocus: widget.active,
-        child: Focus(
-          onKeyEvent: (_, event) {
-            if (event is KeyDownEvent &&
-                event.logicalKey == LogicalKeyboardKey.escape) {
-              widget.onEscape();
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
-          },
-          child: widget.child,
+    return BoardShortcutIsolationScope(
+      child: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.escape): widget.onEscape,
+        },
+        child: FocusScope(
+          node: _scopeNode,
+          autofocus: widget.active,
+          child: Focus(
+            onKeyEvent: (_, event) {
+              if (event is KeyDownEvent &&
+                  event.logicalKey == LogicalKeyboardKey.escape) {
+                widget.onEscape();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: widget.child,
+          ),
         ),
       ),
     );

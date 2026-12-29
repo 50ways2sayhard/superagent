@@ -1,11 +1,10 @@
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
+import '../../../../core/platform/shortcut_platform.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/ui/integrations/plugin_entry_model.dart';
@@ -189,12 +188,9 @@ class CenterStageHeader extends StatelessWidget {
     final hairlineVisible = activePlan != null
         ? false
         : layout.section != NavSection.workbench || showBottomHairline;
-    final foldShortcut = defaultTargetPlatform == TargetPlatform.macOS
-        ? '⌘\\'
-        : 'Ctrl+\\';
-    final searchShortcut = defaultTargetPlatform == TargetPlatform.macOS
-        ? '⌘K'
-        : 'Ctrl+K';
+    final isMacShortcuts = isMacOsShortcutPlatform(context);
+    final foldShortcut = isMacShortcuts ? '⌘\\' : 'Ctrl+\\';
+    final searchShortcut = isMacShortcuts ? '⌘K' : 'Ctrl+K';
     final searchTooltip = '快速搜索 ($searchShortcut)';
     final searchSemanticLabel = '快速搜索 ($searchShortcut)';
     final compactHasActiveFilter =

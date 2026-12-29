@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/app/app.dart';
@@ -6,7 +7,9 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/lobe_shell_view.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
@@ -357,6 +360,53 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.shortcutsDialog')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'production LobeShellView/CenterStagePane wires selectedTicketIds into BoardStage so checkboxes, X, and bulk bar work end-to-end',
+      (tester) async {
+        final env = await pumpConnectedShell(tester);
+        env.layout.selectSection(NavSection.work);
+        await tester.pumpAndSettle();
+
+        final board = tester
+            .element(find.byType(LobeShellView))
+            .read<TicketBoardCubit>();
+
+        // Press X in production Work stage -> selects first visible ticket and shows bulk bar
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(board.state.selectedTicketIds, isNotEmpty);
+        expect(
+          find.byKey(const Key('shell.board.bulkActionBar')),
+          findsOneWidget,
+        );
+        expect(find.text('已选 1 项'), findsOneWidget);
+
+        // Press Esc -> clears selection and hides bulk bar
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(board.state.selectedTicketIds, isEmpty);
+        expect(
+          find.byKey(const Key('shell.board.bulkActionBar')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'non-admin KeyboardShortcutsDialog omits unavailable terminal shortcut',
+      (tester) async {
+        await pumpConnectedShell(tester, isAdmin: false);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('shell.shortcutsDialog')), findsOneWidget);
+        expect(find.text('新建终端标签'), findsNothing);
       },
     );
   });

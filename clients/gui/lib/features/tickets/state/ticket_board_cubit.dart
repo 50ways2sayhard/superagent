@@ -491,6 +491,21 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     return started;
   }
 
+  /// Whether [ticket] is eligible to be snoozed.
+  ///
+  /// Only active `needsPerson` tickets can be snoozed because non-`needsPerson`
+  /// columns do not render an unsnooze affordance.
+  static bool canSnoozeTicket(TicketSummary ticket) =>
+      !ticket.phase.isInactive && ticket.phase.needsPerson;
+
+  void _assertTicketSnoozeable(String ticketId, int? snoozedUntil) {
+    if (snoozedUntil == null) return;
+    final ticket = state.summaryById(ticketId);
+    if (ticket != null && !canSnoozeTicket(ticket)) {
+      throw const SuperAgentApiException(409, '仅「待你决定」中的工单支持暂缓提醒');
+    }
+  }
+
   /// Sets or clears snooze on a ticket/plan/question and notifies subscribers.
   Future<void> setSnooze({
     required String targetKind,
@@ -499,6 +514,9 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   }) async {
     final repo = _repo;
     if (repo == null) return;
+    if (targetKind == 'ticket') {
+      _assertTicketSnoozeable(targetId, snoozedUntil);
+    }
     await repo.setSnooze(
       targetKind: targetKind,
       targetId: targetId,
@@ -677,13 +695,7 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     Iterable<String> ticketIds, {
     required int? snoozedUntil,
   }) => _runBulkTicketAction(ticketIds, (repo, id) async {
-    if (snoozedUntil != null) {
-      final ticket = state.summaryById(id);
-      if (ticket != null &&
-          (ticket.phase.isInactive || !ticket.phase.needsPerson)) {
-        throw StateError('仅「待你决定」中的工单支持暂缓提醒');
-      }
-    }
+    _assertTicketSnoozeable(id, snoozedUntil);
     await repo.setSnooze(
       targetKind: 'ticket',
       targetId: id,

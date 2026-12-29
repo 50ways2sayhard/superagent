@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
+import 'package:superagent_gui/core/widgets/board_shortcut_isolation_scope.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
@@ -150,13 +151,22 @@ void main() {
       });
 
       // T-3 is personReview (snoozeable), T-2 is working (rejected before API call)
+      final snoozeUntil = DateTime.now()
+          .add(const Duration(hours: 4))
+          .millisecondsSinceEpoch;
       env.board.selectAllVisibleTickets(['T-2', 'T-3']);
       final snoozeResult = await env.board.bulkSnoozeTickets([
         'T-2',
         'T-3',
-      ], snoozedUntil: 1999999999000);
+      ], snoozedUntil: snoozeUntil);
       expect(snoozeResult.succeededIds, ['T-3']);
       expect(snoozeResult.failedErrors.keys, ['T-2']);
+      final formattedSnoozeErr = formatHubError(
+        snoozeResult.failedErrors['T-2']!,
+        fallbackPrefix: '暂缓失败',
+      );
+      expect(formattedSnoozeErr, '仅「待你决定」中的工单支持暂缓提醒');
+      expect(formattedSnoozeErr, isNot(contains('Bad state:')));
       expect(env.board.state.selectedTicketIds, {'T-2'});
       expect(
         env.fake.calls.any((c) => c.startsWith('snooze:ticket:T-3:')),
@@ -165,6 +175,22 @@ void main() {
       expect(
         env.fake.calls.any((c) => c.startsWith('snooze:ticket:T-2:')),
         isFalse,
+      );
+
+      // Single-ticket setSnooze enforces the same snooze eligibility policy
+      await expectLater(
+        () => env.board.setSnooze(
+          targetKind: 'ticket',
+          targetId: 'T-2',
+          snoozedUntil: snoozeUntil,
+        ),
+        throwsA(
+          isA<SuperAgentApiException>().having(
+            (e) => e.message,
+            'message',
+            '仅「待你决定」中的工单支持暂缓提醒',
+          ),
+        ),
       );
 
       // T-2 is working (closes cleanly), T-1 is already ended (Hub 409)
@@ -273,23 +299,41 @@ void main() {
     ];
 
     testWidgets(
-      'checkbox reveals on hover with >=24px target & checked semantics, supports Shift+Click/X/Ctrl+A/Esc, and surfaces partial-failure close reason',
+      'checkbox reveals on hover with 0px title shift, >=24px target & checked semantics, clean card semantics, Shift+Click/X/Ctrl+A/Esc, and deduplicated 403/409 failure reasons',
       (tester) async {
         final semantics = tester.ensureSemantics();
         try {
           final env = await pumpBoardStage(tester, uiTickets);
-
-          // Checkbox is collapsed while card is idle (not hovered/focused/checked)
-          expect(
-            find.byKey(const Key('shell.board.card.checkbox.T-10')),
-            findsNothing,
+          final cbFinder = find.byKey(
+            const Key('shell.board.card.checkbox.T-10'),
           );
+          final titleFinder = find.text('Alpha task');
+          final titleOffsetBefore = tester.getTopLeft(titleFinder);
+
+          // Checkbox slot is reserved (0px shift on hover) but visually hidden,
+          // pointer-ignored, focus-excluded, and semantics-excluded while idle.
+          final idleOpacity = tester.widget<AnimatedOpacity>(
+            find.ancestor(of: cbFinder, matching: find.byType(AnimatedOpacity)),
+          );
+          expect(idleOpacity.opacity, 0.0);
+          final idleIgnore = tester.widget<IgnorePointer>(
+            find
+                .ancestor(of: cbFinder, matching: find.byType(IgnorePointer))
+                .first,
+          );
+          expect(idleIgnore.ignoring, isTrue);
           expect(
             find.byKey(const Key('shell.board.bulkActionBar')),
             findsNothing,
           );
 
-          // Hover card T-10 to reveal checkbox
+          // Card semantics do not duplicate the title
+          final cardSem = tester.getSemantics(
+            find.byKey(const Key('shell.board.card.T-10')),
+          );
+          expect(cardSem.label, isNot(contains('Alpha task，')));
+
+          // Hover card T-10 to reveal checkbox without shifting title layout
           final mouse = await tester.createGesture(
             kind: PointerDeviceKind.mouse,
           );
@@ -300,9 +344,13 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          final cbFinder = find.byKey(
-            const Key('shell.board.card.checkbox.T-10'),
+          final titleOffsetAfter = tester.getTopLeft(titleFinder);
+          expect(titleOffsetAfter, titleOffsetBefore);
+
+          final hoverOpacity = tester.widget<AnimatedOpacity>(
+            find.ancestor(of: cbFinder, matching: find.byType(AnimatedOpacity)),
           );
+          expect(hoverOpacity.opacity, 1.0);
           expect(cbFinder, findsOneWidget);
 
           // Target size >= 24x24
@@ -367,16 +415,22 @@ void main() {
           FocusManager.instance.primaryFocus?.unfocus();
           await tester.pumpAndSettle();
 
-          // Bulk close: T-10 (personReview) succeeds, T-11 & T-12 (ended) return 409
+          // Bulk close: T-10 (personReview) succeeds, T-11 returns 403, T-12 (ended) returns 409
+          env.fake.closeForbiddenTicketIds = {'T-11'};
           await tester.tap(find.byKey(const Key('shell.board.bulk.close')));
           await tester.pumpAndSettle();
           expect(
             env.fake.calls,
             containsAll(['close:T-10', 'close:T-11', 'close:T-12']),
           );
-          // Failed tickets stay selected and partial-failure toast includes reason
+          // Failed tickets stay selected and partial-failure toast surfaces both distinct reasons
           expect(env.board.state.selectedTicketIds, {'T-11', 'T-12'});
           expect(find.textContaining('已关闭 1 项，2 项失败'), findsOneWidget);
+          expect(
+            find.textContaining('only the person who asked or an admin'),
+            findsOneWidget,
+          );
+          expect(find.textContaining('该工单已结束'), findsOneWidget);
         } finally {
           semantics.dispose();
         }
@@ -409,6 +463,137 @@ void main() {
         await tester.pumpAndSettle();
         expect(env.fake.calls, contains('close:T-20'));
         expect(env.board.state.selectedTicketIds, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'bulk close prompts confirmation when idle (in-progress) tickets are selected',
+      (tester) async {
+        final env = await pumpBoardStage(tester, const [
+          TicketSummary(
+            id: 'T-21',
+            shortName: 'idle-listener',
+            title: 'Listening workspace ticket',
+            phase: TicketPhase.idle,
+          ),
+        ]);
+
+        env.board.toggleTicketSelection('T-21');
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.board.bulk.close')));
+        await tester.pumpAndSettle();
+        expect(find.text('确定直接结束运行中的工单？'), findsOneWidget);
+        expect(env.fake.calls, isNot(contains('close:T-21')));
+
+        await tester.tap(find.text('直接结束'));
+        await tester.pumpAndSettle();
+        expect(env.fake.calls, contains('close:T-21'));
+      },
+    );
+
+    testWidgets(
+      'BoardShortcutIsolationScope blocks X, Ctrl+A, and Esc even with a release-shaped FocusNode (null debugLabel)',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final env = await createConnectedBoard(uiTickets);
+        final layout = ShellLayoutCubit();
+        final gov = GovernanceBloc(connection: env.conn);
+        final detail = TicketDetailBloc(connection: env.conn, board: env.board);
+        final plans = PlansBloc(connection: env.conn);
+        final session = MainSessionBloc(
+          connection: env.conn,
+          board: env.board,
+          detail: detail,
+        );
+        final scrollController = ScrollController();
+        // Release builds strip FocusNode.debugLabel to null; verify isolation
+        // does not depend on debugLabel.
+        final releaseShapedTerminalNode = FocusNode();
+        expect(releaseShapedTerminalNode.debugLabel, isNull);
+        addTearDown(() async {
+          releaseShapedTerminalNode.dispose();
+          scrollController.dispose();
+          await session.close();
+          await plans.close();
+          await detail.close();
+          await gov.close();
+          await layout.close();
+          await env.board.close();
+          await env.conn.close();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider<ConnectionBloc>.value(value: env.conn),
+                  BlocProvider<ShellLayoutCubit>.value(value: layout),
+                  BlocProvider<TicketBoardCubit>.value(value: env.board),
+                  BlocProvider<GovernanceBloc>.value(value: gov),
+                  BlocProvider<TicketDetailBloc>.value(value: detail),
+                  BlocProvider<PlansBloc>.value(value: plans),
+                  BlocProvider<MainSessionBloc>.value(value: session),
+                ],
+                child: ActionToastHost(
+                  child: Scaffold(
+                    body: Row(
+                      children: [
+                        Expanded(
+                          child:
+                              BlocBuilder<TicketBoardCubit, TicketBoardState>(
+                                builder: (context, boardState) => BoardStage(
+                                  board: boardState,
+                                  gov: const GovernanceState(),
+                                  scrollController: scrollController,
+                                ),
+                              ),
+                        ),
+                        BoardShortcutIsolationScope(
+                          child: Focus(
+                            focusNode: releaseShapedTerminalNode,
+                            onKeyEvent: (_, _) =>
+                                KeyEventResult.skipRemainingHandlers,
+                            child: const SizedBox(width: 200, height: 200),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        releaseShapedTerminalNode.requestFocus();
+        await tester.pump();
+        expect(releaseShapedTerminalNode.hasPrimaryFocus, isTrue);
+
+        // X and Ctrl+A must not mutate board selection while isolated focus is active
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, isEmpty);
+
+        // Pre-select a ticket and verify Esc also does not leak into board
+        env.board.toggleTicketSelection('T-10');
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(env.board.state.selectedTicketIds, {'T-10'});
       },
     );
 

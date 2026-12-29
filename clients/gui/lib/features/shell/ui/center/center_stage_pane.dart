@@ -431,6 +431,8 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               selectedProjectScope:
                                   c.state.selectedProjectScope,
                               searchQuery: c.state.searchQuery,
+                              selectedTicketIds: c.state.selectedTicketIds,
+                              lastToggledTicketId: c.state.lastToggledTicketId,
                             ),
                           );
                           final govSlice = context.select(
@@ -446,6 +448,9 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               selectedProjectScope:
                                   boardSlice.selectedProjectScope,
                               searchQuery: boardSlice.searchQuery,
+                              selectedTicketIds: boardSlice.selectedTicketIds,
+                              lastToggledTicketId:
+                                  boardSlice.lastToggledTicketId,
                             ),
                             gov: GovernanceState(
                               projects: govSlice.projects,

@@ -23,6 +23,7 @@ import '../../state/ticket_search_query.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
@@ -74,15 +75,6 @@ class BoardStage extends StatefulWidget {
 }
 
 class _BoardStageState extends State<BoardStage> {
-  static const _blockedShortcutScopeLabels = <String>{
-    'shell.quickSearch',
-    'shell.overlayDock',
-    'shell.compactInspector',
-    'shell.mobileDrawer',
-    'shell.terminal.input',
-    'shell.shortcutsDialog.focus',
-  };
-
   ScrollController? _ownedPlansScrollController;
   bool _bulkActionInProgress = false;
   bool _allowBoardShortcuts = false;
@@ -113,18 +105,6 @@ class _BoardStageState extends State<BoardStage> {
     super.dispose();
   }
 
-  bool _isInBlockedOverlayOrTerminal(FocusNode? primary) {
-    if (primary == null) return false;
-    bool matchesLabel(String? label) {
-      if (label == null) return false;
-      if (_blockedShortcutScopeLabels.contains(label)) return true;
-      return label.startsWith('shell.quickSearch');
-    }
-
-    if (matchesLabel(primary.debugLabel)) return true;
-    return primary.ancestors.any((node) => matchesLabel(node.debugLabel));
-  }
-
   KeyEventResult _handleBoardKeyEvent(KeyEvent event) {
     if (!mounted ||
         !_allowBoardShortcuts ||
@@ -133,10 +113,10 @@ class _BoardStageState extends State<BoardStage> {
       return KeyEventResult.ignored;
     }
     final primary = FocusManager.instance.primaryFocus;
-    if (_isInBlockedOverlayOrTerminal(primary)) {
+    final primaryCtx = primary?.context;
+    if (BoardShortcutIsolationScope.isIsolated(primaryCtx)) {
       return KeyEventResult.ignored;
     }
-    final primaryCtx = primary?.context;
     final inTextInput =
         primaryCtx != null &&
         (primaryCtx.widget is EditableText ||
@@ -217,10 +197,11 @@ class _BoardStageState extends State<BoardStage> {
     required String fallbackPrefix,
   }) {
     if (failedErrors.isEmpty) return '';
-    return formatHubError(
-      failedErrors.values.first,
-      fallbackPrefix: fallbackPrefix,
-    );
+    final uniqueReasons = <String>{
+      for (final err in failedErrors.values)
+        formatHubError(err, fallbackPrefix: fallbackPrefix),
+    };
+    return uniqueReasons.join('；');
   }
 
   Future<void> _runBulkAction(
@@ -271,15 +252,15 @@ class _BoardStageState extends State<BoardStage> {
     if (_bulkActionInProgress) return;
     final ids = widget.board.selectedTicketIds.toList();
     if (ids.isEmpty) return;
-    final workingCount = ids
-        .where((id) => widget.board.summaryById(id)?.phase.isWorking == true)
+    final inProgressCount = ids
+        .where((id) => widget.board.summaryById(id)?.phase.isInProgress == true)
         .length;
-    if (workingCount > 0) {
+    if (inProgressCount > 0) {
       final confirmed = await showConfirmActionDialog(
         context,
         title: '确定直接结束运行中的工单？',
         description:
-            '所选 ${ids.length} 项工单中有 $workingCount 项仍在执行中，结束会直接标记为已完成并停止工作区。确定继续关闭？',
+            '所选 ${ids.length} 项工单中有 $inProgressCount 项仍在执行中，结束会直接标记为已完成并停止工作区。确定继续关闭？',
         confirmLabel: '直接结束',
         destructive: true,
       );
@@ -908,7 +889,7 @@ class _BoardStageState extends State<BoardStage> {
         ? <String>[
             for (final id in board.selectedTicketIds)
               if (board.summaryById(id) case final t?
-                  when !t.phase.isInactive && t.phase.needsPerson)
+                  when TicketBoardCubit.canSnoozeTicket(t))
                 id,
           ]
         : const <String>[];
@@ -1712,8 +1693,8 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
         key: Key('shell.board.card.${ticket.id}'),
         onTap: onOpen,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-        semanticLabel: '${ticket.title}，${ticket.phase.label}',
         excludeSemantics: false,
+        explicitChildNodes: true,
         onFocusChanged: (focused) => setState(() => _cardFocused = focused),
         child: _BoardCardSurface(
           alertTint: highlightAlert,
@@ -1730,53 +1711,71 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (showCheckbox)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: FocusableInteractiveControl(
-                              key: Key(
-                                'shell.board.card.checkbox.${ticket.id}',
-                              ),
-                              onTap: onToggleSelect,
-                              borderRadius: BorderRadius.circular(
-                                AppVisualTokens.radiusXs,
-                              ),
-                              selected: checked,
-                              checked: checked,
-                              semanticLabel: checked
-                                  ? '取消选择 ${ticket.displayTitle}'
-                                  : '选择 ${ticket.displayTitle}',
-                              onFocusChanged: (focused) =>
-                                  setState(() => _checkboxFocused = focused),
-                              child: MinTargetBox(
-                                child: Container(
-                                  width: 18,
-                                  height: 18,
-                                  decoration: BoxDecoration(
-                                    color: checked
-                                        ? theme.colors.primary
-                                        : tokens.canvas,
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: IgnorePointer(
+                            ignoring: !showCheckbox,
+                            child: ExcludeFocus(
+                              excluding: !showCheckbox,
+                              child: ExcludeSemantics(
+                                excluding: !showCheckbox,
+                                child: AnimatedOpacity(
+                                  duration:
+                                      FocusableInteractiveControl.transitionDuration(
+                                        context,
+                                      ),
+                                  opacity: showCheckbox ? 1.0 : 0.0,
+                                  child: FocusableInteractiveControl(
+                                    key: Key(
+                                      'shell.board.card.checkbox.${ticket.id}',
+                                    ),
+                                    onTap: onToggleSelect,
                                     borderRadius: BorderRadius.circular(
                                       AppVisualTokens.radiusXs,
                                     ),
-                                    border: Border.all(
-                                      color: checked
-                                          ? theme.colors.primary
-                                          : tokens.borderFocus,
+                                    selected: checked,
+                                    checked: checked,
+                                    semanticLabel: checked
+                                        ? '取消选择 ${ticket.displayTitle}'
+                                        : '选择 ${ticket.displayTitle}',
+                                    onFocusChanged: (focused) => setState(
+                                      () => _checkboxFocused = focused,
+                                    ),
+                                    child: MinTargetBox(
+                                      child: Container(
+                                        width: 18,
+                                        height: 18,
+                                        decoration: BoxDecoration(
+                                          color: checked
+                                              ? theme.colors.primary
+                                              : tokens.canvas,
+                                          borderRadius: BorderRadius.circular(
+                                            AppVisualTokens.radiusXs,
+                                          ),
+                                          border: Border.all(
+                                            color: checked
+                                                ? theme.colors.primary
+                                                : tokens.borderFocus,
+                                          ),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: checked
+                                            ? Icon(
+                                                FLucideIcons.check,
+                                                size: 12,
+                                                color: theme
+                                                    .colors
+                                                    .primaryForeground,
+                                              )
+                                            : null,
+                                      ),
                                     ),
                                   ),
-                                  alignment: Alignment.center,
-                                  child: checked
-                                      ? Icon(
-                                          FLucideIcons.check,
-                                          size: 12,
-                                          color: theme.colors.primaryForeground,
-                                        )
-                                      : null,
                                 ),
                               ),
                             ),
                           ),
+                        ),
                         Padding(
                           padding: const EdgeInsets.only(top: 1),
                           child: hasRole
@@ -2762,7 +2761,7 @@ class _BoardCardSurfaceState extends State<_BoardCardSurface> {
             : const Duration(milliseconds: 140),
         decoration: BoxDecoration(
           color: bg,
-          borderRadius: BorderRadius.circular(11),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           border: Border.all(color: border),
         ),
         child: widget.child,
