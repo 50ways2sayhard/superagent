@@ -177,12 +177,30 @@ export const ticketRoutes: Record<string, RouteDef> = {
   },
   tickets: {
     run: async (d, user, b) => {
-      const includeArchived =
-        b?.includeArchived === true || b?.includeArchived === 'true' || b?.includeArchived === '1'
+      const MAX_TICKET_IDS = 500
+      let includeArchived = false
+      if (
+        b?.includeArchived !== undefined &&
+        b.includeArchived !== null &&
+        b.includeArchived !== ''
+      ) {
+        if (typeof b.includeArchived === 'boolean') {
+          includeArchived = b.includeArchived
+        } else if (b.includeArchived === 'true' || b.includeArchived === '1') {
+          includeArchived = true
+        } else if (b.includeArchived === 'false' || b.includeArchived === '0') {
+          includeArchived = false
+        } else {
+          return fail(400, 'includeArchived must be a boolean')
+        }
+      }
       let ticketIds: string[] | undefined
-      if (b?.ticketIds !== undefined) {
+      if (b?.ticketIds !== undefined && b.ticketIds !== null) {
         if (!Array.isArray(b.ticketIds)) {
           return fail(400, 'ticketIds must be an array of ticket IDs')
+        }
+        if (b.ticketIds.length > MAX_TICKET_IDS) {
+          return fail(400, `ticketIds must contain at most ${MAX_TICKET_IDS} IDs`)
         }
         const normalized: string[] = []
         for (const raw of b.ticketIds) {

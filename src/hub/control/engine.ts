@@ -2553,7 +2553,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       }
 
       const allTickets = deps.inspect
-        .tickets()
+        .tickets(args.action === 'get' ? { includeArchived: true } : undefined)
         .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
       const allPlans = listPlans(c, { includeArchived: false })
 

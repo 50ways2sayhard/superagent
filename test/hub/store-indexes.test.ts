@@ -31,6 +31,7 @@ const REQUIRED_INDEXES = [
   'conversation_by_trigger_speaker',
   'ticket_created_id',
   'ticket_live',
+  'ticket_unarchived_created_id',
 ] as const
 
 interface HotPathQuery {
@@ -533,6 +534,23 @@ test('live ticket queries use partial index ticket_live without temp B-tree and 
       )
     }
 
+    const unarchivedDetails = explainDetails(
+      db,
+      'SELECT id, short_name, mandate, ended, archived, placement, created_at FROM ticket WHERE archived IS NULL ORDER BY created_at, id',
+      [],
+    )
+    assert.ok(
+      unarchivedDetails.some((d) =>
+        d.includes('SCAN ticket USING INDEX ticket_unarchived_created_id'),
+      ),
+      `expected "listTicketInspectRows(unarchived)" to use partial index ticket_unarchived_created_id, got: ${unarchivedDetails.join(' | ')}`,
+    )
+    assert.equal(
+      unarchivedDetails.some((d) => d.includes('USE TEMP B-TREE FOR ORDER BY')),
+      false,
+      `expected "listTicketInspectRows(unarchived)" to avoid USE TEMP B-TREE FOR ORDER BY, got: ${unarchivedDetails.join(' | ')}`,
+    )
+
     const firstInputDetails = explainDetails(
       db,
       `SELECT i.ticket_id,
@@ -565,12 +583,13 @@ test('live ticket queries use partial index ticket_live without temp B-tree and 
         `dropped index ticket_live should not appear in "${q.name}" plan`,
       )
     }
+    db.exec('DROP INDEX ticket_unarchived_created_id')
     db.exec('DROP INDEX ticket_created_id')
     for (const q of liveTicketQueries) {
       const unindexedDetails = explainDetails(db, q.sql, [])
       assert.ok(
         unindexedDetails.some((d) => d.includes('USE TEMP B-TREE FOR ORDER BY')),
-        `expected "${q.name}" without ticket_live or ticket_created_id to require temp B-tree sort, got: ${unindexedDetails.join(' | ')}`,
+        `expected "${q.name}" without ticket_live, ticket_unarchived_created_id, or ticket_created_id to require temp B-tree sort, got: ${unindexedDetails.join(' | ')}`,
       )
     }
   } finally {

@@ -286,6 +286,24 @@ class RouterSync {
     }
     final ticketsById = {for (final t in tickets) t.id: t};
     final ticketIds = ticketsById.keys.toSet();
+    final missingStoredIds = <String>[];
+    final seenMissingStored = <String>{};
+    for (final item in stored) {
+      if (_isPendingSend(item)) continue;
+      final id = item.ticketId;
+      if (id != null &&
+          !ticketsById.containsKey(id) &&
+          seenMissingStored.add(id)) {
+        missingStoredIds.add(id);
+      }
+    }
+    if (missingStoredIds.isNotEmpty) {
+      final fetchedMissing = await active.tickets(ticketIds: missingStoredIds);
+      for (final t in fetchedMissing) {
+        ticketsById[t.id] = t;
+        ticketIds.add(t.id);
+      }
+    }
     final keepAsIs = <int>{};
     final toFetch = <({int index, RouterChatEntry item, int activityAfter})>[];
     for (var i = 0; i < stored.length; i++) {
@@ -329,6 +347,25 @@ class RouterSync {
       for (var j = 0; j < toFetch.length; j++)
         toFetch[j].index: fetchedResults[j],
     };
+    final missingResolvedIds = <String>[];
+    final seenMissingResolved = <String>{};
+    for (final r in fetchedResults) {
+      final id = r.entry.ticketId;
+      if (id != null &&
+          !ticketsById.containsKey(id) &&
+          seenMissingResolved.add(id)) {
+        missingResolvedIds.add(id);
+      }
+    }
+    if (missingResolvedIds.isNotEmpty) {
+      final fetchedMissing = await active.tickets(
+        ticketIds: missingResolvedIds,
+      );
+      for (final t in fetchedMissing) {
+        ticketsById[t.id] = t;
+        ticketIds.add(t.id);
+      }
+    }
 
     final out = <RouterChatEntry>[];
     var activities = initialActivities;

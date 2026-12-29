@@ -708,11 +708,13 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
     try {
       late final List<TicketSummary> tickets;
       late final int listVersion;
+      late final bool syncedIncludedArchived;
       late final ConversationSnapshot conversation;
       await Future.wait([
         _board.refresh(ticketRepo).then((value) {
           tickets = value;
           listVersion = _board.listVersion;
+          syncedIncludedArchived = _board.archivedLoaded;
         }),
         (isInitialLoad
                 ? _loadConversation(convRepo, limit: initialPageSize)
@@ -757,7 +759,11 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       );
       if (isClosed || epoch != _sessionEpoch) return;
       if (!identical(convPolled.tickets, tickets)) {
-        _board.replaceTickets(convPolled.tickets, ifVersion: listVersion);
+        _board.replaceTickets(
+          convPolled.tickets,
+          ifVersion: listVersion,
+          includedArchived: syncedIncludedArchived,
+        );
       }
       _board.applyActivityChanges(startActivities, convPolled.activities);
       final List<RouterChatEntry> nextRouterHistory;
@@ -1175,11 +1181,14 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       if (epoch != _sessionEpoch) return;
       final openTicketId = _detail.state.openTicketId;
       var polledTickets = startTickets;
+      var polledIncludedArchived = _board.archivedLoaded;
       if (conversationAdvanced) {
         try {
+          final fetchIncludeArchived = _board.shouldIncludeArchived;
           polledTickets = await ticketRepo.tickets(
-            includeArchived: _board.shouldIncludeArchived,
+            includeArchived: fetchIncludeArchived,
           );
+          polledIncludedArchived = fetchIncludeArchived;
         } catch (_) {}
       }
 
@@ -1272,7 +1281,11 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       );
 
       if (!identical(convPolled.tickets, startTickets)) {
-        _board.replaceTickets(convPolled.tickets, ifVersion: startListVersion);
+        _board.replaceTickets(
+          convPolled.tickets,
+          ifVersion: startListVersion,
+          includedArchived: polledIncludedArchived,
+        );
       }
       _board.applyActivityChanges(startActivities, convPolled.activities);
       if (historyChanged) {

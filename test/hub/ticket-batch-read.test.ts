@@ -599,7 +599,7 @@ test('phasesOf() matches phaseOf() across every Phase branch and evaluates time-
     insertTicketRow(db, { id: 'p-nr-queued', placement: { source: 'cli' } })
     expected.set('p-nr-queued', 'working/queued')
 
-    const rows = listTicketInspectRows(db)
+    const rows = listTicketInspectRows(db, { includeArchived: true })
     const bulkPhases = phasesOf(ctx, rows)
     const fallbackPhases = phasesOf(
       ctx,
@@ -650,8 +650,8 @@ test('tickets(), usage(), usageSummaryByTicket(), status(), and buildL0Brief() p
     const c = { db, now: () => now, roles: [], projects: [] }
 
     // 1. tickets() === per-ticket ticket(c, id) byte-for-byte
-    const allViews = tickets(c)
-    const rows = listTicketInspectRows(db)
+    const allViews = tickets(c, { includeArchived: true })
+    const rows = listTicketInspectRows(db, { includeArchived: true })
     assert.equal(allViews.length, rows.length)
     const singleViews = rows.map((r) => ticket(c, r.id)!)
     assert.deepStrictEqual(allViews, singleViews)
@@ -1269,6 +1269,24 @@ test('listTicketInspectRows, inspect.tickets, and POST /api/v1/tickets exclude a
       ticketIds: [123],
     })) as { status: number; body: { error: string } }
     assert.equal(badElement.status, 400)
+
+    const nullIdsRes = (await ticketRoutes.tickets.run(deps, admin, {
+      ticketIds: null,
+    })) as { tickets: { id: string }[] }
+    assert.deepEqual(
+      nullIdsRes.tickets.map((t) => t.id),
+      ['T-ACT-ALICE', 'T-END-ALICE', 'T-ACT-BOB'],
+    )
+
+    const tooManyIds = (await ticketRoutes.tickets.run(deps, admin, {
+      ticketIds: Array.from({ length: 501 }, (_, i) => `T-${i}`),
+    })) as { status: number; error: string }
+    assert.equal(tooManyIds.status, 400)
+
+    const badIncludeArchived = (await ticketRoutes.tickets.run(deps, admin, {
+      includeArchived: 'yes',
+    })) as { status: number; error: string }
+    assert.equal(badIncludeArchived.status, 400)
   } finally {
     db.close()
   }

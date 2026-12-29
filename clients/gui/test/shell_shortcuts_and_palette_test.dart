@@ -28,23 +28,26 @@ void main() {
     WidgetTester tester, {
     bool isAdmin = true,
     Size surfaceSize = const Size(1440, 900),
+    FakeTransport? transport,
   }) async {
     tester.view.physicalSize = surfaceSize;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    final fake = FakeTransport(
-      user: HubUser(login: isAdmin ? 'alice' : 'bob', admin: isAdmin),
-      initialProjects: const [
-        ProjectView(
-          id: 'proj-1',
-          name: 'demo',
-          kind: 'local',
-          path: '/tmp/demo',
-        ),
-      ],
-    );
+    final fake =
+        transport ??
+        FakeTransport(
+          user: HubUser(login: isAdmin ? 'alice' : 'bob', admin: isAdmin),
+          initialProjects: const [
+            ProjectView(
+              id: 'proj-1',
+              name: 'demo',
+              kind: 'local',
+              path: '/tmp/demo',
+            ),
+          ],
+        );
     final conn = ConnectionBloc(
       clientFactory: ({required baseUrl, required token}) => fake,
     );
@@ -601,6 +604,73 @@ void main() {
           findsNothing,
         );
         expect(board.state.selectedTicketIds, initialSelection);
+      },
+    );
+
+    testWidgets(
+      'QuickSearchOverlay loads archived tickets on demand and BoardStage deps view resolves archived prerequisites',
+      (tester) async {
+        final transport = FakeTransport(
+          initialTickets: const [
+            TicketSummary(
+              id: 'T-ACTIVE-DEP',
+              shortName: 't-active-dep',
+              title: 'Follow-up task',
+              phase: TicketPhase.working,
+              dependsOn: ['T-ARC-PREREQ'],
+            ),
+            TicketSummary(
+              id: 'T-ARC-PREREQ',
+              shortName: 't-arc-prereq',
+              title: 'Archived prereq',
+              phase: TicketPhase.archived,
+            ),
+          ],
+        );
+        final env = await pumpConnectedShell(tester, transport: transport);
+
+        final board = tester
+            .element(find.byType(LobeShellView))
+            .read<TicketBoardCubit>();
+        // Main session initial load excludes archived tickets.
+        expect(board.archivedLoaded, isFalse);
+        expect(board.state.summaryById('T-ARC-PREREQ'), isNull);
+
+        // Open Quick Search (Ctrl+K) and search for archived ticket.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          'is:archived',
+        );
+        await tester.pumpAndSettle();
+
+        expect(board.archivedLoaded, isTrue);
+        expect(
+          find.byKey(const Key('shell.quickSearch.item.ticket.T-ARC-PREREQ')),
+          findsOneWidget,
+        );
+
+        // Close Quick Search, reset to unarchived board state, and enter Work -> deps view.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        await board.refresh(null, false);
+        expect(board.archivedLoaded, isFalse);
+
+        env.layout.setBoardViewMode('deps');
+        env.layout.selectSection(NavSection.work);
+        await tester.pumpAndSettle();
+
+        expect(board.shouldIncludeArchived, isTrue);
+        expect(board.archivedLoaded, isTrue);
+        expect(find.text('等待: Archived prereq'), findsOneWidget);
       },
     );
   });

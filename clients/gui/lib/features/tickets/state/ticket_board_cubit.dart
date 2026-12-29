@@ -322,16 +322,24 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   /// renders: streamed worker activity and ticket conversation messages.
   static const _nonListKinds = {'ticket.activity', 'conversation'};
 
+  static final Object _defaultArchiveViewOwner = Object();
+
   final ConnectionSessionPort _connection;
   late final HubSyncCoordinator _sync;
   int _listVersion = 0;
-  int _pushEpoch = 0;
-  bool _boardArchiveVisible = false;
+  int _syncEpoch = 0;
+  int _resetEpoch = 0;
+  final Set<Object> _archiveViewOwners = <Object>{};
+  String? _pinnedTicketId;
   bool _archivedLoaded = false;
   bool _refreshInFlight = false;
+  bool _currentRefreshIncludeArchived = false;
+  bool _batchIncludeArchived = false;
   bool? _queuedRefreshIncludeArchived;
+  bool _queuedRefreshHasExplicit = false;
   TicketRepository? _queuedRefreshRepo;
-  Future<List<TicketSummary>>? _activeRefreshFuture;
+  final List<({Completer<List<TicketSummary>> completer, bool bestEffort})>
+  _queuedRefreshWaiters = [];
 
   TicketBoardCubit({required ConnectionSessionPort connection})
     : _connection = connection,
@@ -340,15 +348,17 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
       sessionPort: connection,
       autoRefreshOnChange: false,
       onSync: (session, {required fresh}) {
-        _pushEpoch++;
+        _syncEpoch++;
         if (fresh) {
           _archivedLoaded = false;
         }
       },
       onReset: () {
-        _pushEpoch++;
+        _syncEpoch++;
+        _resetEpoch++;
         _archivedLoaded = false;
         _queuedRefreshIncludeArchived = null;
+        _queuedRefreshHasExplicit = false;
         _queuedRefreshRepo = null;
         emit(
           TicketBoardState(
@@ -356,6 +366,15 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
             selectedProjectScope: state.selectedProjectScope,
           ),
         );
+        if (_queuedRefreshWaiters.isNotEmpty) {
+          final pending = List.of(_queuedRefreshWaiters);
+          _queuedRefreshWaiters.clear();
+          for (final w in pending) {
+            if (!w.completer.isCompleted) {
+              w.completer.complete(state.tickets);
+            }
+          }
+        }
       },
       changeFilter: (event) {
         if (event.kind == 'ticket.activity') {
@@ -378,17 +397,16 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
       onRefresh: (session) async {
         final repo = session.repositories?.tickets;
         if (repo == null) return;
-        try {
-          await _runCoalescedRefresh(
-            repo: repo,
-            includeArchived: shouldIncludeArchived,
-          );
-        } catch (_) {
-          // Best-effort push refresh; do not hijack the error banner.
-        }
+        await _runCoalescedRefresh(
+          repo: repo,
+          includeArchived: shouldIncludeArchived,
+          bestEffort: true,
+        );
       },
     );
   }
+
+  bool get _boardArchiveVisible => _archiveViewOwners.isNotEmpty;
 
   /// Whether archived tickets should be included in refreshes (true when the
   /// board archive view is visible or the search query requests archived items).
@@ -399,15 +417,41 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   /// Whether the currently stored ticket list includes archived tickets.
   bool get archivedLoaded => _archivedLoaded;
 
-  /// Notifies the cubit whether the board archive column/list view is active.
-  /// When entering archive view before archived tickets are loaded, triggers
-  /// an on-demand `includeArchived: true` refresh.
-  void setArchiveViewActive(bool active) {
-    if (_boardArchiveVisible == active) return;
-    _boardArchiveVisible = active;
-    if (active && !_archivedLoaded && _repo != null) {
-      unawaited(refresh(_repo, true).catchError((_) => state.tickets));
+  /// Pins [ticketId] (typically the currently open detail ticket) so subsequent
+  /// `includeArchived: false` refreshes preserve its summary instead of
+  /// evicting an archived open ticket.
+  void setPinnedTicketId(String? ticketId) {
+    _pinnedTicketId = ticketId;
+  }
+
+  /// Notifies the cubit whether a board archive view (`kanban`, `list`, or
+  /// `deps`) is active for [owner]. When entering archive view before archived
+  /// tickets are loaded, triggers an on-demand `includeArchived: true` refresh.
+  void setArchiveViewActive(bool active, {Object? owner}) {
+    final token = owner ?? _defaultArchiveViewOwner;
+    final changed = active
+        ? _archiveViewOwners.add(token)
+        : _archiveViewOwners.remove(token);
+    if (!changed) return;
+    if (active && _boardArchiveVisible && !_archivedLoaded && _repo != null) {
+      unawaited(ensureArchivedLoaded());
     }
+  }
+
+  /// Triggers an on-demand `includeArchived: true` refresh when archived
+  /// tickets are not yet loaded and no archive-inclusive refresh is already
+  /// in flight or queued.
+  Future<void> ensureArchivedLoaded([TicketRepository? repo]) async {
+    final active = repo ?? _repo;
+    if (active == null || _archivedLoaded) return;
+    if (_refreshInFlight &&
+        (_currentRefreshIncludeArchived ||
+            _queuedRefreshIncludeArchived == true)) {
+      return;
+    }
+    try {
+      await refresh(active, true);
+    } catch (_) {}
   }
 
   TicketRepository? get _repo =>
@@ -526,65 +570,113 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   Future<List<TicketSummary>> _runCoalescedRefresh({
     required TicketRepository repo,
     required bool includeArchived,
+    bool bestEffort = false,
   }) {
+    final completer = Completer<List<TicketSummary>>();
     if (_refreshInFlight) {
+      _batchIncludeArchived = _batchIncludeArchived || includeArchived;
       _queuedRefreshIncludeArchived =
-          (_queuedRefreshIncludeArchived ?? false) || includeArchived;
+          (_queuedRefreshIncludeArchived ?? false) ||
+          includeArchived ||
+          _batchIncludeArchived;
+      _queuedRefreshHasExplicit = _queuedRefreshHasExplicit || !bestEffort;
       _queuedRefreshRepo = repo;
-      return _activeRefreshFuture ?? Future.value(state.tickets);
+      _queuedRefreshWaiters.add((completer: completer, bestEffort: bestEffort));
+      return completer.future;
     }
     _refreshInFlight = true;
-    final future = _executeRefreshLoop(
-      initialRepo: repo,
-      initialIncludeArchived: includeArchived,
+    _batchIncludeArchived = includeArchived;
+    unawaited(
+      _executeRefreshLoop(
+        initialRepo: repo,
+        initialIncludeArchived: includeArchived,
+        initialHasExplicit: !bestEffort,
+        initialWaiters: [(completer: completer, bestEffort: bestEffort)],
+      ),
     );
-    _activeRefreshFuture = future;
-    return future;
+    return completer.future;
   }
 
-  Future<List<TicketSummary>> _executeRefreshLoop({
+  Future<void> _executeRefreshLoop({
     required TicketRepository initialRepo,
     required bool initialIncludeArchived,
+    required bool initialHasExplicit,
+    required List<({Completer<List<TicketSummary>> completer, bool bestEffort})>
+    initialWaiters,
   }) async {
     var activeRepo = initialRepo;
     var currentIncludeArchived = initialIncludeArchived;
-    Object? lastError;
-    StackTrace? lastStack;
+    var currentHasExplicit = initialHasExplicit;
+    var currentWaiters = initialWaiters;
     try {
       while (!isClosed) {
-        final epoch = _pushEpoch;
-        lastError = null;
-        lastStack = null;
+        _currentRefreshIncludeArchived = currentIncludeArchived;
+        final syncEpoch = _syncEpoch;
+        final resetEpoch = _resetEpoch;
+        Object? waveError;
+        StackTrace? waveStack;
         try {
           final fetched = await activeRepo.tickets(
             includeArchived: currentIncludeArchived,
           );
-          if (isClosed) break;
-          if (epoch == _pushEpoch) {
-            _storeTickets(fetched, includedArchived: currentIncludeArchived);
+          if (!isClosed) {
+            final stillValid = currentHasExplicit
+                ? resetEpoch == _resetEpoch
+                : syncEpoch == _syncEpoch;
+            if (stillValid) {
+              _storeTickets(fetched, includedArchived: currentIncludeArchived);
+            }
           }
         } catch (e, st) {
-          lastError = e;
-          lastStack = st;
+          waveError = e;
+          waveStack = st;
         }
+
+        final snapshot = state.tickets;
+        for (final w in currentWaiters) {
+          if (w.completer.isCompleted) continue;
+          if (waveError != null && !w.bestEffort) {
+            w.completer.completeError(
+              waveError,
+              waveStack ?? StackTrace.current,
+            );
+          } else {
+            w.completer.complete(snapshot);
+          }
+        }
+
+        if (isClosed) break;
         final nextIncludeArchived = _queuedRefreshIncludeArchived;
-        if (nextIncludeArchived == null) {
+        if (nextIncludeArchived == null && _queuedRefreshWaiters.isEmpty) {
           break;
         }
         _queuedRefreshIncludeArchived = null;
         activeRepo = _queuedRefreshRepo ?? activeRepo;
         _queuedRefreshRepo = null;
-        currentIncludeArchived = nextIncludeArchived || shouldIncludeArchived;
+        currentHasExplicit = _queuedRefreshHasExplicit;
+        _queuedRefreshHasExplicit = false;
+        currentWaiters = List.of(_queuedRefreshWaiters);
+        _queuedRefreshWaiters.clear();
+        currentIncludeArchived =
+            _batchIncludeArchived ||
+            (nextIncludeArchived ?? false) ||
+            shouldIncludeArchived;
+        _batchIncludeArchived = currentIncludeArchived;
       }
-      if (lastError != null) {
-        Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
-      }
-      return state.tickets;
     } finally {
       _refreshInFlight = false;
+      _currentRefreshIncludeArchived = false;
+      _batchIncludeArchived = false;
       _queuedRefreshIncludeArchived = null;
+      _queuedRefreshHasExplicit = false;
       _queuedRefreshRepo = null;
-      _activeRefreshFuture = null;
+      final remaining = List.of(_queuedRefreshWaiters);
+      _queuedRefreshWaiters.clear();
+      for (final w in remaining) {
+        if (!w.completer.isCompleted) {
+          w.completer.complete(state.tickets);
+        }
+      }
     }
   }
 
@@ -821,7 +913,17 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     if (includedArchived != null) {
       _archivedLoaded = includedArchived;
     }
-    emit(_pruneSelection(state.copyWith(tickets: tickets)));
+    var nextTickets = tickets;
+    final pinnedId = _pinnedTicketId;
+    if (includedArchived != true &&
+        pinnedId != null &&
+        !tickets.any((t) => t.id == pinnedId)) {
+      final preserved = state.summaryById(pinnedId);
+      if (preserved != null) {
+        nextTickets = [...tickets, preserved];
+      }
+    }
+    emit(_pruneSelection(state.copyWith(tickets: nextTickets)));
   }
 
   /// Merges specifically fetched tickets (for example a ticket fetched via
@@ -846,10 +948,14 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   /// Skipped when a full list was written since that snapshot — the newer one
   /// is authoritative, and overwriting it could drop a just-created ticket the
   /// poll never saw.
-  void replaceTickets(List<TicketSummary> tickets, {int? ifVersion}) {
+  void replaceTickets(
+    List<TicketSummary> tickets, {
+    int? ifVersion,
+    bool? includedArchived,
+  }) {
     if (ifVersion != null && ifVersion != _listVersion) return;
     if (identical(tickets, state.tickets)) return;
-    _storeTickets(tickets);
+    _storeTickets(tickets, includedArchived: includedArchived ?? false);
   }
 
   /// Sets [ticketId]'s phase (and ended/archived metadata) so badges track a run

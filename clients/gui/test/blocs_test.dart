@@ -2798,6 +2798,237 @@ void main() {
       ]);
       expect(board.archivedLoaded, isTrue);
     });
+
+    test('opening an archived ticket outside Kanban/List hydrates summary and archiving an open ticket survives post-archive push refresh', () async {
+      final transport = FakeTransport(
+        initialTickets: const [
+          TicketSummary(
+            id: 'T-ACT-1',
+            shortName: 't-act-1',
+            title: 'Active work',
+            phase: TicketPhase.ended,
+          ),
+          TicketSummary(
+            id: 'T-ARC-1',
+            shortName: 't-arc-1',
+            title: 'Archived history',
+            phase: TicketPhase.archived,
+          ),
+        ],
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+      addTearDown(() async {
+        await detail.close();
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(conn, (s) => s.isConnected);
+      await board.refresh();
+      expect(board.shouldIncludeArchived, isFalse);
+      expect(board.state.summaryById('T-ARC-1'), isNull);
+
+      // 1. Opening an archived ticket when board does not have it hydrates via ticketIds.
+      detail.add(const TicketPanelOpened('T-ARC-1'));
+      final openedArchived = await _until(
+        detail,
+        (s) => s.openTicketId == 'T-ARC-1' && !s.isLoading,
+      );
+      expect(openedArchived.ticket?.id, 'T-ARC-1');
+      expect(openedArchived.ticket?.phase, TicketPhase.archived);
+      expect(
+        transport.ticketQueryLog.any(
+          (q) => q.ticketIds?.contains('T-ARC-1') == true,
+        ),
+        isTrue,
+      );
+
+      // Subsequent includeArchived: false push refresh preserves the pinned open archived ticket.
+      transport.emitHubChange('ticket', ticketId: 'T-ACT-1');
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(board.state.summaryById('T-ARC-1')?.phase, TicketPhase.archived);
+      expect(detail.state.ticket?.id, 'T-ARC-1');
+
+      // 2. Open active ticket T-ACT-1, archive it while shouldIncludeArchived == false,
+      // and verify post-archive hub.changed push refresh does not evict it.
+      detail.add(const TicketPanelOpened('T-ACT-1'));
+      await _until(detail, (s) => s.openTicketId == 'T-ACT-1' && !s.isLoading);
+
+      detail.add(const TicketArchiveRequested(ticketId: 'T-ACT-1'));
+      await _until(
+        detail,
+        (s) =>
+            s.lastActionOutcome?.kind == TicketActionKind.archive &&
+            s.lastActionOutcome?.succeeded == true,
+      );
+      expect(detail.state.ticket?.id, 'T-ACT-1');
+      expect(detail.state.ticket?.phase, TicketPhase.archived);
+
+      // Simulate hub.changed WS event arriving after archive with shouldIncludeArchived == false.
+      transport.emitHubChange('ticket', ticketId: 'T-ACT-1');
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(board.state.summaryById('T-ACT-1')?.phase, TicketPhase.archived);
+      expect(detail.state.ticket?.id, 'T-ACT-1');
+      expect(detail.state.ticket?.phase, TicketPhase.archived);
+    });
+
+    test('MainSessionBloc poll replaceTickets resets _archivedLoaded so returning to Kanban or searching is:archived refetches', () async {
+      final transport = FakeTransport(
+        initialTickets: const [
+          TicketSummary(
+            id: 'T-ACT-1',
+            shortName: 't-act-1',
+            title: 'Active work',
+            phase: TicketPhase.working,
+          ),
+          TicketSummary(
+            id: 'T-ARC-1',
+            shortName: 't-arc-1',
+            title: 'Archived history',
+            phase: TicketPhase.archived,
+          ),
+        ],
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+      final session = MainSessionBloc(
+        connection: conn,
+        board: board,
+        detail: detail,
+      );
+      addTearDown(() async {
+        await session.close();
+        await detail.close();
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(session, (s) => s.initialLoaded);
+
+      // Visit Kanban -> loads archived tickets.
+      board.setArchiveViewActive(true);
+      await _until(board, (s) => s.summaryById('T-ARC-1') != null);
+      expect(board.archivedLoaded, isTrue);
+
+      // Leave Kanban for Main Session -> archive view inactive.
+      board.setArchiveViewActive(false);
+
+      // Advance main-session conversation and run a poll -> fetches includeArchived: false
+      // and replaces board tickets, which must reset archivedLoaded to false.
+      transport.currentConversation.add(
+        const ConversationItemView(
+          id: 99,
+          speaker: 'router',
+          author: 'router',
+          text: 'new router reply',
+          at: 5000,
+        ),
+      );
+      final pollDone = Completer<void>();
+      session.add(MainSessionPolled(pollDone));
+      await pollDone.future;
+
+      expect(board.state.summaryById('T-ARC-1'), isNull);
+      expect(board.archivedLoaded, isFalse);
+
+      // Returning to Kanban must refetch with includeArchived: true.
+      board.setArchiveViewActive(true);
+      await _until(board, (s) => s.summaryById('T-ARC-1') != null);
+      expect(board.archivedLoaded, isTrue);
+      expect(transport.ticketQueryLog.last.includeArchived, isTrue);
+    });
+
+    test('coalesced refresh preserves explicit refresh across onSync, never downgrades in-flight true, isolates push errors, and scopes archive view owners', () async {
+      final firstGate = Completer<void>();
+      final transport = _ProgrammableTicketsTransport(
+        initialTickets: const [
+          TicketSummary(
+            id: 'T-ACT-1',
+            shortName: 't-act-1',
+            title: 'Active work',
+            phase: TicketPhase.working,
+          ),
+          TicketSummary(
+            id: 'T-ARC-1',
+            shortName: 't-arc-1',
+            title: 'Archived history',
+            phase: TicketPhase.archived,
+          ),
+        ],
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      addTearDown(() async {
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(conn, (s) => s.isConnected);
+
+      // 1. In-flight refresh(null, true) + queued refresh(null, false) + mid-flight onSync:
+      // must NOT drop explicit result on onSync and must NOT downgrade wave 2 to false.
+      transport.nextGates.add(firstGate);
+      final explicitTrue = board.refresh(null, true);
+      final queuedFalse = board.refresh(null, false);
+      // Bump _syncEpoch mid-flight via non-fresh ConnectionRefreshed.
+      conn.add(const ConnectionRefreshed());
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      firstGate.complete();
+      final results = await Future.wait([explicitTrue, queuedFalse]);
+      expect(results[0].any((t) => t.id == 'T-ARC-1'), isTrue);
+      expect(results[1].any((t) => t.id == 'T-ARC-1'), isTrue);
+      expect(board.state.summaryById('T-ARC-1'), isNotNull);
+      expect(transport.ticketQueryLog.every((q) => q.includeArchived), isTrue);
+
+      // 2. Best-effort push error on wave 2 must NOT leak to explicit wave 1 caller.
+      final wave1Gate = Completer<void>();
+      transport.nextGates.add(wave1Gate);
+      transport.failCallIndices.add(transport.callCount + 1);
+      final explicitOk = board.refresh(null, false);
+      transport.emitHubChange('ticket', ticketId: 'T-ACT-1');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      wave1Gate.complete();
+      final okResult = await explicitOk;
+      expect(okResult.map((t) => t.id), contains('T-ACT-1'));
+
+      // 3. Owner-scoped setArchiveViewActive: outgoing owner dispose does not clobber incoming.
+      final outgoingOwner = Object();
+      final incomingOwner = Object();
+      board.setArchiveViewActive(true, owner: outgoingOwner);
+      board.setArchiveViewActive(true, owner: incomingOwner);
+      board.setArchiveViewActive(false, owner: outgoingOwner);
+      expect(board.shouldIncludeArchived, isTrue);
+      board.setArchiveViewActive(false, owner: incomingOwner);
+      expect(board.shouldIncludeArchived, isFalse);
+    });
   });
 }
 
@@ -3076,6 +3307,33 @@ class _GatedTicketsTransport extends FakeTransport {
     if (!_gatedOnce) {
       _gatedOnce = true;
       await firstGate.future;
+    }
+    return super.tickets(
+      includeArchived: includeArchived,
+      ticketIds: ticketIds,
+    );
+  }
+}
+
+class _ProgrammableTicketsTransport extends FakeTransport {
+  final List<Completer<void>> nextGates = [];
+  final Set<int> failCallIndices = {};
+  int callCount = 0;
+
+  _ProgrammableTicketsTransport({super.initialTickets});
+
+  @override
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
+    final callIdx = callCount++;
+    if (nextGates.isNotEmpty) {
+      final gate = nextGates.removeAt(0);
+      await gate.future;
+    }
+    if (failCallIndices.contains(callIdx)) {
+      throw const SuperAgentApiException(503, 'transient push failure');
     }
     return super.tickets(
       includeArchived: includeArchived,

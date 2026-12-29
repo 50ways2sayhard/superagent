@@ -1248,6 +1248,67 @@ void main() {
         TicketPhase.archived,
       );
     });
+
+    test('reconcile hydrates missing archived tickets via ticketIds instead of pruning persisted routerHistory on reconnect', () async {
+      final activeTicket = _workingTicket('T-ACTIVE-1');
+      const archivedTicket = TicketSummary(
+        id: 'T-ARCHIVED-1',
+        shortName: 't-archived-1',
+        title: 'Archived router history ticket',
+        phase: TicketPhase.archived,
+      );
+      final stored = [
+        const RouterChatEntry(
+          requestId: 'req-0',
+          triggerId: 'gui:instruct:req-0',
+          text: 'ask 0',
+          disposition: 'queued',
+          ticketId: 'T-ACTIVE-1',
+          replyPreview: 'working on it',
+          at: 1000,
+        ),
+        const RouterChatEntry(
+          requestId: 'req-1',
+          triggerId: 'gui:instruct:req-1',
+          text: 'ask 1',
+          disposition: 'queued',
+          ticketId: 'T-ARCHIVED-1',
+          replyPreview: 'final archived reply',
+          at: 1001,
+        ),
+        const RouterChatEntry(
+          requestId: 'req-2',
+          triggerId: 'gui:instruct:req-2',
+          text: 'ask 2',
+          disposition: 'queued',
+          ticketId: 'T-DELETED-404',
+          replyPreview: 'gone after db reset',
+          at: 1002,
+        ),
+      ];
+
+      final transport = _TrackedUpdatesTransport()
+        ..currentTickets = [activeTicket, archivedTicket];
+
+      final sync = RouterSync();
+      final repo = TransportTicketRepository(transport);
+      // Simulate _MainSessionSynced with includeArchived: false (only activeTicket in tickets).
+      final reconciled = await sync.reconcile(repo, stored, [
+        activeTicket,
+      ], const {});
+
+      expect(transport.ticketsCallCount, 1);
+      expect(
+        transport.ticketQueryLog.single.ticketIds,
+        containsAll(['T-ARCHIVED-1', 'T-DELETED-404']),
+      );
+      expect(transport.ticketQueryLog.single.includeArchived, isFalse);
+      // Active and archived cards are preserved; truly deleted ticket is pruned.
+      expect(reconciled.history.map((e) => e.ticketId).toList(), [
+        'T-ACTIVE-1',
+        'T-ARCHIVED-1',
+      ]);
+    });
   });
 }
 

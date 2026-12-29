@@ -812,7 +812,22 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Emitter<TicketDetailState> emit, {
     Map<String, dynamic>? assigneeHint,
   }) async {
-    final loaded = await _loadTicket(client, ticketId);
+    final needsSummaryHydration = _board.state.summaryById(ticketId) == null;
+    TicketSummary? hydratedSummary;
+    final loadedFuture = _loadTicket(client, ticketId);
+    final summaryFuture = needsSummaryHydration
+        ? client
+              .tickets(ticketIds: [ticketId])
+              .then<TicketSummary?>(
+                (list) => list.isNotEmpty ? list.first : null,
+                onError: (_, _) => null,
+              )
+        : Future<TicketSummary?>.value(null);
+    final loaded = await loadedFuture;
+    hydratedSummary = await summaryFuture;
+    if (hydratedSummary != null && !isClosed) {
+      _board.upsertTickets([hydratedSummary]);
+    }
     _inputsCursors[ticketId] = inputCursorFor(loaded.inputs);
     _board.mergeActivities(ticketId, loaded.activity, replace: true);
     final assignee = assigneeHint ?? loaded.assignee;
@@ -829,12 +844,15 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       ),
     );
     if (state.openTicketId != ticketId) return;
+    final resolvedTicket = _board.state.byId(ticketId) ?? hydratedSummary;
     final runArchiveAssignmentId = _findRunArchiveToFetch(
       loaded.trace,
       state.runDetails,
     );
     emit(
       state.copyWith(
+        ticket: resolvedTicket,
+        clearTicket: resolvedTicket == null,
         messages: loaded.msgs,
         inputs: loaded.inputs,
         activity: loaded.activity,
@@ -858,11 +876,13 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final switching = ticketId != state.openTicketId;
     if (switching) _invalidateRunArchiveFetches();
+    _board.setPinnedTicketId(ticketId);
     final cached = switching ? _readCachedSnapshot(ticketId) : null;
+    final initialTicket = _board.state.byId(ticketId);
     emit(
       TicketDetailState(
         openTicketId: ticketId,
-        ticket: _board.state.byId(ticketId),
+        ticket: initialTicket,
         messages: switching ? (cached?.messages ?? const []) : state.messages,
         inputs: switching ? (cached?.inputs ?? const []) : state.inputs,
         activity: switching ? (cached?.activity ?? const []) : state.activity,
@@ -880,7 +900,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
         globalDeliverablesError: state.globalDeliverablesError,
         why: switching ? cached?.why : state.why,
-        isLoading: switching ? cached == null : state.messages.isEmpty,
+        isLoading:
+            initialTicket == null ||
+            (switching ? cached == null : state.messages.isEmpty),
         submittedFeedbackLabels: switching
             ? const {}
             : state.submittedFeedbackLabels,
@@ -915,6 +937,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Emitter<TicketDetailState> emit,
   ) {
     _invalidateRunArchiveFetches();
+    _board.setPinnedTicketId(null);
     emit(
       TicketDetailState(
         globalDeliverables: state.globalDeliverables,
@@ -1172,16 +1195,19 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         if (state.openTicketId == event.ticketId)
           _reload(active, event.ticketId, emit),
       ]);
+      TicketSummary? archivedSummary;
       if (state.openTicketId == event.ticketId &&
-          _board.state.summaryById(event.ticketId) == null) {
+          _board.state.summaryById(event.ticketId)?.phase.isArchived != true) {
         final fetched = await active.tickets(ticketIds: [event.ticketId]);
         if (!isClosed && fetched.isNotEmpty) {
           _board.upsertTickets(fetched);
+          archivedSummary = _board.state.byId(event.ticketId) ?? fetched.first;
         }
       }
       _connection.clearError();
       emit(
         state.copyWith(
+          ticket: archivedSummary,
           actionOutcomeNonce: state.actionOutcomeNonce + 1,
           lastActionOutcome: TicketActionOutcome.success(
             kind: TicketActionKind.archive,
@@ -1412,6 +1438,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
 
   void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {
     _invalidateRunArchiveFetches();
+    _board.setPinnedTicketId(null);
     _snapshotCache.clear();
     _inputsCursors.clear();
     emit(TicketDetailState(actionOutcomeNonce: state.actionOutcomeNonce));
@@ -1629,6 +1656,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
 
   @override
   Future<void> close() async {
+    _board.setPinnedTicketId(null);
     _snapshotCache.clear();
     _inputsCursors.clear();
     await _sync.dispose();

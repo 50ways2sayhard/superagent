@@ -336,10 +336,18 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                     control: FTextFieldControl.managed(
                                       controller: _controller,
                                       onChange: (value) {
+                                        final nextQuery = value.text;
                                         setState(() {
-                                          _query = value.text;
+                                          _query = nextQuery;
                                           _selectedIndex = 0;
                                         });
+                                        final trimmed = nextQuery.trim();
+                                        if (trimmed.isNotEmpty &&
+                                            !trimmed.startsWith('>')) {
+                                          context
+                                              .read<TicketBoardCubit?>()
+                                              ?.ensureArchivedLoaded();
+                                        }
                                         _scrollSelectedIntoView();
                                       },
                                     ),
