@@ -109,19 +109,37 @@ class _PluginsStageState extends State<PluginsStage> {
     }
   }
 
-  void _handleDisableAll(BuildContext context, List<PluginListEntry> entries) {
+  Future<void> _handleDisableAll(
+    BuildContext context,
+    List<PluginListEntry> entries,
+  ) async {
+    final confirmedIds = {
+      for (final entry in entries)
+        if (entry.config case final cfg? when cfg.enabled) cfg.id,
+    };
+    if (confirmedIds.isEmpty) return;
     final govBloc = context.read<GovernanceBloc>();
-    var count = 0;
-    for (final entry in entries) {
-      final cfg = entry.config;
-      if (cfg != null && cfg.enabled) {
-        count += 1;
-        govBloc.add(
-          GovernanceIntegrationSaved(integration: cfg.copyWith(enabled: false)),
-        );
-      }
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '停用全部插件？',
+      description: '将停用当前已启用的 ${confirmedIds.length} 个插件，相关事件监听与消息接入将被中断。确认继续？',
+      confirmLabel: '确认停用',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    final freshTargets = govBloc.state.integrations
+        .where(
+          (item) =>
+              !item.isMcp && item.enabled && confirmedIds.contains(item.id),
+        )
+        .toList();
+    if (freshTargets.isEmpty) return;
+    for (final cfg in freshTargets) {
+      govBloc.add(
+        GovernanceIntegrationSaved(integration: cfg.copyWith(enabled: false)),
+      );
     }
-    _feedback.trackDisableAll(count);
+    _feedback.trackDisableAll(freshTargets.length);
   }
 
   Future<void> _handleRunSetup(

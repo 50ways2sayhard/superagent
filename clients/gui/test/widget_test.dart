@@ -9187,10 +9187,13 @@ void main() {
         );
         expect(find.textContaining('1. '), findsOneWidget);
 
-        // Trigger run-now from list tile.
+        // Trigger run-now from list tile and confirm dialog.
         await tester.tap(
           find.byKey(const Key('shell.cron.runNow.daily-digest')),
         );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('cron/run-now:daily-digest'));
 

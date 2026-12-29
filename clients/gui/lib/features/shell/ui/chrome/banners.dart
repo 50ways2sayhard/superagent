@@ -6,6 +6,7 @@ import '../../../connect/state/connection_bloc.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/live_status_region.dart';
 
@@ -448,11 +449,23 @@ class HubUnreachableBanner extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             onPress: conn.checkingHealth
                 ? null
-                : () {
-                    onActionTriggered?.call();
-                    context.read<ConnectionBloc>().add(
-                      const LocalHubRestartRequested(),
+                : () async {
+                    final bloc = context.read<ConnectionBloc>();
+                    if (conn.localInspection?.running == false) {
+                      onActionTriggered?.call();
+                      bloc.add(const LocalHubRestartRequested());
+                      return;
+                    }
+                    final confirmed = await showConfirmActionDialog(
+                      context,
+                      title: '重启本机 SuperAgent 服务？',
+                      description: '若本机服务仍在运行，重启将中断正在执行的工单与 Agent 进程，并短暂断开与本机 Hub 的连接。确认继续？',
+                      confirmLabel: '确认重启',
+                      destructive: true,
                     );
+                    if (!confirmed || !context.mounted) return;
+                    onActionTriggered?.call();
+                    bloc.add(const LocalHubRestartRequested());
                   },
             child: const Text('重启本机服务'),
           ),
@@ -641,6 +654,7 @@ class MainSessionDegradedBanner extends StatelessWidget {
 class WorkspaceReadinessBanner extends StatelessWidget {
   final bool missingProjects;
   final bool missingExecutors;
+  final bool executorsNeedLogin;
   final bool isAdmin;
   final VoidCallback onOpenSetup;
   final VoidCallback onDismiss;
@@ -649,6 +663,7 @@ class WorkspaceReadinessBanner extends StatelessWidget {
     super.key,
     required this.missingProjects,
     required this.missingExecutors,
+    this.executorsNeedLogin = false,
     required this.isAdmin,
     required this.onOpenSetup,
     required this.onDismiss,
@@ -657,14 +672,24 @@ class WorkspaceReadinessBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    final baseMessage = switch ((missingProjects, missingExecutors)) {
-      (true, true) => '工作区尚未配置项目仓库与本机执行器，完成配置后即可自动派发任务。',
-      (true, false) => '工作区尚未添加项目仓库，添加后即可在项目上下文中推进任务。',
-      (false, true) => '工作区尚未配置本机执行器，启用后即可自动执行代码任务。',
-      (false, false) => '',
+    final baseMessage = switch ((
+      missingProjects,
+      missingExecutors,
+      executorsNeedLogin,
+    )) {
+      (true, true, _) => '工作区尚未配置项目仓库与本机执行器，完成配置后即可自动派发任务。',
+      (true, false, true) => '工作区尚未添加项目仓库，且已配置的本机 CLI 尚未登录，完成后即可自动派发任务。',
+      (true, false, false) => '工作区尚未添加项目仓库，添加后即可在项目上下文中推进任务。',
+      (false, true, _) => '工作区尚未配置本机执行器，启用后即可自动执行代码任务。',
+      (false, false, true) => '已配置本机执行器，但尚无已登录的本机 CLI，请先完成 CLI 登录。',
+      (false, false, false) => '',
     };
     final message = isAdmin ? baseMessage : '$baseMessage（需由管理员配置）';
-    final actionLabel = missingProjects ? '新建项目' : '配置执行器';
+    final actionLabel = missingProjects
+        ? '新建项目'
+        : executorsNeedLogin
+        ? '去登录 CLI'
+        : '配置执行器';
 
     return ShellStatusBanner(
       containerKey: const Key('shell.workspaceReadinessBanner'),

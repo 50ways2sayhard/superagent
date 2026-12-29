@@ -24,7 +24,28 @@ typedef ModalOverlayFocusTrapBuilder = Widget Function(Widget child);
 ///   internal [FocusScopeNode], handles `Escape` dismissal, and restores focus
 ///   on close when [restoreFocusOnClose] is `true` and the opener node is still
 ///   mounted and focusable.
+class _ModalOverlayBackgroundScope extends InheritedWidget {
+  final bool blocked;
+
+  const _ModalOverlayBackgroundScope({
+    required this.blocked,
+    required super.child,
+  });
+
+  @override
+  bool updateShouldNotify(_ModalOverlayBackgroundScope oldWidget) =>
+      oldWidget.blocked != blocked;
+}
+
 class ModalOverlayShell extends StatefulWidget {
+  /// Returns `true` when an ancestor [ModalOverlayShell] is actively blocking
+  /// background interaction (e.g. Quick Search or an overlay Dock pane).
+  static bool isBackgroundBlockedOf(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<_ModalOverlayBackgroundScope>();
+    return scope?.blocked ?? false;
+  }
+
   final bool active;
   final String debugLabel;
   final VoidCallback? onDismiss;
@@ -189,6 +210,8 @@ class _ModalOverlayShellState extends State<ModalOverlayShell> {
         widget.scrimColor ??
         Colors.black.withValues(alpha: isDark ? 0.56 : 0.34);
 
+    final backgroundBlocked =
+        shouldBlock || ModalOverlayShell.isBackgroundBlockedOf(context);
     Widget background = widget.child;
     if (widget.blockBackground) {
       background = ExcludeSemantics(
@@ -198,7 +221,10 @@ class _ModalOverlayShellState extends State<ModalOverlayShell> {
           child: Focus(
             canRequestFocus: false,
             descendantsAreFocusable: !shouldBlock,
-            child: background,
+            child: _ModalOverlayBackgroundScope(
+              blocked: backgroundBlocked,
+              child: background,
+            ),
           ),
         ),
       );

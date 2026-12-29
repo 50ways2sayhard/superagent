@@ -685,7 +685,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                '环境变量与目标工作区列表通过 SA_HOOK_CONTEXT_FILE 传入脚本。',
+                                '通过 /bin/sh -c 执行；推荐一行调用项目内脚本，上下文通过 SA_HOOK_CONTEXT_FILE 与 SA_VAR_* 传入。',
                                 style: theme.typography.body.xs.copyWith(
                                   color: tokens.textTertiary,
                                   fontSize: 11.5,
