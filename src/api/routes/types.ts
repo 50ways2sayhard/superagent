@@ -303,7 +303,7 @@ export interface ClientApiDeps {
   readPluginInstallLog?(
     id: string,
     opts?: { tailBytes?: number },
-  ): {
+  ): Promise<{
     ok: boolean
     status?: number
     error?: string
@@ -311,7 +311,7 @@ export interface ClientApiDeps {
     logPath?: string
     content: string
     truncated: boolean
-  }
+  }>
   beginIntegrationAuth?(input: {
     id: string
     mode?: IntegrationAuthMode

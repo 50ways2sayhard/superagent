@@ -4,19 +4,21 @@
 // Zero `hub` imports so adapters, CLI, and API stay cleanly layered (ADR-0001).
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import {
-  appendFileSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+  access,
+  appendFile,
+  copyFile,
+  cp,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { expandHome } from '../../../config/path.ts'
@@ -40,8 +42,8 @@ import {
 } from '../../../protocol/extension.ts'
 import { PluginProcessClient } from './client.ts'
 import {
-  loadPluginManifest,
-  readPluginInstallMetadata,
+  loadPluginManifestAsync,
+  readPluginInstallMetadataAsync,
   resolvePluginEntryDir,
 } from './discovery.ts'
 import {
@@ -133,26 +135,53 @@ export function parsePluginSourceSpec(
   return { kind: 'local', raw, path: expanded }
 }
 
-export function computePluginChecksum(dir: string): string {
+async function pathExists(p: string): Promise<boolean> {
+  try {
+    await access(p)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function isDirectory(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+async function isFile(p: string): Promise<boolean> {
+  try {
+    return (await stat(p)).isFile()
+  } catch {
+    return false
+  }
+}
+
+export async function computePluginChecksum(dir: string): Promise<string> {
   const hash = createHash('sha256')
-  const walk = (cur: string, relBase: string) => {
-    const entries = readdirSync(cur).sort((a, b) => a.localeCompare(b))
+  const walk = async (cur: string, relBase: string): Promise<void> => {
+    const entries = (await readdir(cur)).sort((a, b) => a.localeCompare(b))
     for (const name of entries) {
       if (SKIP_CHECKSUM_NAMES.has(name)) continue
       const full = join(cur, name)
       const rel = relBase ? `${relBase}/${name}` : name
-      const st = statSync(full)
+      const st = await stat(full)
       if (st.isDirectory()) {
         hash.update(`D:${rel}\0`)
-        walk(full, rel)
+        await walk(full, rel)
       } else if (st.isFile()) {
         hash.update(`F:${rel}\0`)
-        hash.update(readFileSync(full))
+        for await (const chunk of createReadStream(full)) {
+          hash.update(chunk)
+        }
         hash.update('\0')
       }
     }
   }
-  walk(dir, '')
+  await walk(dir, '')
   return `sha256:${hash.digest('hex')}`
 }
 
@@ -212,22 +241,22 @@ function formatLogBlock(step: PluginStepExecutionLog): string {
   return `${lines.join('\n')}\n`
 }
 
-function hasManifest(dir: string): boolean {
-  return existsSync(join(dir, 'plugin.yaml')) || existsSync(join(dir, 'plugin.yml'))
+async function hasManifest(dir: string): Promise<boolean> {
+  return (await pathExists(join(dir, 'plugin.yaml'))) || (await pathExists(join(dir, 'plugin.yml')))
 }
 
-function findUnwrappedPackageDir(extractRoot: string): string {
-  if (hasManifest(extractRoot)) return extractRoot
-  const entries = readdirSync(extractRoot).filter((n) => n !== '__MACOSX' && !n.startsWith('.'))
+async function findUnwrappedPackageDir(extractRoot: string): Promise<string> {
+  if (await hasManifest(extractRoot)) return extractRoot
+  const entries = (await readdir(extractRoot)).filter((n) => n !== '__MACOSX' && !n.startsWith('.'))
   if (entries.length === 1) {
     const candidate = join(extractRoot, entries[0])
-    if (statSync(candidate).isDirectory() && hasManifest(candidate)) return candidate
+    if ((await isDirectory(candidate)) && (await hasManifest(candidate))) return candidate
   }
   return extractRoot
 }
 
-function copyFilteredPluginDir(srcDir: string, destDir: string): void {
-  cpSync(srcDir, destDir, {
+async function copyFilteredPluginDir(srcDir: string, destDir: string): Promise<void> {
+  await cp(srcDir, destDir, {
     recursive: true,
     filter: (src) => {
       const name = src.split(/[\\/]/).pop() ?? ''
@@ -236,8 +265,8 @@ function copyFilteredPluginDir(srcDir: string, destDir: string): void {
   })
 }
 
-function writeInstallMeta(entryDir: string, meta: PluginInstallMetadata): void {
-  writeFileSync(join(entryDir, 'install.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
+async function writeInstallMeta(entryDir: string, meta: PluginInstallMetadata): Promise<void> {
+  await writeFile(join(entryDir, 'install.json'), `${JSON.stringify(meta, null, 2)}\n`, 'utf8')
 }
 
 export class PluginConfirmationRequiredError extends Error {
@@ -281,18 +310,18 @@ export class PluginInstaller {
     this.log = opts.log
   }
 
-  private stagingBaseDir(): string {
+  private async stagingBaseDir(): Promise<string> {
     const dir = join(this.pluginsDir, '.staging')
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    await mkdir(dir, { recursive: true, mode: 0o700 })
     return dir
   }
 
-  private makeTempDir(prefix: string): string {
+  private async makeTempDir(prefix: string): Promise<string> {
     const dir = join(
-      this.stagingBaseDir(),
+      await this.stagingBaseDir(),
       `${prefix}-${this.now()}-${Math.random().toString(36).slice(2, 8)}`,
     )
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    await mkdir(dir, { recursive: true, mode: 0o700 })
     return dir
   }
 
@@ -302,18 +331,18 @@ export class PluginInstaller {
     cleanupDirs: string[],
   ): Promise<string> {
     if (spec.kind === 'local') {
-      if (!existsSync(spec.path) || !statSync(spec.path).isDirectory()) {
+      if (!(await isDirectory(spec.path))) {
         throw new Error(`plugin source directory does not exist: ${spec.path}`)
       }
-      copyFilteredPluginDir(spec.path, targetDir)
+      await copyFilteredPluginDir(spec.path, targetDir)
       return targetDir
     }
 
     if (spec.kind === 'tarball') {
-      if (!existsSync(spec.path) || !statSync(spec.path).isFile()) {
+      if (!(await isFile(spec.path))) {
         throw new Error(`plugin archive does not exist: ${spec.path}`)
       }
-      const extractDir = this.makeTempDir('extract')
+      const extractDir = await this.makeTempDir('extract')
       cleanupDirs.push(extractDir)
       const res = await this.execCmd('tar', ['-xzf', spec.path, '-C', extractDir], {
         env: this.env,
@@ -324,16 +353,16 @@ export class PluginInstaller {
           `failed to extract archive "${spec.path}": ${res.stderr || res.stdout || `exit ${res.exitCode}`}`,
         )
       }
-      const pkgDir = findUnwrappedPackageDir(extractDir)
-      if (!hasManifest(pkgDir)) {
+      const pkgDir = await findUnwrappedPackageDir(extractDir)
+      if (!(await hasManifest(pkgDir))) {
         throw new Error(`archive "${spec.path}" does not contain plugin.yaml`)
       }
-      copyFilteredPluginDir(pkgDir, targetDir)
+      await copyFilteredPluginDir(pkgDir, targetDir)
       return targetDir
     }
 
     if (spec.kind === 'github') {
-      const cloneDir = this.makeTempDir('git')
+      const cloneDir = await this.makeTempDir('git')
       cleanupDirs.push(cloneDir)
       const url = `https://github.com/${spec.owner}/${spec.repo}.git`
       const args = [
@@ -351,15 +380,15 @@ export class PluginInstaller {
         )
       }
       const pkgDir = spec.subdir ? join(cloneDir, spec.subdir) : cloneDir
-      if (!existsSync(pkgDir) || !statSync(pkgDir).isDirectory() || !hasManifest(pkgDir)) {
+      if (!(await isDirectory(pkgDir)) || !(await hasManifest(pkgDir))) {
         throw new Error(`github source "${spec.raw}" does not contain plugin.yaml`)
       }
-      copyFilteredPluginDir(pkgDir, targetDir)
+      await copyFilteredPluginDir(pkgDir, targetDir)
       return targetDir
     }
 
     // npm: ALWAYS use `npm pack` (never `npm install`) so implicit postinstall scripts never run.
-    const packDir = this.makeTempDir('npm')
+    const packDir = await this.makeTempDir('npm')
     cleanupDirs.push(packDir)
     const packRes = await this.execCmd(
       'npm',
@@ -374,12 +403,12 @@ export class PluginInstaller {
         `failed to pack npm package "${spec.packageSpec}": ${packRes.stderr || packRes.stdout || `exit ${packRes.exitCode}`}`,
       )
     }
-    const tarballs = readdirSync(packDir).filter((f) => isTarballPath(f))
+    const tarballs = (await readdir(packDir)).filter((f) => isTarballPath(f))
     if (tarballs.length === 0) {
       throw new Error(`npm pack "${spec.packageSpec}" produced no archive`)
     }
     const tarballPath = join(packDir, tarballs[0])
-    const extractDir = this.makeTempDir('npm-extract')
+    const extractDir = await this.makeTempDir('npm-extract')
     cleanupDirs.push(extractDir)
     const tarRes = await this.execCmd('tar', ['-xzf', tarballPath, '-C', extractDir], {
       env: this.env,
@@ -390,11 +419,11 @@ export class PluginInstaller {
         `failed to extract npm archive "${tarballs[0]}": ${tarRes.stderr || tarRes.stdout}`,
       )
     }
-    const pkgDir = findUnwrappedPackageDir(extractDir)
-    if (!hasManifest(pkgDir)) {
+    const pkgDir = await findUnwrappedPackageDir(extractDir)
+    if (!(await hasManifest(pkgDir))) {
       throw new Error(`npm package "${spec.packageSpec}" does not contain plugin.yaml`)
     }
-    copyFilteredPluginDir(pkgDir, targetDir)
+    await copyFilteredPluginDir(pkgDir, targetDir)
     return targetDir
   }
 
@@ -495,43 +524,49 @@ export class PluginInstaller {
     }
   }
 
-  private appendInstallLogs(logPath: string, logs: readonly PluginStepExecutionLog[]): void {
+  private async appendInstallLogs(
+    logPath: string,
+    logs: readonly PluginStepExecutionLog[],
+  ): Promise<void> {
     if (logs.length === 0) return
     const text = logs.map(formatLogBlock).join('')
-    appendFileSync(logPath, text, 'utf8')
+    await appendFile(logPath, text, 'utf8')
   }
 
-  private loadExistingInfo(id: string): {
+  private async loadExistingInfo(id: string): Promise<{
     meta?: PluginInstallMetadata
     manifest?: InstalledPluginManifest
-  } {
+  }> {
     const destDir = join(this.pluginsDir, id)
-    if (!existsSync(destDir)) return {}
+    if (!(await pathExists(destDir))) return {}
     try {
-      return {
-        meta: readPluginInstallMetadata(destDir),
-        manifest: loadPluginManifest(destDir, {
+      const [meta, manifest] = await Promise.all([
+        readPluginInstallMetadataAsync(destDir),
+        loadPluginManifestAsync(destDir, {
           hubVersion: this.hubVersion,
           platform: this.platform,
           env: this.env,
           checkBinaries: false,
         }),
-      }
+      ])
+      return { meta, manifest }
     } catch {
       return {}
     }
   }
 
-  private buildPreview(
+  private async buildPreview(
     spec: PluginInstallSourceSpec,
     mode: PluginInstallMode,
     manifest: InstalledPluginManifest,
     compat: ReturnType<typeof checkPluginCompatibility>,
     prerequisites: PluginPrerequisiteStatus[],
-  ): PluginPreviewResult {
+  ): Promise<PluginPreviewResult> {
     const missingPrerequisites = prerequisites.filter((p) => p.status !== 'ok' && !p.optional)
-    const existing = this.loadExistingInfo(manifest.id)
-    const alreadyInstalled = existsSync(join(this.pluginsDir, manifest.id))
+    const [existing, alreadyInstalled] = await Promise.all([
+      this.loadExistingInfo(manifest.id),
+      pathExists(join(this.pluginsDir, manifest.id)),
+    ])
 
     return {
       plugin: {
@@ -566,17 +601,17 @@ export class PluginInstaller {
     try {
       let inspectDir: string
       if (spec.kind === 'local') {
-        if (!existsSync(spec.path) || !statSync(spec.path).isDirectory()) {
+        if (!(await isDirectory(spec.path))) {
           throw new Error(`plugin source directory does not exist: ${spec.path}`)
         }
         inspectDir = spec.path
       } else {
-        const stageDir = this.makeTempDir('preview')
+        const stageDir = await this.makeTempDir('preview')
         cleanupDirs.push(stageDir)
         inspectDir = await this.acquireToDir(spec, stageDir, cleanupDirs)
       }
 
-      const manifest = loadPluginManifest(inspectDir, {
+      const manifest = await loadPluginManifestAsync(inspectDir, {
         hubVersion: this.hubVersion,
         platform: this.platform,
         env: this.env,
@@ -591,10 +626,10 @@ export class PluginInstaller {
         platform: this.platform,
         exec: this.probeExec,
       })
-      return this.buildPreview(spec, mode, manifest, compat, prerequisites)
+      return await this.buildPreview(spec, mode, manifest, compat, prerequisites)
     } finally {
       for (const dir of cleanupDirs) {
-        rmSync(dir, { recursive: true, force: true })
+        await rm(dir, { recursive: true, force: true })
       }
     }
   }
@@ -617,7 +652,7 @@ export class PluginInstaller {
       throw new Error('link mode is only supported for local directories')
     }
 
-    mkdirSync(this.pluginsDir, { recursive: true, mode: 0o700 })
+    await mkdir(this.pluginsDir, { recursive: true, mode: 0o700 })
     const logs: PluginStepExecutionLog[] = []
     const cleanupDirs: string[] = []
     let backupDir: string | undefined
@@ -625,17 +660,17 @@ export class PluginInstaller {
     try {
       let workDir: string
       if (mode === 'link' && spec.kind === 'local') {
-        if (!existsSync(spec.path) || !statSync(spec.path).isDirectory()) {
+        if (!(await isDirectory(spec.path))) {
           throw new Error(`plugin source directory does not exist: ${spec.path}`)
         }
-        workDir = realpathSync(spec.path)
+        workDir = await realpath(spec.path)
       } else {
-        const stageDir = this.makeTempDir('install')
+        const stageDir = await this.makeTempDir('install')
         cleanupDirs.push(stageDir)
         workDir = await this.acquireToDir(spec, stageDir, cleanupDirs)
       }
 
-      const manifest = loadPluginManifest(workDir, {
+      const manifest = await loadPluginManifestAsync(workDir, {
         hubVersion: this.hubVersion,
         platform: this.platform,
         env: this.env,
@@ -651,7 +686,7 @@ export class PluginInstaller {
         exec: this.probeExec,
       })
       if (input.confirm) {
-        const preview = this.buildPreview(spec, mode, manifest, compat, prerequisites)
+        const preview = await this.buildPreview(spec, mode, manifest, compat, prerequisites)
         const approved = await input.confirm(preview)
         if (!approved) {
           throw new PluginConfirmationRequiredError(preview)
@@ -662,12 +697,12 @@ export class PluginInstaller {
       }
 
       const destDir = join(this.pluginsDir, manifest.id)
-      const destExists = existsSync(destDir)
+      const destExists = await pathExists(destDir)
       if (destExists && !input.force) {
         if (
           mode === 'managed' &&
           spec.kind === 'local' &&
-          realpathSync(spec.path) === realpathSync(destDir)
+          (await realpath(spec.path)) === (await realpath(destDir))
         ) {
           return {
             ok: true,
@@ -701,19 +736,19 @@ export class PluginInstaller {
 
       const selfCheck = input.skipSelfCheck ? undefined : await this.selfCheckPlugin(manifest)
       const now = this.now()
-      const prevMeta = destExists ? this.loadExistingInfo(manifest.id).meta : undefined
+      const prevMeta = destExists ? (await this.loadExistingInfo(manifest.id)).meta : undefined
 
       await input.onBeforeSwap?.(manifest.id)
 
       if (destExists) {
         backupDir = join(this.pluginsDir, `.backup-${manifest.id}-${now}`)
-        renameSync(destDir, backupDir)
+        await rename(destDir, backupDir)
       }
 
       try {
         if (mode === 'link') {
-          mkdirSync(destDir, { recursive: true, mode: 0o700 })
-          writeInstallMeta(destDir, {
+          await mkdir(destDir, { recursive: true, mode: 0o700 })
+          await writeInstallMeta(destDir, {
             mode: 'link',
             sourceDir: workDir,
             source: spec.raw,
@@ -722,11 +757,11 @@ export class PluginInstaller {
             updatedAt: now,
           })
         } else {
-          const checksum = computePluginChecksum(workDir)
-          renameSync(workDir, destDir)
+          const checksum = await computePluginChecksum(workDir)
+          await rename(workDir, destDir)
           const idx = cleanupDirs.indexOf(workDir)
           if (idx >= 0) cleanupDirs.splice(idx, 1)
-          writeInstallMeta(destDir, {
+          await writeInstallMeta(destDir, {
             mode: 'managed',
             source: spec.raw,
             ...(manifest.version ? { version: manifest.version } : {}),
@@ -737,24 +772,23 @@ export class PluginInstaller {
         }
 
         const logPath = join(destDir, 'install.log')
-        if (backupDir && existsSync(join(backupDir, 'install.log'))) {
+        if (backupDir) {
           try {
-            const oldLog = readFileSync(join(backupDir, 'install.log'), 'utf8')
-            writeFileSync(logPath, oldLog, 'utf8')
+            await copyFile(join(backupDir, 'install.log'), logPath)
           } catch {
-            // ignore
+            // ignore missing or unreadable prior install.log
           }
         }
-        this.appendInstallLogs(logPath, logs)
+        await this.appendInstallLogs(logPath, logs)
 
         await input.onAfterSwap?.(manifest.id)
 
-        if (backupDir && existsSync(backupDir)) {
-          rmSync(backupDir, { recursive: true, force: true })
+        if (backupDir && (await pathExists(backupDir))) {
+          await rm(backupDir, { recursive: true, force: true })
           backupDir = undefined
         }
 
-        const installed = loadPluginManifest(destDir, {
+        const installed = await loadPluginManifestAsync(destDir, {
           hubVersion: this.hubVersion,
           platform: this.platform,
           env: this.env,
@@ -768,14 +802,14 @@ export class PluginInstaller {
           ...(destExists ? { updated: true } : {}),
           prerequisites,
           logs,
-          ...(existsSync(logPath) ? { installLogPath: logPath } : {}),
+          ...((await pathExists(logPath)) ? { installLogPath: logPath } : {}),
           ...(selfCheck ? { selfCheck } : {}),
         }
       } catch (swapErr) {
         let rolledBack = false
-        if (backupDir && existsSync(backupDir)) {
-          rmSync(destDir, { recursive: true, force: true })
-          renameSync(backupDir, destDir)
+        if (backupDir && (await pathExists(backupDir))) {
+          await rm(destDir, { recursive: true, force: true })
+          await rename(backupDir, destDir)
           backupDir = undefined
           rolledBack = true
           try {
@@ -804,7 +838,7 @@ export class PluginInstaller {
       }
     } finally {
       for (const dir of cleanupDirs) {
-        rmSync(dir, { recursive: true, force: true })
+        await rm(dir, { recursive: true, force: true })
       }
     }
   }
@@ -845,7 +879,7 @@ export class PluginInstaller {
         if (!stepLog.ok && !p.optional) {
           return {
             ok: false,
-            failure: this.writeFailedInstallResult(
+            failure: await this.writeFailedInstallResult(
               destDir,
               manifest,
               mode,
@@ -877,7 +911,7 @@ export class PluginInstaller {
         if (!stepLog.ok) {
           return {
             ok: false,
-            failure: this.writeFailedInstallResult(
+            failure: await this.writeFailedInstallResult(
               destDir,
               manifest,
               mode,
@@ -893,23 +927,23 @@ export class PluginInstaller {
     return { ok: true, prerequisites }
   }
 
-  private writeFailedInstallResult(
+  private async writeFailedInstallResult(
     destDir: string,
     manifest: InstalledPluginManifest,
     mode: PluginInstallMode,
     prerequisites: PluginPrerequisiteStatus[],
     logs: PluginStepExecutionLog[],
     error: string,
-  ): PluginInstallResult {
+  ): Promise<PluginInstallResult> {
     let installLogPath: string | undefined
-    if (existsSync(destDir)) {
+    if (await pathExists(destDir)) {
       installLogPath = join(destDir, 'install.log')
-      this.appendInstallLogs(installLogPath, logs)
+      await this.appendInstallLogs(installLogPath, logs)
     } else {
       const failLogDir = join(this.pluginsDir, '.logs')
-      mkdirSync(failLogDir, { recursive: true, mode: 0o700 })
+      await mkdir(failLogDir, { recursive: true, mode: 0o700 })
       installLogPath = join(failLogDir, `${manifest.id}.install.log`)
-      this.appendInstallLogs(installLogPath, logs)
+      await this.appendInstallLogs(installLogPath, logs)
     }
     return {
       ok: false,
@@ -931,10 +965,10 @@ export class PluginInstaller {
     onReload?: (pluginId: string) => Promise<number | void> | void
   }): Promise<PluginInstallResult> {
     const { id, entryDir } = resolvePluginEntryDir(this.pluginsDir, input.id)
-    if (!existsSync(entryDir)) {
+    if (!(await pathExists(entryDir))) {
       throw new Error(`plugin "${id}" is not installed`)
     }
-    const manifest = loadPluginManifest(entryDir, {
+    const manifest = await loadPluginManifestAsync(entryDir, {
       hubVersion: this.hubVersion,
       platform: this.platform,
       env: this.env,
@@ -958,7 +992,7 @@ export class PluginInstaller {
     }
     const { prerequisites } = setupOutcome
 
-    this.appendInstallLogs(logPath, logs)
+    await this.appendInstallLogs(logPath, logs)
     const selfCheck = input.skipSelfCheck ? undefined : await this.selfCheckPlugin(manifest)
     const reloaded = await input.onReload?.(manifest.id)
     return {
@@ -969,7 +1003,7 @@ export class PluginInstaller {
       ...(typeof reloaded === 'number' ? { reloadedCount: reloaded } : {}),
       prerequisites,
       logs,
-      ...(existsSync(logPath) ? { installLogPath: logPath } : {}),
+      ...((await pathExists(logPath)) ? { installLogPath: logPath } : {}),
       ...(selfCheck ? { selfCheck } : {}),
     }
   }
@@ -986,10 +1020,10 @@ export class PluginInstaller {
     onAfterSwap?: (pluginId: string) => Promise<void> | void
   }): Promise<PluginInstallResult> {
     const { id, entryDir } = resolvePluginEntryDir(this.pluginsDir, input.id)
-    if (!existsSync(entryDir)) {
+    if (!(await pathExists(entryDir))) {
       throw new Error(`plugin "${id}" is not installed`)
     }
-    const meta = readPluginInstallMetadata(entryDir)
+    const meta = await readPluginInstallMetadataAsync(entryDir)
     const effectiveSource = input.source?.trim() || meta?.source
     if (meta?.mode === 'link' && !input.source?.trim()) {
       throw new Error(
@@ -1015,11 +1049,11 @@ export class PluginInstaller {
     })
   }
 
-  remove(input: {
+  async remove(input: {
     id: string
     force?: boolean
     findActiveIntegrations?: (pluginId: string, pluginDir: string) => string[]
-  }): PluginRemoveResult {
+  }): Promise<PluginRemoveResult> {
     let id: string
     let entryDir: string
     try {
@@ -1032,13 +1066,13 @@ export class PluginInstaller {
         id: input.id.trim().toLowerCase(),
       }
     }
-    if (!existsSync(entryDir)) {
+    if (!(await pathExists(entryDir))) {
       return { ok: false, status: 404, error: `plugin "${id}" is not installed`, id }
     }
     let mode: PluginInstallMode = 'managed'
     let pluginDir = entryDir
     try {
-      const meta = readPluginInstallMetadata(entryDir)
+      const meta = await readPluginInstallMetadataAsync(entryDir)
       if (meta) {
         mode = meta.mode
         if (meta.mode === 'link' && meta.sourceDir) {
@@ -1060,11 +1094,11 @@ export class PluginInstaller {
       }
     }
     // For link mode, ONLY remove the pointer directory under pluginsDir — never touch user sourceDir.
-    rmSync(entryDir, { recursive: true, force: true })
+    await rm(entryDir, { recursive: true, force: true })
     return { ok: true, id, mode, removedDir: entryDir }
   }
 
-  readInstallLog(idRaw: string, opts?: { tailBytes?: number }): PluginLogsResult {
+  async readInstallLog(idRaw: string, opts?: { tailBytes?: number }): Promise<PluginLogsResult> {
     let id: string
     let entryDir: string
     try {
@@ -1099,9 +1133,13 @@ export class PluginInstaller {
         truncated: false,
       }
     }
-    const logPath = existsSync(primary) ? primary : existsSync(fallback) ? fallback : undefined
+    const logPath = (await pathExists(primary))
+      ? primary
+      : (await pathExists(fallback))
+        ? fallback
+        : undefined
     if (!logPath) {
-      if (!existsSync(entryDir)) {
+      if (!(await pathExists(entryDir))) {
         return {
           ok: false,
           status: 404,
@@ -1114,11 +1152,31 @@ export class PluginInstaller {
       return { ok: true, id, content: '', truncated: false }
     }
     const tailBytes = Math.max(256, Math.min(opts?.tailBytes ?? DEFAULT_LOG_TAIL_BYTES, 256 * 1024))
-    const raw = readFileSync(logPath)
-    const truncated = raw.byteLength > tailBytes
-    const content = truncated
-      ? raw.subarray(raw.byteLength - tailBytes).toString('utf8')
-      : raw.toString('utf8')
-    return { ok: true, id, logPath, content, truncated }
+    const fh = await open(logPath, 'r')
+    try {
+      const { size } = await fh.stat()
+      if (size === 0) {
+        return { ok: true, id, logPath, content: '', truncated: false }
+      }
+      const truncated = size > tailBytes
+      const readLength = truncated ? tailBytes : size
+      const startOffset = Math.max(0, size - tailBytes)
+      const buf = Buffer.allocUnsafe(readLength)
+      let totalRead = 0
+      while (totalRead < readLength) {
+        const { bytesRead } = await fh.read(
+          buf,
+          totalRead,
+          readLength - totalRead,
+          startOffset + totalRead,
+        )
+        if (bytesRead === 0) break
+        totalRead += bytesRead
+      }
+      const content = buf.subarray(0, totalRead).toString('utf8')
+      return { ok: true, id, logPath, content, truncated }
+    } finally {
+      await fh.close()
+    }
   }
 }
