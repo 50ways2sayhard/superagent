@@ -148,7 +148,7 @@ function makeHub(opts?: {
   const db = new DatabaseSync(dbPath)
   hub.users.add('alice', { admin: true })
   hub.users.add('bob', { admin: false })
-  return { hub, db, session, workRoot, github }
+  return { hub, db, session, workRoot, github, runner }
 }
 
 function guiDirect(
@@ -652,21 +652,21 @@ test('C1 read-only tools: historical/archived ticket search & diagnostics, statu
   assert.equal(execProbe.ok, true)
 
   // sa_settings(get / list_models / list_skills)
-  const settingsRes = ctrl.settings(tid, { action: 'get' }) as {
+  const settingsRes = (await ctrl.settings(tid, { action: 'get' })) as {
     ok: boolean
     autoArchiveDays: number
   }
   assert.equal(settingsRes.ok, true)
   assert.equal(typeof settingsRes.autoArchiveDays, 'number')
 
-  const modelsRes = ctrl.settings(tid, { action: 'list_models' }) as {
+  const modelsRes = (await ctrl.settings(tid, { action: 'list_models' })) as {
     ok: boolean
     providers: { id: string }[]
   }
   assert.equal(modelsRes.ok, true)
   assert.equal(modelsRes.providers[0].id, 'anthropic')
 
-  const skillsRes = ctrl.settings(tid, { action: 'list_skills' }) as {
+  const skillsRes = (await ctrl.settings(tid, { action: 'list_skills' })) as {
     ok: boolean
     skills: unknown[]
   }
@@ -742,7 +742,7 @@ test('ticket control helpers: 501/404/403/409 mapping, reopen DB guard, and rece
         getAutoArchiveDays: () => 14,
         listCronJobs: () => [],
         listSkills: () => [],
-        readSkillFile: () => null,
+        readSkillFile: async () => null,
         proposals,
         ...overrides,
       })
@@ -988,4 +988,227 @@ test('ticket control helpers: 501/404/403/409 mapping, reopen DB guard, and rece
   } finally {
     db.close()
   }
+})
+
+test('sa_executors masks env in delete/upsert proposals, never stores plaintext in SQLite, and preserves env/budget/permission fields on upsert', async (t) => {
+  const secretVal = 'sk-control-plane-super-secret-999'
+  const { hub, db, session, runner } = makeHub()
+  t.after(async () => {
+    db.close()
+    await hub.close()
+  })
+
+  // Seed a profile with env secrets, budget caps, and permissionMode (not referenced by roles so delete works).
+  hub.setProfiles('alice', [
+    ...PROFILES,
+    {
+      id: 'claude-prod',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      model: 'claude-sonnet-4-5',
+      effort: 'medium',
+      permissionMode: 'acceptEdits',
+      maxConcurrent: 3,
+      maxCostUsd: 5.5,
+      maxTurns: 40,
+      env: {
+        ANTHROPIC_API_KEY: secretVal,
+        CUSTOM_BASE: 'https://gw.internal',
+      },
+    },
+  ])
+
+  hub.receive(guiDirect('alice', '管理执行器配置', 'req-exec-prop'))
+  const tid = (
+    db
+      .prepare(
+        "SELECT id FROM trigger WHERE disposition = 'queued' ORDER BY received_at DESC LIMIT 1",
+      )
+      .get() as { id: string }
+  ).id
+  const ctrl = session.engine.control!
+
+  // 1. Delete proposal must mask env in response AND in SQLite control_proposal table.
+  const delRes = (await ctrl.executors(tid, {
+    action: 'delete',
+    id: 'claude-prod',
+  })) as {
+    ok: boolean
+    status: string
+    proposalId: string
+    diff: { before: ProfileInfo; after: null }
+  }
+  assert.equal(delRes.ok, true)
+  assert.equal(delRes.status, 'proposal_created')
+  assert.equal(delRes.diff.before.env?.ANTHROPIC_API_KEY, '••••••••')
+  assert.ok(!JSON.stringify(delRes).includes(secretVal))
+
+  const delRow = db
+    .prepare('SELECT diff_json, payload_json FROM control_proposal WHERE id = ?')
+    .get(delRes.proposalId) as { diff_json: string; payload_json: string }
+  assert.ok(!delRow.diff_json.includes(secretVal), 'delete proposal diff_json leaked plaintext env')
+  assert.ok(
+    !delRow.payload_json.includes(secretVal),
+    'delete proposal payload_json leaked plaintext env',
+  )
+
+  // 2. Direct L1 upsert (changing effort) must preserve env, budget caps, and permissionMode.
+  const l1Res = (await ctrl.executors(tid, {
+    action: 'upsert',
+    id: 'claude-prod',
+    effort: 'high',
+  })) as { ok: boolean; status: string; profile: ProfileInfo }
+  assert.equal(l1Res.ok, true)
+  assert.equal(l1Res.status, 'applied')
+  assert.equal(l1Res.profile.effort, 'high')
+  assert.equal(l1Res.profile.env?.ANTHROPIC_API_KEY, '••••••••')
+  assert.ok(!JSON.stringify(l1Res).includes(secretVal))
+  const afterL1 = runner.profiles?.find((p) => p.id === 'claude-prod')
+  assert.ok(afterL1)
+  assert.equal(afterL1.effort, 'high')
+  assert.equal(afterL1.permissionMode, 'acceptEdits')
+  assert.equal(afterL1.maxConcurrent, 3)
+  assert.equal(afterL1.maxCostUsd, 5.5)
+  assert.equal(afterL1.maxTurns, 40)
+  assert.equal(afterL1.env?.ANTHROPIC_API_KEY, secretVal)
+
+  // 3. L2 proposal upsert (changing model) must mask env in diff, store no plaintext in SQLite,
+  //    and preserve env + budget caps + permissionMode when confirmed/applied.
+  const l2Res = (await ctrl.executors(tid, {
+    action: 'upsert',
+    id: 'claude-prod',
+    model: 'claude-opus-4-6',
+  })) as {
+    ok: boolean
+    status: string
+    proposalId: string
+    diff: { before: ProfileInfo; after: ProfileInfo }
+  }
+  assert.equal(l2Res.ok, true)
+  assert.equal(l2Res.status, 'proposal_created')
+  assert.equal(l2Res.diff.before.env?.ANTHROPIC_API_KEY, '••••••••')
+  assert.equal(l2Res.diff.after.env?.ANTHROPIC_API_KEY, '••••••••')
+  assert.ok(!JSON.stringify(l2Res).includes(secretVal))
+
+  const l2Row = db
+    .prepare('SELECT diff_json, payload_json FROM control_proposal WHERE id = ?')
+    .get(l2Res.proposalId) as { diff_json: string; payload_json: string }
+  assert.ok(!l2Row.diff_json.includes(secretVal), 'upsert proposal diff_json leaked plaintext env')
+  assert.ok(
+    !l2Row.payload_json.includes(secretVal),
+    'upsert proposal payload_json leaked plaintext env',
+  )
+
+  const confirmed = await ctrl.confirmProposal(l2Res.proposalId, { login: 'alice', admin: true })
+  assert.equal(confirmed.ok, true)
+  assert.ok(!JSON.stringify(confirmed).includes(secretVal))
+  const afterL2 = runner.profiles?.find((p) => p.id === 'claude-prod')
+  assert.ok(afterL2)
+  assert.equal(afterL2.model, 'claude-opus-4-6')
+  assert.equal(afterL2.permissionMode, 'acceptEdits')
+  assert.equal(afterL2.maxConcurrent, 3)
+  assert.equal(afterL2.maxCostUsd, 5.5)
+  assert.equal(afterL2.maxTurns, 40)
+  assert.equal(afterL2.env?.ANTHROPIC_API_KEY, secretVal)
+  assert.equal(afterL2.env?.CUSTOM_BASE, 'https://gw.internal')
+})
+
+test('sa_executors(upsert) strips incompatible permissionMode, sandboxPolicy, and piProvider when switching agent', async (t) => {
+  const { hub, db, session, runner } = makeHub()
+  t.after(async () => {
+    db.close()
+    await hub.close()
+  })
+
+  hub.setProfiles('alice', [
+    ...PROFILES,
+    {
+      id: 'switchable',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      model: 'claude-sonnet-4-5',
+      permissionMode: 'acceptEdits',
+      maxCostUsd: 4.0,
+      maxTurns: 25,
+    },
+  ])
+
+  hub.receive(guiDirect('alice', '切换执行器类型', 'req-exec-switch'))
+  const tid = (
+    db
+      .prepare(
+        "SELECT id FROM trigger WHERE disposition = 'queued' ORDER BY received_at DESC LIMIT 1",
+      )
+      .get() as { id: string }
+  ).id
+  const ctrl = session.engine.control!
+
+  // Switch claude_code (with permissionMode: 'acceptEdits') -> codex; confirm must pass validateProfiles().
+  const toCodex = (await ctrl.executors(tid, {
+    action: 'upsert',
+    id: 'switchable',
+    agent: 'codex',
+    providerName: 'openai',
+    model: 'o3',
+  })) as { ok: boolean; status: string; proposalId: string }
+  assert.equal(toCodex.ok, true)
+  assert.equal(toCodex.status, 'proposal_created')
+
+  const confirmedCodex = await ctrl.confirmProposal(toCodex.proposalId, {
+    login: 'alice',
+    admin: true,
+  })
+  assert.equal(confirmedCodex.ok, true)
+  const afterCodex = runner.profiles?.find((p) => p.id === 'switchable')
+  assert.ok(afterCodex)
+  assert.equal(afterCodex.agent, 'codex')
+  assert.equal(afterCodex.permissionMode, undefined)
+  assert.equal(afterCodex.maxCostUsd, 4.0)
+  assert.equal(afterCodex.maxTurns, 25)
+
+  // Seed sandboxPolicy on the codex profile, then switch codex -> pi (with piProvider) -> claude_code.
+  hub.setProfiles(
+    'alice',
+    (runner.profiles ?? []).map((p) =>
+      p.id === 'switchable' ? { ...p, sandboxPolicy: 'workspace-write' as const } : p,
+    ),
+  )
+  const toPi = (await ctrl.executors(tid, {
+    action: 'upsert',
+    id: 'switchable',
+    agent: 'pi',
+    providerName: 'corp-llm',
+    piProvider: 'openai-compat',
+    model: 'qwen-3',
+  })) as { ok: boolean; status: string; proposalId: string }
+  assert.equal(toPi.ok, true)
+  const confirmedPi = await ctrl.confirmProposal(toPi.proposalId, { login: 'alice', admin: true })
+  assert.equal(confirmedPi.ok, true)
+  const afterPi = runner.profiles?.find((p) => p.id === 'switchable')
+  assert.ok(afterPi)
+  assert.equal(afterPi.agent, 'pi')
+  assert.equal(afterPi.sandboxPolicy, undefined)
+  assert.equal(afterPi.piProvider, 'openai-compat')
+
+  const toClaude = (await ctrl.executors(tid, {
+    action: 'upsert',
+    id: 'switchable',
+    agent: 'claude_code',
+    providerName: 'anthropic',
+    model: 'claude-sonnet-4-5',
+  })) as { ok: boolean; status: string; proposalId: string }
+  assert.equal(toClaude.ok, true)
+  const confirmedClaude = await ctrl.confirmProposal(toClaude.proposalId, {
+    login: 'alice',
+    admin: true,
+  })
+  assert.equal(confirmedClaude.ok, true)
+  const afterClaude = runner.profiles?.find((p) => p.id === 'switchable')
+  assert.ok(afterClaude)
+  assert.equal(afterClaude.agent, 'claude_code')
+  assert.equal(afterClaude.piProvider, undefined)
 })

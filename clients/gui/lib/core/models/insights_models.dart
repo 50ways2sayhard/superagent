@@ -982,23 +982,35 @@ class DebugDoctorCheck extends Equatable {
   final String id;
   final String severity; // 'ok' | 'warn' | 'fail'
   final String summary;
+  final String? hint;
+  final Map<String, dynamic>? details;
 
   const DebugDoctorCheck({
     required this.id,
     required this.severity,
     required this.summary,
+    this.hint,
+    this.details,
   });
 
   factory DebugDoctorCheck.fromJson(Map<String, dynamic> json) {
+    final rawHint = (json['hint'] as String?)?.trim();
+    final rawDetails = json['details'];
+    Map<String, dynamic>? details;
+    if (rawDetails is Map && rawDetails.isNotEmpty) {
+      details = Map<String, dynamic>.from(rawDetails);
+    }
     return DebugDoctorCheck(
       id: json['id'] as String? ?? '',
       severity: json['severity'] as String? ?? 'ok',
       summary: json['summary'] as String? ?? '',
+      hint: rawHint == null || rawHint.isEmpty ? null : rawHint,
+      details: details,
     );
   }
 
   @override
-  List<Object?> get props => [id, severity, summary];
+  List<Object?> get props => [id, severity, summary, hint, details];
 }
 
 class DebugDoctorView extends Equatable {

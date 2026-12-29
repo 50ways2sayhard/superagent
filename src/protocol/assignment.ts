@@ -64,6 +64,9 @@ export interface AssignmentSpec {
   prompt: string
   context: ContextItem[]
   resumeRef?: string
+  // Prior persisted cumulative session cost for `resumeRef`, used after Runner/Hub restart
+  // to compute per-run cost delta for cumulative adapters (e.g. Claude Code).
+  priorSessionCostUsd?: number
   // Which of the Executor's Profiles Placement chose (workers.yaml `profiles:`, §8.4).
   profileId?: string
   // Capability class for this run (e.g. coder.high, reviewer.readonly).
@@ -423,6 +426,189 @@ export function assertNoPermissionArgConflicts(opts: {
   }
 }
 
+export const PROFILE_ENV_MASK = '••••••••'
+export const PROFILE_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+// Variables that would tie a child agent process to a parent agent session or leak Hub-internal
+// secrets/config. Shared with CliAgent.cleanEnv() and blocked in per-profile env.
+export const INHERITED_SESSION_VARS = [
+  'CLAUDECODE',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+  'CODEX_THREAD_ID',
+  'PI_SESSION_ID',
+  'SUPERAGENT_CONFIG',
+  'GITHUB_WEBHOOK_SECRET',
+] as const
+
+const BLOCKED_PROFILE_ENV_VARS = new Set<string>([
+  ...INHERITED_SESSION_VARS,
+  'LD_PRELOAD',
+  'NODE_OPTIONS',
+])
+
+export function isBlockedProfileEnvKey(key: string): boolean {
+  const upper = key.toUpperCase()
+  if (upper.startsWith('SA_')) return true
+  if (upper.startsWith('DYLD_')) return true
+  return BLOCKED_PROFILE_ENV_VARS.has(upper)
+}
+
+export function parseMaxConcurrent(raw: unknown, label: string): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+    throw new Error(`${label} must be a positive integer`)
+  }
+  return raw
+}
+
+export function parseMaxCostUsd(raw: unknown, label: string): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    throw new Error(`${label} must be a positive number`)
+  }
+  return raw
+}
+
+export function parseMaxTurns(raw: unknown, label: string): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined
+  if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
+    throw new Error(`${label} must be a positive integer`)
+  }
+  return raw
+}
+
+export function parseProfileEnv(raw: unknown, label: string): Record<string, string> | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`${label} must be a key-value map of strings`)
+  }
+  const out: Record<string, string> = {}
+  for (const [rawKey, rawVal] of Object.entries(raw as Record<string, unknown>)) {
+    if (rawKey !== rawKey.trim() || !PROFILE_ENV_KEY_RE.test(rawKey)) {
+      throw new Error(
+        `${label}: invalid environment variable name "${rawKey}" (must match ^[A-Za-z_][A-Za-z0-9_]*$ without leading/trailing whitespace)`,
+      )
+    }
+    if (isBlockedProfileEnvKey(rawKey)) {
+      throw new Error(
+        rawKey.toUpperCase().startsWith('SA_')
+          ? `${label}: environment variable "${rawKey}" uses reserved prefix SA_`
+          : `${label}: environment variable "${rawKey}" is restricted and cannot be configured in profile env`,
+      )
+    }
+    if (typeof rawVal !== 'string') {
+      throw new Error(`${label}.${rawKey} must be a string`)
+    }
+    out[rawKey] = rawVal
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+export function maskProfileEnv(env?: Record<string, string>): Record<string, string> | undefined {
+  if (!env) return undefined
+  const keys = Object.keys(env)
+  if (keys.length === 0) return undefined
+  const masked: Record<string, string> = {}
+  for (const k of keys) {
+    masked[k] = PROFILE_ENV_MASK
+  }
+  return masked
+}
+
+export function mergeMaskedProfileEnv(
+  incoming: Record<string, string> | undefined,
+  existing: Record<string, string> | undefined,
+  label: string,
+): Record<string, string> | undefined {
+  if (!incoming) return undefined
+  const out: Record<string, string> = {}
+  for (const [key, val] of Object.entries(incoming)) {
+    if (val === PROFILE_ENV_MASK) {
+      if (existing && Object.prototype.hasOwnProperty.call(existing, key)) {
+        out[key] = existing[key]
+      } else {
+        throw new Error(
+          `${label}: environment variable "${key}" cannot use the masked placeholder without an existing saved value`,
+        )
+      }
+    } else {
+      out[key] = val
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+export function extractAllClaudeMaxBudgetUsdArgs(args?: readonly string[]): string[] {
+  if (!args?.length) return []
+  const values: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '--max-budget-usd') {
+      values.push(args[i + 1] ?? '')
+      i++
+    } else if (token.startsWith('--max-budget-usd=')) {
+      values.push(token.slice('--max-budget-usd='.length))
+    }
+  }
+  return values
+}
+
+export function extractAllClaudeMaxTurnsArgs(args?: readonly string[]): string[] {
+  if (!args?.length) return []
+  const values: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '--max-turns') {
+      values.push(args[i + 1] ?? '')
+      i++
+    } else if (token.startsWith('--max-turns=')) {
+      values.push(token.slice('--max-turns='.length))
+    }
+  }
+  return values
+}
+
+export function extractClaudeMaxBudgetUsdArg(args?: readonly string[]): string | undefined {
+  const all = extractAllClaudeMaxBudgetUsdArgs(args)
+  return all.length > 0 ? all[all.length - 1] : undefined
+}
+
+export function extractClaudeMaxTurnsArg(args?: readonly string[]): string | undefined {
+  const all = extractAllClaudeMaxTurnsArgs(args)
+  return all.length > 0 ? all[all.length - 1] : undefined
+}
+
+export function assertNoBudgetArgConflicts(opts: {
+  label: string
+  agent: string
+  maxCostUsd?: number
+  maxTurns?: number
+  args?: readonly string[]
+}): void {
+  if (opts.agent !== 'claude_code') return
+  if (opts.maxCostUsd !== undefined) {
+    for (const argBudget of extractAllClaudeMaxBudgetUsdArgs(opts.args)) {
+      const parsed = Number(argBudget)
+      if (!argBudget.trim() || !Number.isFinite(parsed) || parsed !== opts.maxCostUsd) {
+        throw new Error(
+          `${opts.label}: max_cost_usd (${opts.maxCostUsd}) conflicts with --max-budget-usd${argBudget ? ` ${argBudget}` : ''} in args`,
+        )
+      }
+    }
+  }
+  if (opts.maxTurns !== undefined) {
+    for (const argTurns of extractAllClaudeMaxTurnsArgs(opts.args)) {
+      const parsed = Number(argTurns)
+      if (!argTurns.trim() || !Number.isInteger(parsed) || parsed !== opts.maxTurns) {
+        throw new Error(
+          `${opts.label}: max_turns (${opts.maxTurns}) conflicts with --max-turns${argTurns ? ` ${argTurns}` : ''} in args`,
+        )
+      }
+    }
+  }
+}
+
 export interface ProfileInfo {
   id: string
   agent: string
@@ -438,6 +624,12 @@ export interface ProfileInfo {
   piProvider?: string
   // Optional per-profile concurrency cap (>= 1; unset = unlimited).
   maxConcurrent?: number
+  // Optional per-run dollar spend cap (> 0; unset = unlimited).
+  maxCostUsd?: number
+  // Optional per-run turn cap (>= 1 integer; unset = unlimited).
+  maxTurns?: number
+  // Optional per-profile environment variables passed to spawned agent processes.
+  env?: Record<string, string>
 }
 
 export interface LocalSkillSummary {
@@ -478,8 +670,8 @@ export interface Executor {
   updateProfiles?(profiles: ProfileInfo[]): void
   listSkills?(): LocalSkillSummary[]
   getSkillSummary?(name: string): LocalSkillSummary | undefined
-  readSkillFile?(name: string, relPath: string): SkillFileContent | null
-  reloadSkills?(): LocalSkillSummary[]
+  readSkillFile?(name: string, relPath: string): Promise<SkillFileContent | null>
+  reloadSkills?(): Promise<LocalSkillSummary[]>
   probeRuntimes?(): Promise<RuntimeProbeResult[]>
   attach(events: ExecutorEvents): void
   launch(spec: AssignmentSpec): void

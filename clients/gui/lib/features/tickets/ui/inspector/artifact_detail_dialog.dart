@@ -2,6 +2,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
@@ -41,6 +42,28 @@ void openArtifactFileInDock(
       at: deliverable.at,
       payload: {
         'path': filePath,
+        if (project != null && project.trim().isNotEmpty)
+          'project': project.trim(),
+      },
+    ),
+    sizeClass: WindowSizeClass.fromWidth(width),
+  );
+}
+
+void openArtifactPrInDiffPanel(
+  BuildContext context,
+  DeliverableView deliverable, {
+  String? project,
+}) {
+  final width = MediaQuery.sizeOf(context).width;
+  UiActionCoordinator.dispatch(
+    context,
+    UiActionEvent(
+      actionId: 'artifact-pr-diff-${deliverable.reportId}',
+      kind: 'open_diff',
+      label: 'PR / Diff 面板',
+      at: deliverable.at,
+      payload: {
         if (project != null && project.trim().isNotEmpty)
           'project': project.trim(),
       },
@@ -316,11 +339,23 @@ Future<void> showArtifactDetailDialog(
   BuildContext context,
   DeliverableView deliverable, {
   ValueChanged<String>? onOpenFilePath,
+  VoidCallback? onOpenPrPanel,
+  Future<bool> Function(Uri uri)? onLaunchUrl,
   VoidCallback? onJumpToSource,
   VoidCallback? onJumpToPlan,
 }) async {
   final toast = ActionToastScope.maybeOf(context);
   final detailBloc = context.read<TicketDetailBloc?>();
+  final resolvedOpenPrPanel =
+      onOpenPrPanel ??
+      () {
+        if (!context.mounted) return;
+        openArtifactPrInDiffPanel(
+          context,
+          deliverable,
+          project: deliverable.project,
+        );
+      };
   await showFDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -337,6 +372,8 @@ Future<void> showArtifactDetailDialog(
         detailBloc: detailBloc,
         toast: toast,
         onOpenFilePath: onOpenFilePath,
+        onOpenPrPanel: resolvedOpenPrPanel,
+        onLaunchUrl: onLaunchUrl,
         onJumpToSource: onJumpToSource,
         onJumpToPlan: onJumpToPlan,
       ),
@@ -349,6 +386,8 @@ class _ArtifactDetailDialogBody extends StatefulWidget {
   final TicketDetailBloc? detailBloc;
   final ActionToastController? toast;
   final ValueChanged<String>? onOpenFilePath;
+  final VoidCallback? onOpenPrPanel;
+  final Future<bool> Function(Uri uri)? onLaunchUrl;
   final VoidCallback? onJumpToSource;
   final VoidCallback? onJumpToPlan;
 
@@ -357,9 +396,24 @@ class _ArtifactDetailDialogBody extends StatefulWidget {
     required this.detailBloc,
     required this.toast,
     this.onOpenFilePath,
+    this.onOpenPrPanel,
+    this.onLaunchUrl,
     this.onJumpToSource,
     this.onJumpToPlan,
   });
+
+  Future<void> _openPrUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      final launcher = onLaunchUrl;
+      final ok = launcher != null
+          ? await launcher(uri)
+          : await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (ok) return;
+    }
+    await Clipboard.setData(ClipboardData(text: rawUrl));
+    toast?.showInfo('已复制 PR 链接');
+  }
 
   @override
   State<_ArtifactDetailDialogBody> createState() =>
@@ -590,8 +644,9 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          if (d.pr != null)
+                          if (d.pr != null) ...[
                             FButton(
+                              key: const Key('shell.artifactDialog.openPr'),
                               variant: FButtonVariant.outline,
                               size: FButtonSizeVariant.xs,
                               mainAxisSize: MainAxisSize.min,
@@ -599,10 +654,11 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                                 FLucideIcons.gitPullRequest,
                                 size: 12,
                               ),
-                              onPress: () {
-                                Clipboard.setData(ClipboardData(text: d.pr!));
-                                widget.toast?.showInfo('已复制 PR 链接');
-                              },
+                              suffix: const Icon(
+                                FLucideIcons.externalLink,
+                                size: 11,
+                              ),
+                              onPress: () => widget._openPrUrl(d.pr!),
                               child: Flexible(
                                 child: Text(
                                   d.pr!,
@@ -611,6 +667,39 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                                 ),
                               ),
                             ),
+                            FButton(
+                              key: const Key(
+                                'shell.artifactDialog.openPrPanel',
+                              ),
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              prefix: const Icon(
+                                FLucideIcons.gitCompareArrows,
+                                size: 12,
+                              ),
+                              onPress: () {
+                                Navigator.of(context).pop();
+                                if (widget.onOpenPrPanel != null) {
+                                  widget.onOpenPrPanel!();
+                                } else {
+                                  openArtifactPrInDiffPanel(context, d);
+                                }
+                              },
+                              child: const Text('PR / Diff 面板'),
+                            ),
+                            AppIconButton(
+                              key: const Key('shell.artifactDialog.copyPr'),
+                              semanticLabel: '复制 PR 链接',
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              onPress: () {
+                                Clipboard.setData(ClipboardData(text: d.pr!));
+                                widget.toast?.showInfo('已复制 PR 链接');
+                              },
+                              child: const Icon(FLucideIcons.copy, size: 12),
+                            ),
+                          ],
                           for (var i = 0; i < files.length; i++)
                             FButton(
                               key: Key('shell.artifactDialog.openFile.$i'),

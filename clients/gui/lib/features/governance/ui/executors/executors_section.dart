@@ -6,9 +6,12 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
+import '../../state/governance_search_query.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/copyable_command_chip.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../../../../core/widgets/structured_search_bar.dart';
 import 'executor_card.dart';
 import 'executor_editor_card.dart';
 import '../shared/governance_editor_dialog.dart';
@@ -25,16 +28,20 @@ class ExecutorsSection extends StatefulWidget {
 }
 
 class _ExecutorsSectionState extends State<ExecutorsSection> {
+  String _searchQuery = '';
+
   @override
   void initState() {
     super.initState();
     if (widget.conn.user?.admin == true &&
         widget.gov.runtimeProbes.isEmpty &&
-        !widget.gov.probingRuntimes) {
+        !widget.gov.probingRuntimes &&
+        !widget.gov.runtimeProbeAttempted &&
+        widget.gov.runtimeProbingSupported) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         context.read<GovernanceBloc>().add(
-          const GovernanceRuntimesProbeRequested(),
+          const GovernanceRuntimesProbeRequested(silent: true),
         );
       });
     }
@@ -134,38 +141,30 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
     final tokens = context.visualTokens;
     final gov = widget.gov;
     final isAdmin = widget.conn.user?.admin == true;
+    final parsedQuery = parseExecutorSearchQuery(_searchQuery);
+    final filtered = gov.profiles
+        .where((p) => matchesExecutorSearchQuery(parsedQuery, p))
+        .toList();
+    final countLabel = parsedQuery.hasActiveFilters
+        ? '已配置 · ${filtered.length} / ${gov.profiles.length}'
+        : '已配置 · ${gov.profiles.length}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '本机执行器（${gov.profiles.length}）',
-                key: const Key('shell.executors.section'),
-                style: theme.typography.body.sm.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (isAdmin)
-              FButton(
-                key: const Key('shell.executors.openEditorButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _openEditor,
-                child: const Text('+ 新建执行器'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'SuperAgent 在本机直接调度本地编码 Agent（保存至 workers.yaml），供角色绑定与派发使用。',
-          style: theme.typography.body.xs.copyWith(
-            color: theme.colors.mutedForeground,
-          ),
+        StageHeader(
+          title: '本机执行器',
+          titleKey: const Key('shell.executors.section'),
+          itemCount: gov.profiles.length,
+          subtitle:
+              'SuperAgent 在本机直接调度本地编码 Agent（保存至 workers.yaml），供角色绑定与派发使用。',
+          primaryAction: isAdmin
+              ? StageHeaderAction(
+                  key: const Key('shell.executors.openEditorButton'),
+                  label: '新建执行器',
+                  onPress: _openEditor,
+                )
+              : null,
         ),
         if (isAdmin) ...[
           const SizedBox(height: 10),
@@ -208,6 +207,8 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                     Text(
                       gov.probingRuntimes
                           ? '正在探测本机 CLI 版本…'
+                          : !gov.runtimeProbingSupported
+                          ? '当前 Hub 未启用本机运行环境探测。'
                           : '点击「重新检测」查看 Claude Code / Codex / Pi 可用状态。',
                       style: theme.typography.body.xs.copyWith(
                         fontSize: 11,
@@ -217,76 +218,188 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
                   else
                     Wrap(
                       spacing: 8,
-                      runSpacing: 6,
+                      runSpacing: 8,
                       children: [
                         for (final p in gov.runtimeProbes)
                           () {
                             final alreadyConfigured = gov.profiles.any(
                               (profile) => profile.agent == p.agent,
                             );
+                            final dotColor = !p.available
+                                ? tokens.textTertiary
+                                : p.isUnauthenticated
+                                ? tokens.statusWarning
+                                : p.isAuthUnknown
+                                ? tokens.textSecondary
+                                : tokens.statusSuccess;
+                            final cardBg = p.isUnauthenticated
+                                ? tokens.statusWarningSurface
+                                : !p.available
+                                ? tokens.softCard
+                                : tokens.card;
+                            final cardBorder = p.isUnauthenticated
+                                ? tokens.statusWarningBorder
+                                : tokens.borderSubtle;
                             return Container(
                               key: Key('shell.executors.runtime.${p.agent}'),
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 5,
+                                horizontal: 10,
+                                vertical: 7,
                               ),
                               decoration: BoxDecoration(
-                                color: tokens.card,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: tokens.borderSubtle),
+                                color: cardBg,
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusSm,
+                                ),
+                                border: Border.all(color: cardBorder),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 7,
-                                    height: 7,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: p.available
-                                          ? tokens.statusSuccess
-                                          : tokens.textTertiary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    p.available
-                                        ? '${p.displayLabel} v${p.version ?? "?"}'
-                                        : '${p.displayLabel} 未检测到',
-                                    style: theme.typography.body.xs.copyWith(
-                                      fontSize: 11,
-                                      color: p.available
-                                          ? theme.colors.foreground
-                                          : theme.colors.mutedForeground,
-                                    ),
-                                  ),
-                                  if (p.available &&
-                                      isAdmin &&
-                                      !alreadyConfigured) ...[
-                                    const SizedBox(width: 8),
-                                    FButton(
-                                      key: Key(
-                                        'shell.executors.quickCreate.${p.agent}',
-                                      ),
-                                      variant: FButtonVariant.outline,
-                                      size: FButtonSizeVariant.xs,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 320,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
                                       mainAxisSize: MainAxisSize.min,
-                                      onPress: gov.isSaving
-                                          ? null
-                                          : () => context
-                                                .read<GovernanceBloc>()
-                                                .add(
-                                                  GovernanceProfileSaved(
-                                                    profile: _defaultProfileFor(
-                                                      p.agent,
-                                                      gov,
-                                                    ),
-                                                  ),
+                                      children: [
+                                        Container(
+                                          key: Key(
+                                            'shell.executors.runtime.${p.agent}.dot',
+                                          ),
+                                          width: 7,
+                                          height: 7,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: dotColor,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: Text(
+                                            p.available
+                                                ? '${p.displayLabel} v${p.version ?? "?"}'
+                                                : '${p.displayLabel} 未检测到',
+                                            style: theme.typography.body.xs
+                                                .copyWith(
+                                                  fontSize: 11,
+                                                  fontWeight: p.available
+                                                      ? FontWeight.w600
+                                                      : FontWeight.w400,
+                                                  color: p.available
+                                                      ? theme.colors.foreground
+                                                      : theme
+                                                            .colors
+                                                            .mutedForeground,
                                                 ),
-                                      child: const Text('一键启用'),
+                                          ),
+                                        ),
+                                        if (p.isAuthenticated) ...[
+                                          const SizedBox(width: 6),
+                                          _RuntimeAuthBadge(
+                                            badgeKey: Key(
+                                              'shell.executors.runtime.${p.agent}.authBadge',
+                                            ),
+                                            label: '已登录',
+                                            background:
+                                                tokens.statusSuccessSurface,
+                                            foreground: tokens.statusSuccess,
+                                          ),
+                                        ] else if (p.isUnauthenticated) ...[
+                                          const SizedBox(width: 6),
+                                          _RuntimeAuthBadge(
+                                            badgeKey: Key(
+                                              'shell.executors.runtime.${p.agent}.authBadge',
+                                            ),
+                                            label: '未登录',
+                                            background: tokens.elevated,
+                                            borderColor:
+                                                tokens.statusWarningBorder,
+                                            foreground: tokens.statusWarning,
+                                          ),
+                                        ],
+                                        if (p.available &&
+                                            !p.isUnauthenticated &&
+                                            isAdmin &&
+                                            !alreadyConfigured) ...[
+                                          const SizedBox(width: 8),
+                                          FButton(
+                                            key: Key(
+                                              'shell.executors.quickCreate.${p.agent}',
+                                            ),
+                                            variant: FButtonVariant.outline,
+                                            size: FButtonSizeVariant.xs,
+                                            mainAxisSize: MainAxisSize.min,
+                                            onPress: gov.isSaving
+                                                ? null
+                                                : () => context
+                                                      .read<GovernanceBloc>()
+                                                      .add(
+                                                        GovernanceProfileSaved(
+                                                          profile:
+                                                              _defaultProfileFor(
+                                                                p.agent,
+                                                                gov,
+                                                              ),
+                                                        ),
+                                                      ),
+                                            child: const Text('一键启用'),
+                                          ),
+                                        ],
+                                      ],
                                     ),
+                                    if (p.isUnauthenticated) ...[
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        p.authDetail ?? '需要登录 CLI 后才能执行任务',
+                                        key: Key(
+                                          'shell.executors.runtime.${p.agent}.authDetail',
+                                        ),
+                                        style: theme.typography.body.xs
+                                            .copyWith(
+                                              fontSize: 11,
+                                              color: tokens.statusWarning,
+                                            ),
+                                      ),
+                                      if (p.loginCommand != null) ...[
+                                        const SizedBox(height: 6),
+                                        CopyableCommandChip(
+                                          key: Key(
+                                            'shell.executors.runtime.${p.agent}.copyLogin',
+                                          ),
+                                          command: p.loginCommand!,
+                                        ),
+                                      ] else ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          p.loginGuidance,
+                                          key: Key(
+                                            'shell.executors.runtime.${p.agent}.loginGuidance',
+                                          ),
+                                          style: theme.typography.body.xs
+                                              .copyWith(
+                                                fontSize: 11,
+                                                color: theme
+                                                    .colors
+                                                    .mutedForeground,
+                                              ),
+                                        ),
+                                        if (p.agent == 'pi') ...[
+                                          const SizedBox(height: 6),
+                                          CopyableCommandChip(
+                                            key: Key(
+                                              'shell.executors.runtime.${p.agent}.copyLogin',
+                                            ),
+                                            command: '~/.pi/agent/models.json',
+                                            tooltip:
+                                                '复制路径: ~/.pi/agent/models.json',
+                                          ),
+                                        ],
+                                      ],
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             );
                           }(),
@@ -301,7 +414,53 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
           const SizedBox(height: 8),
           const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除本机执行器）'),
         ],
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: tokens.softCard,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              ),
+              child: Text(
+                countLabel,
+                key: const Key('shell.executors.countPill'),
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: tokens.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: StructuredSearchBar(
+                    query: _searchQuery,
+                    schema: kExecutorSearchSchema,
+                    facets: buildExecutorSearchFacets(gov.profiles),
+                    fieldKey: const Key('shell.executors.search'),
+                    clearButtonKey: const Key('shell.executors.search.clear'),
+                    filterToggleKey: const Key('shell.executors.filterToggle'),
+                    suggestionsKey: const Key('shell.executors.suggestions'),
+                    activeFiltersKey: const Key(
+                      'shell.executors.activeFilters',
+                    ),
+                    suggestionKeyPrefix: 'shell.executors.suggestion',
+                    chipKeyPrefix: 'shell.executors.chip',
+                    hint: '搜索执行器，或输入 agent: provider: capability:…',
+                    onQueryChanged: (q) => setState(() => _searchQuery = q),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
         if (gov.isLoading && gov.profiles.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 16),
@@ -314,11 +473,27 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
             title: '暂未配置本机执行器',
             isAdmin: isAdmin,
             adminDescription:
-                '点击右上角「+ 新建执行器」添加配置，或在服务端目录运行 superagent init 生成 workers.yaml。',
+                '点击右上角「新建执行器」添加配置，或在服务端目录运行 superagent init 生成 workers.yaml。',
             readOnlyDescription: '暂未配置本机执行器，请联系管理员添加。',
           )
+        else if (filtered.isEmpty)
+          StageEmptyCard(
+            cardKey: const Key('shell.executors.emptyFiltered'),
+            icon: FLucideIcons.cpu,
+            title: '没有匹配的本机执行器',
+            description: '当前筛选条件下未找到匹配的执行器，可清除筛选条件后重试。',
+            liveStatus: true,
+            action: FButton(
+              key: const Key('shell.executors.clearFilters'),
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => setState(() => _searchQuery = ''),
+              child: const Text('清除筛选'),
+            ),
+          )
         else
-          for (final p in gov.profiles)
+          for (final p in filtered)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: ExecutorCard(
@@ -329,6 +504,43 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
               ),
             ),
       ],
+    );
+  }
+}
+
+class _RuntimeAuthBadge extends StatelessWidget {
+  final Key badgeKey;
+  final String label;
+  final Color background;
+  final Color foreground;
+  final Color? borderColor;
+
+  const _RuntimeAuthBadge({
+    required this.badgeKey,
+    required this.label,
+    required this.background,
+    required this.foreground,
+    this.borderColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: badgeKey,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(4),
+        border: borderColor != null ? Border.all(color: borderColor!) : null,
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: foreground,
+        ),
+      ),
     );
   }
 }

@@ -1,5 +1,8 @@
 import 'package:equatable/equatable.dart';
 
+/// Placeholder returned by the Hub API for stored profile environment values.
+const String kProfileEnvMask = '••••••••';
+
 class FleetProfileView extends Equatable {
   final String nodeId;
   final String id;
@@ -15,6 +18,10 @@ class FleetProfileView extends Equatable {
   final String? bin;
   final List<String> args;
   final String? piProvider;
+  final int? maxConcurrent;
+  final double? maxCostUsd;
+  final int? maxTurns;
+  final Map<String, String> env;
   final bool approved;
   final bool probeOk;
 
@@ -33,6 +40,10 @@ class FleetProfileView extends Equatable {
     this.bin,
     this.args = const [],
     this.piProvider,
+    this.maxConcurrent,
+    this.maxCostUsd,
+    this.maxTurns,
+    this.env = const {},
     this.approved = true,
     this.probeOk = true,
   });
@@ -41,6 +52,16 @@ class FleetProfileView extends Equatable {
     final rawSatisfies = json['satisfies'] as List<dynamic>? ?? const [];
     final rawCapabilities = json['capabilities'] as List<dynamic>? ?? const [];
     final rawArgs = json['args'] as List<dynamic>? ?? const [];
+    final rawEnv = json['env'];
+    final env = <String, String>{};
+    if (rawEnv is Map) {
+      for (final entry in rawEnv.entries) {
+        final k = entry.key.toString().trim();
+        if (k.isNotEmpty && entry.value != null) {
+          env[k] = entry.value.toString();
+        }
+      }
+    }
     final provider = json['provider'] is Map<String, dynamic>
         ? json['provider'] as Map<String, dynamic>
         : null;
@@ -48,6 +69,19 @@ class FleetProfileView extends Equatable {
       if (raw is! String) return null;
       final trimmed = raw.trim();
       return trimmed.isEmpty ? null : trimmed;
+    }
+
+    int? optInt(dynamic raw) {
+      if (raw is int) return raw;
+      if (raw is num && raw.toInt() == raw) return raw.toInt();
+      if (raw is String) return int.tryParse(raw.trim());
+      return null;
+    }
+
+    double? optDouble(dynamic raw) {
+      if (raw is num) return raw.toDouble();
+      if (raw is String) return double.tryParse(raw.trim());
+      return null;
     }
 
     return FleetProfileView(
@@ -78,6 +112,10 @@ class FleetProfileView extends Equatable {
           .where((e) => e.isNotEmpty)
           .toList(),
       piProvider: optStr(json['piProvider'] ?? json['pi_provider']),
+      maxConcurrent: optInt(json['maxConcurrent'] ?? json['max_concurrent']),
+      maxCostUsd: optDouble(json['maxCostUsd'] ?? json['max_cost_usd']),
+      maxTurns: optInt(json['maxTurns'] ?? json['max_turns']),
+      env: env,
       approved: json['approved'] as bool? ?? true,
       probeOk: json['probeOk'] as bool? ?? true,
     );
@@ -99,6 +137,10 @@ class FleetProfileView extends Equatable {
     if (args.isNotEmpty) 'args': args,
     if (piProvider != null && piProvider!.trim().isNotEmpty)
       'piProvider': piProvider!.trim(),
+    if (maxConcurrent != null) 'maxConcurrent': maxConcurrent,
+    if (maxCostUsd != null) 'maxCostUsd': maxCostUsd,
+    if (maxTurns != null) 'maxTurns': maxTurns,
+    if (env.isNotEmpty) 'env': env,
   };
 
   @override
@@ -117,6 +159,10 @@ class FleetProfileView extends Equatable {
     bin,
     args,
     piProvider,
+    maxConcurrent,
+    maxCostUsd,
+    maxTurns,
+    env,
     approved,
     probeOk,
   ];
@@ -937,6 +983,8 @@ class RuntimeProbeView extends Equatable {
   final String bin;
   final bool available;
   final String? version;
+  final String? authStatus; // 'authenticated' | 'unauthenticated' | 'unknown'
+  final String? authDetail;
   final String? error;
 
   const RuntimeProbeView({
@@ -944,6 +992,8 @@ class RuntimeProbeView extends Equatable {
     required this.bin,
     required this.available,
     this.version,
+    this.authStatus,
+    this.authDetail,
     this.error,
   });
 
@@ -954,20 +1004,58 @@ class RuntimeProbeView extends Equatable {
     _ => agent,
   };
 
+  bool get isAuthenticated => available && authStatus == 'authenticated';
+
+  bool get isUnauthenticated => available && authStatus == 'unauthenticated';
+
+  bool get isAuthUnknown => available && authStatus == 'unknown';
+
+  /// CLI login command matching `src/hub/inspect/doctor.ts` (`loginRemediationForAgent`).
+  String? get loginCommand => switch (agent) {
+    'claude_code' => 'claude auth login',
+    'codex' => 'codex login',
+    _ => null,
+  };
+
+  /// Human-readable login/config guidance matching `src/hub/inspect/doctor.ts`.
+  String get loginGuidance => switch (agent) {
+    'claude_code' => '在终端运行 claude auth login（或配置 ANTHROPIC_API_KEY）',
+    'codex' => '在终端运行 codex login（或配置 OPENAI_API_KEY）',
+    'pi' =>
+      '配置 ~/.pi/agent/models.json（或设置 ANTHROPIC_API_KEY / OPENAI_API_KEY）',
+    _ => '请先完成 $agent 登录认证',
+  };
+
   factory RuntimeProbeView.fromJson(Map<String, dynamic> json) {
     final rawVer = (json['version'] as String?)?.trim();
+    final rawAuthStatus = (json['authStatus'] as String?)?.trim();
+    final rawAuthDetail = (json['authDetail'] as String?)?.trim();
     final rawErr = (json['error'] as String?)?.trim();
     return RuntimeProbeView(
       agent: (json['agent'] as String? ?? '').trim(),
       bin: (json['bin'] as String? ?? '').trim(),
       available: json['available'] as bool? ?? false,
       version: rawVer == null || rawVer.isEmpty ? null : rawVer,
+      authStatus: rawAuthStatus == null || rawAuthStatus.isEmpty
+          ? null
+          : rawAuthStatus,
+      authDetail: rawAuthDetail == null || rawAuthDetail.isEmpty
+          ? null
+          : rawAuthDetail,
       error: rawErr == null || rawErr.isEmpty ? null : rawErr,
     );
   }
 
   @override
-  List<Object?> get props => [agent, bin, available, version, error];
+  List<Object?> get props => [
+    agent,
+    bin,
+    available,
+    version,
+    authStatus,
+    authDetail,
+    error,
+  ];
 }
 
 class IntegrationSecretStatusView extends Equatable {

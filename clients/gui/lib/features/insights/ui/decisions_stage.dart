@@ -165,38 +165,16 @@ class _DecisionsStageState extends State<DecisionsStage> {
       controller: widget.scrollController,
       children: [
         // Stage header: the list is the page, the editor is on demand.
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '记忆',
-                    style: theme.typography.body.md.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    memoryScopePriorityHint,
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (isAdmin)
-              FButton(
-                key: const Key('shell.memories.openEditorButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _openMemoryEditor,
-                child: const Text('+ 新建记忆'),
-              ),
-          ],
+        StageHeader(
+          title: '记忆',
+          subtitle: memoryScopePriorityHint,
+          primaryAction: isAdmin
+              ? StageHeaderAction(
+                  key: const Key('shell.memories.openEditorButton'),
+                  label: '新建记忆',
+                  onPress: _openMemoryEditor,
+                )
+              : null,
         ),
         const SizedBox(height: 14),
 

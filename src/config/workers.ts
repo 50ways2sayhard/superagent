@@ -1,11 +1,17 @@
 // workers.yaml configuration schema, YAML load/save, and ProfileInfo mapping (zero adapter/runtime dependencies).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 import {
   allowedEffortsForAgent,
+  assertNoBudgetArgConflicts,
   assertNoPermissionArgConflicts,
+  parseMaxConcurrent,
+  parseMaxCostUsd,
+  parseMaxTurns,
   parsePermissionMode,
+  parseProfileEnv,
   parseSandboxPolicy,
   parseThinkingLevel,
   type ClaudePermissionMode,
@@ -26,6 +32,12 @@ export interface ProfileConfig extends ProfileInfo {
   pi_provider?: string
   // Optional YAML snake_case concurrency cap (>= 1; unset = unlimited).
   max_concurrent?: number
+  // Optional YAML snake_case per-run dollar spend cap (> 0; unset = unlimited).
+  max_cost_usd?: number
+  // Optional YAML snake_case per-run turn cap (>= 1 integer; unset = unlimited).
+  max_turns?: number
+  // Optional per-profile environment variables passed to child agent processes.
+  env?: Record<string, string>
 }
 
 export interface LocalSkillConfig {
@@ -45,15 +57,12 @@ export function expandHome(p: string): string {
   return resolve(expandHomeRaw(p))
 }
 
-export function loadRunnerConfigFile(
+function parseRunnerConfig(
+  rawText: string,
   path: string,
   opts: { allowEmpty?: boolean } = {},
 ): RunnerConfig {
-  if (!existsSync(path))
-    throw new Error(
-      `${path} not found (see config/examples/workers.example.yaml, or run superagent init)`,
-    )
-  const raw = (parse(readFileSync(path, 'utf8')) ?? {}) as Partial<RunnerConfig>
+  const raw = (parse(rawText) ?? {}) as Partial<RunnerConfig>
   const workRootRaw = raw.workspace?.root || join(dirname(path), 'work')
   const profilesRaw = raw.profiles ?? (opts.allowEmpty ? [] : undefined)
   if (!Array.isArray(profilesRaw)) throw new Error(`${path}: profiles must be a list`)
@@ -99,18 +108,23 @@ export function loadRunnerConfigFile(
       sandboxPolicy,
       args: p.args,
     })
-    const rawMaxConcurrent = p.max_concurrent ?? p.maxConcurrent
-    let maxConcurrent: number | undefined
-    if (rawMaxConcurrent !== undefined) {
-      if (
-        typeof rawMaxConcurrent !== 'number' ||
-        !Number.isInteger(rawMaxConcurrent) ||
-        rawMaxConcurrent < 1
-      ) {
-        throw new Error(`${path}: profile ${p.id}: max_concurrent must be a positive integer`)
-      }
-      maxConcurrent = rawMaxConcurrent
-    }
+    const maxConcurrent = parseMaxConcurrent(
+      p.max_concurrent ?? p.maxConcurrent,
+      `${path}: profile ${p.id}: max_concurrent`,
+    )
+    const maxCostUsd = parseMaxCostUsd(
+      p.max_cost_usd ?? p.maxCostUsd,
+      `${path}: profile ${p.id}: max_cost_usd`,
+    )
+    const maxTurns = parseMaxTurns(p.max_turns ?? p.maxTurns, `${path}: profile ${p.id}: max_turns`)
+    const env = parseProfileEnv(p.env, `${path}: profile ${p.id}: env`)
+    assertNoBudgetArgConflicts({
+      label: `${path}: profile ${p.id}`,
+      agent: p.agent,
+      maxCostUsd,
+      maxTurns,
+      args: p.args,
+    })
     return {
       ...p,
       provider: inferredProvider,
@@ -118,6 +132,9 @@ export function loadRunnerConfigFile(
       ...(permissionMode ? { permissionMode } : {}),
       ...(sandboxPolicy ? { sandboxPolicy } : {}),
       ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
+      ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
+      ...(env ? { env } : {}),
     }
   })
   return {
@@ -130,9 +147,42 @@ export function loadRunnerConfigFile(
   }
 }
 
+export function loadRunnerConfigFile(
+  path: string,
+  opts: { allowEmpty?: boolean } = {},
+): RunnerConfig {
+  if (!existsSync(path))
+    throw new Error(
+      `${path} not found (see config/examples/workers.example.yaml, or run superagent init)`,
+    )
+  return parseRunnerConfig(readFileSync(path, 'utf8'), path, opts)
+}
+
+export async function loadRunnerConfigFileAsync(
+  path: string,
+  opts: { allowEmpty?: boolean } = {},
+): Promise<RunnerConfig> {
+  let rawText: string
+  try {
+    rawText = await readFile(path, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw new Error(
+        `${path} not found (see config/examples/workers.example.yaml, or run superagent init)`,
+      )
+    }
+    throw err
+  }
+  return parseRunnerConfig(rawText, path, opts)
+}
+
 export function toProfileInfo(p: ProfileConfig): ProfileInfo {
   const permissionMode = p.permissionMode ?? p.permission_mode
   const sandboxPolicy = p.sandboxPolicy ?? p.sandbox_policy
+  const maxConcurrent = p.maxConcurrent ?? p.max_concurrent
+  const maxCostUsd = p.maxCostUsd ?? p.max_cost_usd
+  const maxTurns = p.maxTurns ?? p.max_turns
+  const env = p.env && Object.keys(p.env).length > 0 ? { ...p.env } : undefined
   return {
     id: p.id,
     agent: p.agent,
@@ -146,7 +196,10 @@ export function toProfileInfo(p: ProfileConfig): ProfileInfo {
     ...(p.bin ? { bin: p.bin } : {}),
     ...(p.args?.length ? { args: [...p.args] } : {}),
     ...(p.pi_provider ? { piProvider: p.pi_provider } : {}),
-    ...(p.maxConcurrent !== undefined ? { maxConcurrent: p.maxConcurrent } : {}),
+    ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
+    ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+    ...(maxTurns !== undefined ? { maxTurns } : {}),
+    ...(env ? { env } : {}),
   }
 }
 
@@ -156,6 +209,47 @@ export function saveRunnerProfiles(
   fallbackWorkRoot?: string,
 ): void {
   const path = expandHome(rawPath)
+  const serializedProfiles = profiles.map((p) => {
+    const maxConcurrent = parseMaxConcurrent(
+      p.maxConcurrent,
+      `${path}: profile ${p.id}: max_concurrent`,
+    )
+    const maxCostUsd = parseMaxCostUsd(p.maxCostUsd, `${path}: profile ${p.id}: max_cost_usd`)
+    const maxTurns = parseMaxTurns(p.maxTurns, `${path}: profile ${p.id}: max_turns`)
+    const env = parseProfileEnv(p.env, `${path}: profile ${p.id}: env`)
+    assertNoPermissionArgConflicts({
+      label: `${path}: profile ${p.id}`,
+      agent: p.agent,
+      permissionMode: p.permissionMode,
+      sandboxPolicy: p.sandboxPolicy,
+      args: p.args,
+    })
+    assertNoBudgetArgConflicts({
+      label: `${path}: profile ${p.id}`,
+      agent: p.agent,
+      maxCostUsd,
+      maxTurns,
+      args: p.args,
+    })
+    return {
+      id: p.id,
+      agent: p.agent,
+      ...(p.piProvider ? { pi_provider: p.piProvider } : {}),
+      provider: { name: p.provider.name, kind: p.provider.kind },
+      ...(p.model ? { model: p.model } : {}),
+      ...(p.effort ? { effort: p.effort } : {}),
+      ...(p.permissionMode ? { permission_mode: p.permissionMode } : {}),
+      ...(p.sandboxPolicy ? { sandbox_policy: p.sandboxPolicy } : {}),
+      satisfies: [...p.satisfies],
+      ...(p.capabilities?.length ? { capabilities: [...p.capabilities] } : {}),
+      ...(p.bin ? { bin: p.bin } : {}),
+      ...(p.args?.length ? { args: [...p.args] } : {}),
+      ...(maxConcurrent !== undefined ? { max_concurrent: maxConcurrent } : {}),
+      ...(maxCostUsd !== undefined ? { max_cost_usd: maxCostUsd } : {}),
+      ...(maxTurns !== undefined ? { max_turns: maxTurns } : {}),
+      ...(env ? { env } : {}),
+    }
+  })
   mkdirSync(dirname(path), { recursive: true })
   const existing = existsSync(path)
     ? ((parse(readFileSync(path, 'utf8')) ?? {}) as Record<string, unknown>)
@@ -164,20 +258,11 @@ export function saveRunnerProfiles(
   if (!doc.workspace || typeof doc.workspace !== 'object') {
     doc.workspace = { root: fallbackWorkRoot ?? join(dirname(path), 'work') }
   }
-  doc.profiles = profiles.map((p) => ({
-    id: p.id,
-    agent: p.agent,
-    ...(p.piProvider ? { pi_provider: p.piProvider } : {}),
-    provider: { name: p.provider.name, kind: p.provider.kind },
-    ...(p.model ? { model: p.model } : {}),
-    ...(p.effort ? { effort: p.effort } : {}),
-    ...(p.permissionMode ? { permission_mode: p.permissionMode } : {}),
-    ...(p.sandboxPolicy ? { sandbox_policy: p.sandboxPolicy } : {}),
-    satisfies: [...p.satisfies],
-    ...(p.capabilities?.length ? { capabilities: [...p.capabilities] } : {}),
-    ...(p.bin ? { bin: p.bin } : {}),
-    ...(p.args?.length ? { args: [...p.args] } : {}),
-    ...(p.maxConcurrent !== undefined ? { max_concurrent: p.maxConcurrent } : {}),
-  }))
-  writeFileSync(path, stringify(doc))
+  doc.profiles = serializedProfiles
+  writeFileSync(path, stringify(doc), { mode: 0o600 })
+  try {
+    chmodSync(path, 0o600)
+  } catch {
+    // Ignore on filesystems without POSIX modes.
+  }
 }

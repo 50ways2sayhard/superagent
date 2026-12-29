@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse } from 'yaml'
 import {
@@ -8,6 +8,7 @@ import {
   saveRunnerProfiles,
   toProfileInfo,
 } from '../../src/adapters/runner/runtime.ts'
+import { parseProfileEnv, type ProfileInfo } from '../../src/protocol/assignment.ts'
 import { tempDbPath } from '../support/fakes.ts'
 
 const workersYaml = (profile: string) => {
@@ -16,21 +17,21 @@ const workersYaml = (profile: string) => {
   return path
 }
 
-test('every profile in workers.yaml names the Capability Classes Placement may give it', () => {
+test('every profile in workers.yaml names the Capability Classes Placement may give it', async () => {
   const base = 'id: claude, agent: claude_code, provider: { name: anthropic, kind: approved_saas }'
 
-  assert.throws(
+  await assert.rejects(
     () => loadRunnerConfig(workersYaml(`{ ${base} }`)),
     /profile claude: satisfies must list at least one Capability Class/,
   )
   assert.deepEqual(
-    loadRunnerConfig(workersYaml(`{ ${base}, satisfies: [coder.high] }`)).config.profiles[0]
+    (await loadRunnerConfig(workersYaml(`{ ${base}, satisfies: [coder.high] }`))).config.profiles[0]
       .satisfies,
     ['coder.high'],
   )
 })
 
-test('saveRunnerProfiles persists profiles and preserves workspace and skills.local', () => {
+test('saveRunnerProfiles persists profiles and preserves workspace and skills.local', async () => {
   const path = join(dirname(tempDbPath()), 'workers.yaml')
   writeFileSync(
     path,
@@ -76,7 +77,7 @@ test('saveRunnerProfiles persists profiles and preserves workspace and skills.lo
   ]
 
   saveRunnerProfiles(path, profiles)
-  const loaded = loadRunnerConfig(path, { allowEmpty: true })
+  const loaded = await loadRunnerConfig(path, { allowEmpty: true })
   assert.deepEqual(loaded.config.workspace, { root: 'custom-work', prepare: 'echo prep' })
   assert.deepEqual(loaded.config.skills, {
     local: [{ path: '~/my-skills', bind: 'match', when: { capability: 'researcher.browser' } }],
@@ -90,7 +91,7 @@ test('saveRunnerProfiles persists profiles and preserves workspace and skills.lo
       effort: 'off',
     },
   ])
-  assert.throws(() => loadRunnerConfig(path, { allowEmpty: true }), /effort must be one of/)
+  await assert.rejects(() => loadRunnerConfig(path, { allowEmpty: true }), /effort must be one of/)
 
   saveRunnerProfiles(path, [])
   const rawAfterClear = parse(readFileSync(path, 'utf8')) as Record<string, unknown>
@@ -98,7 +99,7 @@ test('saveRunnerProfiles persists profiles and preserves workspace and skills.lo
   assert.deepEqual(rawAfterClear.profiles, [])
 })
 
-test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mode and sandbox_policy', () => {
+test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mode and sandbox_policy', async () => {
   const path = join(dirname(tempDbPath()), 'workers.yaml')
   const profiles = [
     {
@@ -126,11 +127,11 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   assert.equal(raw.profiles[0].permission_mode, 'acceptEdits')
   assert.equal(raw.profiles[1].sandbox_policy, 'workspace-write')
 
-  const loaded = loadRunnerConfig(path)
+  const loaded = await loadRunnerConfig(path)
   assert.deepEqual(loaded.config.profiles.map(toProfileInfo), profiles)
 
   // Invalid permission_mode value is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -141,7 +142,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // permission_mode on non-claude_code agent is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -152,7 +153,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // Invalid sandbox_policy value is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -163,7 +164,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // sandbox_policy on non-codex agent is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -174,7 +175,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // Conflicting permission_mode and --permission-mode in args is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -185,7 +186,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // --dangerously-skip-permissions in args is rejected both with and without permission_mode.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -194,7 +195,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
       ),
     /conflicts with --dangerously-skip-permissions/,
   )
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -205,7 +206,7 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // Conflicting sandbox_policy and -s in args is rejected.
-  assert.throws(
+  await assert.rejects(
     () =>
       loadRunnerConfig(
         workersYaml(
@@ -216,11 +217,222 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
 
   // Legacy profile without permission_mode using --permission-mode in args still loads cleanly.
-  const legacy = loadRunnerConfig(
+  const legacy = await loadRunnerConfig(
     workersYaml(
       '{ id: c-legacy, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], args: ["--permission-mode", "bypassPermissions"] }',
     ),
   )
   assert.equal(legacy.config.profiles[0].permissionMode, undefined)
   assert.deepEqual(legacy.config.profiles[0].args, ['--permission-mode', 'bypassPermissions'])
+})
+
+test('loadRunnerConfig and saveRunnerProfiles validate and persist budget caps, env, and CLI flag conflicts', async () => {
+  const path = join(dirname(tempDbPath()), 'workers.yaml')
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'claude-capped',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      maxConcurrent: 2,
+      maxCostUsd: 5.5,
+      maxTurns: 40,
+      env: {
+        ANTHROPIC_BASE_URL: 'https://gateway.internal/v1',
+        ANTHROPIC_API_KEY: 'sk-ant-secret-123',
+      },
+    },
+    {
+      id: 'codex-env',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      maxConcurrent: 1,
+      maxCostUsd: 2,
+      maxTurns: 15,
+      env: {
+        OPENAI_API_KEY: 'sk-openai-secret',
+      },
+    },
+  ]
+
+  saveRunnerProfiles(path, profiles)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+  }
+  const raw = parse(readFileSync(path, 'utf8')) as {
+    profiles: Array<Record<string, unknown>>
+  }
+  assert.equal(raw.profiles[0].max_concurrent, 2)
+  assert.equal(raw.profiles[0].max_cost_usd, 5.5)
+  assert.equal(raw.profiles[0].max_turns, 40)
+  assert.deepEqual(raw.profiles[0].env, profiles[0].env)
+
+  const loaded = await loadRunnerConfig(path)
+  assert.deepEqual(loaded.config.profiles.map(toProfileInfo), profiles)
+
+  // Invalid numeric bounds rejected on load.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: b1, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_cost_usd: 0 }',
+        ),
+      ),
+    /max_cost_usd must be a positive number/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: b2, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_turns: 1.5 }',
+        ),
+      ),
+    /max_turns must be a positive integer/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: b3, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_concurrent: 0 }',
+        ),
+      ),
+    /max_concurrent must be a positive integer/,
+  )
+
+  // Invalid env keys and non-string env values rejected on load.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: e1, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], env: { "123BAD": "x" } }',
+        ),
+      ),
+    /invalid environment variable name/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: e2, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], env: { GOOD_KEY: 123 } }',
+        ),
+      ),
+    /env\.GOOD_KEY must be a string/,
+  )
+
+  // Conflicting CLI flags in args rejected on load.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf1, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_cost_usd: 5, args: ["--max-budget-usd", "10"] }',
+        ),
+      ),
+    /max_cost_usd \(5\) conflicts with --max-budget-usd 10/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf2, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_turns: 20, args: ["--max-turns=50"] }',
+        ),
+      ),
+    /max_turns \(20\) conflicts with --max-turns 50/,
+  )
+
+  // saveRunnerProfiles also validates bounds, env keys, and CLI conflicts.
+  assert.throws(
+    () =>
+      saveRunnerProfiles(path, [
+        {
+          ...profiles[0],
+          maxCostUsd: -1,
+        },
+      ]),
+    /max_cost_usd must be a positive number/,
+  )
+  assert.throws(
+    () =>
+      saveRunnerProfiles(path, [
+        {
+          ...profiles[0],
+          env: { 'BAD-KEY': 'val' },
+        },
+      ]),
+    /invalid environment variable name/,
+  )
+  assert.throws(
+    () =>
+      saveRunnerProfiles(path, [
+        {
+          ...profiles[0],
+          maxTurns: 10,
+          args: ['--max-turns', '99'],
+        },
+      ]),
+    /max_turns \(10\) conflicts with --max-turns 99/,
+  )
+
+  // Legacy workers.yaml without budget caps or env loads cleanly with unlimited defaults.
+  const legacy = await loadRunnerConfig(
+    workersYaml(
+      '{ id: legacy-unlimited, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high] }',
+    ),
+  )
+  const info = toProfileInfo(legacy.config.profiles[0])
+  assert.equal(info.maxConcurrent, undefined)
+  assert.equal(info.maxCostUsd, undefined)
+  assert.equal(info.maxTurns, undefined)
+  assert.equal(info.env, undefined)
+
+  // parseProfileEnv & loadRunnerConfig reject SA_*, INHERITED_SESSION_VARS, dangerous loader/runtime vars, and whitespace-padded keys.
+  for (const blocked of [
+    'SA_TOKEN',
+    'sa_db',
+    'SA_ADMIN',
+    'CLAUDECODE',
+    'SUPERAGENT_CONFIG',
+    'GITHUB_WEBHOOK_SECRET',
+    'LD_PRELOAD',
+    'DYLD_INSERT_LIBRARIES',
+    'NODE_OPTIONS',
+  ]) {
+    assert.throws(
+      () => parseProfileEnv({ [blocked]: 'x' }, 'env'),
+      /reserved prefix SA_|restricted/,
+    )
+    await assert.rejects(
+      () =>
+        loadRunnerConfig(
+          workersYaml(
+            `{ id: blk, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], env: { ${blocked}: "x" } }`,
+          ),
+        ),
+      /reserved prefix SA_|restricted/,
+    )
+  }
+  assert.throws(
+    () => parseProfileEnv({ ' FOO ': 'bar' }, 'env'),
+    /invalid environment variable name/,
+  )
+
+  // Multi-occurrence Claude budget flags catch conflicts on later occurrences.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf3, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_cost_usd: 5, args: ["--max-budget-usd", "5", "--max-budget-usd", "999"] }',
+        ),
+      ),
+    /max_cost_usd \(5\) conflicts with --max-budget-usd 999/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf4, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_turns: 10, args: ["--max-turns=10", "--max-turns=50"] }',
+        ),
+      ),
+    /max_turns \(10\) conflicts with --max-turns 50/,
+  )
 })

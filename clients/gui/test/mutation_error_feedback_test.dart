@@ -1406,10 +1406,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Trigger 全部停用 from overflow menu.
+        // Trigger 全部停用 from overflow menu and confirm destructive dialog.
         await tester.tap(find.byKey(const Key('shell.mcps.moreMenu')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.mcps.menu.disableAll')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
 
         // Both saveSuccessNonce (mcp_a) and saveErrorNonce (mcp_b) advanced in the same batch.

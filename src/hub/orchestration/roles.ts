@@ -414,11 +414,12 @@ export interface RoleEngine {
         }
       }
     | { error: string }
-  readSkills?(args?: { name?: string; path?: string; offset?: number; limit?: number }):
+  readSkills?(args?: { name?: string; path?: string; offset?: number; limit?: number }): Promise<
     | {
         skills: Array<{ name: string; description?: string; files?: string[]; usageScore?: number }>
       }
     | OnDemandSkillReadResult
+  >
   boundSkillCatalog?(roleName: string): SkillCatalogEntryInput[]
   spawn(
     ticketId: string,
@@ -492,7 +493,9 @@ export interface RoleEngine {
     role: string,
     item: { kind: 'text' | 'tool' | 'thinking'; text: string; meta?: ActivityMeta },
   ): void
-  readBoundSkill?(skillName: string): { name: string; description?: string; content: string } | null
+  readBoundSkill?(
+    skillName: string,
+  ): Promise<{ name: string; description?: string; content: string } | null>
   mcpBridge?(): McpSessionBridge | undefined
   requestMcpAccess?(
     ticketId: string,
@@ -1140,13 +1143,13 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
   }
 
   return {
-    readBoundSkill(
+    async readBoundSkill(
       skillName: string,
-    ): { name: string; description?: string; content: string } | null {
+    ): Promise<{ name: string; description?: string; content: string } | null> {
       const summary = c.executor.getSkillSummary
         ? c.executor.getSkillSummary(skillName)
         : c.executor.listSkills?.().find((s) => s.name === skillName)
-      const file = c.executor.readSkillFile?.(skillName, 'SKILL.md')
+      const file = await c.executor.readSkillFile?.(skillName, 'SKILL.md')
       if (!file) return null
       return {
         name: skillName,
@@ -1180,17 +1183,24 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
     },
 
     readExecutors() {
-      // `model`/`effort` are part of a profile's identity: a Role asked to reach "the worker on
-      // <model>" must be able to tell which profile that is without reading workers.yaml itself.
-      const profiles = (c.executor.profiles ?? []).map((p) => ({
-        id: p.id,
-        agent: p.agent,
-        provider: { name: p.provider.name, kind: p.provider.kind },
-        satisfies: [...p.satisfies],
-        capabilities: [...(p.capabilities ?? [])],
-        ...(p.model ? { model: p.model } : {}),
-        ...(p.effort ? { effort: p.effort } : {}),
-      }))
+      // `model`/`effort` and budget/env metadata are part of a profile's identity: a Role must be
+      // able to see the same non-secret profile fields as `sa_executors` without reading workers.yaml.
+      const profiles = (c.executor.profiles ?? []).map((p) => {
+        const envKeys = p.env ? Object.keys(p.env).sort() : []
+        return {
+          id: p.id,
+          agent: p.agent,
+          provider: { name: p.provider.name, kind: p.provider.kind },
+          satisfies: [...p.satisfies],
+          capabilities: [...(p.capabilities ?? [])],
+          ...(p.model ? { model: p.model } : {}),
+          ...(p.effort ? { effort: p.effort } : {}),
+          ...(p.maxConcurrent !== undefined ? { maxConcurrent: p.maxConcurrent } : {}),
+          ...(p.maxCostUsd !== undefined ? { maxCostUsd: p.maxCostUsd } : {}),
+          ...(p.maxTurns !== undefined ? { maxTurns: p.maxTurns } : {}),
+          ...(envKeys.length > 0 ? { envKeys } : {}),
+        }
+      })
       const capabilityClasses = Object.keys(c.settings.placement.classes).sort()
       return { profiles, capabilityClasses }
     },
@@ -1225,14 +1235,15 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
       )
     },
 
-    readSkills(args?: { name?: string; path?: string; offset?: number; limit?: number }) {
+    async readSkills(args?: { name?: string; path?: string; offset?: number; limit?: number }) {
       const requestedName = args?.name?.trim()
       if (requestedName) {
         const getSkillSummary = c.executor.getSkillSummary
         return readSkillContentOnDemand({
           db: c.db,
           now: c.now(),
-          readSkillFile: (name, relPath) => c.executor.readSkillFile?.(name, relPath) ?? null,
+          readSkillFile: async (name, relPath) =>
+            (await c.executor.readSkillFile?.(name, relPath)) ?? null,
           listSkills: () => c.executor.listSkills?.() ?? [],
           ...(getSkillSummary
             ? { getSkillSummary: (name) => getSkillSummary.call(c.executor, name) }

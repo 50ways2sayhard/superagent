@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -3395,6 +3396,196 @@ test('profiles and profiles/save create, edit, rename, validate, and delete loca
   assert.equal(missingDel.status, 404)
 })
 
+test('profiles API masks env secrets on read and preserves unchanged masked entries on save', async (t) => {
+  const persistedProfiles: ProfileInfo[][] = []
+  let activeProfiles: ProfileInfo[] = [
+    {
+      id: 'w-base',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+    },
+  ]
+  const executor: Executor = {
+    get profiles() {
+      return activeProfiles
+    },
+    updateProfiles(next) {
+      activeProfiles = next
+    },
+    attach() {},
+    launch() {},
+    cancel() {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const h = await clientHub(t, {
+    overrides: {
+      executor,
+      onProfilesChanged: (next) => persistedProfiles.push(next),
+    },
+  })
+
+  const saved = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxConcurrent: 2,
+      maxCostUsd: 5,
+      maxTurns: 40,
+      env: {
+        ANTHROPIC_BASE_URL: 'https://gateway.internal/v1',
+        ANTHROPIC_API_KEY: 'sk-ant-super-secret-value',
+      },
+    },
+  })
+  assert.equal(saved.status, 200)
+  const savedRespProfile = saved.body.profiles.find(
+    (p: { id: string }) => p.id === 'claude-guarded',
+  )
+  assert.equal(savedRespProfile.maxConcurrent, 2)
+  assert.equal(savedRespProfile.maxCostUsd, 5)
+  assert.equal(savedRespProfile.maxTurns, 40)
+  // API response must mask stored env values.
+  assert.deepEqual(savedRespProfile.env, {
+    ANTHROPIC_BASE_URL: '••••••••',
+    ANTHROPIC_API_KEY: '••••••••',
+  })
+  assert.ok(!JSON.stringify(saved.body).includes('sk-ant-super-secret-value'))
+
+  // GET /profiles and /roles also mask env values.
+  const listed = await h.call('/api/v1/profiles', {})
+  assert.equal(listed.status, 200)
+  assert.ok(!JSON.stringify(listed.body).includes('sk-ant-super-secret-value'))
+  const listedRoles = await h.call('/api/v1/roles', {})
+  assert.equal(listedRoles.status, 200)
+  assert.ok(!JSON.stringify(listedRoles.body).includes('sk-ant-super-secret-value'))
+
+  // Stored profile in executor & persisted callback holds real secret values.
+  const storedBefore = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded')
+  assert.equal(storedBefore?.env?.ANTHROPIC_API_KEY, 'sk-ant-super-secret-value')
+  assert.equal(storedBefore?.env?.ANTHROPIC_BASE_URL, 'https://gateway.internal/v1')
+
+  // Round-trip save keeping ANTHROPIC_API_KEY masked, updating ANTHROPIC_BASE_URL, and changing maxTurns.
+  const updated = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxConcurrent: 3,
+      maxCostUsd: 5,
+      maxTurns: 50,
+      env: {
+        ANTHROPIC_BASE_URL: 'https://gateway2.internal/v1',
+        ANTHROPIC_API_KEY: '••••••••',
+      },
+    },
+  })
+  assert.equal(updated.status, 200)
+  const storedAfter = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded')
+  assert.equal(storedAfter?.maxConcurrent, 3)
+  assert.equal(storedAfter?.maxTurns, 50)
+  assert.equal(storedAfter?.env?.ANTHROPIC_BASE_URL, 'https://gateway2.internal/v1')
+  assert.equal(storedAfter?.env?.ANTHROPIC_API_KEY, 'sk-ant-super-secret-value')
+
+  // Rejects masked placeholder for a brand-new env key without an existing saved value.
+  const badMask = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      env: {
+        BRAND_NEW_SECRET: '••••••••',
+      },
+    },
+  })
+  assert.equal(badMask.status, 400)
+  assert.match(badMask.body.error, /masked placeholder/)
+
+  // Rejects conflicting CLI budget flags in args.
+  const badConflict = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxCostUsd: 5,
+      args: ['--max-budget-usd', '99'],
+    },
+  })
+  assert.equal(badConflict.status, 400)
+  assert.match(badConflict.body.error, /conflicts with --max-budget-usd/)
+
+  // Rejects reserved SA_*, inherited session vars, and loader/runtime injection vars.
+  for (const blocked of [
+    'SA_TOKEN',
+    'CLAUDECODE',
+    'LD_PRELOAD',
+    'DYLD_INSERT_LIBRARIES',
+    'NODE_OPTIONS',
+  ]) {
+    const badEnv = await h.call('/api/v1/profiles/save', {
+      profile: {
+        id: 'claude-guarded',
+        agent: 'claude_code',
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+        env: { [blocked]: 'injected' },
+      },
+    })
+    assert.equal(badEnv.status, 400)
+    assert.match(badEnv.body.error, /reserved prefix SA_|restricted/)
+  }
+
+  // renameFrom preserves masked env secrets from the original profile id.
+  const renamed = await h.call('/api/v1/profiles/save', {
+    renameFrom: 'claude-guarded',
+    profile: {
+      id: 'claude-guarded-renamed',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxConcurrent: 3,
+      maxCostUsd: 5,
+      maxTurns: 50,
+      env: {
+        ANTHROPIC_API_KEY: '••••••••',
+      },
+    },
+  })
+  assert.equal(renamed.status, 200)
+  const storedRenamed = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded-renamed')
+  assert.equal(storedRenamed?.env?.ANTHROPIC_API_KEY, 'sk-ant-super-secret-value')
+  assert.equal(storedRenamed?.env?.ANTHROPIC_BASE_URL, undefined)
+
+  // Clearing all env keys removes env from persisted profile.
+  const cleared = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded-renamed',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      env: {},
+    },
+  })
+  assert.equal(cleared.status, 200)
+  const storedCleared = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded-renamed')
+  assert.equal(storedCleared?.env, undefined)
+})
+
 test('main-session and main-session/save read and hot-switch main session model with validation', async (t) => {
   // ExplicitAcceptSession does not support main-session model switching.
   const plainHub = await clientHub(t)
@@ -3969,7 +4160,7 @@ test('Eta Phase 3 (E8): /api/v1/skills, skills/file traversal guard, skills/relo
   const runner = new Runner({
     agent: new ScriptedAgent(() => []),
     workRoot: join(root, 'work'),
-    localSkills: discoverLocalSkills([{ path: skillDir, bind: 'always' }]),
+    localSkills: await discoverLocalSkills([{ path: skillDir, bind: 'always' }]),
     localSkillConfigs: [{ path: skillDir, bind: 'always' }],
     runtimeBins: {
       claude_code: fakeBin,
@@ -6263,4 +6454,81 @@ test('/api/v1/reply validates optional role via parseTaskScheduleArgs and reject
   assert.equal(goodRole.status, 200)
   const done = await follow(h, first.ticketId)
   assert.equal(done.phase, 'ended')
+})
+
+test('mutating git/PR workspace routes require admin and reject non-admin and readonly_debug tokens', async (t) => {
+  const repoDir = tempDir('sa-api-git-auth-')
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'pipe' })
+  writeFileSync(join(repoDir, 'README.md'), 'hello\n')
+  execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, stdio: 'pipe' })
+  writeFileSync(join(repoDir, 'README.md'), 'hello updated\n')
+
+  const h = await clientHub(t, {
+    overrides: {
+      projects: [{ name: 'demo', kind: 'local', path: repoDir }],
+    },
+  })
+  const nonAdmin = await h.call('/api/v1/users/add', { login: 'member', admin: false })
+  assert.equal(nonAdmin.status, 200)
+  const nonAdminToken = nonAdmin.body.token as string
+
+  const debugUser = await h.call('/api/v1/users/add', {
+    login: 'dbg-git',
+    scope: 'readonly_debug',
+  })
+  assert.equal(debugUser.status, 200)
+  const debugToken = debugUser.body.token as string
+
+  const mutatingCalls: Array<[string, Record<string, unknown>]> = [
+    ['/api/v1/fs/git-stage', { path: repoDir, filePaths: ['README.md'] }],
+    ['/api/v1/fs/git-unstage', { path: repoDir, filePaths: ['README.md'] }],
+    ['/api/v1/fs/git-revert', { path: repoDir, filePath: 'README.md' }],
+    ['/api/v1/fs/git-commit', { path: repoDir, message: 'test commit' }],
+    ['/api/v1/fs/git-push', { path: repoDir, remote: 'origin', branch: 'main' }],
+    ['/api/v1/fs/pr-create', { path: repoDir, title: 'test pr' }],
+    ['/api/v1/fs/pr-merge', { path: repoDir, prNumber: 1, method: 'squash' }],
+  ]
+
+  // 1. Non-admin is blocked with 403 admin only on all 7 mutating routes.
+  for (const [route, payload] of mutatingCalls) {
+    const res = await h.call(route, payload, nonAdminToken)
+    assert.equal(res.status, 403, `expected non-admin 403 on ${route}`)
+    assert.equal(res.body.error, 'admin only')
+  }
+
+  // 2. readonly_debug is blocked with 403 on all 7 mutating routes AND fs/pr-status.
+  for (const [route, payload] of [
+    ...mutatingCalls,
+    ['/api/v1/fs/pr-status', { path: repoDir }] as [string, Record<string, unknown>],
+  ]) {
+    const res = await h.call(route, payload, debugToken)
+    assert.equal(res.status, 403, `expected readonly_debug 403 on ${route}`)
+  }
+
+  // 3. Non-admin can read fs/pr-status for a registered project, but not a custom host path.
+  const prStatusMember = await h.call('/api/v1/fs/pr-status', { path: repoDir }, nonAdminToken)
+  assert.equal(prStatusMember.status, 200)
+  assert.equal(prStatusMember.body.isGitRepo, true)
+
+  const outsideDir = tempDir('sa-api-git-outside-')
+  const prStatusOutside = await h.call('/api/v1/fs/pr-status', { path: outsideDir }, nonAdminToken)
+  assert.equal(prStatusOutside.status, 403)
+
+  // 4. Admin can execute mutating git routes (stage + unstage).
+  const stageAdmin = await h.call('/api/v1/fs/git-stage', {
+    path: repoDir,
+    filePaths: ['README.md'],
+  })
+  assert.equal(stageAdmin.status, 200)
+  assert.equal(stageAdmin.body.ok, true)
+
+  const unstageAdmin = await h.call('/api/v1/fs/git-unstage', {
+    path: repoDir,
+    filePaths: ['README.md'],
+  })
+  assert.equal(unstageAdmin.status, 200)
+  assert.equal(unstageAdmin.body.ok, true)
 })

@@ -201,9 +201,7 @@ void main() {
 
       await _pumpIntegrationsStage(tester, fake);
 
-      await tester.tap(find.byKey(const Key('shell.plugins.moreMenu')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('shell.plugins.menu.install')));
+      await tester.tap(find.byKey(const Key('shell.plugins.installButton')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('shell.plugins.installDialog')),
@@ -261,9 +259,7 @@ void main() {
     };
 
     await _pumpIntegrationsStage(tester, fake);
-    await tester.tap(find.byKey(const Key('shell.plugins.moreMenu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('shell.plugins.menu.install')));
+    await tester.tap(find.byKey(const Key('shell.plugins.installButton')));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('shell.plugins.install.sourceField')),

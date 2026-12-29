@@ -129,6 +129,106 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
           scope: scope,
         );
   }
+
+  final Map<String, PrStatusView> prStatuses = {};
+
+  @override
+  Future<GitMutationResultView> gitStage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return GitMutationResultView(repoRoot: path, summary: 'Staged changes');
+  }
+
+  @override
+  Future<GitMutationResultView> gitUnstage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return GitMutationResultView(repoRoot: path, summary: 'Unstaged changes');
+  }
+
+  @override
+  Future<GitMutationResultView> gitRevert({
+    required String path,
+    required String filePath,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return GitMutationResultView(repoRoot: path, summary: 'Reverted $filePath');
+  }
+
+  @override
+  Future<GitMutationResultView> gitCommit({
+    required String path,
+    required String message,
+    bool stageAll = false,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return GitMutationResultView(
+      repoRoot: path,
+      commitSha: 'abc1234',
+      summary: 'Committed changes',
+    );
+  }
+
+  @override
+  Future<GitMutationResultView> gitPush({
+    required String path,
+    String? remote,
+    String? branch,
+    bool setUpstream = true,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return GitMutationResultView(repoRoot: path, summary: 'Pushed branch');
+  }
+
+  @override
+  Future<PrStatusView> prStatus({required String path}) async {
+    if (nextError != null) throw nextError!;
+    return prStatuses[path] ??
+        PrStatusView(
+          isGitRepo: true,
+          repoRoot: path,
+          branch: 'main',
+          ghAvailable: true,
+          ghAuthenticated: true,
+        );
+  }
+
+  @override
+  Future<PrCreateResultView> prCreate({
+    required String path,
+    required String title,
+    String body = '',
+    String? baseRef,
+    bool draft = false,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return PrCreateResultView(
+      repoRoot: path,
+      url: 'https://github.com/50ways2sayhard/superagent/pull/418',
+      number: 418,
+    );
+  }
+
+  @override
+  Future<PrMergeResultView> prMerge({
+    required String path,
+    int? prNumber,
+    String method = 'squash',
+    bool deleteBranch = false,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return PrMergeResultView(
+      repoRoot: path,
+      merged: true,
+      message: 'Merged pull request',
+    );
+  }
 }
 
 /// Lightweight fake [TerminalRepository] for isolated terminal registry tests.
