@@ -874,3 +874,111 @@ class TicketUpdatesSnapshot extends Equatable {
     settled,
   ];
 }
+
+/// A private Git ref checkpoint captured before an agent turn or before a rewind.
+class TicketCheckpointView extends Equatable {
+  final String id;
+  final String ticketId;
+  final String? assignmentId;
+  final String ref;
+  final String kind;
+  final bool? filesChanged;
+  final int createdAt;
+
+  const TicketCheckpointView({
+    required this.id,
+    required this.ticketId,
+    this.assignmentId,
+    required this.ref,
+    required this.kind,
+    this.filesChanged,
+    required this.createdAt,
+  });
+
+  bool get isPreRewind => kind == 'pre_rewind';
+
+  factory TicketCheckpointView.fromJson(Map<String, dynamic> json) {
+    return TicketCheckpointView(
+      id: json['id'] as String? ?? '',
+      ticketId: json['ticketId'] as String? ?? '',
+      assignmentId: json['assignmentId'] as String?,
+      ref: json['ref'] as String? ?? '',
+      kind: json['kind'] as String? ?? 'turn',
+      filesChanged: json['filesChanged'] as bool?,
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    id,
+    ticketId,
+    assignmentId,
+    ref,
+    kind,
+    filesChanged,
+    createdAt,
+  ];
+}
+
+class TicketCheckpointsSnapshot extends Equatable {
+  final String ticketId;
+  final bool isGitWorkspace;
+  final bool hasUncommittedChanges;
+  final List<TicketCheckpointView> checkpoints;
+
+  const TicketCheckpointsSnapshot({
+    required this.ticketId,
+    required this.isGitWorkspace,
+    required this.hasUncommittedChanges,
+    required this.checkpoints,
+  });
+
+  factory TicketCheckpointsSnapshot.fromJson(Map<String, dynamic> json) {
+    final raw = json['checkpoints'] as List<dynamic>? ?? const [];
+    return TicketCheckpointsSnapshot(
+      ticketId: json['ticketId'] as String? ?? '',
+      isGitWorkspace: json['isGitWorkspace'] as bool? ?? false,
+      hasUncommittedChanges: json['hasUncommittedChanges'] as bool? ?? false,
+      checkpoints: raw
+          .whereType<Map<String, dynamic>>()
+          .map(TicketCheckpointView.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    ticketId,
+    isGitWorkspace,
+    hasUncommittedChanges,
+    checkpoints,
+  ];
+}
+
+class TicketRewindResult extends Equatable {
+  final String ticketId;
+  final TicketCheckpointView restoredCheckpoint;
+  final TicketCheckpointView safetyCheckpoint;
+
+  const TicketRewindResult({
+    required this.ticketId,
+    required this.restoredCheckpoint,
+    required this.safetyCheckpoint,
+  });
+
+  factory TicketRewindResult.fromJson(Map<String, dynamic> json) {
+    return TicketRewindResult(
+      ticketId: json['ticketId'] as String? ?? '',
+      restoredCheckpoint: TicketCheckpointView.fromJson(
+        (json['restoredCheckpoint'] as Map<String, dynamic>?) ?? const {},
+      ),
+      safetyCheckpoint: TicketCheckpointView.fromJson(
+        (json['safetyCheckpoint'] as Map<String, dynamic>?) ?? const {},
+      ),
+    );
+  }
+
+  @override
+  List<Object?> get props => [ticketId, restoredCheckpoint, safetyCheckpoint];
+}

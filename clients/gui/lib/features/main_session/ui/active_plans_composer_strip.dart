@@ -317,10 +317,10 @@ class _ActivePlanRow extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
       hoverColor: tokens.active,
       onTap: onOpen,
-      child: SizedBox(
-        height: 36,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 36),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(
             children: [
               // Fixed-width status icon keeps all plan titles aligned on the left.
@@ -478,8 +478,8 @@ class _PlanInlineActionButtonState extends State<_PlanInlineActionButton> {
       onTap: widget.disabled ? null : widget.onTap,
       child: AnimatedContainer(
         duration: FocusableInteractiveControl.transitionDuration(context),
-        height: 24,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
+        constraints: const BoxConstraints(minHeight: 24),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         decoration: BoxDecoration(
           color: widget.disabled
               ? tokens.actionDisabledBg

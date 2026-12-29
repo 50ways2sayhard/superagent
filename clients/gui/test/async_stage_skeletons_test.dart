@@ -244,7 +244,7 @@ void main() {
 
         expect(find.byKey(const Key('shell.hooks.loading')), findsOneWidget);
         expect(find.byKey(const Key('shell.hooks.empty')), findsNothing);
-        expect(find.text('暂未配置 Hook'), findsNothing);
+        expect(find.text('暂未配置钩子'), findsNothing);
 
         await tester.pumpWidget(
           wrapGovernance(
@@ -259,7 +259,7 @@ void main() {
 
         expect(find.byKey(const Key('shell.hooks.loading')), findsNothing);
         expect(find.byKey(const Key('shell.hooks.empty')), findsOneWidget);
-        expect(find.text('暂未配置 Hook'), findsOneWidget);
+        expect(find.text('暂未配置钩子'), findsOneWidget);
 
         await tester.pumpWidget(
           wrapGovernance(

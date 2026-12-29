@@ -318,8 +318,8 @@ class _SettingsNavRowState extends State<_SettingsNavRow> {
               : Colors.transparent;
           return AnimatedContainer(
             duration: FocusableInteractiveControl.transitionDuration(context),
-            height: 36,
-            padding: const EdgeInsetsDirectional.only(start: 9, end: 10),
+            constraints: const BoxConstraints(minHeight: 36),
+            padding: const EdgeInsetsDirectional.fromSTEB(9, 6, 10, 6),
             decoration: BoxDecoration(color: filled, borderRadius: radius),
             child: Row(
               children: [

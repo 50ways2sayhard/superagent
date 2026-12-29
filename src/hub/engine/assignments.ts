@@ -29,6 +29,14 @@ import {
   settleRunningActivities,
 } from '../repos/assignments.ts'
 import {
+  MAX_CHECKPOINTS_PER_TICKET,
+  insertCheckpoint,
+  pruneExcessCheckpoints,
+  updateCheckpointFilesChanged,
+  type CheckpointRow,
+} from '../repos/checkpoints.ts'
+import { schedulePrunedRefCleanup } from './checkpoints.ts'
+import {
   cancelPendingEffectsForTicket,
   hasPendingRoleCardEffect,
   hasPendingRoleFollowupEffect,
@@ -480,9 +488,24 @@ function resolveTicketDebugMcp(
 export function executorEvents(c: Ctx, onStateChanged?: () => void): ExecutorEvents {
   return {
     started(assignmentId, sessionRef, assignee, meta) {
+      let pruned: CheckpointRow[] = []
       tx(c.db, () => {
         markAssignmentRunning(c.db, assignmentId, sessionRef)
         const ticketId = assignmentTicket(c, assignmentId)
+        if (meta?.checkpoint) {
+          insertCheckpoint(c.db, {
+            id: meta.checkpoint.id,
+            ticketId,
+            assignmentId,
+            ref: meta.checkpoint.ref,
+            commitSha: meta.checkpoint.commitSha,
+            treeSha: meta.checkpoint.treeSha,
+            workspaceDir: meta.checkpoint.workspaceDir,
+            kind: meta.checkpoint.kind,
+            createdAt: meta.checkpoint.createdAt,
+          })
+          pruned = pruneExcessCheckpoints(c.db, ticketId, MAX_CHECKPOINTS_PER_TICKET)
+        }
         journal(
           c,
           'assignment.started',
@@ -491,10 +514,16 @@ export function executorEvents(c: Ctx, onStateChanged?: () => void): ExecutorEve
             session: sessionRef,
             ...(assignee ? { assignee } : {}),
             ...(meta?.archive ? { archive: meta.archive } : {}),
+            ...(meta?.checkpoint
+              ? { checkpointId: meta.checkpoint.id, checkpointRef: meta.checkpoint.ref }
+              : {}),
           },
         )
         notePhase(c, ticketId)
       })
+      if (pruned.length > 0) {
+        void schedulePrunedRefCleanup(c, pruned)
+      }
     },
     accepted(assignmentId) {
       tx(c.db, () => {
@@ -561,6 +590,9 @@ export function executorEvents(c: Ctx, onStateChanged?: () => void): ExecutorEve
           true,
         )
         const ticketId = assignmentTicket(c, assignmentId)
+        if (outcome.run?.checkpointId && typeof outcome.run.filesChanged === 'boolean') {
+          updateCheckpointFilesChanged(c.db, outcome.run.checkpointId, outcome.run.filesChanged)
+        }
         releaseWorkerSlotInTx(c, assignmentId)
         for (const row of settledRows) {
           c.notifyChange?.({ kind: 'ticket.activity', ticketId, activity: row })
@@ -620,6 +652,8 @@ function runFields(run: RunSummary | undefined): Record<string, unknown> {
     ...(run.firstEventAt !== undefined ? { firstEventMs: run.firstEventAt - run.startedAt } : {}),
     exitCodes: run.exitCodes,
     repairs: run.repairs,
+    ...(run.checkpointId ? { checkpointId: run.checkpointId } : {}),
+    ...(run.filesChanged !== undefined ? { filesChanged: run.filesChanged } : {}),
     ...(run.usage ? { usage: run.usage } : {}),
   }
 }

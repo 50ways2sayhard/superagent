@@ -829,7 +829,7 @@ test('a Router turn that fails declines the question and wakes the PlanSession',
   assert.ok(questionId)
 
   assert.equal(wokeWith?.questionAnswer?.declined, true)
-  assert.match(wokeWith?.questionAnswer?.reason ?? '', /Router 回合失败/)
+  assert.match(wokeWith?.questionAnswer?.reason ?? '', /主会话回合失败（意图评估失败）/)
   const planConv = await req('GET', 'conversation', token, { to: `plan:${planId}` })
   assert.equal(
     planConv.data.items.find((i: any) => i.questionCard?.questionId === questionId)?.questionCard
@@ -838,7 +838,7 @@ test('a Router turn that fails declines the question and wakes the PlanSession',
   )
   // The decline is recorded in the mirrored Plan file too, written after the give-up tx commits.
   const mirrored = join(projectRoot, '.superagent', 'plans', `${created.data.plan.slug}.md`)
-  assert.match(readFileSync(mirrored, 'utf8'), /拒答：Router 回合失败/)
+  assert.match(readFileSync(mirrored, 'utf8'), /拒答：主会话回合失败（意图评估失败）/)
 })
 
 test('cancelling the Plan closes its open Router question, and the late Router turn answers nothing', async (t) => {

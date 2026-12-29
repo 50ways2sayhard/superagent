@@ -1578,7 +1578,10 @@ class _MermaidZoomChipButton extends StatelessWidget {
           minWidth: AppVisualTokens.minTargetSize,
           minHeight: AppVisualTokens.minTargetSize,
         ),
-        padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+        padding: EdgeInsets.symmetric(
+          horizontal: horizontalPadding,
+          vertical: 4,
+        ),
         color: enabled && hovered
             ? tokens.hover
             : tokens.hover.withValues(alpha: 0.0),

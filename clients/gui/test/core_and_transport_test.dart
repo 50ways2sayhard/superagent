@@ -16,6 +16,7 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/protocol/superagent_client.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/ui_labels.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_merge.dart';
 import 'package:superagent_gui/core/widgets/person_source_avatar.dart';
@@ -2241,6 +2242,167 @@ void main() {
         formatHubError(const SuperAgentApiException(403, '   ')),
         contains('无权访问'),
       );
+    });
+
+    test('formatHubError localizes WebSocket, JSON, ticket conflict, and unmatched 502/503/409 errors into plain Chinese', () {
+      // Structured transport codes
+      expect(
+        formatHubError(
+          const SuperAgentApiException(503, 'WebSocket disconnected', {
+            'code': 'WS_DISCONNECTED',
+          }),
+        ),
+        allOf(contains('实时连接已断开'), isNot(contains('WebSocket'))),
+      );
+      expect(
+        formatHubError(
+          const SuperAgentApiException(503, 'WebSocket not connected', {
+            'code': 'WS_NOT_CONNECTED',
+          }),
+        ),
+        allOf(contains('尚未建立实时连接'), isNot(contains('WebSocket'))),
+      );
+      expect(
+        formatHubError(
+          const SuperAgentApiException(502, 'invalid JSON response', {
+            'code': 'INVALID_JSON_RESPONSE',
+          }),
+        ),
+        allOf(contains('无法解析的响应'), isNot(contains('invalid JSON'))),
+      );
+
+      // Legacy message-only transport errors
+      expect(
+        formatHubError(
+          const SuperAgentApiException(503, 'WebSocket disconnected'),
+        ),
+        allOf(contains('实时连接已断开'), isNot(contains('WebSocket'))),
+      );
+      expect(
+        formatHubError(
+          const SuperAgentApiException(503, 'WebSocket not connected'),
+        ),
+        allOf(contains('尚未建立实时连接'), isNot(contains('WebSocket'))),
+      );
+      expect(
+        formatHubError(
+          const SuperAgentApiException(502, 'invalid JSON response'),
+        ),
+        allOf(contains('无法解析的响应'), isNot(contains('invalid JSON'))),
+      );
+
+      // Structured and legacy HTTP 409 ticket lifecycle conflicts
+      expect(
+        formatHubError(
+          const SuperAgentApiException(
+            409,
+            'that ticket is still open; use superagent reply',
+            {'code': 'TICKET_ALREADY_OPEN'},
+          ),
+        ),
+        allOf(
+          contains('仍处于进行中'),
+          contains('补充回复'),
+          isNot(contains('superagent reply')),
+        ),
+      );
+      expect(
+        formatHubError(
+          const SuperAgentApiException(
+            409,
+            'that ticket is still open; use superagent reply',
+          ),
+        ),
+        allOf(contains('仍处于进行中'), isNot(contains('superagent reply'))),
+      );
+      expect(
+        formatHubError(
+          const SuperAgentApiException(409, 'that ticket has already ended', {
+            'code': 'TICKET_ALREADY_ENDED',
+          }),
+        ),
+        contains('已结束'),
+      );
+      expect(
+        formatHubError(
+          const SuperAgentApiException(
+            409,
+            'that ticket is already running or queued',
+            {'code': 'TICKET_BUSY'},
+          ),
+        ),
+        contains('正在执行或排队中'),
+      );
+
+      // Unmatched 502, 503, and 409 responses
+      expect(
+        formatHubError(const SuperAgentApiException(502, 'Bad Gateway')),
+        allOf(contains('502'), contains('响应异常')),
+      );
+      expect(
+        formatHubError(
+          const SuperAgentApiException(503, 'Service Unavailable'),
+        ),
+        allOf(contains('503'), contains('暂不可用')),
+      );
+      expect(
+        formatHubError(const SuperAgentApiException(409, 'conflict')),
+        allOf(contains('409'), contains('操作冲突')),
+      );
+      // Preserves custom Chinese 409 messages
+      expect(
+        formatHubError(const SuperAgentApiException(409, '该角色仍有关联工单，暂无法删除')),
+        '该角色仍有关联工单，暂无法删除',
+      );
+    });
+
+    test('ui_labels formatters localize enums and fall back safely', () {
+      expect(reviewVerdictLabel('approve'), '审核通过');
+      expect(reviewVerdictLabel('changes'), '需修改');
+      expect(reviewVerdictLabel('future_verdict'), 'future_verdict');
+
+      expect(
+        formatSecondaryReviewVerdict('SecurityReviewer', 'approve'),
+        'SecurityReviewer：审核通过',
+      );
+      expect(
+        formatSecondaryReviewVerdict('QaReviewer', 'changes'),
+        'QaReviewer：需修改',
+      );
+
+      expect(hookEventLabel('plan.completed'), '计划验收通过');
+      expect(hookEventLabel('plan.cancelled'), '计划取消');
+      expect(hookEventLabel('plan.future'), 'plan.future');
+
+      expect(watchModeLabel('mcp_poll'), '定时轮询');
+      expect(watchModeLabel('webhook'), '实时推送');
+      expect(watchModeLabel('custom_mode'), 'custom_mode');
+
+      expect(watchOwnerKindLabel('plan'), '计划');
+      expect(watchOwnerKindLabel('ticket'), '工单');
+      expect(watchOwnerKindLabel('user'), '用户');
+      expect(watchOwnerKindLabel('role'), '角色');
+      expect(watchOwnerKindLabel('unknown_owner'), 'unknown_owner');
+      expect(formatWatchOwnerTarget('plan', '42'), '计划 42');
+      expect(formatWatchOwnerTarget('ticket', 'T-1'), '工单 T-1');
+      expect(formatWatchOwnerTarget('plan', '  '), '计划');
+
+      expect(memorySourceKindLabel('human'), '人工录入');
+      expect(memorySourceKindLabel('question'), '问答沉淀');
+      expect(memorySourceKindLabel('agent'), '智能体总结');
+      expect(memorySourceKindLabel('decision_log'), '历史定论');
+      expect(memorySourceKindLabel('future_source'), 'future_source');
+
+      expect(executorAgentLabel('claude_code'), 'Claude Code');
+      expect(executorAgentLabel('codex'), 'Codex CLI');
+      expect(executorAgentLabel('pi'), 'pi Agent');
+      expect(executorAgentLabel('future_agent'), 'future_agent');
+
+      expect(executorProviderKindLabel('approved_saas'), '受信任云端 SaaS');
+      expect(executorProviderKindLabel('private'), '私有部署');
+      expect(executorProviderKindLabel('local'), '本机模型');
+      expect(executorProviderKindLabel('any'), '任意服务');
+      expect(executorProviderKindLabel('future_kind'), 'future_kind');
     });
   });
 }
