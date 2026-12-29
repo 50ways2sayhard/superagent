@@ -1,9 +1,18 @@
 // Read-only git status and single-file diff helpers for Hub workspace routes.
 import { execFile } from 'node:child_process'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
+import {
+  cleanGitDiffTargets,
+  diffTargetDedupeKey,
+  isValidGitRefName,
+  type GitCompareMode,
+  type GitDiffScope,
+  type GitDiffTarget,
+} from '../../protocol/git-diff.ts'
 import {
   findOwningProject,
   realpathLoose,
@@ -15,7 +24,7 @@ import {
 } from './fs-browse.ts'
 import { isPathInside, isSensitiveFilePath } from './path-guard.ts'
 
-export type GitDiffScope = 'working' | 'base'
+export type { GitCompareMode, GitDiffScope }
 export type GitFileStatus = 'M' | 'A' | 'D' | '?' | 'R'
 
 export interface GitChangedFile {
@@ -34,7 +43,14 @@ export interface GitStatusResult {
   isGitRepo: boolean
   repoRoot: string
   branch: string | null
+  checkedOutBranch: string | null
   baseRef: string | null
+  sourceRef: string | null
+  targetRef: string | null
+  mergeBase: string | null
+  compareMode: GitCompareMode | null
+  workingTreeDirty?: boolean
+  uncommittedCount?: number
   scope: GitDiffScope
   files: GitChangedFile[]
   totalAdded: number
@@ -49,6 +65,10 @@ export interface GitFileDiffResult {
   status: GitFileStatus
   scope: GitDiffScope
   baseRef: string | null
+  sourceRef: string | null
+  targetRef: string | null
+  compareMode: GitCompareMode | null
+  oldPath?: string
   binary: boolean
   truncated: boolean
   added: number
@@ -56,11 +76,23 @@ export interface GitFileDiffResult {
   diff: string
 }
 
+export interface GitRefsResult {
+  isGitRepo: boolean
+  repoRoot: string
+  currentBranch: string | null
+  defaultBaseRef: string | null
+  localBranches: string[]
+  remoteBranches: string[]
+  truncated: boolean
+}
+
 export const MAX_DIFF_BYTES = 512 * 1024
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 4 * 1024 * 1024
 const BINARY_PROBE_BYTES = 8192
 const MAX_STATUS_FILES = 500
+const DEFAULT_REFS_LIMIT = 200
+const MAX_REFS_LIMIT = 500
 
 export const CUSTOM_PATH_FORBIDDEN = 'admin permission required to inspect custom paths'
 export const SENSITIVE_FILE_BLOCKED = 'access to sensitive or credential files is blocked'
@@ -74,11 +106,83 @@ export function toPosixPath(p: string): string {
 }
 
 export function isValidGitRef(ref: string): boolean {
-  const trimmed = ref.trim()
-  if (!trimmed || trimmed.startsWith('-')) return false
-  if (/[\0\r\n\s~^:?*[\]\\]/.test(trimmed)) return false
-  if (trimmed.includes('..') || trimmed.includes('@{')) return false
-  return true
+  return isValidGitRefName(ref)
+}
+
+/** Walks up parent directories checking for `.git` (works for both repos and worktrees). */
+export function findGitRepoRootSync(dir: string): string | null {
+  let cur = resolve(dir)
+  for (;;) {
+    if (existsSync(join(cur, '.git'))) return cur
+    const parent = dirname(cur)
+    if (parent === cur) return null
+    cur = parent
+  }
+}
+
+export function isGitRepoDirSync(dir: string): boolean {
+  return findGitRepoRootSync(dir) !== null
+}
+
+/**
+ * Cleans and verifies candidate GitDiffTarget entries synchronously:
+ * expands `~`, verifies each repoPath is an existing directory inside a Git repo,
+ * normalizes `repoPath` to its real repo root, and deduplicates.
+ */
+export function verifyGitDiffTargetsSync(rawTargets: unknown): {
+  verified: GitDiffTarget[]
+  errors: string[]
+} {
+  if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+    return { verified: [], errors: [] }
+  }
+  const cleaned = cleanGitDiffTargets(rawTargets)
+  const errors: string[] = []
+  if (cleaned.length === 0) {
+    return {
+      verified: [],
+      errors: ['no valid diff targets (check repoPath, scope, sourceRef, and targetRef)'],
+    }
+  }
+  const home = homedir()
+  const verified: GitDiffTarget[] = []
+  const seen = new Set<string>()
+  for (const t of cleaned) {
+    const resolved = resolveTarget(t.repoPath, home)
+    if (!resolved) {
+      errors.push(`invalid repoPath: ${t.repoPath}`)
+      continue
+    }
+    let realDir: string
+    try {
+      const st = statSync(resolved)
+      if (!st.isDirectory()) {
+        errors.push(`repoPath is not a directory: ${t.repoPath}`)
+        continue
+      }
+      realDir = realpathSync(resolved)
+    } catch {
+      errors.push(`repoPath not found: ${t.repoPath}`)
+      continue
+    }
+    const repoRoot = findGitRepoRootSync(realDir)
+    if (!repoRoot) {
+      errors.push(`repoPath is not a git repository: ${t.repoPath}`)
+      continue
+    }
+    let realRoot = repoRoot
+    try {
+      realRoot = realpathSync(repoRoot)
+    } catch {
+      // Keep repoRoot if realpath fails unexpectedly.
+    }
+    const normalized: GitDiffTarget = { ...t, repoPath: realRoot }
+    const dedupe = diffTargetDedupeKey(normalized)
+    if (seen.has(dedupe)) continue
+    seen.add(dedupe)
+    verified.push(normalized)
+  }
+  return { verified, errors }
 }
 
 export function buildReadOnlyGitArgs(args: string[]): string[] {
@@ -137,10 +241,30 @@ function runGit(
   })
 }
 
+async function resolveExtraAllowedRoots(
+  extraRoots: readonly string[] | undefined,
+  home: string,
+): Promise<ProjectRoot[]> {
+  if (!extraRoots?.length) return []
+  const resolved = await Promise.all(
+    extraRoots.map(async (raw, idx) => {
+      const target = resolveTarget(raw, home)
+      if (!target) return null
+      try {
+        return { project: `__diff_target_${idx}`, dir: await realpath(target), rawDir: target }
+      } catch {
+        return null
+      }
+    }),
+  )
+  return resolved.filter((r): r is ProjectRoot => r !== null)
+}
+
 export async function resolveDirectoryAccess(input: {
   path?: string
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
+  extraAllowedRoots?: string[]
 }): Promise<{ realDir: string; owning?: ProjectRoot } | FsBrowseError> {
   const allowHostPaths = input.allowHostPaths ?? true
   const home = homedir()
@@ -157,9 +281,12 @@ export async function resolveDirectoryAccess(input: {
     if (!raw) {
       return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
     }
-    const roots = await resolveProjectRoots(input.projects ?? [], home)
+    const [projectRoots, extraRoots] = await Promise.all([
+      resolveProjectRoots(input.projects ?? [], home),
+      resolveExtraAllowedRoots(input.extraAllowedRoots, home),
+    ])
     const realProbe = await realpathLoose(target)
-    owning = findOwningProject(realProbe, roots)
+    owning = findOwningProject(realProbe, [...projectRoots, ...extraRoots])
     if (!owning) {
       return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
     }
@@ -334,6 +461,23 @@ function mapNameStatusCode(code: string): GitFileStatus {
   return 'M'
 }
 
+function countPorcelainZEntries(buf: Buffer): number {
+  const tokens = buf.toString('utf8').split('\0')
+  let count = 0
+  let i = 0
+  while (i < tokens.length) {
+    const entry = tokens[i]
+    i++
+    if (!entry || entry.length < 4) continue
+    const xy = entry.slice(0, 2)
+    if (xy.includes('R') || xy.includes('C')) {
+      i++
+    }
+    count++
+  }
+  return count
+}
+
 export async function isAllowedRepoFile(
   absPath: string,
   allowHostPaths: boolean,
@@ -385,18 +529,193 @@ function looksLikeBinaryDiff(diffText: string): boolean {
   return false
 }
 
+async function detectDefaultBaseRefName(repoRoot: string): Promise<string | null> {
+  const candidates: string[] = []
+  const originHead = await runGit(repoRoot, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  if (originHead.exitCode === 0) {
+    const name = originHead.stdout.toString('utf8').trim()
+    if (name && isValidGitRef(name)) candidates.push(name)
+  }
+  candidates.push('origin/main', 'origin/master', 'main', 'master')
+  const seen = new Set<string>()
+  for (const ref of candidates) {
+    if (seen.has(ref)) continue
+    seen.add(ref)
+    const verify = await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`])
+    if (verify.exitCode === 0) return ref
+  }
+  return null
+}
+
+async function resolveCompareRefs(
+  repoRoot: string,
+  input: { sourceRef?: string; targetRef?: string; baseRef?: string; compareMode?: string },
+): Promise<
+  | {
+      sourceRef: string
+      targetRef: string
+      compareMode: GitCompareMode
+      mergeBase: string | null
+      fromRef: string
+    }
+  | FsBrowseError
+> {
+  const sourceRef = input.sourceRef?.trim() || 'HEAD'
+  if (sourceRef !== 'HEAD' && !isValidGitRef(sourceRef)) {
+    return { status: 400, error: 'invalid sourceRef' }
+  }
+  const requestedTarget = input.targetRef?.trim() || input.baseRef?.trim() || ''
+  if (requestedTarget && !isValidGitRef(requestedTarget)) {
+    return { status: 400, error: 'invalid targetRef' }
+  }
+  const compareMode: GitCompareMode = input.compareMode === 'two-dot' ? 'two-dot' : 'three-dot'
+
+  const verifySource = await runGit(repoRoot, ['rev-parse', '--verify', `${sourceRef}^{commit}`])
+  if (verifySource.exitCode !== 0) {
+    return { status: 400, error: `sourceRef not found: ${sourceRef}` }
+  }
+
+  let targetRef = requestedTarget
+  if (targetRef) {
+    const verifyTarget = await runGit(repoRoot, ['rev-parse', '--verify', `${targetRef}^{commit}`])
+    if (verifyTarget.exitCode !== 0) {
+      return { status: 400, error: `targetRef not found: ${targetRef}` }
+    }
+  } else {
+    const detected = await detectDefaultBaseRefName(repoRoot)
+    if (!detected) {
+      return {
+        status: 400,
+        error: 'unable to auto-detect targetRef; specify targetRef explicitly',
+      }
+    }
+    targetRef = detected
+  }
+
+  if (compareMode === 'two-dot') {
+    return { sourceRef, targetRef, compareMode, mergeBase: null, fromRef: targetRef }
+  }
+
+  const mb = await runGit(repoRoot, ['merge-base', targetRef, sourceRef])
+  const mergeBase = mb.exitCode === 0 ? mb.stdout.toString('utf8').trim() : ''
+  if (!mergeBase) {
+    return {
+      status: 400,
+      error: `no common ancestor between ${targetRef} and ${sourceRef}; switch to two-dot compareMode`,
+    }
+  }
+  return { sourceRef, targetRef, compareMode, mergeBase, fromRef: mergeBase }
+}
+
+function parseDiffScope(raw?: string): GitDiffScope {
+  if (raw === 'base') return 'base'
+  if (raw === 'compare') return 'compare'
+  return 'working'
+}
+
+export async function listGitRefs(input: {
+  path?: string
+  query?: string
+  limit?: number
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  extraAllowedRoots?: string[]
+}): Promise<GitRefsResult | FsBrowseError> {
+  const accessRes = await resolveDirectoryAccess(input)
+  if ('error' in accessRes) return accessRes
+  const { realDir } = accessRes
+  const repoRoot = await detectRepoRoot(realDir)
+  if (!repoRoot) {
+    return {
+      isGitRepo: false,
+      repoRoot: realDir,
+      currentBranch: null,
+      defaultBaseRef: null,
+      localBranches: [],
+      remoteBranches: [],
+      truncated: false,
+    }
+  }
+  const limit = Math.min(MAX_REFS_LIMIT, Math.max(1, Math.floor(input.limit ?? DEFAULT_REFS_LIMIT)))
+  const queryLower = (input.query ?? '').trim().toLowerCase()
+  const [currentBranch, defaultBaseRef, refsRes] = await Promise.all([
+    detectBranch(repoRoot),
+    detectDefaultBaseRefName(repoRoot),
+    runGit(repoRoot, [
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--format=%(refname:short)%00%(refname)',
+      'refs/heads',
+      'refs/remotes',
+    ]),
+  ])
+  if (refsRes.timedOut) return { status: 504, error: 'git for-each-ref timed out' }
+  if (refsRes.exitCode !== 0) {
+    return { status: 400, error: refsRes.stderr.trim() || 'failed to list git refs' }
+  }
+  const localBranches: string[] = []
+  const remoteBranches: string[] = []
+  let total = 0
+  let truncated = false
+  const lines = refsRes.stdout.toString('utf8').split('\n')
+  for (const line of lines) {
+    if (!line) continue
+    const nul = line.indexOf('\0')
+    if (nul < 0) continue
+    const shortName = line.slice(0, nul).trim()
+    const fullName = line.slice(nul + 1).trim()
+    if (!shortName) continue
+    if (fullName.startsWith('refs/remotes/') && shortName.endsWith('/HEAD')) continue
+    if (queryLower && !shortName.toLowerCase().includes(queryLower)) continue
+    if (total >= limit) {
+      truncated = true
+      break
+    }
+    if (fullName.startsWith('refs/heads/')) {
+      localBranches.push(shortName)
+    } else if (fullName.startsWith('refs/remotes/')) {
+      remoteBranches.push(shortName)
+    }
+    total++
+  }
+  return {
+    isGitRepo: true,
+    repoRoot,
+    currentBranch,
+    defaultBaseRef,
+    localBranches,
+    remoteBranches,
+    truncated,
+  }
+}
+
 export async function getGitStatus(input: {
   path?: string
   scope?: string
   baseRef?: string
+  sourceRef?: string
+  targetRef?: string
+  compareMode?: string
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
+  extraAllowedRoots?: string[]
   maxBuffer?: number
 }): Promise<GitStatusResult | FsBrowseError> {
-  const scope: GitDiffScope = input.scope === 'base' ? 'base' : 'working'
+  const scope = parseDiffScope(input.scope)
   const maxBuffer = input.maxBuffer ?? GIT_MAX_BUFFER
   if (input.baseRef !== undefined && input.baseRef.trim() && !isValidGitRef(input.baseRef)) {
     return { status: 400, error: 'invalid baseRef' }
+  }
+  if (input.targetRef !== undefined && input.targetRef.trim() && !isValidGitRef(input.targetRef)) {
+    return { status: 400, error: 'invalid targetRef' }
+  }
+  if (
+    input.sourceRef !== undefined &&
+    input.sourceRef.trim() &&
+    input.sourceRef.trim() !== 'HEAD' &&
+    !isValidGitRef(input.sourceRef)
+  ) {
+    return { status: 400, error: 'invalid sourceRef' }
   }
 
   const accessRes = await resolveDirectoryAccess(input)
@@ -410,7 +729,12 @@ export async function getGitStatus(input: {
       isGitRepo: false,
       repoRoot: realDir,
       branch: null,
+      checkedOutBranch: null,
       baseRef: null,
+      sourceRef: null,
+      targetRef: null,
+      mergeBase: null,
+      compareMode: null,
       scope,
       files: [],
       totalAdded: 0,
@@ -422,43 +746,19 @@ export async function getGitStatus(input: {
   const branch = await detectBranch(repoRoot)
   const headExists = await hasHeadCommit(repoRoot)
 
-  if (scope === 'base') {
-    if (!headExists) {
-      return {
-        isGitRepo: true,
-        repoRoot,
-        branch,
-        baseRef: null,
-        scope,
-        files: [],
-        totalAdded: 0,
-        totalRemoved: 0,
-        truncated: false,
-      }
-    }
-    const baseInfo = await resolveBaseRef(repoRoot, input.baseRef)
-    if (!baseInfo) {
-      return {
-        isGitRepo: true,
-        repoRoot,
-        branch,
-        baseRef: null,
-        scope,
-        files: [],
-        totalAdded: 0,
-        totalRemoved: 0,
-        truncated: false,
-      }
-    }
-
-    const [nameStatusRes, numstatRes] = await Promise.all([
+  if (scope === 'compare') {
+    const compare = await resolveCompareRefs(repoRoot, input)
+    if ('error' in compare) return compare
+    const diffRange = [compare.fromRef, compare.sourceRef]
+    const [nameStatusRes, numstatRes, dirtyRes] = await Promise.all([
       runGit(
         repoRoot,
-        ['diff', '--name-status', '-z', baseInfo.mergeBase],
+        ['diff', '-M', '--name-status', '-z', ...diffRange],
         GIT_TIMEOUT_MS,
         maxBuffer,
       ),
-      runGit(repoRoot, ['diff', '--numstat', '-z', baseInfo.mergeBase], GIT_TIMEOUT_MS, maxBuffer),
+      runGit(repoRoot, ['diff', '-M', '--numstat', '-z', ...diffRange], GIT_TIMEOUT_MS, maxBuffer),
+      runGit(repoRoot, ['status', '--porcelain=v1', '-uall', '-z'], GIT_TIMEOUT_MS, maxBuffer),
     ])
     if (nameStatusRes.timedOut || numstatRes.timedOut) {
       return { status: 504, error: 'git diff timed out' }
@@ -493,6 +793,11 @@ export async function getGitStatus(input: {
       const absPath = resolve(repoRoot, filePath)
       if (!isPathInside(absPath, repoRoot)) continue
       if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) continue
+      if (oldPath) {
+        const absOld = resolve(repoRoot, oldPath)
+        if (!isPathInside(absOld, repoRoot)) continue
+        if (!(await isAllowedRepoFile(absOld, allowHostPaths, owning))) continue
+      }
       const st = statsMap.get(filePath)
       rawFiles.push({
         path: toPosixPath(filePath),
@@ -513,11 +818,152 @@ export async function getGitStatus(input: {
       totalAdded += f.added
       totalRemoved += f.removed
     }
+    const uncommittedCount = dirtyRes.exitCode === 0 ? countPorcelainZEntries(dirtyRes.stdout) : 0
     return {
       isGitRepo: true,
       repoRoot,
       branch,
+      checkedOutBranch: branch,
+      baseRef: compare.targetRef,
+      sourceRef: compare.sourceRef,
+      targetRef: compare.targetRef,
+      mergeBase: compare.mergeBase,
+      compareMode: compare.compareMode,
+      workingTreeDirty: uncommittedCount > 0,
+      uncommittedCount,
+      scope,
+      files,
+      totalAdded,
+      totalRemoved,
+      truncated,
+    }
+  }
+
+  if (scope === 'base') {
+    if (!headExists) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        checkedOutBranch: branch,
+        baseRef: null,
+        sourceRef: 'HEAD',
+        targetRef: null,
+        mergeBase: null,
+        compareMode: 'three-dot',
+        scope,
+        files: [],
+        totalAdded: 0,
+        totalRemoved: 0,
+        truncated: false,
+      }
+    }
+    const baseInfo = await resolveBaseRef(repoRoot, input.baseRef ?? input.targetRef)
+    if (!baseInfo) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        checkedOutBranch: branch,
+        baseRef: null,
+        sourceRef: 'HEAD',
+        targetRef: null,
+        mergeBase: null,
+        compareMode: 'three-dot',
+        scope,
+        files: [],
+        totalAdded: 0,
+        totalRemoved: 0,
+        truncated: false,
+      }
+    }
+
+    const [nameStatusRes, numstatRes, dirtyRes] = await Promise.all([
+      runGit(
+        repoRoot,
+        ['diff', '-M', '--name-status', '-z', baseInfo.mergeBase],
+        GIT_TIMEOUT_MS,
+        maxBuffer,
+      ),
+      runGit(
+        repoRoot,
+        ['diff', '-M', '--numstat', '-z', baseInfo.mergeBase],
+        GIT_TIMEOUT_MS,
+        maxBuffer,
+      ),
+      runGit(repoRoot, ['status', '--porcelain=v1', '-uall', '-z'], GIT_TIMEOUT_MS, maxBuffer),
+    ])
+    if (nameStatusRes.timedOut || numstatRes.timedOut) {
+      return { status: 504, error: 'git diff timed out' }
+    }
+    if (nameStatusRes.maxBufferExceeded || numstatRes.maxBufferExceeded) {
+      return { status: 413, error: 'too many changes to list' }
+    }
+    if (nameStatusRes.exitCode !== 0) {
+      return { status: 400, error: nameStatusRes.stderr.trim() || 'git diff failed' }
+    }
+    const statsMap = parseNumstatZ(numstatRes.stdout)
+    const tokens = nameStatusRes.stdout.toString('utf8').split('\0')
+    const rawFiles: GitChangedFile[] = []
+    let i = 0
+    while (i < tokens.length) {
+      const code = tokens[i]
+      i++
+      if (!code) continue
+      const status = mapNameStatusCode(code)
+      let oldPath: string | undefined
+      let filePath: string
+      if (status === 'R') {
+        oldPath = tokens[i] ?? ''
+        i++
+        filePath = tokens[i] ?? ''
+        i++
+      } else {
+        filePath = tokens[i] ?? ''
+        i++
+      }
+      if (!filePath) continue
+      const absPath = resolve(repoRoot, filePath)
+      if (!isPathInside(absPath, repoRoot)) continue
+      if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) continue
+      if (oldPath) {
+        const absOld = resolve(repoRoot, oldPath)
+        if (!isPathInside(absOld, repoRoot)) continue
+        if (!(await isAllowedRepoFile(absOld, allowHostPaths, owning))) continue
+      }
+      const st = statsMap.get(filePath)
+      rawFiles.push({
+        path: toPosixPath(filePath),
+        absolutePath: absPath,
+        status,
+        added: st?.added ?? 0,
+        removed: st?.removed ?? 0,
+        binary: st?.binary ?? false,
+        ...(oldPath ? { oldPath: toPosixPath(oldPath) } : {}),
+      })
+    }
+
+    const truncated = rawFiles.length > MAX_STATUS_FILES
+    const files = rawFiles.slice(0, MAX_STATUS_FILES)
+    let totalAdded = 0
+    let totalRemoved = 0
+    for (const f of files) {
+      totalAdded += f.added
+      totalRemoved += f.removed
+    }
+    const uncommittedCount = dirtyRes.exitCode === 0 ? countPorcelainZEntries(dirtyRes.stdout) : 0
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      checkedOutBranch: branch,
       baseRef: baseInfo.ref,
+      sourceRef: 'HEAD',
+      targetRef: baseInfo.ref,
+      mergeBase: baseInfo.mergeBase,
+      compareMode: 'three-dot',
+      workingTreeDirty: uncommittedCount > 0,
+      uncommittedCount,
       scope,
       files,
       totalAdded,
@@ -620,7 +1066,14 @@ export async function getGitStatus(input: {
     isGitRepo: true,
     repoRoot,
     branch,
+    checkedOutBranch: branch,
     baseRef: null,
+    sourceRef: null,
+    targetRef: null,
+    mergeBase: null,
+    compareMode: null,
+    workingTreeDirty: files.length > 0,
+    uncommittedCount: files.length,
     scope,
     files,
     totalAdded,
@@ -692,16 +1145,32 @@ async function synthesizeUntrackedDiff(
 export async function getGitFileDiff(input: {
   path?: string
   filePath?: string
+  oldPath?: string
   scope?: string
   baseRef?: string
+  sourceRef?: string
+  targetRef?: string
+  compareMode?: string
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
+  extraAllowedRoots?: string[]
   maxBuffer?: number
 }): Promise<GitFileDiffResult | FsBrowseError> {
-  const scope: GitDiffScope = input.scope === 'base' ? 'base' : 'working'
+  const scope = parseDiffScope(input.scope)
   const maxBuffer = input.maxBuffer ?? GIT_MAX_BUFFER
   if (input.baseRef !== undefined && input.baseRef.trim() && !isValidGitRef(input.baseRef)) {
     return { status: 400, error: 'invalid baseRef' }
+  }
+  if (input.targetRef !== undefined && input.targetRef.trim() && !isValidGitRef(input.targetRef)) {
+    return { status: 400, error: 'invalid targetRef' }
+  }
+  if (
+    input.sourceRef !== undefined &&
+    input.sourceRef.trim() &&
+    input.sourceRef.trim() !== 'HEAD' &&
+    !isValidGitRef(input.sourceRef)
+  ) {
+    return { status: 400, error: 'invalid sourceRef' }
   }
   const rawFile = input.filePath?.trim() ?? ''
   if (!rawFile) {
@@ -718,86 +1187,173 @@ export async function getGitFileDiff(input: {
     return { status: 400, error: 'path is not a git repository' }
   }
 
-  const candidateAbs = rawFile.startsWith('/') ? resolve(rawFile) : resolve(repoRoot, rawFile)
-  if (!isPathInside(candidateAbs, repoRoot)) {
-    return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
-  }
-
-  if (!allowHostPaths) {
-    if (!owning || !isPathInside(candidateAbs, owning.dir)) {
+  const validateFileCandidate = async (
+    raw: string,
+  ): Promise<{ abs: string; rel: string } | FsBrowseError> => {
+    const candidateAbs = raw.startsWith('/') ? resolve(raw) : resolve(repoRoot, raw)
+    if (!isPathInside(candidateAbs, repoRoot)) {
       return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
     }
-    const base = selectGuardBase(candidateAbs, owning.dir, owning.rawDir)
-    if (isSensitiveFilePath(candidateAbs, base)) {
-      return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
+    if (!allowHostPaths) {
+      if (!owning || !isPathInside(candidateAbs, owning.dir)) {
+        return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+      }
+      const base = selectGuardBase(candidateAbs, owning.dir, owning.rawDir)
+      if (isSensitiveFilePath(candidateAbs, base)) {
+        return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
+      }
+      const realFile = await realpathLoose(candidateAbs)
+      if (!isPathInside(realFile, owning.dir)) {
+        return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+      }
+      if (isSensitiveFilePath(realFile, owning.dir)) {
+        return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
+      }
     }
-    const realFile = await realpathLoose(candidateAbs)
-    if (!isPathInside(realFile, owning.dir)) {
-      return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+    const relPath = toPosixPath(relative(repoRoot, candidateAbs))
+    if (!relPath || relPath.startsWith('..')) {
+      return { status: 400, error: 'invalid filePath' }
     }
-    if (isSensitiveFilePath(realFile, owning.dir)) {
-      return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
-    }
+    return { abs: candidateAbs, rel: relPath }
   }
 
-  const relPath = toPosixPath(relative(repoRoot, candidateAbs))
-  if (!relPath || relPath.startsWith('..')) {
-    return { status: 400, error: 'invalid filePath' }
+  const checkedFile = await validateFileCandidate(rawFile)
+  if ('error' in checkedFile) return checkedFile
+  const { abs: candidateAbs, rel: relPath } = checkedFile
+
+  let oldRelPath: string | undefined
+  const rawOld = input.oldPath?.trim()
+  if (rawOld) {
+    const checkedOld = await validateFileCandidate(rawOld)
+    if ('error' in checkedOld) return checkedOld
+    oldRelPath = checkedOld.rel
   }
 
-  // Determine status of this file.
-  const statusRes = await runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--', relPath])
-  const statusToken = statusRes.stdout.toString('utf8').split('\0')[0] ?? ''
-  const fileStatus: GitFileStatus =
-    statusToken.length >= 2 ? mapPorcelainStatus(statusToken.slice(0, 2)) : 'M'
-
-  if (scope === 'working' && fileStatus === '?') {
-    const synthesized = await synthesizeUntrackedDiff(candidateAbs, relPath)
-    if ('error' in synthesized) return synthesized
-    return {
-      repoRoot,
-      filePath: relPath,
-      absolutePath: candidateAbs,
-      status: '?',
-      scope,
-      baseRef: null,
-      binary: synthesized.binary,
-      truncated: synthesized.truncated,
-      added: synthesized.added,
-      removed: 0,
-      diff: synthesized.diff,
-    }
-  }
-
+  let fileStatus: GitFileStatus = 'M'
+  let resolvedOldPath: string | undefined = oldRelPath
   let resolvedBaseRef: string | null = null
+  let resolvedSourceRef: string | null = null
+  let resolvedTargetRef: string | null = null
+  let resolvedCompareMode: GitCompareMode | null = null
   let diffArgs: string[]
-  if (scope === 'base') {
-    const baseInfo = await resolveBaseRef(repoRoot, input.baseRef)
-    if (!baseInfo) {
+  let nameStatusArgs: string[] | null = null
+
+  if (scope === 'working') {
+    const statusRes = await runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--', relPath])
+    const statusToken = statusRes.stdout.toString('utf8').split('\0')[0] ?? ''
+    fileStatus = statusToken.length >= 2 ? mapPorcelainStatus(statusToken.slice(0, 2)) : 'M'
+
+    if (fileStatus === '?') {
+      const synthesized = await synthesizeUntrackedDiff(candidateAbs, relPath)
+      if ('error' in synthesized) return synthesized
       return {
         repoRoot,
         filePath: relPath,
         absolutePath: candidateAbs,
-        status: fileStatus,
+        status: '?',
         scope,
         baseRef: null,
-        binary: false,
-        truncated: false,
-        added: 0,
+        sourceRef: null,
+        targetRef: null,
+        compareMode: null,
+        binary: synthesized.binary,
+        truncated: synthesized.truncated,
+        added: synthesized.added,
         removed: 0,
-        diff: '',
+        diff: synthesized.diff,
       }
     }
-    resolvedBaseRef = baseInfo.ref
-    diffArgs = ['diff', '--no-color', '--unified=3', baseInfo.mergeBase, '--', relPath]
-  } else {
     const headExists = await hasHeadCommit(repoRoot)
+    const pathspecs = oldRelPath && oldRelPath !== relPath ? [oldRelPath, relPath] : [relPath]
     diffArgs = headExists
-      ? ['diff', '--no-color', '--unified=3', 'HEAD', '--', relPath]
-      : ['diff', '--cached', '--no-color', '--unified=3', '--', relPath]
+      ? ['diff', '--no-color', '-M', '--unified=3', 'HEAD', '--', ...pathspecs]
+      : ['diff', '--cached', '--no-color', '-M', '--unified=3', '--', ...pathspecs]
+  } else {
+    const pathspecs = oldRelPath && oldRelPath !== relPath ? [oldRelPath, relPath] : [relPath]
+    if (scope === 'compare') {
+      const compare = await resolveCompareRefs(repoRoot, input)
+      if ('error' in compare) return compare
+      resolvedBaseRef = compare.targetRef
+      resolvedTargetRef = compare.targetRef
+      resolvedSourceRef = compare.sourceRef
+      resolvedCompareMode = compare.compareMode
+      nameStatusArgs = [
+        'diff',
+        '-M',
+        '--name-status',
+        '-z',
+        compare.fromRef,
+        compare.sourceRef,
+        '--',
+        ...pathspecs,
+      ]
+      diffArgs = [
+        'diff',
+        '--no-color',
+        '-M',
+        '--unified=3',
+        compare.fromRef,
+        compare.sourceRef,
+        '--',
+        ...pathspecs,
+      ]
+    } else {
+      const baseInfo = await resolveBaseRef(repoRoot, input.baseRef ?? input.targetRef)
+      if (!baseInfo) {
+        return {
+          repoRoot,
+          filePath: relPath,
+          absolutePath: candidateAbs,
+          status: fileStatus,
+          scope,
+          baseRef: null,
+          sourceRef: 'HEAD',
+          targetRef: null,
+          compareMode: 'three-dot',
+          binary: false,
+          truncated: false,
+          added: 0,
+          removed: 0,
+          diff: '',
+        }
+      }
+      resolvedBaseRef = baseInfo.ref
+      resolvedTargetRef = baseInfo.ref
+      resolvedSourceRef = 'HEAD'
+      resolvedCompareMode = 'three-dot'
+      nameStatusArgs = ['diff', '-M', '--name-status', '-z', baseInfo.mergeBase, '--', ...pathspecs]
+      diffArgs = ['diff', '--no-color', '-M', '--unified=3', baseInfo.mergeBase, '--', ...pathspecs]
+    }
   }
 
-  const diffRes = await runGit(repoRoot, diffArgs, GIT_TIMEOUT_MS, maxBuffer)
+  const [diffRes, nsRes] = await Promise.all([
+    runGit(repoRoot, diffArgs, GIT_TIMEOUT_MS, maxBuffer),
+    nameStatusArgs
+      ? runGit(repoRoot, nameStatusArgs, GIT_TIMEOUT_MS, maxBuffer)
+      : Promise.resolve(null),
+  ])
+  if (nsRes && nsRes.exitCode === 0) {
+    const nsTokens = nsRes.stdout.toString('utf8').split('\0')
+    let idx = 0
+    while (idx < nsTokens.length) {
+      const code = nsTokens[idx++]
+      if (!code) continue
+      const mapped = mapNameStatusCode(code)
+      if (mapped === 'R') {
+        const oldTok = nsTokens[idx++] ?? ''
+        const newTok = nsTokens[idx++] ?? ''
+        if (newTok === relPath || !resolvedOldPath) {
+          fileStatus = 'R'
+          if (oldTok) resolvedOldPath = toPosixPath(oldTok)
+        }
+      } else {
+        const pathTok = nsTokens[idx++] ?? ''
+        if (pathTok === relPath || nsTokens.filter(Boolean).length === 2) {
+          fileStatus = mapped
+        }
+      }
+    }
+  }
   if (diffRes.timedOut) {
     return { status: 504, error: 'git diff timed out' }
   }
@@ -820,6 +1376,10 @@ export async function getGitFileDiff(input: {
       status: fileStatus,
       scope,
       baseRef: resolvedBaseRef,
+      sourceRef: resolvedSourceRef,
+      targetRef: resolvedTargetRef,
+      compareMode: resolvedCompareMode,
+      ...(resolvedOldPath ? { oldPath: resolvedOldPath } : {}),
       binary: true,
       truncated: false,
       added: 0,
@@ -837,6 +1397,10 @@ export async function getGitFileDiff(input: {
     status: fileStatus,
     scope,
     baseRef: resolvedBaseRef,
+    sourceRef: resolvedSourceRef,
+    targetRef: resolvedTargetRef,
+    compareMode: resolvedCompareMode,
+    ...(resolvedOldPath ? { oldPath: resolvedOldPath } : {}),
     binary: false,
     truncated: capped.truncated,
     added: counts.added,

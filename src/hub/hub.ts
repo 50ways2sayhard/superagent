@@ -2541,13 +2541,8 @@ export function openHub(opts: HubOptions): Hub {
         .join('\n')
 
     if (target === 'main') {
-      const allTickets = inspect.tickets()
-      const working = allTickets.filter(
-        (t) => t.phase === 'working' || t.phase === 'working/queued',
-      ).length
-      const needsPerson = allTickets.filter((t) => t.phase.startsWith('person/')).length
-      const ended = allTickets.filter((t) => t.phase === 'ended').length
-      const activeSummary = `Open tickets: ${allTickets.length - ended - allTickets.filter((t) => t.phase === 'archived').length} (working: ${working}, waiting on person: ${needsPerson}, ended: ${ended})`
+      const counts = inspect.ticketPhaseCounts()
+      const activeSummary = `Open tickets: ${counts.open} (working: ${counts.working}, waiting on person: ${counts.needsPerson}, ended: ${counts.ended})`
       const decisionsSummary = formatDecisions(listDecisionLog(db))
       const resolvedMem = resolveEffectiveMemories(db, {}, now())
       const memoriesSummary = formatConfirmedMemoryInspectorText(resolvedMem)

@@ -5875,6 +5875,9 @@ void main() {
         fake.saveRoleError = null;
         await tester.tap(find.byKey(const Key('shell.roles.cancelButton')));
         await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
 
         await tester.tap(find.text('返回对话'));
         await tester.pumpAndSettle();
@@ -6300,6 +6303,9 @@ void main() {
           find.byKey(const Key('shell.projects.cancelButton')),
         );
         await tester.tap(find.byKey(const Key('shell.projects.cancelButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.projects.editorCard')),

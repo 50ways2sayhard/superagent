@@ -412,6 +412,7 @@ class _InlineReviewCommentEditorState extends State<InlineReviewCommentEditor> {
 /// review comments are queued across files.
 class StickyReviewBar extends StatelessWidget {
   final int commentCount;
+  final int repoCount;
   final int fileCount;
   final String? targetLabel;
   final VoidCallback onSubmit;
@@ -420,6 +421,7 @@ class StickyReviewBar extends StatelessWidget {
   const StickyReviewBar({
     super.key,
     required this.commentCount,
+    this.repoCount = 1,
     required this.fileCount,
     this.targetLabel,
     required this.onSubmit,
@@ -432,9 +434,12 @@ class StickyReviewBar extends StatelessWidget {
     final theme = context.theme;
     final isMac = defaultTargetPlatform == TargetPlatform.macOS;
     final shortcutLabel = isMac ? 'Cmd+Enter' : 'Ctrl+Enter';
+    final scopeSummary = repoCount > 1
+        ? '$repoCount 个仓库 · $fileCount 个文件'
+        : '$fileCount 个文件';
     final summary = targetLabel != null && targetLabel!.isNotEmpty
-        ? '已暂存 $commentCount 条评审意见（$fileCount 个文件）· $targetLabel'
-        : '已暂存 $commentCount 条评审意见（$fileCount 个文件）';
+        ? '已暂存 $commentCount 条评审意见（$scopeSummary）· $targetLabel'
+        : '已暂存 $commentCount 条评审意见（$scopeSummary）';
 
     return Container(
       key: const Key('shell.gitDiff.stickyReviewBar'),

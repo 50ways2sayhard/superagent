@@ -122,18 +122,83 @@ class UiActionCoordinator {
 
       case 'open_diff':
         final project = (payload['project'] as String?)?.trim();
-        final rawRoot = (payload['rootPath'] as String?)?.trim();
-        final rootPath = (rawRoot != null && rawRoot.isNotEmpty)
+        final rawPlanId = payload['planId'];
+        final planId = rawPlanId is num ? rawPlanId.toInt() : null;
+        final ticketId = (payload['ticketId'] as String?)?.trim();
+        final rawTargets = payload['targets'];
+        final parsedTargets = <GitDiffTarget>[];
+        if (rawTargets is List) {
+          for (final item in rawTargets) {
+            if (item is Map<String, dynamic>) {
+              final t = GitDiffTarget.fromJson(item);
+              if (t.repoPath.isNotEmpty) parsedTargets.add(t);
+            } else if (item is Map) {
+              final t = GitDiffTarget.fromJson(Map<String, dynamic>.from(item));
+              if (t.repoPath.isNotEmpty) parsedTargets.add(t);
+            }
+          }
+        }
+        final rawRoot =
+            (payload['repoPath'] as String?)?.trim() ??
+            (payload['rootPath'] as String?)?.trim() ??
+            (payload['path'] as String?)?.trim();
+        final resolvedRoot = (rawRoot != null && rawRoot.isNotEmpty)
             ? rawRoot
             : _projectRootFor(context, projectName: project);
+        if (parsedTargets.isEmpty &&
+            resolvedRoot != null &&
+            resolvedRoot.isNotEmpty) {
+          final src = (payload['sourceRef'] as String?)?.trim();
+          final dst =
+              (payload['targetRef'] as String?)?.trim() ??
+              (payload['baseRef'] as String?)?.trim();
+          final rawScope = (payload['scope'] as String?)?.trim();
+          final scope =
+              (rawScope == 'working' ||
+                  rawScope == 'base' ||
+                  rawScope == 'compare')
+              ? rawScope!
+              : ((src != null && src.isNotEmpty) ||
+                        (dst != null && dst.isNotEmpty)
+                    ? 'compare'
+                    : 'working');
+          final rawMode = (payload['compareMode'] as String?)?.trim();
+          final mode = scope == 'compare'
+              ? (rawMode == 'two-dot' ? 'two-dot' : 'three-dot')
+              : null;
+          final targetLabel = (payload['label'] as String?)?.trim();
+          final prUrl = (payload['prUrl'] as String?)?.trim();
+          parsedTargets.add(
+            GitDiffTarget(
+              label: (targetLabel != null && targetLabel.isNotEmpty)
+                  ? targetLabel
+                  : (project != null && project.isNotEmpty ? project : null),
+              repoPath: resolvedRoot,
+              scope: scope,
+              sourceRef: (src != null && src.isNotEmpty) ? src : null,
+              targetRef: (dst != null && dst.isNotEmpty) ? dst : null,
+              compareMode: mode,
+              prUrl: (prUrl != null && prUrl.isNotEmpty) ? prUrl : null,
+            ),
+          );
+        }
+        final rootPath = parsedTargets.isNotEmpty
+            ? parsedTargets.first.repoPath
+            : resolvedRoot;
+        final label =
+            (payload['label'] as String?)?.trim() ?? action.label?.trim();
         layoutCubit?.openInspector(sizeClass: sizeClass);
         final opened = dockCubit?.openDiffTab(
           rootPath: rootPath,
           projectName: (project != null && project.isNotEmpty) ? project : null,
+          targets: parsedTargets.isNotEmpty ? parsedTargets : null,
+          label: (label != null && label.isNotEmpty) ? label : null,
+          planId: planId,
+          ticketId: (ticketId != null && ticketId.isNotEmpty) ? ticketId : null,
         );
-        final label = action.label?.trim();
-        if (opened != null && label != null && label.isNotEmpty) {
-          ActionToastScope.maybeOf(context)?.showInfo('已在右侧打开 $label');
+        final toastLabel = action.label?.trim();
+        if (opened != null && toastLabel != null && toastLabel.isNotEmpty) {
+          ActionToastScope.maybeOf(context)?.showInfo('已在右侧打开 $toastLabel');
         }
         return;
 

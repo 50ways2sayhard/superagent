@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 export type UiActionKind =
   | 'open_file'
   | 'open_directory'
+  | 'open_diff'
   | 'open_terminal'
   | 'open_ticket'
   | 'open_plan'

@@ -1,3 +1,4 @@
+import type { GitDiffTarget } from './git-diff.ts'
 import type { SkillRef } from './skills.ts'
 
 // Hub ↔ Runner contract (§8.2 Executor port). In-process only — neither side imports the other,
@@ -110,6 +111,8 @@ export interface Report {
   deliverable?: Deliverable
   // Hub-verified workspace/project file paths referenced by this report (never populated from untrusted agent JSON).
   files?: string[]
+  // Optional multi-repo Git diff targets declared by the agent and verified by the Hub.
+  diffTargets?: GitDiffTarget[]
   // ready only: true when the work is done but still requires a person's decision/sign-off.
   needsDecision?: boolean
   // Review rounds only: approve, or send the findings in `summary` back to the author.

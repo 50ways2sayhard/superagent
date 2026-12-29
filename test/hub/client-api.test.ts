@@ -6532,3 +6532,141 @@ test('mutating git/PR workspace routes require admin and reject non-admin and re
   assert.equal(unstageAdmin.status, 200)
   assert.equal(unstageAdmin.body.ok, true)
 })
+
+test('fs/git-refs, fs/git-status, and fs/diff support compare scope and plan-scoped non-admin authorization', async (t) => {
+  const orchDir = tempDir('sa-api-orch-')
+  const extRepo = tempDir('sa-api-ext-repo-')
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test User',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test User',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  }
+  const runGit = (cwd: string, args: string[]) =>
+    execFileSync('git', args, { cwd, stdio: 'pipe', env: gitEnv })
+
+  runGit(extRepo, ['init', '-b', 'main'])
+  writeFileSync(join(extRepo, 'old.ts'), 'export const oldVal = 1\n')
+  runGit(extRepo, ['add', '.'])
+  runGit(extRepo, ['commit', '-m', 'init'])
+  runGit(extRepo, ['checkout', '-b', 'feat/compare'])
+  runGit(extRepo, ['mv', 'old.ts', 'renamed.ts'])
+  writeFileSync(join(extRepo, 'added.ts'), 'export const added = true\n')
+  runGit(extRepo, ['add', '-A'])
+  runGit(extRepo, ['commit', '-m', 'feat compare changes'])
+  runGit(extRepo, ['checkout', 'main'])
+
+  const h = await clientHub(t, {
+    overrides: {
+      projects: [{ name: 'orch', kind: 'local', path: orchDir }],
+    },
+  })
+  const member = await h.call('/api/v1/users/add', { login: 'member', admin: false })
+  assert.equal(member.status, 200)
+  const memberToken = member.body.token as string
+  const other = await h.call('/api/v1/users/add', { login: 'other', admin: false })
+  assert.equal(other.status, 200)
+  const otherToken = other.body.token as string
+  const dbg = await h.call('/api/v1/users/add', { login: 'dbg-refs', scope: 'readonly_debug' })
+  assert.equal(dbg.status, 200)
+  const dbgToken = dbg.body.token as string
+
+  // Create a plan owned by member whose workspace target authorizes extRepo
+  const createdPlan = await h.call(
+    '/api/v1/plans/create',
+    {
+      title: 'Multi-repo compare',
+      slug: 'multi-repo-compare',
+      project: 'orch',
+      steps: [{ stepKey: 'S1', title: 'Review diff' }],
+    },
+    memberToken,
+  )
+  assert.equal(createdPlan.status, 200)
+  const planId = (createdPlan.body.plan as { id: number }).id
+  const targetSave = await h.call('/api/v1/plans/targets/save', {
+    planId,
+    key: 'ext',
+    kind: 'workspace',
+    path: extRepo,
+  })
+  assert.equal(targetSave.status, 200)
+
+  // Admin can inspect extRepo directly without planId
+  const adminRefs = await h.call('/api/v1/fs/git-refs', { path: extRepo })
+  assert.equal(adminRefs.status, 200)
+  assert.equal(adminRefs.body.isGitRepo, true)
+  assert.ok((adminRefs.body.localBranches as string[]).includes('feat/compare'))
+
+  const adminStatus = await h.call('/api/v1/fs/git-status', {
+    path: extRepo,
+    scope: 'compare',
+    sourceRef: 'feat/compare',
+    targetRef: 'main',
+    compareMode: 'three-dot',
+  })
+  assert.equal(adminStatus.status, 200)
+  assert.equal(adminStatus.body.checkedOutBranch, 'main')
+  assert.equal(adminStatus.body.sourceRef, 'feat/compare')
+  assert.equal(adminStatus.body.targetRef, 'main')
+  assert.equal(adminStatus.body.compareMode, 'three-dot')
+
+  const adminDiff = await h.call('/api/v1/fs/diff', {
+    path: extRepo,
+    filePath: 'renamed.ts',
+    oldPath: 'old.ts',
+    scope: 'compare',
+    sourceRef: 'feat/compare',
+    targetRef: 'main',
+  })
+  assert.equal(adminDiff.status, 200)
+  assert.equal(adminDiff.body.status, 'R')
+  assert.equal(adminDiff.body.oldPath, 'old.ts')
+
+  // readonly_debug is blocked on fs/git-refs
+  const dbgRefs = await h.call('/api/v1/fs/git-refs', { path: orchDir }, dbgToken)
+  assert.equal(dbgRefs.status, 403)
+
+  // Non-admin without planId is denied on extRepo
+  const deniedRefs = await h.call('/api/v1/fs/git-refs', { path: extRepo }, memberToken)
+  assert.equal(deniedRefs.status, 403)
+  const deniedStatus = await h.call(
+    '/api/v1/fs/git-status',
+    { path: extRepo, scope: 'compare', sourceRef: 'feat/compare', targetRef: 'main' },
+    memberToken,
+  )
+  assert.equal(deniedStatus.status, 403)
+
+  // Non-admin with owned planId succeeds on git-refs, git-status, and diff
+  const allowedRefs = await h.call('/api/v1/fs/git-refs', { path: extRepo, planId }, memberToken)
+  assert.equal(allowedRefs.status, 200)
+  assert.ok((allowedRefs.body.localBranches as string[]).includes('feat/compare'))
+
+  const allowedStatus = await h.call(
+    '/api/v1/fs/git-status',
+    { path: extRepo, scope: 'compare', sourceRef: 'feat/compare', targetRef: 'main', planId },
+    memberToken,
+  )
+  assert.equal(allowedStatus.status, 200)
+  assert.ok((allowedStatus.body.files as { path: string }[]).some((f) => f.path === 'added.ts'))
+
+  const allowedDiff = await h.call(
+    '/api/v1/fs/diff',
+    {
+      path: extRepo,
+      filePath: 'added.ts',
+      scope: 'compare',
+      sourceRef: 'feat/compare',
+      targetRef: 'main',
+      planId,
+    },
+    memberToken,
+  )
+  assert.equal(allowedDiff.status, 200)
+  assert.match(String(allowedDiff.body.diff), /\+export const added = true/)
+
+  // Another non-admin cannot piggyback on member's planId
+  const otherRefs = await h.call('/api/v1/fs/git-refs', { path: extRepo, planId }, otherToken)
+  assert.equal(otherRefs.status, 403)
+})
