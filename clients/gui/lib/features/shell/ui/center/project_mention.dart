@@ -78,6 +78,12 @@ const List<SlashCommandSpec> builtinSlashCommands = [
   _slashRewindSpec,
 ];
 
+const Set<BuiltinSlashCommandId> allBuiltinSlashCommands = {
+  BuiltinSlashCommandId.plan,
+  BuiltinSlashCommandId.compact,
+  BuiltinSlashCommandId.rewind,
+};
+
 SlashCommandSpec? builtinSlashCommandByName(String name) {
   final lower = name.trim().toLowerCase();
   for (final cmd in builtinSlashCommands) {
@@ -618,6 +624,7 @@ ProjectMentionQuery? detectSlashCommandQuery(String text, int cursorOffset) {
 ParsedSlashInvocation? parseLeadingSlashInvocation(
   String text, {
   List<LocalSkillSummaryView> skills = const [],
+  Set<BuiltinSlashCommandId> allowedBuiltinCommands = allBuiltinSlashCommands,
 }) {
   final match = RegExp(r'^\s*/([^\s]+)(?:\s+([\s\S]*)|\s*)$').firstMatch(text);
   if (match == null) return null;
@@ -625,7 +632,7 @@ ParsedSlashInvocation? parseLeadingSlashInvocation(
   if (rawName.isEmpty) return null;
   final body = (match.group(2) ?? '').trim();
   final builtin = builtinSlashCommandByName(rawName);
-  if (builtin != null) {
+  if (builtin != null && allowedBuiltinCommands.contains(builtin.id)) {
     return ParsedSlashInvocation(
       name: builtin.name,
       body: body,
@@ -641,8 +648,10 @@ ParsedSlashInvocation? parseLeadingSlashInvocation(
   return null;
 }
 
-/// Formats an expanded prompt that prepends a local skill's `SKILL.md`
-/// instructions to the user's optional trailing [arguments].
+/// Formats an expanded prompt that keeps the user's [arguments] (and any
+/// `@project` / `@role` / `@plan:` / `@file:` mentions) ahead of the local
+/// skill's `SKILL.md` instructions so ticket titles and mention routing are
+/// driven by the user's prompt rather than skill boilerplate.
 String formatExpandedSkillPrompt({
   required String skillName,
   required String skillContent,
@@ -653,38 +662,50 @@ String formatExpandedSkillPrompt({
       ? split.body.trim()
       : skillContent.trim();
   final args = arguments.trim();
+  final header = args.isNotEmpty ? args : '/$skillName';
   final buf = StringBuffer()
+    ..writeln(header)
+    ..writeln()
+    ..writeln('---')
     ..writeln('[Skill: $skillName]')
-    ..writeln(instructions);
-  if (args.isNotEmpty) {
-    buf
-      ..writeln()
-      ..write(args);
-  }
+    ..write(instructions);
   return buf.toString().trim();
 }
 
 /// Ranks slash candidates by prefix match on name, then substring match on name,
 /// then substring match on description, grouped as built-in commands followed by
-/// installed local skills.
+/// installed local skills. Local skills whose names collide with an active
+/// built-in command in [allowedBuiltinCommands] are omitted because built-ins
+/// take precedence on submit.
 List<ComposerMentionItem> buildSlashMentionCandidates(
   String query,
-  List<LocalSkillSummaryView> skills,
-) {
+  List<LocalSkillSummaryView> skills, {
+  Set<BuiltinSlashCommandId> allowedBuiltinCommands = allBuiltinSlashCommands,
+}) {
+  final activeBuiltins = [
+    for (final cmd in builtinSlashCommands)
+      if (allowedBuiltinCommands.contains(cmd.id)) cmd,
+  ];
+  final activeBuiltinNames = {
+    for (final cmd in activeBuiltins) cmd.name.toLowerCase(),
+  };
+  final visibleSkills = [
+    for (final s in skills)
+      if (!activeBuiltinNames.contains(s.name.toLowerCase())) s,
+  ];
   final trimmed = query.trim().toLowerCase();
   final q = trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
   if (q.isEmpty) {
     return [
-      for (final cmd in builtinSlashCommands)
-        ComposerMentionItem.slashCommand(cmd),
-      for (final s in skills) ComposerMentionItem.skill(s),
+      for (final cmd in activeBuiltins) ComposerMentionItem.slashCommand(cmd),
+      for (final s in visibleSkills) ComposerMentionItem.skill(s),
     ];
   }
 
   final builtinPrefix = <ComposerMentionItem>[];
   final builtinContains = <ComposerMentionItem>[];
   final builtinDesc = <ComposerMentionItem>[];
-  for (final cmd in builtinSlashCommands) {
+  for (final cmd in activeBuiltins) {
     final nameLower = cmd.name.toLowerCase();
     if (nameLower.startsWith(q)) {
       builtinPrefix.add(ComposerMentionItem.slashCommand(cmd));
@@ -698,7 +719,7 @@ List<ComposerMentionItem> buildSlashMentionCandidates(
   final skillPrefix = <ComposerMentionItem>[];
   final skillContains = <ComposerMentionItem>[];
   final skillDesc = <ComposerMentionItem>[];
-  for (final s in skills) {
+  for (final s in visibleSkills) {
     final nameLower = s.name.toLowerCase();
     final descLower = s.description?.toLowerCase() ?? '';
     if (nameLower.startsWith(q)) {
@@ -751,12 +772,17 @@ List<ComposerMentionItem> buildComposerMentionCandidates({
   List<PlanSummary> plans = const [],
   List<LocalSkillSummaryView> skills = const [],
   bool? isSlashQuery,
+  Set<BuiltinSlashCommandId> allowedBuiltinCommands = allBuiltinSlashCommands,
 }) {
   final qTrim = query.trim();
   final qLower = qTrim.toLowerCase();
   final slashMode = isSlashQuery ?? qLower.startsWith('/');
   if (slashMode) {
-    return buildSlashMentionCandidates(qTrim, skills);
+    return buildSlashMentionCandidates(
+      qTrim,
+      skills,
+      allowedBuiltinCommands: allowedBuiltinCommands,
+    );
   }
   final fileMode = isFileMentionQuery(query);
   final explicitRoleMode = qLower.startsWith('role:');
@@ -892,9 +918,14 @@ ComposerContextMentions extractComposerContextMentions({
   required List<RoleView> roles,
   List<PlanSummary> plans = const [],
   List<LocalSkillSummaryView> skills = const [],
+  Set<BuiltinSlashCommandId> allowedBuiltinCommands = allBuiltinSlashCommands,
 }) {
   if (text.isEmpty) return const ComposerContextMentions();
-  final parsedSlash = parseLeadingSlashInvocation(text, skills: skills);
+  final parsedSlash = parseLeadingSlashInvocation(
+    text,
+    skills: skills,
+    allowedBuiltinCommands: allowedBuiltinCommands,
+  );
   final slashCommand = parsedSlash?.isBuiltin == true
       ? parsedSlash!.name
       : null;

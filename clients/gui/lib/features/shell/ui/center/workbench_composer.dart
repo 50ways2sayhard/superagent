@@ -21,12 +21,14 @@ import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
+import '../../../tickets/ui/detail/checkpoint_rewind_dialog.dart';
 import 'project_mention.dart';
 import '../../../../core/models/composer_reply_target.dart';
 import '../../../../core/models/failed_composer_draft.dart';
 import '../../../conversation/ui/telegram_widgets.dart';
 import 'composer_mentions.dart';
 import 'composer_routing_bar.dart';
+import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/completion_popup.dart';
@@ -738,8 +740,11 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   List<ImageAttachmentView>? _lastSentImages;
   String? _pendingSendHistoryPrompt;
   bool _pendingSendHistoryAdded = false;
+  String? _lastSentDispatchText;
+  String? _lastSentRawDraftText;
   String? _pasteError;
-  bool _runningSlashAction = false;
+  String? _runningSlashActionSessionId;
+  int _slashActionEpoch = 0;
   ({String message, bool isError})? _slashNotice;
   bool _isDraggingFiles = false;
   bool _isCurrentRoute = true;
@@ -773,6 +778,32 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       ? widget.failedDraft?.replyTarget
       : _lastSentReplyTarget;
 
+  void _restoreComposerFocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _composerFocus.requestFocus();
+    });
+  }
+
+  Set<BuiltinSlashCommandId> get _allowedBuiltinSlashCommands {
+    final isMainSession = widget.onSubmitOverride == null;
+    return {
+      if (isMainSession) BuiltinSlashCommandId.plan,
+      if (isMainSession && widget.conn.user?.admin == true)
+        BuiltinSlashCommandId.compact,
+      if (_activeRewindTicketId() != null) BuiltinSlashCommandId.rewind,
+    };
+  }
+
+  bool _shouldShowEmptySlashPopup(List<ComposerMentionItem> candidates) {
+    final mention = _activeMention;
+    if (mention == null || _mentionDismissed || !mention.isSlash) return false;
+    if (candidates.isNotEmpty) return false;
+    // Leading Unix file paths such as `/Users/foo/bar.ts` contain a second
+    // slash and match no skill; keep them out of empty slash popup mode so
+    // prompt history navigation and typing stay unobstructed.
+    return mention.query.indexOf('/', 1) == -1;
+  }
+
   void _resetMentionStateForSessionChange() {
     _activeMention = null;
     _mentionSelectedIndex = 0;
@@ -784,6 +815,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       roles: widget.gov.roles,
       plans: widget.plans.plans,
       skills: widget.gov.skills,
+      allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
     _fileSearchEpoch++;
     _lastFileSearchKey = null;
@@ -812,7 +844,14 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _lastSeenFailedDraftNonce = currentFailedNonce;
     widget.controller.markFailedDraftConsumed(slot, currentFailedNonce);
 
-    final restoreText = _effectiveFailedDraftText;
+    final rawRestoreText = _effectiveFailedDraftText;
+    final restoreText =
+        (rawRestoreText != null &&
+            _lastSentRawDraftText != null &&
+            _lastSentDispatchText != null &&
+            rawRestoreText.trim() == _lastSentDispatchText!.trim())
+        ? _lastSentRawDraftText
+        : rawRestoreText;
     final sentImages = _effectiveFailedDraftImages;
     final restoreReplyTarget = _effectiveFailedDraftReplyTarget;
     final hasImagesToRestore = sentImages != null && sentImages.isNotEmpty;
@@ -839,9 +878,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       if (hasImagesToRestore) {
         widget.controller.addStagedImages(sentImages, notify: false);
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _composerFocus.requestFocus();
-      });
+      _restoreComposerFocus();
     }
     if (hasTextToRestore &&
         _pendingSendHistoryAdded &&
@@ -850,6 +887,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     }
     _pendingSendHistoryPrompt = null;
     _pendingSendHistoryAdded = false;
+    _lastSentDispatchText = null;
+    _lastSentRawDraftText = null;
     _lastSentReplyTarget = null;
     _lastSentImages = null;
   }
@@ -875,6 +914,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       roles: widget.gov.roles,
       plans: widget.plans.plans,
       skills: widget.gov.skills,
+      allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
     widget.controller.consumePrefillReset();
     if (widget.controller.consumeFocusRequest()) {
@@ -915,13 +955,18 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       } else if (!listEquals(oldWidget.gov.projects, widget.gov.projects) ||
           !listEquals(oldWidget.gov.roles, widget.gov.roles) ||
           !listEquals(oldWidget.gov.skills, widget.gov.skills) ||
-          !listEquals(oldWidget.plans.plans, widget.plans.plans)) {
+          !listEquals(oldWidget.plans.plans, widget.plans.plans) ||
+          oldWidget.conn.user?.admin != widget.conn.user?.admin ||
+          oldWidget.detail.ticket?.id != widget.detail.ticket?.id ||
+          oldWidget.detail.openTicketId != widget.detail.openTicketId ||
+          oldWidget.onSubmitOverride != widget.onSubmitOverride) {
         _contextMentions = extractComposerContextMentions(
           text: _textController.text,
           projects: widget.gov.projects,
           roles: widget.gov.roles,
           plans: widget.plans.plans,
           skills: widget.gov.skills,
+          allowedBuiltinCommands: _allowedBuiltinSlashCommands,
         );
       }
     }
@@ -938,6 +983,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         currentFailedNonce == _lastSeenFailedDraftNonce) {
       _lastSentReplyTarget = null;
       _lastSentImages = null;
+      _lastSentDispatchText = null;
+      _lastSentRawDraftText = null;
       _pendingSendHistoryPrompt = null;
       _pendingSendHistoryAdded = false;
     }
@@ -964,12 +1011,19 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     setState(() {
       if (resetPrefill) {
         _resetMentionStateForSessionChange();
+      } else {
+        _contextMentions = extractComposerContextMentions(
+          text: _textController.text,
+          projects: widget.gov.projects,
+          roles: widget.gov.roles,
+          plans: widget.plans.plans,
+          skills: widget.gov.skills,
+          allowedBuiltinCommands: _allowedBuiltinSlashCommands,
+        );
       }
     });
     if (needsFocus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _composerFocus.requestFocus();
-      });
+      _restoreComposerFocus();
     }
   }
 
@@ -1009,6 +1063,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       plans: widget.plans.plans,
       skills: widget.gov.skills,
       isSlashQuery: mention.isSlash,
+      allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
   }
 
@@ -1197,6 +1252,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       roles: widget.gov.roles,
       plans: widget.plans.plans,
       skills: widget.gov.skills,
+      allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
     final nextNonEmpty = value.text.trim().isNotEmpty;
     final mentionChanged = nextMention != _activeMention;
@@ -1621,12 +1677,14 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       return _handlePasteKey(isRepeat: isRepeat);
     }
     final candidates = _visibleMentionCandidates(widget.conn);
+    final showEmptySlash = _shouldShowEmptySlashPopup(candidates);
     final mentionOpen =
         candidates.isNotEmpty ||
+        showEmptySlash ||
         (_activeMention != null &&
             !_mentionDismissed &&
-            (_activeMention!.isSlash ||
-                isFileMentionQuery(_activeMention!.query)));
+            !_activeMention!.isSlash &&
+            isFileMentionQuery(_activeMention!.query));
     if (!mentionOpen) {
       if (key == LogicalKeyboardKey.escape &&
           widget.controller.replyTarget != null) {
@@ -1655,6 +1713,10 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           key == LogicalKeyboardKey.numpadEnter) {
         return _handleComposerEnterKey(isRepeat: isRepeat);
       }
+      if (key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowDown) {
+        return _handleComposerHistoryKey(key);
+      }
       return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
@@ -1682,6 +1744,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     if (key == LogicalKeyboardKey.tab ||
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
+      if (key != LogicalKeyboardKey.tab) {
+        final composing = _textController.value.composing;
+        if (composing.isValid && !composing.isCollapsed) {
+          return KeyEventResult.ignored;
+        }
+      }
       final safeIdx = _mentionSelectedIndex.clamp(0, candidates.length - 1);
       _selectComposerMention(candidates[safeIdx]);
       return KeyEventResult.handled;
@@ -1690,6 +1758,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   }
 
   void _handleComposerSubmit(String _) {
+    final composing = _textController.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return;
     final candidates = _visibleMentionCandidates(widget.conn);
     if (candidates.isNotEmpty) {
       final safeIdx = _mentionSelectedIndex.clamp(0, candidates.length - 1);
@@ -1699,8 +1769,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _sendMessage();
   }
 
+  bool get _isRunningSlashActionForCurrentSession =>
+      _runningSlashActionSessionId != null &&
+      _runningSlashActionSessionId == widget.controller.currentSessionId;
+
   bool get _isSending =>
-      _runningSlashAction ||
+      _isRunningSlashActionForCurrentSession ||
       widget.sendingOverride ||
       (!widget.ignoreSessionSending && widget.session.sending);
 
@@ -1741,10 +1815,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       setState(() {
         _slashNotice = (message: '尚未连接到 Hub，无法压缩主会话上下文', isError: true);
       });
+      _restoreComposerFocus();
       return;
     }
+    final epoch = ++_slashActionEpoch;
     setState(() {
-      _runningSlashAction = true;
+      _runningSlashActionSessionId = submitSessionId;
       _slashNotice = null;
     });
     try {
@@ -1753,11 +1829,16 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       );
       if (!mounted) return;
       final detailBloc = _tryRead<TicketDetailBloc>();
-      if (detailBloc != null) {
+      if (detailBloc != null &&
+          (detailBloc.state.contextTarget == 'main' ||
+              (detailBloc.state.openTicketId == null &&
+                  detailBloc.state.contextSnapshot != null))) {
         detailBloc.add(const TicketContextRequested(target: 'main'));
       }
       if (widget.controller.currentSessionId != submitSessionId) {
-        setState(() => _runningSlashAction = false);
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
         return;
       }
       widget.controller.recordSentPrompt(rawText);
@@ -1766,7 +1847,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           ? '已压缩主会话上下文（当前约 ${ctx.estimatedTokens} tokens）'
           : '已压缩主会话上下文';
       setState(() {
-        _runningSlashAction = false;
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
         _hasNonEmptyText = false;
         _activeMention = null;
         _mentionSelectedIndex = 0;
@@ -1774,16 +1855,38 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         _pasteError = null;
         _slashNotice = (message: summary, isError: false);
       });
+      _restoreComposerFocus();
     } catch (e) {
       if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
       setState(() {
-        _runningSlashAction = false;
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
         _slashNotice = (
           message: formatHubError(e, fallbackPrefix: '压缩主会话上下文失败'),
           isError: true,
         );
       });
+      _restoreComposerFocus();
     }
+  }
+
+  TicketSummary _resolveRewindTicketSummary(String ticketId) {
+    final detailTicket = widget.detail.ticket;
+    if (detailTicket != null && detailTicket.id == ticketId) {
+      return detailTicket;
+    }
+    return widget.board.byId(ticketId) ??
+        TicketSummary(
+          id: ticketId,
+          shortName: ticketId,
+          title: ticketId,
+          phase: TicketPhase.idle,
+        );
   }
 
   Future<void> _runRewindSlashCommand({
@@ -1798,6 +1901,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           isError: true,
         );
       });
+      _restoreComposerFocus();
       return;
     }
     final submitSessionId = widget.controller.currentSessionId;
@@ -1806,11 +1910,51 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       setState(() {
         _slashNotice = (message: '尚未连接到 Hub，无法回退检查点', isError: true);
       });
+      _restoreComposerFocus();
       return;
     }
     final checkpointId = body.isEmpty ? null : body.split(RegExp(r'\s+')).first;
+    if (checkpointId == null) {
+      widget.controller.recordSentPrompt(rawText);
+      _textController.clear();
+      setState(() {
+        _hasNonEmptyText = false;
+        _activeMention = null;
+        _mentionSelectedIndex = 0;
+        _mentionDismissed = false;
+        _pasteError = null;
+        _slashNotice = null;
+      });
+      await showCheckpointRewindDialog(
+        context,
+        ticket: _resolveRewindTicketSummary(ticketId),
+      );
+      if (mounted && widget.controller.currentSessionId == submitSessionId) {
+        _restoreComposerFocus();
+      }
+      return;
+    }
+
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '确定恢复到检查点 $checkpointId？',
+      description:
+          '系统会在恢复前自动创建一个回退前安全检查点，然后把工单 $ticketId 的工作区文件恢复到检查点 $checkpointId 的状态（不会修改 Git 分支提交历史与暂存区，恢复后请重新检查 git status）。',
+      confirmLabel: '确认恢复',
+      destructive: true,
+      confirmButtonKey: const Key('shell.rewindDialog.confirmRestore'),
+    );
+    if (!mounted) return;
+    if (!confirmed || widget.controller.currentSessionId != submitSessionId) {
+      if (widget.controller.currentSessionId == submitSessionId) {
+        _restoreComposerFocus();
+      }
+      return;
+    }
+
+    final epoch = ++_slashActionEpoch;
     setState(() {
-      _runningSlashAction = true;
+      _runningSlashActionSessionId = submitSessionId;
       _slashNotice = null;
     });
     try {
@@ -1820,7 +1964,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       );
       if (!mounted) return;
       if (widget.controller.currentSessionId != submitSessionId) {
-        setState(() => _runningSlashAction = false);
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
         return;
       }
       widget.controller.recordSentPrompt(rawText);
@@ -1832,7 +1978,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           ? '（安全备份：${result.safetyCheckpoint.id}）'
           : '';
       setState(() {
-        _runningSlashAction = false;
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
         _hasNonEmptyText = false;
         _activeMention = null;
         _mentionSelectedIndex = 0;
@@ -1843,15 +1989,23 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           isError: false,
         );
       });
+      _restoreComposerFocus();
     } catch (e) {
       if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
       setState(() {
-        _runningSlashAction = false;
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
         _slashNotice = (
           message: formatHubError(e, fallbackPrefix: '回退检查点失败'),
           isError: true,
         );
       });
+      _restoreComposerFocus();
     }
   }
 
@@ -1871,13 +2025,15 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           isError: true,
         );
       });
+      _restoreComposerFocus();
       return;
     }
     final skillPath = skill.files.contains('SKILL.md')
         ? 'SKILL.md'
         : (skill.files.isNotEmpty ? skill.files.first : 'SKILL.md');
+    final epoch = ++_slashActionEpoch;
     setState(() {
-      _runningSlashAction = true;
+      _runningSlashActionSessionId = submitSessionId;
       _slashNotice = null;
     });
     try {
@@ -1887,17 +2043,20 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       );
       if (!mounted) return;
       if (widget.controller.currentSessionId != submitSessionId) {
-        setState(() => _runningSlashAction = false);
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
         return;
       }
       if (file == null || file.content.trim().isEmpty) {
         setState(() {
-          _runningSlashAction = false;
+          if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
           _slashNotice = (
             message: '未能读取技能 ${skill.name} 的指令文件（$skillPath）',
             isError: true,
           );
         });
+        _restoreComposerFocus();
         return;
       }
       final expandedPrompt = formatExpandedSkillPrompt(
@@ -1905,7 +2064,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         skillContent: file.content,
         arguments: arguments,
       );
-      _runningSlashAction = false;
+      if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
       _dispatchComposedMessage(
         dispatchText: expandedPrompt,
         historyText: rawText,
@@ -1914,13 +2073,20 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       );
     } catch (e) {
       if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
       setState(() {
-        _runningSlashAction = false;
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
         _slashNotice = (
           message: formatHubError(e, fallbackPrefix: '读取技能 ${skill.name} 失败'),
           isError: true,
         );
       });
+      _restoreComposerFocus();
     }
   }
 
@@ -1932,6 +2098,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final parsedSlash = parseLeadingSlashInvocation(
       text,
       skills: widget.gov.skills,
+      allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
     if (parsedSlash != null) {
       if (parsedSlash.builtinCommand == BuiltinSlashCommandId.compact) {
@@ -1978,6 +2145,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   }) {
     _lastSentReplyTarget = target;
     _lastSentImages = images.isNotEmpty ? images : null;
+    _lastSentDispatchText = dispatchText;
+    _lastSentRawDraftText = historyText;
     final override = widget.onSubmitOverride;
     if (override != null) {
       final handled = override(
@@ -2012,6 +2181,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         context.read<MainSessionBloc>().add(
           MainSessionAskSubmitted(
             text: dispatchText,
+            draftText: historyText,
             scope: board.selectedProjectScope,
             replyToId: target.conversationId,
             fork: false,
@@ -2023,6 +2193,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
           MainSessionReplySubmitted(
             ticketId: target.ticketId!,
             text: dispatchText,
+            draftText: historyText,
             reopen: targetTicket?.phase.isInactive == true,
             replyToId: target.conversationId,
             to: 'main',
@@ -2033,6 +2204,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         context.read<MainSessionBloc>().add(
           MainSessionAskSubmitted(
             text: dispatchText,
+            draftText: historyText,
             scope: board.selectedProjectScope,
             replyToId: target.conversationId,
             fork: true,
@@ -2045,6 +2217,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       context.read<MainSessionBloc>().add(
         MainSessionAskSubmitted(
           text: dispatchText,
+          draftText: historyText,
           scope: board.selectedProjectScope,
           images: images,
         ),
@@ -2243,11 +2416,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         !_mentionDismissed &&
         !isSlashMention &&
         isFileMentionQuery(_activeMention!.query);
-    final showEmptySlashMention =
-        mentionCandidates.isEmpty &&
-        _activeMention != null &&
-        !_mentionDismissed &&
-        isSlashMention;
+    final showEmptySlashMention = _shouldShowEmptySlashPopup(mentionCandidates);
     final projectScopes = widget.gov.projects.map((p) => p.name).toList();
     final selectedScope = widget.board.selectedProjectScope;
     final hint =

@@ -750,12 +750,66 @@ void main() {
       final expanded = formatExpandedSkillPrompt(
         skillName: 'code-review',
         skillContent: '---\nname: code-review\ndescription: Audit diff\n---\nCheck bugs and tests.',
-        arguments: 'Inspect auth middleware',
+        arguments: '@demo @Reviewer Inspect auth middleware',
       );
       expect(
         expanded,
-        '[Skill: code-review]\nCheck bugs and tests.\n\nInspect auth middleware',
+        '@demo @Reviewer Inspect auth middleware\n\n---\n[Skill: code-review]\nCheck bugs and tests.',
       );
+
+      final expandedNoArgs = formatExpandedSkillPrompt(
+        skillName: 'code-review',
+        skillContent: 'Check bugs and tests.',
+        arguments: '',
+      );
+      expect(
+        expandedNoArgs,
+        '/code-review\n\n---\n[Skill: code-review]\nCheck bugs and tests.',
+      );
+
+      // Local skill shadowing an active built-in is excluded from popup candidates,
+      // but becomes visible and invokable when that built-in is disallowed.
+      const shadowedSkills = [
+        LocalSkillSummaryView(
+          name: 'plan',
+          version: 'v1',
+          description: 'Custom plan skill',
+        ),
+        LocalSkillSummaryView(
+          name: 'code-review',
+          version: 'v1',
+          description: 'Audit diff',
+        ),
+      ];
+      final mainCandidates = buildSlashMentionCandidates(
+        '/',
+        shadowedSkills,
+        allowedBuiltinCommands: const {BuiltinSlashCommandId.plan},
+      );
+      expect(
+        mainCandidates
+            .where((c) => c.kind == ComposerMentionKind.skill)
+            .map((c) => c.skill!.name),
+        ['code-review'],
+      );
+      final planTabCandidates = buildSlashMentionCandidates(
+        '/',
+        shadowedSkills,
+        allowedBuiltinCommands: const {},
+      );
+      expect(
+        planTabCandidates
+            .where((c) => c.kind == ComposerMentionKind.skill)
+            .map((c) => c.skill!.name),
+        ['plan', 'code-review'],
+      );
+      final parsedPlanSkill = parseLeadingSlashInvocation(
+        '/plan review steps',
+        skills: shadowedSkills,
+        allowedBuiltinCommands: const {},
+      );
+      expect(parsedPlanSkill?.isSkill, isTrue);
+      expect(parsedPlanSkill?.name, 'plan');
     });
 
     testWidgets(
@@ -838,9 +892,10 @@ void main() {
           find.byKey(const Key('shell.composer.mentionOption.slash.compact')),
           findsOneWidget,
         );
+        // No active ticket on Main Session -> /rewind is hidden.
         expect(
           find.byKey(const Key('shell.composer.mentionOption.slash.rewind')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.byKey(
@@ -959,6 +1014,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Open a ticket whose Context tab is on 'ticket' — /compact must NOT
+        // hijack it to 'main'.
+        detailBloc.add(const TicketPanelOpened('T-ctx1'));
+        await tester.pumpAndSettle();
+        expect(detailBloc.state.contextTarget, 'ticket');
+        fake.calls.clear();
+
         final composerField = find.byKey(const Key('shell.composerField'));
         await tester.enterText(composerField, '/compact keep auth decisions');
         await tester.pumpAndSettle();
@@ -972,6 +1034,10 @@ void main() {
 
         expect(fake.compactInstructions, ['keep auth decisions']);
         expect(fake.calls.where((c) => c.startsWith('instruct:')), isEmpty);
+        expect(detailBloc.state.contextTarget, 'ticket');
+        // FakeTransport.compactMainSession internally calls fetchContext('main')
+        // once; TicketDetailBloc must NOT issue a second redundant RPC.
+        expect(fake.calls.where((c) => c == 'context:main').length, 1);
         expect(composerController.textController.text, isEmpty);
         expect(
           find.byKey(const Key('shell.composer.slashNotice')),
@@ -996,10 +1062,18 @@ void main() {
     );
 
     testWidgets(
-      '/rewind guards missing ticket context and calls tickets/rewind when active ticket is set',
+      '/rewind opens checkpoint dialog without args and requires confirmation with checkpointId + reloads open ticket',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
         final fake = _SlashComposerTransport(initialSkills: sampleSkills);
+        fake.currentTickets = const [
+          TicketSummary(
+            id: 'T-rw1',
+            shortName: 'T-rw1',
+            title: 'Auth refactor',
+            phase: TicketPhase.idle,
+          ),
+        ];
         fake.checkpointsByTicket['T-rw1'] = const TicketCheckpointsSnapshot(
           ticketId: 'T-rw1',
           isGitWorkspace: true,
@@ -1038,7 +1112,331 @@ void main() {
           connBloc.close();
         });
 
-        var currentDetail = const TicketDetailState();
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: govBloc),
+              BlocProvider.value(value: detailBloc),
+              BlocProvider.value(value: mainSessionBloc),
+            ],
+            child: BlocBuilder<ConnectionBloc, HubConnectionState>(
+              builder: (context, connState) =>
+                  BlocBuilder<TicketDetailBloc, TicketDetailState>(
+                    builder: (context, detailState) => wrap(
+                      WorkbenchComposer(
+                        controller: composerController,
+                        conn: connState,
+                        gov: const GovernanceState(skills: sampleSkills),
+                        board: const TicketBoardState(),
+                        detail: detailState,
+                        session: const MainSessionState(),
+                        onJumpToMessage: (_) {},
+                        onMessageSent: () {},
+                      ),
+                      dark: false,
+                    ),
+                  ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+        detailBloc.add(const TicketPanelOpened('T-rw1'));
+        await tester.pumpAndSettle();
+        fake.calls.clear();
+
+        // 1) /rewind without checkpointId opens the checkpoint rewind dialog
+        // instead of immediately mutating the Git working tree.
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.enterText(composerField, '/rewind');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('shell.rewindDialog')), findsOneWidget);
+        expect(
+          fake.calls.where((c) => c.startsWith('tickets/rewind:')),
+          isEmpty,
+        );
+
+        // Dismiss the checkpoint dialog.
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.rewindDialog')), findsNothing);
+
+        // 2) /rewind cp_turn_1 opens confirmation dialog; no RPC until confirmed.
+        await tester.enterText(composerField, '/rewind cp_turn_1');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.rewindDialog.confirmRestore')),
+          findsOneWidget,
+        );
+        expect(
+          fake.calls.where((c) => c.startsWith('tickets/rewind:')),
+          isEmpty,
+        );
+
+        // Confirming executes rewind and reloads open ticket details.
+        await tester.tap(
+          find.byKey(const Key('shell.rewindDialog.confirmRestore')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(fake.calls, contains('tickets/rewind:T-rw1:cp_turn_1'));
+        expect(fake.calls, contains('messages:T-rw1'));
+        expect(composerController.textController.text, isEmpty);
+        expect(
+          find.textContaining('已将工单 T-rw1 回退至检查点 cp_turn_1'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      '/<skill-name> fetches SKILL.md, puts user prompt first, and restores raw command on send failure',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final fake = _SlashComposerTransport(
+          initialSkills: sampleSkills,
+          initialSkillFiles: const {
+            'code-review:SKILL.md': '---\nname: code-review\n---\nAudit diff for bugs and missing tests.',
+          },
+        );
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final composerController = WorkbenchComposerController();
+        addTearDown(() {
+          composerController.dispose();
+          mainSessionBloc.close();
+          detailBloc.close();
+          boardCubit.close();
+          govBloc.close();
+          connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: govBloc),
+              BlocProvider.value(value: detailBloc),
+              BlocProvider.value(value: mainSessionBloc),
+            ],
+            child: BlocBuilder<ConnectionBloc, HubConnectionState>(
+              builder: (context, connState) =>
+                  BlocBuilder<MainSessionBloc, MainSessionState>(
+                    builder: (context, sessionState) => wrap(
+                      WorkbenchComposer(
+                        controller: composerController,
+                        conn: connState,
+                        gov: const GovernanceState(skills: sampleSkills),
+                        board: const TicketBoardState(),
+                        detail: const TicketDetailState(),
+                        session: sessionState,
+                        onJumpToMessage: (_) {},
+                        onMessageSent: () {},
+                      ),
+                      dark: false,
+                    ),
+                  ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.enterText(
+          composerField,
+          '/code-review check auth middleware',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(fake.calls, contains('skills/file:code-review:SKILL.md'));
+        expect(fake.dispatchedTexts, hasLength(1));
+        expect(
+          fake.dispatchedTexts.single,
+          'check auth middleware\n\n---\n[Skill: code-review]\nAudit diff for bugs and missing tests.',
+        );
+        expect(composerController.textController.text, isEmpty);
+
+        // On send failure, composer restores raw `/code-review ...` (not SKILL.md)
+        // and rolls back the failed prompt from history.
+        fake.instructError = const SuperAgentApiException(500, 'hub offline');
+        await tester.enterText(composerField, '/code-review failed send');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(
+          composerController.textController.text,
+          '/code-review failed send',
+        );
+        expect(
+          composerController.promptHistoryFor(
+            composerController.currentSessionId,
+          ),
+          isNot(contains('/code-review failed send')),
+        );
+        expect(
+          composerController.promptHistoryFor(
+            composerController.currentSessionId,
+          ),
+          contains('/code-review check auth middleware'),
+        );
+      },
+    );
+
+    testWidgets(
+      'PlanConversationTab receives GovernanceState.skills via CenterStagePane and scopes out built-in slash commands',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        const plan = PlanDetailView(
+          id: 51,
+          slug: 'skills-plan',
+          title: 'Skills Plan',
+          summary: 'Plan conversation skills propagation',
+          bodyMarkdown: '# Plan',
+          status: PlanStatus.executing,
+          project: 'demo',
+          authorRole: 'coder',
+          version: 1,
+          stepCount: 1,
+          expandedStepCount: 1,
+          completedTaskCount: 0,
+          totalTaskCount: 1,
+          steps: [],
+        );
+        final fake = _SlashComposerTransport(initialSkills: sampleSkills);
+        fake.currentPlans = [plan];
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(connBloc.close);
+
+        tester.view.physicalSize = const Size(1280, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await connBloc.stream.firstWhere((s) => s.isConnected);
+
+        await tester.pumpWidget(SuperAgentGuiApp(connectionBloc: connBloc));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.sidebar.plan.skills-plan')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('plans.detail.conversation.composer')),
+          findsOneWidget,
+        );
+
+        final planComposerField = find.descendant(
+          of: find.byKey(const Key('plans.detail.conversation.composer')),
+          matching: find.byKey(const Key('shell.composerField')),
+        );
+        await tester.enterText(planComposerField, '/');
+        await tester.pumpAndSettle();
+
+        // Local skills propagated through NavSection.work govSlice -> BoardStage -> PlanConversationTab.
+        expect(
+          find.byKey(
+            const Key('shell.composer.mentionOption.skill.code-review'),
+          ),
+          findsOneWidget,
+        );
+        // Main-session-only and ticket-only built-ins are NOT advertised in PlanConversationTab.
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.plan')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.compact')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.rewind')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'per-surface and admin gating hides /compact for non-admins and scopes ticket composer to /rewind',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final fake = _SlashComposerTransport(
+          initialSkills: sampleSkills,
+          user: const HubUser(login: 'bob', admin: false),
+        );
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final composerController = WorkbenchComposerController();
+        addTearDown(() {
+          composerController.dispose();
+          mainSessionBloc.close();
+          detailBloc.close();
+          boardCubit.close();
+          govBloc.close();
+          connBloc.close();
+        });
+
+        var useTicketSurface = false;
         late StateSetter setHostState;
 
         await tester.pumpWidget(
@@ -1059,8 +1457,25 @@ void main() {
                       conn: connState,
                       gov: const GovernanceState(skills: sampleSkills),
                       board: const TicketBoardState(),
-                      detail: currentDetail,
+                      detail: useTicketSurface
+                          ? const TicketDetailState(
+                              openTicketId: 'T-9',
+                              ticket: TicketSummary(
+                                id: 'T-9',
+                                shortName: 'T-9',
+                                title: 'Ticket',
+                                phase: TicketPhase.idle,
+                              ),
+                            )
+                          : const TicketDetailState(),
                       session: const MainSessionState(),
+                      onSubmitOverride: useTicketSurface
+                          ? ({
+                              required text,
+                              required images,
+                              required replyTarget,
+                            }) => true
+                          : null,
                       onJumpToMessage: (_) {},
                       onMessageSent: () {},
                     ),
@@ -1076,59 +1491,217 @@ void main() {
         connBloc.add(
           const ConnectionRequested(
             hubUrl: 'http://127.0.0.1:7788',
-            token: 'tok-alice',
+            token: 'tok-bob',
           ),
         );
         await tester.pumpAndSettle();
 
+        // Non-admin Main Session: /plan visible, /compact & /rewind hidden.
         final composerField = find.byKey(const Key('shell.composerField'));
-        await tester.enterText(composerField, '/rewind');
+        await tester.enterText(composerField, '/');
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
-        await tester.pumpAndSettle();
-
         expect(
-          fake.calls.where((c) => c.startsWith('tickets/rewind:')),
-          isEmpty,
-        );
-        expect(fake.calls.where((c) => c.startsWith('ask:')), isEmpty);
-        expect(find.textContaining('当前没有选中的活跃工单'), findsOneWidget);
-
-        // Now provide an active ticket context and re-submit /rewind.
-        setHostState(() {
-          currentDetail = const TicketDetailState(
-            openTicketId: 'T-rw1',
-            ticket: TicketSummary(
-              id: 'T-rw1',
-              shortName: 'T-rw1',
-              title: 'Auth refactor',
-              phase: TicketPhase.idle,
-            ),
-          );
-        });
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
-        await tester.pumpAndSettle();
-
-        expect(fake.calls, contains('tickets/rewind:T-rw1:latest'));
-        expect(composerController.textController.text, isEmpty);
-        expect(
-          find.textContaining('已将工单 T-rw1 回退至检查点 cp_turn_1'),
+          find.byKey(const Key('shell.composer.mentionOption.slash.plan')),
           findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.compact')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.rewind')),
+          findsNothing,
+        );
+
+        // Ticket surface: /rewind visible, /plan & /compact hidden.
+        setHostState(() => useTicketSurface = true);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.rewind')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.plan')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.compact')),
+          findsNothing,
         );
       },
     );
 
     testWidgets(
-      '/<skill-name> fetches SKILL.md via skills/file and dispatches expanded prompt',
+      'leading Unix path suppresses empty slash popup and allows ArrowUp history recall; CJK IME Enter does not commit selection',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
+        final fake = _SlashComposerTransport(initialSkills: sampleSkills);
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final composerController = WorkbenchComposerController();
+        composerController.recordSentPrompt('previous prompt');
+        addTearDown(() {
+          composerController.dispose();
+          mainSessionBloc.close();
+          detailBloc.close();
+          boardCubit.close();
+          govBloc.close();
+          connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: govBloc),
+              BlocProvider.value(value: detailBloc),
+              BlocProvider.value(value: mainSessionBloc),
+            ],
+            child: BlocBuilder<ConnectionBloc, HubConnectionState>(
+              builder: (context, connState) => wrap(
+                WorkbenchComposer(
+                  controller: composerController,
+                  conn: connState,
+                  gov: const GovernanceState(skills: sampleSkills),
+                  board: const TicketBoardState(),
+                  detail: const TicketDetailState(),
+                  session: const MainSessionState(),
+                  onJumpToMessage: (_) {},
+                  onMessageSent: () {},
+                ),
+                dark: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.tap(composerField);
+        await tester.pumpAndSettle();
+
+        // 1) Leading Unix path does not open empty slash popup and allows ArrowUp history.
+        await tester.enterText(composerField, '/Users/foo/bar.ts');
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.mentionPopup')),
+          findsNothing,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(composerController.textController.text, 'previous prompt');
+
+        // 2) CJK IME active composing range: Enter must NOT commit slash candidate.
+        composerController.textController.value = const TextEditingValue(
+          text: '/pl',
+          selection: TextSelection.collapsed(offset: 3),
+          composing: TextRange(start: 1, end: 3),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.plan')),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(composerController.textController.text, '/pl');
+      },
+    );
+
+    test('TicketDetailBloc.rewindTicketNow guards concurrent rewinds and tracks rewinding state', () async {
+      final rewindGate = Completer<void>();
+      final fake = _SlashComposerTransport(
+        onRewindDelay: () => rewindGate.future,
+      );
+      fake.currentTickets = const [
+        TicketSummary(
+          id: 'T-conc',
+          shortName: 'T-conc',
+          title: 'Concurrency test',
+          phase: TicketPhase.idle,
+        ),
+      ];
+      fake.checkpointsByTicket['T-conc'] = const TicketCheckpointsSnapshot(
+        ticketId: 'T-conc',
+        isGitWorkspace: true,
+        hasUncommittedChanges: false,
+        checkpoints: [
+          TicketCheckpointView(
+            id: 'cp_1',
+            ticketId: 'T-conc',
+            ref: 'refs/superagent/checkpoints/T-conc/cp_1',
+            kind: 'turn',
+            createdAt: 1700000000000,
+          ),
+        ],
+      );
+      final connBloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      final boardCubit = TicketBoardCubit(connection: connBloc);
+      final detailBloc = TicketDetailBloc(
+        connection: connBloc,
+        board: boardCubit,
+      );
+      addTearDown(() {
+        detailBloc.close();
+        boardCubit.close();
+        connBloc.close();
+      });
+
+      connBloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await connBloc.stream.firstWhere((s) => s.isConnected);
+      detailBloc.add(const TicketPanelOpened('T-conc'));
+      await detailBloc.stream.firstWhere((s) => s.openTicketId == 'T-conc');
+
+      final firstRewind = detailBloc.rewindTicketNow(
+        ticketId: 'T-conc',
+        checkpointId: 'cp_1',
+      );
+      await detailBloc.stream.firstWhere((s) => s.rewinding);
+
+      await expectLater(
+        detailBloc.rewindTicketNow(ticketId: 'T-conc', checkpointId: 'cp_2'),
+        throwsA(
+          isA<SuperAgentApiException>().having((e) => e.status, 'status', 409),
+        ),
+      );
+      expect(fake.rewindAttempts, 1);
+
+      rewindGate.complete();
+      await firstRewind;
+      expect(detailBloc.state.rewinding, isFalse);
+      expect(
+        fake.calls.where((c) => c.startsWith('tickets/rewind:')).length,
+        1,
+      );
+    });
+
+    testWidgets(
+      'in-flight slash action does not freeze a newly switched session',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final compactGate = Completer<void>();
         final fake = _SlashComposerTransport(
           initialSkills: sampleSkills,
-          initialSkillFiles: const {
-            'code-review:SKILL.md': '---\nname: code-review\n---\nAudit diff for bugs and missing tests.',
-          },
+          onCompactDelay: () => compactGate.future,
         );
         final connBloc = ConnectionBloc(
           clientFactory: ({required baseUrl, required token}) => fake,
@@ -1189,23 +1762,26 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        // Start /compact on session A.
         final composerField = find.byKey(const Key('shell.composerField'));
-        await tester.enterText(
-          composerField,
-          '/code-review check auth middleware',
-        );
+        await tester.enterText(composerField, '/compact');
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pump();
 
+        // Switch to session B while /compact is still in flight — session B
+        // must be immediately interactive and able to send messages.
+        composerController.switchSession('session-b');
+        await tester.pumpAndSettle();
+        await tester.enterText(composerField, 'hello from session b');
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('shell.composerSendButton')));
         await tester.pumpAndSettle();
 
-        expect(fake.calls, contains('skills/file:code-review:SKILL.md'));
-        expect(fake.dispatchedTexts, hasLength(1));
-        expect(
-          fake.dispatchedTexts.single,
-          '[Skill: code-review]\nAudit diff for bugs and missing tests.\n\ncheck auth middleware',
-        );
-        expect(composerController.textController.text, isEmpty);
+        expect(fake.dispatchedTexts, ['hello from session b']);
+
+        compactGate.complete();
+        await tester.pumpAndSettle();
       },
     );
   });
@@ -1214,19 +1790,40 @@ void main() {
 class _SlashComposerTransport extends FakeTransport {
   final List<String?> compactInstructions = [];
   final List<String> dispatchedTexts = [];
+  int rewindAttempts = 0;
   Object? compactError;
+  final Future<void> Function()? onRewindDelay;
+  final Future<void> Function()? onCompactDelay;
 
   _SlashComposerTransport({
     List<LocalSkillSummaryView> initialSkills = const [],
     Map<String, String> initialSkillFiles = const {},
+    super.user,
+    this.onRewindDelay,
+    this.onCompactDelay,
   }) {
     currentSkills = List<LocalSkillSummaryView>.from(initialSkills);
     skillFiles.addAll(initialSkillFiles);
   }
 
   @override
+  Future<TicketRewindResult> rewindTicket({
+    required String ticketId,
+    String? checkpointId,
+  }) async {
+    rewindAttempts++;
+    if (onRewindDelay != null) {
+      await onRewindDelay!();
+    }
+    return super.rewindTicket(ticketId: ticketId, checkpointId: checkpointId);
+  }
+
+  @override
   Future<SessionContextView?> compactMainSession({String? instructions}) async {
     compactInstructions.add(instructions);
+    if (onCompactDelay != null) {
+      await onCompactDelay!();
+    }
     if (compactError != null) throw compactError!;
     return super.compactMainSession(instructions: instructions);
   }
@@ -1243,8 +1840,9 @@ class _SlashComposerTransport extends FakeTransport {
     bool fork = false,
     String? to,
     List<ImageAttachmentView>? images,
-  }) {
+  }) async {
     dispatchedTexts.add(text);
+    if (instructError != null) throw instructError!;
     return super.instruct(
       text: text,
       requestId: requestId,
