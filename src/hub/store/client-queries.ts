@@ -2,10 +2,13 @@
 // `src/hub/repos/*` so `src/api/` has zero direct SQLite or repository imports.
 import type { Trigger } from '../../domain/trigger.ts'
 import type { ContextItem } from '../../protocol/assignment.ts'
+import { cleanGitDiffTargets } from '../../protocol/git-diff.ts'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import type { TicketPlacement } from '../engine/context.ts'
 import type { Db } from './db.ts'
-import { listTicketActivityAfter } from '../repos/assignments.ts'
+import { listNonProgressReportsForTicket, listTicketActivityAfter } from '../repos/assignments.ts'
+import { listPlanTargets } from '../repos/hooks.ts'
+import { getPlanById, listPlanArtifacts } from '../repos/plans.ts'
 import {
   extractUserFacingConversationText,
   listCliMessagesAfter,
@@ -23,6 +26,7 @@ import {
   getTicketMandateAndCreatedAt,
   getTicketPlacementRaw,
   listClientSubscribedThreads,
+  listPlanTickets,
   listTicketInitiatorsByIds,
   listTicketInputsWithTriggers,
   ticketExists,
@@ -72,6 +76,10 @@ export interface ClientApiQueries {
   readConversationPage(opts?: ConversationPageOptions): ConversationPage
   conversationItemById(id: number): ConversationItem | undefined
   conversationItemByIdForOwner(id: number, ownerLogin: string): ConversationItem | undefined
+  listAuthorizedDiffRoots(
+    user: { login: string; admin: boolean },
+    opts: { planId?: number; ticketId?: string },
+  ): string[]
 }
 
 export function createClientApiQueries(
@@ -217,6 +225,52 @@ export function createClientApiQueries(
 
     conversationItemByIdForOwner(id: number, ownerLogin: string): ConversationItem | undefined {
       return conversationItemByIdForOwner(db, id, ownerLogin)
+    },
+
+    listAuthorizedDiffRoots(
+      user: { login: string; admin: boolean },
+      opts: { planId?: number; ticketId?: string },
+    ): string[] {
+      if (user.admin) return []
+      const roots = new Set<string>()
+      const addReportTargets = (tid: string) => {
+        for (const r of listNonProgressReportsForTicket(db, tid)) {
+          try {
+            const parsed = JSON.parse(r.data) as { diffTargets?: unknown }
+            for (const t of cleanGitDiffTargets(parsed.diffTargets)) {
+              roots.add(t.repoPath)
+            }
+          } catch {
+            // Skip malformed report JSON.
+          }
+        }
+      }
+      if (typeof opts.planId === 'number' && Number.isInteger(opts.planId) && opts.planId > 0) {
+        const plan = getPlanById(db, opts.planId)
+        if (plan && plan.initiator === user.login) {
+          for (const art of listPlanArtifacts(db, plan.id)) {
+            for (const t of art.diffTargets ?? []) {
+              roots.add(t.repoPath)
+            }
+          }
+          for (const target of listPlanTargets(db, plan.id)) {
+            if (target.kind === 'workspace' && target.path.trim()) {
+              roots.add(target.path.trim())
+            }
+          }
+          for (const pt of listPlanTickets(db, plan.id)) {
+            addReportTargets(pt.id)
+          }
+        }
+      }
+      const tid = opts.ticketId?.trim()
+      if (tid) {
+        const initiator = listTicketInitiatorsByIds(db, [tid]).get(tid)
+        if (initiator && initiator === user.login) {
+          addReportTargets(tid)
+        }
+      }
+      return [...roots]
     },
   }
 }

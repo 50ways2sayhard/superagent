@@ -1304,8 +1304,8 @@ export function listDeliverableReportRows(
     params.push(trimmedInitiator)
   }
   if (typeof filter.beforeAt === 'number' && typeof filter.beforeId === 'number') {
-    clauses.push('(r.at < ? OR (r.at = ? AND r.id < ?))')
-    params.push(filter.beforeAt, filter.beforeAt, filter.beforeId)
+    clauses.push('(r.at, r.id) < (?, ?)')
+    params.push(filter.beforeAt, filter.beforeId)
   }
 
   const extraWhere = clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : ''

@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../connect/state/connection_bloc.dart';
+import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
@@ -241,6 +242,7 @@ class ShellBannerHost extends StatelessWidget {
       vertical: 6,
     ),
     VoidCallback? onActionTriggered,
+    BuildContext? navigationContext,
   }) => switch (kind) {
     ShellGlobalAlertKind.hubUnreachable => HubUnreachableBanner(
       conn: conn,
@@ -264,6 +266,7 @@ class ShellBannerHost extends StatelessWidget {
       showBottomBorder: showBottomBorder,
       padding: padding,
       onActionTriggered: onActionTriggered,
+      navigationContext: navigationContext,
     ),
     ShellGlobalAlertKind.realtimeDegraded => RealtimeDegradedBanner(
       conn: conn,
@@ -339,6 +342,7 @@ class ShellBannerHost extends StatelessWidget {
                           vertical: 10,
                         ),
                         onActionTriggered: controller.hide,
+                        navigationContext: context,
                       ),
                     ),
                 ],
@@ -609,6 +613,7 @@ class MainSessionDegradedBanner extends StatelessWidget {
   final bool showBottomBorder;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onActionTriggered;
+  final BuildContext? navigationContext;
 
   const MainSessionDegradedBanner({
     super.key,
@@ -617,6 +622,7 @@ class MainSessionDegradedBanner extends StatelessWidget {
     this.showBottomBorder = true,
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
     this.onActionTriggered,
+    this.navigationContext,
   });
 
   @override
@@ -638,11 +644,18 @@ class MainSessionDegradedBanner extends StatelessWidget {
           variant: FButtonVariant.outline,
           size: FButtonSizeVariant.xs,
           mainAxisSize: MainAxisSize.min,
-          onPress: () {
+          onPress: () async {
+            final navContext = navigationContext ?? context;
+            final cubit = navContext.read<ShellLayoutCubit>();
             onActionTriggered?.call();
-            context.read<ShellLayoutCubit>().selectSection(
-              NavSection.mainSession,
-            );
+            if (cubit.state.section != NavSection.mainSession) {
+              final proceed = await confirmDiscardBeforeGovernanceNavigation(
+                navContext,
+              );
+              if (!proceed || !navContext.mounted || cubit.isClosed) return;
+            }
+            if (cubit.isClosed) return;
+            cubit.selectSection(NavSection.mainSession);
           },
           child: const Text('查看配置'),
         ),

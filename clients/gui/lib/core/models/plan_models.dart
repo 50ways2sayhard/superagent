@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 
+import 'fs_models.dart';
 import 'hook_models.dart';
 import 'insights_models.dart';
 import 'ticket_models.dart';
@@ -539,6 +540,7 @@ class PlanDetailView extends PlanSummary {
   final List<TicketSummary> tasks;
   final List<DeliverableView> artifacts;
   final List<DeliverableView> stepReports;
+  final List<GitDiffTarget> diffTargets;
   final List<PlanRoleSummary> roleDetails;
   final List<PlanTimelineEntry> timeline;
   final List<ResolvedPlanHookView> hooks;
@@ -584,6 +586,7 @@ class PlanDetailView extends PlanSummary {
     this.tasks = const [],
     this.artifacts = const [],
     this.stepReports = const [],
+    this.diffTargets = const [],
     this.roleDetails = const [],
     this.timeline = const [],
     this.hooks = const [],
@@ -649,6 +652,11 @@ class PlanDetailView extends PlanSummary {
           .whereType<Map<String, dynamic>>()
           .map(DeliverableView.fromJson)
           .toList(),
+      diffTargets: (json['diffTargets'] as List<dynamic>? ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .map(GitDiffTarget.fromJson)
+          .where((t) => t.repoPath.isNotEmpty)
+          .toList(),
       roleDetails: (json['roleDetails'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(PlanRoleSummary.fromJson)
@@ -688,6 +696,7 @@ class PlanDetailView extends PlanSummary {
     tasks,
     artifacts,
     stepReports,
+    diffTargets,
     roleDetails,
     timeline,
     hooks,

@@ -20,6 +20,7 @@ class UiActionChipBar extends StatelessWidget {
   IconData _iconFor(String kind) => switch (kind) {
     'open_file' => FLucideIcons.fileCode,
     'open_directory' => FLucideIcons.folderOpen,
+    'open_diff' => FLucideIcons.fileDiff,
     'open_terminal' => FLucideIcons.terminal,
     'open_ticket' => FLucideIcons.ticket,
     'open_plan' => FLucideIcons.listChecks,
