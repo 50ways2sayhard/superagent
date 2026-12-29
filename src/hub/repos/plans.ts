@@ -1486,3 +1486,49 @@ export function getPlanArtifactById(
     planInitiator: row.plan_initiator ?? null,
   }
 }
+
+export function listPlanArtifactsWithPr(
+  db: Db,
+  opts?: { planId?: number; initiator?: string; excludeHandoff?: boolean },
+): PlanArtifactWithPlanRecord[] {
+  const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  if (trimmedInitiator !== undefined && !trimmedInitiator) return []
+  if (!tableExists(db, 'plan_artifact')) return []
+  type RawWithPlan = RawPlanArtifactRow & {
+    plan_slug: string
+    plan_title: string
+    plan_project: string | null
+    plan_project_id: string | null
+    plan_initiator: string | null
+  }
+  const clauses: string[] = ['pa.pr IS NOT NULL', "trim(pa.pr) != ''"]
+  const params: (string | number)[] = []
+  if (typeof opts?.planId === 'number') {
+    clauses.push('pa.plan_id = ?')
+    params.push(opts.planId)
+  }
+  if (trimmedInitiator !== undefined) {
+    clauses.push('trim(p.initiator) = ?')
+    params.push(trimmedInitiator)
+  }
+  if (opts?.excludeHandoff) {
+    clauses.push("pa.kind != 'handoff'")
+  }
+  const rows = db
+    .prepare(
+      `SELECT pa.*, p.slug AS plan_slug, p.title AS plan_title, p.project_name AS plan_project, p.project_id AS plan_project_id, p.initiator AS plan_initiator
+         FROM plan_artifact pa
+         JOIN plan p ON p.id = pa.plan_id
+        WHERE ${clauses.join(' AND ')}
+        ORDER BY pa.updated_at DESC, pa.id ASC`,
+    )
+    .all(...params) as unknown as RawWithPlan[]
+  return rows.map((r) => ({
+    ...mapPlanArtifactRow(r),
+    planSlug: r.plan_slug,
+    planTitle: r.plan_title,
+    planProject: r.plan_project ?? null,
+    planProjectId: r.plan_project_id ?? null,
+    planInitiator: r.plan_initiator ?? null,
+  }))
+}

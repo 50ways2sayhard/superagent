@@ -137,6 +137,9 @@ class TicketDetailState extends Equatable {
   final bool compactingContext;
   final List<DeliverableView> deliverables;
   final List<DeliverableView> globalDeliverables;
+  final bool globalDeliverablesLoaded;
+  final bool globalDeliverablesStale;
+  final bool globalDeliverablesHasMore;
   final bool loadingGlobalDeliverables;
   final String? globalDeliverablesError;
   final Map<int, String> deliverableBodies;
@@ -179,6 +182,9 @@ class TicketDetailState extends Equatable {
     this.compactingContext = false,
     this.deliverables = const [],
     this.globalDeliverables = const [],
+    this.globalDeliverablesLoaded = false,
+    this.globalDeliverablesStale = false,
+    this.globalDeliverablesHasMore = false,
     this.loadingGlobalDeliverables = false,
     this.globalDeliverablesError,
     this.deliverableBodies = const {},
@@ -229,6 +235,9 @@ class TicketDetailState extends Equatable {
     bool? compactingContext,
     List<DeliverableView>? deliverables,
     List<DeliverableView>? globalDeliverables,
+    bool? globalDeliverablesLoaded,
+    bool? globalDeliverablesStale,
+    bool? globalDeliverablesHasMore,
     bool? loadingGlobalDeliverables,
     String? globalDeliverablesError,
     bool clearGlobalDeliverablesError = false,
@@ -273,6 +282,12 @@ class TicketDetailState extends Equatable {
       compactingContext: compactingContext ?? this.compactingContext,
       deliverables: deliverables ?? this.deliverables,
       globalDeliverables: globalDeliverables ?? this.globalDeliverables,
+      globalDeliverablesLoaded:
+          globalDeliverablesLoaded ?? this.globalDeliverablesLoaded,
+      globalDeliverablesStale:
+          globalDeliverablesStale ?? this.globalDeliverablesStale,
+      globalDeliverablesHasMore:
+          globalDeliverablesHasMore ?? this.globalDeliverablesHasMore,
       loadingGlobalDeliverables:
           loadingGlobalDeliverables ?? this.loadingGlobalDeliverables,
       globalDeliverablesError: clearGlobalDeliverablesError
@@ -328,6 +343,9 @@ class TicketDetailState extends Equatable {
     compactingContext,
     deliverables,
     globalDeliverables,
+    globalDeliverablesLoaded,
+    globalDeliverablesStale,
+    globalDeliverablesHasMore,
     loadingGlobalDeliverables,
     globalDeliverablesError,
     deliverableBodies,
@@ -374,7 +392,16 @@ final class TicketPanelClosed extends TicketDetailEvent {
 
 /// Loads bounded deliverable summaries across tickets for the Deliverables Library / Quick Search.
 final class GlobalDeliverablesRequested extends TicketDetailEvent {
-  const GlobalDeliverablesRequested();
+  final int? limit;
+
+  const GlobalDeliverablesRequested({this.limit});
+
+  @override
+  List<Object?> get props => [limit];
+}
+
+final class _GlobalDeliverablesInvalidated extends TicketDetailEvent {
+  const _GlobalDeliverablesInvalidated();
 }
 
 /// Lazily fetches the full Markdown body for a single deliverable summary.
@@ -601,11 +628,24 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   final Duration? connectedPollInterval;
   static const int globalDeliverablesLimit = 200;
   static const int _maxCachedTickets = 30;
+  static const int _maxCachedDeliverableBodies = 30;
+  static const Set<String> _nonDeliverableTicketKinds = {
+    'ticket.activity',
+    'conversation',
+    'snooze',
+  };
   final LinkedHashMap<String, _TicketDetailSnapshot> _snapshotCache =
       LinkedHashMap<String, _TicketDetailSnapshot>();
+  final LinkedHashMap<int, String> _deliverableBodyCache =
+      LinkedHashMap<int, String>();
   int _runArchiveEpoch = 0;
   int _nextRunArchiveSeq = 0;
   final Map<String, int> _runArchiveSeq = <String, int>{};
+  int _deliverableBodyEpoch = 0;
+  int _nextDeliverableBodySeq = 0;
+  final Map<int, int> _deliverableBodySeq = <int, int>{};
+  int _globalDeliverablesFetchSeq = 0;
+  bool _globalDeliverablesDirtyDuringFetch = false;
   final Map<String, int> _inputsCursors = <String, int>{};
   late final HubSyncCoordinator _sync;
   late final StreamSubscription<TicketBoardState> _boardSub;
@@ -614,6 +654,17 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _runArchiveEpoch++;
     _runArchiveSeq.clear();
   }
+
+  void _cacheDeliverableBody(int reportId, String body) {
+    _deliverableBodyCache.remove(reportId);
+    _deliverableBodyCache[reportId] = body;
+    while (_deliverableBodyCache.length > _maxCachedDeliverableBodies) {
+      _deliverableBodyCache.remove(_deliverableBodyCache.keys.first);
+    }
+  }
+
+  Map<int, String> _snapshotDeliverableBodies() =>
+      Map<int, String>.unmodifiable(_deliverableBodyCache);
 
   TicketDetailBloc({
     required ConnectionSessionPort connection,
@@ -626,6 +677,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<TicketPanelOpened>(_onPanelOpened);
     on<TicketPanelClosed>(_onPanelClosed);
     on<GlobalDeliverablesRequested>(_onGlobalDeliverablesRequested);
+    on<_GlobalDeliverablesInvalidated>(_onGlobalDeliverablesInvalidated);
     on<DeliverableBodyRequested>(_onDeliverableBodyRequested);
     on<TicketStopRequested>(_onStopRequested);
     on<TicketRetryRequested>(_onRetryRequested);
@@ -696,8 +748,24 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     });
     _sync = HubSyncCoordinator(
       sessionPort: connection,
+      autoRefreshOnChange: false,
       onSync: (session, {required fresh}) => add(const _TicketDetailSynced()),
       onReset: () => add(const _TicketDetailReset()),
+      changeFilter: (event) {
+        if (event.kind == 'plan' ||
+            event.kind.startsWith('plan.artifact') ||
+            event.kind == 'ticket') {
+          return true;
+        }
+        if (event.ticketId != null) {
+          return !_nonDeliverableTicketKinds.contains(event.kind);
+        }
+        return false;
+      },
+      onChange: (event, session) {
+        if (isClosed) return;
+        add(const _GlobalDeliverablesInvalidated());
+      },
       pollInterval: pollInterval,
       connectedPollInterval: connectedPollInterval,
       onPoll: (_) {
@@ -906,8 +974,14 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             ? (cached?.deliverables ?? const [])
             : state.deliverables,
         globalDeliverables: state.globalDeliverables,
+        globalDeliverablesLoaded: state.globalDeliverablesLoaded,
+        globalDeliverablesStale: state.globalDeliverablesStale,
+        globalDeliverablesHasMore: state.globalDeliverablesHasMore,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
         globalDeliverablesError: state.globalDeliverablesError,
+        deliverableBodies: state.deliverableBodies,
+        loadingDeliverableBodyIds: state.loadingDeliverableBodyIds,
+        deliverableBodyErrors: state.deliverableBodyErrors,
         why: switching ? cached?.why : state.why,
         isLoading: switching ? cached == null : state.messages.isEmpty,
         submittedFeedbackLabels: switching
@@ -947,6 +1021,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     emit(
       TicketDetailState(
         globalDeliverables: state.globalDeliverables,
+        globalDeliverablesLoaded: state.globalDeliverablesLoaded,
+        globalDeliverablesStale: state.globalDeliverablesStale,
+        globalDeliverablesHasMore: state.globalDeliverablesHasMore,
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
         globalDeliverablesError: state.globalDeliverablesError,
         deliverableBodies: state.deliverableBodies,
@@ -959,12 +1036,29 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     );
   }
 
+  void _onGlobalDeliverablesInvalidated(
+    _GlobalDeliverablesInvalidated event,
+    Emitter<TicketDetailState> emit,
+  ) {
+    if (state.loadingGlobalDeliverables) {
+      _globalDeliverablesDirtyDuringFetch = true;
+    }
+    if ((state.globalDeliverablesLoaded ||
+            state.globalDeliverables.isNotEmpty) &&
+        !state.globalDeliverablesStale) {
+      emit(state.copyWith(globalDeliverablesStale: true));
+    }
+  }
+
   Future<void> _onGlobalDeliverablesRequested(
     GlobalDeliverablesRequested event,
     Emitter<TicketDetailState> emit,
   ) async {
     final active = _client;
     if (active == null) return;
+    final requestedLimit = event.limit ?? globalDeliverablesLimit;
+    final fetchSeq = ++_globalDeliverablesFetchSeq;
+    _globalDeliverablesDirtyDuringFetch = false;
     emit(
       state.copyWith(
         loadingGlobalDeliverables: true,
@@ -972,22 +1066,59 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       ),
     );
     try {
-      final items = await active.deliverables(
-        limit: globalDeliverablesLimit,
+      final rawItems = await active.deliverables(
+        limit: requestedLimit + 1,
         includeBody: false,
       );
-      if (!identical(_client, active)) return;
+      if (!identical(_client, active) ||
+          fetchSeq != _globalDeliverablesFetchSeq) {
+        return;
+      }
+      final hasMore = rawItems.length > requestedLimit;
+      final items = hasMore ? rawItems.sublist(0, requestedLimit) : rawItems;
+
+      final prevAtById = <int, int>{
+        for (final d in state.globalDeliverables) d.reportId: d.at,
+      };
+      final nextAtById = <int, int>{for (final d in items) d.reportId: d.at};
+      final evictedIds = <int>[];
+      for (final id in _deliverableBodyCache.keys) {
+        final nextAt = nextAtById[id];
+        if (nextAt == null ||
+            (prevAtById.containsKey(id) && prevAtById[id] != nextAt)) {
+          evictedIds.add(id);
+        }
+      }
+      for (final id in evictedIds) {
+        _deliverableBodyCache.remove(id);
+      }
+      final nextLoading = Set<int>.from(state.loadingDeliverableBodyIds);
+      for (final id in nextLoading.toList()) {
+        final nextAt = nextAtById[id];
+        if (prevAtById.containsKey(id) && prevAtById[id] != nextAt) {
+          _deliverableBodySeq.remove(id);
+          nextLoading.remove(id);
+        }
+      }
+
       emit(
         state.copyWith(
           globalDeliverables: items,
+          globalDeliverablesLoaded: true,
+          globalDeliverablesStale: _globalDeliverablesDirtyDuringFetch,
+          globalDeliverablesHasMore: hasMore,
           loadingGlobalDeliverables: false,
           clearGlobalDeliverablesError: true,
-          deliverableBodies: const {},
+          deliverableBodies: _snapshotDeliverableBodies(),
+          loadingDeliverableBodyIds: nextLoading,
           deliverableBodyErrors: const {},
         ),
       );
     } catch (e) {
-      if (!identical(_client, active)) return;
+      if (!identical(_client, active) ||
+          fetchSeq != _globalDeliverablesFetchSeq) {
+        return;
+      }
       emit(
         state.copyWith(
           loadingGlobalDeliverables: false,
@@ -1004,11 +1135,16 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     final active = _client;
     if (active == null) return;
     final reportId = event.reportId;
-    if (state.deliverableBodies.containsKey(reportId)) return;
-    for (final item in state.globalDeliverables) {
-      if (item.reportId == reportId && item.body != null) return;
+    if (_deliverableBodyCache.containsKey(reportId)) {
+      final existing = _deliverableBodyCache.remove(reportId)!;
+      _deliverableBodyCache[reportId] = existing;
+      return;
     }
     if (state.loadingDeliverableBodyIds.contains(reportId)) return;
+
+    final epoch = _deliverableBodyEpoch;
+    final seq = ++_nextDeliverableBodySeq;
+    _deliverableBodySeq[reportId] = seq;
 
     final nextErrors = Map<int, String>.from(state.deliverableBodyErrors)
       ..remove(reportId);
@@ -1027,34 +1163,31 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         includeBody: true,
         limit: 1,
       );
-      if (!identical(_client, active)) return;
+      if (!identical(_client, active) ||
+          epoch != _deliverableBodyEpoch ||
+          _deliverableBodySeq[reportId] != seq) {
+        return;
+      }
       final loadedBody = items.isNotEmpty ? items.first.body : null;
       final resolvedBody = loadedBody ?? '';
-      final hasNonEmptyBody =
-          loadedBody != null && loadedBody.trim().isNotEmpty;
+      _cacheDeliverableBody(reportId, resolvedBody);
       final nextLoading = Set<int>.from(state.loadingDeliverableBodyIds)
         ..remove(reportId);
-      final nextBodies = Map<int, String>.from(state.deliverableBodies)
-        ..[reportId] = resolvedBody;
-      final nextGlobal = state.globalDeliverables
-          .map(
-            (d) => d.reportId == reportId
-                ? d.copyWithBody(loadedBody, hasBody: hasNonEmptyBody)
-                : d,
-          )
-          .toList();
       final clearedErrors = Map<int, String>.from(state.deliverableBodyErrors)
         ..remove(reportId);
       emit(
         state.copyWith(
-          globalDeliverables: nextGlobal,
-          deliverableBodies: nextBodies,
+          deliverableBodies: _snapshotDeliverableBodies(),
           loadingDeliverableBodyIds: nextLoading,
           deliverableBodyErrors: clearedErrors,
         ),
       );
     } catch (e) {
-      if (!identical(_client, active)) return;
+      if (!identical(_client, active) ||
+          epoch != _deliverableBodyEpoch ||
+          _deliverableBodySeq[reportId] != seq) {
+        return;
+      }
       final nextLoading = Set<int>.from(state.loadingDeliverableBodyIds)
         ..remove(reportId);
       final nextErrors = Map<int, String>.from(state.deliverableBodyErrors)
@@ -1478,6 +1611,14 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    if (state.loadingGlobalDeliverables) {
+      _globalDeliverablesDirtyDuringFetch = true;
+    }
+    if ((state.globalDeliverablesLoaded ||
+            state.globalDeliverables.isNotEmpty) &&
+        !state.globalDeliverablesStale) {
+      emit(state.copyWith(globalDeliverablesStale: true));
+    }
     final ticketId = state.openTicketId;
     if (ticketId == null) return;
     try {
@@ -1489,6 +1630,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
 
   void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {
     _invalidateRunArchiveFetches();
+    _deliverableBodyEpoch++;
+    _deliverableBodySeq.clear();
+    _deliverableBodyCache.clear();
+    _globalDeliverablesFetchSeq++;
+    _globalDeliverablesDirtyDuringFetch = false;
     _snapshotCache.clear();
     _inputsCursors.clear();
     emit(TicketDetailState(actionOutcomeNonce: state.actionOutcomeNonce));

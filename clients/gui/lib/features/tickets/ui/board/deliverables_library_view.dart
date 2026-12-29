@@ -40,7 +40,7 @@ class DeliverablesLibraryView extends StatefulWidget {
 
 class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
   String _searchQuery = '';
-  bool _autoRequested = false;
+  bool _requestScheduled = false;
 
   @override
   void initState() {
@@ -48,16 +48,35 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
     _maybeRequestGlobalDeliverables();
   }
 
+  @override
+  void didUpdateWidget(covariant DeliverablesLibraryView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _maybeRequestGlobalDeliverables();
+  }
+
   void _maybeRequestGlobalDeliverables() {
-    if (_autoRequested ||
-        widget.detail.loadingGlobalDeliverables ||
-        widget.detail.globalDeliverables.isNotEmpty ||
-        widget.detail.globalDeliverablesError != null) {
+    final detail = widget.detail;
+    final hasLoaded =
+        detail.globalDeliverablesLoaded || detail.globalDeliverables.isNotEmpty;
+    final needsLoad = !hasLoaded || detail.globalDeliverablesStale;
+    if (_requestScheduled ||
+        detail.loadingGlobalDeliverables ||
+        detail.globalDeliverablesError != null ||
+        !needsLoad) {
       return;
     }
-    _autoRequested = true;
+    _requestScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _requestScheduled = false;
       if (!mounted) return;
+      final d = widget.detail;
+      final loaded =
+          d.globalDeliverablesLoaded || d.globalDeliverables.isNotEmpty;
+      if (d.loadingGlobalDeliverables ||
+          d.globalDeliverablesError != null ||
+          (loaded && !d.globalDeliverablesStale)) {
+        return;
+      }
       context.read<TicketDetailBloc?>()?.add(
         const GlobalDeliverablesRequested(),
       );
@@ -156,8 +175,9 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
                   child: SearchResultStatus(
-                    message:
-                        '匹配 ${filtered.length} / ${libraryArtifacts.length}',
+                    message: widget.detail.globalDeliverablesHasMore
+                        ? '匹配 ${filtered.length} / ${libraryArtifacts.length}（仅含最近 ${widget.detail.globalDeliverables.length} 条）'
+                        : '匹配 ${filtered.length} / ${libraryArtifacts.length}',
                     textKey: const Key('shell.rightPanel.artifactsMatchCount'),
                     style: theme.typography.body.xs.copyWith(
                       fontSize: 11,
@@ -261,7 +281,9 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   itemCount:
-                      filtered.length + (deliverablesError != null ? 1 : 0),
+                      filtered.length +
+                      (deliverablesError != null ? 1 : 0) +
+                      (widget.detail.globalDeliverablesHasMore ? 1 : 0),
                   itemBuilder: (context, index) {
                     if (deliverablesError != null && index == 0) {
                       return Padding(
@@ -278,9 +300,54 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                         ),
                       );
                     }
-                    final d =
-                        filtered[index - (deliverablesError != null ? 1 : 0)];
+                    final itemIndex =
+                        index - (deliverablesError != null ? 1 : 0);
+                    if (itemIndex == filtered.length) {
+                      return Padding(
+                        key: const Key('shell.rightPanel.artifactsTruncated'),
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '仅显示最近 ${widget.detail.globalDeliverables.length} 条产物',
+                                style: theme.typography.body.xs.copyWith(
+                                  color: theme.colors.mutedForeground,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FButton(
+                              key: const Key(
+                                'shell.rightPanel.artifactsLoadMore',
+                              ),
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              onPress: widget.detail.loadingGlobalDeliverables
+                                  ? null
+                                  : () =>
+                                        context.read<TicketDetailBloc?>()?.add(
+                                          GlobalDeliverablesRequested(
+                                            limit:
+                                                widget
+                                                    .detail
+                                                    .globalDeliverables
+                                                    .length +
+                                                TicketDetailBloc
+                                                    .globalDeliverablesLimit,
+                                          ),
+                                        ),
+                              child: const Text('加载更多'),
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+                    final d = filtered[itemIndex];
                     return ArtifactListRow(
+                      key: ValueKey(d.reportId),
                       deliverable: d,
                       showTicketId: true,
                       onOpenFilePath: (p) => openArtifactFileInDock(

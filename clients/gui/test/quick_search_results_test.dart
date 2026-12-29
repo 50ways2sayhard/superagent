@@ -263,7 +263,7 @@ void main() {
       expect(fake.deliverablesCalls.length, 1);
       expect(
         fake.deliverablesCalls.single.limit,
-        TicketDetailBloc.globalDeliverablesLimit,
+        TicketDetailBloc.globalDeliverablesLimit + 1,
       );
       expect(fake.deliverablesCalls.single.includeBody, isFalse);
 
@@ -276,6 +276,45 @@ void main() {
 
       expect(
         find.byKey(const Key('shell.quickSearch.item.deliverable.701')),
+        findsOneWidget,
+      );
+
+      // Close Quick Search, push a new deliverable + hub.changed, reopen Cmd+K -> refreshes and finds it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      fake.currentDeliverables = [
+        ...fake.currentDeliverables,
+        const DeliverableView(
+          reportId: 702,
+          ticketId: 'T-702',
+          ticketTitle: 'New deliverable ticket',
+          assignmentId: 'A-702',
+          status: 'ready',
+          kind: 'document',
+          title: 'Freshly Published Spec',
+          body: 'New body',
+          at: 2000,
+        ),
+      ];
+      fake.hubChangesController.add(
+        const HubChangeEvent(kind: 'plan.artifact_published', planId: 2),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+
+      expect(fake.deliverablesCalls.length, 2);
+      await tester.enterText(
+        find.byKey(const Key('shell.quickSearch.input')),
+        'Freshly Published',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.quickSearch.item.deliverable.702')),
         findsOneWidget,
       );
     },

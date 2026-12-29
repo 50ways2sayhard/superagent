@@ -156,11 +156,13 @@ class DeliverableView extends Equatable {
   final String? filePath;
   final String? title;
   final String? body;
-  final bool hasBody;
+  final bool? _hasBody;
   final List<String> links;
   final List<String> files;
   final String? pr;
   final int at;
+
+  bool get hasBody => _hasBody ?? (body != null && body!.trim().isNotEmpty);
 
   const DeliverableView({
     required this.reportId,
@@ -186,7 +188,8 @@ class DeliverableView extends Equatable {
     this.files = const [],
     this.pr,
     required this.at,
-  }) : hasBody = hasBody ?? (body != null && body != '');
+    // ignore: prefer_initializing_formals
+  }) : _hasBody = hasBody;
 
   factory DeliverableView.fromJson(Map<String, dynamic> json) {
     final rawLinks = json['links'] as List<dynamic>? ?? const [];

@@ -367,6 +367,8 @@ class _ArtifactDetailDialogBody extends StatefulWidget {
 }
 
 class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
+  bool _bodyRequestScheduled = false;
+
   @override
   void initState() {
     super.initState();
@@ -376,14 +378,27 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
     }
   }
 
+  void _ensureBodyRequested(DeliverableView d, TicketDetailState? state) {
+    final bloc = widget.detailBloc;
+    if (bloc == null || _bodyRequestScheduled) return;
+    if (state?.loadingDeliverableBodyIds.contains(d.reportId) ?? false) return;
+    _bodyRequestScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _bodyRequestScheduled = false;
+      if (!mounted) return;
+      final current = bloc.state;
+      if (current.deliverableBodies.containsKey(d.reportId) ||
+          current.loadingDeliverableBodyIds.contains(d.reportId) ||
+          current.deliverableBodyErrors.containsKey(d.reportId)) {
+        return;
+      }
+      bloc.add(DeliverableBodyRequested(d.reportId));
+    });
+  }
+
   DeliverableView _resolveDeliverable(TicketDetailState? state) {
     final base = widget.deliverable;
     if (base.body != null || state == null) return base;
-    for (final item in state.globalDeliverables) {
-      if (item.reportId == base.reportId && item.body != null) {
-        return item;
-      }
-    }
     if (state.deliverableBodies.containsKey(base.reportId)) {
       final cached = state.deliverableBodies[base.reportId]!;
       return base.copyWithBody(
@@ -427,6 +442,9 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
         widget.detailBloc != null &&
         bodyError == null &&
         !bodyFetched;
+    if (isLoadingBody) {
+      _ensureBodyRequested(d, state);
+    }
     final copyable = (d.body != null && d.body!.trim().isNotEmpty)
         ? d.body!.trim()
         : (d.pr ?? (files.isNotEmpty ? files.join('\n') : d.links.join('\n')));
@@ -685,14 +703,17 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                     ),
                   if (copyable.isNotEmpty)
                     FButton(
+                      key: const Key('shell.artifactDialog.copy'),
                       variant: FButtonVariant.outline,
                       size: FButtonSizeVariant.sm,
                       mainAxisSize: MainAxisSize.min,
                       prefix: const Icon(FLucideIcons.copy, size: 13),
-                      onPress: () {
-                        Clipboard.setData(ClipboardData(text: copyable));
-                        widget.toast?.showInfo('已复制产物内容');
-                      },
+                      onPress: isLoadingBody
+                          ? null
+                          : () {
+                              Clipboard.setData(ClipboardData(text: copyable));
+                              widget.toast?.showInfo('已复制产物内容');
+                            },
                       child: const Text('复制内容'),
                     ),
                   FButton(

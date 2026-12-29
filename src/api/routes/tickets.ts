@@ -289,8 +289,10 @@ export const ticketRoutes: Record<string, RouteDef> = {
         }
       }
       if (b?.reportId !== undefined && b.reportId !== null && b.reportId !== '') {
-        const n = Number(b.reportId)
-        if (!Number.isInteger(n) || n === 0) {
+        const raw = b.reportId
+        const validType = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')
+        const n = validType ? Number(raw) : Number.NaN
+        if (!Number.isSafeInteger(n) || n === 0) {
           return fail(400, 'reportId must be a non-zero integer')
         }
         filter.reportId = n

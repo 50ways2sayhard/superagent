@@ -992,17 +992,17 @@ void main() {
       layoutCubit.openWork(mode: 'artifacts');
       await tester.pumpAndSettle();
 
-      // Confirm bounded summary request: limit: 200, includeBody: false.
+      // Confirm bounded summary request: limit: 201 (200 + 1 for hasMore), includeBody: false.
       expect(recordedCalls.length, 1);
       expect(recordedCalls.single.ticketId, isNull);
       expect(
         recordedCalls.single.limit,
-        TicketDetailBloc.globalDeliverablesLimit,
+        TicketDetailBloc.globalDeliverablesLimit + 1,
       );
       expect(recordedCalls.single.includeBody, isFalse);
       expect(recordedCalls.single.reportId, isNull);
 
-      // Confirm ListView uses SliverChildBuilderDelegate (ListView.builder).
+      // Confirm ListView uses SliverChildBuilderDelegate (ListView.builder) and ValueKey(reportId).
       final listViewFinder = find.descendant(
         of: find.byKey(const Key('shell.rightPanel.artifactsTab')),
         matching: find.byType(ListView),
@@ -1010,6 +1010,7 @@ void main() {
       expect(listViewFinder, findsOneWidget);
       final listView = tester.widget<ListView>(listViewFinder);
       expect(listView.childrenDelegate, isA<SliverChildBuilderDelegate>());
+      expect(find.byKey(const ValueKey(501)), findsOneWidget);
 
       // Tap row to open ArtifactDetailDialog -> triggers lazy body fetch.
       await tester.tap(find.text('Lazy Markdown Report'));
@@ -1021,6 +1022,7 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.loadingBody')),
         findsOneWidget,
       );
+      // Copy button must be disabled while body is still loading (item has links/files or pr? Check if present).
       expect(recordedCalls.length, 2);
       expect(recordedCalls.last.reportId, 501);
       expect(recordedCalls.last.includeBody, isTrue);
@@ -1039,10 +1041,11 @@ void main() {
         findsOneWidget,
       );
 
-      // Close and reopen the same dialog -> cached in TicketDetailBloc, zero extra RPC calls.
+      // Refreshing global deliverables while dialog is open must NOT hang the dialog.
       await tester.tap(find.byKey(const Key('shell.artifactDialog.close')));
       await tester.pumpAndSettle();
 
+      // Reopen the same dialog -> cached in TicketDetailBloc, zero extra RPC calls.
       await tester.tap(find.text('Lazy Markdown Report'));
       await tester.pumpAndSettle();
 
@@ -1051,8 +1054,212 @@ void main() {
         findsOneWidget,
       );
       expect(recordedCalls.length, 2);
+
+      // Trigger a hub.changed plan.artifact_published while dialog is open and library is mounted:
+      // library refreshes without hanging the open dialog.
+      fake.hubChangesController.add(
+        const HubChangeEvent(kind: 'plan.artifact_published', planId: 1),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.artifactDialog.loadingBody')),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('Full lazy markdown content from Hub.'),
+        findsOneWidget,
+      );
+      expect(recordedCalls.length, 3);
     },
   );
+
+  testWidgets(
+    'DeliverablesLibraryView surfaces truncation with Load More and refreshes on hub.changed while ignoring ticket.activity',
+    (tester) async {
+      final fake = FakeTransport();
+      final totalItems = TicketDetailBloc.globalDeliverablesLimit + 5;
+      fake.currentDeliverables = [
+        for (var i = 0; i < totalItems; i++)
+          DeliverableView(
+            reportId: 1000 + i,
+            ticketId: 'T-$i',
+            ticketTitle: 'Ticket $i',
+            assignmentId: 'A-$i',
+            status: 'ready',
+            kind: 'document',
+            title: 'Artifact #$i',
+            body: 'Body $i',
+            at: 2000000 - i,
+          ),
+      ];
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:4242',
+          token: 'test-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      layoutCubit.openWork(mode: 'artifacts');
+      await tester.pumpAndSettle();
+      expect(fake.deliverablesCalls.length, 1);
+
+      // ticket.activity must NOT invalidate/refetch globalDeliverables.
+      fake.hubChangesController.add(
+        const HubChangeEvent(kind: 'ticket.activity', ticketId: 'T-0'),
+      );
+      await tester.pumpAndSettle();
+      expect(fake.deliverablesCalls.length, 1);
+
+      // Scroll to bottom to verify truncation indicator & Load More button.
+      final listViewFinder = find.descendant(
+        of: find.byKey(const Key('shell.rightPanel.artifactsTab')),
+        matching: find.byType(ListView),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('shell.rightPanel.artifactsTruncated')),
+        600,
+        scrollable: find.descendant(
+          of: listViewFinder,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsTruncated')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsLoadMore')),
+        findsOneWidget,
+      );
+
+      // Tap Load More -> requests limit 400 + 1 and clears truncation indicator.
+      await tester.tap(
+        find.byKey(const Key('shell.rightPanel.artifactsLoadMore')),
+      );
+      await tester.pumpAndSettle();
+      expect(fake.deliverablesCalls.length, 2);
+      expect(
+        fake.deliverablesCalls.last.limit,
+        TicketDetailBloc.globalDeliverablesLimit * 2 + 1,
+      );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsTruncated')),
+        findsNothing,
+      );
+    },
+  );
+
+  test('TicketDetailBloc preserves body caches across _openTicket, enforces LRU cap without mutating globalDeliverables, and trims hasBody consistently', () async {
+    // 1. DeliverableView hasBody whitespace trimming parity.
+    const wsCtor = DeliverableView(
+      reportId: 1,
+      ticketId: 'T-1',
+      assignmentId: 'A-1',
+      status: 'ready',
+      body: '   \n\t  ',
+      at: 1000,
+    );
+    expect(wsCtor.hasBody, isFalse);
+    final wsJson = DeliverableView.fromJson({
+      'reportId': 1,
+      'ticketId': 'T-1',
+      'assignmentId': 'A-1',
+      'status': 'ready',
+      'body': '   ',
+      'at': 1000,
+    });
+    expect(wsJson.hasBody, isFalse);
+    expect(wsCtor.copyWithBody('  ').hasBody, isFalse);
+
+    // 2. TicketDetailBloc body cache preservation, LRU cap (30), single storage, and epoch guard.
+    final fake = FakeTransport();
+    fake.currentDeliverables = [
+      for (var i = 1; i <= 35; i++)
+        DeliverableView(
+          reportId: i,
+          ticketId: 'T-101',
+          assignmentId: 'A-$i',
+          status: 'ready',
+          kind: 'document',
+          title: 'Doc $i',
+          body: 'Body $i',
+          at: 1000 + i,
+        ),
+    ];
+    SharedPreferences.setMockInitialValues({});
+    final storage = ConnectionStorage(await SharedPreferences.getInstance());
+    final connection = ConnectionBloc(
+      clientFactory: ({required baseUrl, required token}) => fake,
+      storage: storage,
+    );
+    final board = TicketBoardCubit(connection: connection);
+    final detail = TicketDetailBloc(connection: connection, board: board);
+    addTearDown(() async {
+      await detail.close();
+      await board.close();
+      await connection.close();
+    });
+
+    connection.add(
+      const ConnectionRequested(
+        hubUrl: 'http://127.0.0.1:4242',
+        token: 'test-token',
+      ),
+    );
+    await connection.stream.firstWhere((s) => s.isConnected);
+
+    detail.add(const GlobalDeliverablesRequested());
+    await detail.stream.firstWhere((s) => s.globalDeliverablesLoaded);
+    expect(detail.state.globalDeliverables.length, 35);
+    expect(
+      detail.state.globalDeliverables.every((d) => d.body == null),
+      isTrue,
+    );
+
+    // Fetch 32 bodies -> LRU cap keeps at most 30, globalDeliverables remains body == null.
+    for (var i = 1; i <= 32; i++) {
+      detail.add(DeliverableBodyRequested(i));
+      await detail.stream.firstWhere((s) => s.deliverableBodies.containsKey(i));
+    }
+    expect(detail.state.deliverableBodies.length, 30);
+    expect(detail.state.deliverableBodies.containsKey(1), isFalse);
+    expect(detail.state.deliverableBodies.containsKey(2), isFalse);
+    expect(detail.state.deliverableBodies.containsKey(32), isTrue);
+    expect(
+      detail.state.globalDeliverables.every((d) => d.body == null),
+      isTrue,
+    );
+
+    // Opening a ticket must preserve deliverableBodies!
+    detail.add(const TicketPanelOpened('T-101'));
+    await detail.stream.firstWhere(
+      (s) => s.openTicketId == 'T-101' && !s.isLoading,
+    );
+    expect(detail.state.deliverableBodies.length, 30);
+    expect(detail.state.deliverableBodies[32], 'Body 32');
+  });
 }
 
 class _LazyBodyTestTransport extends FakeTransport {

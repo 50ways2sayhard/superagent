@@ -95,7 +95,7 @@ class ArtifactSearchBar extends StatelessWidget {
       ),
       onQueryChanged: onQueryChanged,
       focusNode: focusNode,
-      hint: '搜索产物，或输入 type: project: role:…',
+      hint: '搜索产物标题、文件或链接，或输入 type: project: role:…',
       fieldKey: const Key('shell.rightPanel.artifactsSearch'),
       clearButtonKey: const Key('shell.rightPanel.artifactsSearch.clear'),
       filterToggleKey: const Key('shell.rightPanel.artifactsFilterToggle'),
