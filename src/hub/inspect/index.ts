@@ -6,6 +6,7 @@ import {
   decisions,
   deliverables,
   ticket,
+  ticketPhaseCounts,
   ticketPollState,
   tickets,
   type DecisionView,
@@ -14,6 +15,7 @@ import {
   type DeliverableView,
   type DeliverableViewKind,
   type TicketFilter,
+  type TicketPhaseCounts,
   type TicketPollState,
   type TicketsInspectOptions,
   type TicketView,
@@ -80,6 +82,7 @@ export type {
   DeliverableSourceSession,
   DeliverableViewKind,
   TicketFilter,
+  TicketPhaseCounts,
   TicketPollState,
   TicketsInspectOptions,
 }
@@ -88,6 +91,7 @@ export interface Inspector {
   tickets(opts?: TicketFilter): TicketView[]
   ticket(id: string): TicketView | undefined
   ticketPollState(id: string): TicketPollState | undefined
+  ticketPhaseCounts(opts?: { initiator?: string }): TicketPhaseCounts
   deliverables(ticketIdOrFilter?: string | DeliverableFilter): DeliverableView[]
   decisions(): DecisionView[]
   decisionLog(filter?: { scope?: string; topic?: string }): DecisionLogEntry[]
@@ -114,6 +118,7 @@ export function inspector(c: InspectCtx): Inspector {
     tickets: (opts) => tickets(c, opts),
     ticket: (id) => ticket(c, id),
     ticketPollState: (id) => ticketPollState(c, id),
+    ticketPhaseCounts: (opts) => ticketPhaseCounts(c, opts),
     deliverables: (ticketIdOrFilter) => deliverables(c, ticketIdOrFilter),
     decisions: () => decisions(c),
     decisionLog: (filter) => listDecisionLog(c.db, filter),
