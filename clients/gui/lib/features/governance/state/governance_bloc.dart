@@ -17,6 +17,7 @@ class GovernanceState extends Equatable {
   final List<ProjectView> projects;
   final List<CronJobView> cronJobs;
   final bool cronConfigurable;
+  final Set<String> runningCronJobs;
   final List<HookConfigView> hooks;
   final bool hooksConfigurable;
   final bool hooksSupported;
@@ -57,6 +58,7 @@ class GovernanceState extends Equatable {
     this.projects = const [],
     this.cronJobs = const [],
     this.cronConfigurable = false,
+    this.runningCronJobs = const {},
     this.hooks = const [],
     this.hooksConfigurable = false,
     this.hooksSupported = true,
@@ -171,6 +173,7 @@ class GovernanceState extends Equatable {
     List<ProjectView>? projects,
     List<CronJobView>? cronJobs,
     bool? cronConfigurable,
+    Set<String>? runningCronJobs,
     List<HookConfigView>? hooks,
     bool? hooksConfigurable,
     bool? hooksSupported,
@@ -218,6 +221,7 @@ class GovernanceState extends Equatable {
       projects: projects ?? this.projects,
       cronJobs: cronJobs ?? this.cronJobs,
       cronConfigurable: cronConfigurable ?? this.cronConfigurable,
+      runningCronJobs: runningCronJobs ?? this.runningCronJobs,
       hooks: hooks ?? this.hooks,
       hooksConfigurable: hooksConfigurable ?? this.hooksConfigurable,
       hooksSupported: hooksSupported ?? this.hooksSupported,
@@ -279,6 +283,7 @@ class GovernanceState extends Equatable {
     projects,
     cronJobs,
     cronConfigurable,
+    runningCronJobs,
     hooks,
     hooksConfigurable,
     hooksSupported,
@@ -1935,13 +1940,23 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    if (state.runningCronJobs.contains(event.job)) return;
+    emit(
+      state.copyWith(runningCronJobs: {...state.runningCronJobs, event.job}),
+    );
     try {
       await active.runCronJobNow(event.job);
+      if (isClosed || _client != active) return;
       final refreshed = await _fetchCronJobsSafe(active);
+      if (isClosed || _client != active) return;
       emit(
         state.copyWith(
           cronJobs: refreshed.jobs,
           cronConfigurable: refreshed.configurable,
+          runningCronJobs: {
+            for (final j in state.runningCronJobs)
+              if (j != event.job) j,
+          },
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: 'cron.run',
           lastSaveTargetId: event.job,
@@ -1950,9 +1965,14 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || _client != active) return;
       final msg = formatHubError(e, fallbackPrefix: '立即执行定时任务失败');
       emit(
         state.copyWith(
+          runningCronJobs: {
+            for (final j in state.runningCronJobs)
+              if (j != event.job) j,
+          },
           saveError: msg,
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'cron.run',

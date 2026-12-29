@@ -9,6 +9,7 @@ import 'package:forui/forui.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
+import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/copyable_command_chip.dart';
 import '../../../core/widgets/layout_primitives.dart';
@@ -66,9 +67,167 @@ class ObservabilityStage extends StatefulWidget {
 }
 
 class _ObservabilityStageState extends State<ObservabilityStage> {
+  static const _dismissUndoDuration = Duration(seconds: 5);
+
   late ObservabilitySubTab _activeTab;
   bool _showAllTickets = false;
   String? _bundleCopiedHint;
+  final Map<({String kind, int id}), Timer> _pendingDismissals = {};
+  final Set<({String kind, int id})> _committedDismissals = {};
+  VoidCallback? _activeUndoToastDismiss;
+  InsightsBloc? _insightsBloc;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _insightsBloc = context.read<InsightsBloc>();
+  }
+
+  ({String kind, int id})? _parseHealthTargetId(String? targetId) {
+    if (targetId == null) return null;
+    final sep = targetId.indexOf(':');
+    if (sep <= 0 || sep >= targetId.length - 1) return null;
+    final id = int.tryParse(targetId.substring(sep + 1));
+    if (id == null) return null;
+    return (kind: targetId.substring(0, sep), id: id);
+  }
+
+  @override
+  void didUpdateWidget(covariant ObservabilityStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final activeKeys = {
+      for (final item in widget.conn.hubStatus?.items ?? const [])
+        if (item.healthActionKind != null && item.id != null)
+          (kind: item.healthActionKind!, id: item.id!),
+    };
+    if (_pendingDismissals.isNotEmpty) {
+      final vanished = [
+        for (final k in _pendingDismissals.keys)
+          if (!activeKeys.contains(k)) k,
+      ];
+      for (final k in vanished) {
+        _pendingDismissals.remove(k)?.cancel();
+      }
+      if (vanished.isNotEmpty && _pendingDismissals.isEmpty) {
+        _activeUndoToastDismiss?.call();
+        _activeUndoToastDismiss = null;
+      }
+    }
+    if (_committedDismissals.isNotEmpty) {
+      final healthDismissFailed =
+          widget.insights.saveErrorNonce != oldWidget.insights.saveErrorNonce &&
+          widget.insights.lastSaveAction == 'health.dismiss';
+      if (!widget.conn.isConnected ||
+          (widget.conn.errorMessage != null &&
+              widget.conn.errorMessage != oldWidget.conn.errorMessage)) {
+        _committedDismissals.clear();
+      } else if (healthDismissFailed) {
+        final failedKey = _parseHealthTargetId(
+          widget.insights.lastSaveTargetId,
+        );
+        if (failedKey != null) {
+          _committedDismissals.remove(failedKey);
+        } else {
+          _committedDismissals.clear();
+        }
+      }
+      _committedDismissals.removeWhere((k) => !activeKeys.contains(k));
+    }
+  }
+
+  @override
+  void dispose() {
+    _activeUndoToastDismiss?.call();
+    _activeUndoToastDismiss = null;
+    final bloc = _insightsBloc;
+    final activeBloc = (bloc != null && !bloc.isClosed) ? bloc : null;
+    final pending = _pendingDismissals.entries.toList();
+    _pendingDismissals.clear();
+    _committedDismissals.clear();
+    for (final entry in pending) {
+      entry.value.cancel();
+      activeBloc?.add(
+        InsightsHealthItemDismissed(kind: entry.key.kind, id: entry.key.id),
+      );
+    }
+    super.dispose();
+  }
+
+  void _flushPendingDismissals(InsightsBloc bloc) {
+    if (_pendingDismissals.isEmpty) return;
+    _activeUndoToastDismiss?.call();
+    _activeUndoToastDismiss = null;
+    final activeBloc = !bloc.isClosed ? bloc : null;
+    final pending = _pendingDismissals.entries.toList();
+    _pendingDismissals.clear();
+    for (final entry in pending) {
+      entry.value.cancel();
+      _committedDismissals.add(entry.key);
+      activeBloc?.add(
+        InsightsHealthItemDismissed(kind: entry.key.kind, id: entry.key.id),
+      );
+    }
+  }
+
+  void _scheduleHealthDismiss(BuildContext context, HubStatusItem item) {
+    final kind = item.healthActionKind;
+    final id = item.id;
+    if (kind == null || id == null) return;
+    final key = (kind: kind, id: id);
+    if (_pendingDismissals.containsKey(key)) return;
+    final bloc = context.read<InsightsBloc>();
+    _insightsBloc = bloc;
+    final toast = ActionToastScope.maybeOf(context);
+    if (toast == null) {
+      setState(() {
+        _flushPendingDismissals(bloc);
+        _committedDismissals.add(key);
+      });
+      if (!bloc.isClosed) {
+        bloc.add(InsightsHealthItemDismissed(kind: key.kind, id: key.id));
+      }
+      return;
+    }
+    final timer = Timer(_dismissUndoDuration, () {
+      _commitPendingDismiss(key, bloc);
+    });
+    setState(() {
+      _flushPendingDismissals(bloc);
+      _pendingDismissals[key] = timer;
+    });
+    _activeUndoToastDismiss = toast.showUndo(
+      message: '已忽略「${healthKindLabel(item.kind)}」告警',
+      duration: _dismissUndoDuration,
+      onUndo: () => _undoPendingDismiss(key),
+    );
+  }
+
+  void _undoPendingDismiss(({String kind, int id}) key) {
+    final timer = _pendingDismissals.remove(key);
+    timer?.cancel();
+    if (_pendingDismissals.isEmpty) {
+      _activeUndoToastDismiss = null;
+    }
+    if (timer != null && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _commitPendingDismiss(({String kind, int id}) key, InsightsBloc bloc) {
+    final timer = _pendingDismissals.remove(key);
+    if (timer == null) return;
+    if (_pendingDismissals.isEmpty) {
+      _activeUndoToastDismiss = null;
+    }
+    if (mounted) {
+      setState(() {
+        _committedDismissals.add(key);
+      });
+    }
+    if (!bloc.isClosed) {
+      bloc.add(InsightsHealthItemDismissed(kind: key.kind, id: key.id));
+    }
+  }
 
   @override
   void initState() {
@@ -108,6 +267,14 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     final usage = insights.usage;
     final hubStatus = conn.hubStatus;
     final statusItems = hubStatus?.items ?? const [];
+    final visibleStatusItems = statusItems.where((item) {
+      final kind = item.healthActionKind;
+      final id = item.id;
+      if (kind == null || id == null) return true;
+      final key = (kind: kind, id: id);
+      return !_pendingDismissals.containsKey(key) &&
+          !_committedDismissals.contains(key);
+    }).toList();
     final isAdmin = conn.user?.admin == true;
     final effectiveTab =
         (!isAdmin && _activeTab == ObservabilitySubTab.diagnostics)
@@ -116,7 +283,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
     final doctorAnomalies = isAdmin && insights.debugDoctor != null
         ? insights.debugDoctor!.failCount + insights.debugDoctor!.warnCount
         : 0;
-    final anomalyCount = statusItems.length + doctorAnomalies;
+    final anomalyCount = visibleStatusItems.length + doctorAnomalies;
 
     final showKpiSkeleton = insights.isLoading && !insights.hasLoaded;
     final sortedTickets = [...usage.tickets]
@@ -211,7 +378,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
               conn: conn,
               insights: insights,
               hubStatus: hubStatus,
-              statusItems: statusItems,
+              statusItems: visibleStatusItems,
               isAdmin: isAdmin,
             )
           else if (isAdmin)
@@ -516,12 +683,7 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                         variant: FButtonVariant.ghost,
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => context.read<InsightsBloc>().add(
-                          InsightsHealthItemDismissed(
-                            kind: item.healthActionKind!,
-                            id: item.id!,
-                          ),
-                        ),
+                        onPress: () => _scheduleHealthDismiss(context, item),
                         child: const Text('忽略'),
                       ),
                     ],

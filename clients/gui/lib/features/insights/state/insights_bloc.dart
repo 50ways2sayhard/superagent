@@ -1118,13 +1118,35 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     InsightsHealthItemDismissed event,
     Emitter<InsightsState> emit,
   ) async {
+    final targetId = '${event.kind}:${event.id}';
     final active = _client;
-    if (active == null) return;
+    if (active == null) {
+      emit(
+        state.copyWith(
+          saveError: '尚未连接到 Hub，无法忽略异常项',
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'health.dismiss',
+          lastSaveTargetId: targetId,
+        ),
+      );
+      return;
+    }
     try {
       await active.dismissHealthItem(kind: event.kind, id: event.id);
+      if (isClosed || _client != active) return;
       _connection.requestHealthRefresh();
     } catch (e) {
-      _connection.reportError(formatHubError(e, fallbackPrefix: '忽略异常项失败'));
+      if (isClosed || _client != active) return;
+      final msg = formatHubError(e, fallbackPrefix: '忽略异常项失败');
+      emit(
+        state.copyWith(
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'health.dismiss',
+          lastSaveTargetId: targetId,
+        ),
+      );
+      _connection.reportError(msg);
     }
   }
 
