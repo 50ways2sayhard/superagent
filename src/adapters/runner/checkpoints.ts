@@ -1,11 +1,11 @@
 // Private Git ref checkpoint capture, diff detection, rewind, and ref pruning.
 // Uses temporary GIT_INDEX_FILE plumbing so HEAD, active branches, the user's staging index,
 // git stash entries, and .gitignore'd build/dependency artifacts are never altered.
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, rmSync, rmdirSync } from 'node:fs'
+import { access, mkdtemp, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type { CheckpointCaptured, CheckpointKind } from '../../protocol/assignment.ts'
 import { cleanEnv } from './agents/cli-agent.ts'
@@ -15,6 +15,8 @@ const execFileAsync = promisify(execFile)
 export const CHECKPOINT_REF_PREFIX = 'refs/superagent/checkpoints/'
 
 const GIT_MAX_BUFFER = 32 * 1024 * 1024
+const GIT_STDIN_TIMEOUT_MS = 30_000
+const REWIND_DELETE_CONCURRENCY = 32
 
 function gitEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
   return {
@@ -36,6 +38,83 @@ async function runGit(
   return stdout
 }
 
+async function runGitWithStdin(
+  cwd: string,
+  args: string[],
+  stdin: string,
+  envExtra?: Record<string, string>,
+  timeoutMs = GIT_STDIN_TIMEOUT_MS,
+): Promise<string> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn('git', ['-C', cwd, ...args], {
+      env: gitEnv(envExtra),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
+    let stdoutBytes = 0
+    let stderrBytes = 0
+    let settled = false
+
+    const finish = (cb: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      cb()
+    }
+
+    const timer = setTimeout(() => {
+      child.kill()
+      finish(() => {
+        rejectPromise(new Error(`git ${args[0] ?? ''} timed out after ${timeoutMs}ms`))
+      })
+    }, timeoutMs)
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length
+      if (stdoutBytes > GIT_MAX_BUFFER) {
+        child.kill()
+        finish(() => {
+          rejectPromise(new Error(`git ${args[0] ?? ''} stdout maxBuffer length exceeded`))
+        })
+        return
+      }
+      stdoutChunks.push(chunk)
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrBytes += chunk.length
+      if (stderrBytes > GIT_MAX_BUFFER) {
+        child.kill()
+        finish(() => {
+          rejectPromise(new Error(`git ${args[0] ?? ''} stderr maxBuffer length exceeded`))
+        })
+        return
+      }
+      stderrChunks.push(chunk)
+    })
+    child.stdin.on('error', () => {
+      // Ignore EPIPE if git exits before consuming stdin; close handler reports the failure.
+    })
+    child.on('error', (err) => {
+      finish(() => rejectPromise(err))
+    })
+    child.on('close', (code, signal) => {
+      finish(() => {
+        const stdout = Buffer.concat(stdoutChunks).toString('utf8')
+        if (code === 0) {
+          resolvePromise(stdout)
+          return
+        }
+        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
+        const reason = signal ? `signal ${signal}` : `exit code ${code}`
+        rejectPromise(new Error(stderr || `git ${args[0] ?? ''} failed with ${reason}`))
+      })
+    })
+
+    child.stdin.end(stdin)
+  })
+}
+
 function sanitizeRefSegment(value: string): string {
   const cleaned = value
     .replace(/[^a-zA-Z0-9._-]/g, '_')
@@ -44,18 +123,33 @@ function sanitizeRefSegment(value: string): string {
   return cleaned || 'ticket'
 }
 
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 export function isValidCheckpointRef(ref: string): boolean {
   return (
     ref.startsWith(CHECKPOINT_REF_PREFIX) &&
     ref.length > CHECKPOINT_REF_PREFIX.length &&
+    !hasControlChar(ref) &&
     !ref.includes('..') &&
+    !ref.includes('@{') &&
+    !ref.includes('//') &&
+    !ref.endsWith('/') &&
+    !ref.endsWith('.lock') &&
+    !ref.includes('.lock/') &&
     !/[\s~^:?*[\\]/.test(ref)
   )
 }
 
 export async function resolveGitRepoRoot(dir: string): Promise<string | null> {
-  if (!dir || !existsSync(dir)) return null
+  if (!dir) return null
   try {
+    await access(dir)
     const inside = (await runGit(dir, ['rev-parse', '--is-inside-work-tree'])).trim()
     if (inside !== 'true') return null
     const top = (await runGit(dir, ['rev-parse', '--show-toplevel'])).trim()
@@ -75,12 +169,12 @@ async function resolveHeadSha(repoRoot: string): Promise<string | null> {
 }
 
 async function withTempIndex<T>(fn: (indexFile: string) => Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), 'sa-git-cp-'))
+  const dir = await mkdtemp(join(tmpdir(), 'sa-git-cp-'))
   const indexFile = join(dir, 'index')
   try {
     return await fn(indexFile)
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true })
   }
 }
 
@@ -166,17 +260,62 @@ async function listIndexFiles(repoRoot: string, indexFile: string): Promise<stri
   return out.split('\0').filter((p) => p.length > 0)
 }
 
-function pruneEmptyParentDirs(filePath: string, repoRoot: string): void {
+export async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return
+  const workerCount = Math.min(Math.max(1, concurrency), items.length)
+  let nextIndex = 0
+  let failed = false
+  let firstErr: unknown
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (!failed && nextIndex < items.length) {
+      const index = nextIndex++
+      try {
+        await fn(items[index])
+      } catch (err) {
+        if (!failed) {
+          failed = true
+          firstErr = err
+        }
+        return
+      }
+    }
+  })
+  await Promise.allSettled(workers)
+  if (failed) throw firstErr
+}
+
+function pathDepth(p: string): number {
+  return p.split(sep).length
+}
+
+async function pruneEmptyParentDirs(
+  deletedPaths: readonly string[],
+  repoRoot: string,
+): Promise<void> {
   const rootResolved = resolve(repoRoot)
-  let current = dirname(resolve(filePath))
-  while (current !== rootResolved && current.startsWith(`${rootResolved}/`)) {
-    try {
-      const entries = readdirSync(current)
-      if (entries.length > 0) break
-      rmdirSync(current)
+  const rootPrefix = rootResolved.endsWith(sep) ? rootResolved : `${rootResolved}${sep}`
+  const candidateDirs = new Set<string>()
+
+  for (const filePath of deletedPaths) {
+    let current = dirname(resolve(filePath))
+    while (current !== rootResolved && current.startsWith(rootPrefix)) {
+      if (candidateDirs.has(current)) break
+      candidateDirs.add(current)
       current = dirname(current)
+    }
+  }
+
+  const sortedDirs = [...candidateDirs].sort((a, b) => pathDepth(b) - pathDepth(a))
+  for (const dir of sortedDirs) {
+    try {
+      await rmdir(dir)
     } catch {
-      break
+      // Best-effort cleanup: ignore non-empty, already-removed, locked, or read-only
+      // directories (ENOENT/ENOTEMPTY/ENOTDIR/EEXIST/EBUSY/EPERM/EACCES) so rewind completes.
     }
   }
 }
@@ -209,12 +348,15 @@ export async function rewindGitCheckpoint(args: {
 
         // Remove non-ignored files created after the target checkpoint.
         // Ignored files (e.g. node_modules/, dist/) are never in currentFiles and stay untouched.
+        const pathsToDelete: string[] = []
         for (const relPath of currentFiles) {
           if (targetFiles.has(relPath)) continue
-          const absPath = join(repoRoot, relPath)
-          rmSync(absPath, { recursive: true, force: true })
-          pruneEmptyParentDirs(absPath, repoRoot)
+          pathsToDelete.push(join(repoRoot, relPath))
         }
+        await runWithConcurrency(pathsToDelete, REWIND_DELETE_CONCURRENCY, async (absPath) => {
+          await rm(absPath, { recursive: true, force: true })
+        })
+        await pruneEmptyParentDirs(pathsToDelete, repoRoot)
 
         // Restore all files from the target checkpoint tree into the working directory
         // using the temporary index so the user's .git/index, HEAD, and branches stay untouched.
@@ -234,14 +376,21 @@ export async function deleteGitCheckpointRefs(args: {
   refs: string[]
 }): Promise<void> {
   if (args.refs.length === 0) return
+  const validRefs = [...new Set(args.refs.filter(isValidCheckpointRef))]
+  if (validRefs.length === 0) return
   const repoRoot = await resolveGitRepoRoot(args.workspaceDir)
   if (!repoRoot) return
-  for (const ref of args.refs) {
-    if (!isValidCheckpointRef(ref)) continue
-    try {
-      await runGit(repoRoot, ['update-ref', '-d', ref])
-    } catch {
-      // Ignore already-deleted refs.
+
+  const payload = validRefs.map((ref) => `delete ${ref}\0\0`).join('')
+  try {
+    await runGitWithStdin(repoRoot, ['update-ref', '--no-deref', '--stdin', '-z'], payload)
+  } catch {
+    for (const ref of validRefs) {
+      try {
+        await runGit(repoRoot, ['update-ref', '--no-deref', '-d', ref])
+      } catch {
+        // Ignore already-deleted refs.
+      }
     }
   }
 }
