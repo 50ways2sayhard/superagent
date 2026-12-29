@@ -362,6 +362,7 @@ CREATE TABLE IF NOT EXISTS memory (
   source_ref TEXT,
   promoted_to_id INTEGER,
   promotion_proposal_json TEXT,
+  promotion_dismissed_at INTEGER,
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -619,6 +620,10 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   const effectCols = db.prepare('PRAGMA table_info(effect)').all() as { name: string }[]
   if (!effectCols.some((c) => c.name === 'priority')) {
     db.exec('ALTER TABLE effect ADD COLUMN priority INTEGER NOT NULL DEFAULT 10')
+  }
+  const memoryCols = db.prepare('PRAGMA table_info(memory)').all() as { name: string }[]
+  if (!memoryCols.some((c) => c.name === 'promotion_dismissed_at')) {
+    db.exec('ALTER TABLE memory ADD COLUMN promotion_dismissed_at INTEGER')
   }
   if (!effectCols.some((c) => c.name === 'claim_id')) {
     db.exec('ALTER TABLE effect ADD COLUMN claim_id TEXT')

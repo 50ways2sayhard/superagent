@@ -15,6 +15,7 @@ import {
 } from '../engine/context.ts'
 import { journal } from '../store/journal.ts'
 import {
+  buildPlanQuestionMemoryKey,
   inferQuestionMemoryKey,
   MEMORY_ABSTRACT_MAX,
   MEMORY_CONTENT_MAX,
@@ -951,31 +952,27 @@ export function answerUserQuestion(
         source: '人工',
       })
       // Automatically persist Plan Q&A rulings into `plan:<id>` short-term confirmed memory
+      // using language-agnostic `plan.q_*` keys so one-off answers never hijack global standard keys
       // (unless already written to the exact same plan scope+key by `remember`).
       const usedKeys = new Set<string>()
-      const qTag = row.id
-        .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, '')
-        .slice(0, 12)
       for (let i = 0; i < normalizedAnswers.length; i++) {
+        if (rememberSpec?.scopeKind === 'plan' && normalizedAnswers.length === 1) {
+          continue
+        }
         const ans = normalizedAnswers[i]!
         const q = card.questions.find((item) => item.id === ans.questionId)
         const ansReadable = formatSingleQuestionAnswerReadable(q, ans)
-        let key = inferQuestionMemoryKey({
+        let key = buildPlanQuestionMemoryKey({
           questionId: row.id,
-          title: normalizedAnswers.length === 1 ? card.title : undefined,
-          prompts: [q?.prompt ?? ans.questionId],
-          firstQuestionId: ans.questionId,
-          answerText: ansReadable,
+          answerQuestionId: ans.questionId,
+          index: i,
         })
         if (usedKeys.has(key)) {
-          const subSlug =
-            ans.questionId
-              .toLowerCase()
-              .replace(/[^a-z0-9_-]+/g, '_')
-              .replace(/^_+|_+$/g, '')
-              .slice(0, 24) || `q${i + 1}`
-          key = `plan.q_${subSlug}_${qTag}`.slice(0, 64)
+          key = buildPlanQuestionMemoryKey({
+            questionId: row.id,
+            answerQuestionId: `${ans.questionId}_${i + 1}`,
+            index: i,
+          })
         }
         usedKeys.add(key)
         if (
