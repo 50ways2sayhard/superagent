@@ -277,6 +277,9 @@ interface ProjectFileEntry {
   gitUrl?: unknown
   git_url?: unknown
   branch?: unknown
+  isolation?: unknown
+  baseBranch?: unknown
+  base_branch?: unknown
   ownerRole?: unknown
   owner_role?: unknown
   description?: unknown
@@ -295,6 +298,7 @@ export function loadProjectsWithMeta(path: string | undefined): {
     const rawId = typeof p?.id === 'string' && p.id.trim() ? p.id.trim() : undefined
     if (!rawId) migrated = true
     const gitUrl = p?.gitUrl ?? p?.git_url
+    const baseBranch = p?.baseBranch ?? p?.base_branch
     const ownerRole = p?.ownerRole ?? p?.owner_role
     return {
       ...(rawId ? { id: rawId } : {}),
@@ -303,6 +307,10 @@ export function loadProjectsWithMeta(path: string | undefined): {
       ...(typeof p?.path === 'string' ? { path: p.path } : {}),
       ...(typeof gitUrl === 'string' ? { gitUrl } : {}),
       ...(typeof p?.branch === 'string' ? { branch: p.branch } : {}),
+      ...(typeof p?.isolation === 'string'
+        ? { isolation: p.isolation as ProjectConfig['isolation'] }
+        : {}),
+      ...(typeof baseBranch === 'string' ? { baseBranch } : {}),
       ...(typeof ownerRole === 'string' ? { ownerRole } : {}),
       ...(typeof p?.description === 'string' ? { description: p.description } : {}),
     }
@@ -330,6 +338,8 @@ export function saveProjects(path: string, projects: ProjectConfig[]): void {
       ...(p.kind === 'git' && p.gitUrl
         ? { git_url: p.gitUrl, ...(p.branch ? { branch: p.branch } : {}) }
         : {}),
+      ...(p.isolation ? { isolation: p.isolation } : {}),
+      ...(p.baseBranch ? { base_branch: p.baseBranch } : {}),
       ...(p.ownerRole ? { owner_role: p.ownerRole } : {}),
       ...(p.description ? { description: p.description } : {}),
     })),

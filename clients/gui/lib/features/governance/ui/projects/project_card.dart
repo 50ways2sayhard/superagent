@@ -75,6 +75,18 @@ class ProjectCard extends StatelessWidget {
                         variant: FBadgeVariant.secondary,
                         child: Text(project.isGit ? '远程 Git 仓库' : '本地目录'),
                       ),
+                      if (project.isLocal)
+                        FBadge(
+                          key: Key(
+                            'shell.projects.isolationBadge.${project.name}',
+                          ),
+                          variant: FBadgeVariant.outline,
+                          child: Text(
+                            project.isolation == 'direct'
+                                ? '直接编辑'
+                                : 'Worktree 隔离',
+                          ),
+                        ),
                     ],
                   ),
                 ),
