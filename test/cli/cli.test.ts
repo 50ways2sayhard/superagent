@@ -991,39 +991,70 @@ test('superagent ticket subcommands and filters (--active, --project, --phase, -
   // 3. Ended ticket in scope "other".
   const t3Res = await sa(['ask', 'task three', '--scope', 'other', '--wait', '--json'], env)
   assert.equal(t3Res.code, 0, t3Res.err)
-  const t3Id = JSON.parse(t3Res.out).ticketId as string
+  assert.ok(JSON.parse(t3Res.out).ticketId)
 
-  // Filter: --active --project demo
-  const activeDemo = await sa(['ticket', 'list', '--active', '--project', 'demo', '--json'], env)
+  // Independent read-only filter checks and invalid --limit check.
+  const [activeDemo, endedDemo, limited, legacyFiltered, invalidLimit] = await Promise.all([
+    sa(['ticket', 'list', '--active', '--project', 'demo', '--json'], env),
+    sa(['ticket', 'list', '--phase', 'ended', '--project', 'demo', '--json'], env),
+    sa(['ticket', 'list', '--limit', '2', '--json'], env),
+    sa(['tickets', '--active', '--limit', '1', '--json'], env),
+    sa(['ticket', 'list', '--limit', '0'], env),
+  ])
   assert.equal(activeDemo.code, 0, activeDemo.err)
   const activeDemoList = JSON.parse(activeDemo.out) as { id: string; phase: string }[]
   assert.equal(activeDemoList.length, 1)
   assert.equal(activeDemoList[0].id, t1Id)
   assert.equal(activeDemoList[0].phase, 'person/answer')
 
-  // Filter: --phase ended --project demo
-  const endedDemo = await sa(
-    ['ticket', 'list', '--phase', 'ended', '--project', 'demo', '--json'],
-    env,
-  )
   assert.equal(endedDemo.code, 0, endedDemo.err)
   const endedDemoList = JSON.parse(endedDemo.out) as { id: string }[]
   assert.equal(endedDemoList.length, 1)
   assert.equal(endedDemoList[0].id, t2Id)
 
-  // Filter: --limit 2 on both `ticket list` and legacy `tickets` alias.
-  const limited = await sa(['ticket', 'list', '--limit', '2', '--json'], env)
   assert.equal(limited.code, 0, limited.err)
   assert.equal(JSON.parse(limited.out).length, 2)
 
-  const legacyFiltered = await sa(['tickets', '--active', '--limit', '1', '--json'], env)
   assert.equal(legacyFiltered.code, 0, legacyFiltered.err)
   assert.equal(JSON.parse(legacyFiltered.out)[0].id, t1Id)
 
   // Invalid --limit exits 64.
-  assert.equal((await sa(['ticket', 'list', '--limit', '0'], env)).code, 64)
+  assert.equal(invalidLimit.code, 64)
+})
 
-  // Ticket lifecycle subcommands: messages, reply, archive, unarchive, close.
+test('superagent ticket lifecycle subcommands (messages, reply, archive, unarchive) work end to end', async (t) => {
+  let firstCall = true
+  const agent = new ScriptedAgent((ctx) => {
+    if (ctx.resumeRef) {
+      return [
+        { type: 'text', text: 'x' },
+        { type: 'report', status: 'ready', summary: 'Resumed and done' },
+      ]
+    }
+    if (firstCall) {
+      firstCall = false
+      return [
+        { type: 'text', text: 'x' },
+        { type: 'report', status: 'waiting', summary: 'Need clarification' },
+      ]
+    }
+    return [
+      { type: 'text', text: 'x' },
+      { type: 'report', status: 'ready', summary: 'Completed quickly' },
+    ]
+  })
+  const h = await clientHub(t, { agent })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  const t1Res = await sa(['ask', 'task one', '--scope', 'demo', '--wait', '--json'], env)
+  assert.equal(t1Res.code, 0, t1Res.err)
+  const t1Id = JSON.parse(t1Res.out).ticketId as string
+
+  const t2Res = await sa(['ask', 'task two', '--scope', 'other', '--wait', '--json'], env)
+  assert.equal(t2Res.code, 0, t2Res.err)
+  const t2Id = JSON.parse(t2Res.out).ticketId as string
+
+  // Ticket lifecycle subcommands: messages, reply, archive, unarchive.
   const msgs = await sa(['ticket', 'messages', t1Id, '--json'], env)
   assert.equal(msgs.code, 0, msgs.err)
   assert.ok(JSON.parse(msgs.out).length >= 1)
@@ -1032,29 +1063,31 @@ test('superagent ticket subcommands and filters (--active, --project, --phase, -
   assert.equal(replied.code, 0, replied.err)
   assert.equal(JSON.parse(replied.out).phase, 'ended')
 
-  const archived = await sa(['ticket', 'archive', t3Id, '--reason', 'done', '--json'], env)
+  const archived = await sa(['ticket', 'archive', t2Id, '--reason', 'done', '--json'], env)
   assert.equal(archived.code, 0, archived.err)
   assert.equal(JSON.parse(archived.out).status, 'archived')
 
-  const unarchived = await sa(['ticket', 'unarchive', t3Id, '--json'], env)
+  const unarchived = await sa(['ticket', 'unarchive', t2Id, '--json'], env)
   assert.equal(unarchived.code, 0, unarchived.err)
   assert.equal(JSON.parse(unarchived.out).status, 'unarchived')
 })
 
-test('superagent plan list, show, execute, start-backlog, accept, cancel and ask --plan work end to end', async (t) => {
+test('superagent plan list, show, execute, start-backlog, accept, and cancel work end to end', async (t) => {
   const h = await clientHub(t, {
     overrides: { planSessions: new ScriptedPlanSessions(() => {}) },
   })
   const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
 
   // Non-TTY empty lists match `tickets` behavior (empty stdout, exit 0).
-  const emptyPlans = await sa(['plan', 'list'], env)
+  const [emptyPlans, emptyQuestions, emptyProposals] = await Promise.all([
+    sa(['plan', 'list'], env),
+    sa(['question', 'list'], env),
+    sa(['proposal', 'list'], env),
+  ])
   assert.equal(emptyPlans.code, 0, emptyPlans.err)
   assert.equal(emptyPlans.out, '')
-  const emptyQuestions = await sa(['question', 'list'], env)
   assert.equal(emptyQuestions.code, 0, emptyQuestions.err)
   assert.equal(emptyQuestions.out, '')
-  const emptyProposals = await sa(['proposal', 'list'], env)
   assert.equal(emptyProposals.code, 0, emptyProposals.err)
   assert.equal(emptyProposals.out, '')
 
@@ -1070,24 +1103,25 @@ test('superagent plan list, show, execute, start-backlog, accept, cancel and ask
   assert.equal(created1.status, 200)
   const plan1Id = created1.body.plan.id as number
 
-  // plan list (human & json)
-  const listHuman = await sa(['plan', 'list'], env)
+  // plan list & plan show (human & json)
+  const [listHuman, listJson, show, showJson] = await Promise.all([
+    sa(['plan', 'list'], env),
+    sa(['plan', 'list', '--status', 'pending_review', '--json'], env),
+    sa(['plan', 'show', String(plan1Id)], env),
+    sa(['plan', 'show', `P-${plan1Id}`, '--json'], env),
+  ])
   assert.equal(listHuman.code, 0, listHuman.err)
   assert.match(listHuman.out, /auth-refactor/)
   assert.match(listHuman.out, /pending_review/)
 
-  const listJson = await sa(['plan', 'list', '--status', 'pending_review', '--json'], env)
   assert.equal(listJson.code, 0, listJson.err)
   assert.equal(JSON.parse(listJson.out).length, 1)
 
-  // plan show
-  const show = await sa(['plan', 'show', String(plan1Id)], env)
   assert.equal(show.code, 0, show.err)
   assert.match(show.out, /Auth refactor/)
   assert.match(show.out, /S1/)
   assert.match(show.out, /S2/)
 
-  const showJson = await sa(['plan', 'show', `P-${plan1Id}`, '--json'], env)
   assert.equal(showJson.code, 0, showJson.err)
   assert.equal(JSON.parse(showJson.out).id, plan1Id)
 
@@ -1135,10 +1169,24 @@ test('superagent plan list, show, execute, start-backlog, accept, cancel and ask
   const accepted = await sa(['plan', 'accept', String(plan2Id), '--json'], env)
   assert.equal(accepted.code, 0, accepted.err)
   assert.equal(JSON.parse(accepted.out).plan.status, 'completed')
+})
+
+test('superagent ask --plan, --to plan:<id>, and --main-session route cleanly and reject incompatible flags', async (t) => {
+  const h = await clientHub(t, {
+    overrides: { planSessions: new ScriptedPlanSessions(() => {}) },
+  })
+  const env = { SA_HUB: h.url, SA_TOKEN: h.tokens.alice }
+
+  const created = await h.call('/api/v1/plans/create', {
+    title: 'Plan routing test',
+    steps: [{ stepKey: 'S1', title: 'Update README' }],
+  })
+  assert.equal(created.status, 200)
+  const planId = created.body.plan.id as number
 
   // ask --plan <id> / P-<id> and ask --to plan:<id> route to the plan session.
   const planMsgJson = await sa(
-    ['ask', 'split step S2 into two tasks', '--plan', String(plan2Id), '--json'],
+    ['ask', 'split step S2 into two tasks', '--plan', String(planId), '--json'],
     env,
   )
   assert.equal(planMsgJson.code, 0, planMsgJson.err)
@@ -1149,45 +1197,47 @@ test('superagent plan list, show, execute, start-backlog, accept, cancel and ask
     messageId: number
   }
   assert.equal(planMsgData.ok, true)
-  assert.equal(planMsgData.planId, plan2Id)
+  assert.equal(planMsgData.planId, planId)
   assert.equal(planMsgData.routedTo, 'plan_session')
   assert.ok(planMsgData.messageId > 0)
 
-  const planMsgHuman = await sa(['ask', 'clarify step S1', '--plan', `P-${plan2Id}`], env)
+  const planMsgHuman = await sa(['ask', 'clarify step S1', '--plan', `P-${planId}`], env)
   assert.equal(planMsgHuman.code, 0, planMsgHuman.err)
-  assert.match(planMsgHuman.out, new RegExp(`plan:${plan2Id}\\s+sent`))
+  assert.match(planMsgHuman.out, new RegExp(`plan:${planId}\\s+sent`))
 
   const toPlanJson = await sa(
-    ['ask', 'review plan details', '--to', `plan:${plan2Id}`, '--json'],
+    ['ask', 'review plan details', '--to', `plan:${planId}`, '--json'],
     env,
   )
   assert.equal(toPlanJson.code, 0, toPlanJson.err)
   assert.equal(JSON.parse(toPlanJson.out).routedTo, 'plan_session')
-  assert.equal(JSON.parse(toPlanJson.out).planId, plan2Id)
+  assert.equal(JSON.parse(toPlanJson.out).planId, planId)
 
-  // Incompatible flags on ask --plan / --to plan:<id> exit 64 instead of being silently ignored.
-  for (const badArgs of [
-    ['ask', 'hi', '--plan', String(plan2Id), '--wait'],
-    ['ask', 'hi', '--plan', String(plan2Id), '--timeout', '30s'],
-    ['ask', 'hi', '--plan', String(plan2Id), '--scope', 'demo'],
-    ['ask', 'hi', '--plan', String(plan2Id), '--main-session'],
-    ['ask', 'hi', '--to', `plan:${plan2Id}`, '--wait'],
-    ['ask', 'hi', '--to', `plan:${plan2Id}`, '--timeout', '30s'],
-    ['ask', 'hi', '--to', `plan:${plan2Id}`, '--scope', 'demo'],
-    ['ask', 'hi', '--to', `plan:${plan2Id}`, '--main-session'],
-  ]) {
-    const res = await sa(badArgs, env)
-    assert.equal(res.code, 64, `expected exit 64 for ${badArgs.join(' ')}, got ${res.code}`)
+  // Incompatible flags on ask --plan / --to plan:<id> and conflicting --plan + --to exit 64.
+  const badArgSets = [
+    ['ask', 'hi', '--plan', String(planId), '--wait'],
+    ['ask', 'hi', '--plan', String(planId), '--timeout', '30s'],
+    ['ask', 'hi', '--plan', String(planId), '--scope', 'demo'],
+    ['ask', 'hi', '--plan', String(planId), '--main-session'],
+    ['ask', 'hi', '--to', `plan:${planId}`, '--wait'],
+    ['ask', 'hi', '--to', `plan:${planId}`, '--timeout', '30s'],
+    ['ask', 'hi', '--to', `plan:${planId}`, '--scope', 'demo'],
+    ['ask', 'hi', '--to', `plan:${planId}`, '--main-session'],
+    ['ask', 'hi', '--plan', String(planId), '--to', 'plan:1'],
+  ]
+  const badResults = await Promise.all(badArgSets.map((badArgs) => sa(badArgs, env)))
+  for (let i = 0; i < badArgSets.length; i++) {
+    assert.equal(
+      badResults[i].code,
+      64,
+      `expected exit 64 for ${badArgSets[i].join(' ')}, got ${badResults[i].code}`,
+    )
   }
 
   // ask --main-session routes through instruct cleanly.
   const mainAsk = await sa(['ask', 'hello main session', '--main-session', '--json'], env)
   assert.equal(mainAsk.code, 0, mainAsk.err)
   assert.ok(JSON.parse(mainAsk.out).triggerId)
-
-  // Conflicting --plan and --to exits 64.
-  const conflictAsk = await sa(['ask', 'hi', '--plan', String(plan2Id), '--to', 'plan:1'], env)
-  assert.equal(conflictAsk.code, 64)
 })
 
 test('superagent question list, answer (flags, JSON, non-TTY fail-fast, interactive helper), and dismiss work end to end', async (t) => {
@@ -1247,22 +1297,23 @@ test('superagent question list, answer (flags, JSON, non-TTY fail-fast, interact
     }
   }
 
-  // question list --plan accepts P-<id> format (and rejects invalid plan refs with exit 64).
-  const byPlan = await sa(['question', 'list', '--plan', 'P-1', '--json'], env)
+  // Independent read-only question list & non-TTY fail-fast checks.
+  const [byPlan, badPlanFilter, list, nonTtyFail] = await Promise.all([
+    sa(['question', 'list', '--plan', 'P-1', '--json'], env),
+    sa(['question', 'list', '--plan', 'not-a-plan'], env),
+    sa(['question', 'list', '--status', 'pending'], env),
+    sa(['question', 'answer', q1Id], env),
+  ])
   assert.equal(byPlan.code, 0, byPlan.err)
   assert.ok(Array.isArray(JSON.parse(byPlan.out)))
-  const badPlanFilter = await sa(['question', 'list', '--plan', 'not-a-plan'], env)
   assert.equal(badPlanFilter.code, 64)
 
-  // question list --status pending
-  const list = await sa(['question', 'list', '--status', 'pending'], env)
   assert.equal(list.code, 0, list.err)
   assert.ok(list.out.includes(q1Id))
   assert.match(list.out, /Which environment\?/)
   assert.match(list.out, /staging/)
 
   // Non-TTY answer without flags must fail fast with exit 64.
-  const nonTtyFail = await sa(['question', 'answer', q1Id], env)
   assert.equal(nonTtyFail.code, 64)
   assert.match(nonTtyFail.err, /not a TTY/i)
 
