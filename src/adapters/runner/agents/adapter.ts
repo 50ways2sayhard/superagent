@@ -94,12 +94,16 @@ export type AgentEvent =
   | { type: 'todo'; todos: TodoProgressItem[] }
   // cumulative: totals for the whole session so far, not just this process (Claude Code
   // `modelUsage`, Codex `turn.completed`). Absent means per-call figures that add up across runs.
+  // repair: true when emitted during a formatting-only REPAIR_PROMPT turn (excluded from maxTurns).
+  // turns: optional adapter-reported turn count for this process (e.g. Claude `num_turns`).
   | {
       type: 'usage'
       inputTokens: number
       outputTokens: number
       costUsd?: number
       cumulative?: boolean
+      repair?: boolean
+      turns?: number
     }
   | ({ type: 'report' } & Report)
   | { type: 'turn_end' }

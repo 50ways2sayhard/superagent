@@ -426,6 +426,31 @@ export function assertNoPermissionArgConflicts(opts: {
 export const PROFILE_ENV_MASK = '••••••••'
 export const PROFILE_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
+// Variables that would tie a child agent process to a parent agent session or leak Hub-internal
+// secrets/config. Shared with CliAgent.cleanEnv() and blocked in per-profile env.
+export const INHERITED_SESSION_VARS = [
+  'CLAUDECODE',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+  'CODEX_THREAD_ID',
+  'PI_SESSION_ID',
+  'SUPERAGENT_CONFIG',
+  'GITHUB_WEBHOOK_SECRET',
+] as const
+
+const BLOCKED_PROFILE_ENV_VARS = new Set<string>([
+  ...INHERITED_SESSION_VARS,
+  'LD_PRELOAD',
+  'NODE_OPTIONS',
+])
+
+export function isBlockedProfileEnvKey(key: string): boolean {
+  const upper = key.toUpperCase()
+  if (upper.startsWith('SA_')) return true
+  if (upper.startsWith('DYLD_')) return true
+  return BLOCKED_PROFILE_ENV_VARS.has(upper)
+}
+
 export function parseMaxConcurrent(raw: unknown, label: string): number | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined
   if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) {
@@ -457,16 +482,22 @@ export function parseProfileEnv(raw: unknown, label: string): Record<string, str
   }
   const out: Record<string, string> = {}
   for (const [rawKey, rawVal] of Object.entries(raw as Record<string, unknown>)) {
-    const key = rawKey.trim()
-    if (!PROFILE_ENV_KEY_RE.test(key)) {
+    if (rawKey !== rawKey.trim() || !PROFILE_ENV_KEY_RE.test(rawKey)) {
       throw new Error(
-        `${label}: invalid environment variable name "${rawKey}" (must match ^[A-Za-z_][A-Za-z0-9_]*$)`,
+        `${label}: invalid environment variable name "${rawKey}" (must match ^[A-Za-z_][A-Za-z0-9_]*$ without leading/trailing whitespace)`,
+      )
+    }
+    if (isBlockedProfileEnvKey(rawKey)) {
+      throw new Error(
+        rawKey.toUpperCase().startsWith('SA_')
+          ? `${label}: environment variable "${rawKey}" uses reserved prefix SA_`
+          : `${label}: environment variable "${rawKey}" is restricted and cannot be configured in profile env`,
       )
     }
     if (typeof rawVal !== 'string') {
-      throw new Error(`${label}.${key} must be a string`)
+      throw new Error(`${label}.${rawKey} must be a string`)
     }
-    out[key] = rawVal
+    out[rawKey] = rawVal
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -505,32 +536,44 @@ export function mergeMaskedProfileEnv(
   return Object.keys(out).length > 0 ? out : undefined
 }
 
-export function extractClaudeMaxBudgetUsdArg(args?: readonly string[]): string | undefined {
-  if (!args?.length) return undefined
+export function extractAllClaudeMaxBudgetUsdArgs(args?: readonly string[]): string[] {
+  if (!args?.length) return []
+  const values: string[] = []
   for (let i = 0; i < args.length; i++) {
     const token = args[i]
     if (token === '--max-budget-usd') {
-      return args[i + 1] ?? ''
-    }
-    if (token.startsWith('--max-budget-usd=')) {
-      return token.slice('--max-budget-usd='.length)
+      values.push(args[i + 1] ?? '')
+      i++
+    } else if (token.startsWith('--max-budget-usd=')) {
+      values.push(token.slice('--max-budget-usd='.length))
     }
   }
-  return undefined
+  return values
 }
 
-export function extractClaudeMaxTurnsArg(args?: readonly string[]): string | undefined {
-  if (!args?.length) return undefined
+export function extractAllClaudeMaxTurnsArgs(args?: readonly string[]): string[] {
+  if (!args?.length) return []
+  const values: string[] = []
   for (let i = 0; i < args.length; i++) {
     const token = args[i]
     if (token === '--max-turns') {
-      return args[i + 1] ?? ''
-    }
-    if (token.startsWith('--max-turns=')) {
-      return token.slice('--max-turns='.length)
+      values.push(args[i + 1] ?? '')
+      i++
+    } else if (token.startsWith('--max-turns=')) {
+      values.push(token.slice('--max-turns='.length))
     }
   }
-  return undefined
+  return values
+}
+
+export function extractClaudeMaxBudgetUsdArg(args?: readonly string[]): string | undefined {
+  const all = extractAllClaudeMaxBudgetUsdArgs(args)
+  return all.length > 0 ? all[all.length - 1] : undefined
+}
+
+export function extractClaudeMaxTurnsArg(args?: readonly string[]): string | undefined {
+  const all = extractAllClaudeMaxTurnsArgs(args)
+  return all.length > 0 ? all[all.length - 1] : undefined
 }
 
 export function assertNoBudgetArgConflicts(opts: {
@@ -542,8 +585,7 @@ export function assertNoBudgetArgConflicts(opts: {
 }): void {
   if (opts.agent !== 'claude_code') return
   if (opts.maxCostUsd !== undefined) {
-    const argBudget = extractClaudeMaxBudgetUsdArg(opts.args)
-    if (argBudget !== undefined) {
+    for (const argBudget of extractAllClaudeMaxBudgetUsdArgs(opts.args)) {
       const parsed = Number(argBudget)
       if (!argBudget.trim() || !Number.isFinite(parsed) || parsed !== opts.maxCostUsd) {
         throw new Error(
@@ -553,8 +595,7 @@ export function assertNoBudgetArgConflicts(opts: {
     }
   }
   if (opts.maxTurns !== undefined) {
-    const argTurns = extractClaudeMaxTurnsArg(opts.args)
-    if (argTurns !== undefined) {
+    for (const argTurns of extractAllClaudeMaxTurnsArgs(opts.args)) {
       const parsed = Number(argTurns)
       if (!argTurns.trim() || !Number.isInteger(parsed) || parsed !== opts.maxTurns) {
         throw new Error(

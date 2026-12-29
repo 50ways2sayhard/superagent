@@ -6,6 +6,7 @@ import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import type { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
+import { INHERITED_SESSION_VARS, isBlockedProfileEnvKey } from '../../../protocol/assignment.ts'
 import { cleanReport } from '../../../protocol/report.ts'
 import type {
   AgentAdapter,
@@ -172,7 +173,7 @@ export abstract class CliAgent implements AgentAdapter {
   async *events(h: SessionHandle): AsyncIterable<AgentEvent> {
     const handle = h as CliHandle
     for (let repairs = 0; ; repairs++) {
-      const turn = yield* this.readTurn(handle)
+      const turn = yield* this.readTurn(handle, repairs > 0)
       if (!turn.ok) {
         if (!handle.cancelled) yield turn.error
         return
@@ -220,9 +221,18 @@ export abstract class CliAgent implements AgentAdapter {
     const { ctx } = h
     const args = this.args(ctx, prompt, h.ref, mode)
     const baseEnv = cleanEnv()
-    const mergedEnv: NodeJS.ProcessEnv = this.profileEnv
-      ? { ...baseEnv, ...this.profileEnv }
-      : baseEnv
+    const safeProfileEnv: Record<string, string> = {}
+    if (this.profileEnv) {
+      for (const [k, v] of Object.entries(this.profileEnv)) {
+        // Defense-in-depth: never allow profileEnv to re-inject SA_*, inherited session vars,
+        // or dynamic loader/runtime injection vars even if constructed programmatically.
+        if (!isBlockedProfileEnvKey(k)) {
+          safeProfileEnv[k] = v
+        }
+      }
+    }
+    const mergedEnv: NodeJS.ProcessEnv =
+      Object.keys(safeProfileEnv).length > 0 ? { ...baseEnv, ...safeProfileEnv } : baseEnv
     const env = {
       ...this.env(ctx, mergedEnv),
       SA_TICKET: ctx.ticketId,
@@ -240,10 +250,11 @@ export abstract class CliAgent implements AgentAdapter {
     })
   }
 
-  private async *readTurn(h: CliHandle): AsyncGenerator<AgentEvent, TurnEnd> {
+  private async *readTurn(h: CliHandle, isRepair = false): AsyncGenerator<AgentEvent, TurnEnd> {
     const child = h.child
     const archive = h.ctx.archive
     let spawnError = ''
+    let recordedExit = false
     const exited = new Promise<number | null>((resolve) => {
       child.once('exit', (code) => resolve(code))
       child.once('error', (err) => {
@@ -258,20 +269,36 @@ export abstract class CliAgent implements AgentAdapter {
       archive?.stderr(String(d))
     })
     const reader = this.reader(h)
-    for await (const line of lines(child.stdout!)) {
-      if (!line.trim()) continue
-      archive?.stdout(line)
-      let msg: any
-      try {
-        msg = JSON.parse(line)
-      } catch {
-        continue
+    try {
+      for await (const line of lines(child.stdout!)) {
+        if (!line.trim()) continue
+        archive?.stdout(line)
+        let msg: any
+        try {
+          msg = JSON.parse(line)
+        } catch {
+          continue
+        }
+        for (const ev of reader.line(msg)) {
+          if (isRepair && ev.type === 'usage') {
+            yield { ...ev, repair: true }
+          } else {
+            yield ev
+          }
+        }
       }
-      yield* reader.line(msg)
+      const code = await exited
+      recordedExit = true
+      archive?.exit(code)
+      return reader.end(code, stderr || spawnError)
+    } finally {
+      if (!recordedExit) {
+        recordedExit = true
+        const code =
+          child.exitCode !== null || child.signalCode !== null ? child.exitCode : await exited
+        archive?.exit(code)
+      }
     }
-    const code = await exited
-    archive?.exit(code)
-    return reader.end(code, stderr || spawnError)
   }
 }
 
@@ -318,7 +345,7 @@ export function parseReport(text: string): Extract<AgentEvent, { type: 'report' 
 }
 
 const ENVIRONMENT_ERROR =
-  /model is no longer available|switch to a different model|model\s+\S+\s+not found|unsupported model|invalid model|not logged in|please log in|authentication_error|invalid[_ ]api[_ ]key|credit balance is too low|local directory not found|local path is not a directory|\bENOENT\b|\bEACCES\b|unknown option|unrecognized option|invalid_request_error|permission_error|not_found_error|invalid git clone arguments|repository not found|could not read from remote repository|authentication failed/i
+  /model is no longer available|switch to a different model|model\s+\S+\s+not found|unsupported model|invalid model|not logged in|please log in|authentication_error|invalid[_ ]api[_ ]key|credit balance is too low|local directory not found|local path is not a directory|\bENOENT\b|\bEACCES\b|unknown option|unrecognized option|invalid_request_error|permission_error|not_found_error|invalid git clone arguments|repository not found|could not read from remote repository|authentication failed|error_max_turns|error_max_budget_usd|exceeded (?:the )?max(?:imum)? (?:budget|turns)|reached max(?:imum)? turns|budget (?:limit )?exceeded|max(?:_budget_usd|_turns) exceeded/i
 
 // Usage / rate limits wait for the reset instead of burning retries (§12). Message shapes are
 // best-effort per CLI; "...|<epoch seconds>" carries a reset time.
@@ -346,18 +373,6 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
     process.kill(-pid, signal)
   } catch {}
 }
-
-// Variables that would tie the child to a parent agent session (when the Runner itself runs
-// under one), plus Hub-internal secrets/config and SA_* which are set per Assignment.
-const INHERITED_SESSION_VARS = [
-  'CLAUDECODE',
-  'CLAUDE_CODE_ENTRYPOINT',
-  'CLAUDE_CODE_SSE_PORT',
-  'CODEX_THREAD_ID',
-  'PI_SESSION_ID',
-  'SUPERAGENT_CONFIG',
-  'GITHUB_WEBHOOK_SECRET',
-]
 
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPE = /\x1B\[[0-9;?]*[ -/]*[@-~]/g

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse } from 'yaml'
 import {
@@ -8,7 +8,7 @@ import {
   saveRunnerProfiles,
   toProfileInfo,
 } from '../../src/adapters/runner/runtime.ts'
-import type { ProfileInfo } from '../../src/protocol/assignment.ts'
+import { parseProfileEnv, type ProfileInfo } from '../../src/protocol/assignment.ts'
 import { tempDbPath } from '../support/fakes.ts'
 
 const workersYaml = (profile: string) => {
@@ -257,6 +257,9 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist budget caps, 
   ]
 
   saveRunnerProfiles(path, profiles)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+  }
   const raw = parse(readFileSync(path, 'utf8')) as {
     profiles: Array<Record<string, unknown>>
   }
@@ -381,4 +384,55 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist budget caps, 
   assert.equal(info.maxCostUsd, undefined)
   assert.equal(info.maxTurns, undefined)
   assert.equal(info.env, undefined)
+
+  // parseProfileEnv & loadRunnerConfig reject SA_*, INHERITED_SESSION_VARS, dangerous loader/runtime vars, and whitespace-padded keys.
+  for (const blocked of [
+    'SA_TOKEN',
+    'sa_db',
+    'SA_ADMIN',
+    'CLAUDECODE',
+    'SUPERAGENT_CONFIG',
+    'GITHUB_WEBHOOK_SECRET',
+    'LD_PRELOAD',
+    'DYLD_INSERT_LIBRARIES',
+    'NODE_OPTIONS',
+  ]) {
+    assert.throws(
+      () => parseProfileEnv({ [blocked]: 'x' }, 'env'),
+      /reserved prefix SA_|restricted/,
+    )
+    await assert.rejects(
+      () =>
+        loadRunnerConfig(
+          workersYaml(
+            `{ id: blk, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], env: { ${blocked}: "x" } }`,
+          ),
+        ),
+      /reserved prefix SA_|restricted/,
+    )
+  }
+  assert.throws(
+    () => parseProfileEnv({ ' FOO ': 'bar' }, 'env'),
+    /invalid environment variable name/,
+  )
+
+  // Multi-occurrence Claude budget flags catch conflicts on later occurrences.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf3, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_cost_usd: 5, args: ["--max-budget-usd", "5", "--max-budget-usd", "999"] }',
+        ),
+      ),
+    /max_cost_usd \(5\) conflicts with --max-budget-usd 999/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf4, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_turns: 10, args: ["--max-turns=10", "--max-turns=50"] }',
+        ),
+      ),
+    /max_turns \(10\) conflicts with --max-turns 50/,
+  )
 })

@@ -3524,6 +3524,65 @@ test('profiles API masks env secrets on read and preserves unchanged masked entr
   })
   assert.equal(badConflict.status, 400)
   assert.match(badConflict.body.error, /conflicts with --max-budget-usd/)
+
+  // Rejects reserved SA_*, inherited session vars, and loader/runtime injection vars.
+  for (const blocked of [
+    'SA_TOKEN',
+    'CLAUDECODE',
+    'LD_PRELOAD',
+    'DYLD_INSERT_LIBRARIES',
+    'NODE_OPTIONS',
+  ]) {
+    const badEnv = await h.call('/api/v1/profiles/save', {
+      profile: {
+        id: 'claude-guarded',
+        agent: 'claude_code',
+        provider: { name: 'anthropic', kind: 'approved_saas' },
+        satisfies: ['coder.high'],
+        capabilities: ['tools:write'],
+        env: { [blocked]: 'injected' },
+      },
+    })
+    assert.equal(badEnv.status, 400)
+    assert.match(badEnv.body.error, /reserved prefix SA_|restricted/)
+  }
+
+  // renameFrom preserves masked env secrets from the original profile id.
+  const renamed = await h.call('/api/v1/profiles/save', {
+    renameFrom: 'claude-guarded',
+    profile: {
+      id: 'claude-guarded-renamed',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      maxConcurrent: 3,
+      maxCostUsd: 5,
+      maxTurns: 50,
+      env: {
+        ANTHROPIC_API_KEY: '••••••••',
+      },
+    },
+  })
+  assert.equal(renamed.status, 200)
+  const storedRenamed = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded-renamed')
+  assert.equal(storedRenamed?.env?.ANTHROPIC_API_KEY, 'sk-ant-super-secret-value')
+  assert.equal(storedRenamed?.env?.ANTHROPIC_BASE_URL, undefined)
+
+  // Clearing all env keys removes env from persisted profile.
+  const cleared = await h.call('/api/v1/profiles/save', {
+    profile: {
+      id: 'claude-guarded-renamed',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      capabilities: ['tools:write'],
+      env: {},
+    },
+  })
+  assert.equal(cleared.status, 200)
+  const storedCleared = persistedProfiles.at(-1)?.find((p) => p.id === 'claude-guarded-renamed')
+  assert.equal(storedCleared?.env, undefined)
 })
 
 test('main-session and main-session/save read and hot-switch main session model with validation', async (t) => {

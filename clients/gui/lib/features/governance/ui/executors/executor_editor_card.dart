@@ -88,32 +88,58 @@ List<String> stripCodexSandboxArgs(List<String> args) {
 /// Pattern for valid POSIX environment variable names.
 final RegExp kProfileEnvKeyPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
 
-/// Extracts the `--max-budget-usd` value from a Claude Code CLI argument list.
-String? extractClaudeMaxBudgetUsdArg(List<String> args) {
+const Set<String> _kBlockedProfileEnvVars = {
+  'CLAUDECODE',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+  'CODEX_THREAD_ID',
+  'PI_SESSION_ID',
+  'SUPERAGENT_CONFIG',
+  'GITHUB_WEBHOOK_SECRET',
+  'LD_PRELOAD',
+  'NODE_OPTIONS',
+};
+
+/// Extracts all `--max-budget-usd` values from a Claude Code CLI argument list.
+List<String> extractAllClaudeMaxBudgetUsdArgs(List<String> args) {
+  final out = <String>[];
   for (var i = 0; i < args.length; i++) {
     final token = args[i];
     if (token == '--max-budget-usd') {
-      return i + 1 < args.length ? args[i + 1] : '';
-    }
-    if (token.startsWith('--max-budget-usd=')) {
-      return token.substring('--max-budget-usd='.length);
+      out.add(i + 1 < args.length ? args[i + 1] : '');
+      i++;
+    } else if (token.startsWith('--max-budget-usd=')) {
+      out.add(token.substring('--max-budget-usd='.length));
     }
   }
-  return null;
+  return out;
 }
 
-/// Extracts the `--max-turns` value from a Claude Code CLI argument list.
-String? extractClaudeMaxTurnsArg(List<String> args) {
+/// Extracts all `--max-turns` values from a Claude Code CLI argument list.
+List<String> extractAllClaudeMaxTurnsArgs(List<String> args) {
+  final out = <String>[];
   for (var i = 0; i < args.length; i++) {
     final token = args[i];
     if (token == '--max-turns') {
-      return i + 1 < args.length ? args[i + 1] : '';
-    }
-    if (token.startsWith('--max-turns=')) {
-      return token.substring('--max-turns='.length);
+      out.add(i + 1 < args.length ? args[i + 1] : '');
+      i++;
+    } else if (token.startsWith('--max-turns=')) {
+      out.add(token.substring('--max-turns='.length));
     }
   }
-  return null;
+  return out;
+}
+
+/// Extracts the effective `--max-budget-usd` value from a Claude Code CLI argument list.
+String? extractClaudeMaxBudgetUsdArg(List<String> args) {
+  final all = extractAllClaudeMaxBudgetUsdArgs(args);
+  return all.isEmpty ? null : all.last;
+}
+
+/// Extracts the effective `--max-turns` value from a Claude Code CLI argument list.
+String? extractClaudeMaxTurnsArg(List<String> args) {
+  final all = extractAllClaudeMaxTurnsArgs(args);
+  return all.isEmpty ? null : all.last;
 }
 
 /// Validates local executor form fields and returns a localized error, or `null`.
@@ -131,6 +157,7 @@ String? validateExecutorForm({
   String? maxCostUsdText,
   String? maxTurnsText,
   List<({String key, String value})> envEntries = const [],
+  Set<String> savedEnvKeys = const {},
   List<String> args = const [],
 }) {
   final cleanId = id.trim();
@@ -213,8 +240,7 @@ String? validateExecutorForm({
   }
   if (cleanAgent == 'claude_code') {
     if (parsedMaxCost != null) {
-      final argBudget = extractClaudeMaxBudgetUsdArg(args);
-      if (argBudget != null) {
+      for (final argBudget in extractAllClaudeMaxBudgetUsdArgs(args)) {
         final argVal = double.tryParse(argBudget.trim());
         if (argVal == null || argVal != parsedMaxCost) {
           return '单次费用上限「$cleanMaxCost」与附加 CLI 参数中的 --max-budget-usd${argBudget.isEmpty ? '' : ' $argBudget'} 冲突，请移除重复参数';
@@ -222,8 +248,7 @@ String? validateExecutorForm({
       }
     }
     if (parsedMaxTurns != null) {
-      final argTurns = extractClaudeMaxTurnsArg(args);
-      if (argTurns != null) {
+      for (final argTurns in extractAllClaudeMaxTurnsArgs(args)) {
         final argVal = int.tryParse(argTurns.trim());
         if (argVal == null || argVal != parsedMaxTurns) {
           return '最大轮次「$cleanMaxTurns」与附加 CLI 参数中的 --max-turns${argTurns.isEmpty ? '' : ' $argTurns'} 冲突，请移除重复参数';
@@ -242,8 +267,15 @@ String? validateExecutorForm({
     if (!kProfileEnvKeyPattern.hasMatch(k)) {
       return '环境变量名称「$k」格式无效（仅支持字母、数字和下划线，且不能以数字开头）';
     }
-    if (k.toUpperCase().startsWith('SA_')) {
+    final upper = k.toUpperCase();
+    if (upper.startsWith('SA_')) {
       return '环境变量「$k」使用了系统保留前缀 SA_，不允许覆盖';
+    }
+    if (upper.startsWith('DYLD_') || _kBlockedProfileEnvVars.contains(upper)) {
+      return '环境变量「$k」为系统受限变量，不允许在执行器中配置';
+    }
+    if (v == kProfileEnvMask && !savedEnvKeys.contains(k)) {
+      return '环境变量「$k」不能直接使用脱敏占位符，请输入真实变量值';
     }
     if (!seenEnvKeys.add(k)) {
       return '环境变量「$k」重复';
@@ -330,11 +362,23 @@ class ExecutorEditorCard extends StatefulWidget {
 class _EnvRow {
   final TextEditingController keyCtrl;
   final TextEditingController valueCtrl;
+  final String? originalSavedKey;
   bool obscure;
 
-  _EnvRow({String key = '', String value = '', this.obscure = true})
-    : keyCtrl = TextEditingController(text: key),
-      valueCtrl = TextEditingController(text: value);
+  _EnvRow({
+    String key = '',
+    String value = '',
+    this.originalSavedKey,
+    this.obscure = true,
+  }) : keyCtrl = TextEditingController(text: key),
+       valueCtrl = TextEditingController(text: value);
+
+  bool get hasUnchangedSavedValue =>
+      originalSavedKey != null &&
+      keyCtrl.text.trim() == originalSavedKey &&
+      valueCtrl.text.isEmpty;
+
+  bool get canReveal => valueCtrl.text.isNotEmpty;
 
   void dispose() {
     keyCtrl.dispose();
@@ -419,8 +463,14 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       _maxCostUsdController.text = p.maxCostUsd?.toString() ?? '';
       _maxTurnsController.text = p.maxTurns?.toString() ?? '';
       for (final entry in p.env.entries) {
+        final isMasked = entry.value == kProfileEnvMask;
         _envRows.add(
-          _EnvRow(key: entry.key, value: entry.value, obscure: true),
+          _EnvRow(
+            key: entry.key,
+            value: isMasked ? '' : entry.value,
+            originalSavedKey: isMasked ? entry.key : null,
+            obscure: true,
+          ),
         );
       }
 
@@ -532,11 +582,18 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       final v = row.valueCtrl.text;
       if (k.isEmpty && v.isEmpty) continue;
       if (k.isNotEmpty) {
-        map[k] = v;
+        if (row.hasUnchangedSavedValue) {
+          map[k] = kProfileEnvMask;
+        } else {
+          map[k] = v;
+        }
       }
     }
     return map;
   }
+
+  int get _configuredEnvCount =>
+      _envRows.where((r) => r.keyCtrl.text.trim().isNotEmpty).length;
 
   void _addEnvRow() {
     setState(() {
@@ -747,8 +804,18 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
     final sandboxPolicy = _effectiveSandboxPolicy;
     final envEntries = [
       for (final row in _envRows)
-        (key: row.keyCtrl.text, value: row.valueCtrl.text),
+        (
+          key: row.keyCtrl.text,
+          value: row.hasUnchangedSavedValue
+              ? kProfileEnvMask
+              : row.valueCtrl.text,
+        ),
     ];
+    final savedEnvKeys = {
+      for (final row in _envRows)
+        if (row.hasUnchangedSavedValue && row.originalSavedKey != null)
+          row.originalSavedKey!,
+    };
     final error = validateExecutorForm(
       id: _idController.text,
       agent: _agent,
@@ -763,6 +830,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
       maxCostUsdText: _maxCostUsdController.text,
       maxTurnsText: _maxTurnsController.text,
       envEntries: envEntries,
+      savedEnvKeys: savedEnvKeys,
       args: args,
     );
     if (error != null) {
@@ -1094,7 +1162,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: context.visualTokens.panel,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
             border: Border.all(color: context.visualTokens.borderSubtle),
           ),
           child: Column(
@@ -1107,53 +1175,73 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                 ),
               ),
               const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: FTextField(
-                      key: const Key('shell.executors.maxConcurrentField'),
-                      control: FTextFieldControl.managed(
-                        controller: _maxConcurrentController,
-                        onChange: (_) => setState(() {}),
-                      ),
-                      keyboardType: TextInputType.number,
-                      label: const Text('最大并发数'),
-                      hint: '例如：2',
-                      description: const Text('留空表示不限制'),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final maxConcurrentField = FTextField(
+                    key: const Key('shell.executors.maxConcurrentField'),
+                    control: FTextFieldControl.managed(
+                      controller: _maxConcurrentController,
+                      onChange: (_) => setState(() {}),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FTextField(
-                      key: const Key('shell.executors.maxCostUsdField'),
-                      control: FTextFieldControl.managed(
-                        controller: _maxCostUsdController,
-                        onChange: (_) => setState(() {}),
-                      ),
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      label: const Text('单次费用上限 (USD)'),
-                      hint: '例如：5.00',
-                      description: const Text('单次运行硬上限'),
+                    keyboardType: TextInputType.number,
+                    label: const Text('最大并发数'),
+                    hint: '例如：2',
+                    description: const Text('留空表示不限制'),
+                  );
+                  final maxCostUsdField = FTextField(
+                    key: const Key('shell.executors.maxCostUsdField'),
+                    control: FTextFieldControl.managed(
+                      controller: _maxCostUsdController,
+                      onChange: (_) => setState(() {}),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FTextField(
-                      key: const Key('shell.executors.maxTurnsField'),
-                      control: FTextFieldControl.managed(
-                        controller: _maxTurnsController,
-                        onChange: (_) => setState(() {}),
-                      ),
-                      keyboardType: TextInputType.number,
-                      label: const Text('最大轮次'),
-                      hint: '例如：40',
-                      description: const Text('最大 Agent 轮次'),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
                     ),
-                  ),
-                ],
+                    label: const Text('单次费用上限 (USD)'),
+                    hint: '例如：5.00',
+                    description: Text(
+                      _agent == 'codex'
+                          ? '仅 Claude Code / pi 生效（Codex 不上报费用）'
+                          : '单次运行硬上限',
+                    ),
+                  );
+                  final maxTurnsField = FTextField(
+                    key: const Key('shell.executors.maxTurnsField'),
+                    control: FTextFieldControl.managed(
+                      controller: _maxTurnsController,
+                      onChange: (_) => setState(() {}),
+                    ),
+                    keyboardType: TextInputType.number,
+                    label: const Text('最大轮次'),
+                    hint: '例如：40',
+                    description: const Text('最大 Agent 轮次'),
+                  );
+                  final compact =
+                      constraints.maxWidth < 520 ||
+                      MediaQuery.sizeOf(context).width < 768;
+                  if (compact) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        maxConcurrentField,
+                        const SizedBox(height: 8),
+                        maxCostUsdField,
+                        const SizedBox(height: 8),
+                        maxTurnsField,
+                      ],
+                    );
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: maxConcurrentField),
+                      const SizedBox(width: 8),
+                      Expanded(child: maxCostUsdField),
+                      const SizedBox(width: 8),
+                      Expanded(child: maxTurnsField),
+                    ],
+                  );
+                },
               ),
             ],
           ),
@@ -1177,7 +1265,7 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                 const SizedBox(width: 4),
                 Flexible(
                   child: Text(
-                    '高级设置：服务商（${_providerNameController.text.trim()} / $_providerKind）· 环境变量与附加 CLI 参数',
+                    '高级设置：服务商（${_providerNameController.text.trim()} / $_providerKind）· ${_configuredEnvCount > 0 ? '环境变量（$_configuredEnvCount 项）' : '环境变量'}与附加 CLI 参数',
                     overflow: TextOverflow.ellipsis,
                     style: theme.typography.body.xs.copyWith(
                       color: theme.colors.mutedForeground,
@@ -1357,7 +1445,9 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                                     onChange: (_) => setState(() {}),
                                   ),
                                   obscureText: _envRows[i].obscure,
-                                  hint: '输入变量值（已掩码保护）',
+                                  hint: _envRows[i].hasUnchangedSavedValue
+                                      ? '已保存（留空保持不变）'
+                                      : '输入变量值',
                                 ),
                               ),
                             ),
@@ -1367,17 +1457,25 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                               semanticLabel: _envRows[i].obscure
                                   ? '显示变量值'
                                   : '隐藏变量值',
-                              tooltip: _envRows[i].obscure ? '显示变量值' : '隐藏变量值',
-                              onPress: () => setState(
-                                () =>
-                                    _envRows[i].obscure = !_envRows[i].obscure,
-                              ),
+                              tooltip: _envRows[i].canReveal
+                                  ? (_envRows[i].obscure ? '显示变量值' : '隐藏变量值')
+                                  : '输入新值后可切换显示',
+                              onPress: _envRows[i].canReveal
+                                  ? () => setState(
+                                      () => _envRows[i].obscure =
+                                          !_envRows[i].obscure,
+                                    )
+                                  : null,
                               child: Icon(
                                 _envRows[i].obscure
                                     ? FLucideIcons.eye
                                     : FLucideIcons.eyeOff,
                                 size: 15,
-                                color: theme.colors.mutedForeground,
+                                color: _envRows[i].canReveal
+                                    ? theme.colors.mutedForeground
+                                    : theme.colors.disable(
+                                        theme.colors.mutedForeground,
+                                      ),
                               ),
                             ),
                             const SizedBox(width: 2),

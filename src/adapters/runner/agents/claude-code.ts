@@ -158,6 +158,13 @@ export class ClaudeCodeAdapter extends CliAgent {
       : this.permissionMode && extractClaudePermissionModeArg(this.extraArgs) === undefined
         ? ['--permission-mode', this.permissionMode]
         : []
+    // Budget caps (`--max-budget-usd <usd>`, `--max-turns <n>`) follow the Claude Code 2.1.332
+    // `-p --output-format stream-json` CLI contract: on limit hit, Claude emits a terminal `result`
+    // frame with `subtype: 'error_max_budget_usd'` or `'error_max_turns'` (often with
+    // `is_error: false` and empty `result` text) alongside `total_cost_usd`/`modelUsage`/`num_turns`.
+    // Note: `--max-budget-usd` caps the single CLI invocation while `total_cost_usd` in `result`
+    // is session-cumulative across `--resume` (verified on 2.1.311; Runner subtracts the prior
+    // session baseline when checking per-run `maxCostUsd`).
     const budgetArgs = [
       ...(this.maxCostUsd !== undefined &&
       extractClaudeMaxBudgetUsdArg(effectiveExtraArgs) === undefined
@@ -281,7 +288,9 @@ export class ClaudeCodeAdapter extends CliAgent {
         }
         if (msg.type !== 'result') return []
         result = msg
-        if (msg.is_error) return []
+        const isBudgetLimitSubtype =
+          msg.subtype === 'error_max_turns' || msg.subtype === 'error_max_budget_usd'
+        if (msg.is_error && !isBudgetLimitSubtype) return []
         // `modelUsage` is the running per-model session total (verified on claude 2.1.311): on a
         // resumed run it reports the whole session's spend, so it is cumulative. `result.usage`
         // covers only this process's calls; versions without modelUsage report it as per-call.
@@ -299,6 +308,10 @@ export class ClaudeCodeAdapter extends CliAgent {
             ? { costUsd: msg.total_cost_usd }
             : {}
         if (cost.costUsd !== undefined) reportedCost.add(h)
+        const turns =
+          typeof msg.num_turns === 'number' && Number.isInteger(msg.num_turns) && msg.num_turns > 0
+            ? { turns: msg.num_turns }
+            : {}
         return [
           {
             type: 'usage',
@@ -306,10 +319,26 @@ export class ClaudeCodeAdapter extends CliAgent {
             outputTokens: models.length ? sum('outputTokens') : (msg.usage?.output_tokens ?? 0),
             ...cost,
             ...(models.length ? { cumulative: true } : {}),
+            ...turns,
           },
         ]
       },
       end(code, stderr) {
+        if (result?.subtype === 'error_max_budget_usd' || result?.subtype === 'error_max_turns') {
+          const detail = String(result.result ?? '').trim()
+          const fallback =
+            result.subtype === 'error_max_budget_usd'
+              ? 'Budget limit exceeded: Claude Code reached --max-budget-usd'
+              : 'Budget limit exceeded: Claude Code reached --max-turns'
+          return {
+            ok: false,
+            error: {
+              type: 'error',
+              kind: 'environment',
+              message: detail || fallback,
+            },
+          }
+        }
         if (!result || result.is_error || code !== 0) {
           return {
             ok: false,

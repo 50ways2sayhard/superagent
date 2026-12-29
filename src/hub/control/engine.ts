@@ -1202,10 +1202,17 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         if (prop.action === 'upsert') {
           const entry = p.profile as ProfileInfo
           const idx = current.findIndex((x) => x.id === entry.id)
+          const existing = idx >= 0 ? current[idx] : undefined
+          const mergedEntry: ProfileInfo =
+            entry.env === undefined && existing?.env
+              ? { ...entry, env: { ...existing.env } }
+              : entry
           const next =
-            idx >= 0 ? current.map((x, i) => (i === idx ? entry : x)) : [...current, entry]
+            idx >= 0
+              ? current.map((x, i) => (i === idx ? mergedEntry : x))
+              : [...current, mergedEntry]
           const updated = deps.setProfiles(by, next)
-          const saved = updated.find((x) => x.id === entry.id) ?? entry
+          const saved = updated.find((x) => x.id === mergedEntry.id) ?? mergedEntry
           const maskedSaved = saved.env ? { ...saved, env: maskProfileEnv(saved.env) } : saved
           const receipt: ControlActionReceipt = {
             domain: 'executors',
@@ -2826,6 +2833,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               error: `cannot delete profile ${id}: referenced by role(s) ${referencingRoles.join(', ')}`,
             }
           }
+          const maskedExisting = existing.env
+            ? { ...existing, env: maskProfileEnv(existing.env) }
+            : existing
           return createProposalResponse(auth.caller, triggerId, {
             domain: 'executors',
             action: 'delete',
@@ -2833,7 +2843,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             summary: `删除执行器 Profile ${id}`,
             diff: {
               items: [{ field: 'id', before: id, after: '(删除)' }],
-              before: existing,
+              before: maskedExisting,
               after: null,
             },
             payload: { id },
@@ -2874,7 +2884,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const piProvider =
           args.piProvider !== undefined ? args.piProvider.trim() || undefined : existing?.piProvider
 
-        const candidate: ProfileInfo = {
+        const candidateBase: ProfileInfo = {
           id,
           agent,
           provider: { name: providerName, kind: providerKind },
@@ -2882,70 +2892,89 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           ...(capabilities?.length ? { capabilities } : {}),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
+          ...(existing?.permissionMode ? { permissionMode: existing.permissionMode } : {}),
+          ...(existing?.sandboxPolicy ? { sandboxPolicy: existing.sandboxPolicy } : {}),
           ...(bin ? { bin } : {}),
           ...(profileArgs?.length ? { args: profileArgs } : {}),
           ...(piProvider ? { piProvider } : {}),
+          ...(existing?.maxConcurrent !== undefined
+            ? { maxConcurrent: existing.maxConcurrent }
+            : {}),
+          ...(existing?.maxCostUsd !== undefined ? { maxCostUsd: existing.maxCostUsd } : {}),
+          ...(existing?.maxTurns !== undefined ? { maxTurns: existing.maxTurns } : {}),
         }
 
         let riskLevel: ControlRiskLevel = 'L1'
         const diffItems: ControlProposalDiffItem[] = []
         if (!existing) {
-          diffItems.push({ field: 'id', after: candidate.id })
-          diffItems.push({ field: 'agent', after: candidate.agent })
-          diffItems.push({ field: 'satisfies', after: candidate.satisfies.join(', ') })
+          diffItems.push({ field: 'id', after: candidateBase.id })
+          diffItems.push({ field: 'agent', after: candidateBase.agent })
+          diffItems.push({ field: 'satisfies', after: candidateBase.satisfies.join(', ') })
         } else {
           const removedSatisfies = existing.satisfies.filter(
-            (s) => !candidate.satisfies.includes(s),
+            (s) => !candidateBase.satisfies.includes(s),
           )
           if (
-            existing.agent !== candidate.agent ||
-            existing.provider.name !== candidate.provider.name ||
-            existing.provider.kind !== candidate.provider.kind ||
-            existing.model !== candidate.model ||
-            existing.bin !== candidate.bin ||
-            JSON.stringify(existing.args ?? []) !== JSON.stringify(candidate.args ?? []) ||
+            existing.agent !== candidateBase.agent ||
+            existing.provider.name !== candidateBase.provider.name ||
+            existing.provider.kind !== candidateBase.provider.kind ||
+            existing.model !== candidateBase.model ||
+            existing.bin !== candidateBase.bin ||
+            JSON.stringify(existing.args ?? []) !== JSON.stringify(candidateBase.args ?? []) ||
             removedSatisfies.length > 0
           ) {
             riskLevel = 'L2'
           }
-          if (existing.agent !== candidate.agent)
-            diffItems.push({ field: 'agent', before: existing.agent, after: candidate.agent })
-          if ((existing.model ?? '') !== (candidate.model ?? '')) {
+          if (existing.agent !== candidateBase.agent)
+            diffItems.push({ field: 'agent', before: existing.agent, after: candidateBase.agent })
+          if ((existing.model ?? '') !== (candidateBase.model ?? '')) {
             diffItems.push({
               field: 'model',
               before: existing.model ?? '默认',
-              after: candidate.model ?? '默认',
+              after: candidateBase.model ?? '默认',
             })
           }
-          if (existing.satisfies.join(',') !== candidate.satisfies.join(',')) {
+          if (existing.satisfies.join(',') !== candidateBase.satisfies.join(',')) {
             diffItems.push({
               field: 'satisfies',
               before: existing.satisfies.join(', '),
-              after: candidate.satisfies.join(', '),
+              after: candidateBase.satisfies.join(', '),
             })
           }
         }
 
         if (requiresProposal(auth.caller, riskLevel)) {
+          const maskedBefore = existing
+            ? existing.env
+              ? { ...existing, env: maskProfileEnv(existing.env) }
+              : existing
+            : null
+          const maskedAfter = existing?.env
+            ? { ...candidateBase, env: maskProfileEnv(existing.env) }
+            : candidateBase
           return createProposalResponse(auth.caller, triggerId, {
             domain: 'executors',
             action: 'upsert',
             riskLevel,
             summary: existing
-              ? `更新执行器 Profile ${candidate.id}`
-              : `新增执行器 Profile ${candidate.id}`,
-            diff: { items: diffItems, before: existing ?? null, after: candidate },
-            payload: { profile: candidate },
+              ? `更新执行器 Profile ${candidateBase.id}`
+              : `新增执行器 Profile ${candidateBase.id}`,
+            diff: { items: diffItems, before: maskedBefore, after: maskedAfter },
+            // Never store plaintext `env` in proposal payloads; existing.env is merged on apply.
+            payload: { profile: candidateBase },
             baseHash: currentDomainHash('executors') ?? undefined,
           })
         }
 
+        const toApply: ProfileInfo = existing?.env
+          ? { ...candidateBase, env: { ...existing.env } }
+          : candidateBase
         const idx = current.findIndex((p) => p.id === id)
         const next =
-          idx >= 0 ? current.map((p, i) => (i === idx ? candidate : p)) : [...current, candidate]
+          idx >= 0 ? current.map((p, i) => (i === idx ? toApply : p)) : [...current, toApply]
         try {
           const updated = deps.setProfiles(auth.caller.login, next)
-          const saved = updated.find((p) => p.id === id) ?? candidate
+          const saved = updated.find((p) => p.id === id) ?? toApply
           const maskedSaved = saved.env ? { ...saved, env: maskProfileEnv(saved.env) } : saved
           const receipt: ControlActionReceipt = {
             domain: 'executors',

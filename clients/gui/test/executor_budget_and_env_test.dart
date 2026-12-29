@@ -144,28 +144,81 @@ void main() {
       },
     );
 
-    test('rejects Claude Code CLI budget flag conflicts', () {
+    test(
+      'rejects Claude Code CLI budget flag conflicts including repeated flags',
+      () {
+        expect(
+          validate(
+            agent: 'claude_code',
+            maxCostUsd: '5',
+            args: const ['--max-budget-usd', '10'],
+          ),
+          isNotNull,
+        );
+        expect(
+          validate(
+            agent: 'claude_code',
+            maxCostUsd: '5',
+            args: const ['--max-budget-usd', '5', '--max-budget-usd', '999'],
+          ),
+          isNotNull,
+        );
+        expect(
+          validate(
+            agent: 'claude_code',
+            maxTurns: '20',
+            args: const ['--max-turns=30'],
+          ),
+          isNotNull,
+        );
+        expect(
+          validate(
+            agent: 'claude_code',
+            maxTurns: '20',
+            args: const ['--max-turns=20', '--max-turns=99'],
+          ),
+          isNotNull,
+        );
+        // No conflict when budget cap field is empty.
+        expect(
+          validate(
+            agent: 'claude_code',
+            args: const ['--max-budget-usd', '10', '--max-turns', '30'],
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test('rejects blocked loader/runtime env vars and literal mask placeholder on new or renamed keys', () {
       expect(
-        validate(
-          agent: 'claude_code',
-          maxCostUsd: '5',
-          args: const ['--max-budget-usd', '10'],
-        ),
+        validate(envEntries: const [('LD_PRELOAD', '/tmp/a.so')]),
         isNotNull,
       );
       expect(
-        validate(
-          agent: 'claude_code',
-          maxTurns: '20',
-          args: const ['--max-turns=30'],
-        ),
+        validate(envEntries: const [('DYLD_INSERT_LIBRARIES', '/tmp/a.dylib')]),
         isNotNull,
       );
-      // No conflict when budget cap field is empty.
       expect(
-        validate(
+        validate(envEntries: const [('NODE_OPTIONS', '--inspect')]),
+        isNotNull,
+      );
+      expect(validate(envEntries: const [('CLAUDECODE', '1')]), isNotNull);
+      expect(
+        validate(envEntries: const [('NEW_SECRET', kProfileEnvMask)]),
+        isNotNull,
+      );
+      // Saved key with mask placeholder is accepted when listed in savedEnvKeys.
+      expect(
+        validateExecutorForm(
+          id: 'claude-prod',
           agent: 'claude_code',
-          args: const ['--max-budget-usd', '10', '--max-turns', '30'],
+          providerName: 'anthropic',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          existingIds: const {},
+          envEntries: const [(key: 'SAVED_KEY', value: kProfileEnvMask)],
+          savedEnvKeys: const {'SAVED_KEY'},
         ),
         isNull,
       );
@@ -322,6 +375,71 @@ void main() {
       expect(savedProfile!.maxTurns, 50);
       expect(savedProfile!.env, {'CUSTOM_TOKEN': kProfileEnvMask});
     });
+
+    testWidgets(
+      'keeps saved env value empty with hint, disables reveal until edited, replaces cleanly, and shows env count in header',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        FleetProfileView? savedProfile;
+        final existing = FleetProfileView(
+          id: 'codex-existing',
+          agent: 'codex',
+          providerName: 'openai',
+          providerKind: 'approved_saas',
+          satisfies: const ['coder.high'],
+          capabilities: const ['tools:write'],
+          env: const {'OPENAI_API_KEY': kProfileEnvMask},
+        );
+
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            ExecutorEditorCard(
+              gov: GovernanceState(profiles: [existing]),
+              initialProfile: existing,
+              onCancel: () {},
+              onSave: (profile, _) => savedProfile = profile,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Codex shows cost cap hint and collapsed Advanced Settings header shows env count.
+        expect(find.text('仅 Claude Code / pi 生效（Codex 不上报费用）'), findsOneWidget);
+        expect(find.textContaining('环境变量（1 项）'), findsOneWidget);
+
+        // Expand Advanced Settings.
+        await tester.tap(
+          find.byKey(const Key('shell.executors.advancedToggle')),
+        );
+        await tester.pumpAndSettle();
+
+        // Saved secret field must start empty with saved hint (never pre-filled with bullets).
+        final valueField = tester.widget<FTextField>(
+          find.byKey(const Key('shell.executors.envValue.0')),
+        );
+        expect(valueField.hint, '已保存（留空保持不变）');
+        expect(find.text(kProfileEnvMask), findsNothing);
+
+        // Entering a new value replaces cleanly without prefixing bullets.
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.envValue.0')),
+          'sk-fresh-secret',
+        );
+        await tester.pumpAndSettle();
+
+        final saveButton = find.byKey(const Key('shell.executors.saveButton'));
+        await tester.ensureVisible(saveButton);
+        await tester.tap(saveButton);
+        await tester.pumpAndSettle();
+
+        expect(savedProfile, isNotNull);
+        expect(savedProfile!.env, {'OPENAI_API_KEY': 'sk-fresh-secret'});
+      },
+    );
   });
 
   group('ExecutorCard widget', () {
@@ -366,5 +484,32 @@ void main() {
         expect(find.textContaining('proxy.local'), findsNothing);
       },
     );
+
+    testWidgets('preserves sub-cent precision for small maxCostUsd caps', (
+      tester,
+    ) async {
+      final profile = FleetProfileView(
+        id: 'claude-micro',
+        agent: 'claude_code',
+        providerName: 'anthropic',
+        providerKind: 'approved_saas',
+        satisfies: const ['coder.high'],
+        maxCostUsd: 0.001,
+      );
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          ExecutorCard(
+            profile: profile,
+            isAdmin: false,
+            onEdit: () {},
+            onDelete: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('费用上限：\$0.001'), findsOneWidget);
+    });
   });
 }

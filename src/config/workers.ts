@@ -1,5 +1,5 @@
 // workers.yaml configuration schema, YAML load/save, and ProfileInfo mapping (zero adapter/runtime dependencies).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
@@ -259,5 +259,10 @@ export function saveRunnerProfiles(
     doc.workspace = { root: fallbackWorkRoot ?? join(dirname(path), 'work') }
   }
   doc.profiles = serializedProfiles
-  writeFileSync(path, stringify(doc))
+  writeFileSync(path, stringify(doc), { mode: 0o600 })
+  try {
+    chmodSync(path, 0o600)
+  } catch {
+    // Ignore on filesystems without POSIX modes.
+  }
 }

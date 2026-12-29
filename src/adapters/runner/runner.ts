@@ -131,6 +131,8 @@ export class Runner implements Executor {
   prepare?: string
   cancelled = false
   events?: ExecutorEvents
+  // Last observed cumulative session cost per session ref (used to compute per-run delta on --resume).
+  private sessionCostBaselines = new Map<string, number>()
 
   constructor(opts: RunnerOptions) {
     this.agents = opts.agents ?? {}
@@ -514,8 +516,29 @@ export class Runner implements Executor {
         const activeProfile = this.profiles?.find((p) => p.id === entry.profile)
         const maxCostUsd = activeProfile?.maxCostUsd
         const maxTurns = activeProfile?.maxTurns
+        const baselineCostUsd = spec.resumeRef
+          ? (this.sessionCostBaselines.get(spec.resumeRef) ?? 0)
+          : 0
         let turns = 0
         let sawUsageInTurn = false
+        let currentSessionRef = handle.ref
+        const effectiveRunCostUsd = (u: RunSummary['usage']): number | undefined => {
+          if (u?.costUsd === undefined) return undefined
+          return u.cumulative ? Math.max(0, u.costUsd - baselineCostUsd) : u.costUsd
+        }
+        const enforceBudget = async (nextTurns = turns): Promise<boolean> => {
+          const budgetError = checkBudgetExceeded({
+            profileId: entry.profile,
+            costUsd: effectiveRunCostUsd(usage),
+            maxCostUsd,
+            turns: nextTurns,
+            maxTurns,
+          })
+          if (!budgetError) return false
+          await entry.agent.cancel(handle)
+          outcome = { reason: 'error', kind: 'environment', message: budgetError }
+          return true
+        }
         for await (const ev of entry.agent.events(handle)) {
           if (stopped()) return
           // `session` init frames (e.g. Claude `system/init`, Codex `thread.started`) arrive before
@@ -525,44 +548,45 @@ export class Runner implements Executor {
             firstEventAt = Date.now()
             sink.accepted(spec.assignmentId)
           }
-          if (ev.type === 'session')
+          if (ev.type === 'session') {
+            currentSessionRef = ev.ref
             sink.started(spec.assignmentId, ev.ref, who, { archive: archive.dir })
-          else if (ev.type === 'usage') {
+          } else if (ev.type === 'usage') {
             usage = addUsage(usage, ev)
-            turns += 1
-            sawUsageInTurn = true
-            const budgetError = checkBudgetExceeded({
-              profileId: entry.profile,
-              costUsd: usage?.costUsd,
-              maxCostUsd,
-              turns,
-              maxTurns,
-            })
-            if (budgetError) {
-              await entry.agent.cancel(handle)
-              outcome = { reason: 'error', kind: 'environment', message: budgetError }
-              break
+            if (!ev.repair && archive.repairs === 0) {
+              turns = ev.turns !== undefined ? Math.max(turns, ev.turns) : turns + 1
+              sawUsageInTurn = true
             }
+            if (await enforceBudget()) break
+          } else if (ev.type === 'report') {
+            // Evaluate budget before delivering the report to Hub so budget-exceeded runs never
+            // race with `sink.report()`.
+            if (!sawUsageInTurn && turns === 0 && archive.repairs === 0) {
+              turns = 1
+              sawUsageInTurn = true
+            }
+            if (await enforceBudget()) break
+            const { type: _, ...report } = ev
+            sink.report(spec.assignmentId, report)
           } else if (ev.type === 'turn_end') {
-            if (!sawUsageInTurn) {
+            if (!sawUsageInTurn && turns === 0 && archive.repairs === 0) {
               turns += 1
             }
             sawUsageInTurn = false
-            const budgetError = checkBudgetExceeded({
-              profileId: entry.profile,
-              costUsd: usage?.costUsd,
-              maxCostUsd,
-              turns,
-              maxTurns,
-            })
-            if (budgetError) {
-              await entry.agent.cancel(handle)
-              outcome = { reason: 'error', kind: 'environment', message: budgetError }
-              break
-            }
-          } else if (ev.type === 'report') {
-            const { type: _, ...report } = ev
-            sink.report(spec.assignmentId, report)
+            if (await enforceBudget()) break
+          } else if (
+            archive.repairs === 0 &&
+            maxTurns !== undefined &&
+            turns >= maxTurns &&
+            (ev.type === 'thinking' ||
+              ev.type === 'text' ||
+              ev.type === 'tool' ||
+              ev.type === 'tool_result' ||
+              ev.type === 'todo')
+          ) {
+            // A non-repair work event after `maxTurns` completed turns means the agent is starting
+            // turn `maxTurns + 1`; cancel immediately before that extra turn runs and bills.
+            if (await enforceBudget(turns + 1)) break
           } else if (ev.type === 'thinking') {
             const thinkingText =
               !redactVerbose && ev.text
@@ -676,6 +700,16 @@ export class Runner implements Executor {
               message: ev.message,
               kind: ev.kind ?? 'transient',
               retryAt: ev.retryAt,
+            }
+          }
+        }
+        if (usage?.cumulative && usage.costUsd !== undefined) {
+          const ref = currentSessionRef || handle.ref
+          if (ref) {
+            this.sessionCostBaselines.set(ref, usage.costUsd)
+            if (this.sessionCostBaselines.size > 500) {
+              const oldest = this.sessionCostBaselines.keys().next().value
+              if (oldest !== undefined) this.sessionCostBaselines.delete(oldest)
             }
           }
         }
