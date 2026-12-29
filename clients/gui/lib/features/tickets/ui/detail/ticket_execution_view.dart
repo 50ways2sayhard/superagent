@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
@@ -776,33 +777,31 @@ class _ModePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(6),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: pillKey,
-          onTap: onTap,
+    return CompactInteractiveChip(
+      key: pillKey,
+      onTap: onTap,
+      selected: active,
+      semanticLabel: label,
+      borderRadius: BorderRadius.circular(6),
+      builder: (context, hovered, _) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: active
+              ? tokens.active
+              : hovered
+              ? tokens.hover
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: active ? tokens.active : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: active ? tokens.borderFocus : tokens.hairline,
-              ),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: active ? tokens.textPrimary : tokens.textSecondary,
-              ),
-            ),
+          border: Border.all(
+            color: active ? tokens.borderFocus : tokens.hairline,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+            color: active ? tokens.textPrimary : tokens.textSecondary,
           ),
         ),
       ),

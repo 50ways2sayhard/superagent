@@ -7,6 +7,7 @@ import '../../plans/state/plans_bloc.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
 
 /// Compact, collapsible drawer strip directly above the Main Session composer
@@ -160,17 +161,23 @@ class _ActivePlansComposerStripState extends State<ActivePlansComposerStrip> {
                   ),
                   if (overflowCount > 0) ...[
                     const SizedBox(width: 6),
-                    InkWell(
+                    CompactInteractiveChip(
                       key: const Key('shell.composer.activePlans.more'),
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusXs,
                       ),
-                      hoverColor: tokens.active,
+                      semanticLabel: '还有 $overflowCount 个进行中计划 · 查看全部',
                       onTap: widget.onOpenAllPlans,
-                      child: Padding(
+                      builder: (context, hovered, _) => Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
                           vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: hovered ? tokens.active : Colors.transparent,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,

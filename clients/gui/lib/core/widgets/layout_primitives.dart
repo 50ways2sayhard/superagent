@@ -52,6 +52,101 @@ class MinTargetBox extends StatelessWidget {
   }
 }
 
+/// Shared compact interactive chip/link/button primitive that composes
+/// [FocusableInteractiveControl] with [MinTargetBox].
+///
+/// Keeps compact visual pills, breadcrumbs, and icon buttons visually tight
+/// while enforcing a minimum 24x24 logical pixel hit target (WCAG 2.2 SC 2.5.8
+/// Level AA), keyboard activation (SC 2.1.1), focus ring visibility (SC 2.4.7),
+/// and accessible semantics (SC 4.1.2).
+class CompactInteractiveChip extends StatelessWidget {
+  final VoidCallback? onTap;
+  final bool enabled;
+  final FocusNode? focusNode;
+  final bool autofocus;
+  final double minSize;
+  final AlignmentGeometry alignment;
+  final HitTestBehavior behavior;
+  final MouseCursor? mouseCursor;
+  final MouseCursor disabledMouseCursor;
+  final BorderRadius? borderRadius;
+  final BoxShape shape;
+  final bool showFocusRing;
+  final Color? focusRingColor;
+  final bool button;
+  final bool? selected;
+  final bool? expanded;
+  final String? semanticLabel;
+  final String? semanticHint;
+  final bool? excludeSemantics;
+  final ValueChanged<bool>? onHoverChanged;
+  final ValueChanged<bool>? onFocusChanged;
+  final Widget? child;
+  final Widget Function(BuildContext context, bool hovered, bool focused)?
+  builder;
+
+  const CompactInteractiveChip({
+    super.key,
+    required this.onTap,
+    this.enabled = true,
+    this.focusNode,
+    this.autofocus = false,
+    this.minSize = AppVisualTokens.minTargetSize,
+    this.alignment = Alignment.center,
+    this.behavior = HitTestBehavior.opaque,
+    this.mouseCursor,
+    this.disabledMouseCursor = SystemMouseCursors.basic,
+    this.borderRadius,
+    this.shape = BoxShape.rectangle,
+    this.showFocusRing = true,
+    this.focusRingColor,
+    this.button = true,
+    this.selected,
+    this.expanded,
+    this.semanticLabel,
+    this.semanticHint,
+    this.excludeSemantics,
+    this.onHoverChanged,
+    this.onFocusChanged,
+    this.child,
+    this.builder,
+  }) : assert(
+         child != null || builder != null,
+         'CompactInteractiveChip requires either child or builder.',
+       );
+
+  @override
+  Widget build(BuildContext context) {
+    return FocusableInteractiveControl(
+      onTap: onTap,
+      enabled: enabled,
+      focusNode: focusNode,
+      autofocus: autofocus,
+      behavior: behavior,
+      mouseCursor: mouseCursor,
+      disabledMouseCursor: disabledMouseCursor,
+      borderRadius: borderRadius,
+      shape: shape,
+      showFocusRing: showFocusRing,
+      focusRingColor: focusRingColor,
+      button: button,
+      selected: selected,
+      expanded: expanded,
+      semanticLabel: semanticLabel,
+      semanticHint: semanticHint,
+      excludeSemantics: excludeSemantics,
+      onHoverChanged: onHoverChanged,
+      onFocusChanged: onFocusChanged,
+      builder: (context, hovered, focused) => MinTargetBox(
+        minSize: minSize,
+        alignment: alignment,
+        behavior: behavior,
+        child: builder?.call(context, hovered, focused) ?? child!,
+      ),
+    );
+  }
+}
+
 /// Collapsible slot for the left sidebar that animates its width between
 /// [width] and 0, so the center stage (header + content) slides smoothly
 /// instead of jumping when the sidebar is toggled. The pane stays mounted

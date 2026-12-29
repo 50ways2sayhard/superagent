@@ -12,8 +12,8 @@ import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
-import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/role_avatar.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
@@ -413,7 +413,7 @@ class _PlanRefChip extends StatelessWidget {
 
     return AppTooltip(
       message: '计划：$label（${planMeta.statusLabel}）',
-      child: FocusableInteractiveControl(
+      child: CompactInteractiveChip(
         key: Key('shell.ticketTile.plan.$ticketId'),
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         semanticLabel: '计划：$label',

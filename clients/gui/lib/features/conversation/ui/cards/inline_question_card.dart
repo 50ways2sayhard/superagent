@@ -18,6 +18,7 @@ import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/formatting.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/quote_intent_scope.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import 'question_context_block.dart';
@@ -1260,31 +1261,30 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
 
     Widget scopeChip(String kind, String label) {
       final active = selectedKind == kind;
-      return Material(
-        type: MaterialType.transparency,
+      return CompactInteractiveChip(
+        key: Key('shell.questionCard.rememberScope.${card.questionId}.$kind'),
+        enabled: !_submitting,
+        selected: active,
+        semanticLabel: label,
         borderRadius: BorderRadius.circular(6),
-        child: InkWell(
-          key: Key('shell.questionCard.rememberScope.${card.questionId}.$kind'),
-          borderRadius: BorderRadius.circular(6),
-          onTap: _submitting
-              ? null
-              : () => setState(() => _rememberScopeKind = kind),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: active ? tokens.hover : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: active ? tokens.textSecondary : tokens.borderSubtle,
-              ),
+        onTap: _submitting
+            ? null
+            : () => setState(() => _rememberScopeKind = kind),
+        builder: (context, hovered, _) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: active || hovered ? tokens.hover : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: active ? tokens.textSecondary : tokens.borderSubtle,
             ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                color: active ? tokens.textPrimary : tokens.textSecondary,
-              ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              color: active ? tokens.textPrimary : tokens.textSecondary,
             ),
           ),
         ),
@@ -1301,62 +1301,60 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Material(
-                type: MaterialType.transparency,
+              CompactInteractiveChip(
+                key: Key(
+                  'shell.questionCard.rememberToggle.${card.questionId}',
+                ),
+                enabled: !_submitting,
+                selected: _rememberEnabled,
+                semanticLabel: '记住偏好',
                 borderRadius: BorderRadius.circular(6),
-                child: InkWell(
-                  key: Key(
-                    'shell.questionCard.rememberToggle.${card.questionId}',
+                onTap: _submitting
+                    ? null
+                    : () =>
+                          setState(() => _rememberEnabled = !_rememberEnabled),
+                builder: (context, hovered, _) => Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
                   ),
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: _submitting
-                      ? null
-                      : () => setState(
-                          () => _rememberEnabled = !_rememberEnabled,
-                        ),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
+                  decoration: BoxDecoration(
+                    color: _rememberEnabled || hovered
+                        ? tokens.hover
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
                       color: _rememberEnabled
-                          ? tokens.hover
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: _rememberEnabled
-                            ? tokens.textSecondary
-                            : tokens.borderSubtle,
-                      ),
+                          ? tokens.textSecondary
+                          : tokens.borderSubtle,
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _rememberEnabled
-                              ? FLucideIcons.bookmarkCheck
-                              : FLucideIcons.bookmark,
-                          size: 12.5,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _rememberEnabled
+                            ? FLucideIcons.bookmarkCheck
+                            : FLucideIcons.bookmark,
+                        size: 12.5,
+                        color: _rememberEnabled
+                            ? tokens.textPrimary
+                            : tokens.textTertiary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '记住偏好',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: _rememberEnabled
+                              ? FontWeight.w600
+                              : FontWeight.w400,
                           color: _rememberEnabled
                               ? tokens.textPrimary
-                              : tokens.textTertiary,
+                              : tokens.textSecondary,
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '记住偏好',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: _rememberEnabled
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: _rememberEnabled
-                                ? tokens.textPrimary
-                                : tokens.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),

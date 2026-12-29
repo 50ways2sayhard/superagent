@@ -14,6 +14,7 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../state/ticket_detail_bloc.dart';
 
@@ -700,48 +701,42 @@ class _StreamChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(6),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: chipKey,
-          onTap: onTap,
+    return CompactInteractiveChip(
+      key: chipKey,
+      onTap: onTap,
+      selected: active,
+      semanticLabel: label,
+      borderRadius: BorderRadius.circular(6),
+      builder: (context, hovered, _) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: active || hovered ? tokens.active : tokens.hover,
           borderRadius: BorderRadius.circular(6),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: active ? tokens.active : tokens.hover,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: active ? tokens.borderFocus : tokens.hairline,
+          border: Border.all(
+            color: active ? tokens.borderFocus : tokens.hairline,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (live) ...[
+              const StatusIcon(
+                tone: StatusTone.live,
+                live: true,
+                size: 10,
+                slotSize: 10,
+              ),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                color: active ? tokens.textPrimary : tokens.textSecondary,
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (live) ...[
-                  const StatusIcon(
-                    tone: StatusTone.live,
-                    live: true,
-                    size: 10,
-                    slotSize: 10,
-                  ),
-                  const SizedBox(width: 4),
-                ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active ? tokens.textPrimary : tokens.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          ],
         ),
       ),
     );

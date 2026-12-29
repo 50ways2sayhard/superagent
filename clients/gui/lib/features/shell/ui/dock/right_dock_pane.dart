@@ -66,7 +66,7 @@ class RightDockPane extends StatelessWidget {
                 Expanded(
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 4, 0),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [

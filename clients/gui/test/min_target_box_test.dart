@@ -4,27 +4,46 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
+import 'package:superagent_gui/core/models/composer_reply_target.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/pasteboard_images.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/search/structured_search_query.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/editorial_card_primitives.dart';
 import 'package:superagent_gui/core/widgets/layout_primitives.dart';
+import 'package:superagent_gui/core/widgets/mermaid_code_block.dart';
+import 'package:superagent_gui/core/widgets/structured_search_bar.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/conversation/ui/cards/inline_question_card.dart';
+import 'package:superagent_gui/features/conversation/ui/child_report_receipt_tile.dart';
+import 'package:superagent_gui/features/conversation/ui/conversation_minimap.dart';
+import 'package:superagent_gui/features/conversation/ui/main_session_progress.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
+import 'package:superagent_gui/features/main_session/ui/active_plans_composer_strip.dart';
+import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
+import 'package:superagent_gui/features/plans/ui/plan_conversation_tab.dart';
 import 'package:superagent_gui/features/plans/ui/plan_metadata_strip.dart';
 import 'package:superagent_gui/features/plans/ui/plan_steps_graph.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/center/composer_mentions.dart';
 import 'package:superagent_gui/features/shell/ui/center/project_mention.dart';
+import 'package:superagent_gui/features/shell/ui/center/workbench_composer.dart';
+import 'package:superagent_gui/features/shell/ui/dialogs/directory_picker_dialog.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/ticket_execution_view.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/worker_stream_tab.dart';
+import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart';
 
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
@@ -574,6 +593,1090 @@ void main() {
           tester.getRect(restartFinder),
           'shell.terminal.clearButton',
           'shell.terminal.restartButton',
+        );
+      },
+    );
+  });
+
+  group('CompactInteractiveChip primitive', () {
+    testWidgets(
+      'enforces 24x24 hit target, captures corner taps, and activates via keyboard',
+      (tester) async {
+        var taps = 0;
+        final focusNode = FocusNode();
+        addTearDown(focusNode.dispose);
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            CompactInteractiveChip(
+              key: const Key('compact.chip'),
+              focusNode: focusNode,
+              semanticLabel: 'Compact chip',
+              onTap: () => taps++,
+              child: const SizedBox(
+                key: Key('compact.inner'),
+                width: 12,
+                height: 12,
+              ),
+            ),
+          ),
+        );
+
+        final outerRect = tester.getRect(find.byKey(const Key('compact.chip')));
+        final innerRect = tester.getRect(
+          find.byKey(const Key('compact.inner')),
+        );
+        expect(outerRect.width, greaterThanOrEqualTo(24.0));
+        expect(outerRect.height, greaterThanOrEqualTo(24.0));
+        expect(innerRect.center, outerRect.center);
+
+        await tester.tapAt(outerRect.topLeft + const Offset(2, 2));
+        expect(taps, 1);
+
+        focusNode.requestFocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(taps, 2);
+      },
+    );
+  });
+
+  group('Remediated 24x24 controls across core & feature widgets', () {
+    testWidgets(
+      'ConversationMinimap turn dots are >= 24x24 and non-overlapping',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapTestApp(
+            ConversationMinimap(
+              turns: [
+                MinimapTurn(
+                  id: 't1',
+                  targetId: 'msg:1',
+                  entryIndex: 0,
+                  totalEntries: 3,
+                  turnNumber: 1,
+                  totalTurns: 3,
+                  promptPreview: 'First turn',
+                  onTap: () {},
+                ),
+                MinimapTurn(
+                  id: 't2',
+                  targetId: 'msg:2',
+                  entryIndex: 1,
+                  totalEntries: 3,
+                  turnNumber: 2,
+                  totalTurns: 3,
+                  promptPreview: 'Second turn',
+                  onTap: () {},
+                ),
+                MinimapTurn(
+                  id: 't3',
+                  targetId: 'msg:3',
+                  entryIndex: 2,
+                  totalEntries: 3,
+                  turnNumber: 3,
+                  totalTurns: 3,
+                  promptPreview: 'Third turn',
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final keys = [
+          'shell.conversation.minimap.t1',
+          'shell.conversation.minimap.t2',
+          'shell.conversation.minimap.t3',
+        ];
+        final rects = <Rect>[];
+        for (final k in keys) {
+          final finder = find.byKey(Key(k));
+          _expectMinTarget(tester, finder, k);
+          rects.add(tester.getRect(finder));
+        }
+        for (var i = 0; i < rects.length - 1; i++) {
+          _expectNonOverlapping(rects[i], rects[i + 1], keys[i], keys[i + 1]);
+        }
+      },
+    );
+
+    testWidgets('ChildReportReceiptTile open-ticket icon button is >= 24x24', (
+      tester,
+    ) async {
+      const item = ConversationItemView(
+        id: 42,
+        speaker: 'agent',
+        author: 'coder',
+        role: 'coder',
+        ticketId: 'T-1',
+        text: 'Done implementing changes.',
+        at: 1700000000000,
+      );
+      await tester.pumpWidget(
+        _wrapTestApp(
+          SizedBox(
+            width: 480,
+            child: ChildReportReceiptTile(
+              item: item,
+              stepKey: 'S1',
+              stepTitle: 'Implement feature',
+              onOpenTicket: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      _expectMinTarget(
+        tester,
+        find.byKey(const Key('plans.detail.conversation.ticketChip.42')),
+        'ChildReportReceiptTile open-ticket button',
+      );
+    });
+
+    testWidgets(
+      'StructuredSearchBar clear, filter toggle, popover clear-all, and chip edit/remove are >= 24x24 and non-overlapping',
+      (tester) async {
+        final schema = StructuredSearchSchema(
+          qualifiers: const [
+            StructuredQualifierSpec(
+              key: 'status',
+              label: '状态',
+              description: '按状态筛选',
+            ),
+          ],
+        );
+
+        var query = 'status:open ';
+        await tester.pumpWidget(
+          _wrapTestApp(
+            SizedBox(
+              width: 480,
+              child: StatefulBuilder(
+                builder: (context, setState) => StructuredSearchBar(
+                  query: query,
+                  schema: schema,
+                  facets: const StructuredSearchFacets(
+                    byKey: {
+                      'status': [
+                        StructuredFacetValue(
+                          value: 'open',
+                          label: '进行中',
+                          count: 3,
+                        ),
+                        StructuredFacetValue(
+                          value: 'closed',
+                          label: '已关闭',
+                          count: 1,
+                        ),
+                      ],
+                    },
+                  ),
+                  fieldKey: const Key('search.field'),
+                  clearButtonKey: const Key('search.clear'),
+                  filterToggleKey: const Key('search.filter'),
+                  chipKeyPrefix: 'search.chip',
+                  onQueryChanged: (next) => setState(() => query = next),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final clearFinder = find.byKey(const Key('search.clear'));
+        final filterFinder = find.byKey(const Key('search.filter'));
+        _expectMinTarget(tester, clearFinder, 'StructuredSearchBar clear');
+        _expectMinTarget(
+          tester,
+          filterFinder,
+          'StructuredSearchBar filterToggle',
+        );
+        _expectNonOverlapping(
+          tester.getRect(clearFinder),
+          tester.getRect(filterFinder),
+          'search.clear',
+          'search.filter',
+        );
+
+        final chipEditFinder = find.byKey(
+          const Key('search.chip.status:open.edit'),
+        );
+        final chipRemoveFinder = find.byKey(
+          const Key('search.chip.status:open.remove'),
+        );
+        _expectMinTarget(
+          tester,
+          chipEditFinder,
+          'StructuredSearchBar chip edit',
+        );
+        _expectMinTarget(
+          tester,
+          chipRemoveFinder,
+          'StructuredSearchBar chip remove',
+        );
+        _expectNonOverlapping(
+          tester.getRect(chipEditFinder),
+          tester.getRect(chipRemoveFinder),
+          'search.chip.status:open.edit',
+          'search.chip.status:open.remove',
+        );
+        // Inner hover containers must fill the full >= 24px height of the
+        // outer capsule without leaving empty top/bottom bands.
+        final editInnerContainer = find
+            .descendant(of: chipEditFinder, matching: find.byType(Container))
+            .first;
+        final removeInnerContainer = find
+            .descendant(of: chipRemoveFinder, matching: find.byType(Container))
+            .first;
+        expect(
+          tester.getSize(editInnerContainer).height,
+          greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+          reason: 'StructuredSearchBar chip edit inner Container height < 24',
+        );
+        expect(
+          tester.getSize(removeInnerContainer).height,
+          greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+          reason: 'StructuredSearchBar chip remove inner Container height < 24',
+        );
+
+        // Open filter popover and verify popover clear-all link.
+        await tester.tap(filterFinder);
+        await tester.pumpAndSettle();
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('structuredSearch.popoverClearAll')),
+          'StructuredSearchBar popover clear-all',
+        );
+      },
+    );
+
+    testWidgets(
+      'MermaidCodeBlock fullscreen zoom buttons are >= 24x24 and non-overlapping',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const SizedBox(
+              width: 600,
+              child: MermaidCodeBlock(
+                source: 'graph TD\n  A[Start] --> B[End]',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('markdown.mermaid.expand')));
+        await tester.pumpAndSettle();
+
+        final keys = [
+          'markdown.mermaid.fullscreen.zoomOut',
+          'markdown.mermaid.fullscreen.zoomReset',
+          'markdown.mermaid.fullscreen.zoomIn',
+          'markdown.mermaid.fullscreen.zoomFit',
+        ];
+        final rects = <String, Rect>{};
+        for (final k in keys) {
+          final finder = find.byKey(Key(k));
+          _expectMinTarget(tester, finder, k);
+          rects[k] = tester.getRect(finder);
+        }
+        for (var i = 0; i < keys.length; i++) {
+          for (var j = i + 1; j < keys.length; j++) {
+            _expectNonOverlapping(
+              rects[keys[i]]!,
+              rects[keys[j]]!,
+              keys[i],
+              keys[j],
+            );
+          }
+        }
+      },
+    );
+
+    testWidgets('ActivePlansComposerStrip overflow link is >= 24x24', (
+      tester,
+    ) async {
+      final plans = [
+        for (var i = 1; i <= 5; i++)
+          PlanDetailView(
+            id: i,
+            slug: 'plan-$i',
+            title: 'Plan $i',
+            summary: 'Summary $i',
+            status: PlanStatus.executing,
+            project: 'demo',
+          ),
+      ];
+      await tester.pumpWidget(
+        _wrapTestApp(
+          SizedBox(
+            width: 640,
+            child: ActivePlansComposerStrip(
+              plans: PlansState(plans: plans),
+              onCitePlan: (_) {},
+              onOpenPlan: (_) {},
+              onOpenAllPlans: () {},
+              onAcceptPlan: (_) {},
+              onExecutePlan: (_) {},
+              onStartBacklog: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      _expectMinTarget(
+        tester,
+        find.byKey(const Key('shell.composer.activePlans.more')),
+        'ActivePlansComposerStrip more link',
+      );
+    });
+
+    testWidgets(
+      'DirectoryPickerDialog breadcrumbs are >= 24x24 and non-overlapping',
+      (tester) async {
+        tester.view.physicalSize = const Size(1000, 700);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Builder(
+              builder: (context) => FButton(
+                onPress: () {
+                  showDirectoryPickerDialog(
+                    context: context,
+                    initialPath: '/Users/alice/workspace/superagent',
+                    listDirectories: ({path, showHidden = false}) async =>
+                        const DirectoryListingView(
+                          path: '/Users/alice/workspace/superagent',
+                          home: '/Users/alice',
+                          parent: '/Users/alice/workspace',
+                          entries: [],
+                        ),
+                  );
+                },
+                child: const Text('Open Picker'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open Picker'));
+        await tester.pumpAndSettle();
+
+        final b0 = find.byKey(const Key('shell.dirPicker.breadcrumb.0'));
+        final b1 = find.byKey(const Key('shell.dirPicker.breadcrumb.1'));
+        final b2 = find.byKey(const Key('shell.dirPicker.breadcrumb.2'));
+        _expectMinTarget(tester, b0, 'dirPicker breadcrumb 0');
+        _expectMinTarget(tester, b1, 'dirPicker breadcrumb 1');
+        _expectMinTarget(tester, b2, 'dirPicker breadcrumb 2');
+        _expectNonOverlapping(
+          tester.getRect(b0),
+          tester.getRect(b1),
+          'breadcrumb.0',
+          'breadcrumb.1',
+        );
+        _expectNonOverlapping(
+          tester.getRect(b1),
+          tester.getRect(b2),
+          'breadcrumb.1',
+          'breadcrumb.2',
+        );
+      },
+    );
+
+    testWidgets('MainSessionProgressView settled toggle is >= 24x24', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrapTestApp(
+          SizedBox(
+            width: 480,
+            child: MainSessionProgressView(
+              scopeKey: 'turn-1',
+              live: false,
+              hasFinalReply: true,
+              emptyLiveLabel: 'working',
+              activities: const [
+                TicketActivity(
+                  id: 1,
+                  assignmentId: 'a1',
+                  kind: 'tool_use',
+                  text: 'read_file',
+                  at: 1700000000000,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      _expectMinTarget(
+        tester,
+        find.byKey(const Key('shell.routerProgress.toggle.turn-1')),
+        'MainSessionProgressView toggle',
+      );
+    });
+
+    testWidgets(
+      'InlineQuestionCard rememberToggle and rememberScope chips are >= 24x24 and non-overlapping',
+      (tester) async {
+        const card = QuestionCardMeta(
+          questionId: 'Q-1',
+          callerKind: 'role',
+          role: 'coder',
+          ticketId: 'T-1',
+          title: 'Choose direction',
+          status: 'pending',
+          questions: [
+            QuestionItemMeta(
+              id: 'q1',
+              prompt: 'Proceed?',
+              options: [QuestionOptionMeta(key: 'A', label: 'Yes')],
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const SizedBox(width: 520, child: InlineQuestionCard(card: card)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final toggleFinder = find.byKey(
+          const Key('shell.questionCard.rememberToggle.Q-1'),
+        );
+        _expectMinTarget(tester, toggleFinder, 'rememberToggle');
+
+        await tester.tap(toggleFinder);
+        await tester.pumpAndSettle();
+
+        final roleScope = find.byKey(
+          const Key('shell.questionCard.rememberScope.Q-1.role'),
+        );
+        final globalScope = find.byKey(
+          const Key('shell.questionCard.rememberScope.Q-1.global'),
+        );
+        _expectMinTarget(tester, roleScope, 'rememberScope.role');
+        _expectMinTarget(tester, globalScope, 'rememberScope.global');
+        _expectNonOverlapping(
+          tester.getRect(toggleFinder),
+          tester.getRect(roleScope),
+          'rememberToggle',
+          'rememberScope.role',
+        );
+        _expectNonOverlapping(
+          tester.getRect(roleScope),
+          tester.getRect(globalScope),
+          'rememberScope.role',
+          'rememberScope.global',
+        );
+      },
+    );
+
+    testWidgets(
+      'TicketExecutionView _ModePill and WorkerStreamTab _StreamChip are >= 24x24 and non-overlapping',
+      (tester) async {
+        const ticket = TicketSummary(
+          id: 'T-1',
+          shortName: 'T-1',
+          title: 'Test ticket',
+          role: 'coder',
+          phase: TicketPhase.working,
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+        );
+        const detail = TicketDetailState(
+          openTicketId: 'T-1',
+          activity: [
+            TicketActivity(
+              id: 1,
+              assignmentId: 'a1',
+              kind: 'tool_use',
+              text: 'run_tests',
+              at: 1700000000000,
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const SizedBox(
+              width: 720,
+              height: 520,
+              child: TicketExecutionView(
+                ticket: ticket,
+                detail: detail,
+                gov: GovernanceState(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final modeKeys = [
+          'shell.execution.mode.live',
+          'shell.execution.mode.raw',
+          'shell.execution.mode.diagnostics',
+        ];
+        final modeRects = <Rect>[];
+        for (final k in modeKeys) {
+          final f = find.byKey(Key(k));
+          _expectMinTarget(tester, f, k);
+          modeRects.add(tester.getRect(f));
+        }
+        for (var i = 0; i < modeRects.length - 1; i++) {
+          _expectNonOverlapping(
+            modeRects[i],
+            modeRects[i + 1],
+            modeKeys[i],
+            modeKeys[i + 1],
+          );
+        }
+
+        final filterAll = find.byKey(const Key('shell.execution.filter.all'));
+        final filterKey = find.byKey(const Key('shell.execution.filter.key'));
+        _expectMinTarget(tester, filterAll, 'shell.execution.filter.all');
+        _expectMinTarget(tester, filterKey, 'shell.execution.filter.key');
+        _expectNonOverlapping(
+          tester.getRect(filterAll),
+          tester.getRect(filterKey),
+          'shell.execution.filter.all',
+          'shell.execution.filter.key',
+        );
+
+        // Verify WorkerStreamTab _StreamChip filter pills.
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final storage = ConnectionStorage(prefs);
+        final fake = FakeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+        );
+        addTearDown(() {
+          detailBloc.close();
+          boardCubit.close();
+          conn.close();
+        });
+        const streamDetail = TicketDetailState(
+          openTicketId: 'T-1',
+          trace: [
+            TraceEntryView(
+              seq: 1,
+              kind: 'assignment.started',
+              at: 1700000000000,
+              assignmentId: 'a1',
+              data: {'assignmentId': 'a1', 'role': 'coder'},
+            ),
+          ],
+          runStreams: {'a1': RunStreamState(assignmentId: 'a1', running: true)},
+        );
+        await tester.pumpWidget(
+          BlocProvider<TicketDetailBloc>.value(
+            value: detailBloc,
+            child: _wrapTestApp(
+              const SizedBox(
+                width: 720,
+                height: 520,
+                child: WorkerStreamTab(ticket: ticket, detail: streamDetail),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final streamKeys = [
+          'shell.execution.stream.filter.all',
+          'shell.execution.stream.filter.tool',
+          'shell.execution.stream.filter.text',
+          'shell.execution.stream.filter.thinking',
+          'shell.execution.stream.filter.stderr',
+        ];
+        final streamRects = <Rect>[];
+        for (final k in streamKeys) {
+          final f = find.byKey(Key(k));
+          _expectMinTarget(tester, f, k);
+          streamRects.add(tester.getRect(f));
+        }
+        for (var i = 0; i < streamRects.length - 1; i++) {
+          _expectNonOverlapping(
+            streamRects[i],
+            streamRects[i + 1],
+            streamKeys[i],
+            streamKeys[i + 1],
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'TicketListTile plan chip and PlanConversationTab ticketChip are >= 24x24',
+      (tester) async {
+        const plan = PlanDetailView(
+          id: 9,
+          slug: 'alpha-plan',
+          title: 'Alpha Plan',
+          summary: 'Summary',
+          status: PlanStatus.executing,
+          project: 'demo',
+        );
+        const ticket = TicketSummary(
+          id: 'T-9',
+          shortName: 'T-9',
+          title: 'Alpha task',
+          role: 'coder',
+          planId: 9,
+          phase: TicketPhase.working,
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+        );
+
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        final storage = ConnectionStorage(prefs);
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              name: 'demo',
+              kind: 'local',
+              path: '/tmp/demo',
+              ownerRole: 'coder',
+            ),
+          ],
+        )..currentPlans = const [plan];
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+          storage: storage,
+        );
+        final plansBloc = PlansBloc(connection: conn);
+        final boardCubit = TicketBoardCubit(connection: conn);
+        final layoutCubit = ShellLayoutCubit(storage: storage);
+        final govBloc = GovernanceBloc(connection: conn);
+        final detailBloc = TicketDetailBloc(
+          connection: conn,
+          board: boardCubit,
+        );
+        final mainSessionBloc = MainSessionBloc(
+          connection: conn,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        addTearDown(() {
+          detailBloc.close();
+          mainSessionBloc.close();
+          govBloc.close();
+          layoutCubit.close();
+          boardCubit.close();
+          plansBloc.close();
+          conn.close();
+        });
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<GovernanceBloc>.value(value: govBloc),
+              BlocProvider<MainSessionBloc>.value(value: mainSessionBloc),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+              BlocProvider<TicketBoardCubit>.value(value: boardCubit),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+            ],
+            child: _wrapTestApp(
+              SizedBox(
+                width: 420,
+                child: TicketListTile(
+                  ticket: ticket,
+                  selected: false,
+                  onTap: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.ticketTile.plan.T-9')),
+          'TicketListTile plan chip',
+        );
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<GovernanceBloc>.value(value: govBloc),
+              BlocProvider<MainSessionBloc>.value(value: mainSessionBloc),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+              BlocProvider<TicketBoardCubit>.value(value: boardCubit),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+            ],
+            child: _wrapTestApp(
+              SizedBox(
+                width: 640,
+                height: 600,
+                child: PlanConversationTab(
+                  plan: plan,
+                  gov: const GovernanceState(),
+                  items: const [
+                    ConversationItemView(
+                      id: 10,
+                      speaker: 'agent',
+                      author: 'coder',
+                      role: 'coder',
+                      ticketId: 'T-9',
+                      text: 'Updated implementation.',
+                      at: 1700000000000,
+                    ),
+                  ],
+                  loading: false,
+                  sending: false,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('plans.detail.conversation.ticketChip.10')),
+          'PlanConversationTab ticketChip',
+        );
+      },
+    );
+
+    testWidgets(
+      'Shell resize handles, header pills/toggles, composer scope pill & reply quote, and file browser controls are >= 24x24 and non-overlapping',
+      (tester) async {
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              name: 'demo',
+              kind: 'local',
+              path: '/tmp/demo',
+              ownerRole: 'coder',
+            ),
+            ProjectView(
+              name: 'other',
+              kind: 'local',
+              path: '/tmp/other',
+              ownerRole: 'coder',
+            ),
+          ],
+          initialTickets: const [
+            TicketSummary(
+              id: 'T-other',
+              shortName: 'T-other',
+              title: 'Needs decision in other project',
+              project: 'other',
+              role: 'coder',
+              phase: TicketPhase.personAnswer,
+              createdAt: 1700000000000,
+              updatedAt: 1700000000000,
+            ),
+          ],
+          initialConversation: [
+            for (var turn = 1; turn <= 4; turn++) ...[
+              ConversationItemView(
+                id: turn * 2 - 1,
+                speaker: 'person',
+                author: 'alice',
+                text: 'Turn $turn prompt for minimap check',
+                at: 1700000000000 + turn * 60000,
+              ),
+              ConversationItemView(
+                id: turn * 2,
+                speaker: 'router',
+                author: 'router',
+                text: 'Turn $turn response',
+                at: 1700000030000 + turn * 60000,
+              ),
+            ],
+          ],
+        );
+
+        final ctx = await _pumpConnectedShell(
+          tester,
+          fake: fake,
+          selectedProjectScope: 'demo',
+        );
+        ctx.layout.setConversationMinimapEnabled(true);
+        await tester.pumpAndSettle();
+
+        // 1. Center stage header controls: hiddenProjectAttentionBadge, filterAll, filterNeedsAttention, quietModeToggle.
+        final hiddenBadge = find.byKey(
+          const Key('shell.header.hiddenProjectAttentionBadge'),
+        );
+        final filterAll = find.byKey(const Key('shell.header.filterAll'));
+        final filterNeeds = find.byKey(
+          const Key('shell.header.filterNeedsAttention'),
+        );
+        final quietToggle = find.byKey(
+          const Key('shell.header.quietModeToggle'),
+        );
+        _expectMinTarget(tester, hiddenBadge, 'hiddenProjectAttentionBadge');
+        _expectMinTarget(tester, filterAll, 'filterAll');
+        _expectMinTarget(tester, filterNeeds, 'filterNeedsAttention');
+        _expectMinTarget(tester, quietToggle, 'quietModeToggle');
+        _expectNonOverlapping(
+          tester.getRect(filterAll),
+          tester.getRect(filterNeeds),
+          'filterAll',
+          'filterNeedsAttention',
+        );
+        _expectNonOverlapping(
+          tester.getRect(filterNeeds),
+          tester.getRect(quietToggle),
+          'filterNeedsAttention',
+          'quietModeToggle',
+        );
+        // Inner pill containers must fill the >= 24px track height without
+        // leaving empty top/bottom bands inside the outer pill track.
+        for (final entry in [
+          ('filterAll', filterAll),
+          ('filterNeedsAttention', filterNeeds),
+        ]) {
+          final innerContainer = find
+              .descendant(of: entry.$2, matching: find.byType(Container))
+              .first;
+          expect(
+            tester.getSize(innerContainer).height,
+            greaterThanOrEqualTo(AppVisualTokens.minTargetSize),
+            reason: '${entry.$1} inner Container height < 24',
+          );
+        }
+
+        // 2. Composer projectScopePill + clearScopePill non-overlap, and composerReplyQuote.
+        final scopePill = find.byKey(
+          const Key('shell.composer.projectScopePill'),
+        );
+        final clearScopePill = find.byKey(
+          const Key('shell.composer.clearScopePill'),
+        );
+        _expectMinTarget(tester, scopePill, 'projectScopePill');
+        _expectMinTarget(tester, clearScopePill, 'clearScopePill');
+        _expectNonOverlapping(
+          tester.getRect(scopePill),
+          tester.getRect(clearScopePill),
+          'projectScopePill',
+          'clearScopePill',
+        );
+
+        final composer = tester.widget<WorkbenchComposer>(
+          find.byType(WorkbenchComposer),
+        );
+        composer.controller.selectReplyTarget(
+          const ComposerReplyTarget(
+            conversationId: 100,
+            author: 'coder',
+            preview: 'Previous message preview',
+            ticketId: 'T-other',
+            defaultFork: false,
+            isFork: false,
+            jumpTargetId: 'msg:100',
+          ),
+        );
+        await tester.pumpAndSettle();
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.composerReplyQuote')),
+          'composerReplyQuote',
+        );
+
+        // 3. Left & right pane resize handles (>= 24px wide + drag test).
+        ctx.board.projectScopeChanged(null);
+        fake.onListFsEntries = (path, showHidden) => FsListingView(
+          path: path,
+          home: '/Users/alice',
+          parent: path == '/tmp/demo/sub' ? '/tmp/demo' : '/tmp',
+          entries: const [],
+        );
+        ctx.dock.openFilesTab(rootPath: '/tmp/demo/sub', projectName: 'demo');
+        ctx.layout.openInspector(sizeClass: WindowSizeClass.expanded);
+        await tester.pumpAndSettle();
+
+        final leftHandle = find.byKey(const Key('shell.leftResizeHandle'));
+        final rightHandle = find.byKey(const Key('shell.rightResizeHandle'));
+        _expectMinTarget(tester, leftHandle, 'shell.leftResizeHandle');
+        _expectMinTarget(tester, rightHandle, 'shell.rightResizeHandle');
+
+        final rightHandleRect = tester.getRect(rightHandle);
+        final contextTab = find.byKey(const Key('shell.rightDock.tab.context'));
+        expect(contextTab, findsOneWidget);
+        final contextTabRect = tester.getRect(contextTab);
+        _expectNonOverlapping(
+          rightHandleRect,
+          contextTabRect,
+          'shell.rightResizeHandle',
+          'shell.rightDock.tab.context',
+        );
+        // Verify horizontal clearance as well (defends against tall tab bars
+        // under larger text scale factors).
+        expect(
+          contextTabRect.left,
+          greaterThanOrEqualTo(rightHandleRect.right),
+          reason:
+              'shell.rightDock.tab.context left (${contextTabRect.left}) should clear shell.rightResizeHandle right (${rightHandleRect.right})',
+        );
+
+        // ConversationMinimap must not overlap shell.rightResizeHandle.
+        final minimapFinder = find.byKey(
+          const Key('shell.conversation.minimap'),
+        );
+        expect(minimapFinder, findsOneWidget);
+        _expectNonOverlapping(
+          rightHandleRect,
+          tester.getRect(minimapFinder),
+          'shell.rightResizeHandle',
+          'shell.conversation.minimap',
+        );
+
+        // FileBrowserTab leading controls must not overlap shell.rightResizeHandle.
+        _expectNonOverlapping(
+          rightHandleRect,
+          tester.getRect(
+            find.byKey(const Key('shell.fileBrowser.searchField')),
+          ),
+          'shell.rightResizeHandle',
+          'shell.fileBrowser.searchField',
+        );
+        final initialBreadcrumbChip = find
+            .descendant(
+              of: find.byKey(const Key('shell.fileBrowser.breadcrumb')),
+              matching: find.byType(CompactInteractiveChip),
+            )
+            .first;
+        _expectNonOverlapping(
+          rightHandleRect,
+          tester.getRect(initialBreadcrumbChip),
+          'shell.rightResizeHandle',
+          'shell.fileBrowser.breadcrumb[0]',
+        );
+
+        // Tapping the left edge of the pinned Context tab must select the tab
+        // and must NOT open the right resize handle's width menu.
+        await tester.tapAt(contextTabRect.centerLeft + const Offset(3, 0));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.rightResizeHandle.reset')),
+          findsNothing,
+        );
+        // Re-select the files tab so subsequent file-browser assertions run.
+        final filesTab = ctx.dock.state.tabs.firstWhere(
+          (t) => t.kind == RightPanelTabKind.files,
+        );
+        await tester.tap(find.byKey(Key('shell.rightDock.tab.${filesTab.id}')));
+        await tester.pumpAndSettle();
+
+        final initialSidebarWidth = ctx.layout.state.leftSidebarWidth;
+        final leftRect = tester.getRect(leftHandle);
+        // Drag starting near the outer edge of the 24px hit zone.
+        await tester.dragFrom(
+          leftRect.centerLeft + const Offset(2, 0),
+          const Offset(60, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          ctx.layout.state.leftSidebarWidth,
+          greaterThan(initialSidebarWidth),
+        );
+
+        // 4. File browser controls: toggleHidden, refresh, openTerminal, clearSearch, breadcrumbs, parentDir.
+        final toggleHidden = find.byKey(
+          const Key('shell.fileBrowser.toggleHidden'),
+        );
+        final refreshBtn = find.byKey(const Key('shell.fileBrowser.refresh'));
+        final openTerminalBtn = find.byKey(
+          const Key('shell.fileBrowser.openTerminal'),
+        );
+        _expectMinTarget(tester, toggleHidden, 'fileBrowser.toggleHidden');
+        _expectMinTarget(tester, refreshBtn, 'fileBrowser.refresh');
+        _expectMinTarget(tester, openTerminalBtn, 'fileBrowser.openTerminal');
+        _expectNonOverlapping(
+          tester.getRect(toggleHidden),
+          tester.getRect(refreshBtn),
+          'fileBrowser.toggleHidden',
+          'fileBrowser.refresh',
+        );
+        _expectNonOverlapping(
+          tester.getRect(refreshBtn),
+          tester.getRect(openTerminalBtn),
+          'fileBrowser.refresh',
+          'fileBrowser.openTerminal',
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('shell.fileBrowser.searchField')),
+          'main',
+        );
+        await tester.pumpAndSettle();
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.fileBrowser.clearSearch')),
+          'fileBrowser.clearSearch',
+        );
+
+        final breadcrumbRow = find.byKey(
+          const Key('shell.fileBrowser.breadcrumb'),
+        );
+        final breadcrumbChips = find.descendant(
+          of: breadcrumbRow,
+          matching: find.byType(CompactInteractiveChip),
+        );
+        expect(breadcrumbChips, findsAtLeastNWidgets(2));
+        final chipRects = <Rect>[];
+        for (var i = 0; i < tester.widgetList(breadcrumbChips).length; i++) {
+          _expectMinTarget(
+            tester,
+            breadcrumbChips.at(i),
+            'fileBrowser breadcrumb #$i',
+          );
+          chipRects.add(tester.getRect(breadcrumbChips.at(i)));
+        }
+        for (var i = 0; i < chipRects.length - 1; i++) {
+          _expectNonOverlapping(
+            chipRects[i],
+            chipRects[i + 1],
+            'fileBrowser breadcrumb #$i',
+            'fileBrowser breadcrumb #${i + 1}',
+          );
+        }
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.fileBrowser.parentDir')),
+          'fileBrowser.parentDir',
         );
       },
     );

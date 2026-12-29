@@ -19,6 +19,7 @@ import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/error_callout.dart';
 import '../../../core/widgets/formatting.dart';
+import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../conversation/ui/activity_widgets.dart';
 import '../../../core/models/composer_reply_target.dart';
@@ -772,49 +773,49 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
             message: matchedStep != null
                 ? '${matchedStep.stepKey} · ${matchedStep.title} ($ticketId)'
                 : ticketId,
-            child: Material(
-              type: MaterialType.transparency,
+            excludeFromSemantics: true,
+            child: CompactInteractiveChip(
+              key: Key('plans.detail.conversation.ticketChip.${item.id}'),
+              onTap: () => _openTicket(context, ticketId),
               borderRadius: BorderRadius.circular(5),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: Key('plans.detail.conversation.ticketChip.${item.id}'),
-                onTap: () => _openTicket(context, ticketId),
-                borderRadius: BorderRadius.circular(5),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 2,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        FLucideIcons.ticket,
-                        size: 11.5,
-                        color: tokens.textTertiary,
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          matchedStep != null
-                              ? '${matchedStep.stepKey} · ${matchedStep.title}'
-                              : ticketId,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: tokens.textTertiary,
-                          ),
+              semanticLabel: matchedStep != null
+                  ? '${matchedStep.stepKey} · ${matchedStep.title}'
+                  : ticketId,
+              builder: (context, hovered, _) => Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: hovered ? tokens.hover : Colors.transparent,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      FLucideIcons.ticket,
+                      size: 11.5,
+                      color: tokens.textTertiary,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        matchedStep != null
+                            ? '${matchedStep.stepKey} · ${matchedStep.title}'
+                            : ticketId,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: tokens.textTertiary,
                         ),
                       ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        FLucideIcons.chevronRight,
-                        size: 11.5,
-                        color: tokens.textTertiary,
-                      ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      FLucideIcons.chevronRight,
+                      size: 11.5,
+                      color: tokens.textTertiary,
+                    ),
+                  ],
                 ),
               ),
             ),

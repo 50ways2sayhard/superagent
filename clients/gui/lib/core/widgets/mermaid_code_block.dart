@@ -12,6 +12,7 @@ import '../platform/system_fonts.dart';
 import '../theme/app_visual_tokens.dart';
 import 'app_icon_button.dart';
 import 'focusable_interactive_control.dart';
+import 'layout_primitives.dart';
 
 /// Result of parsing and laying out a Mermaid diagram into a [mermaid_core.RenderScene].
 typedef MermaidRenderResult = ({
@@ -1467,7 +1468,6 @@ class _MermaidZoomBar extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          height: 24,
           decoration: BoxDecoration(
             color: tokens.elevated,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
@@ -1478,6 +1478,7 @@ class _MermaidZoomBar extends StatelessWidget {
             children: [
               _MermaidZoomChipButton(
                 key: const Key('markdown.mermaid.fullscreen.zoomOut'),
+                semanticLabel: '缩小',
                 enabled: canZoomOut,
                 onTap: onZoomOut,
                 child: Icon(
@@ -1491,6 +1492,7 @@ class _MermaidZoomBar extends StatelessWidget {
               Container(width: 1, height: 14, color: tokens.hairline),
               _MermaidZoomChipButton(
                 key: const Key('markdown.mermaid.fullscreen.zoomReset'),
+                semanticLabel: '重置缩放 $zoomPercent%',
                 enabled: true,
                 horizontalPadding: 7,
                 onTap: onReset,
@@ -1507,6 +1509,7 @@ class _MermaidZoomBar extends StatelessWidget {
               Container(width: 1, height: 14, color: tokens.hairline),
               _MermaidZoomChipButton(
                 key: const Key('markdown.mermaid.fullscreen.zoomIn'),
+                semanticLabel: '放大',
                 enabled: canZoomIn,
                 onTap: onZoomIn,
                 child: Icon(
@@ -1520,7 +1523,6 @@ class _MermaidZoomBar extends StatelessWidget {
         ),
         const SizedBox(width: 6),
         Container(
-          height: 24,
           decoration: BoxDecoration(
             color: tokens.elevated,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
@@ -1528,6 +1530,7 @@ class _MermaidZoomBar extends StatelessWidget {
           ),
           child: _MermaidZoomChipButton(
             key: const Key('markdown.mermaid.fullscreen.zoomFit'),
+            semanticLabel: '适应',
             enabled: true,
             horizontalPadding: 8,
             onTap: onFit,
@@ -1549,12 +1552,14 @@ class _MermaidZoomBar extends StatelessWidget {
 class _MermaidZoomChipButton extends StatelessWidget {
   const _MermaidZoomChipButton({
     super.key,
+    required this.semanticLabel,
     required this.enabled,
     this.horizontalPadding = 6,
     required this.onTap,
     required this.child,
   });
 
+  final String semanticLabel;
   final bool enabled;
   final double horizontalPadding;
   final VoidCallback onTap;
@@ -1563,12 +1568,16 @@ class _MermaidZoomChipButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    return FocusableInteractiveControl(
+    return CompactInteractiveChip(
       enabled: enabled,
       onTap: enabled ? onTap : null,
+      semanticLabel: semanticLabel,
       borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       builder: (context, hovered, focused) => Container(
-        height: 22,
+        constraints: const BoxConstraints(
+          minWidth: AppVisualTokens.minTargetSize,
+          minHeight: AppVisualTokens.minTargetSize,
+        ),
         padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
         color: enabled && hovered
             ? tokens.hover

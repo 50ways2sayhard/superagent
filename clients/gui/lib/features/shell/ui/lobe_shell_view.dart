@@ -28,6 +28,7 @@ import 'chrome/banners.dart';
 import 'dialogs/quick_search_overlay.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/layout_primitives.dart';
 import 'dock/right_dock_pane.dart';
 import 'sidebar/divided_sidebar_slot.dart';
 import 'sidebar/left_sidebar_pane.dart';
@@ -615,10 +616,11 @@ class _LobeShellViewState extends State<LobeShellView> {
             viewport.sidebarOpen &&
             !_sidebarAnimating)
           PositionedDirectional(
-            top: 0,
+            top: AppVisualTokens.headerHeight,
             bottom: 0,
-            start: viewport.sidebarWidth - 2.5,
-            width: 6,
+            start:
+                viewport.sidebarWidth + 0.5 - AppVisualTokens.minTargetSize / 2,
+            width: AppVisualTokens.minTargetSize,
             child: _PaneResizeHandle(
               handleKey: const Key('shell.leftResizeHandle'),
               menuKeyPrefix: 'shell.leftResizeHandle',
@@ -661,10 +663,13 @@ class _LobeShellViewState extends State<LobeShellView> {
             viewport.rightDockVisible &&
             !viewport.rightDockAsOverlay)
           PositionedDirectional(
-            top: 0,
+            top: AppVisualTokens.headerHeight,
             bottom: 0,
-            end: viewport.rightDockWidth - 2.5,
-            width: 6,
+            end:
+                viewport.rightDockWidth +
+                0.5 -
+                AppVisualTokens.minTargetSize / 2,
+            width: AppVisualTokens.minTargetSize,
             child: _PaneResizeHandle(
               handleKey: const Key('shell.rightResizeHandle'),
               menuKeyPrefix: 'shell.rightResizeHandle',
@@ -1529,18 +1534,16 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
             },
             onHorizontalDragEnd: (_) => _finishDrag(),
             onHorizontalDragCancel: _finishDrag,
-            child: SizedBox(
-              width: 6,
-              child: Center(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 120),
-                  width: _focused ? 3 : (active ? 2 : 0),
-                  decoration: BoxDecoration(
-                    color: active ? tokens.borderFocus : Colors.transparent,
-                    borderRadius: _focused
-                        ? BorderRadius.circular(1.5)
-                        : BorderRadius.zero,
-                  ),
+            child: MinTargetBox(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: _focused ? 3 : (active ? 2 : 0),
+                height: double.infinity,
+                decoration: BoxDecoration(
+                  color: active ? tokens.borderFocus : Colors.transparent,
+                  borderRadius: _focused
+                      ? BorderRadius.circular(1.5)
+                      : BorderRadius.zero,
                 ),
               ),
             ),

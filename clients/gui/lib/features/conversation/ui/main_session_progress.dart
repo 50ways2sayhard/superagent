@@ -5,6 +5,7 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/live_status_region.dart';
 import 'activity_widgets.dart';
 
@@ -63,10 +64,11 @@ class _MainSessionProgressViewState extends State<MainSessionProgressView> {
         key: Key('shell.routerProgress.${widget.scopeKey}'),
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          FocusableInteractiveControl(
+          CompactInteractiveChip(
             key: Key('shell.routerProgress.toggle.${widget.scopeKey}'),
             onTap: () => setState(() => _expandedSettled = !_expandedSettled),
             expanded: _expandedSettled,
+            alignment: AlignmentDirectional.centerStart,
             semanticLabel: stillRunning
                 ? '${activities.length} 个过程步骤 · 执行中'
                 : (toolCount > 0
