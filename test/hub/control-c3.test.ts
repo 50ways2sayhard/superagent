@@ -40,14 +40,14 @@ function makeExecutor(profiles: ProfileInfo[], onReload?: () => void): Executor 
     updateProfiles(next) {
       current = [...next]
     },
-    reloadSkills() {
+    async reloadSkills() {
       onReload?.()
       return []
     },
     listSkills() {
       return []
     },
-    readSkillFile() {
+    async readSkillFile() {
       return null
     },
     attach() {},
@@ -196,10 +196,13 @@ test('C3 RBAC: non-admin is blocked with 403 ADMIN_ONLY on all control writes an
     'ADMIN_ONLY',
   )
   assert.equal(
-    ctrl.settings(tid, { action: 'set_auto_archive', autoArchiveDays: 14 }).code,
+    (await ctrl.settings(tid, { action: 'set_auto_archive', autoArchiveDays: 14 })).code,
     'ADMIN_ONLY',
   )
-  assert.equal(ctrl.settings(tid, { action: 'pause', reason: 'maintenance' }).code, 'ADMIN_ONLY')
+  assert.equal(
+    (await ctrl.settings(tid, { action: 'pause', reason: 'maintenance' })).code,
+    'ADMIN_ONLY',
+  )
   assert.equal(
     (await ctrl.ui(tid, { action: 'open_terminal', project: '@alpha', runCommand: 'ls' })).code,
     'ADMIN_ONLY',
@@ -279,11 +282,11 @@ test('C3 L1 direct writes, receipt attachment, journal audit, and strict confirm
   assert.equal(roleRes.status, 'applied')
 
   // L1 auto-archive + reload skills
-  const archRes = ctrl.settings(trig.id, { action: 'set_auto_archive', autoArchiveDays: 14 })
+  const archRes = await ctrl.settings(trig.id, { action: 'set_auto_archive', autoArchiveDays: 14 })
   assert.equal(archRes.ok, true)
   assert.equal(hub.getAutoArchiveDays(), 14)
 
-  const skillRes = ctrl.settings(trig.id, { action: 'reload_skills' })
+  const skillRes = await ctrl.settings(trig.id, { action: 'reload_skills' })
   assert.equal(skillRes.ok, true)
   assert.equal(reloadCalls, 1)
 
@@ -315,19 +318,19 @@ test('C3 L1 direct writes, receipt attachment, journal audit, and strict confirm
       id: string
     }
   ).id
-  const strictRes = ctrl.settings(tid2, { action: 'set_confirm_mode', mode: 'strict' })
+  const strictRes = await ctrl.settings(tid2, { action: 'set_confirm_mode', mode: 'strict' })
   assert.equal(strictRes.ok, true)
   assert.equal(strictRes.status, 'applied')
   assert.equal(hub.getControlConfirmMode(), 'strict')
 
   // Now L1 auto-archive becomes a pending proposal instead of writing directly!
-  const strictArch = ctrl.settings(tid2, { action: 'set_auto_archive', autoArchiveDays: 30 })
+  const strictArch = await ctrl.settings(tid2, { action: 'set_auto_archive', autoArchiveDays: 30 })
   assert.equal(strictArch.ok, true)
   assert.equal(strictArch.status, 'proposal_created')
   assert.equal(hub.getAutoArchiveDays(), 14) // unchanged until confirmed
 
   // Downgrading strict -> tiered also requires L2 confirmation!
-  const downgradeRes = ctrl.settings(tid2, { action: 'set_confirm_mode', mode: 'tiered' })
+  const downgradeRes = await ctrl.settings(tid2, { action: 'set_confirm_mode', mode: 'tiered' })
   assert.equal(downgradeRes.ok, true)
   assert.equal(downgradeRes.status, 'proposal_created')
   assert.equal(hub.getControlConfirmMode(), 'strict')
@@ -495,7 +498,7 @@ test('C3 L2 proposals: lifecycle, HTTP confirm/cancel, idempotency, stale lock, 
     assert.ok(staleRec)
 
     // 4. Main session model switch via sa_proposals(confirm) & pause via cancel
-    const modelProp = ctrl.settings(tidExec, {
+    const modelProp = await ctrl.settings(tidExec, {
       action: 'set_main_model',
       model: 'anthropic/claude-opus-4-6',
     })
@@ -508,7 +511,7 @@ test('C3 L2 proposals: lifecycle, HTTP confirm/cancel, idempotency, stale lock, 
     assert.equal(confirmViaTool.ok, true)
     assert.equal(hub.getMainSessionModel()?.modelId, 'claude-opus-4-6')
 
-    const pauseProp = ctrl.settings(tidExec, { action: 'pause', reason: 'deploy' })
+    const pauseProp = await ctrl.settings(tidExec, { action: 'pause', reason: 'deploy' })
     assert.equal(pauseProp.status, 'proposal_created')
     const cancelRes = await postJson('proposals/cancel', {
       proposalId: String(pauseProp.proposalId),
@@ -591,7 +594,7 @@ test('C3 L2 proposals: lifecycle, HTTP confirm/cancel, idempotency, stale lock, 
     assert.equal(settingsGet.data.controlConfirmMode, 'strict')
 
     // 8. Downgrading strict -> tiered warning does not leak internal tier jargon (L1/L2)
-    const downgrade = ctrl.settings(tidExec, { action: 'set_confirm_mode', mode: 'tiered' })
+    const downgrade = await ctrl.settings(tidExec, { action: 'set_confirm_mode', mode: 'tiered' })
     assert.equal(downgrade.ok, true)
     assert.equal(downgrade.status, 'proposal_created')
     const downgradeWarnings = (downgrade.diff as { warnings?: string[] })?.warnings ?? []

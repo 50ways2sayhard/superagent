@@ -30,7 +30,7 @@ function makeExecutor(profiles: ProfileInfo[]): Executor {
     listSkills() {
       return []
     },
-    readSkillFile() {
+    async readSkillFile() {
       return null
     },
     attach() {},

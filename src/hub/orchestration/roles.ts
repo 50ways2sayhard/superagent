@@ -414,11 +414,12 @@ export interface RoleEngine {
         }
       }
     | { error: string }
-  readSkills?(args?: { name?: string; path?: string; offset?: number; limit?: number }):
+  readSkills?(args?: { name?: string; path?: string; offset?: number; limit?: number }): Promise<
     | {
         skills: Array<{ name: string; description?: string; files?: string[]; usageScore?: number }>
       }
     | OnDemandSkillReadResult
+  >
   boundSkillCatalog?(roleName: string): SkillCatalogEntryInput[]
   spawn(
     ticketId: string,
@@ -492,7 +493,9 @@ export interface RoleEngine {
     role: string,
     item: { kind: 'text' | 'tool' | 'thinking'; text: string; meta?: ActivityMeta },
   ): void
-  readBoundSkill?(skillName: string): { name: string; description?: string; content: string } | null
+  readBoundSkill?(
+    skillName: string,
+  ): Promise<{ name: string; description?: string; content: string } | null>
   mcpBridge?(): McpSessionBridge | undefined
   requestMcpAccess?(
     ticketId: string,
@@ -1140,13 +1143,13 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
   }
 
   return {
-    readBoundSkill(
+    async readBoundSkill(
       skillName: string,
-    ): { name: string; description?: string; content: string } | null {
+    ): Promise<{ name: string; description?: string; content: string } | null> {
       const summary = c.executor.getSkillSummary
         ? c.executor.getSkillSummary(skillName)
         : c.executor.listSkills?.().find((s) => s.name === skillName)
-      const file = c.executor.readSkillFile?.(skillName, 'SKILL.md')
+      const file = await c.executor.readSkillFile?.(skillName, 'SKILL.md')
       if (!file) return null
       return {
         name: skillName,
@@ -1225,14 +1228,15 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
       )
     },
 
-    readSkills(args?: { name?: string; path?: string; offset?: number; limit?: number }) {
+    async readSkills(args?: { name?: string; path?: string; offset?: number; limit?: number }) {
       const requestedName = args?.name?.trim()
       if (requestedName) {
         const getSkillSummary = c.executor.getSkillSummary
         return readSkillContentOnDemand({
           db: c.db,
           now: c.now(),
-          readSkillFile: (name, relPath) => c.executor.readSkillFile?.(name, relPath) ?? null,
+          readSkillFile: async (name, relPath) =>
+            (await c.executor.readSkillFile?.(name, relPath)) ?? null,
           listSkills: () => c.executor.listSkills?.() ?? [],
           ...(getSkillSummary
             ? { getSkillSummary: (name) => getSkillSummary.call(c.executor, name) }

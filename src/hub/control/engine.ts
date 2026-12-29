@@ -133,7 +133,7 @@ export interface ControlDeps {
   getAutoArchiveDays(): number
   listCronJobs(): CronJobStatusView[]
   listSkills(): LocalSkillSummary[]
-  readSkillFile(name: string, relPath: string): SkillFileContent | null
+  readSkillFile(name: string, relPath: string): Promise<SkillFileContent | null>
   probeRuntimes?(): Promise<RuntimeProbeResult[]>
   uiActions?: UiActionBroker
   proposals?: ControlProposalStore
@@ -159,7 +159,7 @@ export interface ControlDeps {
   setMainSessionModel?(by: string, model: MainSessionModel): Promise<MainSessionModel>
   setAutoArchiveDays?(by: string, days: number): number
   setPaused?(by: string, on: boolean, reason?: string): void
-  reloadSkills?(by: string): LocalSkillSummary[]
+  reloadSkills?(by: string): Promise<LocalSkillSummary[]>
   kick?(): void
   saveCronJob?(by: string, job: CronJob, opts?: { renameFrom?: string }): CronJobStatusView[]
   deleteCronJob?(by: string, jobName: string): CronJobStatusView[]
@@ -375,7 +375,7 @@ export interface ControlEngine {
       reason?: string
       mode?: ControlConfirmMode
     },
-  ): Record<string, unknown>
+  ): Promise<Record<string, unknown>>
   cron(
     triggerId: string,
     args: {
@@ -1306,7 +1306,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               error: 'skill reloading is not enabled',
             }
           }
-          const skills = deps.reloadSkills(by)
+          const skills = await deps.reloadSkills(by)
           const receipt: ControlActionReceipt = {
             domain: 'settings',
             action: 'reload_skills',
@@ -2976,7 +2976,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       }
     },
 
-    settings(triggerId, args) {
+    async settings(triggerId, args) {
       const isWrite =
         args.action === 'set_main_model' ||
         args.action === 'set_auto_archive' ||
@@ -3165,7 +3165,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             baseHash: currentDomainHash('settings') ?? undefined,
           })
         }
-        const skills = deps.reloadSkills(auth.caller.login)
+        const skills = await deps.reloadSkills(auth.caller.login)
         const receipt: ControlActionReceipt = {
           domain: 'settings',
           action: 'reload_skills',
@@ -3247,7 +3247,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const skillName = args.skillName?.trim()
       if (!skillName) return { ok: false, error: 'skillName is required' }
       const relPath = args.relPath?.trim() || 'SKILL.md'
-      const file = deps.readSkillFile(skillName, relPath)
+      const file = await deps.readSkillFile(skillName, relPath)
       if (!file) return { ok: false, error: `skill file not found: ${skillName}/${relPath}` }
       const bytes = Buffer.byteLength(file.content, 'utf8')
       const truncated = bytes > MAX_SKILL_BYTES

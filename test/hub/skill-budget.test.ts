@@ -60,15 +60,15 @@ class ScriptedMainSession implements MainSession {
 
 class ScriptedRoleSessions implements RoleSessions {
   engine!: RoleEngine
-  handler: (engine: RoleEngine, card: RoleCard) => void
-  constructor(handler: (engine: RoleEngine, card: RoleCard) => void) {
+  handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>
+  constructor(handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>) {
     this.handler = handler
   }
   bind(e: RoleEngine) {
     this.engine = e
   }
   async send(card: RoleCard): Promise<void> {
-    this.handler(this.engine, card)
+    await this.handler(this.engine, card)
   }
 }
 
@@ -171,7 +171,7 @@ test('directSolo prompt never inlines SKILL.md body; read_skills loads on demand
     'utf8',
   )
 
-  const discovered = discoverLocalSkills([{ path: root }])
+  const discovered = await discoverLocalSkills([{ path: root }])
   const roles: RoleConfig[] = [
     {
       name: 'coder',
@@ -197,7 +197,7 @@ test('directSolo prompt never inlines SKILL.md body; read_skills loads on demand
 
   const dbPath = tempDbPath()
   let now = 1_700_000_000_000
-  const makeHub = (roleHandler: (engine: RoleEngine, card: RoleCard) => void) => {
+  const makeHub = (roleHandler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>) => {
     const main = new ScriptedMainSession()
     main.routeRole = 'coder'
     const roleSessions = new ScriptedRoleSessions(roleHandler)
@@ -231,20 +231,20 @@ test('directSolo prompt never inlines SKILL.md body; read_skills loads on demand
   let missingFile: unknown
   let missingSkill: unknown
   let betaLoaded: unknown
-  const hub1 = makeHub((engine, card) => {
+  const hub1 = makeHub(async (engine, card) => {
     if (card.kind !== 'dispatch') return
-    listBefore = engine.readSkills?.()
-    alphaHeadTail = engine.readSkills?.({ name: alphaName, limit: 600 })
-    alphaPage2 = engine.readSkills?.({ name: alphaName, offset: 100, limit: 250 })
-    refFile = engine.readSkills?.({ name: alphaName, path: 'reference.md' })
-    traversal = engine.readSkills?.({ name: alphaName, path: '../beta/SKILL.md' })
-    missingFile = engine.readSkills?.({ name: alphaName, path: 'nope.md' })
-    missingSkill = engine.readSkills?.({ name: 'ghost' })
+    listBefore = await engine.readSkills?.()
+    alphaHeadTail = await engine.readSkills?.({ name: alphaName, limit: 600 })
+    alphaPage2 = await engine.readSkills?.({ name: alphaName, offset: 100, limit: 250 })
+    refFile = await engine.readSkills?.({ name: alphaName, path: 'reference.md' })
+    traversal = await engine.readSkills?.({ name: alphaName, path: '../beta/SKILL.md' })
+    missingFile = await engine.readSkills?.({ name: alphaName, path: 'nope.md' })
+    missingSkill = await engine.readSkills?.({ name: 'ghost' })
     // Load beta four times so it strictly outranks alpha's three valid reads after restart.
-    betaLoaded = engine.readSkills?.({ name: betaName })
-    engine.readSkills?.({ name: betaName })
-    engine.readSkills?.({ name: betaName })
-    engine.readSkills?.({ name: betaName })
+    betaLoaded = await engine.readSkills?.({ name: betaName })
+    await engine.readSkills?.({ name: betaName })
+    await engine.readSkills?.({ name: betaName })
+    await engine.readSkills?.({ name: betaName })
     engine.report(card.ticketId, card.role, { status: 'ready', summary: 'done' })
   })
   hub1.receive(issueComment({ commentId: 9001, body: '@superagent run skill test' }))
@@ -289,10 +289,10 @@ test('directSolo prompt never inlines SKILL.md body; read_skills loads on demand
   now += 24 * 60 * 60 * 1000
   let catalogAfterRestart: unknown
   let listAfterRestart: unknown
-  const hub2 = makeHub((engine, card) => {
+  const hub2 = makeHub(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     catalogAfterRestart = engine.boundSkillCatalog?.('coder')
-    listAfterRestart = engine.readSkills?.()
+    listAfterRestart = await engine.readSkills?.()
     engine.report(card.ticketId, card.role, { status: 'ready', summary: 'done2' })
   })
   t.after(() => hub2.close())
@@ -320,7 +320,7 @@ test('directSolo prompt never inlines SKILL.md body; read_skills loads on demand
     db,
     now,
     [alphaName, betaName],
-    discovered.map(summarizeLocalSkill),
+    await Promise.all(discovered.map(summarizeLocalSkill)),
   )
   assert.equal(inputs.length, 2)
   assert.ok((inputs[1].usageScore ?? 0) > (inputs[0].usageScore ?? 0))
@@ -397,7 +397,7 @@ test('PrefixWindowFreezer keeps stable_skills byte-identical inside an active co
   db.close()
 })
 
-test('readSkillContentOnDemand uses getSkillSummary when provided and falls back to listSkills when omitted', () => {
+test('readSkillContentOnDemand uses getSkillSummary when provided and falls back to listSkills when omitted', async () => {
   const db = openStore(':memory:')
   const now = 1_700_000_000_000
   const alphaSummary = {
@@ -419,7 +419,7 @@ test('readSkillContentOnDemand uses getSkillSummary when provided and falls back
     getSummaryCalls += 1
     return name === 'alpha' ? alphaSummary : undefined
   }
-  const readSkillFile = (name: string, relPath: string) => {
+  const readSkillFile = async (name: string, relPath: string) => {
     if (name === 'alpha' && relPath === 'SKILL.md') {
       return { name: 'alpha', path: 'SKILL.md', content: 'ALPHA_CONTENT' }
     }
@@ -427,7 +427,7 @@ test('readSkillContentOnDemand uses getSkillSummary when provided and falls back
   }
 
   // With getSkillSummary provided, listSkills is never called (found, missing file, or unknown skill).
-  const okRes = readSkillContentOnDemand({
+  const okRes = await readSkillContentOnDemand({
     db,
     now,
     readSkillFile,
@@ -440,7 +440,7 @@ test('readSkillContentOnDemand uses getSkillSummary when provided and falls back
   assert.deepEqual(okRes.skill.files, ['SKILL.md', 'refs.md'])
   assert.equal(okRes.skill.content, 'ALPHA_CONTENT')
 
-  const missingFileRes = readSkillContentOnDemand({
+  const missingFileRes = await readSkillContentOnDemand({
     db,
     now,
     readSkillFile,
@@ -452,7 +452,7 @@ test('readSkillContentOnDemand uses getSkillSummary when provided and falls back
   assert.ok('error' in missingFileRes)
   assert.deepEqual(missingFileRes.availableFiles, ['SKILL.md', 'refs.md'])
 
-  const unknownRes = readSkillContentOnDemand({
+  const unknownRes = await readSkillContentOnDemand({
     db,
     now,
     readSkillFile,
@@ -466,7 +466,7 @@ test('readSkillContentOnDemand uses getSkillSummary when provided and falls back
   assert.equal(listCalls, 0)
 
   // When getSkillSummary is omitted, falls back cleanly to listSkills().
-  const fallbackOk = readSkillContentOnDemand({
+  const fallbackOk = await readSkillContentOnDemand({
     db,
     now,
     readSkillFile,
@@ -477,7 +477,7 @@ test('readSkillContentOnDemand uses getSkillSummary when provided and falls back
   assert.equal(fallbackOk.skill.description, 'Alpha skill')
   assert.equal(listCalls, 1)
 
-  const fallbackUnknown = readSkillContentOnDemand({
+  const fallbackUnknown = await readSkillContentOnDemand({
     db,
     now,
     readSkillFile,

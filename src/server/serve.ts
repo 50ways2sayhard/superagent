@@ -175,7 +175,7 @@ export async function serve(
     modelCatalog = undefined
   }
   const settings = loadSettings(settingsPath)
-  const executor = localRunner(runnerPath)
+  const executor = await localRunner(runnerPath)
   const mainSession = await createMainSession(cfg, log)
   const roleSessions = await createRoleSessions(cfg, roles, log, {
     workRoot: executor.workRoot,
@@ -818,10 +818,10 @@ function summarizeReport(report: unknown): unknown {
 
 // Local mode runs agents in this process: from workers.yaml when there is one (superagent init writes it),
 // otherwise Claude Code configured by SA_CLAUDE_BIN / SA_CLAUDE_ARGS / SA_WORK_ROOT / SA_PREPARE.
-function localRunner(runnerPath?: string): Runner {
+async function localRunner(runnerPath?: string): Promise<Runner> {
   const scratchRoot = expandHome(process.env.SA_SCRATCH_ROOT ?? defaultScratchWorkspacesRoot())
   if (runnerPath) {
-    const r = loadRunnerConfig(runnerPath, { allowEmpty: true })
+    const r = await loadRunnerConfig(runnerPath, { allowEmpty: true })
     if (r.config.profiles.length === 0) {
       console.error(
         `warning: no worker profiles in ${runnerPath} — install claude, codex, or pi and run \`superagent setup\`, or add a profile manually`,
