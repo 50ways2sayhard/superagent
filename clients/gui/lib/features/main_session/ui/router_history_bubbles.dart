@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
+import '../../../core/ui_labels.dart';
 import '../../conversation/state/card_summary_formatter.dart'
     show formatCardSummaryMarkdown, isExternalPersonSource;
 import '../../conversation/ui/cards/inline_plan_card.dart';
@@ -573,7 +574,10 @@ class RouterHistoryReplyBubble extends StatelessWidget {
                 badges: [
                   for (final sec in secondaryVerdicts)
                     _ReplySoftBadge(
-                      label: '${sec.role}: ${sec.verdict}',
+                      label: formatSecondaryReviewVerdict(
+                        sec.role ?? '',
+                        sec.verdict ?? '',
+                      ),
                       danger: sec.verdict == 'changes',
                     ),
                 ],

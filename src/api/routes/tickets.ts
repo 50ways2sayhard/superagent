@@ -42,7 +42,10 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const r = d.reopenTicket(ticketId, user, thread)
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can reopen it')
-      if (r === 'open') return fail(409, 'that ticket is still open; use superagent reply')
+      if (r === 'open')
+        return fail(409, 'that ticket is still open; use superagent reply', {
+          code: 'TICKET_ALREADY_OPEN',
+        })
       return submitClientReply(d, user, { ...b, ticketId, requestId: req.value })
     },
   },
@@ -54,7 +57,8 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const r = d.stopTicket(id, user, b.reason ? String(b.reason) : undefined)
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can stop it')
-      if (r === 'ended') return fail(409, 'that ticket has already ended')
+      if (r === 'ended')
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
       return { ticketId: id, status: 'stopped', phase: 'person/answer' }
     },
   },
@@ -66,8 +70,10 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const r = d.retryTicket(id, user)
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can retry it')
-      if (r === 'ended') return fail(409, 'that ticket has already ended')
-      if (r === 'busy') return fail(409, 'that ticket is already running or queued')
+      if (r === 'ended')
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
+      if (r === 'busy')
+        return fail(409, 'that ticket is already running or queued', { code: 'TICKET_BUSY' })
       return { ticketId: id, status: 'retried', phase: d.inspect.ticket(id)?.phase ?? 'working' }
     },
   },
@@ -78,7 +84,8 @@ export const ticketRoutes: Record<string, RouteDef> = {
       const r = d.closeTicket(ticketId, user, b.reason ? String(b.reason) : undefined)
       if (r === 'not_found') return fail(404, 'no such ticket')
       if (r === 'forbidden') return fail(403, 'only the person who asked or an admin can close it')
-      if (r === 'ended') return fail(409, 'that ticket has already ended')
+      if (r === 'ended')
+        return fail(409, 'that ticket has already ended', { code: 'TICKET_ALREADY_ENDED' })
       return {}
     },
   },

@@ -28,6 +28,7 @@ import {
   watchSessionExternal,
   type SessionBridgeOwner,
 } from './session-bridge.ts'
+import { formatReviewUnplacedNotice } from '../engine/copy.ts'
 import { resetAutoWakeupChain } from '../services/wakeups.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
@@ -3407,11 +3408,7 @@ export class AutoRoleSessions implements RoleSessions {
           .join('\n\n')
           .trim()
       } else if (card.review?.status === 'unplaced') {
-        const why = card.review.reasons?.length ? ` (${card.review.reasons.join(', ')})` : ''
-        summary = [
-          `No reviewer could take the review of ${card.ticketId}${why}.`,
-          'The work is done but unreviewed. Reply to try again once a reviewer is available, or close the ticket.',
-        ].join(' ')
+        summary = formatReviewUnplacedNotice(card.ticketId, card.review.reasons ?? [])
       } else if (card.review?.status === 'approved' && rep.pr) {
         const rounds = card.review.rounds === 1 ? '1 round' : `${card.review.rounds} rounds`
         summary = [

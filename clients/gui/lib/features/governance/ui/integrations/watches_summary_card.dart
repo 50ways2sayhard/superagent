@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/ui_labels.dart';
 import '../../state/governance_bloc.dart';
 
 /// Shared summary card showing active external watches and scheduled wakeups.
@@ -59,7 +60,7 @@ class WatchesSummaryCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    '[${w.mode}] ${w.label} · ${w.integrationId} → ${w.ownerKind}:${w.ownerId}',
+                    '[${watchModeLabel(w.mode)}] ${w.label} · ${w.integrationId} → ${formatWatchOwnerTarget(w.ownerKind, w.ownerId)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.typography.body.xs.copyWith(
@@ -86,7 +87,7 @@ class WatchesSummaryCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    '[复查] ${wu.wakeKey}: ${wu.about} → ${wu.ownerKind}:${wu.ownerId}',
+                    '[复查] ${wu.wakeKey}: ${wu.about} → ${formatWatchOwnerTarget(wu.ownerKind, wu.ownerId)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.typography.body.xs.copyWith(
