@@ -1183,17 +1183,24 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
     },
 
     readExecutors() {
-      // `model`/`effort` are part of a profile's identity: a Role asked to reach "the worker on
-      // <model>" must be able to tell which profile that is without reading workers.yaml itself.
-      const profiles = (c.executor.profiles ?? []).map((p) => ({
-        id: p.id,
-        agent: p.agent,
-        provider: { name: p.provider.name, kind: p.provider.kind },
-        satisfies: [...p.satisfies],
-        capabilities: [...(p.capabilities ?? [])],
-        ...(p.model ? { model: p.model } : {}),
-        ...(p.effort ? { effort: p.effort } : {}),
-      }))
+      // `model`/`effort` and budget/env metadata are part of a profile's identity: a Role must be
+      // able to see the same non-secret profile fields as `sa_executors` without reading workers.yaml.
+      const profiles = (c.executor.profiles ?? []).map((p) => {
+        const envKeys = p.env ? Object.keys(p.env).sort() : []
+        return {
+          id: p.id,
+          agent: p.agent,
+          provider: { name: p.provider.name, kind: p.provider.kind },
+          satisfies: [...p.satisfies],
+          capabilities: [...(p.capabilities ?? [])],
+          ...(p.model ? { model: p.model } : {}),
+          ...(p.effort ? { effort: p.effort } : {}),
+          ...(p.maxConcurrent !== undefined ? { maxConcurrent: p.maxConcurrent } : {}),
+          ...(p.maxCostUsd !== undefined ? { maxCostUsd: p.maxCostUsd } : {}),
+          ...(p.maxTurns !== undefined ? { maxTurns: p.maxTurns } : {}),
+          ...(envKeys.length > 0 ? { envKeys } : {}),
+        }
+      })
       const capabilityClasses = Object.keys(c.settings.placement.classes).sort()
       return { profiles, capabilityClasses }
     },

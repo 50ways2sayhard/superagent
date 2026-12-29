@@ -3246,7 +3246,17 @@ test('Role read-only governance tools (read_roles, read_executors, read_projects
         'w-res': new ScriptedAgent(() => []),
       },
       profiles: PROFILES.map((p) =>
-        p.id === 'w-res' ? { ...p, model: 'cursor/gemini-4-neon@1m', effort: 'high' } : p,
+        p.id === 'w-res'
+          ? {
+              ...p,
+              model: 'cursor/gemini-4-neon@1m',
+              effort: 'high',
+              maxConcurrent: 3,
+              maxCostUsd: 6.5,
+              maxTurns: 30,
+              env: { Z_SECRET: 'sk-never-leak-to-role', A_BASE: 'https://gw.internal' },
+            }
+          : p,
       ),
       workRoot: dbPath + '.work',
       localSkills: discovered,
@@ -3270,7 +3280,15 @@ test('Role read-only governance tools (read_roles, read_executors, read_projects
   assert.match((observedRoleMissing as { error: string }).error, /no such role/)
 
   const execRes = observedExecutors as {
-    profiles: Array<{ id: string; model?: string; effort?: string }>
+    profiles: Array<{
+      id: string
+      model?: string
+      effort?: string
+      maxConcurrent?: number
+      maxCostUsd?: number
+      maxTurns?: number
+      envKeys?: string[]
+    }>
     capabilityClasses: string[]
   }
   assert.deepEqual(
@@ -3278,9 +3296,16 @@ test('Role read-only governance tools (read_roles, read_executors, read_projects
     ['w-coder', 'w-rev', 'w-res'],
   )
   assert.deepEqual(execRes.capabilityClasses, ['coder.high', 'reviewer.readonly'])
-  // A Role must be able to tell which profile runs which model without reading workers.yaml.
-  assert.equal(execRes.profiles.find((p) => p.id === 'w-res')?.model, 'cursor/gemini-4-neon@1m')
-  assert.equal(execRes.profiles.find((p) => p.id === 'w-res')?.effort, 'high')
+  // A Role must be able to tell which profile runs which model/limits without reading workers.yaml.
+  const resProf = execRes.profiles.find((p) => p.id === 'w-res')
+  assert.equal(resProf?.model, 'cursor/gemini-4-neon@1m')
+  assert.equal(resProf?.effort, 'high')
+  assert.equal(resProf?.maxConcurrent, 3)
+  assert.equal(resProf?.maxCostUsd, 6.5)
+  assert.equal(resProf?.maxTurns, 30)
+  assert.deepEqual(resProf?.envKeys, ['A_BASE', 'Z_SECRET'])
+  assert.equal('env' in (resProf ?? {}), false)
+  assert.ok(!JSON.stringify(execRes).includes('sk-never-leak-to-role'))
   assert.equal('model' in execRes.profiles[0], false)
 
   assert.equal((observedProjects as { projects: Array<{ name: string }> }).projects.length, 1)

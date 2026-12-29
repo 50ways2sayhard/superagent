@@ -6,7 +6,13 @@ import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
 import type { CronJob } from '../../config/cron.ts'
 import type { ModelCatalog } from '../../config/models.ts'
 import {
+  maskProfileEnv,
+  mergeMaskedProfileEnv,
+  parseMaxConcurrent,
+  parseMaxCostUsd,
+  parseMaxTurns,
   parsePermissionMode,
+  parseProfileEnv,
   parseSandboxPolicy,
   parseThinkingLevel,
   type ProfileInfo,
@@ -41,20 +47,27 @@ function parseMainSessionModelInput(raw: any): MainSessionModel {
 
 function serializeProfiles(profiles: ProfileInfo[], capabilityClasses?: string[]) {
   return {
-    profiles: profiles.map((p) => ({
-      id: p.id,
-      agent: p.agent,
-      provider: p.provider,
-      satisfies: p.satisfies,
-      ...(p.capabilities?.length ? { capabilities: p.capabilities } : {}),
-      ...(p.model ? { model: p.model } : {}),
-      ...(p.effort ? { effort: p.effort } : {}),
-      ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
-      ...(p.sandboxPolicy ? { sandboxPolicy: p.sandboxPolicy } : {}),
-      ...(p.bin ? { bin: p.bin } : {}),
-      ...(p.args?.length ? { args: p.args } : {}),
-      ...(p.piProvider ? { piProvider: p.piProvider } : {}),
-    })),
+    profiles: profiles.map((p) => {
+      const maskedEnv = maskProfileEnv(p.env)
+      return {
+        id: p.id,
+        agent: p.agent,
+        provider: p.provider,
+        satisfies: p.satisfies,
+        ...(p.capabilities?.length ? { capabilities: p.capabilities } : {}),
+        ...(p.model ? { model: p.model } : {}),
+        ...(p.effort ? { effort: p.effort } : {}),
+        ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
+        ...(p.sandboxPolicy ? { sandboxPolicy: p.sandboxPolicy } : {}),
+        ...(p.bin ? { bin: p.bin } : {}),
+        ...(p.args?.length ? { args: p.args } : {}),
+        ...(p.piProvider ? { piProvider: p.piProvider } : {}),
+        ...(p.maxConcurrent !== undefined ? { maxConcurrent: p.maxConcurrent } : {}),
+        ...(p.maxCostUsd !== undefined ? { maxCostUsd: p.maxCostUsd } : {}),
+        ...(p.maxTurns !== undefined ? { maxTurns: p.maxTurns } : {}),
+        ...(maskedEnv ? { env: maskedEnv } : {}),
+      }
+    }),
     ...(capabilityClasses?.length ? { capabilityClasses } : {}),
   }
 }
@@ -97,6 +110,13 @@ function parseProfileInput(raw: any): ProfileInfo {
   const rawPiProvider = raw?.piProvider ?? raw?.pi_provider
   const piProvider =
     typeof rawPiProvider === 'string' && rawPiProvider.trim() ? rawPiProvider.trim() : undefined
+  const maxConcurrent = parseMaxConcurrent(
+    raw?.maxConcurrent ?? raw?.max_concurrent,
+    'maxConcurrent',
+  )
+  const maxCostUsd = parseMaxCostUsd(raw?.maxCostUsd ?? raw?.max_cost_usd, 'maxCostUsd')
+  const maxTurns = parseMaxTurns(raw?.maxTurns ?? raw?.max_turns, 'maxTurns')
+  const env = parseProfileEnv(raw?.env, 'env')
   return {
     id: typeof raw?.id === 'string' ? raw.id.trim() : '',
     agent,
@@ -110,6 +130,10 @@ function parseProfileInput(raw: any): ProfileInfo {
     ...(bin !== undefined ? { bin } : {}),
     ...(args?.length ? { args } : {}),
     ...(piProvider !== undefined ? { piProvider } : {}),
+    ...(maxConcurrent !== undefined ? { maxConcurrent } : {}),
+    ...(maxCostUsd !== undefined ? { maxCostUsd } : {}),
+    ...(maxTurns !== undefined ? { maxTurns } : {}),
+    ...(env ? { env } : {}),
   }
 }
 
@@ -468,16 +492,40 @@ export const governanceRoutes: Record<string, RouteDef> = {
       const renameOpts: { renamed?: { from: string; to: string } } = {}
       try {
         if (Array.isArray(b.profiles)) {
-          next = b.profiles.map(parseProfileInput)
+          next = b.profiles.map((rawProfile: any) => {
+            const parsed = parseProfileInput(rawProfile)
+            const existing = current.find((p) => p.id === parsed.id)
+            const mergedEnv = mergeMaskedProfileEnv(
+              parsed.env,
+              existing?.env,
+              `profile ${parsed.id || '(unnamed)'}`,
+            )
+            return {
+              ...parsed,
+              ...(mergedEnv ? { env: mergedEnv } : { env: undefined }),
+            }
+          })
         } else if (typeof b.delete === 'string' && b.delete.trim()) {
           const target = b.delete.trim()
           if (!current.some((p) => p.id === target)) return fail(404, `no such profile ${target}`)
           next = current.filter((p) => p.id !== target)
         } else if (b.profile && typeof b.profile === 'object') {
-          const entry = parseProfileInput(b.profile)
+          const parsed = parseProfileInput(b.profile)
           const replaceTarget =
-            typeof b.renameFrom === 'string' && b.renameFrom.trim() ? b.renameFrom.trim() : entry.id
+            typeof b.renameFrom === 'string' && b.renameFrom.trim()
+              ? b.renameFrom.trim()
+              : parsed.id
           const idx = current.findIndex((p) => p.id === replaceTarget)
+          const existing = idx >= 0 ? current[idx] : undefined
+          const mergedEnv = mergeMaskedProfileEnv(
+            parsed.env,
+            existing?.env,
+            `profile ${parsed.id || replaceTarget || '(unnamed)'}`,
+          )
+          const entry: ProfileInfo = {
+            ...parsed,
+            ...(mergedEnv ? { env: mergedEnv } : { env: undefined }),
+          }
           if (idx >= 0 && replaceTarget !== entry.id)
             renameOpts.renamed = { from: replaceTarget, to: entry.id }
           next = idx >= 0 ? current.map((p, i) => (i === idx ? entry : p)) : [...current, entry]

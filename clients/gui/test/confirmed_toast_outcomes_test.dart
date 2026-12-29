@@ -625,11 +625,13 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1) Tap list Run Now -> no toast while in-flight.
+        // 1) Tap list Run Now -> confirm dialog -> no toast while in-flight.
         runCompleter = Completer<({String triggerId, String job})>();
         await tester.tap(
           find.byKey(const Key('shell.cron.runNow.daily-digest')),
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pump();
         expect(find.byKey(const Key('shell.actionToast')), findsNothing);
 
@@ -640,7 +642,7 @@ void main() {
         await tester.pumpAndSettle();
         _expectErrorToast(tester, 'Cron 触发失败');
 
-        // 2) Tap editor Run Now -> no toast while in-flight.
+        // 2) Tap editor Run Now -> confirm dialog -> no toast while in-flight.
         await tester.tap(find.byKey(const Key('shell.actionToast.dismiss')));
         await tester.pump();
         runCompleter = Completer<({String triggerId, String job})>();
@@ -648,6 +650,8 @@ void main() {
           find.byKey(const Key('shell.cron.editorRunNow')),
         );
         await tester.tap(find.byKey(const Key('shell.cron.editorRunNow')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pump();
         expect(find.byKey(const Key('shell.actionToast')), findsNothing);
 
@@ -747,6 +751,8 @@ void main() {
           find.byKey(const Key('shell.cron.editorRunNow')),
         );
         await tester.tap(find.byKey(const Key('shell.cron.editorRunNow')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(fake.calls, contains('cron/run-now:daily-digest'));
         expect(fake.calls, isNot(contains('cron/run-now:renamed-digest')));

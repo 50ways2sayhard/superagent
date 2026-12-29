@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
@@ -22,8 +23,10 @@ import '../../state/ticket_detail_bloc.dart';
 import '../../../shell/state/attention_summary.dart';
 import '../../state/ticket_search_query.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
+import '../../../shell/ui/ui_action_coordinator.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
+import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -1708,10 +1711,12 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
         scope.toLowerCase() != slug.toLowerCase();
 
     FollowedLinkRef? prRef;
+    FollowedLink? prLink;
     for (final link in ticket.follows) {
       final parsed = parseFollowedLinkRef(link);
       if (parsed != null) {
         prRef = parsed;
+        prLink = link;
         break;
       }
     }
@@ -1879,28 +1884,16 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                         ),
                       ],
                     ),
-                    if (prRef != null) ...[
+                    if (prRef != null && prLink != null) ...[
                       const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Icon(
-                            prRef.isPr
-                                ? FLucideIcons.gitPullRequest
-                                : FLucideIcons.circleDot,
-                            size: 12.5,
-                            color: tokens.textTertiary,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            prRef.ref,
-                            style: monoMeta.copyWith(
-                              color: tokens.textPrimary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(prRef.stateLabel, style: monoMuted),
-                        ],
+                      _BoardPrRefActions(
+                        keyPrefix: 'shell.board.pr.${ticket.id}',
+                        prRef: prRef,
+                        url: prLink.url,
+                        projectScope: ticket.project ?? scope,
+                        compact: false,
+                        monoMeta: monoMeta,
+                        monoMuted: monoMuted,
                       ),
                     ],
                     if (ticket.dependsOn.isNotEmpty ||
@@ -2376,10 +2369,12 @@ class _BoardListView extends StatelessWidget {
                 : t.id;
             final hasRole = t.role != null && t.role!.trim().isNotEmpty;
             FollowedLinkRef? prRef;
+            FollowedLink? prLink;
             for (final link in t.follows) {
               final parsed = parseFollowedLinkRef(link);
               if (parsed != null) {
                 prRef = parsed;
+                prLink = link;
                 break;
               }
             }
@@ -2457,23 +2452,15 @@ class _BoardListView extends StatelessWidget {
                                     key: Key('shell.board.list.worker.${t.id}'),
                                     worker: t.worker!,
                                   ),
-                                if (prRef != null)
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        prRef.isPr
-                                            ? FLucideIcons.gitPullRequest
-                                            : FLucideIcons.circleDot,
-                                        size: 12,
-                                        color: tokens.textTertiary,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${prRef.ref} ${prRef.stateLabel}',
-                                        style: monoMuted,
-                                      ),
-                                    ],
+                                if (prRef != null && prLink != null)
+                                  _BoardPrRefActions(
+                                    keyPrefix: 'shell.board.list.pr.${t.id}',
+                                    prRef: prRef,
+                                    url: prLink.url,
+                                    projectScope: t.project ?? scope,
+                                    compact: true,
+                                    monoMeta: monoMuted,
+                                    monoMuted: monoMuted,
                                   ),
                                 if (t.dependsOn.isNotEmpty)
                                   Text(
@@ -2950,4 +2937,158 @@ class _InlineInspectorSplitDelegate extends MultiChildLayoutDelegate {
   @override
   bool shouldRelayout(covariant _InlineInspectorSplitDelegate oldDelegate) =>
       oldDelegate.hasInspector != hasInspector;
+}
+
+class _BoardPrRefActions extends StatelessWidget {
+  final String keyPrefix;
+  final FollowedLinkRef prRef;
+  final String url;
+  final String? projectScope;
+  final bool compact;
+  final TextStyle monoMeta;
+  final TextStyle monoMuted;
+
+  const _BoardPrRefActions({
+    required this.keyPrefix,
+    required this.prRef,
+    required this.url,
+    required this.projectScope,
+    required this.compact,
+    required this.monoMeta,
+    required this.monoMuted,
+  });
+
+  String get _entityLabel => prRef.isPr ? 'PR' : 'Issue';
+
+  Future<void> _openInBrowser(BuildContext context) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      try {
+        final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        if (ok) return;
+      } on PlatformException {
+        // Fall through to clipboard copy.
+      }
+    }
+    await Clipboard.setData(ClipboardData(text: url));
+    if (context.mounted) {
+      ActionToastScope.maybeOf(context)?.showInfo('已复制 $_entityLabel 链接');
+    }
+  }
+
+  void _openDiffPanel(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    UiActionCoordinator.dispatch(
+      context,
+      UiActionEvent(
+        actionId: 'board-pr-diff-$keyPrefix',
+        kind: 'open_diff',
+        label: 'PR / Diff 面板',
+        at: DateTime.now().millisecondsSinceEpoch,
+        payload: {
+          if (projectScope != null && projectScope!.trim().isNotEmpty)
+            'project': projectScope!.trim(),
+        },
+      ),
+      sizeClass: WindowSizeClass.fromWidth(width),
+    );
+  }
+
+  void _copyUrl(BuildContext context) {
+    Clipboard.setData(ClipboardData(text: url));
+    ActionToastScope.maybeOf(context)?.showInfo('已复制 $_entityLabel 链接');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    final iconSize = compact ? 12.0 : 12.5;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AppTooltip(
+          message: '在浏览器打开 ${prRef.ref}',
+          child: FocusableInteractiveControl(
+            key: Key('$keyPrefix.open'),
+            onTap: () => _openInBrowser(context),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            semanticLabel: '在浏览器打开 ${prRef.ref}',
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    prRef.isPr
+                        ? FLucideIcons.gitPullRequest
+                        : FLucideIcons.circleDot,
+                    size: iconSize,
+                    color: tokens.textTertiary,
+                  ),
+                  SizedBox(width: compact ? 4 : 6),
+                  Text(
+                    compact ? '${prRef.ref} ${prRef.stateLabel}' : prRef.ref,
+                    style: compact
+                        ? monoMuted
+                        : monoMeta.copyWith(
+                            color: tokens.textPrimary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                  ),
+                  if (!compact) ...[
+                    const SizedBox(width: 6),
+                    Text(prRef.stateLabel, style: monoMuted),
+                  ],
+                  const SizedBox(width: 3),
+                  Icon(
+                    FLucideIcons.externalLink,
+                    size: 10,
+                    color: tokens.textTertiary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (prRef.isPr) ...[
+          const SizedBox(width: 4),
+          AppTooltip(
+            message: '在右侧打开 Diff / PR 面板',
+            child: FocusableInteractiveControl(
+              key: Key('$keyPrefix.diff'),
+              onTap: () => _openDiffPanel(context),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              semanticLabel: '打开 Diff / PR 面板',
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: Icon(
+                  FLucideIcons.gitCompareArrows,
+                  size: 11,
+                  color: tokens.textTertiary,
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(width: 2),
+        AppTooltip(
+          message: '复制 $_entityLabel 链接',
+          child: FocusableInteractiveControl(
+            key: Key('$keyPrefix.copy'),
+            onTap: () => _copyUrl(context),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            semanticLabel: '复制 $_entityLabel 链接',
+            child: Padding(
+              padding: const EdgeInsets.all(2),
+              child: Icon(
+                FLucideIcons.copy,
+                size: 11,
+                color: tokens.textTertiary,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

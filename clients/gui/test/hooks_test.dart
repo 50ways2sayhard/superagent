@@ -2110,6 +2110,123 @@ void main() {
 
     expect(layoutCubit.state.section, NavSection.hooks);
   });
+
+  testWidgets(
+    'HooksStage keeps short commands inline and collapses multi-line commands',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = FakeTransport();
+      const multilineCommand = [
+        'line 1: echo start',
+        'line 2: echo step-a',
+        'line 3: echo step-b',
+        'line 4: echo step-c',
+        'line 5: echo step-d',
+        'line 6: echo done',
+      ];
+      final longCmd = multilineCommand.join('\n');
+      fake.currentHooks = [
+        const HookConfigView(
+          id: 'short-hook',
+          name: '短命令',
+          enabled: true,
+          scope: 'global',
+          on: ['plan.completed'],
+          action: HookCommandActionView(command: './clean.sh'),
+        ),
+        HookConfigView(
+          id: 'long-hook',
+          name: '长命令',
+          enabled: true,
+          scope: 'global',
+          on: const ['plan.completed'],
+          action: HookCommandActionView(command: longCmd),
+        ),
+      ];
+
+      final connBloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final govBloc = GovernanceBloc(connection: connBloc);
+      final scroll = ScrollController();
+
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() async {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        scroll.dispose();
+        await govBloc.close();
+        await connBloc.close();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FTheme(
+            data: systemCjkLightDesktopTheme,
+            child: ActionToastHost(
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider.value(value: connBloc),
+                  BlocProvider.value(value: govBloc),
+                ],
+                child: Scaffold(
+                  body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                    builder: (_, conn) =>
+                        BlocBuilder<GovernanceBloc, GovernanceState>(
+                          builder: (_, gov) => HooksStage(
+                            conn: conn,
+                            gov: gov,
+                            scrollController: scroll,
+                          ),
+                        ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      connBloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'admin-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Short single-line command shows no toggle.
+      expect(
+        find.byKey(const Key('shell.hooks.card.short-hook.commandToggle')),
+        findsNothing,
+      );
+      expect(find.text('./clean.sh'), findsOneWidget);
+
+      // Multi-line command starts collapsed with line-count label.
+      final toggleKey = const Key('shell.hooks.card.long-hook.commandToggle');
+      expect(find.byKey(toggleKey), findsOneWidget);
+      expect(find.text('展开完整命令（共 6 行）'), findsOneWidget);
+      expect(find.byType(SelectableText), findsNothing);
+
+      // Expanding renders full SelectableText and updates button label.
+      await tester.tap(find.byKey(toggleKey));
+      await tester.pumpAndSettle();
+      expect(find.text('收起命令'), findsOneWidget);
+      final expanded = tester.widget<SelectableText>(
+        find.byType(SelectableText),
+      );
+      expect(expanded.data, longCmd);
+
+      // Collapsing restores summary view.
+      await tester.tap(find.byKey(toggleKey));
+      await tester.pumpAndSettle();
+      expect(find.text('展开完整命令（共 6 行）'), findsOneWidget);
+      expect(find.byType(SelectableText), findsNothing);
+    },
+  );
 }
 
 class _RecordingAcceptTransport extends FakeTransport {

@@ -8,6 +8,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/collapsible_command_preview.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../state/plans_bloc.dart';
@@ -584,12 +585,9 @@ class PlanHooksPanel extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    h.command,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
-                      color: theme.colors.mutedForeground,
-                    ),
+                  CollapsibleCommandPreview(
+                    command: h.command,
+                    toggleKey: Key('plans.hooks.${h.id}.commandToggle'),
                   ),
                 ],
               ),

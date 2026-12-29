@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/collapsible_command_preview.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
@@ -393,22 +394,11 @@ class _HooksStageState extends State<HooksStage> {
                                 ],
                               ),
                               const SizedBox(height: 8),
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.sidebar,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  hook.action.command,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontFamily: 'monospace',
-                                    color: theme.colors.mutedForeground,
-                                  ),
+                              CollapsibleCommandPreview(
+                                command: hook.action.command,
+                                backgroundColor: tokens.sidebar,
+                                toggleKey: Key(
+                                  'shell.hooks.card.${hook.id}.commandToggle',
                                 ),
                               ),
                             ],

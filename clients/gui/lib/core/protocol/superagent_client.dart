@@ -164,6 +164,53 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? baseRef,
   });
 
+  Future<GitMutationResultView> gitStage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  });
+
+  Future<GitMutationResultView> gitUnstage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  });
+
+  Future<GitMutationResultView> gitRevert({
+    required String path,
+    required String filePath,
+  });
+
+  Future<GitMutationResultView> gitCommit({
+    required String path,
+    required String message,
+    bool stageAll = false,
+  });
+
+  Future<GitMutationResultView> gitPush({
+    required String path,
+    String? remote,
+    String? branch,
+    bool setUpstream = true,
+  });
+
+  Future<PrStatusView> prStatus({required String path});
+
+  Future<PrCreateResultView> prCreate({
+    required String path,
+    required String title,
+    String body = '',
+    String? baseRef,
+    bool draft = false,
+  });
+
+  Future<PrMergeResultView> prMerge({
+    required String path,
+    int? prNumber,
+    String method = 'squash',
+    bool deleteBranch = false,
+  });
+
   @override
   Future<TerminalSessionView> createTerminalSession({
     String? cwd,
@@ -1393,6 +1440,117 @@ class SuperAgentClient implements SuperAgentTransport {
         'baseRef': baseRef.trim(),
     });
     return GitFileDiffView.fromJson(data);
+  }
+
+  @override
+  Future<GitMutationResultView> gitStage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  }) async {
+    final data = await call('fs/git-stage', {
+      'path': path.trim(),
+      'filePaths': ?filePaths,
+      'all': all,
+    });
+    return GitMutationResultView.fromJson(data);
+  }
+
+  @override
+  Future<GitMutationResultView> gitUnstage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  }) async {
+    final data = await call('fs/git-unstage', {
+      'path': path.trim(),
+      'filePaths': ?filePaths,
+      'all': all,
+    });
+    return GitMutationResultView.fromJson(data);
+  }
+
+  @override
+  Future<GitMutationResultView> gitRevert({
+    required String path,
+    required String filePath,
+  }) async {
+    final data = await call('fs/git-revert', {
+      'path': path.trim(),
+      'filePath': filePath.trim(),
+    });
+    return GitMutationResultView.fromJson(data);
+  }
+
+  @override
+  Future<GitMutationResultView> gitCommit({
+    required String path,
+    required String message,
+    bool stageAll = false,
+  }) async {
+    final data = await call('fs/git-commit', {
+      'path': path.trim(),
+      'message': message,
+      'stageAll': stageAll,
+    });
+    return GitMutationResultView.fromJson(data);
+  }
+
+  @override
+  Future<GitMutationResultView> gitPush({
+    required String path,
+    String? remote,
+    String? branch,
+    bool setUpstream = true,
+  }) async {
+    final data = await call('fs/git-push', {
+      'path': path.trim(),
+      if (remote != null && remote.trim().isNotEmpty) 'remote': remote.trim(),
+      if (branch != null && branch.trim().isNotEmpty) 'branch': branch.trim(),
+      'setUpstream': setUpstream,
+    });
+    return GitMutationResultView.fromJson(data);
+  }
+
+  @override
+  Future<PrStatusView> prStatus({required String path}) async {
+    final data = await call('fs/pr-status', {'path': path.trim()});
+    return PrStatusView.fromJson(data);
+  }
+
+  @override
+  Future<PrCreateResultView> prCreate({
+    required String path,
+    required String title,
+    String body = '',
+    String? baseRef,
+    bool draft = false,
+  }) async {
+    final data = await call('fs/pr-create', {
+      'path': path.trim(),
+      'title': title.trim(),
+      'body': body,
+      if (baseRef != null && baseRef.trim().isNotEmpty)
+        'baseRef': baseRef.trim(),
+      'draft': draft,
+    });
+    return PrCreateResultView.fromJson(data);
+  }
+
+  @override
+  Future<PrMergeResultView> prMerge({
+    required String path,
+    int? prNumber,
+    String method = 'squash',
+    bool deleteBranch = false,
+  }) async {
+    final data = await call('fs/pr-merge', {
+      'path': path.trim(),
+      'prNumber': ?prNumber,
+      'method': method,
+      'deleteBranch': deleteBranch,
+    });
+    return PrMergeResultView.fromJson(data);
   }
 
   @override

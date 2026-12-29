@@ -181,6 +181,7 @@ class FakeTransport implements SuperAgentTransport {
       bin: 'claude',
       available: true,
       version: '2.1.0',
+      authStatus: 'authenticated',
     ),
     RuntimeProbeView(
       agent: 'codex',
@@ -188,7 +189,13 @@ class FakeTransport implements SuperAgentTransport {
       available: false,
       error: 'not found',
     ),
-    RuntimeProbeView(agent: 'pi', bin: 'pi', available: true, version: '0.9.5'),
+    RuntimeProbeView(
+      agent: 'pi',
+      bin: 'pi',
+      available: true,
+      version: '0.9.5',
+      authStatus: 'unknown',
+    ),
   ];
   List<ProjectView> currentProjects;
   List<PlanDetailView> currentPlans = [];
@@ -1473,6 +1480,184 @@ class FakeTransport implements SuperAgentTransport {
       filePath: filePath,
       absolutePath: '$path/$filePath',
       scope: scope,
+    );
+  }
+
+  final Map<String, PrStatusView> prStatuses = {};
+  Future<GitMutationResultView> Function(
+    String path,
+    List<String>? filePaths,
+    bool all,
+  )?
+  onGitStage;
+  Future<GitMutationResultView> Function(
+    String path,
+    List<String>? filePaths,
+    bool all,
+  )?
+  onGitUnstage;
+  Future<GitMutationResultView> Function(String path, String filePath)?
+  onGitRevert;
+  Future<GitMutationResultView> Function(
+    String path,
+    String message,
+    bool stageAll,
+  )?
+  onGitCommit;
+  Future<GitMutationResultView> Function(
+    String path,
+    String? remote,
+    String? branch,
+    bool setUpstream,
+  )?
+  onGitPush;
+  Future<PrStatusView> Function(String path)? onPrStatus;
+  Future<PrCreateResultView> Function(
+    String path,
+    String title,
+    String body,
+    String? baseRef,
+    bool draft,
+  )?
+  onPrCreate;
+  Future<PrMergeResultView> Function(
+    String path,
+    int? prNumber,
+    String method,
+    bool deleteBranch,
+  )?
+  onPrMerge;
+
+  @override
+  Future<GitMutationResultView> gitStage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  }) async {
+    calls.add('gitStage:$path:${all ? 'all' : (filePaths ?? []).join(',')}');
+    if (onGitStage != null) return onGitStage!(path, filePaths, all);
+    return GitMutationResultView(repoRoot: path, summary: 'Staged changes');
+  }
+
+  @override
+  Future<GitMutationResultView> gitUnstage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  }) async {
+    calls.add('gitUnstage:$path:${all ? 'all' : (filePaths ?? []).join(',')}');
+    if (onGitUnstage != null) return onGitUnstage!(path, filePaths, all);
+    return GitMutationResultView(repoRoot: path, summary: 'Unstaged changes');
+  }
+
+  @override
+  Future<GitMutationResultView> gitRevert({
+    required String path,
+    required String filePath,
+  }) async {
+    calls.add('gitRevert:$path:$filePath');
+    if (onGitRevert != null) return onGitRevert!(path, filePath);
+    return GitMutationResultView(repoRoot: path, summary: 'Reverted $filePath');
+  }
+
+  @override
+  Future<GitMutationResultView> gitCommit({
+    required String path,
+    required String message,
+    bool stageAll = false,
+  }) async {
+    calls.add('gitCommit:$path:$stageAll:$message');
+    if (onGitCommit != null) return onGitCommit!(path, message, stageAll);
+    return GitMutationResultView(
+      repoRoot: path,
+      commitSha: 'abc1234',
+      summary: 'Committed changes',
+    );
+  }
+
+  @override
+  Future<GitMutationResultView> gitPush({
+    required String path,
+    String? remote,
+    String? branch,
+    bool setUpstream = true,
+  }) async {
+    calls.add('gitPush:$path:${remote ?? 'origin'}:${branch ?? ''}');
+    if (onGitPush != null) {
+      return onGitPush!(path, remote, branch, setUpstream);
+    }
+    return GitMutationResultView(
+      repoRoot: path,
+      branch: branch ?? 'main',
+      summary: 'Pushed branch',
+    );
+  }
+
+  @override
+  Future<PrStatusView> prStatus({required String path}) async {
+    calls.add('prStatus:$path');
+    if (onPrStatus != null) return onPrStatus!(path);
+    final hit = prStatuses[path];
+    if (hit != null) return hit;
+    return PrStatusView(
+      isGitRepo: true,
+      repoRoot: path,
+      branch: 'main',
+      ghAvailable: true,
+      ghAuthenticated: true,
+      pr: null,
+    );
+  }
+
+  @override
+  Future<PrCreateResultView> prCreate({
+    required String path,
+    required String title,
+    String body = '',
+    String? baseRef,
+    bool draft = false,
+  }) async {
+    calls.add('prCreate:$path:$title');
+    if (onPrCreate != null) {
+      return onPrCreate!(path, title, body, baseRef, draft);
+    }
+    final created = PullRequestInfoView(
+      number: 418,
+      title: title,
+      url: 'https://github.com/50ways2sayhard/superagent/pull/418',
+      state: 'OPEN',
+      isDraft: draft,
+    );
+    prStatuses[path] = PrStatusView(
+      isGitRepo: true,
+      repoRoot: path,
+      ghAvailable: true,
+      ghAuthenticated: true,
+      pr: created,
+    );
+    return PrCreateResultView(
+      repoRoot: path,
+      url: created.url,
+      number: created.number,
+      pr: created,
+    );
+  }
+
+  @override
+  Future<PrMergeResultView> prMerge({
+    required String path,
+    int? prNumber,
+    String method = 'squash',
+    bool deleteBranch = false,
+  }) async {
+    calls.add('prMerge:$path:${prNumber ?? ''}:$method');
+    if (onPrMerge != null) {
+      return onPrMerge!(path, prNumber, method, deleteBranch);
+    }
+    return PrMergeResultView(
+      repoRoot: path,
+      merged: true,
+      message: 'Merged pull request',
     );
   }
 

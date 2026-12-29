@@ -1261,7 +1261,306 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'RouterWelcomeHeader probes runtimes for admins and gates executorsReady when configured CLIs are unauthenticated',
+      (tester) async {
+        final fake = FakeTransport(
+          user: const HubUser(login: 'alice', admin: true),
+          initialTickets: const [],
+          initialProjects: const [
+            ProjectView(
+              id: 'proj-1',
+              name: 'acme/app',
+              kind: 'local',
+              path: '/tmp/acme-app',
+            ),
+          ],
+          initialProfiles: const [
+            FleetProfileView(
+              nodeId: 'local',
+              id: 'codex-local',
+              agent: 'codex',
+              providerKind: 'approved_saas',
+              providerName: 'openai',
+              satisfies: ['coder.high'],
+              approved: true,
+              probeOk: true,
+            ),
+          ],
+        );
+        fake.currentRuntimeProbes = const [
+          RuntimeProbeView(
+            agent: 'codex',
+            bin: 'codex',
+            available: true,
+            version: '0.42.0',
+            authStatus: 'unauthenticated',
+            authDetail: 'Not logged in',
+          ),
+        ];
+
+        final (:bloc, :layout) = await pumpConnectedApp(tester, fake);
+        expect(fake.calls, contains('runtimes/probe'));
+
+        // Even though a profile exists, unauthenticated CLI keeps checklist open.
+        expect(
+          find.byKey(const Key('shell.readinessChecklist')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('shell.routerWelcome')), findsNothing);
+        expect(find.text('已完成 2 / 3'), findsOneWidget);
+        expect(find.textContaining('尚无已登录的本机 CLI'), findsOneWidget);
+        expect(find.text('去登录 CLI'), findsOneWidget);
+
+        // Once CLI is authenticated and re-probed, welcome header restores.
+        fake.currentRuntimeProbes = const [
+          RuntimeProbeView(
+            agent: 'codex',
+            bin: 'codex',
+            available: true,
+            version: '0.42.0',
+            authStatus: 'authenticated',
+          ),
+        ];
+        await tester.tap(
+          find.byKey(const Key('shell.readiness.step.executors.action')),
+        );
+        await tester.pumpAndSettle();
+        expect(layout.state.section, NavSection.executors);
+        await tester.tap(find.byKey(const Key('shell.executors.probeButton')));
+        await tester.pumpAndSettle();
+
+        layout.selectSection(NavSection.workbench);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.readinessChecklist')), findsNothing);
+        expect(find.byKey(const Key('shell.routerWelcome')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'RouterWelcomeHeader falls back to profiles.isNotEmpty for non-admin sessions without probing runtimes',
+      (tester) async {
+        final fake = FakeTransport(
+          user: const HubUser(login: 'bob', admin: false),
+          initialTickets: const [],
+          initialProjects: const [
+            ProjectView(
+              id: 'proj-1',
+              name: 'acme/app',
+              kind: 'local',
+              path: '/tmp/acme-app',
+            ),
+          ],
+          initialProfiles: const [
+            FleetProfileView(
+              nodeId: 'local',
+              id: 'claude-local',
+              agent: 'claude_code',
+              providerKind: 'approved_saas',
+              providerName: 'anthropic',
+              satisfies: ['coder.high'],
+              approved: true,
+              probeOk: true,
+            ),
+          ],
+        );
+
+        await pumpConnectedApp(tester, fake);
+        expect(fake.calls, isNot(contains('runtimes/probe')));
+        expect(find.byKey(const Key('shell.readinessChecklist')), findsNothing);
+        expect(find.byKey(const Key('shell.routerWelcome')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'RouterWelcomeHeader and WorkspaceReadinessBanner scope auth checks to configured profiles (prevents false ready)',
+      (tester) async {
+        final fake = FakeTransport(
+          user: const HubUser(login: 'alice', admin: true),
+          initialTickets: const [],
+          initialProjects: const [
+            ProjectView(
+              id: 'proj-1',
+              name: 'acme/app',
+              kind: 'local',
+              path: '/tmp/acme-app',
+            ),
+          ],
+          initialProfiles: const [
+            FleetProfileView(
+              nodeId: 'local',
+              id: 'codex-local',
+              agent: 'codex',
+              providerKind: 'approved_saas',
+              providerName: 'openai',
+              satisfies: ['coder.high'],
+              approved: true,
+              probeOk: true,
+            ),
+          ],
+        );
+        // Unconfigured `pi` is authenticated, while configured `codex` is unauthenticated.
+        fake.currentRuntimeProbes = const [
+          RuntimeProbeView(
+            agent: 'pi',
+            bin: 'pi',
+            available: true,
+            version: '0.9.5',
+            authStatus: 'authenticated',
+          ),
+          RuntimeProbeView(
+            agent: 'codex',
+            bin: 'codex',
+            available: true,
+            version: '0.42.0',
+            authStatus: 'unauthenticated',
+            authDetail: 'Not logged in',
+          ),
+        ];
+
+        final (:bloc, :layout) = await pumpConnectedApp(tester, fake);
+        expect(bloc.state.isConnected, isTrue);
+
+        // Must NOT evaluate as ready just because unconfigured `pi` is authenticated.
+        expect(
+          find.byKey(const Key('shell.readinessChecklist')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('shell.routerWelcome')), findsNothing);
+        expect(find.text('去登录 CLI'), findsOneWidget);
+
+        // Non-workbench views also surface WorkspaceReadinessBanner with login CTA.
+        layout.selectSection(NavSection.work);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.workspaceReadinessBanner')),
+          findsOneWidget,
+        );
+        expect(find.text('去登录 CLI'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'RouterWelcomeHeader scopes auth checks to configured profiles (prevents false blocked on unknown API-key profile)',
+      (tester) async {
+        final fake = FakeTransport(
+          user: const HubUser(login: 'alice', admin: true),
+          initialTickets: const [],
+          initialProjects: const [
+            ProjectView(
+              id: 'proj-1',
+              name: 'acme/app',
+              kind: 'local',
+              path: '/tmp/acme-app',
+            ),
+          ],
+          initialProfiles: const [
+            FleetProfileView(
+              nodeId: 'local',
+              id: 'pi-local',
+              agent: 'pi',
+              providerKind: 'approved_saas',
+              providerName: 'anthropic',
+              satisfies: ['coder.high'],
+              approved: true,
+              probeOk: true,
+            ),
+          ],
+        );
+        // Configured `pi` has `unknown` authStatus; unconfigured `codex` is unauthenticated.
+        fake.currentRuntimeProbes = const [
+          RuntimeProbeView(
+            agent: 'pi',
+            bin: 'pi',
+            available: true,
+            version: '0.9.5',
+            authStatus: 'unknown',
+          ),
+          RuntimeProbeView(
+            agent: 'codex',
+            bin: 'codex',
+            available: true,
+            version: '0.42.0',
+            authStatus: 'unauthenticated',
+          ),
+        ];
+
+        await pumpConnectedApp(tester, fake);
+
+        // Must NOT block demanding login to unused `codex`.
+        expect(find.byKey(const Key('shell.readinessChecklist')), findsNothing);
+        expect(find.byKey(const Key('shell.routerWelcome')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'RouterWelcomeHeader handles 501/404 runtimes/probe without error banner spam or re-probing on remount',
+      (tester) async {
+        final fake = _UnsupportedRuntimeProbeTransport(
+          user: const HubUser(login: 'alice', admin: true),
+          initialTickets: const [],
+          initialProjects: const [
+            ProjectView(
+              id: 'proj-1',
+              name: 'acme/app',
+              kind: 'local',
+              path: '/tmp/acme-app',
+            ),
+          ],
+          initialProfiles: const [
+            FleetProfileView(
+              nodeId: 'local',
+              id: 'claude-local',
+              agent: 'claude_code',
+              providerKind: 'approved_saas',
+              providerName: 'anthropic',
+              satisfies: ['coder.high'],
+              approved: true,
+              probeOk: true,
+            ),
+          ],
+        );
+
+        final (:bloc, :layout) = await pumpConnectedApp(tester, fake);
+        expect(bloc.state.errorMessage, isNull);
+        expect(find.byKey(const Key('shell.errorBanner')), findsNothing);
+        expect(find.byKey(const Key('shell.routerWelcome')), findsOneWidget);
+        expect(fake.probeCalls, 1);
+
+        // Navigating away and back to Workbench must NOT re-trigger probe or show errors.
+        layout.selectSection(NavSection.work);
+        await tester.pumpAndSettle();
+        layout.selectSection(NavSection.workbench);
+        await tester.pumpAndSettle();
+
+        expect(fake.probeCalls, 1);
+        expect(bloc.state.errorMessage, isNull);
+        expect(find.byKey(const Key('shell.errorBanner')), findsNothing);
+      },
+    );
   });
+}
+
+class _UnsupportedRuntimeProbeTransport extends FakeTransport {
+  int probeCalls = 0;
+
+  _UnsupportedRuntimeProbeTransport({
+    required super.user,
+    super.initialTickets,
+    super.initialProjects,
+    super.initialProfiles,
+  });
+
+  @override
+  Future<List<RuntimeProbeView>> probeRuntimes() async {
+    probeCalls += 1;
+    calls.add('runtimes/probe');
+    throw const SuperAgentApiException(
+      501,
+      'runtime probing is not enabled on this hub',
+    );
+  }
 }
 
 class _FailingSyncFakeTransport extends FakeTransport {
