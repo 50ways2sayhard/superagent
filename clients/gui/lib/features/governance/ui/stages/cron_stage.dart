@@ -394,6 +394,20 @@ class _CronStageState extends State<CronStage> {
     );
   }
 
+  Future<void> _confirmRunJobNow(String jobName) async {
+    if (widget.gov.runningCronJobs.contains(jobName)) return;
+    final bloc = context.read<GovernanceBloc>();
+    final ok = await showConfirmActionDialog(
+      context,
+      title: '立即执行定时任务「$jobName」？',
+      description: '将立即触发一次「$jobName」任务并生成新的执行工单，不会改变原有定时计划。',
+      confirmLabel: '立即执行',
+    );
+    if (!ok || !mounted) return;
+    if (widget.gov.runningCronJobs.contains(jobName)) return;
+    bloc.add(GovernanceCronJobRunNow(jobName));
+  }
+
   Future<void> _confirmDeleteJob(String jobName) async {
     final bloc = context.read<GovernanceBloc>();
     final ok = await showConfirmActionDialog(
@@ -557,6 +571,7 @@ class _CronStageState extends State<CronStage> {
     bool isAdmin,
   ) {
     final selected = !_creatingNew && _selectedJobName == j.job;
+    final isRunning = widget.gov.runningCronJobs.contains(j.job);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
@@ -587,17 +602,23 @@ class _CronStageState extends State<CronStage> {
                     if (isAdmin) ...[
                       AppIconButton(
                         key: Key('shell.cron.runNow.${j.job}'),
-                        semanticLabel: '立即执行定时任务',
+                        semanticLabel: isRunning ? '正在执行定时任务' : '立即执行定时任务',
                         variant: FButtonVariant.ghost,
                         size: FButtonSizeVariant.xs,
-                        onPress: () {
-                          context.read<GovernanceBloc>().add(
-                            GovernanceCronJobRunNow(j.job),
-                          );
-                        },
-                        child: const Icon(FLucideIcons.play, size: 12),
+                        onPress: isRunning
+                            ? null
+                            : () => _confirmRunJobNow(j.job),
+                        child: isRunning
+                            ? const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: FCircularProgress(
+                                  size: FCircularProgressSizeVariant.xs,
+                                ),
+                              )
+                            : const Icon(FLucideIcons.play, size: 12),
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 10),
                       Transform.scale(
                         scale: 0.68,
                         alignment: Alignment.centerRight,
@@ -1112,18 +1133,30 @@ class _CronStageState extends State<CronStage> {
                     child: Text(widget.gov.isSaving ? '保存中…' : '保存任务'),
                   ),
                   if (!_creatingNew && _selectedJobName != null)
-                    FButton(
-                      key: const Key('shell.cron.editorRunNow'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.sm,
-                      mainAxisSize: MainAxisSize.min,
-                      prefix: const Icon(FLucideIcons.play, size: 12),
-                      onPress: () {
-                        context.read<GovernanceBloc>().add(
-                          GovernanceCronJobRunNow(_selectedJobName!),
+                    Builder(
+                      builder: (_) {
+                        final isRunningSelected = widget.gov.runningCronJobs
+                            .contains(_selectedJobName);
+                        return FButton(
+                          key: const Key('shell.cron.editorRunNow'),
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.sm,
+                          mainAxisSize: MainAxisSize.min,
+                          prefix: isRunningSelected
+                              ? const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: FCircularProgress(
+                                    size: FCircularProgressSizeVariant.xs,
+                                  ),
+                                )
+                              : const Icon(FLucideIcons.play, size: 12),
+                          onPress: isRunningSelected
+                              ? null
+                              : () => _confirmRunJobNow(_selectedJobName!),
+                          child: Text(isRunningSelected ? '执行中…' : '立即执行'),
                         );
                       },
-                      child: const Text('立即执行'),
                     ),
                   if (!_creatingNew && _selectedJobName != null)
                     FButton(

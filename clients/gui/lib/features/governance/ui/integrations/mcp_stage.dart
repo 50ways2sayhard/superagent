@@ -81,20 +81,28 @@ class _McpStageState extends State<McpStage> {
     );
   }
 
-  void _handleDisableAll(BuildContext context, List<IntegrationView> mcps) {
+  Future<void> _handleDisableAll(
+    BuildContext context,
+    List<IntegrationView> mcps,
+  ) async {
+    final enabledItems = mcps.where((item) => item.enabled).toList();
+    if (enabledItems.isEmpty) return;
     final govBloc = context.read<GovernanceBloc>();
-    var count = 0;
-    for (final item in mcps) {
-      if (item.enabled) {
-        count += 1;
-        govBloc.add(
-          GovernanceIntegrationSaved(
-            integration: item.copyWith(enabled: false),
-          ),
-        );
-      }
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '停用全部 MCP 服务？',
+      description:
+          '将停用当前已启用的 ${enabledItems.length} 个 MCP 服务，关联的工具调用与监听将被中断。确认继续？',
+      confirmLabel: '确认停用',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    for (final item in enabledItems) {
+      govBloc.add(
+        GovernanceIntegrationSaved(integration: item.copyWith(enabled: false)),
+      );
     }
-    _feedback.trackDisableAll(count);
+    _feedback.trackDisableAll(enabledItems.length);
   }
 
   Future<void> _confirmDelete(

@@ -370,9 +370,18 @@ class _MainSessionSectionState extends State<MainSessionSection> {
                           variant: FButtonVariant.outline,
                           size: FButtonSizeVariant.xs,
                           mainAxisSize: MainAxisSize.min,
-                          onPress: () => context.read<ConnectionBloc>().add(
-                            const LocalHubRestartRequested(),
-                          ),
+                          onPress: () async {
+                            final bloc = context.read<ConnectionBloc>();
+                            final confirmed = await showConfirmActionDialog(
+                              context,
+                              title: '重启本机 SuperAgent 服务？',
+                              description: '重启后，本机正在执行的工单与 Agent 进程将被中断，且与本机 Hub 的连接会短暂断开。',
+                              confirmLabel: '确认重启',
+                              destructive: true,
+                            );
+                            if (!confirmed || !context.mounted) return;
+                            bloc.add(const LocalHubRestartRequested());
+                          },
                           child: const Text('重启本机服务'),
                         ),
                       ],

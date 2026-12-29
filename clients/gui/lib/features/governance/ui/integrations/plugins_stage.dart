@@ -109,19 +109,31 @@ class _PluginsStageState extends State<PluginsStage> {
     }
   }
 
-  void _handleDisableAll(BuildContext context, List<PluginListEntry> entries) {
+  Future<void> _handleDisableAll(
+    BuildContext context,
+    List<PluginListEntry> entries,
+  ) async {
+    final enabledConfigs = [
+      for (final entry in entries)
+        if (entry.config != null && entry.config!.enabled) entry.config!,
+    ];
+    if (enabledConfigs.isEmpty) return;
     final govBloc = context.read<GovernanceBloc>();
-    var count = 0;
-    for (final entry in entries) {
-      final cfg = entry.config;
-      if (cfg != null && cfg.enabled) {
-        count += 1;
-        govBloc.add(
-          GovernanceIntegrationSaved(integration: cfg.copyWith(enabled: false)),
-        );
-      }
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '停用全部插件？',
+      description:
+          '将停用当前已启用的 ${enabledConfigs.length} 个插件，相关事件监听与消息接入将被中断。确认继续？',
+      confirmLabel: '确认停用',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    for (final cfg in enabledConfigs) {
+      govBloc.add(
+        GovernanceIntegrationSaved(integration: cfg.copyWith(enabled: false)),
+      );
     }
-    _feedback.trackDisableAll(count);
+    _feedback.trackDisableAll(enabledConfigs.length);
   }
 
   Future<void> _handleRunSetup(
