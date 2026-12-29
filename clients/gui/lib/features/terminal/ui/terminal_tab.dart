@@ -165,8 +165,8 @@ class _TerminalTabState extends State<TerminalTab> {
         children: [
           Container(
             key: const Key('shell.terminal.toolbar'),
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            constraints: const BoxConstraints(minHeight: 32),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: tokens.hairline)),
             ),

@@ -26,6 +26,7 @@ import '../../../conversation/state/conversation_timeline_projector.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/status_indicators.dart';
+import 'checkpoint_rewind_dialog.dart';
 import 'ticket_session_progress.dart';
 
 /// Right-panel Task Detail view: conclusive conversation, status actions,
@@ -281,6 +282,17 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                           ),
                     child: Text(detail.retrying ? '重试中…' : '重试'),
                   ),
+                FButton(
+                  key: const Key('shell.rightPanel.rewindTicket'),
+                  variant: FButtonVariant.ghost,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  prefix: const Icon(FLucideIcons.history, size: 11),
+                  onPress: detail.rewinding
+                      ? null
+                      : () => showCheckpointRewindDialog(context, ticket: t),
+                  child: Text(detail.rewinding ? '回退中…' : '回退'),
+                ),
                 if (!t.phase.isInactive)
                   FButton(
                     key: const Key('shell.rightPanel.closeTicket'),

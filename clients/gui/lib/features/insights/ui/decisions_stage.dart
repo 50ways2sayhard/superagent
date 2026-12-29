@@ -562,7 +562,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                               }),
                             ),
                           Text(
-                            '来源 ${m.sourceKind} · @${m.createdBy}${m.updatedAt > 0 ? ' · ${formatTimestampShort(m.updatedAt, dateOnly: true)}' : ''}',
+                            '来源 ${memorySourceKindLabel(m.sourceKind)} · @${m.createdBy}${m.updatedAt > 0 ? ' · ${formatTimestampShort(m.updatedAt, dateOnly: true)}' : ''}',
                             style: theme.typography.body.xs.copyWith(
                               color: theme.colors.mutedForeground,
                             ),

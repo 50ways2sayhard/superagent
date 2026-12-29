@@ -6,12 +6,12 @@ import '../../../../core/config/model_presets.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../state/governance_bloc.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
-import 'executor_card.dart';
 import '../shared/thinking_level_options.dart';
 
 /// Validates local executor form fields and returns a localized error, or `null`.

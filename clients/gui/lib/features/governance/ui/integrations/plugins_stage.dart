@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/person_source_avatar.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
@@ -142,12 +143,17 @@ class _PluginsStageState extends State<PluginsStage> {
       builder: (dialogCtx, style, animation) => FDialog(
         style: style,
         animation: animation,
-        constraints: const BoxConstraints(minWidth: 380, maxWidth: 480),
+        constraints: responsiveDialogConstraints(
+          dialogCtx,
+          minWidth: 380,
+          maxWidth: 480,
+          maxHeight: 600,
+        ),
         builder: (_, _) => StatefulBuilder(
           builder: (ctx, setLocal) {
             final theme = ctx.theme;
             final tokens = ctx.visualTokens;
-            return Padding(
+            return SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -206,8 +212,10 @@ class _PluginsStageState extends State<PluginsStage> {
                     ),
                   ],
                   const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
                       FButton(
                         variant: FButtonVariant.outline,
@@ -216,7 +224,6 @@ class _PluginsStageState extends State<PluginsStage> {
                         onPress: () => Navigator.of(ctx).pop(false),
                         child: const Text('取消'),
                       ),
-                      const SizedBox(width: 8),
                       FButton(
                         key: Key('shell.plugins.setup.confirm.${plugin.id}'),
                         variant: FButtonVariant.primary,
