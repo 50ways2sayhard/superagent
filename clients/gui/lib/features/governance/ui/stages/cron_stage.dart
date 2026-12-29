@@ -7,12 +7,15 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
+import '../../state/governance_search_query.dart';
 import '../shared/plan_selector_field.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../../../../core/widgets/structured_search_bar.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
 
@@ -137,6 +140,7 @@ class CronStage extends StatefulWidget {
 }
 
 class _CronStageState extends State<CronStage> {
+  String _searchQuery = '';
   String? _selectedJobName;
   String? _pendingRenameTarget;
   bool _creatingNew = false;
@@ -484,11 +488,20 @@ class _CronStageState extends State<CronStage> {
     bool isAdmin,
     bool isLoading,
   ) {
+    final tokens = context.visualTokens;
+    final parsedQuery = parseCronSearchQuery(_searchQuery);
+    final filteredJobs = jobs
+        .where((j) => matchesCronSearchQuery(parsedQuery, j))
+        .toList();
+    final countLabel = parsedQuery.hasActiveFilters
+        ? '已配置 · ${filteredJobs.length} / ${jobs.length}'
+        : '已配置 · ${jobs.length}';
+
     return Container(
       decoration: BoxDecoration(
-        color: context.visualTokens.sidebar,
+        color: tokens.sidebar,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-        border: Border.all(color: context.visualTokens.hairline),
+        border: Border.all(color: tokens.hairline),
       ),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -496,28 +509,63 @@ class _CronStageState extends State<CronStage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                Expanded(
+            StageHeader(
+              title: '定时任务',
+              itemCount: jobs.length,
+              itemCountFormatter: (c) => ' ($c)',
+              titleStyle: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.textPrimary,
+              ),
+              primaryAction: isAdmin
+                  ? StageHeaderAction(
+                      key: const Key('shell.cron.newButton'),
+                      label: '新建',
+                      onPress: () => _startCreateNew(),
+                    )
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            StructuredSearchBar(
+              query: _searchQuery,
+              schema: kCronSearchSchema,
+              facets: buildCronSearchFacets(jobs),
+              fieldKey: const Key('shell.cron.search'),
+              clearButtonKey: const Key('shell.cron.search.clear'),
+              filterToggleKey: const Key('shell.cron.filterToggle'),
+              suggestionsKey: const Key('shell.cron.suggestions'),
+              activeFiltersKey: const Key('shell.cron.activeFilters'),
+              suggestionKeyPrefix: 'shell.cron.suggestion',
+              chipKeyPrefix: 'shell.cron.chip',
+              hint: '搜索任务，或输入 status: target:…',
+              onQueryChanged: (q) => setState(() => _searchQuery = q),
+            ),
+            if (parsedQuery.hasActiveFilters) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.softCard,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusLg,
+                    ),
+                  ),
                   child: Text(
-                    '定时任务 (${jobs.length})',
-                    style: theme.typography.body.sm.copyWith(
-                      fontWeight: FontWeight.w600,
+                    countLabel,
+                    key: const Key('shell.cron.countPill'),
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: tokens.textPrimary,
                     ),
                   ),
                 ),
-                if (isAdmin)
-                  FButton(
-                    key: const Key('shell.cron.newButton'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    prefix: const Icon(FLucideIcons.plus, size: 12),
-                    onPress: () => _startCreateNew(),
-                    child: const Text('新建'),
-                  ),
-              ],
-            ),
+              ),
+            ],
             const SizedBox(height: 10),
             AsyncListSection(
               isLoading: isLoading,
@@ -535,14 +583,40 @@ class _CronStageState extends State<CronStage> {
                   ),
                 ),
               ),
-              contentBuilder: (_) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final j in jobs)
-                    _buildJobTile(context, theme, j, isAdmin),
-                ],
-              ),
+              contentBuilder: (_) => filteredJobs.isEmpty
+                  ? Padding(
+                      key: const Key('shell.cron.emptyFiltered'),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SearchResultStatus(
+                            message: '没有匹配当前筛选条件的定时任务。',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          FButton(
+                            key: const Key('shell.cron.clearFilters'),
+                            variant: FButtonVariant.outline,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: () => setState(() => _searchQuery = ''),
+                            child: const Text('清除筛选'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final j in filteredJobs)
+                          _buildJobTile(context, theme, j, isAdmin),
+                      ],
+                    ),
             ),
           ],
         ),
