@@ -5,6 +5,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../data/repositories/workspace_fs_repository.dart';
 import '../../../data/sync/connection_session_port.dart';
 import 'diff_parser.dart';
+import 'review_comment.dart';
 
 enum GitDiffScope {
   working('working', 'Working Tree'),
@@ -35,6 +36,15 @@ class GitDiffState extends Equatable {
   final int? selectionStartIndex;
   final int? selectionEndIndex;
 
+  final List<ReviewCommentDraft> reviewComments;
+  final bool prLoading;
+  final PrStatusView? prStatus;
+  final String? prError;
+
+  final bool mutationBusy;
+  final String? mutationError;
+  final String? mutationNotice;
+
   const GitDiffState({
     this.rootPath,
     this.scope = GitDiffScope.working,
@@ -49,6 +59,13 @@ class GitDiffState extends Equatable {
     this.hunks = const [],
     this.selectionStartIndex,
     this.selectionEndIndex,
+    this.reviewComments = const [],
+    this.prLoading = false,
+    this.prStatus,
+    this.prError,
+    this.mutationBusy = false,
+    this.mutationError,
+    this.mutationNotice,
   });
 
   GitChangedFileView? get selectedFile {
@@ -63,6 +80,23 @@ class GitDiffState extends Equatable {
 
   bool get hasLineSelection =>
       selectionStartIndex != null && selectionEndIndex != null;
+
+  int get reviewCommentFileCount =>
+      reviewComments.map((c) => c.filePath).toSet().length;
+
+  List<ReviewCommentDraft> commentsForFile(String filePath) =>
+      reviewComments.where((c) => c.filePath == filePath).toList();
+
+  List<ReviewCommentDraft> commentsForLine(
+    String filePath, {
+    required int lineNumber,
+    required String side,
+  }) => reviewComments
+      .where(
+        (c) =>
+            c.filePath == filePath && c.side == side && c.endLine == lineNumber,
+      )
+      .toList();
 
   bool isLineSelected(int flatIndex) {
     final start = selectionStartIndex;
@@ -111,6 +145,17 @@ class GitDiffState extends Equatable {
     int? selectionStartIndex,
     int? selectionEndIndex,
     bool clearSelection = false,
+    List<ReviewCommentDraft>? reviewComments,
+    bool? prLoading,
+    PrStatusView? prStatus,
+    bool clearPrStatus = false,
+    String? prError,
+    bool clearPrError = false,
+    bool? mutationBusy,
+    String? mutationError,
+    bool clearMutationError = false,
+    String? mutationNotice,
+    bool clearMutationNotice = false,
   }) {
     return GitDiffState(
       rootPath: clearRootPath ? null : (rootPath ?? this.rootPath),
@@ -132,6 +177,17 @@ class GitDiffState extends Equatable {
       selectionEndIndex: clearSelection
           ? null
           : (selectionEndIndex ?? this.selectionEndIndex),
+      reviewComments: reviewComments ?? this.reviewComments,
+      prLoading: prLoading ?? this.prLoading,
+      prStatus: clearPrStatus ? null : (prStatus ?? this.prStatus),
+      prError: clearPrError ? null : (prError ?? this.prError),
+      mutationBusy: mutationBusy ?? this.mutationBusy,
+      mutationError: clearMutationError
+          ? null
+          : (mutationError ?? this.mutationError),
+      mutationNotice: clearMutationNotice
+          ? null
+          : (mutationNotice ?? this.mutationNotice),
     );
   }
 
@@ -150,10 +206,18 @@ class GitDiffState extends Equatable {
     hunks,
     selectionStartIndex,
     selectionEndIndex,
+    reviewComments,
+    prLoading,
+    prStatus,
+    prError,
+    mutationBusy,
+    mutationError,
+    mutationNotice,
   ];
 }
 
-/// Manages read-only git status and single-file diff loading for a Right Dock
+/// Manages git status, single-file diffs, batched inline review comments,
+/// guarded git write actions, and `gh` PR status/actions for a Right Dock
 /// Git Diff tab. Depends only on [WorkspaceFsRepository] via
 /// [ConnectionSessionPort].
 class GitDiffCubit extends Cubit<GitDiffState> {
@@ -161,12 +225,18 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   final WorkspaceFsRepository? fsRepository;
   int _statusRequestId = 0;
   int _diffRequestId = 0;
+  int _prRequestId = 0;
+  int _nextCommentSeq = 0;
 
   GitDiffCubit({required this.sessionPort, this.fsRepository})
     : super(const GitDiffState());
 
   WorkspaceFsRepository? get _fs =>
       fsRepository ?? sessionPort.currentSession.repositories?.workspaceFs;
+
+  String? get _effectiveRepoPath => state.status?.repoRoot.isNotEmpty == true
+      ? state.status!.repoRoot
+      : state.rootPath;
 
   Future<void> initialize({
     String? initialRoot,
@@ -179,7 +249,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     }
     emit(state.copyWith(rootPath: resolved, clearRootPath: resolved == null));
     if (resolved != null && resolved.isNotEmpty) {
-      await loadStatus();
+      await Future.wait([loadStatus(), loadPrStatus()]);
     }
   }
 
@@ -195,9 +265,14 @@ class GitDiffCubit extends Cubit<GitDiffState> {
         clearSelection: true,
         clearStatusError: true,
         clearDiffError: true,
+        reviewComments: const [],
+        clearPrStatus: true,
+        clearPrError: true,
+        clearMutationError: true,
+        clearMutationNotice: true,
       ),
     );
-    await loadStatus();
+    await Future.wait([loadStatus(), loadPrStatus()]);
   }
 
   Future<void> setScope(GitDiffScope scope) async {
@@ -240,6 +315,71 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   void clearSelection() {
     if (!state.hasLineSelection) return;
     emit(state.copyWith(clearSelection: true));
+  }
+
+  void addReviewComment({
+    required String filePath,
+    required int startLine,
+    int? endLine,
+    String side = 'new',
+    String hunkHeader = '',
+    String codeSnippet = '',
+    required String body,
+  }) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return;
+    final id = 'rc_${++_nextCommentSeq}';
+    final lo = endLine != null && endLine < startLine ? endLine : startLine;
+    final hi = endLine != null && endLine > startLine ? endLine : startLine;
+    final draft = ReviewCommentDraft(
+      id: id,
+      filePath: filePath,
+      startLine: lo,
+      endLine: hi,
+      side: side,
+      hunkHeader: hunkHeader,
+      codeSnippet: codeSnippet,
+      body: trimmed,
+    );
+    emit(state.copyWith(reviewComments: [...state.reviewComments, draft]));
+  }
+
+  void updateReviewComment(String id, String body) {
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return;
+    final updated = [
+      for (final c in state.reviewComments)
+        if (c.id == id) c.copyWith(body: trimmed) else c,
+    ];
+    emit(state.copyWith(reviewComments: updated));
+  }
+
+  void deleteReviewComment(String id) {
+    final updated = state.reviewComments.where((c) => c.id != id).toList();
+    emit(state.copyWith(reviewComments: updated));
+  }
+
+  void clearReviewComments() {
+    if (state.reviewComments.isEmpty) return;
+    emit(state.copyWith(reviewComments: const []));
+  }
+
+  /// Formats all pending drafts into one structured message and clears the
+  /// draft queue. Returns the formatted message, or `''` if no drafts exist.
+  String takeReviewBatchMessage() {
+    if (state.reviewComments.isEmpty) return '';
+    final formatted = formatReviewBatchMessage(state.reviewComments);
+    emit(state.copyWith(reviewComments: const []));
+    return formatted;
+  }
+
+  void dismissMutationFeedback() {
+    if (state.mutationError == null && state.mutationNotice == null) return;
+    emit(state.copyWith(clearMutationError: true, clearMutationNotice: true));
+  }
+
+  Future<void> refreshAll() async {
+    await Future.wait([loadStatus(), loadPrStatus()]);
   }
 
   Future<void> loadStatus() async {
@@ -293,6 +433,31 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     }
   }
 
+  Future<void> loadPrStatus() async {
+    final fs = _fs;
+    final root = _effectiveRepoPath;
+    if (fs == null || root == null || root.isEmpty) return;
+
+    final reqId = ++_prRequestId;
+    emit(state.copyWith(prLoading: true, clearPrError: true));
+    try {
+      final result = await fs.prStatus(path: root);
+      if (isClosed || reqId != _prRequestId) return;
+      emit(state.copyWith(prLoading: false, prStatus: result));
+    } catch (e) {
+      if (isClosed || reqId != _prRequestId) return;
+      emit(
+        state.copyWith(
+          prLoading: false,
+          prError: formatHubError(
+            e,
+            fallbackPrefix: 'Failed to load PR status',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> selectFile(String filePath) async {
     if (state.selectedFilePath == filePath && state.activeDiff != null) return;
     emit(
@@ -309,9 +474,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
 
   Future<void> loadDiff(String filePath) async {
     final fs = _fs;
-    final root = state.status?.repoRoot.isNotEmpty == true
-        ? state.status!.repoRoot
-        : state.rootPath;
+    final root = _effectiveRepoPath;
     if (fs == null || root == null || root.isEmpty) return;
 
     final reqId = ++_diffRequestId;
@@ -353,4 +516,151 @@ class GitDiffCubit extends Cubit<GitDiffState> {
       );
     }
   }
+
+  Future<bool> _runMutation(
+    Future<String?> Function(WorkspaceFsRepository fs, String repoPath)
+    action, {
+    required String fallbackErrorPrefix,
+  }) async {
+    final fs = _fs;
+    final root = _effectiveRepoPath;
+    if (fs == null || root == null || root.isEmpty || state.mutationBusy) {
+      return false;
+    }
+    emit(
+      state.copyWith(
+        mutationBusy: true,
+        clearMutationError: true,
+        clearMutationNotice: true,
+      ),
+    );
+    try {
+      final notice = await action(fs, root);
+      if (isClosed) return false;
+      emit(
+        state.copyWith(
+          mutationBusy: false,
+          mutationNotice: notice,
+          clearMutationNotice: notice == null || notice.isEmpty,
+        ),
+      );
+      await Future.wait([loadStatus(), loadPrStatus()]);
+      return true;
+    } catch (e) {
+      if (isClosed) return false;
+      emit(
+        state.copyWith(
+          mutationBusy: false,
+          mutationError: formatHubError(e, fallbackPrefix: fallbackErrorPrefix),
+        ),
+      );
+      return false;
+    }
+  }
+
+  Future<bool> stageFiles({List<String>? filePaths, bool all = false}) =>
+      _runMutation((fs, root) async {
+        final res = await fs.gitStage(
+          path: root,
+          filePaths: filePaths,
+          all: all,
+        );
+        return res.summary ?? 'Staged changes';
+      }, fallbackErrorPrefix: 'Failed to stage changes');
+
+  Future<bool> unstageFiles({List<String>? filePaths, bool all = false}) =>
+      _runMutation((fs, root) async {
+        final res = await fs.gitUnstage(
+          path: root,
+          filePaths: filePaths,
+          all: all,
+        );
+        return res.summary ?? 'Unstaged changes';
+      }, fallbackErrorPrefix: 'Failed to unstage changes');
+
+  Future<bool> revertFile(String filePath) => _runMutation((fs, root) async {
+    final res = await fs.gitRevert(path: root, filePath: filePath);
+    return res.summary ?? 'Reverted $filePath';
+  }, fallbackErrorPrefix: 'Failed to revert file');
+
+  Future<bool> commitChanges({
+    required String message,
+    bool stageAll = false,
+  }) => _runMutation((fs, root) async {
+    final res = await fs.gitCommit(
+      path: root,
+      message: message,
+      stageAll: stageAll,
+    );
+    return res.commitSha != null
+        ? 'Committed ${res.commitSha}'
+        : (res.summary ?? 'Committed changes');
+  }, fallbackErrorPrefix: 'Failed to commit changes');
+
+  Future<bool> pushBranch({
+    String? remote,
+    String? branch,
+    bool setUpstream = true,
+  }) => _runMutation((fs, root) async {
+    final res = await fs.gitPush(
+      path: root,
+      remote: remote,
+      branch: branch,
+      setUpstream: setUpstream,
+    );
+    return res.summary ?? 'Pushed branch';
+  }, fallbackErrorPrefix: 'Failed to push branch');
+
+  Future<bool> commitAndPush({
+    required String message,
+    bool stageAll = true,
+    bool push = true,
+  }) => _runMutation((fs, root) async {
+    final commitRes = await fs.gitCommit(
+      path: root,
+      message: message,
+      stageAll: stageAll,
+    );
+    if (!push) {
+      return commitRes.commitSha != null
+          ? 'Committed ${commitRes.commitSha}'
+          : (commitRes.summary ?? 'Committed changes');
+    }
+    await fs.gitPush(path: root, setUpstream: true);
+    return commitRes.commitSha != null
+        ? 'Committed ${commitRes.commitSha} & pushed'
+        : 'Committed & pushed';
+  }, fallbackErrorPrefix: 'Commit & push failed');
+
+  Future<bool> createPr({
+    required String title,
+    String body = '',
+    String? baseRef,
+    bool draft = false,
+  }) => _runMutation((fs, root) async {
+    final res = await fs.prCreate(
+      path: root,
+      title: title,
+      body: body,
+      baseRef: baseRef,
+      draft: draft,
+    );
+    return res.number != null
+        ? 'Created PR #${res.number}'
+        : 'Created pull request';
+  }, fallbackErrorPrefix: 'Failed to create pull request');
+
+  Future<bool> mergePr({
+    int? prNumber,
+    String method = 'squash',
+    bool deleteBranch = false,
+  }) => _runMutation((fs, root) async {
+    final res = await fs.prMerge(
+      path: root,
+      prNumber: prNumber,
+      method: method,
+      deleteBranch: deleteBranch,
+    );
+    return res.message.isNotEmpty ? res.message : 'Merged pull request';
+  }, fallbackErrorPrefix: 'Failed to merge pull request');
 }

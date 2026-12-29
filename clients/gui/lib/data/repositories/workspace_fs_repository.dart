@@ -28,6 +28,45 @@ abstract interface class WorkspaceFsRepository {
     String scope = 'working',
     String? baseRef,
   });
+  Future<GitMutationResultView> gitStage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  });
+  Future<GitMutationResultView> gitUnstage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  });
+  Future<GitMutationResultView> gitRevert({
+    required String path,
+    required String filePath,
+  });
+  Future<GitMutationResultView> gitCommit({
+    required String path,
+    required String message,
+    bool stageAll = false,
+  });
+  Future<GitMutationResultView> gitPush({
+    required String path,
+    String? remote,
+    String? branch,
+    bool setUpstream = true,
+  });
+  Future<PrStatusView> prStatus({required String path});
+  Future<PrCreateResultView> prCreate({
+    required String path,
+    required String title,
+    String body = '',
+    String? baseRef,
+    bool draft = false,
+  });
+  Future<PrMergeResultView> prMerge({
+    required String path,
+    int? prNumber,
+    String method = 'squash',
+    bool deleteBranch = false,
+  });
 }
 
 class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
@@ -82,5 +121,77 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     filePath: filePath,
     scope: scope,
     baseRef: baseRef,
+  );
+
+  @override
+  Future<GitMutationResultView> gitStage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  }) => _transport.gitStage(path: path, filePaths: filePaths, all: all);
+
+  @override
+  Future<GitMutationResultView> gitUnstage({
+    required String path,
+    List<String>? filePaths,
+    bool all = false,
+  }) => _transport.gitUnstage(path: path, filePaths: filePaths, all: all);
+
+  @override
+  Future<GitMutationResultView> gitRevert({
+    required String path,
+    required String filePath,
+  }) => _transport.gitRevert(path: path, filePath: filePath);
+
+  @override
+  Future<GitMutationResultView> gitCommit({
+    required String path,
+    required String message,
+    bool stageAll = false,
+  }) => _transport.gitCommit(path: path, message: message, stageAll: stageAll);
+
+  @override
+  Future<GitMutationResultView> gitPush({
+    required String path,
+    String? remote,
+    String? branch,
+    bool setUpstream = true,
+  }) => _transport.gitPush(
+    path: path,
+    remote: remote,
+    branch: branch,
+    setUpstream: setUpstream,
+  );
+
+  @override
+  Future<PrStatusView> prStatus({required String path}) =>
+      _transport.prStatus(path: path);
+
+  @override
+  Future<PrCreateResultView> prCreate({
+    required String path,
+    required String title,
+    String body = '',
+    String? baseRef,
+    bool draft = false,
+  }) => _transport.prCreate(
+    path: path,
+    title: title,
+    body: body,
+    baseRef: baseRef,
+    draft: draft,
+  );
+
+  @override
+  Future<PrMergeResultView> prMerge({
+    required String path,
+    int? prNumber,
+    String method = 'squash',
+    bool deleteBranch = false,
+  }) => _transport.prMerge(
+    path: path,
+    prNumber: prNumber,
+    method: method,
+    deleteBranch: deleteBranch,
   );
 }

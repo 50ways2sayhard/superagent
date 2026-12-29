@@ -1,0 +1,848 @@
+// Guarded git write actions and `gh` CLI pull request helpers for Hub workspace routes.
+import { execFile } from 'node:child_process'
+import { unlink } from 'node:fs/promises'
+import { relative, resolve } from 'node:path'
+import type { ProjectConfig } from '../../config/defaults.ts'
+import {
+  realpathLoose,
+  selectGuardBase,
+  type FsBrowseError,
+  type ProjectRoot,
+} from './fs-browse.ts'
+import {
+  CUSTOM_PATH_FORBIDDEN,
+  detectBranch,
+  detectRepoRoot,
+  isValidGitRef,
+  resolveDirectoryAccess,
+  SENSITIVE_FILE_BLOCKED,
+  toPosixPath,
+} from './git-diff.ts'
+import { isPathInside, isSensitiveFilePath } from './path-guard.ts'
+
+export interface ExecCommandResult {
+  stdout: string
+  stderr: string
+  exitCode: number
+  timedOut: boolean
+  enoent: boolean
+}
+
+export type ExecCommandFn = (
+  binary: 'git' | 'gh',
+  cwd: string,
+  args: string[],
+  timeoutMs?: number,
+) => Promise<ExecCommandResult>
+
+export interface GitMutationResult {
+  ok: true
+  repoRoot: string
+  branch: string | null
+  commitSha?: string
+  summary?: string
+}
+
+export type PrCheckConclusion = 'pass' | 'fail' | 'pending' | 'neutral'
+
+export interface PrCheckItem {
+  name: string
+  status: string
+  conclusion: PrCheckConclusion
+  detailsUrl?: string
+}
+
+export interface PullRequestInfo {
+  number: number
+  title: string
+  url: string
+  state: string
+  isDraft: boolean
+  headRefName: string
+  baseRefName: string
+  mergeable: string
+  reviewDecision: string
+  checks: PrCheckItem[]
+  checksPassed: number
+  checksFailed: number
+  checksPending: number
+  checksTotal: number
+}
+
+export interface PrStatusResult {
+  isGitRepo: boolean
+  repoRoot: string
+  branch: string | null
+  ghAvailable: boolean
+  ghAuthenticated: boolean
+  ghNotice?: string
+  pr: PullRequestInfo | null
+}
+
+export interface PrCreateResult {
+  ok: true
+  repoRoot: string
+  url: string
+  number?: number
+  pr: PullRequestInfo | null
+}
+
+export interface PrMergeResult {
+  ok: true
+  repoRoot: string
+  merged: boolean
+  message: string
+}
+
+const LOCAL_GIT_TIMEOUT_MS = 15_000
+const NETWORK_TIMEOUT_MS = 30_000
+const CMD_MAX_BUFFER = 2 * 1024 * 1024
+
+const VALID_MERGE_METHODS = new Set(['merge', 'squash', 'rebase'])
+
+export function defaultExecCommand(
+  binary: 'git' | 'gh',
+  cwd: string,
+  args: string[],
+  timeoutMs = LOCAL_GIT_TIMEOUT_MS,
+): Promise<ExecCommandResult> {
+  return new Promise((resolvePromise) => {
+    execFile(
+      binary,
+      args,
+      {
+        cwd,
+        timeout: timeoutMs,
+        maxBuffer: CMD_MAX_BUFFER,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0',
+          GH_PROMPT_DISABLED: '1',
+          LC_ALL: 'C',
+        },
+      },
+      (err, stdout, stderr) => {
+        const outStr = typeof stdout === 'string' ? stdout : String(stdout ?? '')
+        const errStr = typeof stderr === 'string' ? stderr : String(stderr ?? '')
+        if (!err) {
+          resolvePromise({
+            stdout: outStr,
+            stderr: errStr,
+            exitCode: 0,
+            timedOut: false,
+            enoent: false,
+          })
+          return
+        }
+        const errCode = (err as { code?: string | number }).code
+        const enoent = errCode === 'ENOENT'
+        const killed = (err as { killed?: boolean }).killed === true
+        const signal = (err as { signal?: string }).signal
+        const code = typeof errCode === 'number' ? errCode : 1
+        resolvePromise({
+          stdout: outStr,
+          stderr: errStr || err.message,
+          exitCode: code,
+          timedOut: !enoent && (killed || signal === 'SIGTERM'),
+          enoent,
+        })
+      },
+    )
+  })
+}
+
+function isStrictBranchOrRemote(value: string): boolean {
+  const trimmed = value.trim()
+  if (!isValidGitRef(trimmed)) return false
+  // Disallow refspec force-push prefix `+` and colon refspecs.
+  if (trimmed.startsWith('+') || trimmed.includes(':')) return false
+  return true
+}
+
+async function resolveRepoContext(input: {
+  path?: string
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+}): Promise<
+  | {
+      repoRoot: string
+      owning?: ProjectRoot
+      allowHostPaths: boolean
+    }
+  | FsBrowseError
+> {
+  const accessRes = await resolveDirectoryAccess(input)
+  if ('error' in accessRes) return accessRes
+  const { realDir, owning } = accessRes
+  const allowHostPaths = input.allowHostPaths ?? true
+  const repoRoot = await detectRepoRoot(realDir)
+  if (!repoRoot) {
+    return { status: 400, error: 'path is not a git repository' }
+  }
+  if (!allowHostPaths && (!owning || !isPathInside(repoRoot, owning.dir))) {
+    // Allow repo root to be an ancestor only when realDir itself is inside owning.dir,
+    // which resolveDirectoryAccess already verified. Individual file operations will
+    // still enforce owning.dir containment.
+  }
+  return { repoRoot, owning, allowHostPaths }
+}
+
+async function validateRepoFilePath(
+  repoRoot: string,
+  rawFile: string,
+  allowHostPaths: boolean,
+  owning?: ProjectRoot,
+): Promise<{ relPath: string; absPath: string } | FsBrowseError> {
+  const trimmed = rawFile.trim()
+  if (!trimmed) {
+    return { status: 400, error: 'filePath is required' }
+  }
+  const candidateAbs = trimmed.startsWith('/') ? resolve(trimmed) : resolve(repoRoot, trimmed)
+  if (!isPathInside(candidateAbs, repoRoot)) {
+    return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+  }
+  if (!allowHostPaths) {
+    if (!owning || !isPathInside(candidateAbs, owning.dir)) {
+      return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+    }
+    const base = selectGuardBase(candidateAbs, owning.dir, owning.rawDir)
+    if (isSensitiveFilePath(candidateAbs, base)) {
+      return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
+    }
+    const realFile = await realpathLoose(candidateAbs)
+    if (!isPathInside(realFile, owning.dir)) {
+      return { status: 403, error: CUSTOM_PATH_FORBIDDEN, code: 'CUSTOM_PATH_FORBIDDEN' }
+    }
+    if (isSensitiveFilePath(realFile, owning.dir)) {
+      return { status: 403, error: SENSITIVE_FILE_BLOCKED, code: 'SENSITIVE_FILE_BLOCKED' }
+    }
+  }
+  const relPath = toPosixPath(relative(repoRoot, candidateAbs))
+  if (!relPath || relPath.startsWith('..')) {
+    return { status: 400, error: 'invalid filePath' }
+  }
+  return { relPath, absPath: candidateAbs }
+}
+
+export async function stageGitFiles(input: {
+  path?: string
+  filePaths?: string[]
+  all?: boolean
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<GitMutationResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  const args: string[] = ['add']
+  if (input.all === true) {
+    args.push('-A')
+  } else {
+    const rawList = Array.isArray(input.filePaths) ? input.filePaths : []
+    if (rawList.length === 0) {
+      return { status: 400, error: 'filePaths is required when all is not true' }
+    }
+    const relPaths: string[] = []
+    for (const raw of rawList) {
+      if (typeof raw !== 'string') return { status: 400, error: 'invalid filePath' }
+      const checked = await validateRepoFilePath(ctx.repoRoot, raw, ctx.allowHostPaths, ctx.owning)
+      if ('error' in checked) return checked
+      relPaths.push(checked.relPath)
+    }
+    args.push('--', ...relPaths)
+  }
+
+  const res = await run('git', ctx.repoRoot, args, LOCAL_GIT_TIMEOUT_MS)
+  if (res.timedOut) return { status: 504, error: 'git add timed out' }
+  if (res.exitCode !== 0) {
+    return { status: 400, error: res.stderr.trim() || 'git add failed' }
+  }
+  const branch = await detectBranch(ctx.repoRoot)
+  return { ok: true, repoRoot: ctx.repoRoot, branch }
+}
+
+export async function unstageGitFiles(input: {
+  path?: string
+  filePaths?: string[]
+  all?: boolean
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<GitMutationResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  const headCheck = await run('git', ctx.repoRoot, ['rev-parse', '--verify', 'HEAD'])
+  const hasHead = headCheck.exitCode === 0
+
+  const relPaths: string[] = []
+  if (input.all !== true) {
+    const rawList = Array.isArray(input.filePaths) ? input.filePaths : []
+    if (rawList.length === 0) {
+      return { status: 400, error: 'filePaths is required when all is not true' }
+    }
+    for (const raw of rawList) {
+      if (typeof raw !== 'string') return { status: 400, error: 'invalid filePath' }
+      const checked = await validateRepoFilePath(ctx.repoRoot, raw, ctx.allowHostPaths, ctx.owning)
+      if ('error' in checked) return checked
+      relPaths.push(checked.relPath)
+    }
+  }
+
+  const args = hasHead
+    ? input.all === true
+      ? ['reset', 'HEAD']
+      : ['reset', 'HEAD', '--', ...relPaths]
+    : input.all === true
+      ? ['rm', '-r', '--cached', '.']
+      : ['rm', '--cached', '--', ...relPaths]
+
+  const res = await run('git', ctx.repoRoot, args, LOCAL_GIT_TIMEOUT_MS)
+  if (res.timedOut) return { status: 504, error: 'git unstage timed out' }
+  if (res.exitCode !== 0) {
+    return { status: 400, error: res.stderr.trim() || 'git unstage failed' }
+  }
+  const branch = await detectBranch(ctx.repoRoot)
+  return { ok: true, repoRoot: ctx.repoRoot, branch }
+}
+
+export async function revertGitFile(input: {
+  path?: string
+  filePath?: string
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<GitMutationResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  const checked = await validateRepoFilePath(
+    ctx.repoRoot,
+    input.filePath ?? '',
+    ctx.allowHostPaths,
+    ctx.owning,
+  )
+  if ('error' in checked) return checked
+
+  const statusRes = await run('git', ctx.repoRoot, [
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--',
+    checked.relPath,
+  ])
+  const token = statusRes.stdout.split('\0')[0] ?? ''
+  const xy = token.slice(0, 2)
+
+  if (xy === '??') {
+    try {
+      await unlink(checked.absPath)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'failed to remove untracked file'
+      return { status: 400, error: msg }
+    }
+    const branch = await detectBranch(ctx.repoRoot)
+    return {
+      ok: true,
+      repoRoot: ctx.repoRoot,
+      branch,
+      summary: `Removed untracked file ${checked.relPath}`,
+    }
+  }
+
+  // If staged as newly added (A ), unstage and remove from worktree if not in HEAD.
+  const headExists =
+    (await run('git', ctx.repoRoot, ['cat-file', '-e', `HEAD:${checked.relPath}`])).exitCode === 0
+  if (!headExists) {
+    await run('git', ctx.repoRoot, ['rm', '--cached', '-f', '--', checked.relPath])
+    try {
+      await unlink(checked.absPath)
+    } catch {
+      // File may already be deleted.
+    }
+    const branch = await detectBranch(ctx.repoRoot)
+    return {
+      ok: true,
+      repoRoot: ctx.repoRoot,
+      branch,
+      summary: `Reverted added file ${checked.relPath}`,
+    }
+  }
+
+  // Reset index entry if staged, then restore working tree from HEAD.
+  await run('git', ctx.repoRoot, ['reset', 'HEAD', '--', checked.relPath], LOCAL_GIT_TIMEOUT_MS)
+  const checkoutRes = await run(
+    'git',
+    ctx.repoRoot,
+    ['checkout', 'HEAD', '--', checked.relPath],
+    LOCAL_GIT_TIMEOUT_MS,
+  )
+  if (checkoutRes.timedOut) return { status: 504, error: 'git revert timed out' }
+  if (checkoutRes.exitCode !== 0) {
+    return { status: 400, error: checkoutRes.stderr.trim() || 'git revert failed' }
+  }
+  const branch = await detectBranch(ctx.repoRoot)
+  return {
+    ok: true,
+    repoRoot: ctx.repoRoot,
+    branch,
+    summary: `Reverted ${checked.relPath}`,
+  }
+}
+
+export async function commitGitChanges(input: {
+  path?: string
+  message?: string
+  stageAll?: boolean
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<GitMutationResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const message = input.message?.trim() ?? ''
+  if (!message) {
+    return { status: 400, error: 'commit message is required' }
+  }
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  if (input.stageAll === true) {
+    const addRes = await run('git', ctx.repoRoot, ['add', '-A'], LOCAL_GIT_TIMEOUT_MS)
+    if (addRes.timedOut) return { status: 504, error: 'git add timed out' }
+    if (addRes.exitCode !== 0) {
+      return { status: 400, error: addRes.stderr.trim() || 'git add failed' }
+    }
+  }
+
+  const commitRes = await run('git', ctx.repoRoot, ['commit', '-m', message], LOCAL_GIT_TIMEOUT_MS)
+  if (commitRes.timedOut) return { status: 504, error: 'git commit timed out' }
+  if (commitRes.exitCode !== 0) {
+    const combined = [commitRes.stderr.trim(), commitRes.stdout.trim()].filter(Boolean).join('\n')
+    return { status: 400, error: combined || 'git commit failed' }
+  }
+
+  const shaRes = await run('git', ctx.repoRoot, ['rev-parse', '--short', 'HEAD'])
+  const commitSha = shaRes.exitCode === 0 ? shaRes.stdout.trim() : undefined
+  const branch = await detectBranch(ctx.repoRoot)
+  return {
+    ok: true,
+    repoRoot: ctx.repoRoot,
+    branch,
+    commitSha,
+    summary: commitRes.stdout.trim().split('\n')[0] || 'Committed changes',
+  }
+}
+
+export async function pushGitBranch(input: {
+  path?: string
+  remote?: string
+  branch?: string
+  setUpstream?: boolean
+  force?: boolean
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<GitMutationResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  if (input.force === true) {
+    return { status: 400, error: 'force push is blocked' }
+  }
+  const remote = input.remote?.trim() || 'origin'
+  if (!isStrictBranchOrRemote(remote)) {
+    return { status: 400, error: 'invalid remote name' }
+  }
+  if (input.branch !== undefined && input.branch.trim() && !isStrictBranchOrRemote(input.branch)) {
+    return { status: 400, error: 'invalid branch name' }
+  }
+
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  const detectedBranch = await detectBranch(ctx.repoRoot)
+  const targetBranch = input.branch?.trim() || detectedBranch
+  if (!targetBranch || targetBranch.startsWith('HEAD (')) {
+    return { status: 400, error: 'cannot push detached HEAD; specify a branch' }
+  }
+  if (!isStrictBranchOrRemote(targetBranch)) {
+    return { status: 400, error: 'invalid branch name' }
+  }
+
+  const args: string[] = ['push']
+  if (input.setUpstream !== false) {
+    args.push('-u')
+  }
+  args.push(remote, targetBranch)
+
+  const pushRes = await run('git', ctx.repoRoot, args, NETWORK_TIMEOUT_MS)
+  if (pushRes.timedOut) return { status: 504, error: 'git push timed out' }
+  if (pushRes.exitCode !== 0) {
+    const errText = pushRes.stderr.trim() || pushRes.stdout.trim() || 'git push failed'
+    return { status: 400, error: errText }
+  }
+  return {
+    ok: true,
+    repoRoot: ctx.repoRoot,
+    branch: targetBranch,
+    summary:
+      pushRes.stderr.trim() || pushRes.stdout.trim() || `Pushed ${targetBranch} to ${remote}`,
+  }
+}
+
+function classifyCheckConclusion(rawStatus: string, rawConclusion: string): PrCheckConclusion {
+  const conclusion = rawConclusion.toUpperCase()
+  const status = rawStatus.toUpperCase()
+  if (conclusion === 'SUCCESS') return 'pass'
+  if (
+    conclusion === 'FAILURE' ||
+    conclusion === 'ERROR' ||
+    conclusion === 'TIMED_OUT' ||
+    conclusion === 'CANCELLED' ||
+    conclusion === 'ACTION_REQUIRED' ||
+    conclusion === 'STARTUP_FAILURE'
+  ) {
+    return 'fail'
+  }
+  if (conclusion === 'SKIPPED' || conclusion === 'NEUTRAL' || conclusion === 'STALE') {
+    return 'neutral'
+  }
+  if (
+    status === 'IN_PROGRESS' ||
+    status === 'QUEUED' ||
+    status === 'PENDING' ||
+    status === 'WAITING' ||
+    status === 'REQUESTED' ||
+    conclusion === ''
+  ) {
+    return 'pending'
+  }
+  return 'neutral'
+}
+
+interface RawCheckEntry {
+  name?: string
+  context?: string
+  status?: string
+  state?: string
+  conclusion?: string
+  detailsUrl?: string
+  targetUrl?: string
+}
+
+interface RawPrJson {
+  number?: number
+  title?: string
+  url?: string
+  state?: string
+  isDraft?: boolean
+  headRefName?: string
+  baseRefName?: string
+  mergeable?: string
+  reviewDecision?: string
+  statusCheckRollup?: RawCheckEntry[]
+}
+
+function parsePrJson(raw: string): PullRequestInfo | null {
+  let data: RawPrJson
+  try {
+    data = JSON.parse(raw) as RawPrJson
+  } catch {
+    return null
+  }
+  if (typeof data.number !== 'number' || !data.url) return null
+  const rollup = Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : []
+  const checks: PrCheckItem[] = []
+  let checksPassed = 0
+  let checksFailed = 0
+  let checksPending = 0
+
+  for (const entry of rollup) {
+    const name = (entry.name ?? entry.context ?? '').trim()
+    if (!name) continue
+    const status = (entry.status ?? entry.state ?? '').trim()
+    const conclusionRaw = (entry.conclusion ?? entry.state ?? '').trim()
+    const conclusion = classifyCheckConclusion(status, conclusionRaw)
+    if (conclusion === 'pass') checksPassed++
+    else if (conclusion === 'fail') checksFailed++
+    else if (conclusion === 'pending') checksPending++
+    checks.push({
+      name,
+      status: status || conclusionRaw || 'UNKNOWN',
+      conclusion,
+      ...(entry.detailsUrl || entry.targetUrl
+        ? { detailsUrl: entry.detailsUrl ?? entry.targetUrl }
+        : {}),
+    })
+  }
+
+  return {
+    number: data.number,
+    title: (data.title ?? '').trim(),
+    url: data.url.trim(),
+    state: (data.state ?? 'OPEN').trim().toUpperCase(),
+    isDraft: data.isDraft === true,
+    headRefName: (data.headRefName ?? '').trim(),
+    baseRefName: (data.baseRefName ?? '').trim(),
+    mergeable: (data.mergeable ?? 'UNKNOWN').trim().toUpperCase(),
+    reviewDecision: (data.reviewDecision ?? '').trim().toUpperCase(),
+    checks,
+    checksPassed,
+    checksFailed,
+    checksPending,
+    checksTotal: checks.length,
+  }
+}
+
+const PR_VIEW_FIELDS =
+  'number,title,url,state,isDraft,headRefName,baseRefName,mergeable,reviewDecision,statusCheckRollup'
+
+function isGhUnauthenticatedError(stderr: string): boolean {
+  const lower = stderr.toLowerCase()
+  return (
+    lower.includes('gh auth login') ||
+    lower.includes('not logged into any github hosts') ||
+    lower.includes('authentication failed') ||
+    lower.includes('to get started with github cli')
+  )
+}
+
+function isNoPrFoundError(stderr: string): boolean {
+  const lower = stderr.toLowerCase()
+  return (
+    lower.includes('no pull requests found') ||
+    lower.includes('could not resolve to a pullrequest') ||
+    lower.includes('not a pull request')
+  )
+}
+
+export async function getPrStatus(input: {
+  path?: string
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<PrStatusResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const accessRes = await resolveDirectoryAccess(input)
+  if ('error' in accessRes) return accessRes
+  const { realDir } = accessRes
+
+  const repoRoot = await detectRepoRoot(realDir)
+  if (!repoRoot) {
+    return {
+      isGitRepo: false,
+      repoRoot: realDir,
+      branch: null,
+      ghAvailable: false,
+      ghAuthenticated: false,
+      pr: null,
+    }
+  }
+  const branch = await detectBranch(repoRoot)
+
+  const verRes = await run('gh', repoRoot, ['--version'], LOCAL_GIT_TIMEOUT_MS)
+  if (verRes.enoent || verRes.exitCode !== 0) {
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      ghAvailable: false,
+      ghAuthenticated: false,
+      ghNotice:
+        'GitHub CLI (gh) is not installed. Install it from https://cli.github.com and run `gh auth login` to enable PR actions.',
+      pr: null,
+    }
+  }
+
+  const authRes = await run('gh', repoRoot, ['auth', 'status'], LOCAL_GIT_TIMEOUT_MS)
+  if (authRes.exitCode !== 0) {
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      ghAvailable: true,
+      ghAuthenticated: false,
+      ghNotice:
+        'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to enable PR status, creation, and merging.',
+      pr: null,
+    }
+  }
+
+  const prRes = await run(
+    'gh',
+    repoRoot,
+    ['pr', 'view', '--json', PR_VIEW_FIELDS],
+    NETWORK_TIMEOUT_MS,
+  )
+  if (prRes.timedOut) {
+    return { status: 504, error: 'gh pr view timed out' }
+  }
+  if (prRes.exitCode !== 0) {
+    const errText = prRes.stderr.trim()
+    if (isGhUnauthenticatedError(errText)) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: false,
+        ghNotice:
+          'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to enable PR actions.',
+        pr: null,
+      }
+    }
+    if (isNoPrFoundError(errText)) {
+      return {
+        isGitRepo: true,
+        repoRoot,
+        branch,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        pr: null,
+      }
+    }
+    return {
+      isGitRepo: true,
+      repoRoot,
+      branch,
+      ghAvailable: true,
+      ghAuthenticated: true,
+      ghNotice: errText || 'Unable to inspect pull request for current branch.',
+      pr: null,
+    }
+  }
+
+  const pr = parsePrJson(prRes.stdout)
+  return {
+    isGitRepo: true,
+    repoRoot,
+    branch,
+    ghAvailable: true,
+    ghAuthenticated: true,
+    pr,
+  }
+}
+
+export async function createPr(input: {
+  path?: string
+  title?: string
+  body?: string
+  baseRef?: string
+  draft?: boolean
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<PrCreateResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const title = input.title?.trim() ?? ''
+  if (!title) {
+    return { status: 400, error: 'PR title is required' }
+  }
+  if (
+    input.baseRef !== undefined &&
+    input.baseRef.trim() &&
+    !isStrictBranchOrRemote(input.baseRef)
+  ) {
+    return { status: 400, error: 'invalid baseRef' }
+  }
+
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  const args: string[] = ['pr', 'create', '--title', title, '--body', input.body ?? '']
+  if (input.baseRef?.trim()) {
+    args.push('--base', input.baseRef.trim())
+  }
+  if (input.draft === true) {
+    args.push('--draft')
+  }
+
+  const createRes = await run('gh', ctx.repoRoot, args, NETWORK_TIMEOUT_MS)
+  if (createRes.enoent) {
+    return {
+      status: 400,
+      error: 'GitHub CLI (gh) is not installed. Install it and run `gh auth login`.',
+    }
+  }
+  if (createRes.timedOut) return { status: 504, error: 'gh pr create timed out' }
+  if (createRes.exitCode !== 0) {
+    return { status: 400, error: createRes.stderr.trim() || 'gh pr create failed' }
+  }
+
+  const urlLine =
+    createRes.stdout
+      .trim()
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => l.startsWith('http://') || l.startsWith('https://')) ?? createRes.stdout.trim()
+
+  const viewRes = await run(
+    'gh',
+    ctx.repoRoot,
+    ['pr', 'view', '--json', PR_VIEW_FIELDS],
+    NETWORK_TIMEOUT_MS,
+  )
+  const pr = viewRes.exitCode === 0 ? parsePrJson(viewRes.stdout) : null
+  const numMatch = /\/pull\/(\d+)/.exec(urlLine)
+  const number = pr?.number ?? (numMatch ? Number.parseInt(numMatch[1], 10) : undefined)
+
+  return {
+    ok: true,
+    repoRoot: ctx.repoRoot,
+    url: pr?.url ?? urlLine,
+    ...(number !== undefined ? { number } : {}),
+    pr,
+  }
+}
+
+export async function mergePr(input: {
+  path?: string
+  prNumber?: number
+  method?: string
+  deleteBranch?: boolean
+  projects?: ProjectConfig[]
+  allowHostPaths?: boolean
+  exec?: ExecCommandFn
+}): Promise<PrMergeResult | FsBrowseError> {
+  const run = input.exec ?? defaultExecCommand
+  const method = input.method?.trim().toLowerCase() || 'squash'
+  if (!VALID_MERGE_METHODS.has(method)) {
+    return { status: 400, error: 'invalid merge method; expected merge, squash, or rebase' }
+  }
+  if (input.prNumber !== undefined && (!Number.isInteger(input.prNumber) || input.prNumber <= 0)) {
+    return { status: 400, error: 'invalid prNumber' }
+  }
+
+  const ctx = await resolveRepoContext(input)
+  if ('error' in ctx) return ctx
+
+  const args: string[] = ['pr', 'merge']
+  if (input.prNumber !== undefined) {
+    args.push(String(input.prNumber))
+  }
+  args.push(`--${method}`)
+  if (input.deleteBranch === true) {
+    args.push('--delete-branch')
+  }
+
+  const mergeRes = await run('gh', ctx.repoRoot, args, NETWORK_TIMEOUT_MS)
+  if (mergeRes.enoent) {
+    return {
+      status: 400,
+      error: 'GitHub CLI (gh) is not installed. Install it and run `gh auth login`.',
+    }
+  }
+  if (mergeRes.timedOut) return { status: 504, error: 'gh pr merge timed out' }
+  if (mergeRes.exitCode !== 0) {
+    return { status: 400, error: mergeRes.stderr.trim() || 'gh pr merge failed' }
+  }
+  return {
+    ok: true,
+    repoRoot: ctx.repoRoot,
+    merged: true,
+    message: mergeRes.stdout.trim() || mergeRes.stderr.trim() || 'Pull request merged',
+  }
+}

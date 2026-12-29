@@ -1,11 +1,19 @@
 // Workspace browsing (`fs/*`) and terminal session management routes.
 import {
+  commitGitChanges,
+  createPr,
   getGitFileDiff,
   getGitStatus,
+  getPrStatus,
   listDirectories,
   listFsEntries,
+  mergePr,
+  pushGitBranch,
   readFilePreview,
+  revertGitFile,
   searchFiles,
+  stageGitFiles,
+  unstageGitFiles,
 } from '../fs-browse.ts'
 import { fail, type RouteDef } from './types.ts'
 
@@ -123,6 +131,124 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         filePath: typeof b?.filePath === 'string' ? b.filePath : undefined,
         scope: typeof b?.scope === 'string' ? b.scope : undefined,
         baseRef: typeof b?.baseRef === 'string' ? b.baseRef : undefined,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/git-stage': {
+    run: async (d, user, b) => {
+      const out = await stageGitFiles({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        filePaths: Array.isArray(b?.filePaths)
+          ? b.filePaths.filter((x: unknown): x is string => typeof x === 'string')
+          : undefined,
+        all: b?.all === true,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/git-unstage': {
+    run: async (d, user, b) => {
+      const out = await unstageGitFiles({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        filePaths: Array.isArray(b?.filePaths)
+          ? b.filePaths.filter((x: unknown): x is string => typeof x === 'string')
+          : undefined,
+        all: b?.all === true,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/git-revert': {
+    run: async (d, user, b) => {
+      const out = await revertGitFile({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        filePath: typeof b?.filePath === 'string' ? b.filePath : undefined,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/git-commit': {
+    run: async (d, user, b) => {
+      const out = await commitGitChanges({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        message: typeof b?.message === 'string' ? b.message : undefined,
+        stageAll: b?.stageAll === true,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/git-push': {
+    run: async (d, user, b) => {
+      const out = await pushGitBranch({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        remote: typeof b?.remote === 'string' ? b.remote : undefined,
+        branch: typeof b?.branch === 'string' ? b.branch : undefined,
+        setUpstream: typeof b?.setUpstream === 'boolean' ? b.setUpstream : undefined,
+        force: b?.force === true,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/pr-status': {
+    run: async (d, user, b) => {
+      const out = await getPrStatus({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/pr-create': {
+    run: async (d, user, b) => {
+      const out = await createPr({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        title: typeof b?.title === 'string' ? b.title : undefined,
+        body: typeof b?.body === 'string' ? b.body : undefined,
+        baseRef: typeof b?.baseRef === 'string' ? b.baseRef : undefined,
+        draft: b?.draft === true,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'fs/pr-merge': {
+    run: async (d, user, b) => {
+      const out = await mergePr({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        prNumber: typeof b?.prNumber === 'number' ? b.prNumber : undefined,
+        method: typeof b?.method === 'string' ? b.method : undefined,
+        deleteBranch: b?.deleteBranch === true,
         projects: d.projects ?? [],
         allowHostPaths: user.admin,
       })

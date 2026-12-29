@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -9,11 +10,14 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/git_diff/state/diff_parser.dart';
+import 'package:superagent_gui/features/git_diff/state/git_diff_cubit.dart';
+import 'package:superagent_gui/features/git_diff/state/review_comment.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
+import 'package:superagent_gui/features/tickets/ui/inspector/artifact_detail_dialog.dart';
 
 import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
@@ -437,6 +441,670 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(fakeEditor.openedPaths, ['$projPath/lib/right_dock_cubit.dart']);
+      },
+    );
+  });
+
+  group('review_comment & GitDiffCubit unit tests', () {
+    test('formatReviewBatchMessage groups multi-file comments cleanly', () {
+      expect(formatReviewBatchMessage(const []), isEmpty);
+      final msg = formatReviewBatchMessage(const [
+        ReviewCommentDraft(
+          id: 'c1',
+          filePath: 'lib/a.dart',
+          startLine: 15,
+          endLine: 15,
+          side: 'new',
+          codeSnippet: 'final String activeTabId;',
+          body: 'Use a typed ID wrapper here.',
+        ),
+        ReviewCommentDraft(
+          id: 'c2',
+          filePath: 'lib/b.dart',
+          startLine: 42,
+          endLine: 42,
+          side: 'old',
+          codeSnippet: 'return null;',
+          body: 'Avoid returning null directly.',
+        ),
+        ReviewCommentDraft(
+          id: 'c3',
+          filePath: 'lib/a.dart',
+          startLine: 20,
+          endLine: 20,
+          side: 'new',
+          codeSnippet: 'final bool isWidened;',
+          body: 'Document default value.',
+        ),
+      ]);
+      expect(
+        msg,
+        contains('Code review feedback (3 comments across 2 files):'),
+      );
+      expect(msg, contains('### `lib/a.dart`'));
+      expect(msg, contains('### `lib/b.dart`'));
+      expect(msg, contains('Line 15'));
+      expect(msg, contains('Use a typed ID wrapper here.'));
+      expect(msg, contains('Line 42'));
+    });
+
+    test('GitDiffCubit preserves drafts across file switches and executes mutations', () async {
+      final fake = FakeTransport();
+      fake.gitStatuses[projPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: projPath,
+        branch: 'feat/pr-workflow',
+        files: [
+          GitChangedFileView(
+            path: 'lib/a.dart',
+            absolutePath: '$projPath/lib/a.dart',
+            status: 'M',
+            added: 2,
+            removed: 1,
+            unstaged: true,
+          ),
+          GitChangedFileView(
+            path: 'lib/b.dart',
+            absolutePath: '$projPath/lib/b.dart',
+            status: 'M',
+            added: 1,
+            removed: 0,
+            staged: true,
+          ),
+        ],
+        totalAdded: 3,
+        totalRemoved: 1,
+      );
+      fake.gitDiffs['lib/a.dart'] = const GitFileDiffView(
+        repoRoot: projPath,
+        filePath: 'lib/a.dart',
+        absolutePath: '$projPath/lib/a.dart',
+        status: 'M',
+        added: 2,
+        removed: 1,
+        diff: _sampleDiff,
+      );
+      fake.gitDiffs['lib/b.dart'] = const GitFileDiffView(
+        repoRoot: projPath,
+        filePath: 'lib/b.dart',
+        absolutePath: '$projPath/lib/b.dart',
+        status: 'M',
+        added: 1,
+        removed: 0,
+        diff: _sampleDiff,
+      );
+      fake.prStatuses[projPath] = const PrStatusView(
+        isGitRepo: true,
+        repoRoot: projPath,
+        ghAvailable: true,
+        ghAuthenticated: true,
+        branch: 'feat/pr-workflow',
+        pr: PullRequestInfoView(
+          number: 418,
+          title: 'Inline review comments',
+          url: 'https://github.com/org/repo/pull/418',
+          state: 'OPEN',
+          isDraft: false,
+          mergeable: 'MERGEABLE',
+          headRefName: 'feat/pr-workflow',
+          baseRefName: 'master',
+          checksTotal: 4,
+          checksPassed: 4,
+          checksFailed: 0,
+          checksPending: 0,
+          checks: [],
+        ),
+      );
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      addTearDown(conn.close);
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+
+      final cubit = GitDiffCubit(sessionPort: conn);
+      addTearDown(cubit.close);
+      await cubit.initialize(
+        initialRoot: projPath,
+        localProjects: const [projView],
+      );
+      expect(cubit.state.prStatus?.pr?.number, 418);
+
+      cubit.addReviewComment(
+        filePath: 'lib/a.dart',
+        startLine: 15,
+        side: 'new',
+        codeSnippet: 'final String activeTabId;',
+        body: 'First comment',
+      );
+      await cubit.selectFile('lib/b.dart');
+      cubit.addReviewComment(
+        filePath: 'lib/b.dart',
+        startLine: 16,
+        side: 'new',
+        codeSnippet: 'final bool isWidened;',
+        body: 'Second comment',
+      );
+      expect(cubit.state.reviewComments, hasLength(2));
+
+      final firstId = cubit.state.reviewComments.first.id;
+      cubit.updateReviewComment(firstId, 'Updated first comment');
+      expect(cubit.state.reviewComments.first.body, 'Updated first comment');
+
+      final batch = cubit.takeReviewBatchMessage();
+      expect(batch, contains('Updated first comment'));
+      expect(batch, contains('Second comment'));
+      expect(cubit.state.reviewComments, isEmpty);
+
+      // Mutations
+      expect(await cubit.stageFiles(filePaths: ['lib/a.dart']), isTrue);
+      expect(await cubit.unstageFiles(filePaths: ['lib/b.dart']), isTrue);
+      expect(await cubit.revertFile('lib/a.dart'), isTrue);
+      expect(
+        await cubit.commitAndPush(message: 'feat: review bar', push: true),
+        isTrue,
+      );
+      expect(await cubit.createPr(title: 'New PR', body: 'Details'), isNotNull);
+      expect(await cubit.mergePr(prNumber: 418), isTrue);
+
+      expect(fake.calls.any((c) => c.startsWith('gitStage:')), isTrue);
+      expect(fake.calls.any((c) => c.startsWith('gitUnstage:')), isTrue);
+      expect(fake.calls.any((c) => c.startsWith('gitRevert:')), isTrue);
+      expect(fake.calls.any((c) => c.startsWith('gitCommit:')), isTrue);
+      expect(fake.calls.any((c) => c.startsWith('gitPush:')), isTrue);
+      expect(fake.calls.any((c) => c.startsWith('prCreate:')), isTrue);
+      expect(fake.calls.any((c) => c.startsWith('prMerge:')), isTrue);
+    });
+  });
+
+  group('Inline review comments & PR action bar widget tests', () {
+    const secondFileDiff = '''diff --git a/lib/other.dart b/lib/other.dart
+index 3333333..4444444 100644
+--- a/lib/other.dart
++++ b/lib/other.dart
+@@ -1,3 +1,4 @@
+ void run() {
++  print('hello');
+   return;
+ }
+''';
+
+    Future<ConnectionBloc> pumpDiffTab(
+      WidgetTester tester, {
+      required FakeTransport fake,
+      void Function(String message)? onSendReviewBatch,
+      Future<bool> Function(Uri uri)? onLaunchUrl,
+    }) async {
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      addTearDown(conn.close);
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final theme = buildSystemCjkTheme(dark: false);
+      await tester.pumpWidget(
+        BlocProvider<ConnectionBloc>.value(
+          value: conn,
+          child: MaterialApp(
+            theme: theme.toApproximateMaterialTheme().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: theme,
+              child: Scaffold(
+                body: SizedBox(
+                  width: 960,
+                  height: 700,
+                  child: GitDiffTab(
+                    key: UniqueKey(),
+                    tab: const RightPanelTab(
+                      id: 'diff-review-1',
+                      kind: RightPanelTabKind.diff,
+                      rootPath: projPath,
+                      projectName: 'superagent',
+                      ordinal: 1,
+                    ),
+                    layout: const ShellLayoutState(),
+                    gov: const GovernanceState(projects: [projView]),
+                    onSendReviewBatch: onSendReviewBatch,
+                    onLaunchUrl: onLaunchUrl,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return conn;
+    }
+
+    FakeTransport buildTwoFileFake({PrStatusView? prStatus}) {
+      final fake = FakeTransport();
+      fake.gitStatuses[projPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: projPath,
+        branch: 'feat/pr-workflow',
+        files: [
+          GitChangedFileView(
+            path: 'lib/right_dock_cubit.dart',
+            absolutePath: '$projPath/lib/right_dock_cubit.dart',
+            status: 'M',
+            added: 3,
+            removed: 1,
+            unstaged: true,
+          ),
+          GitChangedFileView(
+            path: 'lib/other.dart',
+            absolutePath: '$projPath/lib/other.dart',
+            status: 'M',
+            added: 1,
+            removed: 0,
+            unstaged: true,
+          ),
+        ],
+        totalAdded: 4,
+        totalRemoved: 1,
+      );
+      fake.gitDiffs['lib/right_dock_cubit.dart'] = const GitFileDiffView(
+        repoRoot: projPath,
+        filePath: 'lib/right_dock_cubit.dart',
+        absolutePath: '$projPath/lib/right_dock_cubit.dart',
+        status: 'M',
+        added: 3,
+        removed: 1,
+        diff: _sampleDiff,
+      );
+      fake.gitDiffs['lib/other.dart'] = const GitFileDiffView(
+        repoRoot: projPath,
+        filePath: 'lib/other.dart',
+        absolutePath: '$projPath/lib/other.dart',
+        status: 'M',
+        added: 1,
+        removed: 0,
+        diff: secondFileDiff,
+      );
+      if (prStatus != null) {
+        fake.prStatuses[projPath] = prStatus;
+      }
+      return fake;
+    }
+
+    testWidgets(
+      'add, edit, delete, persist across files, and submit batched inline comments',
+      (tester) async {
+        final fake = buildTwoFileFake();
+        final submitted = <String>[];
+        await pumpDiffTab(tester, fake: fake, onSendReviewBatch: submitted.add);
+
+        // Select line 2 in first file so `+` gutter trigger is visible
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Ensure activeTabId validates empty strings.',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Line 15 · Pending'), findsOneWidget);
+        expect(find.text('Submit Review (1)'), findsOneWidget);
+
+        // Switch to second file and add a second comment
+        await tester.tap(find.text('other.dart'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.1')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.1')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Remove debug print before merging.',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Submit Review (2)'), findsOneWidget);
+
+        // Submit review batch
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.submitReviewButton')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(submitted, hasLength(1));
+        expect(submitted.single, contains('lib/right_dock_cubit.dart'));
+        expect(
+          submitted.single,
+          contains('Ensure activeTabId validates empty strings.'),
+        );
+        expect(submitted.single, contains('lib/other.dart'));
+        expect(
+          submitted.single,
+          contains('Remove debug print before merging.'),
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.stickyReviewBar')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'Cmd+Enter / Ctrl+Enter submits review comments in Split view',
+      (tester) async {
+        final fake = buildTwoFileFake();
+        final submitted = <String>[];
+        await pumpDiffTab(tester, fake: fake, onSendReviewBatch: submitted.add);
+
+        // Switch to Split view
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mode.split')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('  final String activeTabId;'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.splitAddComment.R.2')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Split view comment',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Submit Review (1)'), findsOneWidget);
+
+        // Send Ctrl+Enter shortcut
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(submitted, hasLength(1));
+        expect(submitted.single, contains('Split view comment'));
+      },
+    );
+
+    testWidgets(
+      'PR & Checks action bar supports Open PR, Commit & Push, Merge PR, Fix Checks, Create PR, and gh missing notice',
+      (tester) async {
+        // 1. Passing PR state
+        final launchedUrls = <Uri>[];
+        final fakePassing = buildTwoFileFake(
+          prStatus: const PrStatusView(
+            isGitRepo: true,
+            repoRoot: projPath,
+            ghAvailable: true,
+            ghAuthenticated: true,
+            branch: 'feat/pr-workflow',
+            pr: PullRequestInfoView(
+              number: 418,
+              title: 'Inline review comments',
+              url: 'https://github.com/org/repo/pull/418',
+              state: 'OPEN',
+              isDraft: false,
+              mergeable: 'MERGEABLE',
+              headRefName: 'feat/pr-workflow',
+              baseRefName: 'master',
+              checksTotal: 4,
+              checksPassed: 4,
+              checksFailed: 0,
+              checksPending: 0,
+              checks: [],
+            ),
+          ),
+        );
+        await pumpDiffTab(
+          tester,
+          fake: fakePassing,
+          onLaunchUrl: (uri) async {
+            launchedUrls.add(uri);
+            return true;
+          },
+        );
+
+        expect(find.text('PR #418'), findsOneWidget);
+        expect(find.text('Checks Passing (4/4)'), findsOneWidget);
+
+        // Open PR
+        await tester.tap(find.byKey(const Key('shell.gitDiff.openPrButton')));
+        await tester.pumpAndSettle();
+        expect(launchedUrls, [
+          Uri.parse('https://github.com/org/repo/pull/418'),
+        ]);
+
+        // Commit & Push dialog
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commitPushButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commitMessageField')),
+          'feat: inline comments',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.confirmCommitButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          fakePassing.calls.any((c) => c.startsWith('gitCommit:')),
+          isTrue,
+        );
+        expect(fakePassing.calls.any((c) => c.startsWith('gitPush:')), isTrue);
+
+        // Merge PR confirmation dialog
+        await tester.tap(find.byKey(const Key('shell.gitDiff.mergePrButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.confirmMergePrButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(fakePassing.calls.any((c) => c.startsWith('prMerge:')), isTrue);
+
+        // File Revert confirmation dialog
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.revertFileButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.confirmRevertButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          fakePassing.calls.any((c) => c.startsWith('gitRevert:')),
+          isTrue,
+        );
+
+        // 2. Failing checks state -> Fix Checks
+        final fixMessages = <String>[];
+        final fakeFailing = buildTwoFileFake(
+          prStatus: const PrStatusView(
+            isGitRepo: true,
+            repoRoot: projPath,
+            ghAvailable: true,
+            ghAuthenticated: true,
+            branch: 'feat/pr-workflow',
+            pr: PullRequestInfoView(
+              number: 418,
+              title: 'Inline review comments',
+              url: 'https://github.com/org/repo/pull/418',
+              state: 'OPEN',
+              isDraft: false,
+              mergeable: 'MERGEABLE',
+              headRefName: 'feat/pr-workflow',
+              baseRefName: 'master',
+              checksTotal: 2,
+              checksPassed: 1,
+              checksFailed: 1,
+              checksPending: 0,
+              checks: [
+                PrCheckItemView(
+                  name: 'unit-tests',
+                  status: 'COMPLETED',
+                  conclusion: 'fail',
+                  detailsUrl: 'https://github.com/org/repo/actions/runs/1',
+                ),
+              ],
+            ),
+          ),
+        );
+        await pumpDiffTab(
+          tester,
+          fake: fakeFailing,
+          onSendReviewBatch: fixMessages.add,
+        );
+        expect(find.text('Checks Failing (1/2)'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.fixChecksButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(fixMessages, hasLength(1));
+        expect(fixMessages.single, contains('unit-tests'));
+
+        // 3. No PR -> Create PR
+        final fakeNoPr = buildTwoFileFake(
+          prStatus: const PrStatusView(
+            isGitRepo: true,
+            repoRoot: projPath,
+            ghAvailable: true,
+            ghAuthenticated: true,
+            branch: 'feat/pr-workflow',
+          ),
+        );
+        await pumpDiffTab(tester, fake: fakeNoPr);
+        await tester.tap(find.byKey(const Key('shell.gitDiff.createPrButton')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.prTitleField')),
+          'feat: add PR action bar',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.confirmCreatePrButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(fakeNoPr.calls.any((c) => c.startsWith('prCreate:')), isTrue);
+
+        // 4. gh missing -> non-blocking notice while local actions still work
+        final fakeNoGh = buildTwoFileFake(
+          prStatus: const PrStatusView(
+            isGitRepo: true,
+            repoRoot: projPath,
+            ghAvailable: false,
+            ghAuthenticated: false,
+            branch: 'feat/pr-workflow',
+            ghNotice: 'gh CLI is not installed on the Hub host.',
+          ),
+        );
+        await pumpDiffTab(tester, fake: fakeNoGh);
+        expect(
+          find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.commitPushButton')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'ArtifactDetailDialog upgrades PR display with Open PR, PR/Diff panel jump, and Copy URL',
+      (tester) async {
+        final launched = <Uri>[];
+        var openedPrPanel = false;
+        final deliverable = DeliverableView(
+          reportId: 7,
+          assignmentId: 'A-1',
+          ticketId: 'T-1',
+          status: 'ready',
+          at: DateTime(2026, 1, 1).millisecondsSinceEpoch,
+          title: 'PR Review Feature',
+          pr: 'https://github.com/org/repo/pull/418',
+        );
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme.toApproximateMaterialTheme().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: theme,
+              child: Scaffold(
+                body: Builder(
+                  builder: (ctx) => FButton(
+                    key: const Key('open-artifact-dialog'),
+                    onPress: () => showArtifactDetailDialog(
+                      ctx,
+                      deliverable,
+                      onLaunchUrl: (uri) async {
+                        launched.add(uri);
+                        return true;
+                      },
+                      onOpenPrPanel: () => openedPrPanel = true,
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.byKey(const Key('open-artifact-dialog')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.artifactDialog.openPr')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.artifactDialog.openPrPanel')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.artifactDialog.copyPr')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('shell.artifactDialog.openPr')));
+        await tester.pumpAndSettle();
+        expect(launched, [Uri.parse('https://github.com/org/repo/pull/418')]);
+
+        await tester.tap(
+          find.byKey(const Key('shell.artifactDialog.openPrPanel')),
+        );
+        await tester.pumpAndSettle();
+        expect(openedPrPanel, isTrue);
       },
     );
   });
