@@ -276,16 +276,35 @@ export function deliverFollowUp(c: Ctx, ticketId: string): boolean {
   return started
 }
 
+function resolveCapabilityClass(
+  c: Pick<Ctx, 'db' | 'settings'>,
+  opts: { assignmentId?: string; role?: string; placement?: { capability?: unknown } | null },
+): string {
+  const capVal = opts.assignmentId
+    ? getStateJson<string>(c.db, `assignment_cap:${opts.assignmentId}`)
+    : undefined
+  const placementCapability =
+    typeof opts.placement?.capability === 'string' && opts.placement.capability
+      ? opts.placement.capability
+      : undefined
+  // `c.settings.defaultClass` is the default capability class (e.g. 'coder.high'), not a dataClass.
+  return (
+    capVal ??
+    (opts.role === 'review' && c.settings.review
+      ? c.settings.review.capability
+      : (placementCapability ?? c.settings.defaultClass))
+  )
+}
+
 export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
   const a = getAssignmentForLaunch(c.db, payload.assignmentId)
   if (!a || a.status !== 'pending') return
   const p = ticketPlacement(c, a.ticketId)
-  const capVal = getStateJson<string>(c.db, `assignment_cap:${a.id}`)
-  const capability =
-    capVal ??
-    (a.role === 'review' && c.settings.review
-      ? c.settings.review.capability
-      : (p?.capability ?? c.settings.defaultClass))
+  const capability = resolveCapabilityClass(c, {
+    assignmentId: a.id,
+    role: a.role,
+    placement: p,
+  })
   // §8.4: with several Profiles, pick one that may do this class of work on this data. A resumed
   // session stays on the Profile that started it; otherwise the Ticket goes back to the Profile
   // it last ran on in the same role.
@@ -1007,12 +1026,10 @@ export function retryTicket(
         ? (c.executor.profiles ?? []).find((prof) => prof.id === requestedProfile)
         : undefined
       if (!selectedProfile) return 'unknown_profile'
-      const capability =
-        !isRoleOwned && last?.role === 'review' && c.settings.review
-          ? c.settings.review.capability
-          : typeof placement?.capability === 'string' && placement.capability
-            ? placement.capability
-            : c.settings.defaultClass
+      const capability = resolveCapabilityClass(c, {
+        role: !isRoleOwned ? last?.role : undefined,
+        placement,
+      })
       const dataClass =
         typeof placement?.dataClass === 'string' && placement.dataClass
           ? placement.dataClass

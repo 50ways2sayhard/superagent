@@ -1505,6 +1505,22 @@ test('quota wait posts immediate notice with retryAt and retryTicket supports fr
     'incompatible_profile',
   )
 
+  // When placement.capability is unset on a ticket, retryTicket falls back to defaultClass (capability class)
+  // just like runLaunch, rejecting incompatible profiles without falsely rejecting valid profiles.
+  const rawPlacement = db.prepare('SELECT placement FROM ticket WHERE id = ?').get(ticketId) as {
+    placement: string
+  }
+  const placementWithoutCap = JSON.parse(rawPlacement.placement) as Record<string, unknown>
+  delete placementWithoutCap.capability
+  db.prepare('UPDATE ticket SET placement = ? WHERE id = ?').run(
+    JSON.stringify(placementWithoutCap),
+    ticketId,
+  )
+  assert.equal(
+    hub.retryTicket(ticketId, { login: 'alice', admin: true }, { profile: 'review-only' }),
+    'incompatible_profile',
+  )
+
   // Switching to codex-fallback forces a fresh session (no resumeRef), reuses the original prompt,
   // launches on codex-fallback, and cancels the pending quota retry effect.
   assert.equal(
