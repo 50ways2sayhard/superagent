@@ -526,7 +526,6 @@ export async function checkpoints(api: Client, o: Opts, rest: string[]): Promise
   if (o.diff !== undefined) {
     const requestedId = o.diff.trim()
     if (!requestedId) throw new UsageError('superagent checkpoints <ticket> --diff <checkpointId>')
-    let targetId = requestedId
     const list = await api.call<CliCheckpointsResponse>('tickets/checkpoints', { ticketId })
     if (!list.isGitWorkspace) {
       if (o.json) {
@@ -545,7 +544,7 @@ export async function checkpoints(api: Client, o: Opts, rest: string[]): Promise
       console.error(resolved.error)
       return 1
     }
-    targetId = resolved.checkpoint.id
+    const targetId = resolved.checkpoint.id
     const diff = await api.call<CliCheckpointDiffResponse>('tickets/checkpoint-diff', {
       ticketId,
       checkpointId: targetId,
@@ -642,26 +641,20 @@ export async function rewind(api: Client, o: Opts, rest: string[]): Promise<numb
     return 1
   }
 
-  let target: CliCheckpointView | undefined
+  let target: CliCheckpointView
   if (!requestedId) {
     target = list.checkpoints[0]
   } else {
-    target = list.checkpoints.find((cp) => cp.id === requestedId)
-    if (!target) {
-      const prefixMatches = list.checkpoints.filter((cp) => cp.id.startsWith(requestedId))
-      if (prefixMatches.length === 1) {
-        target = prefixMatches[0]
-      } else if (prefixMatches.length > 1) {
-        console.error(
-          `${ticketId}: ambiguous checkpoint prefix "${requestedId}" (${prefixMatches.length} matches)`,
-        )
+    const resolved = resolveCheckpointByIdOrPrefix(ticketId, list.checkpoints, requestedId)
+    if (!resolved.ok) {
+      if (o.json) {
+        print({ ok: false, ticketId, error: resolved.error })
         return 1
       }
+      console.error(resolved.error)
+      return 1
     }
-  }
-  if (!target) {
-    console.error(`${ticketId}: checkpoint not found: ${requestedId}`)
-    return 1
+    target = resolved.checkpoint
   }
 
   if (list.hasUncommittedChanges && process.stdin.isTTY && !o.yes && !o.force) {

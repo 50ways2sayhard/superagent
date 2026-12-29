@@ -1,9 +1,9 @@
 // Private Git ref checkpoint capture, diff detection, rewind, and ref pruning.
 // Uses temporary GIT_INDEX_FILE plumbing so HEAD, active branches, the user's staging index,
 // git stash entries, and .gitignore'd build/dependency artifacts are never altered.
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, rmSync, rmdirSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -22,6 +22,8 @@ export const CHECKPOINT_REF_PREFIX = 'refs/superagent/checkpoints/'
 export const DEFAULT_CHECKPOINT_DIFF_MAX_BYTES = 256 * 1024
 
 const GIT_MAX_BUFFER = 32 * 1024 * 1024
+const GIT_TIMEOUT_MS = 20_000
+const GIT_SHA_RE = /^[0-9a-f]{40,64}$/i
 
 function gitEnv(extra?: Record<string, string>): NodeJS.ProcessEnv {
   return {
@@ -39,8 +41,112 @@ async function runGit(
   const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {
     env: gitEnv(envExtra),
     maxBuffer: GIT_MAX_BUFFER,
+    timeout: GIT_TIMEOUT_MS,
   })
   return stdout
+}
+
+function runGitDiffBounded(
+  cwd: string,
+  args: string[],
+  envExtra: Record<string, string>,
+  maxCaptureBytes: number,
+  timeoutMs = GIT_TIMEOUT_MS,
+): Promise<{ stdout: string; exceededCap: boolean }> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn('git', ['-C', cwd, '--no-optional-locks', '--literal-pathspecs', ...args], {
+      env: gitEnv(envExtra),
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+
+    const chunks: Buffer[] = []
+    let capturedBytes = 0
+    let exceededCap = false
+    let timedOut = false
+    let settled = false
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    const stderrChunks: Buffer[] = []
+    let stderrBytes = 0
+
+    const finish = (err?: Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeoutTimer)
+      if (killTimer) clearTimeout(killTimer)
+      if (err) {
+        rejectPromise(err)
+      } else {
+        resolvePromise({
+          stdout: Buffer.concat(chunks).toString('utf8'),
+          exceededCap,
+        })
+      }
+    }
+
+    const terminateChild = () => {
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        // Ignore if already exited.
+      }
+      if (!killTimer) {
+        killTimer = setTimeout(() => {
+          try {
+            child.kill('SIGKILL')
+          } catch {
+            // Ignore.
+          }
+        }, 1500)
+        killTimer.unref?.()
+      }
+    }
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true
+      terminateChild()
+    }, timeoutMs)
+    timeoutTimer.unref?.()
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (exceededCap) return
+      const remaining = maxCaptureBytes - capturedBytes
+      if (remaining <= 0) {
+        exceededCap = true
+        terminateChild()
+        return
+      }
+      if (chunk.length > remaining) {
+        chunks.push(chunk.subarray(0, remaining))
+        capturedBytes += remaining
+        exceededCap = true
+        terminateChild()
+        return
+      }
+      chunks.push(chunk)
+      capturedBytes += chunk.length
+    })
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrBytes >= 4096) return
+      const take = chunk.subarray(0, 4096 - stderrBytes)
+      stderrChunks.push(take)
+      stderrBytes += take.length
+    })
+
+    child.on('error', (err) => finish(err))
+    child.on('close', (code) => {
+      if (timedOut) {
+        finish(new Error(`git diff timed out after ${timeoutMs}ms`))
+        return
+      }
+      if (exceededCap || code === 0) {
+        finish()
+        return
+      }
+      const stderrText = Buffer.concat(stderrChunks).toString('utf8').trim()
+      finish(new Error(stderrText || `git diff exited with code ${code ?? 'unknown'}`))
+    })
+  })
 }
 
 function sanitizeRefSegment(value: string): string {
@@ -81,23 +187,36 @@ async function resolveHeadSha(repoRoot: string): Promise<string | null> {
   }
 }
 
-async function withTempIndex<T>(fn: (indexFile: string) => Promise<T>): Promise<T> {
+async function resolveGitCommonDir(repoRoot: string): Promise<string> {
+  const raw = (
+    await runGit(repoRoot, ['--no-optional-locks', 'rev-parse', '--git-common-dir'])
+  ).trim()
+  return resolve(repoRoot, raw || '.git')
+}
+
+async function withTempIndex<T>(
+  fn: (indexFile: string, tempDir: string) => Promise<T>,
+): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'sa-git-cp-'))
   const indexFile = join(dir, 'index')
   try {
-    return await fn(indexFile)
+    return await fn(indexFile, dir)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
-async function populateWorkingTreeIndex(repoRoot: string, indexFile: string): Promise<void> {
-  const env = { GIT_INDEX_FILE: indexFile }
+async function populateWorkingTreeIndex(
+  repoRoot: string,
+  indexFile: string,
+  extraEnv?: Record<string, string>,
+): Promise<void> {
+  const env = { ...extraEnv, GIT_INDEX_FILE: indexFile }
   const head = await resolveHeadSha(repoRoot)
   if (head) {
-    await runGit(repoRoot, ['read-tree', head], env)
+    await runGit(repoRoot, ['--no-optional-locks', 'read-tree', head], env)
   }
-  await runGit(repoRoot, ['add', '-A'], env)
+  await runGit(repoRoot, ['--no-optional-locks', 'add', '-A'], env)
 }
 
 export async function computeWorkingTreeSha(dir: string): Promise<string | null> {
@@ -114,12 +233,15 @@ export async function countTreeChangedFiles(
   dir: string,
   fromTreeSha: string,
   toTreeSha: string,
+  opts?: { repoRoot?: string },
 ): Promise<number | null> {
+  if (!GIT_SHA_RE.test(fromTreeSha) || !GIT_SHA_RE.test(toTreeSha)) return null
   if (fromTreeSha === toTreeSha) return 0
-  const repoRoot = await resolveGitRepoRoot(dir)
+  const repoRoot = opts?.repoRoot ?? (await resolveGitRepoRoot(dir))
   if (!repoRoot) return null
   try {
     const out = await runGit(repoRoot, [
+      '--no-optional-locks',
       'diff-tree',
       '--no-commit-id',
       '--name-only',
@@ -128,6 +250,7 @@ export async function countTreeChangedFiles(
       '--no-renames',
       fromTreeSha,
       toTreeSha,
+      '--',
     ])
     if (!out) return 0
     return out.split('\0').filter((p) => p.length > 0).length
@@ -207,8 +330,8 @@ function splitBatchUnifiedDiff(raw: string): Map<string, string> {
   for (const section of sections) {
     if (!section.trim()) continue
     const nl = section.indexOf('\n')
-    const header = nl === -1 ? section : section.slice(0, nl)
-    // With core.quotePath=false and --no-renames, header is `a/<path> b/<path>`.
+    const header = (nl === -1 ? section : section.slice(0, nl)).replace(/\r$/, '')
+    // With core.quotePath=false, --src-prefix=a/, --dst-prefix=b/, and --no-renames, header is `a/<path> b/<path>`.
     const match = /^a\/(.+) b\/(.+)$/.exec(header)
     if (!match) continue
     // Split on the midpoint if paths match: a/<p> b/<p>
@@ -284,10 +407,19 @@ export async function diffGitCheckpoint(args: {
       : DEFAULT_CHECKPOINT_DIFF_MAX_BYTES
 
   try {
-    return await withTempIndex(async (currentIndex) => {
-      await populateWorkingTreeIndex(repoRoot, currentIndex)
+    const gitCommonDir = await resolveGitCommonDir(repoRoot)
+    return await withTempIndex(async (currentIndex, tempDir) => {
+      const tempObjectDir = join(tempDir, 'objects')
+      mkdirSync(tempObjectDir, { recursive: true })
+      const readOnlyEnv: Record<string, string> = {
+        GIT_INDEX_FILE: currentIndex,
+        GIT_OBJECT_DIRECTORY: tempObjectDir,
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: join(gitCommonDir, 'objects'),
+      }
+
+      await populateWorkingTreeIndex(repoRoot, currentIndex, readOnlyEnv)
       const currentTreeSha = (
-        await runGit(repoRoot, ['write-tree'], { GIT_INDEX_FILE: currentIndex })
+        await runGit(repoRoot, ['--no-optional-locks', 'write-tree'], readOnlyEnv)
       ).trim()
 
       if (targetTreeSha === currentTreeSha) {
@@ -301,26 +433,38 @@ export async function diffGitCheckpoint(args: {
       }
 
       const [nameStatusRaw, numstatRaw] = await Promise.all([
-        runGit(repoRoot, [
-          'diff-tree',
-          '-r',
-          '--no-commit-id',
-          '--name-status',
-          '-z',
-          '--no-renames',
-          targetTreeSha,
-          currentTreeSha,
-        ]),
-        runGit(repoRoot, [
-          'diff-tree',
-          '-r',
-          '--no-commit-id',
-          '--numstat',
-          '-z',
-          '--no-renames',
-          targetTreeSha,
-          currentTreeSha,
-        ]),
+        runGit(
+          repoRoot,
+          [
+            '--no-optional-locks',
+            'diff-tree',
+            '-r',
+            '--no-commit-id',
+            '--name-status',
+            '-z',
+            '--no-renames',
+            targetTreeSha,
+            currentTreeSha,
+            '--',
+          ],
+          readOnlyEnv,
+        ),
+        runGit(
+          repoRoot,
+          [
+            '--no-optional-locks',
+            'diff-tree',
+            '-r',
+            '--no-commit-id',
+            '--numstat',
+            '-z',
+            '--no-renames',
+            targetTreeSha,
+            currentTreeSha,
+            '--',
+          ],
+          readOnlyEnv,
+        ),
       ])
 
       const statusMap = parseNameStatusZ(nameStatusRaw)
@@ -341,27 +485,40 @@ export async function diffGitCheckpoint(args: {
         }
       }
 
+      const diffBaseArgs = [
+        '-c',
+        'core.quotePath=false',
+        'diff',
+        '--no-ext-diff',
+        '--no-color',
+        '--no-renames',
+        '--no-textconv',
+        '--src-prefix=a/',
+        '--dst-prefix=b/',
+        '-U3',
+        targetTreeSha,
+        currentTreeSha,
+        '--',
+      ]
+
       let batchDiffs: Map<string, string> | null = null
       if (
+        maxBytes > 0 &&
         nonBinaryPaths.length > 0 &&
         nonBinaryPaths.length <= 100 &&
         estimatedChangedLines <= 12000
       ) {
         try {
-          const rawBatch = await runGit(repoRoot, [
-            '-c',
-            'core.quotePath=false',
-            'diff',
-            '--no-ext-diff',
-            '--no-color',
-            '--no-renames',
-            '-U3',
-            targetTreeSha,
-            currentTreeSha,
-            '--',
-            ...nonBinaryPaths,
-          ])
-          batchDiffs = splitBatchUnifiedDiff(rawBatch)
+          const batchCap = maxBytes + 64 * 1024
+          const rawBatch = await runGitDiffBounded(
+            repoRoot,
+            [...diffBaseArgs, ...nonBinaryPaths],
+            readOnlyEnv,
+            batchCap,
+          )
+          if (!rawBatch.exceededCap) {
+            batchDiffs = splitBatchUnifiedDiff(rawBatch.stdout)
+          }
         } catch {
           batchDiffs = null
         }
@@ -410,24 +567,20 @@ export async function diffGitCheckpoint(args: {
         }
 
         let fileDiff: string
+        let streamExceeded = false
         if (batchDiffs !== null && batchDiffs.has(path)) {
           fileDiff = batchDiffs.get(path) ?? ''
         } else {
           try {
-            const rawSingle = await runGit(repoRoot, [
-              '-c',
-              'core.quotePath=false',
-              'diff',
-              '--no-ext-diff',
-              '--no-color',
-              '--no-renames',
-              '-U3',
-              targetTreeSha,
-              currentTreeSha,
-              '--',
-              path,
-            ])
-            fileDiff = extractHunksFromFileDiff(rawSingle)
+            const singleCap = remainingBytes + 8 * 1024
+            const rawSingle = await runGitDiffBounded(
+              repoRoot,
+              [...diffBaseArgs, path],
+              readOnlyEnv,
+              singleCap,
+            )
+            streamExceeded = rawSingle.exceededCap
+            fileDiff = extractHunksFromFileDiff(rawSingle.stdout)
           } catch {
             overallTruncated = true
             files.push({
@@ -444,9 +597,10 @@ export async function diffGitCheckpoint(args: {
         }
 
         const bounded = truncateUtf8ByLine(fileDiff, remainingBytes)
+        const fileTruncated = bounded.truncated || streamExceeded
         const usedBytes = Buffer.byteLength(bounded.text, 'utf8')
         remainingBytes = Math.max(0, remainingBytes - usedBytes)
-        if (bounded.truncated) {
+        if (fileTruncated) {
           overallTruncated = true
           remainingBytes = 0
         }
@@ -458,7 +612,7 @@ export async function diffGitCheckpoint(args: {
           deletions,
           binary: false,
           diff: bounded.text,
-          truncated: bounded.truncated,
+          truncated: fileTruncated,
         })
       }
 

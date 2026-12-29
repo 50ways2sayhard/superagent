@@ -6,7 +6,11 @@ import { cleanGitDiffTargets } from '../../protocol/git-diff.ts'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import type { TicketPlacement } from '../engine/context.ts'
 import type { Db } from './db.ts'
-import { listNonProgressReportsForTicket, listTicketActivityAfter } from '../repos/assignments.ts'
+import {
+  getFirstWorkAssignmentId,
+  listNonProgressReportsForTicket,
+  listTicketActivityAfter,
+} from '../repos/assignments.ts'
 import { listPlanTargets } from '../repos/hooks.ts'
 import { getPlanById, listPlanArtifacts } from '../repos/plans.ts'
 import {
@@ -179,6 +183,7 @@ export function createClientApiQueries(
         if (origin) {
           const t = JSON.parse(origin.data) as Trigger
           if (t.text || metaImages(t.meta).length) {
+            const initialAssignmentId = getFirstWorkAssignmentId(db, ticketId)
             push(
               `trigger:${originId}`,
               {
@@ -190,6 +195,7 @@ export function createClientApiQueries(
               },
               origin.receivedAt,
               metaImages(t.meta),
+              initialAssignmentId,
             )
           }
         }

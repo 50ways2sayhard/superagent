@@ -98,7 +98,6 @@ export const READONLY_DEBUG_ALLOWED_ROUTES = new Set([
   'status',
   'tickets',
   'tickets/checkpoints',
-  'tickets/checkpoint-diff',
   'why',
   'trace',
   'run',

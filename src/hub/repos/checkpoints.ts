@@ -36,6 +36,13 @@ interface RawCheckpointRow {
   created_at: number
 }
 
+const IGNORED_PROMPT_SNIPPET_SOURCES = new Set([
+  'decision_log',
+  'file',
+  'memory_confirmed',
+  'memory_note',
+])
+
 export function extractPromptSnippet(
   prompt: string | null | undefined,
   contextJson: string | null | undefined,
@@ -45,14 +52,23 @@ export function extractPromptSnippet(
     try {
       const parsed = JSON.parse(contextJson) as unknown
       if (Array.isArray(parsed)) {
+        let superagentFallback = ''
         for (let i = parsed.length - 1; i >= 0; i--) {
           const entry = parsed[i] as { source?: unknown; text?: unknown } | null
           if (!entry || typeof entry !== 'object') continue
-          if (entry.source === 'decision_log') continue
-          if (typeof entry.text === 'string' && entry.text.trim()) {
-            raw = entry.text.trim()
-            break
+          const source = typeof entry.source === 'string' ? entry.source : ''
+          if (IGNORED_PROMPT_SNIPPET_SOURCES.has(source)) continue
+          const text = typeof entry.text === 'string' ? entry.text.trim() : ''
+          if (!text) continue
+          if (source === 'superagent') {
+            if (!superagentFallback) superagentFallback = text
+            continue
           }
+          raw = text
+          break
+        }
+        if (!raw && superagentFallback) {
+          raw = superagentFallback
         }
       }
     } catch {

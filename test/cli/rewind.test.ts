@@ -77,15 +77,20 @@ test('superagent checkpoints and rewind list checkpoints and restore a Git works
   assert.equal(parsed.checkpoints[0].changedFileCount, 2)
   assert.match(parsed.checkpoints[0].promptSnippet ?? '', /edit main\.txt/)
 
-  const listedHuman = await sa(['checkpoints', ticketId], env)
+  const [listedHuman, diffJsonRes, diffHuman, diffByPrefix, diffNotFound, diffEmptyArg] =
+    await Promise.all([
+      sa(['checkpoints', ticketId], env),
+      sa(['checkpoints', ticketId, '--diff', parsed.checkpoints[0].id, '--json'], env),
+      sa(['checkpoints', ticketId, '--diff', parsed.checkpoints[0].id], env),
+      sa(['checkpoints', ticketId, '--diff', parsed.checkpoints[0].id.slice(0, 12), '--json'], env),
+      sa(['checkpoints', ticketId, '--diff', 'cp_nope', '--json'], env),
+      sa(['checkpoints', ticketId, '--diff', '   '], env),
+    ])
+
   assert.equal(listedHuman.code, 0, listedHuman.err)
   assert.match(listedHuman.out, /files=2 files/)
   assert.match(listedHuman.out, /edit main\.txt/)
 
-  const diffJsonRes = await sa(
-    ['checkpoints', ticketId, '--diff', parsed.checkpoints[0].id, '--json'],
-    env,
-  )
   assert.equal(diffJsonRes.code, 0, diffJsonRes.err)
   const diffJson = JSON.parse(diffJsonRes.out) as {
     ticketId: string
@@ -105,12 +110,24 @@ test('superagent checkpoints and rewind list checkpoints and restore a Git works
   assert.ok(extraFile)
   assert.equal(extraFile.status, 'added')
 
-  const diffHuman = await sa(['checkpoints', ticketId, '--diff', parsed.checkpoints[0].id], env)
   assert.equal(diffHuman.code, 0, diffHuman.err)
   assert.match(diffHuman.out, /M main\.txt/)
   assert.match(diffHuman.out, /A extra\.txt/)
   assert.match(diffHuman.out, /-original/)
   assert.match(diffHuman.out, /\+modified-by-agent/)
+
+  // Unique prefix match works on --diff.
+  assert.equal(diffByPrefix.code, 0, diffByPrefix.err)
+  assert.equal(JSON.parse(diffByPrefix.out).checkpointId, parsed.checkpoints[0].id)
+
+  // Unknown checkpoint prefix -> exit 1 with structured JSON error.
+  assert.equal(diffNotFound.code, 1)
+  const notFoundBody = JSON.parse(diffNotFound.out) as { ok: boolean; error: string }
+  assert.equal(notFoundBody.ok, false)
+  assert.match(notFoundBody.error, /checkpoint not found/)
+
+  // Empty --diff argument -> UsageError exit 64.
+  assert.equal(diffEmptyArg.code, 64)
 
   const rewound = await sa(['rewind', ticketId, '--yes', '--json'], env)
   assert.equal(rewound.code, 0, rewound.err)
@@ -122,6 +139,13 @@ test('superagent checkpoints and rewind list checkpoints and restore a Git works
   assert.equal(rewindJson.ok, true)
   assert.equal(rewindJson.restoredCheckpoint.id, parsed.checkpoints[0].id)
   assert.equal(rewindJson.safetyCheckpoint.kind, 'pre_rewind')
+
+  // Now there are 2 checkpoints (turn + pre_rewind), both starting with `cp_` -> ambiguous prefix.
+  const diffAmbiguous = await sa(['checkpoints', ticketId, '--diff', 'cp_', '--json'], env)
+  assert.equal(diffAmbiguous.code, 1)
+  const ambigBody = JSON.parse(diffAmbiguous.out) as { ok: boolean; error: string }
+  assert.equal(ambigBody.ok, false)
+  assert.match(ambigBody.error, /ambiguous checkpoint prefix/)
 
   assert.equal(readFileSync(join(workDir, 'main.txt'), 'utf8'), 'original\n')
   assert.equal(existsSync(join(workDir, 'extra.txt')), false)

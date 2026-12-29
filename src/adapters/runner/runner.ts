@@ -776,6 +776,7 @@ export class Runner implements Executor {
               checkpoint.workspaceDir,
               checkpoint.treeSha,
               endTreeSha,
+              { repoRoot: checkpoint.workspaceDir },
             )
             if (count !== null) {
               changedFileCount = count

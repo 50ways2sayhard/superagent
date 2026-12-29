@@ -2003,6 +2003,8 @@ class FakeTransport implements SuperAgentTransport {
 
   Map<String, TicketCheckpointsSnapshot> checkpointsByTicket = {};
   Map<String, TicketCheckpointDiff> checkpointDiffsByKey = {};
+  Future<TicketCheckpointDiff> Function(String ticketId, String checkpointId)?
+  onCheckpointDiff;
   Exception? checkpointDiffError;
   Exception? rewindError;
 
@@ -2024,6 +2026,9 @@ class FakeTransport implements SuperAgentTransport {
     required String checkpointId,
   }) async {
     calls.add('tickets/checkpoint-diff:$ticketId:$checkpointId');
+    if (onCheckpointDiff != null) {
+      return onCheckpointDiff!(ticketId, checkpointId);
+    }
     if (checkpointDiffError != null) throw checkpointDiffError!;
     return checkpointDiffsByKey['$ticketId:$checkpointId'] ??
         TicketCheckpointDiff(

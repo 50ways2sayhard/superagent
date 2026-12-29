@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -7,9 +9,12 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/conversation/ui/conversation_bubble.dart';
+import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/checkpoint_rewind_dialog.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/right_panel_task_detail.dart';
 
 import 'support/fake_transport.dart';
 
@@ -459,6 +464,327 @@ void main() {
         await tester.tap(btn);
         await tester.pumpAndSettle();
         expect(rewindTapped, isTrue);
+      },
+    );
+
+    testWidgets(
+      'CheckpointRewindDialog handles long Git hunk headers and compact 320px width without RenderFlex overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final ticket = TicketSummary(
+          id: 'T-longhunk',
+          shortName: 'Long hunk',
+          title: 'Long hunk',
+          phase: TicketPhase.idle,
+          createdAt: 1730000000000,
+          updatedAt: 1730000005000,
+        );
+        final env = await setupBlocs(tester, ticket: ticket);
+        env.fake.checkpointsByTicket['T-longhunk'] =
+            const TicketCheckpointsSnapshot(
+              ticketId: 'T-longhunk',
+              isGitWorkspace: true,
+              hasUncommittedChanges: true,
+              checkpoints: [
+                TicketCheckpointView(
+                  id: 'cp_long',
+                  ticketId: 'T-longhunk',
+                  assignmentId: 'A-1',
+                  ref: 'refs/superagent/checkpoints/T-longhunk/cp_long',
+                  kind: 'turn',
+                  filesChanged: true,
+                  changedFileCount: 1,
+                  promptSnippet: 'Refactor authentication retry pipeline',
+                  createdAt: 1730000000000,
+                ),
+              ],
+            );
+        const longHeader =
+            '@@ -100,4 +100,5 @@ class VeryLongAuthenticationRetryClientControllerWithExponentialBackoffAndCircuitBreaker implements DisposableInterface';
+        env.fake.checkpointDiffsByKey['T-longhunk:cp_long'] =
+            const TicketCheckpointDiff(
+              ticketId: 'T-longhunk',
+              checkpointId: 'cp_long',
+              totalAdditions: 2,
+              totalDeletions: 1,
+              truncated: true,
+              files: [
+                CheckpointDiffFile(
+                  path: 'src/features/authentication/very_long_retry_client_controller.ts',
+                  status: 'modified',
+                  additions: 2,
+                  deletions: 1,
+                  truncated: true,
+                  diff:
+                      '$longHeader\n'
+                      ' async send() {\n'
+                      '-  return oldSend();\n'
+                      '+  return newSend();\n',
+                ),
+              ],
+            );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: BlocProvider<TicketDetailBloc>.value(
+                value: env.detail,
+                child: Builder(
+                  builder: (ctx) => Center(
+                    child: FButton(
+                      key: const Key('test.openCompactRewind'),
+                      onPress: () =>
+                          showCheckpointRewindDialog(ctx, ticket: ticket),
+                      child: const Text('回退'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.byKey(const Key('test.openCompactRewind')));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('shell.rewindDialog')), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.rewindDialog.diffTruncated')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('@@ -100,4 +100,5 @@'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.textContaining('newSend()'),
+          24,
+          scrollable: find.descendant(
+            of: find.byKey(const Key('shell.rewindDialog.diffViewer')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(find.textContaining('newSend()'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'rapid diff switch preserves B error when slow A completes and ignores stale pre-refresh diffs',
+      (tester) async {
+        final ticket = TicketSummary(
+          id: 'T-race',
+          shortName: 'Race',
+          title: 'Race',
+          phase: TicketPhase.idle,
+          createdAt: 1730000000000,
+          updatedAt: 1730000005000,
+        );
+        final env = await setupBlocs(tester, ticket: ticket);
+        env.fake.checkpointsByTicket['T-race'] =
+            const TicketCheckpointsSnapshot(
+              ticketId: 'T-race',
+              isGitWorkspace: true,
+              hasUncommittedChanges: false,
+              checkpoints: [
+                TicketCheckpointView(
+                  id: 'cp_A',
+                  ticketId: 'T-race',
+                  ref: 'refs/superagent/checkpoints/T-race/cp_A',
+                  kind: 'turn',
+                  createdAt: 1730000100000,
+                ),
+                TicketCheckpointView(
+                  id: 'cp_B',
+                  ticketId: 'T-race',
+                  ref: 'refs/superagent/checkpoints/T-race/cp_B',
+                  kind: 'turn',
+                  createdAt: 1730000000000,
+                ),
+              ],
+            );
+
+        final completerA = Completer<TicketCheckpointDiff>();
+        env.fake.onCheckpointDiff = (ticketId, checkpointId) {
+          if (checkpointId == 'cp_A') return completerA.future;
+          return Future<TicketCheckpointDiff>.error(Exception('boom B'));
+        };
+
+        // Start slow A, then immediately request failing B.
+        env.detail.add(
+          const TicketCheckpointDiffRequested(
+            ticketId: 'T-race',
+            checkpointId: 'cp_A',
+          ),
+        );
+        env.detail.add(
+          const TicketCheckpointDiffRequested(
+            ticketId: 'T-race',
+            checkpointId: 'cp_B',
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(env.detail.state.checkpointDiffErrors['cp_B'], isNotNull);
+        expect(env.detail.state.loadingCheckpointDiffIds, contains('cp_A'));
+
+        // Slow A completes now: must NOT clear B's error!
+        completerA.complete(
+          const TicketCheckpointDiff(
+            ticketId: 'T-race',
+            checkpointId: 'cp_A',
+            files: [],
+            totalAdditions: 0,
+            totalDeletions: 0,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(env.detail.state.checkpointDiffs['cp_A'], isNotNull);
+        expect(env.detail.state.checkpointDiffErrors['cp_B'], isNotNull);
+        expect(env.detail.state.loadingCheckpointDiffIds, isEmpty);
+
+        // Epoch guard: an in-flight diff started before TicketCheckpointsRequested
+        // must be dropped when it resolves after the refresh.
+        final staleCompleter = Completer<TicketCheckpointDiff>();
+        env.fake.onCheckpointDiff = (_, _) => staleCompleter.future;
+        env.detail.add(
+          const TicketCheckpointDiffRequested(
+            ticketId: 'T-race',
+            checkpointId: 'cp_A',
+            forceRefresh: true,
+          ),
+        );
+        await tester.pump();
+        env.detail.add(const TicketCheckpointsRequested(ticketId: 'T-race'));
+        await tester.pumpAndSettle();
+
+        staleCompleter.complete(
+          const TicketCheckpointDiff(
+            ticketId: 'T-race',
+            checkpointId: 'cp_A',
+            files: [],
+            totalAdditions: 0,
+            totalDeletions: 0,
+          ),
+        );
+        await tester.pump();
+
+        expect(env.detail.state.checkpointDiffs, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'RightPanelTaskDetail inline rewind binds explicit assignmentId strictly without fallthrough or -1000ms mis-binding',
+      (tester) async {
+        final ticket = TicketSummary(
+          id: 'T-inline',
+          shortName: 'Inline',
+          title: 'Inline',
+          phase: TicketPhase.idle,
+          createdAt: 1730000000000,
+          updatedAt: 1730000050000,
+        );
+        final env = await setupBlocs(tester, ticket: ticket);
+        final mainSession = MainSessionBloc(
+          connection: env.conn,
+          board: env.board,
+          detail: env.detail,
+        );
+        addTearDown(mainSession.close);
+
+        final detailState = TicketDetailState(
+          openTicketId: ticket.id,
+          ticket: ticket,
+          checkpointsIsGitWorkspace: true,
+          inputs: const [
+            // Turn 1: explicit assignmentId A-1 -> has checkpoint cp_1.
+            TicketInput(
+              id: 'trigger:tr1',
+              author: 'alice',
+              source: 'gui',
+              text: 'First turn prompt',
+              url: '',
+              assignmentId: 'A-1',
+              at: 1730000001000,
+            ),
+            // Turn 2: explicit assignmentId A-no-cp -> assignment had NO checkpoint; must stay unbound.
+            TicketInput(
+              id: 'input:2',
+              author: 'alice',
+              source: 'gui',
+              text: 'Second turn without checkpoint',
+              url: '',
+              assignmentId: 'A-no-cp',
+              at: 1730000002000,
+            ),
+            // Turn 3: rapid follow-up without assignmentId 500ms after cp_1; must NOT bind cp_1 via -1000ms slack.
+            TicketInput(
+              id: 'input:3',
+              author: 'alice',
+              source: 'gui',
+              text: 'Rapid follow-up',
+              url: '',
+              at: 1730000001500,
+            ),
+          ],
+          checkpoints: const [
+            TicketCheckpointView(
+              id: 'cp_1',
+              ticketId: 'T-inline',
+              assignmentId: 'A-1',
+              ref: 'refs/superagent/checkpoints/T-inline/cp_1',
+              kind: 'turn',
+              filesChanged: true,
+              changedFileCount: 1,
+              createdAt: 1730000001100,
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: env.conn),
+              BlocProvider.value(value: env.board),
+              BlocProvider.value(value: env.detail),
+              BlocProvider.value(value: mainSession),
+            ],
+            child: MaterialApp(
+              theme: ThemeData(extensions: const [AppVisualTokens.light]),
+              home: FTheme(
+                data: systemCjkLightDesktopTheme,
+                child: Scaffold(
+                  body: RightPanelTaskDetail(
+                    ticket: ticket,
+                    detail: detailState,
+                    session: mainSession.state,
+                    gov: const GovernanceState(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Exactly 1 inline rewind button exists (for Turn 1 only — neither Turn 2 nor Turn 3 stole cp_1).
+        final rewindButtons = find.byWidgetPredicate(
+          (w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith(
+                'shell.rightPanel.rewind.',
+              ),
+        );
+        expect(rewindButtons, findsOneWidget);
       },
     );
   });

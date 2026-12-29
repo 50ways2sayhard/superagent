@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -30,7 +31,7 @@ Future<void> showCheckpointRewindDialog(
           value: bloc,
           child: FDialog(
             animation: animation,
-            constraints: const BoxConstraints(minWidth: 420, maxWidth: 840),
+            constraints: const BoxConstraints(minWidth: 280, maxWidth: 840),
             builder: (_, _) => _CheckpointRewindDialogBody(
               ticket: ticket,
               initialCheckpointId: initialCheckpointId,
@@ -58,7 +59,7 @@ class _CheckpointRewindDialogBodyState
     extends State<_CheckpointRewindDialogBody> {
   String? _selectedCheckpointId;
   String? _selectedFilePath;
-  String? _lastRequestedDiffId;
+  String? _pendingFrameDiffId;
 
   String _formatFullTimestamp(int epochMs) {
     if (epochMs <= 0) return '-';
@@ -83,22 +84,14 @@ class _CheckpointRewindDialogBodyState
     return '轮次前检查点';
   }
 
-  String _checkpointSubtitle(
-    TicketCheckpointView cp,
-    TicketCheckpointDiff? diff,
-  ) {
-    if (diff != null) {
-      if (diff.files.isEmpty) return '无文件变更';
-      return '${diff.files.length} 个文件变更 '
-          '(+${diff.totalAdditions} -${diff.totalDeletions})';
-    }
+  String _checkpointSubtitle(TicketCheckpointView cp) {
     if (cp.isPreRewind) return '自动安全备份';
     final count = cp.changedFileCount;
     if (count != null) {
-      return count == 0 ? '无文件变更' : '$count 个文件变更';
+      return count == 0 ? '本轮无文件变更' : '本轮变更 $count 个文件';
     }
-    if (cp.filesChanged == true) return '有文件变更';
-    if (cp.filesChanged == false) return '无文件变更';
+    if (cp.filesChanged == true) return '本轮有文件变更';
+    if (cp.filesChanged == false) return '本轮无文件变更';
     return cp.id;
   }
 
@@ -137,17 +130,21 @@ class _CheckpointRewindDialogBodyState
     if (selected == null || !detail.checkpointsIsGitWorkspace) return;
     if (detail.loadingCheckpoints) return;
     if (detail.checkpointDiffs.containsKey(selected.id)) return;
-    if (detail.loadingCheckpointDiffId == selected.id) return;
-    if (detail.checkpointDiffErrorId == selected.id) return;
-    if (_lastRequestedDiffId == selected.id) return;
+    if (detail.loadingCheckpointDiffIds.contains(selected.id)) return;
+    if (detail.checkpointDiffErrors.containsKey(selected.id)) return;
+    if (_pendingFrameDiffId == selected.id) return;
 
-    _lastRequestedDiffId = selected.id;
+    final targetId = selected.id;
+    _pendingFrameDiffId = targetId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_pendingFrameDiffId == targetId) {
+        _pendingFrameDiffId = null;
+      }
       if (!mounted) return;
       context.read<TicketDetailBloc>().add(
         TicketCheckpointDiffRequested(
           ticketId: activeTicket.id,
-          checkpointId: selected.id,
+          checkpointId: targetId,
         ),
       );
     });
@@ -157,7 +154,7 @@ class _CheckpointRewindDialogBodyState
     setState(() {
       _selectedCheckpointId = checkpointId;
       _selectedFilePath = null;
-      _lastRequestedDiffId = checkpointId;
+      _pendingFrameDiffId = null;
     });
     context.read<TicketDetailBloc>().add(
       TicketCheckpointDiffRequested(
@@ -201,6 +198,19 @@ class _CheckpointRewindDialogBodyState
     final theme = context.theme;
     final tokens = context.visualTokens;
     return BlocBuilder<TicketDetailBloc, TicketDetailState>(
+      buildWhen: (prev, curr) =>
+          prev.ticket?.id != curr.ticket?.id ||
+          prev.ticket?.phase != curr.ticket?.phase ||
+          prev.loadingCheckpoints != curr.loadingCheckpoints ||
+          prev.checkpointsError != curr.checkpointsError ||
+          prev.checkpointsIsGitWorkspace != curr.checkpointsIsGitWorkspace ||
+          prev.checkpointsHasUncommittedChanges !=
+              curr.checkpointsHasUncommittedChanges ||
+          prev.checkpoints != curr.checkpoints ||
+          prev.rewinding != curr.rewinding ||
+          prev.checkpointDiffs != curr.checkpointDiffs ||
+          prev.loadingCheckpointDiffIds != curr.loadingCheckpointDiffIds ||
+          prev.checkpointDiffErrors != curr.checkpointDiffErrors,
       builder: (context, detail) {
         final activeTicket = detail.ticket ?? widget.ticket;
         final isWorking = activeTicket.phase.isWorking;
@@ -444,7 +454,7 @@ class _CheckpointRewindDialogBodyState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(height: bodyHeight * 0.42, child: leftPane),
+              SizedBox(height: bodyHeight * 0.32, child: leftPane),
               const SizedBox(height: 8),
               Container(height: 1, color: tokens.hairline),
               const SizedBox(height: 8),
@@ -471,9 +481,8 @@ class _CheckpointRewindDialogBodyState
       itemBuilder: (itemCtx, idx) {
         final cp = checkpoints[idx];
         final isSelected = selected?.id == cp.id;
-        final cachedDiff = detail.checkpointDiffs[cp.id];
         final title = _checkpointTitle(cp, idx, checkpoints.length);
-        final subtitle = _checkpointSubtitle(cp, cachedDiff);
+        final subtitle = _checkpointSubtitle(cp);
         final timeLabel = _formatShortTime(cp.createdAt);
 
         return FocusableInteractiveControl(
@@ -567,7 +576,7 @@ class _CheckpointRewindDialogBodyState
     }
 
     final isLoading =
-        detail.loadingCheckpointDiffId == selected.id && diff == null;
+        detail.loadingCheckpointDiffIds.contains(selected.id) && diff == null;
     if (isLoading) {
       return Center(
         key: const Key('shell.rewindDialog.diffLoading'),
@@ -578,9 +587,7 @@ class _CheckpointRewindDialogBodyState
       );
     }
 
-    final diffError = detail.checkpointDiffErrorId == selected.id
-        ? detail.checkpointDiffError
-        : null;
+    final diffError = detail.checkpointDiffErrors[selected.id];
     if (diffError != null && diff == null) {
       return Center(
         child: Column(
@@ -600,7 +607,7 @@ class _CheckpointRewindDialogBodyState
               size: FButtonSizeVariant.xs,
               mainAxisSize: MainAxisSize.min,
               onPress: () {
-                setState(() => _lastRequestedDiffId = selected.id);
+                setState(() => _pendingFrameDiffId = null);
                 context.read<TicketDetailBloc>().add(
                   TicketCheckpointDiffRequested(
                     ticketId: activeTicket.id,
@@ -643,17 +650,20 @@ class _CheckpointRewindDialogBodyState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
-              '变更文件 (${diff.files.length})',
+              '变更文件 (${diff.files.length}) · 检查点 → 当前工作区',
               style: theme.typography.body.xs.copyWith(
                 fontWeight: FontWeight.w600,
                 color: tokens.textSecondary,
                 letterSpacing: 0.2,
               ),
             ),
-            const Spacer(),
             if (diff.truncated)
               Container(
                 key: const Key('shell.rewindDialog.diffTruncated'),
@@ -724,8 +734,8 @@ class _CheckpointRewindDialogBodyState
                         width: 16,
                         child: Text(
                           file.statusCode,
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
+                          style: buildMonoTextStyle(
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: statusColor,
                           ),
@@ -737,8 +747,8 @@ class _CheckpointRewindDialogBodyState
                           file.path,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
+                          style: buildMonoTextStyle(
+                            fontSize: 12,
                             color: tokens.textPrimary,
                           ),
                         ),
@@ -746,8 +756,8 @@ class _CheckpointRewindDialogBodyState
                       const SizedBox(width: 8),
                       Text(
                         statText,
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
+                        style: buildMonoTextStyle(
+                          fontSize: 12,
                           color: tokens.textSecondary,
                         ),
                       ),
@@ -787,21 +797,26 @@ class _CheckpointRewindDialogBodyState
                           activeFile.path,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
+                          style: buildMonoTextStyle(
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: tokens.textPrimary,
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        activeFile.binary
-                            ? '二进制文件'
-                            : (hunks.isNotEmpty ? hunks.first.header : ''),
-                        style: theme.typography.body.xs.copyWith(
-                          fontFamily: 'monospace',
-                          color: tokens.textSecondary,
+                      Flexible(
+                        flex: 0,
+                        child: Text(
+                          activeFile.binary
+                              ? '二进制文件'
+                              : '${activeFile.statusCode} +${activeFile.additions} -${activeFile.deletions}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: buildMonoTextStyle(
+                            fontSize: 12,
+                            color: tokens.textSecondary,
+                          ),
                         ),
                       ),
                     ],
@@ -882,8 +897,8 @@ class _CheckpointRewindDialogBodyState
         padding: const EdgeInsets.all(10),
         child: Text(
           file.diff,
-          style: theme.typography.body.xs.copyWith(
-            fontFamily: 'monospace',
+          style: buildMonoTextStyle(
+            fontSize: 12,
             color: tokens.textPrimary,
             height: 1.45,
           ),
@@ -891,25 +906,57 @@ class _CheckpointRewindDialogBodyState
       );
     }
 
-    final rows = <Widget>[];
-    for (var h = 0; h < hunks.length; h++) {
-      final hunk = hunks[h];
-      if (h > 0) {
-        rows.add(
-          Container(
+    final rowItems = <_DiffRowItem>[];
+    for (final hunk in hunks) {
+      if (hunk.header.isNotEmpty) {
+        rowItems.add(_DiffRowItem.hunkHeader(hunk.header));
+      }
+      for (final line in hunk.lines) {
+        rowItems.add(_DiffRowItem.line(line));
+      }
+    }
+
+    if (rowItems.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            file.truncated ? '该文件差异因超出大小上限被省略。' : '无文本差异内容。',
+            style: theme.typography.body.xs.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final lineNumStyle = buildMonoTextStyle(
+      fontSize: 12,
+      color: tokens.textTertiary,
+    );
+    final hunkHeaderStyle = buildMonoTextStyle(
+      fontSize: 12,
+      color: tokens.textSecondary,
+    );
+
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      itemCount: rowItems.length,
+      itemBuilder: (context, index) {
+        final item = rowItems[index];
+        if (item.header != null) {
+          return Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
             color: tokens.codeHeader,
             child: Text(
-              hunk.header,
-              style: theme.typography.body.xs.copyWith(
-                fontFamily: 'monospace',
-                color: tokens.textSecondary,
-              ),
+              item.header!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: hunkHeaderStyle,
             ),
-          ),
-        );
-      }
-      for (final line in hunk.lines) {
+          );
+        }
+        final line = item.line!;
         final bg = switch (line.kind) {
           DiffLineKind.added => tokens.diffAddedSurface,
           DiffLineKind.removed => tokens.diffRemovedSurface,
@@ -925,68 +972,55 @@ class _CheckpointRewindDialogBodyState
           DiffLineKind.removed => tokens.diffRemovedMarker,
           DiffLineKind.context => tokens.textPrimary,
         };
-        rows.add(
-          Container(
-            color: bg,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1.5),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 32,
-                  child: Text(
-                    line.oldLine?.toString() ?? '',
-                    textAlign: TextAlign.right,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
-                      color: tokens.textTertiary,
-                    ),
+        return Container(
+          color: bg,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1.5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 32,
+                child: Text(
+                  line.oldLine?.toString() ?? '',
+                  textAlign: TextAlign.right,
+                  style: lineNumStyle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 32,
+                child: Text(
+                  line.newLine?.toString() ?? '',
+                  textAlign: TextAlign.right,
+                  style: lineNumStyle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 12,
+                child: Text(
+                  line.marker,
+                  style: buildMonoTextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: markerColor,
                   ),
                 ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: 32,
-                  child: Text(
-                    line.newLine?.toString() ?? '',
-                    textAlign: TextAlign.right,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
-                      color: tokens.textTertiary,
-                    ),
+              ),
+              Expanded(
+                child: Text(
+                  line.content,
+                  style: buildMonoTextStyle(
+                    fontSize: 12,
+                    color: textColor,
+                    height: 1.4,
                   ),
                 ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 12,
-                  child: Text(
-                    line.marker,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
-                      fontWeight: FontWeight.w600,
-                      color: markerColor,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    line.content,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
-                      color: textColor,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         );
-      }
-    }
-
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      children: rows,
+      },
     );
   }
 
@@ -1039,4 +1073,12 @@ class _CheckpointRewindDialogBodyState
       ],
     );
   }
+}
+
+class _DiffRowItem {
+  final String? header;
+  final DiffLine? line;
+
+  const _DiffRowItem.hunkHeader(String this.header) : line = null;
+  const _DiffRowItem.line(DiffLine this.line) : header = null;
 }

@@ -1,8 +1,9 @@
 // Hub checkpoint listing, retention cleanup, and workspace rewind orchestration.
-import type {
-  CheckpointDiffFile,
-  CheckpointView,
-  ProjectWorkspace,
+import {
+  isSecretDataClass,
+  type CheckpointDiffFile,
+  type CheckpointView,
+  type ProjectWorkspace,
 } from '../../protocol/assignment.ts'
 import { hasActiveAssignment } from '../repos/assignments.ts'
 import {
@@ -15,6 +16,7 @@ import {
   type CheckpointRow,
 } from '../repos/checkpoints.ts'
 import { getTicketMeta, getTicketPlacementRaw, type TicketPlacement } from '../repos/tickets.ts'
+import { isSensitiveFilePath } from '../shared/path-guard.ts'
 import { projectWorkspaceOf } from '../shared/projects.ts'
 import { tx } from '../store/db.ts'
 import { journal } from '../store/journal.ts'
@@ -118,12 +120,17 @@ export async function listTicketCheckpointsView(
         hasUncommittedChanges: false,
       }
 
+  const redactPrompt =
+    isSecretDataClass(snapshot.placement?.dataClass) && (!by.admin || by.scope === 'readonly_debug')
+
   return {
     ok: true,
     ticketId,
     isGitWorkspace: gitInfo.isGitWorkspace,
     hasUncommittedChanges: gitInfo.hasUncommittedChanges,
-    checkpoints: snapshot.rows.map(toCheckpointView),
+    checkpoints: snapshot.rows.map((row) =>
+      toCheckpointView(redactPrompt ? { ...row, promptSnippet: null } : row),
+    ),
   }
 }
 
@@ -137,12 +144,19 @@ export async function diffTicketCheckpoint(
     const row = getTicketMeta(c.db, ticketId)
     if (!row) return { ok: false as const, status: 404, error: 'no such ticket' }
     const placement = getTicketPlacementRaw<TicketPlacement>(c.db, ticketId) ?? undefined
-    const canRead = by.admin || by.scope === 'readonly_debug' || placement?.initiator === by.login
+    const canRead = by.scope !== 'readonly_debug' && (by.admin || placement?.initiator === by.login)
     if (!canRead) {
       return {
         ok: false as const,
         status: 403,
-        error: 'only the person who asked or an admin can view checkpoints',
+        error: 'only the person who asked or an admin can view checkpoint diffs',
+      }
+    }
+    if (isSecretDataClass(placement?.dataClass) && !by.admin) {
+      return {
+        ok: false as const,
+        status: 403,
+        error: 'checkpoint diff is restricted to admins on secret data-class tickets',
       }
     }
     const target = getTicketCheckpoint(c.db, ticketId, checkpointId)
@@ -169,13 +183,21 @@ export async function diffTicketCheckpoint(
     return { ok: false, status: 500, error: diffRes.error }
   }
 
+  const files = by.admin ? diffRes.files : diffRes.files.filter((f) => !isSensitiveFilePath(f.path))
+  const totalAdditions = by.admin
+    ? diffRes.totalAdditions
+    : files.reduce((sum, f) => sum + f.additions, 0)
+  const totalDeletions = by.admin
+    ? diffRes.totalDeletions
+    : files.reduce((sum, f) => sum + f.deletions, 0)
+
   return {
     ok: true,
     ticketId,
     checkpointId: precheck.target.id,
-    files: diffRes.files,
-    totalAdditions: diffRes.totalAdditions,
-    totalDeletions: diffRes.totalDeletions,
+    files,
+    totalAdditions,
+    totalDeletions,
     truncated: diffRes.truncated,
   }
 }

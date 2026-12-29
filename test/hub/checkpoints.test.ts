@@ -1,11 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Runner } from '../../src/adapters/runner/runner.ts'
-import { captureGitCheckpoint, diffGitCheckpoint } from '../../src/adapters/runner/checkpoints.ts'
-import { insertCheckpoint, pruneExcessCheckpoints } from '../../src/hub/repos/checkpoints.ts'
+import {
+  captureGitCheckpoint,
+  countTreeChangedFiles,
+  diffGitCheckpoint,
+} from '../../src/adapters/runner/checkpoints.ts'
+import {
+  extractPromptSnippet,
+  insertCheckpoint,
+  pruneExcessCheckpoints,
+} from '../../src/hub/repos/checkpoints.ts'
 import { openStore } from '../../src/hub/store/db.ts'
 import type { AgentEvent } from '../../src/adapters/runner/agents/adapter.ts'
 import type { ProjectConfig } from '../../src/config/defaults.ts'
@@ -399,4 +407,186 @@ test('Hub HTTP API tickets/checkpoint-diff returns structured diff, prompt metad
   assert.equal(appDiff.status, 'modified')
   assert.match(appDiff.diff, /-initial/)
   assert.match(appDiff.diff, /\+updated-by-agent/)
+
+  // Turn 1 trigger input carries initial work assignmentId for deterministic inline rewind linkage.
+  const msgsRes = await h.call('/api/v1/messages', { ticketId }, h.tokens.alice)
+  assert.equal(msgsRes.status, 200)
+  const triggerInput = (msgsRes.body.inputs as { id: string; assignmentId?: string }[]).find(
+    (inp) => inp.id.startsWith('trigger:'),
+  )
+  assert.ok(triggerInput)
+  assert.equal(triggerInput.assignmentId, cp.assignmentId)
+})
+
+test('tickets/checkpoint-diff blocks readonly_debug, restricts secret data-class, and filters sensitive files for non-admins', async (t) => {
+  const repo = initRepo('sa-hub-cp-sec-')
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repo }]
+  const agent = new ScriptedAgent((ctx) => {
+    writeFileSync(join(ctx.dir, 'app.txt'), 'safe-change\n')
+    writeFileSync(join(ctx.dir, '.env'), 'API_SECRET=super-secret-value\n')
+    writeFileSync(join(ctx.dir, 'id_rsa'), 'PRIVATE KEY DATA\n')
+    return [{ type: 'report', status: 'ready', summary: 'Done' }]
+  })
+
+  const h = await clientHub(t, { agent, overrides: { projects, allowlist: ['alice', 'bob'] } })
+  const readonlyToken = h.hub.users.add('dbg-observer', { scope: 'readonly_debug' })
+  const adminToken = h.tokens.alice
+  const initiatorToken = h.tokens.bob
+
+  const askRes = await h.call(
+    '/api/v1/ask',
+    {
+      text: '@demo rotate config',
+      requestId: 'req-cp-sec-1',
+    },
+    initiatorToken,
+  )
+  assert.equal(askRes.status, 200)
+
+  let ticketId = ''
+  const deadline = Date.now() + 5000
+  while (!ticketId && Date.now() < deadline) {
+    const list = await h.call('/api/v1/tickets', {}, adminToken)
+    const first = (list.body.tickets as { id: string }[])[0]
+    if (first) ticketId = first.id
+    else await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.ok(ticketId)
+  await waitForTicketPhase(h.call, ticketId, (p) => p !== 'working' && p !== 'working/queued')
+  await h.hub.drain()
+
+  const listed = await h.call('/api/v1/tickets/checkpoints', { ticketId }, initiatorToken)
+  assert.equal(listed.status, 200)
+  const cp = listed.body.checkpoints[0]
+
+  // 1. readonly_debug is rejected on tickets/checkpoint-diff (403).
+  const readonlyDiff = await h.call(
+    '/api/v1/tickets/checkpoint-diff',
+    { ticketId, checkpointId: cp.id },
+    readonlyToken,
+  )
+  assert.equal(readonlyDiff.status, 403)
+
+  // 2. Non-admin initiator has sensitive files (.env, id_rsa) filtered out.
+  const bobDiff = await h.call(
+    '/api/v1/tickets/checkpoint-diff',
+    { ticketId, checkpointId: cp.id },
+    initiatorToken,
+  )
+  assert.equal(bobDiff.status, 200)
+  const bobPaths = (bobDiff.body.files as { path: string }[]).map((f) => f.path)
+  assert.deepEqual(bobPaths, ['app.txt'])
+
+  // Admin can inspect all files including sensitive ones.
+  const adminDiff = await h.call(
+    '/api/v1/tickets/checkpoint-diff',
+    { ticketId, checkpointId: cp.id },
+    adminToken,
+  )
+  assert.equal(adminDiff.status, 200)
+  const adminPaths = (adminDiff.body.files as { path: string }[]).map((f) => f.path).sort()
+  assert.deepEqual(adminPaths, ['.env', 'app.txt', 'id_rsa'])
+
+  // 3. Mark ticket as secret data-class: omit promptSnippet for non-admins & readonly_debug,
+  //    and block tickets/checkpoint-diff for non-admins (403) while allowing admins.
+  const db = openStore(h.dbPath)
+  try {
+    const rawRow = db.prepare('SELECT placement FROM ticket WHERE id = ?').get(ticketId) as {
+      placement: string
+    }
+    const placement = JSON.parse(rawRow.placement) as Record<string, unknown>
+    placement.dataClass = 'secret'
+    db.prepare('UPDATE ticket SET placement = ? WHERE id = ?').run(
+      JSON.stringify(placement),
+      ticketId,
+    )
+  } finally {
+    db.close()
+  }
+
+  const secretListBob = await h.call('/api/v1/tickets/checkpoints', { ticketId }, initiatorToken)
+  assert.equal(secretListBob.status, 200)
+  assert.equal(secretListBob.body.checkpoints[0].promptSnippet, undefined)
+
+  const secretListReadonly = await h.call(
+    '/api/v1/tickets/checkpoints',
+    { ticketId },
+    readonlyToken,
+  )
+  assert.equal(secretListReadonly.status, 200)
+  assert.equal(secretListReadonly.body.checkpoints[0].promptSnippet, undefined)
+
+  const secretListAdmin = await h.call('/api/v1/tickets/checkpoints', { ticketId }, adminToken)
+  assert.equal(secretListAdmin.status, 200)
+  assert.match(secretListAdmin.body.checkpoints[0].promptSnippet, /rotate config/)
+
+  const secretDiffBob = await h.call(
+    '/api/v1/tickets/checkpoint-diff',
+    { ticketId, checkpointId: cp.id },
+    initiatorToken,
+  )
+  assert.equal(secretDiffBob.status, 403)
+
+  const secretDiffAdmin = await h.call(
+    '/api/v1/tickets/checkpoint-diff',
+    { ticketId, checkpointId: cp.id },
+    adminToken,
+  )
+  assert.equal(secretDiffAdmin.status, 200)
+})
+
+test('diffGitCheckpoint leaves .git/objects untouched, handles diff.noprefix and glob filenames, and validates SHAs', async () => {
+  const repo = initRepo('sa-cp-ro-obj-')
+  git(repo, 'config', 'diff.noprefix', 'true')
+  git(repo, 'config', 'diff.mnemonicPrefix', 'true')
+
+  const cp = await captureGitCheckpoint({ dir: repo, ticketId: 'T-ro', kind: 'turn' })
+  assert.ok(cp)
+
+  writeFileSync(join(repo, 'app.txt'), 'changed-content\n')
+  writeFileSync(join(repo, 'foo[1].txt'), 'bracket-file\n')
+
+  const listGitObjects = (dir: string): string[] => {
+    const objDir = join(dir, '.git', 'objects')
+    const out: string[] = []
+    for (const entry of readdirSync(objDir)) {
+      if (entry === 'info' || entry === 'pack') continue
+      for (const file of readdirSync(join(objDir, entry))) {
+        out.push(`${entry}/${file}`)
+      }
+    }
+    return out.sort()
+  }
+
+  const objectsBefore = listGitObjects(repo)
+  const diff = await diffGitCheckpoint({ workspaceDir: repo, ref: cp.ref })
+  const objectsAfter = listGitObjects(repo)
+
+  assert.deepEqual(objectsAfter, objectsBefore)
+  assert.equal(diff.ok, true)
+  const byPath = new Map(diff.files.map((f) => [f.path, f]))
+  assert.match(byPath.get('app.txt')?.diff ?? '', /\+changed-content/)
+  assert.match(byPath.get('foo[1].txt')?.diff ?? '', /\+bracket-file/)
+
+  // Invalid / option-like tree SHAs must be rejected safely.
+  assert.equal(await countTreeChangedFiles(repo, '--output=/tmp/pwn', cp.treeSha), null)
+  assert.equal(await countTreeChangedFiles(repo, cp.treeSha, '-p'), null)
+})
+
+test('extractPromptSnippet skips attachments/memory/decision_log and prefers user text over superagent steer notes', () => {
+  const context = JSON.stringify([
+    { source: 'cli', text: 'Fix login timeout bug' },
+    { source: 'file', text: 'Pasted image: /Users/alice/secret.png' },
+    { source: 'decision_log', text: 'Decision: keep retries' },
+    { source: 'memory_confirmed', text: 'Confirmed memory note' },
+    { source: 'memory_note', text: 'Ephemeral memory note' },
+    { source: 'superagent', text: 'Internal role steer note' },
+  ])
+  assert.equal(extractPromptSnippet('fallback prompt', context), 'Fix login timeout bug')
+
+  const steerOnly = JSON.stringify([
+    { source: 'file', text: 'Pasted image: /Users/alice/secret.png' },
+    { source: 'superagent', text: 'Internal role steer note' },
+  ])
+  assert.equal(extractPromptSnippet('fallback prompt', steerOnly), 'Internal role steer note')
 })

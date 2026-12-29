@@ -157,9 +157,8 @@ class TicketDetailState extends Equatable {
   final bool rewinding;
   final String? checkpointsError;
   final Map<String, TicketCheckpointDiff> checkpointDiffs;
-  final String? loadingCheckpointDiffId;
-  final String? checkpointDiffError;
-  final String? checkpointDiffErrorId;
+  final Set<String> loadingCheckpointDiffIds;
+  final Map<String, String> checkpointDiffErrors;
   final Set<String> submittedFeedbackLabels;
   final String? lastFeedbackLabel;
 
@@ -206,9 +205,8 @@ class TicketDetailState extends Equatable {
     this.rewinding = false,
     this.checkpointsError,
     this.checkpointDiffs = const {},
-    this.loadingCheckpointDiffId,
-    this.checkpointDiffError,
-    this.checkpointDiffErrorId,
+    this.loadingCheckpointDiffIds = const {},
+    this.checkpointDiffErrors = const {},
     this.submittedFeedbackLabels = const {},
     this.lastFeedbackLabel,
     this.actionOutcomeNonce = 0,
@@ -266,11 +264,8 @@ class TicketDetailState extends Equatable {
     String? checkpointsError,
     bool clearCheckpointsError = false,
     Map<String, TicketCheckpointDiff>? checkpointDiffs,
-    String? loadingCheckpointDiffId,
-    bool clearLoadingCheckpointDiffId = false,
-    String? checkpointDiffError,
-    String? checkpointDiffErrorId,
-    bool clearCheckpointDiffError = false,
+    Set<String>? loadingCheckpointDiffIds,
+    Map<String, String>? checkpointDiffErrors,
     Set<String>? submittedFeedbackLabels,
     String? lastFeedbackLabel,
     bool clearLastFeedback = false,
@@ -329,15 +324,9 @@ class TicketDetailState extends Equatable {
           ? null
           : (checkpointsError ?? this.checkpointsError),
       checkpointDiffs: checkpointDiffs ?? this.checkpointDiffs,
-      loadingCheckpointDiffId: clearLoadingCheckpointDiffId
-          ? null
-          : (loadingCheckpointDiffId ?? this.loadingCheckpointDiffId),
-      checkpointDiffError: clearCheckpointDiffError
-          ? null
-          : (checkpointDiffError ?? this.checkpointDiffError),
-      checkpointDiffErrorId: clearCheckpointDiffError
-          ? null
-          : (checkpointDiffErrorId ?? this.checkpointDiffErrorId),
+      loadingCheckpointDiffIds:
+          loadingCheckpointDiffIds ?? this.loadingCheckpointDiffIds,
+      checkpointDiffErrors: checkpointDiffErrors ?? this.checkpointDiffErrors,
       submittedFeedbackLabels:
           submittedFeedbackLabels ?? this.submittedFeedbackLabels,
       lastFeedbackLabel: clearLastFeedback
@@ -387,9 +376,8 @@ class TicketDetailState extends Equatable {
     rewinding,
     checkpointsError,
     checkpointDiffs,
-    loadingCheckpointDiffId,
-    checkpointDiffError,
-    checkpointDiffErrorId,
+    loadingCheckpointDiffIds,
+    checkpointDiffErrors,
     submittedFeedbackLabels,
     lastFeedbackLabel,
     actionOutcomeNonce,
@@ -698,6 +686,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   int _deliverableBodyEpoch = 0;
   int _nextDeliverableBodySeq = 0;
   final Map<int, int> _deliverableBodySeq = <int, int>{};
+  int _checkpointDiffEpoch = 0;
   int _globalDeliverablesLimit = globalDeliverablesLimit;
   int _globalDeliverablesFetchSeq = 0;
   bool _globalDeliverablesDirtyDuringFetch = false;
@@ -708,6 +697,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   void _invalidateRunArchiveFetches() {
     _runArchiveEpoch++;
     _runArchiveSeq.clear();
+  }
+
+  void _invalidateCheckpointDiffs() {
+    _checkpointDiffEpoch++;
   }
 
   void _cacheDeliverableBody(int reportId, String body) {
@@ -772,6 +765,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           trace: nextState.trace,
           deliverables: nextState.deliverables,
           why: nextState.why,
+          checkpoints: nextState.checkpoints,
+          checkpointsIsGitWorkspace: nextState.checkpointsIsGitWorkspace,
+          checkpointsHasUncommittedChanges:
+              nextState.checkpointsHasUncommittedChanges,
         ),
       );
       emit(nextState);
@@ -982,6 +979,25 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _inputsCursors[ticketId] = inputCursorFor(loaded.inputs);
     _board.mergeActivities(ticketId, loaded.activity, replace: true);
     final assignee = assigneeHint ?? loaded.assignee;
+    final existingCached = _snapshotCache[ticketId];
+    final nextCheckpoints =
+        loaded.checkpointsSnapshot?.checkpoints ??
+        (state.openTicketId == ticketId
+            ? state.checkpoints
+            : existingCached?.checkpoints) ??
+        const <TicketCheckpointView>[];
+    final nextIsGitWorkspace =
+        loaded.checkpointsSnapshot?.isGitWorkspace ??
+        (state.openTicketId == ticketId
+            ? state.checkpointsIsGitWorkspace
+            : existingCached?.checkpointsIsGitWorkspace) ??
+        true;
+    final nextHasUncommitted =
+        loaded.checkpointsSnapshot?.hasUncommittedChanges ??
+        (state.openTicketId == ticketId
+            ? state.checkpointsHasUncommittedChanges
+            : existingCached?.checkpointsHasUncommittedChanges) ??
+        false;
     _cacheSnapshot(
       ticketId,
       _TicketDetailSnapshot(
@@ -992,6 +1008,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         trace: loaded.trace,
         deliverables: loaded.deliverables,
         why: loaded.why,
+        checkpoints: nextCheckpoints,
+        checkpointsIsGitWorkspace: nextIsGitWorkspace,
+        checkpointsHasUncommittedChanges: nextHasUncommitted,
       ),
     );
     if (state.openTicketId != ticketId) return;
@@ -1013,10 +1032,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         deliverables: loaded.deliverables,
         why: loaded.why,
         clearWhy: loaded.why == null,
-        checkpoints: loaded.checkpointsSnapshot?.checkpoints,
-        checkpointsIsGitWorkspace: loaded.checkpointsSnapshot?.isGitWorkspace,
-        checkpointsHasUncommittedChanges:
-            loaded.checkpointsSnapshot?.hasUncommittedChanges,
+        checkpoints: nextCheckpoints,
+        checkpointsIsGitWorkspace: nextIsGitWorkspace,
+        checkpointsHasUncommittedChanges: nextHasUncommitted,
         isLoading: false,
       ),
     );
@@ -1030,7 +1048,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Emitter<TicketDetailState> emit,
   ) async {
     final switching = ticketId != state.openTicketId;
-    if (switching) _invalidateRunArchiveFetches();
+    if (switching) {
+      _invalidateRunArchiveFetches();
+      _invalidateCheckpointDiffs();
+    }
     _board.setPinnedTicketId(ticketId);
     final cached = switching ? _readCachedSnapshot(ticketId) : null;
     final initialTicket = _board.state.byId(ticketId);
@@ -1061,6 +1082,20 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         loadingDeliverableBodyIds: state.loadingDeliverableBodyIds,
         deliverableBodyErrors: state.deliverableBodyErrors,
         why: switching ? cached?.why : state.why,
+        checkpoints: switching
+            ? (cached?.checkpoints ?? const [])
+            : state.checkpoints,
+        checkpointsIsGitWorkspace: switching
+            ? (cached?.checkpointsIsGitWorkspace ?? true)
+            : state.checkpointsIsGitWorkspace,
+        checkpointsHasUncommittedChanges: switching
+            ? (cached?.checkpointsHasUncommittedChanges ?? false)
+            : state.checkpointsHasUncommittedChanges,
+        checkpointDiffs: switching ? const {} : state.checkpointDiffs,
+        loadingCheckpointDiffIds: switching
+            ? const {}
+            : state.loadingCheckpointDiffIds,
+        checkpointDiffErrors: switching ? const {} : state.checkpointDiffErrors,
         isLoading:
             initialTicket == null ||
             (switching ? cached == null : state.messages.isEmpty),
@@ -1098,6 +1133,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Emitter<TicketDetailState> emit,
   ) {
     _invalidateRunArchiveFetches();
+    _invalidateCheckpointDiffs();
     _board.setPinnedTicketId(null);
     emit(
       TicketDetailState(
@@ -1603,28 +1639,44 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    _invalidateCheckpointDiffs();
     emit(
       state.copyWith(
         loadingCheckpoints: true,
         clearCheckpointsError: true,
         checkpointDiffs: const {},
-        clearLoadingCheckpointDiffId: true,
-        clearCheckpointDiffError: true,
+        loadingCheckpointDiffIds: const {},
+        checkpointDiffErrors: const {},
       ),
     );
     try {
       final snapshot = await active.checkpoints(event.ticketId);
       if (isClosed || !identical(_client, active)) return;
       if (state.openTicketId != event.ticketId) return;
-      emit(
-        state.copyWith(
-          loadingCheckpoints: false,
-          checkpoints: snapshot.checkpoints,
-          checkpointsIsGitWorkspace: snapshot.isGitWorkspace,
-          checkpointsHasUncommittedChanges: snapshot.hasUncommittedChanges,
-          clearCheckpointsError: true,
+      final nextState = state.copyWith(
+        loadingCheckpoints: false,
+        checkpoints: snapshot.checkpoints,
+        checkpointsIsGitWorkspace: snapshot.isGitWorkspace,
+        checkpointsHasUncommittedChanges: snapshot.hasUncommittedChanges,
+        clearCheckpointsError: true,
+      );
+      _cacheSnapshot(
+        event.ticketId,
+        _TicketDetailSnapshot(
+          messages: nextState.messages,
+          inputs: nextState.inputs,
+          activity: nextState.activity,
+          assignee: nextState.assignee,
+          trace: nextState.trace,
+          deliverables: nextState.deliverables,
+          why: nextState.why,
+          checkpoints: nextState.checkpoints,
+          checkpointsIsGitWorkspace: nextState.checkpointsIsGitWorkspace,
+          checkpointsHasUncommittedChanges:
+              nextState.checkpointsHasUncommittedChanges,
         ),
       );
+      emit(nextState);
     } catch (e) {
       if (isClosed || !identical(_client, active)) return;
       if (state.openTicketId != event.ticketId) return;
@@ -1643,14 +1695,21 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    if (state.openTicketId != event.ticketId) return;
     if (!event.forceRefresh &&
-        state.checkpointDiffs.containsKey(event.checkpointId)) {
+        (state.checkpointDiffs.containsKey(event.checkpointId) ||
+            state.loadingCheckpointDiffIds.contains(event.checkpointId))) {
       return;
     }
+    final epoch = _checkpointDiffEpoch;
+    final nextLoading = Set<String>.from(state.loadingCheckpointDiffIds)
+      ..add(event.checkpointId);
+    final nextErrors = Map<String, String>.from(state.checkpointDiffErrors)
+      ..remove(event.checkpointId);
     emit(
       state.copyWith(
-        loadingCheckpointDiffId: event.checkpointId,
-        clearCheckpointDiffError: true,
+        loadingCheckpointDiffIds: nextLoading,
+        checkpointDiffErrors: nextErrors,
       ),
     );
     try {
@@ -1658,28 +1717,41 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ticketId: event.ticketId,
         checkpointId: event.checkpointId,
       );
-      if (isClosed || !identical(_client, active)) return;
-      if (state.openTicketId != event.ticketId) return;
-      final nextDiffs = Map<String, TicketCheckpointDiff>.from(
+      if (isClosed ||
+          !identical(_client, active) ||
+          epoch != _checkpointDiffEpoch ||
+          state.openTicketId != event.ticketId) {
+        return;
+      }
+      final updatedDiffs = Map<String, TicketCheckpointDiff>.from(
         state.checkpointDiffs,
       )..[event.checkpointId] = diff;
+      final updatedLoading = Set<String>.from(state.loadingCheckpointDiffIds)
+        ..remove(event.checkpointId);
+      final updatedErrors = Map<String, String>.from(state.checkpointDiffErrors)
+        ..remove(event.checkpointId);
       emit(
         state.copyWith(
-          checkpointDiffs: nextDiffs,
-          clearLoadingCheckpointDiffId:
-              state.loadingCheckpointDiffId == event.checkpointId,
-          clearCheckpointDiffError: true,
+          checkpointDiffs: updatedDiffs,
+          loadingCheckpointDiffIds: updatedLoading,
+          checkpointDiffErrors: updatedErrors,
         ),
       );
     } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
-      if (state.openTicketId != event.ticketId) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          epoch != _checkpointDiffEpoch ||
+          state.openTicketId != event.ticketId) {
+        return;
+      }
+      final updatedLoading = Set<String>.from(state.loadingCheckpointDiffIds)
+        ..remove(event.checkpointId);
+      final updatedErrors = Map<String, String>.from(state.checkpointDiffErrors)
+        ..[event.checkpointId] = formatHubError(e, fallbackPrefix: '加载变更预览失败');
       emit(
         state.copyWith(
-          clearLoadingCheckpointDiffId:
-              state.loadingCheckpointDiffId == event.checkpointId,
-          checkpointDiffError: formatHubError(e, fallbackPrefix: '加载变更预览失败'),
-          checkpointDiffErrorId: event.checkpointId,
+          loadingCheckpointDiffIds: updatedLoading,
+          checkpointDiffErrors: updatedErrors,
         ),
       );
     }
@@ -1690,7 +1762,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Emitter<TicketDetailState> emit,
   ) async {
     final active = _client;
-    if (active == null) return;
+    if (active == null || state.rewinding) return;
+    _invalidateCheckpointDiffs();
     emit(state.copyWith(rewinding: true, clearCheckpointsError: true));
     try {
       await active.rewindTicket(
@@ -1705,30 +1778,60 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           _reload(active, event.ticketId, emit),
       ]);
       if (isClosed || !identical(_client, active)) return;
+      _invalidateCheckpointDiffs();
       _connection.clearError();
-      emit(
-        state.copyWith(
+      if (state.openTicketId == event.ticketId) {
+        final nextState = state.copyWith(
           rewinding: false,
           checkpoints: snapshot.checkpoints,
           checkpointsIsGitWorkspace: snapshot.isGitWorkspace,
           checkpointsHasUncommittedChanges: snapshot.hasUncommittedChanges,
           checkpointDiffs: const {},
-          clearLoadingCheckpointDiffId: true,
-          clearCheckpointDiffError: true,
+          loadingCheckpointDiffIds: const {},
+          checkpointDiffErrors: const {},
           actionOutcomeNonce: state.actionOutcomeNonce + 1,
           lastActionOutcome: TicketActionOutcome.success(
             kind: TicketActionKind.rewind,
             ticketId: event.ticketId,
           ),
-        ),
-      );
+        );
+        _cacheSnapshot(
+          event.ticketId,
+          _TicketDetailSnapshot(
+            messages: nextState.messages,
+            inputs: nextState.inputs,
+            activity: nextState.activity,
+            assignee: nextState.assignee,
+            trace: nextState.trace,
+            deliverables: nextState.deliverables,
+            why: nextState.why,
+            checkpoints: nextState.checkpoints,
+            checkpointsIsGitWorkspace: nextState.checkpointsIsGitWorkspace,
+            checkpointsHasUncommittedChanges:
+                nextState.checkpointsHasUncommittedChanges,
+          ),
+        );
+        emit(nextState);
+      } else {
+        emit(
+          state.copyWith(
+            rewinding: false,
+            actionOutcomeNonce: state.actionOutcomeNonce + 1,
+            lastActionOutcome: TicketActionOutcome.success(
+              kind: TicketActionKind.rewind,
+              ticketId: event.ticketId,
+            ),
+          ),
+        );
+      }
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       final msg = formatHubError(e, fallbackPrefix: '回退检查点失败');
       _connection.reportError(msg);
       emit(
         state.copyWith(
           rewinding: false,
-          checkpointsError: msg,
+          checkpointsError: state.openTicketId == event.ticketId ? msg : null,
           actionOutcomeNonce: state.actionOutcomeNonce + 1,
           lastActionOutcome: TicketActionOutcome.failure(
             kind: TicketActionKind.rewind,
@@ -1812,6 +1915,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
 
   void _onReset(_TicketDetailReset event, Emitter<TicketDetailState> emit) {
     _invalidateRunArchiveFetches();
+    _invalidateCheckpointDiffs();
     _board.setPinnedTicketId(null);
     _deliverableBodyEpoch++;
     _deliverableBodySeq.clear();
@@ -1907,13 +2011,20 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           }
         }
         var trace = state.trace;
+        var checkpoints = state.checkpoints;
+        var checkpointsIsGitWorkspace = state.checkpointsIsGitWorkspace;
+        var checkpointsHasUncommittedChanges =
+            state.checkpointsHasUncommittedChanges;
         String? runArchiveAssignmentId;
+        final inputsAdvanced = snap.inputs != null && snap.inputs!.isNotEmpty;
         if (snap.messages.isNotEmpty ||
             activityChanged ||
             phaseChanged ||
-            statusReasonChanged) {
+            statusReasonChanged ||
+            inputsAdvanced) {
           try {
             List<TraceEntryView>? nextTrace;
+            TicketCheckpointsSnapshot? nextCheckpoints;
             if (snap.inputs == null) {
               final refreshResults = await Future.wait<Object?>([
                 active.messages(ticketId),
@@ -1923,20 +2034,37 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
                       (v) => v,
                       onError: (_, _) => null,
                     ),
+                active
+                    .checkpoints(ticketId)
+                    .then<TicketCheckpointsSnapshot?>(
+                      (v) => v,
+                      onError: (_, _) => null,
+                    ),
               ]);
               if (state.openTicketId != ticketId) return;
               final conv = refreshResults[0] as TicketConversation;
               inputs = conv.inputs;
               _inputsCursors[ticketId] = inputCursorFor(inputs);
               nextTrace = refreshResults[1] as List<TraceEntryView>?;
+              nextCheckpoints = refreshResults[2] as TicketCheckpointsSnapshot?;
             } else {
-              nextTrace = await active
-                  .trace(ticketId)
-                  .then<List<TraceEntryView>?>(
-                    (v) => v,
-                    onError: (_, _) => null,
-                  );
+              final refreshResults = await Future.wait<Object?>([
+                active
+                    .trace(ticketId)
+                    .then<List<TraceEntryView>?>(
+                      (v) => v,
+                      onError: (_, _) => null,
+                    ),
+                active
+                    .checkpoints(ticketId)
+                    .then<TicketCheckpointsSnapshot?>(
+                      (v) => v,
+                      onError: (_, _) => null,
+                    ),
+              ]);
               if (state.openTicketId != ticketId) return;
+              nextTrace = refreshResults[0] as List<TraceEntryView>?;
+              nextCheckpoints = refreshResults[1] as TicketCheckpointsSnapshot?;
             }
             if (nextTrace != null) {
               trace = nextTrace;
@@ -1944,6 +2072,12 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
                 trace,
                 state.runDetails,
               );
+            }
+            if (nextCheckpoints != null) {
+              checkpoints = nextCheckpoints.checkpoints;
+              checkpointsIsGitWorkspace = nextCheckpoints.isGitWorkspace;
+              checkpointsHasUncommittedChanges =
+                  nextCheckpoints.hasUncommittedChanges;
             }
           } catch (_) {}
         }
@@ -1953,6 +2087,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           activity: activity,
           assignee: snap.assignee,
           trace: trace,
+          checkpoints: checkpoints,
+          checkpointsIsGitWorkspace: checkpointsIsGitWorkspace,
+          checkpointsHasUncommittedChanges: checkpointsHasUncommittedChanges,
         );
         _cacheSnapshot(
           ticketId,
@@ -1964,6 +2101,10 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             trace: nextState.trace,
             deliverables: nextState.deliverables,
             why: nextState.why,
+            checkpoints: nextState.checkpoints,
+            checkpointsIsGitWorkspace: nextState.checkpointsIsGitWorkspace,
+            checkpointsHasUncommittedChanges:
+                nextState.checkpointsHasUncommittedChanges,
           ),
         );
         emit(nextState);
@@ -2053,6 +2194,9 @@ class _TicketDetailSnapshot {
   final List<TraceEntryView> trace;
   final List<DeliverableView> deliverables;
   final WhyExplanation? why;
+  final List<TicketCheckpointView> checkpoints;
+  final bool checkpointsIsGitWorkspace;
+  final bool checkpointsHasUncommittedChanges;
 
   const _TicketDetailSnapshot({
     required this.messages,
@@ -2062,5 +2206,8 @@ class _TicketDetailSnapshot {
     required this.trace,
     required this.deliverables,
     required this.why,
+    this.checkpoints = const [],
+    this.checkpointsIsGitWorkspace = true,
+    this.checkpointsHasUncommittedChanges = false,
   });
 }
