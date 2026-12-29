@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +9,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../shared/governance_unsaved_guard.dart';
 import '../shared/plan_selector_field.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
@@ -22,7 +24,9 @@ class CronJobDetailView extends StatefulWidget {
   final bool isRunning;
   final String? saveError;
   final String? lastSaveAction;
+  final String? lastSaveTargetId;
   final int saveSuccessNonce;
+  final int? saveErrorNonce;
   final List<RoleView> roles;
   final List<ProjectView> projects;
   final ScrollController scrollController;
@@ -41,7 +45,9 @@ class CronJobDetailView extends StatefulWidget {
     this.isRunning = false,
     required this.saveError,
     this.lastSaveAction,
+    this.lastSaveTargetId,
     required this.saveSuccessNonce,
+    this.saveErrorNonce,
     required this.roles,
     required this.projects,
     required this.scrollController,
@@ -73,8 +79,53 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
   _CronScheduleMode _mode = _CronScheduleMode.daily;
   Set<int> _weekdays = {1, 2, 3, 4, 5};
   String? _localError;
+  late _CronFormSnapshot _baselineSnapshot;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
+  bool _confirmingDiscard = false;
+  bool _awaitingFormSave = false;
+  String? _pendingFormSaveTargetId;
+  int _saveStartSuccessNonce = 0;
+  int _saveStartErrorNonce = 0;
 
   static const _kWeekdayLabels = ['日', '一', '二', '三', '四', '五', '六'];
+
+  bool _checkDirty() => _isDirty;
+
+  _CronFormSnapshot _currentSnapshot() {
+    final times = _timesCtrl.text
+        .split(RegExp(r'[,，\s]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return _CronFormSnapshot(
+      name: _nameCtrl.text.trim(),
+      prompt: _promptCtrl.text.trim(),
+      enabled: _enabled,
+      role: _role,
+      project: _project,
+      ticketMode: _ticketMode,
+      targetKind: _targetKind,
+      targetPlanId: _targetKind == 'plan' ? _targetPlanId : null,
+      mode: _mode,
+      times:
+          (_mode == _CronScheduleMode.daily ||
+              _mode == _CronScheduleMode.weekly)
+          ? times
+          : const [],
+      weekdays: _mode == _CronScheduleMode.weekly
+          ? _weekdays.toSet()
+          : const {},
+      intervalMins: _mode == _CronScheduleMode.interval
+          ? _intervalMinsCtrl.text.trim()
+          : '',
+      cronExpr: _mode == _CronScheduleMode.expression
+          ? _cronExprCtrl.text.trim()
+          : '',
+      timezone: _tzCtrl.text.trim(),
+    );
+  }
+
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
 
   @override
   void initState() {
@@ -83,16 +134,62 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的定时任务修改？',
+        description: '当前定时任务表单有尚未保存的更改，离开后将丢失。',
+      );
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant CronJobDetailView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Preserve unsaved user edits on failed saves/renames and unrelated actions
-    // such as cron.run or watch/wakeup cancellations.
-    final cronSaved =
-        oldWidget.saveSuccessNonce != widget.saveSuccessNonce &&
-        widget.lastSaveAction == 'cron.save';
     if (oldWidget.isCreating != widget.isCreating ||
-        oldWidget.job?.job != widget.job?.job ||
-        cronSaved) {
+        oldWidget.job?.job != widget.job?.job) {
+      _awaitingFormSave = false;
+      _pendingFormSaveTargetId = null;
+      _syncFromWidget();
+      return;
+    }
+
+    final targetMatches =
+        _pendingFormSaveTargetId == null ||
+        widget.lastSaveTargetId == null ||
+        widget.lastSaveTargetId == _pendingFormSaveTargetId;
+    final successAdvanced =
+        widget.saveSuccessNonce > _saveStartSuccessNonce &&
+        oldWidget.saveSuccessNonce != widget.saveSuccessNonce;
+    final errorNonce = widget.saveErrorNonce;
+    final errorAdvanced =
+        errorNonce != null &&
+        errorNonce > _saveStartErrorNonce &&
+        oldWidget.saveErrorNonce != errorNonce;
+
+    if (_awaitingFormSave &&
+        errorAdvanced &&
+        widget.lastSaveAction == 'cron.save' &&
+        targetMatches) {
+      _awaitingFormSave = false;
+      _pendingFormSaveTargetId = null;
+      return;
+    }
+
+    // Preserve unsaved user edits on failed saves/renames and unrelated actions
+    // such as cron.run, concurrent cron.save for another job, or watch/wakeup cancellations.
+    final cronSaved =
+        successAdvanced &&
+        widget.lastSaveAction == 'cron.save' &&
+        (_awaitingFormSave ? targetMatches : !_isDirty);
+    if (cronSaved) {
+      _awaitingFormSave = false;
+      _pendingFormSaveTargetId = null;
       _syncFromWidget();
     }
   }
@@ -115,6 +212,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
       _cronExprCtrl.text = '0 9 * * 1-5';
       _weekdays = {1, 2, 3, 4, 5};
       _tzCtrl.clear();
+      _baselineSnapshot = _currentSnapshot();
       return;
     }
 
@@ -143,10 +241,42 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
       _mode = _CronScheduleMode.daily;
       _timesCtrl.text = job.at.isNotEmpty ? job.at.join(', ') : '09:00';
     }
+    _baselineSnapshot = _currentSnapshot();
+  }
+
+  Future<void> _handleBack() async {
+    if (!_isDirty) {
+      widget.onBack();
+      return;
+    }
+    final registry = _dirtyRegistry;
+    if (registry != null) {
+      final discard = await registry.confirmDiscardIfDirty(
+        context,
+        title: '放弃未保存的定时任务修改？',
+        description: '当前定时任务表单有尚未保存的更改，返回后将丢失。',
+      );
+      if (!discard || !mounted) return;
+    } else {
+      if (_confirmingDiscard) return;
+      _confirmingDiscard = true;
+      try {
+        final discard = await confirmDiscardGovernanceChanges(
+          context,
+          title: '放弃未保存的定时任务修改？',
+          description: '当前定时任务表单有尚未保存的更改，返回后将丢失。',
+        );
+        if (!discard || !mounted) return;
+      } finally {
+        _confirmingDiscard = false;
+      }
+    }
+    widget.onBack();
   }
 
   @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _nameCtrl.dispose();
     _promptCtrl.dispose();
     _timesCtrl.dispose();
@@ -223,6 +353,10 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
             originalName != draft.job)
         ? originalName
         : null;
+    _awaitingFormSave = true;
+    _pendingFormSaveTargetId = draft.job;
+    _saveStartSuccessNonce = widget.saveSuccessNonce;
+    _saveStartErrorNonce = widget.saveErrorNonce ?? 0;
     widget.onSave(draft, renameFrom: renameFrom);
   }
 
@@ -264,7 +398,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
               variant: FButtonVariant.ghost,
               size: FButtonSizeVariant.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.onBack,
+              onPress: _handleBack,
               prefix: const Icon(FLucideIcons.chevronLeft, size: 14),
               child: const Text('定时任务'),
             ),
@@ -867,7 +1001,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                   variant: FButtonVariant.outline,
                   size: FButtonSizeVariant.sm,
                   mainAxisSize: MainAxisSize.min,
-                  onPress: widget.isBusy ? null : widget.onBack,
+                  onPress: widget.isBusy ? null : _handleBack,
                   child: const Text('取消'),
                 ),
                 const SizedBox(width: 8),
@@ -915,4 +1049,75 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
       ],
     );
   }
+}
+
+class _CronFormSnapshot {
+  final String name;
+  final String prompt;
+  final bool enabled;
+  final String? role;
+  final String? project;
+  final String ticketMode;
+  final String targetKind;
+  final int? targetPlanId;
+  final _CronScheduleMode mode;
+  final List<String> times;
+  final Set<int> weekdays;
+  final String intervalMins;
+  final String cronExpr;
+  final String timezone;
+
+  const _CronFormSnapshot({
+    required this.name,
+    required this.prompt,
+    required this.enabled,
+    required this.role,
+    required this.project,
+    required this.ticketMode,
+    required this.targetKind,
+    required this.targetPlanId,
+    required this.mode,
+    required this.times,
+    required this.weekdays,
+    required this.intervalMins,
+    required this.cronExpr,
+    required this.timezone,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _CronFormSnapshot &&
+          name == other.name &&
+          prompt == other.prompt &&
+          enabled == other.enabled &&
+          role == other.role &&
+          project == other.project &&
+          ticketMode == other.ticketMode &&
+          targetKind == other.targetKind &&
+          targetPlanId == other.targetPlanId &&
+          mode == other.mode &&
+          listEquals(times, other.times) &&
+          setEquals(weekdays, other.weekdays) &&
+          intervalMins == other.intervalMins &&
+          cronExpr == other.cronExpr &&
+          timezone == other.timezone;
+
+  @override
+  int get hashCode => Object.hash(
+    name,
+    prompt,
+    enabled,
+    role,
+    project,
+    ticketMode,
+    targetKind,
+    targetPlanId,
+    mode,
+    Object.hashAll(times),
+    Object.hashAllUnordered(weekdays),
+    intervalMins,
+    cronExpr,
+    timezone,
+  );
 }
