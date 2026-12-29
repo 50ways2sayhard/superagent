@@ -131,6 +131,18 @@ export class Runner implements Executor {
   prepare?: string
   cancelled = false
   events?: ExecutorEvents
+  // Last observed cumulative session cost per session ref (used to compute per-run delta on --resume).
+  // Maintained in true LRU order (delete + set on read/write) capped at 500 entries.
+  private sessionCostBaselines = new Map<string, number>()
+
+  private recordSessionCostBaseline(ref: string, costUsd: number): void {
+    this.sessionCostBaselines.delete(ref)
+    this.sessionCostBaselines.set(ref, costUsd)
+    if (this.sessionCostBaselines.size > 500) {
+      const oldest = this.sessionCostBaselines.keys().next().value
+      if (oldest !== undefined) this.sessionCostBaselines.delete(oldest)
+    }
+  }
 
   constructor(opts: RunnerOptions) {
     this.agents = opts.agents ?? {}
@@ -227,6 +239,7 @@ export class Runner implements Executor {
       satisfies: [...p.satisfies],
       ...(p.capabilities ? { capabilities: [...p.capabilities] } : {}),
       ...(p.args ? { args: [...p.args] } : {}),
+      ...(p.env ? { env: { ...p.env } } : {}),
     }))
     this.agents = Object.fromEntries(
       next.map((p) => [
@@ -238,6 +251,9 @@ export class Runner implements Executor {
           effort: p.effort,
           permissionMode: p.permissionMode,
           sandboxPolicy: p.sandboxPolicy,
+          maxCostUsd: p.maxCostUsd,
+          maxTurns: p.maxTurns,
+          env: p.env,
           args: p.args,
           pi_provider: p.piProvider,
         }),
@@ -507,6 +523,51 @@ export class Runner implements Executor {
               ? { activeForm: sanitizeActivityText(item.activeForm, dir, 200) }
               : {}),
           }))
+        const activeProfile = this.profiles?.find((p) => p.id === entry.profile)
+        const maxCostUsd = activeProfile?.maxCostUsd
+        const maxTurns = activeProfile?.maxTurns
+        let baselineCostUsd: number | undefined
+        if (spec.resumeRef) {
+          const cached = this.sessionCostBaselines.get(spec.resumeRef)
+          if (cached !== undefined) {
+            this.recordSessionCostBaseline(spec.resumeRef, cached)
+            baselineCostUsd = cached
+          } else if (
+            spec.priorSessionCostUsd !== undefined &&
+            Number.isFinite(spec.priorSessionCostUsd) &&
+            spec.priorSessionCostUsd >= 0
+          ) {
+            baselineCostUsd = spec.priorSessionCostUsd
+            this.recordSessionCostBaseline(spec.resumeRef, spec.priorSessionCostUsd)
+          }
+        } else {
+          baselineCostUsd = 0
+        }
+        let turns = 0
+        let sawUsageInTurn = false
+        let currentSessionRef = handle.ref
+        const effectiveRunCostUsd = (u: RunSummary['usage']): number | undefined => {
+          if (u?.costUsd === undefined) return undefined
+          if (!u.cumulative) return u.costUsd
+          // On a cold Runner restart with no in-memory baseline or Hub-seeded priorSessionCostUsd,
+          // we cannot separate prior session spend from this run's spend; rely on the CLI's native
+          // `--max-budget-usd` for this invocation and record the cumulative baseline at run end.
+          if (baselineCostUsd === undefined) return undefined
+          return Math.max(0, u.costUsd - baselineCostUsd)
+        }
+        const enforceBudget = async (nextTurns = turns): Promise<boolean> => {
+          const budgetError = checkBudgetExceeded({
+            profileId: entry.profile,
+            costUsd: effectiveRunCostUsd(usage),
+            maxCostUsd,
+            turns: nextTurns,
+            maxTurns,
+          })
+          if (!budgetError) return false
+          await entry.agent.cancel(handle)
+          outcome = { reason: 'error', kind: 'environment', message: budgetError }
+          return true
+        }
         for await (const ev of entry.agent.events(handle)) {
           if (stopped()) return
           // `session` init frames (e.g. Claude `system/init`, Codex `thread.started`) arrive before
@@ -516,12 +577,45 @@ export class Runner implements Executor {
             firstEventAt = Date.now()
             sink.accepted(spec.assignmentId)
           }
-          if (ev.type === 'session')
+          if (ev.type === 'session') {
+            currentSessionRef = ev.ref
             sink.started(spec.assignmentId, ev.ref, who, { archive: archive.dir })
-          else if (ev.type === 'usage') usage = addUsage(usage, ev)
-          else if (ev.type === 'report') {
+          } else if (ev.type === 'usage') {
+            usage = addUsage(usage, ev)
+            if (!ev.repair && archive.repairs === 0) {
+              turns = ev.turns !== undefined ? Math.max(turns, ev.turns) : turns + 1
+              sawUsageInTurn = true
+            }
+            if (await enforceBudget()) break
+          } else if (ev.type === 'report') {
+            // Evaluate budget before delivering the report to Hub so budget-exceeded runs never
+            // race with `sink.report()`.
+            if (!sawUsageInTurn && turns === 0 && archive.repairs === 0) {
+              turns = 1
+              sawUsageInTurn = true
+            }
+            if (await enforceBudget()) break
             const { type: _, ...report } = ev
             sink.report(spec.assignmentId, report)
+          } else if (ev.type === 'turn_end') {
+            if (!sawUsageInTurn && turns === 0 && archive.repairs === 0) {
+              turns += 1
+            }
+            sawUsageInTurn = false
+            if (await enforceBudget()) break
+          } else if (
+            archive.repairs === 0 &&
+            maxTurns !== undefined &&
+            turns >= maxTurns &&
+            (ev.type === 'thinking' ||
+              ev.type === 'text' ||
+              ev.type === 'tool' ||
+              ev.type === 'tool_result' ||
+              ev.type === 'todo')
+          ) {
+            // A non-repair work event after `maxTurns` completed turns means the agent is starting
+            // turn `maxTurns + 1`; cancel immediately before that extra turn runs and bills.
+            if (await enforceBudget(turns + 1)) break
           } else if (ev.type === 'thinking') {
             const thinkingText =
               !redactVerbose && ev.text
@@ -638,6 +732,12 @@ export class Runner implements Executor {
             }
           }
         }
+        if (usage?.cumulative && usage.costUsd !== undefined) {
+          const ref = currentSessionRef || handle.ref
+          if (ref) {
+            this.recordSessionCostBaseline(ref, usage.costUsd)
+          }
+        }
       } catch (e) {
         if (stopped()) return
         const classified = classifyError((e as Error).message)
@@ -684,6 +784,26 @@ export class Runner implements Executor {
       await archive.close()
     }
   }
+}
+
+function checkBudgetExceeded(opts: {
+  profileId: string
+  costUsd?: number
+  maxCostUsd?: number
+  turns: number
+  maxTurns?: number
+}): string | null {
+  if (
+    opts.maxCostUsd !== undefined &&
+    opts.costUsd !== undefined &&
+    opts.costUsd > opts.maxCostUsd
+  ) {
+    return `Budget exceeded for profile ${opts.profileId}: cost $${opts.costUsd.toFixed(4)} exceeded max_cost_usd ($${opts.maxCostUsd.toFixed(2)}).`
+  }
+  if (opts.maxTurns !== undefined && opts.turns > opts.maxTurns) {
+    return `Budget exceeded for profile ${opts.profileId}: ${opts.turns} turns exceeded max_turns (${opts.maxTurns}).`
+  }
+  return null
 }
 
 function addUsage(

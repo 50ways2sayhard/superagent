@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse } from 'yaml'
 import {
@@ -8,6 +8,7 @@ import {
   saveRunnerProfiles,
   toProfileInfo,
 } from '../../src/adapters/runner/runtime.ts'
+import { parseProfileEnv, type ProfileInfo } from '../../src/protocol/assignment.ts'
 import { tempDbPath } from '../support/fakes.ts'
 
 const workersYaml = (profile: string) => {
@@ -223,4 +224,215 @@ test('loadRunnerConfig and saveRunnerProfiles validate and persist permission_mo
   )
   assert.equal(legacy.config.profiles[0].permissionMode, undefined)
   assert.deepEqual(legacy.config.profiles[0].args, ['--permission-mode', 'bypassPermissions'])
+})
+
+test('loadRunnerConfig and saveRunnerProfiles validate and persist budget caps, env, and CLI flag conflicts', async () => {
+  const path = join(dirname(tempDbPath()), 'workers.yaml')
+  const profiles: ProfileInfo[] = [
+    {
+      id: 'claude-capped',
+      agent: 'claude_code',
+      provider: { name: 'anthropic', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      maxConcurrent: 2,
+      maxCostUsd: 5.5,
+      maxTurns: 40,
+      env: {
+        ANTHROPIC_BASE_URL: 'https://gateway.internal/v1',
+        ANTHROPIC_API_KEY: 'sk-ant-secret-123',
+      },
+    },
+    {
+      id: 'codex-env',
+      agent: 'codex',
+      provider: { name: 'openai', kind: 'approved_saas' },
+      satisfies: ['coder.high'],
+      maxConcurrent: 1,
+      maxCostUsd: 2,
+      maxTurns: 15,
+      env: {
+        OPENAI_API_KEY: 'sk-openai-secret',
+      },
+    },
+  ]
+
+  saveRunnerProfiles(path, profiles)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+  }
+  const raw = parse(readFileSync(path, 'utf8')) as {
+    profiles: Array<Record<string, unknown>>
+  }
+  assert.equal(raw.profiles[0].max_concurrent, 2)
+  assert.equal(raw.profiles[0].max_cost_usd, 5.5)
+  assert.equal(raw.profiles[0].max_turns, 40)
+  assert.deepEqual(raw.profiles[0].env, profiles[0].env)
+
+  const loaded = await loadRunnerConfig(path)
+  assert.deepEqual(loaded.config.profiles.map(toProfileInfo), profiles)
+
+  // Invalid numeric bounds rejected on load.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: b1, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_cost_usd: 0 }',
+        ),
+      ),
+    /max_cost_usd must be a positive number/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: b2, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_turns: 1.5 }',
+        ),
+      ),
+    /max_turns must be a positive integer/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: b3, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_concurrent: 0 }',
+        ),
+      ),
+    /max_concurrent must be a positive integer/,
+  )
+
+  // Invalid env keys and non-string env values rejected on load.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: e1, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], env: { "123BAD": "x" } }',
+        ),
+      ),
+    /invalid environment variable name/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: e2, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], env: { GOOD_KEY: 123 } }',
+        ),
+      ),
+    /env\.GOOD_KEY must be a string/,
+  )
+
+  // Conflicting CLI flags in args rejected on load.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf1, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_cost_usd: 5, args: ["--max-budget-usd", "10"] }',
+        ),
+      ),
+    /max_cost_usd \(5\) conflicts with --max-budget-usd 10/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf2, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_turns: 20, args: ["--max-turns=50"] }',
+        ),
+      ),
+    /max_turns \(20\) conflicts with --max-turns 50/,
+  )
+
+  // saveRunnerProfiles also validates bounds, env keys, and CLI conflicts.
+  assert.throws(
+    () =>
+      saveRunnerProfiles(path, [
+        {
+          ...profiles[0],
+          maxCostUsd: -1,
+        },
+      ]),
+    /max_cost_usd must be a positive number/,
+  )
+  assert.throws(
+    () =>
+      saveRunnerProfiles(path, [
+        {
+          ...profiles[0],
+          env: { 'BAD-KEY': 'val' },
+        },
+      ]),
+    /invalid environment variable name/,
+  )
+  assert.throws(
+    () =>
+      saveRunnerProfiles(path, [
+        {
+          ...profiles[0],
+          maxTurns: 10,
+          args: ['--max-turns', '99'],
+        },
+      ]),
+    /max_turns \(10\) conflicts with --max-turns 99/,
+  )
+
+  // Legacy workers.yaml without budget caps or env loads cleanly with unlimited defaults.
+  const legacy = await loadRunnerConfig(
+    workersYaml(
+      '{ id: legacy-unlimited, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high] }',
+    ),
+  )
+  const info = toProfileInfo(legacy.config.profiles[0])
+  assert.equal(info.maxConcurrent, undefined)
+  assert.equal(info.maxCostUsd, undefined)
+  assert.equal(info.maxTurns, undefined)
+  assert.equal(info.env, undefined)
+
+  // parseProfileEnv & loadRunnerConfig reject SA_*, INHERITED_SESSION_VARS, dangerous loader/runtime vars, and whitespace-padded keys.
+  for (const blocked of [
+    'SA_TOKEN',
+    'sa_db',
+    'SA_ADMIN',
+    'CLAUDECODE',
+    'SUPERAGENT_CONFIG',
+    'GITHUB_WEBHOOK_SECRET',
+    'LD_PRELOAD',
+    'DYLD_INSERT_LIBRARIES',
+    'NODE_OPTIONS',
+  ]) {
+    assert.throws(
+      () => parseProfileEnv({ [blocked]: 'x' }, 'env'),
+      /reserved prefix SA_|restricted/,
+    )
+    await assert.rejects(
+      () =>
+        loadRunnerConfig(
+          workersYaml(
+            `{ id: blk, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], env: { ${blocked}: "x" } }`,
+          ),
+        ),
+      /reserved prefix SA_|restricted/,
+    )
+  }
+  assert.throws(
+    () => parseProfileEnv({ ' FOO ': 'bar' }, 'env'),
+    /invalid environment variable name/,
+  )
+
+  // Multi-occurrence Claude budget flags catch conflicts on later occurrences.
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf3, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_cost_usd: 5, args: ["--max-budget-usd", "5", "--max-budget-usd", "999"] }',
+        ),
+      ),
+    /max_cost_usd \(5\) conflicts with --max-budget-usd 999/,
+  )
+  await assert.rejects(
+    () =>
+      loadRunnerConfig(
+        workersYaml(
+          '{ id: cf4, agent: claude_code, provider: { name: anthropic, kind: approved_saas }, satisfies: [coder.high], max_turns: 10, args: ["--max-turns=10", "--max-turns=50"] }',
+        ),
+      ),
+    /max_turns \(10\) conflicts with --max-turns 50/,
+  )
 })

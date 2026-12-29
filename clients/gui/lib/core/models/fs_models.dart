@@ -234,6 +234,8 @@ class GitChangedFileView extends Equatable {
   final int removed;
   final bool binary;
   final String? oldPath;
+  final bool staged;
+  final bool unstaged;
 
   const GitChangedFileView({
     required this.path,
@@ -243,6 +245,8 @@ class GitChangedFileView extends Equatable {
     this.removed = 0,
     this.binary = false,
     this.oldPath,
+    this.staged = false,
+    this.unstaged = false,
   });
 
   String get fileName {
@@ -265,6 +269,8 @@ class GitChangedFileView extends Equatable {
       removed: (json['removed'] as num?)?.toInt() ?? 0,
       binary: json['binary'] as bool? ?? false,
       oldPath: rawOld == null || rawOld.isEmpty ? null : rawOld,
+      staged: json['staged'] as bool? ?? false,
+      unstaged: json['unstaged'] as bool? ?? false,
     );
   }
 
@@ -277,6 +283,8 @@ class GitChangedFileView extends Equatable {
     removed,
     binary,
     oldPath,
+    staged,
+    unstaged,
   ];
 }
 
@@ -397,4 +405,267 @@ class GitFileDiffView extends Equatable {
     removed,
     diff,
   ];
+}
+
+/// Result of a guarded git write mutation (`fs/git-stage`, `fs/git-unstage`,
+/// `fs/git-revert`, `fs/git-commit`, `fs/git-push`).
+class GitMutationResultView extends Equatable {
+  final bool ok;
+  final String repoRoot;
+  final String? branch;
+  final String? commitSha;
+  final String? summary;
+
+  const GitMutationResultView({
+    this.ok = true,
+    required this.repoRoot,
+    this.branch,
+    this.commitSha,
+    this.summary,
+  });
+
+  factory GitMutationResultView.fromJson(Map<String, dynamic> json) {
+    final rawBranch = (json['branch'] as String?)?.trim();
+    final rawSha = (json['commitSha'] as String?)?.trim();
+    final rawSummary = (json['summary'] as String?)?.trim();
+    return GitMutationResultView(
+      ok: json['ok'] as bool? ?? true,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      branch: rawBranch == null || rawBranch.isEmpty ? null : rawBranch,
+      commitSha: rawSha == null || rawSha.isEmpty ? null : rawSha,
+      summary: rawSummary == null || rawSummary.isEmpty ? null : rawSummary,
+    );
+  }
+
+  @override
+  List<Object?> get props => [ok, repoRoot, branch, commitSha, summary];
+}
+
+/// Single CI check item reported by `gh pr view`.
+class PrCheckItemView extends Equatable {
+  final String name;
+  final String status;
+  final String conclusion;
+  final String? detailsUrl;
+
+  const PrCheckItemView({
+    required this.name,
+    required this.status,
+    required this.conclusion,
+    this.detailsUrl,
+  });
+
+  bool get isPassing => conclusion == 'pass';
+  bool get isFailing => conclusion == 'fail';
+  bool get isPending => conclusion == 'pending';
+
+  factory PrCheckItemView.fromJson(Map<String, dynamic> json) {
+    final rawUrl = (json['detailsUrl'] as String?)?.trim();
+    return PrCheckItemView(
+      name: json['name'] as String? ?? '',
+      status: json['status'] as String? ?? '',
+      conclusion: json['conclusion'] as String? ?? 'neutral',
+      detailsUrl: rawUrl == null || rawUrl.isEmpty ? null : rawUrl,
+    );
+  }
+
+  @override
+  List<Object?> get props => [name, status, conclusion, detailsUrl];
+}
+
+/// Pull request metadata and CI checks returned by `/api/v1/fs/pr-status`.
+class PullRequestInfoView extends Equatable {
+  final int number;
+  final String title;
+  final String url;
+  final String state;
+  final bool isDraft;
+  final String headRefName;
+  final String baseRefName;
+  final String mergeable;
+  final String reviewDecision;
+  final List<PrCheckItemView> checks;
+  final int checksPassed;
+  final int checksFailed;
+  final int checksPending;
+  final int checksTotal;
+
+  const PullRequestInfoView({
+    required this.number,
+    required this.title,
+    required this.url,
+    this.state = 'OPEN',
+    this.isDraft = false,
+    this.headRefName = '',
+    this.baseRefName = '',
+    this.mergeable = 'UNKNOWN',
+    this.reviewDecision = '',
+    this.checks = const [],
+    this.checksPassed = 0,
+    this.checksFailed = 0,
+    this.checksPending = 0,
+    this.checksTotal = 0,
+  });
+
+  bool get isOpen => state.toUpperCase() == 'OPEN';
+  bool get isMerged => state.toUpperCase() == 'MERGED';
+  bool get hasFailingChecks => checksFailed > 0;
+  bool get hasPendingChecks => checksPending > 0;
+  bool get allChecksPassing =>
+      checksTotal > 0 && checksFailed == 0 && checksPending == 0;
+  bool get hasMergeConflicts => mergeable.toUpperCase() == 'CONFLICTING';
+  bool get changesRequested =>
+      reviewDecision.toUpperCase() == 'CHANGES_REQUESTED';
+
+  factory PullRequestInfoView.fromJson(Map<String, dynamic> json) {
+    final rawChecks = json['checks'] as List<dynamic>? ?? const [];
+    return PullRequestInfoView(
+      number: (json['number'] as num?)?.toInt() ?? 0,
+      title: json['title'] as String? ?? '',
+      url: json['url'] as String? ?? '',
+      state: json['state'] as String? ?? 'OPEN',
+      isDraft: json['isDraft'] as bool? ?? false,
+      headRefName: json['headRefName'] as String? ?? '',
+      baseRefName: json['baseRefName'] as String? ?? '',
+      mergeable: json['mergeable'] as String? ?? 'UNKNOWN',
+      reviewDecision: json['reviewDecision'] as String? ?? '',
+      checks: rawChecks
+          .whereType<Map<String, dynamic>>()
+          .map(PrCheckItemView.fromJson)
+          .toList(),
+      checksPassed: (json['checksPassed'] as num?)?.toInt() ?? 0,
+      checksFailed: (json['checksFailed'] as num?)?.toInt() ?? 0,
+      checksPending: (json['checksPending'] as num?)?.toInt() ?? 0,
+      checksTotal: (json['checksTotal'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    number,
+    title,
+    url,
+    state,
+    isDraft,
+    headRefName,
+    baseRefName,
+    mergeable,
+    reviewDecision,
+    checks,
+    checksPassed,
+    checksFailed,
+    checksPending,
+    checksTotal,
+  ];
+}
+
+/// Pull request and `gh` CLI availability status returned by `/api/v1/fs/pr-status`.
+class PrStatusView extends Equatable {
+  final bool isGitRepo;
+  final String repoRoot;
+  final String? branch;
+  final bool ghAvailable;
+  final bool ghAuthenticated;
+  final String? ghNotice;
+  final PullRequestInfoView? pr;
+
+  const PrStatusView({
+    required this.isGitRepo,
+    required this.repoRoot,
+    this.branch,
+    this.ghAvailable = true,
+    this.ghAuthenticated = true,
+    this.ghNotice,
+    this.pr,
+  });
+
+  bool get ghReady => ghAvailable && ghAuthenticated;
+
+  factory PrStatusView.fromJson(Map<String, dynamic> json) {
+    final rawBranch = (json['branch'] as String?)?.trim();
+    final rawNotice = (json['ghNotice'] as String?)?.trim();
+    final rawPr = json['pr'];
+    return PrStatusView(
+      isGitRepo: json['isGitRepo'] as bool? ?? false,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      branch: rawBranch == null || rawBranch.isEmpty ? null : rawBranch,
+      ghAvailable: json['ghAvailable'] as bool? ?? false,
+      ghAuthenticated: json['ghAuthenticated'] as bool? ?? false,
+      ghNotice: rawNotice == null || rawNotice.isEmpty ? null : rawNotice,
+      pr: rawPr is Map<String, dynamic>
+          ? PullRequestInfoView.fromJson(rawPr)
+          : null,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    isGitRepo,
+    repoRoot,
+    branch,
+    ghAvailable,
+    ghAuthenticated,
+    ghNotice,
+    pr,
+  ];
+}
+
+/// Result of `/api/v1/fs/pr-create`.
+class PrCreateResultView extends Equatable {
+  final bool ok;
+  final String repoRoot;
+  final String url;
+  final int? number;
+  final PullRequestInfoView? pr;
+
+  const PrCreateResultView({
+    this.ok = true,
+    required this.repoRoot,
+    required this.url,
+    this.number,
+    this.pr,
+  });
+
+  factory PrCreateResultView.fromJson(Map<String, dynamic> json) {
+    final rawPr = json['pr'];
+    return PrCreateResultView(
+      ok: json['ok'] as bool? ?? true,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      url: json['url'] as String? ?? '',
+      number: (json['number'] as num?)?.toInt(),
+      pr: rawPr is Map<String, dynamic>
+          ? PullRequestInfoView.fromJson(rawPr)
+          : null,
+    );
+  }
+
+  @override
+  List<Object?> get props => [ok, repoRoot, url, number, pr];
+}
+
+/// Result of `/api/v1/fs/pr-merge`.
+class PrMergeResultView extends Equatable {
+  final bool ok;
+  final String repoRoot;
+  final bool merged;
+  final String message;
+
+  const PrMergeResultView({
+    this.ok = true,
+    required this.repoRoot,
+    this.merged = true,
+    this.message = '',
+  });
+
+  factory PrMergeResultView.fromJson(Map<String, dynamic> json) {
+    return PrMergeResultView(
+      ok: json['ok'] as bool? ?? true,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      merged: json['merged'] as bool? ?? true,
+      message: json['message'] as String? ?? '',
+    );
+  }
+
+  @override
+  List<Object?> get props => [ok, repoRoot, merged, message];
 }

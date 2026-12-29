@@ -185,6 +185,31 @@ class _LobeShellViewState extends State<LobeShellView> {
     );
   }
 
+  bool _sendReviewBatch(String message) {
+    final trimmed = message.trim();
+    if (trimmed.isEmpty) return false;
+    final ticket = context.read<TicketDetailBloc?>()?.state.ticket;
+    final mainSession = context.read<MainSessionBloc?>();
+    if (ticket != null && !ticket.phase.isInactive && mainSession != null) {
+      mainSession.add(
+        MainSessionReplySubmitted(ticketId: ticket.id, text: trimmed),
+      );
+      final label = ticket.shortName.trim().isNotEmpty
+          ? ticket.shortName.trim()
+          : ticket.id;
+      ActionToastScope.maybeOf(context)?.showInfo('已发送评审意见到任务 $label');
+      return true;
+    }
+    final layoutCubit = context.read<ShellLayoutCubit?>();
+    if (layoutCubit != null &&
+        layoutCubit.state.section != NavSection.workbench) {
+      layoutCubit.selectSection(NavSection.workbench);
+    }
+    _composerController.insertPlainBlockAtCaret(trimmed);
+    ActionToastScope.maybeOf(context)?.showInfo('已将评审意见插入工作台输入框');
+    return true;
+  }
+
   void _openQuickSearch(BuildContext context) {
     final detailBloc = context.read<TicketDetailBloc?>();
     if (detailBloc != null &&
@@ -725,6 +750,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                     sizeClass: sizeClass,
                     onInsertFileMention: _insertFileMention,
                     onQuoteFromFile: _quoteFromFile,
+                    onSendReviewBatch: _sendReviewBatch,
                     onTerminalFocusChanged: (focused) {
                       if (_terminalFocused != focused && mounted) {
                         setState(() => _terminalFocused = focused);
@@ -802,6 +828,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                           sizeClass: sizeClass,
                           onInsertFileMention: _insertFileMention,
                           onQuoteFromFile: _quoteFromFile,
+                          onSendReviewBatch: _sendReviewBatch,
                           onTerminalFocusChanged: (focused) {
                             if (_terminalFocused != focused && mounted) {
                               setState(() => _terminalFocused = focused);
@@ -974,6 +1001,7 @@ class _LobeShellViewState extends State<LobeShellView> {
             sizeClass: WindowSizeClass.compact,
             onInsertFileMention: _insertFileMention,
             onQuoteFromFile: _quoteFromFile,
+            onSendReviewBatch: _sendReviewBatch,
             onTerminalFocusChanged: (focused) {
               if (_terminalFocused != focused && mounted) {
                 setState(() => _terminalFocused = focused);

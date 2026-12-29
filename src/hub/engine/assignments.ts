@@ -93,6 +93,7 @@ import {
   type Ctx,
 } from './context.ts'
 import { clearDeferredStart, tryStartDeferredTicket } from './dependencies.ts'
+import { getLatestCumulativeSessionCostUsd } from '../repos/journal.ts'
 import { journal } from '../store/journal.ts'
 import { place } from './placement.ts'
 import { applyReport, startWrapUp } from './reports.ts'
@@ -450,6 +451,9 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
       },
     )
   })
+  const priorSessionCostUsd = a.sessionRef
+    ? getLatestCumulativeSessionCostUsd(c.db, a.sessionRef)
+    : undefined
   c.executor.launch({
     assignmentId: a.id,
     ticketId: a.ticketId,
@@ -457,6 +461,7 @@ export async function runLaunch(c: Ctx, payload: { assignmentId: string }) {
     prompt: a.prompt,
     context,
     resumeRef: a.sessionRef ?? undefined,
+    ...(priorSessionCostUsd !== undefined ? { priorSessionCostUsd } : {}),
     ...(profileId ? { profileId } : {}),
     capability,
     ...(roleCfg?.skills?.length ? { localSkillNames: roleCfg.skills } : {}),

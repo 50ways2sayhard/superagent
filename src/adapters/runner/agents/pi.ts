@@ -29,6 +29,7 @@ export interface PiOptions {
   model?: string
   thinkingLevel?: string
   sessionDir?: string
+  profileEnv?: Record<string, string>
   extraArgs?: string[]
 }
 
@@ -37,7 +38,7 @@ export class PiAdapter extends CliAgent {
   o: PiOptions
 
   constructor(opts: PiOptions = {}) {
-    super(opts.bin ?? 'pi')
+    super(opts.bin ?? 'pi', opts.profileEnv)
     this.o = opts
   }
 

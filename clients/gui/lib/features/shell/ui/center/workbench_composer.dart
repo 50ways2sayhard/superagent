@@ -412,6 +412,14 @@ class WorkbenchComposerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Inserts a structured multi-line plain-text block (such as a batched code
+  /// review summary) at the current caret position without prefixing `> `.
+  void insertPlainBlockAtCaret(String block) {
+    final trimmed = block.trim();
+    if (trimmed.isEmpty) return;
+    _insertBlockAtCaret(trimmed, emptySuffix: '\n');
+  }
+
   /// Formats [selectedText] as a Markdown quote block (`> ` per line) and
   /// inserts it at the current caret position without overwriting the draft.
   /// The caret is moved right after the inserted block and a focus request is
