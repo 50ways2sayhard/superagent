@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import 'mcp_form_helpers.dart';
 
 /// Removes the row at [index] via [removeMcpKvRow] and schedules post-frame
@@ -97,25 +98,31 @@ class McpKvEditorSection extends StatelessWidget {
                 children: [
                   Expanded(
                     flex: 4,
-                    child: FTextField(
-                      key: Key('$keyPrefix.kvKey.$i'),
-                      control: FTextFieldControl.managed(
-                        controller: rows[i].keyCtrl,
+                    child: Semantics(
+                      label: isStdio ? '环境变量名 ${i + 1}' : '请求头名 ${i + 1}',
+                      child: FTextField(
+                        key: Key('$keyPrefix.kvKey.$i'),
+                        control: FTextFieldControl.managed(
+                          controller: rows[i].keyCtrl,
+                        ),
+                        hint: isStdio ? 'GITLAB_HOST' : 'Authorization',
                       ),
-                      hint: isStdio ? 'GITLAB_HOST' : 'Authorization',
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     flex: 5,
-                    child: FTextField(
-                      key: Key('$keyPrefix.kvVal.$i'),
-                      control: FTextFieldControl.managed(
-                        controller: rows[i].valueCtrl,
+                    child: Semantics(
+                      label: isStdio ? '环境变量值 ${i + 1}' : '请求头值 ${i + 1}',
+                      child: FTextField(
+                        key: Key('$keyPrefix.kvVal.$i'),
+                        control: FTextFieldControl.managed(
+                          controller: rows[i].valueCtrl,
+                        ),
+                        hint: rows[i].originalSavedKey != null
+                            ? '已保存 (${rows[i].hint ?? '••••'})，留空不变'
+                            : '值',
                       ),
-                      hint: rows[i].originalSavedKey != null
-                          ? '已保存 (${rows[i].hint ?? '••••'})，留空不变'
-                          : '值',
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -215,42 +222,45 @@ class McpAdvancedSettingsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            key: Key('$keyPrefix.advancedToggle'),
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-            onTap: onToggle,
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: wrapInSoftCard ? 4 : 2,
-                vertical: 8,
-              ),
-              child: Row(
-                children: [
-                  AnimatedDisclosureChevron(
-                    expanded: expanded,
-                    size: 14,
-                    color: tokens.textTertiary,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      formatMcpAdvancedSummary(
-                        allowedToolsText: allowedToolsCtrl.text,
-                        blockedToolsText: blockedToolsCtrl.text,
-                        timeoutText: timeoutCtrl.text,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.xs.copyWith(
-                        fontWeight: FontWeight.w500,
-                        color: tokens.textSecondary,
-                      ),
+        FocusableInteractiveControl(
+          key: Key('$keyPrefix.advancedToggle'),
+          button: true,
+          expanded: expanded,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+          onTap: onToggle,
+          builder: (context, hovered, _) => Container(
+            decoration: BoxDecoration(
+              color: hovered ? tokens.hover : Colors.transparent,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: wrapInSoftCard ? 4 : 2,
+              vertical: 8,
+            ),
+            child: Row(
+              children: [
+                AnimatedDisclosureChevron(
+                  expanded: expanded,
+                  size: 14,
+                  color: tokens.textTertiary,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    formatMcpAdvancedSummary(
+                      allowedToolsText: allowedToolsCtrl.text,
+                      blockedToolsText: blockedToolsCtrl.text,
+                      timeoutText: timeoutCtrl.text,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: tokens.textSecondary,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

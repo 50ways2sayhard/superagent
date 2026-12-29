@@ -295,24 +295,35 @@ class MarkdownMessageBody extends StatelessWidget {
     CheckboxStyle style,
   ) {
     final gap = style.gapAfterBox ?? 5;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      textBaseline: TextBaseline.alphabetic,
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      children: [
-        // FCheckbox's FTappable would otherwise swallow taps, block selection
-        // and show a click cursor over content that cannot change.
-        Text.rich(
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: EdgeInsetsDirectional.only(start: gap, end: gap),
-              child: IgnorePointer(child: FCheckbox(value: checked)),
+    return MergeSemantics(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        textBaseline: TextBaseline.alphabetic,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        children: [
+          // FCheckbox's FTappable would otherwise swallow taps, block selection
+          // and show a click cursor over content that cannot change.
+          Text.rich(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: EdgeInsetsDirectional.only(start: gap, end: gap),
+                child: Semantics(
+                  label: checked ? '已完成任务' : '未完成任务',
+                  excludeSemantics: true,
+                  child: IgnorePointer(
+                    child: FCheckbox(
+                      value: checked,
+                      semanticsLabel: checked ? '已完成任务' : '未完成任务',
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-        Flexible(child: child),
-      ],
+          Flexible(child: child),
+        ],
+      ),
     );
   }
 

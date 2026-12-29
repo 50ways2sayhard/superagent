@@ -4,6 +4,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/ui_labels.dart';
 import '../../../data/repositories/governance_repository.dart';
 import '../../../data/repositories/workspace_fs_repository.dart';
 import '../../../data/sync/connection_session_port.dart';
@@ -1626,7 +1627,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       emit(
         state.copyWith(
           isSaving: false,
-          saveError: '未连接到 Hub，无法保存 Hook',
+          saveError: '未连接到 Hub，无法保存$hookTabLabel',
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'hook.save',
           lastSaveTargetId: event.hook.id,
@@ -1656,7 +1657,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       emit(
         state.copyWith(
           isSaving: false,
-          saveError: formatHubError(e, fallbackPrefix: '保存 Hook 失败'),
+          saveError: formatHubError(e, fallbackPrefix: '保存$hookTabLabel失败'),
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'hook.save',
           lastSaveTargetId: event.hook.id,
@@ -1690,7 +1691,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       emit(
         state.copyWith(
           isSaving: false,
-          saveError: formatHubError(e, fallbackPrefix: '删除 Hook 失败'),
+          saveError: formatHubError(e, fallbackPrefix: '删除$hookTabLabel失败'),
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: 'hook.delete',
           lastSaveTargetId: event.id,

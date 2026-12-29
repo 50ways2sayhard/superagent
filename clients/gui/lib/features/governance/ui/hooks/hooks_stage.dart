@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
@@ -62,8 +63,8 @@ class _HooksStageState extends State<HooksStage> {
     final bloc = context.read<GovernanceBloc>();
     final ok = await showConfirmActionDialog(
       context,
-      title: '删除 Hook「${hook.name}」？',
-      description: '删除后将从 hooks.yaml 移除，不再在后续计划验收/取消时触发。',
+      title: '删除$hookTabLabel「${hook.name}」？',
+      description: '删除后将移除该规则，不再在后续计划验收或取消时触发。',
       confirmLabel: '确认删除',
       destructive: true,
     );
@@ -81,22 +82,33 @@ class _HooksStageState extends State<HooksStage> {
         context: context,
         builder: (dialogCtx, style, animation) => FDialog(
           animation: animation,
-          constraints: const BoxConstraints(maxWidth: 680, minWidth: 380),
-          builder: (innerCtx, _) => Padding(
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 380,
+            maxWidth: 680,
+            maxHeight: 540,
+          ),
+          builder: (innerCtx, _) => SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'Hook 日志 · ${run.hookName}',
+                  '$hookTabLabel日志 · ${run.hookName}',
                   style: innerCtx.theme.typography.body.md.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  height: 360,
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: responsiveDialogMaxHeight(
+                      innerCtx,
+                      maxHeight: 360,
+                      reservedHeight: 140,
+                    ),
+                  ),
                   child: SingleChildScrollView(
                     child: SelectableText(
                       (log?.content.isNotEmpty ?? false)
@@ -159,7 +171,7 @@ class _HooksStageState extends State<HooksStage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '配置工作区默认生命周期规则（全局或项目默认），在计划验收通过（plan.completed）或取消（plan.cancelled）后确定性执行清理脚本；配置保存在 hooks.yaml。',
+                    '配置工作区默认生命周期规则（全局或项目默认），在计划验收通过或取消后自动执行清理脚本。',
                     style: theme.typography.body.xs.copyWith(
                       color: theme.colors.mutedForeground,
                     ),
@@ -175,13 +187,15 @@ class _HooksStageState extends State<HooksStage> {
                 mainAxisSize: MainAxisSize.min,
                 prefix: const Icon(FLucideIcons.plus, size: 14),
                 onPress: () => _openEditor(),
-                child: const Text('新建 Hook'),
+                child: const Text('新建$hookTabLabel'),
               ),
           ],
         ),
         const SizedBox(height: 12),
         if (!isAdmin) ...[
-          const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除 Hook）'),
+          const StageReadOnlyBanner(
+            message: '当前为只读视图（仅管理员可新建、修改或删除$hookTabLabel）',
+          ),
           const SizedBox(height: 12),
         ],
         Row(
@@ -237,10 +251,11 @@ class _HooksStageState extends State<HooksStage> {
           emptyBuilder: (_) => StageEmptyCard.roleAware(
             cardKey: const Key('shell.hooks.empty'),
             icon: FLucideIcons.webhook,
-            title: '暂未配置 Hook',
+            title: '暂未配置$hookTabLabel',
             isAdmin: isAdmin,
-            adminDescription: '点击右上角「新建 Hook」为项目或全局添加清理脚本，验收通过或取消后将自动执行并回报结果。',
-            readOnlyDescription: '暂未配置生命周期 Hook，请联系管理员添加。',
+            adminDescription:
+                '点击右上角「新建$hookTabLabel」为项目或全局添加清理脚本，验收通过或取消后将自动执行并回报结果。',
+            readOnlyDescription: '暂未配置生命周期$hookTabLabel，请联系管理员添加。',
           ),
           contentBuilder: (_) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -290,7 +305,7 @@ class _HooksStageState extends State<HooksStage> {
                                   for (final ev in hook.on)
                                     FBadge(
                                       variant: FBadgeVariant.outline,
-                                      child: Text(ev),
+                                      child: Text(hookEventLabel(ev)),
                                     ),
                                 ],
                               ),
@@ -366,7 +381,7 @@ class _HooksStageState extends State<HooksStage> {
         const SizedBox(height: 8),
         if (runs.isEmpty)
           Text(
-            '暂无 Hook 执行记录。',
+            '暂无$hookTabLabel执行记录。',
             style: theme.typography.body.xs.copyWith(
               color: theme.colors.mutedForeground,
             ),
@@ -403,7 +418,7 @@ class _HooksStageState extends State<HooksStage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            '${run.hookName} · ${run.event}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
+                            '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
                             style: theme.typography.body.xs.copyWith(
                               fontWeight: FontWeight.w600,
                             ),

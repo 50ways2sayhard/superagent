@@ -251,23 +251,21 @@ class CenterStageHeader extends StatelessWidget {
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          AppTooltip(
-                            message: drawerTooltip,
-                            child: _HeaderIconButton(
-                              key: const Key('shell.openMobileDrawerButton'),
-                              focusNode: mobileDrawerButtonFocusNode,
-                              icon: FLucideIcons.menu,
-                              size: 18,
-                              hitSize: 44,
-                              semanticLabel: drawerSemanticLabel,
-                              expanded: layout.mobileDrawerOpen,
-                              active: layout.mobileDrawerOpen,
-                              onTap:
-                                  onOpenMobileDrawer ??
-                                  () => context
-                                      .read<ShellLayoutCubit>()
-                                      .toggleMobileDrawer(),
-                            ),
+                          _HeaderIconButton(
+                            key: const Key('shell.openMobileDrawerButton'),
+                            focusNode: mobileDrawerButtonFocusNode,
+                            icon: FLucideIcons.menu,
+                            size: 18,
+                            hitSize: 44,
+                            semanticLabel: drawerSemanticLabel,
+                            tooltip: drawerTooltip,
+                            expanded: layout.mobileDrawerOpen,
+                            active: layout.mobileDrawerOpen,
+                            onTap:
+                                onOpenMobileDrawer ??
+                                () => context
+                                    .read<ShellLayoutCubit>()
+                                    .toggleMobileDrawer(),
                           ),
                           if (hasDrawerCue)
                             PositionedDirectional(
@@ -651,31 +649,27 @@ class CenterStageHeader extends StatelessWidget {
                     SizedBox(width: isCompact ? 2 : 6),
                   ],
                   if (onOpenQuickSearch != null) ...[
-                    AppTooltip(
-                      message: searchTooltip,
-                      child: _HeaderIconButton(
-                        key: const Key('shell.header.quickSearchButton'),
-                        icon: FLucideIcons.search,
-                        size: isCompact ? 18 : 16,
-                        hitSize: isCompact ? 44 : 28,
-                        semanticLabel: searchSemanticLabel,
-                        onTap: onOpenQuickSearch!,
-                      ),
+                    _HeaderIconButton(
+                      key: const Key('shell.header.quickSearchButton'),
+                      icon: FLucideIcons.search,
+                      size: isCompact ? 18 : 16,
+                      hitSize: isCompact ? 44 : 28,
+                      semanticLabel: searchSemanticLabel,
+                      tooltip: searchTooltip,
+                      onTap: onOpenQuickSearch!,
                     ),
                     if (!isCompact) const SizedBox(width: 4),
                   ],
                   if (sizeClass != WindowSizeClass.compact)
-                    AppTooltip(
-                      message: inspectorOpen ? '收起右侧面板' : '打开右侧面板',
-                      child: _HeaderIconButton(
-                        key: const Key('shell.toggleRightInspectorButton'),
-                        icon: FLucideIcons.panelRight,
-                        size: 16,
-                        active: inspectorOpen,
-                        onTap: () => context
-                            .read<ShellLayoutCubit>()
-                            .toggleRightInspector(sizeClass: sizeClass),
-                      ),
+                    _HeaderIconButton(
+                      key: const Key('shell.toggleRightInspectorButton'),
+                      icon: FLucideIcons.panelRight,
+                      size: 16,
+                      semanticLabel: inspectorOpen ? '收起右侧面板' : '打开右侧面板',
+                      active: inspectorOpen,
+                      onTap: () => context
+                          .read<ShellLayoutCubit>()
+                          .toggleRightInspector(sizeClass: sizeClass),
                     ),
                   if (sizeClass == WindowSizeClass.compact)
                     FPopoverMenu(
@@ -822,12 +816,13 @@ class CenterStageHeader extends StatelessWidget {
 }
 
 /// Small hover-filled ghost icon button used in the center stage header.
-class _HeaderIconButton extends StatefulWidget {
+class _HeaderIconButton extends StatelessWidget {
   final IconData icon;
   final double size;
   final double hitSize;
   final FocusNode? focusNode;
-  final String? semanticLabel;
+  final String semanticLabel;
+  final String? tooltip;
   final bool? expanded;
   final VoidCallback onTap;
   final bool active;
@@ -838,61 +833,33 @@ class _HeaderIconButton extends StatefulWidget {
     required this.size,
     this.hitSize = 28,
     this.focusNode,
-    this.semanticLabel,
+    required this.semanticLabel,
+    this.tooltip,
     this.expanded,
     required this.onTap,
     this.active = false,
   });
 
   @override
-  State<_HeaderIconButton> createState() => _HeaderIconButtonState();
-}
-
-class _HeaderIconButtonState extends State<_HeaderIconButton> {
-  @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final radius = BorderRadius.circular(
-      widget.hitSize >= 36 ? 12 : AppVisualTokens.radiusXs,
+      hitSize >= 36 ? 12 : AppVisualTokens.radiusXs,
     );
-    return FocusableInteractiveControl(
-      focusNode: widget.focusNode,
-      onTap: widget.onTap,
-      expanded: widget.expanded,
-      semanticLabel: widget.semanticLabel,
-      showFocusRing: false,
-      builder: (context, hovered, focused) => SizedBox(
-        width: widget.hitSize,
-        height: widget.hitSize,
-        child: Center(
-          child: AnimatedContainer(
-            duration: FocusableInteractiveControl.transitionDuration(context),
-            width: widget.hitSize >= 36 ? 36 : 28,
-            height: widget.hitSize >= 36 ? 36 : 28,
-            decoration: BoxDecoration(
-              color: widget.active
-                  ? tokens.active
-                  : hovered
-                  ? tokens.hover
-                  : Colors.transparent,
-              borderRadius: radius,
-            ),
-            foregroundDecoration: focused
-                ? FocusableInteractiveControl.focusRingDecoration(
-                    context,
-                    borderRadius: radius,
-                  )
-                : null,
-            alignment: Alignment.center,
-            child: Icon(
-              widget.icon,
-              size: widget.size,
-              color: (widget.active || hovered)
-                  ? tokens.textPrimary
-                  : tokens.textSecondary,
-            ),
-          ),
-        ),
+    return AppIconButton.compact(
+      focusNode: focusNode,
+      semanticLabel: semanticLabel,
+      tooltip: tooltip,
+      expanded: expanded,
+      selected: active,
+      borderRadius: radius,
+      constraints: BoxConstraints.tightFor(width: hitSize, height: hitSize),
+      padding: EdgeInsets.zero,
+      onPress: onTap,
+      child: Icon(
+        icon,
+        size: size,
+        color: active ? tokens.textPrimary : tokens.textSecondary,
       ),
     );
   }
@@ -928,16 +895,14 @@ class _OverflowTriggerButton extends StatelessWidget {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        AppTooltip(
-          message: tooltip,
-          child: _HeaderIconButton(
-            key: buttonKey,
-            icon: FLucideIcons.ellipsis,
-            size: iconSize,
-            hitSize: hitSize,
-            semanticLabel: semanticLabel,
-            onTap: onTap,
-          ),
+        _HeaderIconButton(
+          key: buttonKey,
+          icon: FLucideIcons.ellipsis,
+          size: iconSize,
+          hitSize: hitSize,
+          semanticLabel: semanticLabel,
+          tooltip: tooltip,
+          onTap: onTap,
         ),
         if (showActiveDot)
           PositionedDirectional(

@@ -466,4 +466,125 @@ void main() {
       reason: 'Use AppIconButton (lib/core/widgets/app_icon_button.dart) instead of direct FButton.icon( so every icon-only button exposes an accessible semanticLabel.',
     );
   });
+
+  test('AppTooltip never wraps a raw InkWell in lib/ (use AppIconButton or FocusableInteractiveControl)', () {
+    final tooltipRe = RegExp(r'\bAppTooltip\s*\(');
+    final inkWellRe = RegExp(r'\bInkWell\s*\(');
+    final violations = <String>[];
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      final cleaned = stripLineComments(file.readAsStringSync());
+      for (final m in tooltipRe.allMatches(cleaned)) {
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final body = cleaned.substring(openParen + 1, closeParen);
+        if (inkWellRe.hasMatch(body)) {
+          violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
+        }
+      }
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use AppIconButton.compact or FocusableInteractiveControl with AppTooltip(excludeFromSemantics: true) instead of wrapping raw InkWell in AppTooltip.',
+    );
+  });
+
+  test('every FTextField, FSelect, FSwitch, and FCheckbox in lib/ has a programmatic label', () {
+    final controlRe = RegExp(
+      r'\b(FTextField(?:\.(?:multiline|email|password))?|FSelect(?:<[^>()]+>)?(?:\.(?:rich|search|searchBuilder))?|FSwitch|FCheckbox)\s*\(',
+    );
+    final labelPropRe = RegExp(r'\b(?:label|semanticsLabel)\s*:');
+    final semanticsRe = RegExp(r'\bSemantics\s*\(');
+    final violations = <String>[];
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    bool hasEnclosingLabeledSemantics(String s, int offset) {
+      final windowStart = offset > 800 ? offset - 800 : 0;
+      final prefix = s.substring(windowStart, offset);
+      for (final sm in semanticsRe.allMatches(prefix)) {
+        final semOpen = windowStart + sm.end - 1;
+        final semClose = findMatchingParen(s, semOpen);
+        if (semClose > offset) {
+          final semHeader = s.substring(semOpen + 1, offset);
+          if (RegExp(r'\blabel\s*:').hasMatch(semHeader)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      final cleaned = stripLineComments(file.readAsStringSync());
+      for (final m in controlRe.allMatches(cleaned)) {
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final args = cleaned.substring(openParen + 1, closeParen);
+        final hasDirectLabel = labelPropRe.hasMatch(args);
+        if (!hasDirectLabel &&
+            !hasEnclosingLabeledSemantics(cleaned, m.start)) {
+          violations.add(
+            '$rel:${lineOfOffset(cleaned, m.start)} (${m.group(1)})',
+          );
+        }
+      }
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Provide a native Forui label:/semanticsLabel: or wrap the control in Semantics(label: ...) so assistive technology can identify every form control (WCAG 2.2 SC 4.1.2 / 3.3.2).',
+    );
+  });
 }

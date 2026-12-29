@@ -481,6 +481,7 @@ class _McpDetailViewState extends State<McpDetailView> {
                 alignment: Alignment.centerRight,
                 child: FSwitch(
                   key: const Key('shell.mcps.detail.toggle'),
+                  semanticsLabel: '启用 ${item.name}',
                   value: item.enabled,
                   onChange: widget.isAdmin && !widget.isBusy
                       ? widget.onToggleEnabled

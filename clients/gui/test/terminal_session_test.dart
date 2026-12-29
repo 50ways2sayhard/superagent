@@ -11,6 +11,7 @@ import 'package:superagent_gui/core/models/hub_error.dart';
 import 'package:superagent_gui/core/models/terminal_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/data/repositories/hub_repositories.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/terminal/ui/terminal_tab.dart';
@@ -586,10 +587,10 @@ void main() {
         await tester.pump();
 
         // While restart/connecting is in flight, toolbar restart button is disabled.
-        final restartInkWell = tester.widget<InkWell>(
+        final restartButton = tester.widget<AppIconButton>(
           find.byKey(const Key('shell.terminal.restartButton')),
         );
-        expect(restartInkWell.onTap, isNull);
+        expect(restartButton.onPress, isNull);
 
         // Rapid extra taps on restart button are ignored.
         await tester.tap(find.byKey(const Key('shell.terminal.restartButton')));
@@ -611,10 +612,10 @@ void main() {
 
         expect(find.byKey(const Key('shell.terminal.errorPane')), findsNothing);
         expect(find.byKey(const Key('shell.terminal.view.t1')), findsOneWidget);
-        final enabledRestartInkWell = tester.widget<InkWell>(
+        final enabledRestartButton = tester.widget<AppIconButton>(
           find.byKey(const Key('shell.terminal.restartButton')),
         );
-        expect(enabledRestartInkWell.onTap, isNotNull);
+        expect(enabledRestartButton.onPress, isNotNull);
       },
     );
   });
