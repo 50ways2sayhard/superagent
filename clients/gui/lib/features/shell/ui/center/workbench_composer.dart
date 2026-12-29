@@ -749,6 +749,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   bool _isBackgroundBlocked = false;
   TextEditingController? _attachedTextController;
   VoidCallback? _cancelPasteListener;
+  String? _pasteListenerSessionId;
+  int _pasteEpoch = 0;
 
   TextEditingController get _textController => widget.controller.textController;
 
@@ -921,7 +923,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         );
       }
     }
-    if (oldWidget.pasteboardImages != widget.pasteboardImages) {
+    if (oldWidget.pasteboardImages != widget.pasteboardImages ||
+        oldWidget.controller != widget.controller ||
+        widget.controller.currentSessionId != _pasteListenerSessionId) {
       _attachPasteListener();
     }
     _maybeRestoreFailedDraft();
@@ -944,6 +948,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
 
   @override
   void dispose() {
+    _pasteEpoch++;
     _cancelPasteListener?.call();
     _cancelPasteListener = null;
     _attachedTextController?.removeListener(_onComposerChanged);
@@ -962,6 +967,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final resetPrefill = widget.controller.consumePrefillReset();
     final needsFocus = widget.controller.consumeFocusRequest();
     _syncTextControllerListener();
+    if (widget.controller.currentSessionId != _pasteListenerSessionId) {
+      _attachPasteListener();
+    }
     setState(() {
       if (resetPrefill) {
         _resetMentionStateForSessionChange();
@@ -1341,10 +1349,23 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       !_isSending;
 
   void _attachPasteListener() {
+    _pasteEpoch++;
     _cancelPasteListener?.call();
+    _pasteListenerSessionId = widget.controller.currentSessionId;
     _cancelPasteListener = _pasteboardImages.listenForPasteImages(
       _handleWebPasteImages,
       shouldHandle: () => _canAcceptWebPaste,
+      onPasteAccepted: () {
+        final targetSessionId = widget.controller.currentSessionId;
+        final targetController = widget.controller;
+        final targetEpoch = _pasteEpoch;
+        return () =>
+            _canAcceptWebPaste &&
+            _pasteEpoch == targetEpoch &&
+            identical(widget.controller, targetController) &&
+            widget.controller.currentSessionId == targetSessionId;
+      },
+      maxImageBytes: maxStagedImageBytes,
     );
   }
 
@@ -1352,7 +1373,13 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     if (images.isEmpty || !_canAcceptWebPaste) return;
     _stagePickedImages([
       for (final img in images)
-        PickedImageFile(name: '', bytes: img.bytes, mimeType: img.mimeType),
+        PickedImageFile(
+          name: img.name,
+          bytes: img.bytes,
+          mimeType: img.mimeType,
+          unreadable: img.unreadable,
+          tooLarge: img.tooLarge,
+        ),
     ]);
   }
 

@@ -10,6 +10,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/image_picker.dart';
 import 'package:superagent_gui/core/platform/pasteboard_images.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
@@ -1632,6 +1633,191 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
+
+    test('resolvePastedFileImageMimeType filters unsupported image/* and falls back to file.type/name', () {
+      // Supported explicit item types (including parameters and jpg alias).
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: 'image/png',
+          fileType: '',
+          fileName: '',
+        ),
+        'image/png',
+      );
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: 'image/jpg; charset=binary',
+          fileType: '',
+          fileName: '',
+        ),
+        'image/jpeg',
+      );
+
+      // Unsupported image/* types (e.g. macOS TIFF alongside text/plain, SVG, HEIC)
+      // must return null so Web paste does not call preventDefault().
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: 'image/tiff',
+          fileType: 'image/tiff',
+          fileName: 'clip.png',
+        ),
+        isNull,
+      );
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: 'image/svg+xml',
+          fileType: 'image/svg+xml',
+          fileName: 'icon.svg',
+        ),
+        isNull,
+      );
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: 'image/heic',
+          fileType: 'image/heic',
+          fileName: 'photo.heic',
+        ),
+        isNull,
+      );
+
+      // Empty item.type falls back to file.type, then file.name extension.
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: '',
+          fileType: 'image/webp',
+          fileName: '',
+        ),
+        'image/webp',
+      );
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: '',
+          fileType: '',
+          fileName: 'screenshot.JPEG',
+        ),
+        'image/jpeg',
+      );
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: 'application/octet-stream',
+          fileType: 'image/gif',
+          fileName: '',
+        ),
+        'image/gif',
+      );
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: 'application/octet-stream',
+          fileType: 'application/octet-stream',
+          fileName: 'capture.png',
+        ),
+        'image/png',
+      );
+      expect(
+        resolvePastedFileImageMimeType(
+          itemType: 'application/pdf',
+          fileType: 'application/pdf',
+          fileName: 'doc.pdf',
+        ),
+        isNull,
+      );
+    });
+
+    testWidgets(
+      'passes maxImageBytes and surfaces tooLarge and unreadable Web paste errors',
+      (tester) async {
+        final fakePasteboard = _FakePasteboardImagesPort();
+        final env = await mountPasteComposer(
+          tester,
+          pasteboardImages: fakePasteboard,
+          isWebOverride: true,
+        );
+
+        expect(
+          fakePasteboard.lastMaxImageBytes,
+          4 << 20, // maxStagedImageBytes
+        );
+
+        await _focusComposer(tester);
+
+        // 1. Oversized blob rejected before arrayBuffer() (tooLarge: true, empty bytes).
+        fakePasteboard.emitImages([
+          PasteboardImage(
+            bytes: Uint8List(0),
+            mimeType: 'image/png',
+            name: 'huge.png',
+            tooLarge: true,
+          ),
+        ]);
+        await tester.pumpAndSettle();
+
+        expect(env.controller.stagedImages, isEmpty);
+        expect(find.textContaining('不超过 4 MiB'), findsOneWidget);
+
+        // 2. Unreadable / 0-byte blob surfaces unreadable error instead of silent drop.
+        fakePasteboard.emitImages([
+          PasteboardImage(
+            bytes: Uint8List(0),
+            mimeType: 'image/png',
+            name: 'broken.png',
+            unreadable: true,
+          ),
+        ]);
+        await tester.pumpAndSettle();
+
+        expect(env.controller.stagedImages, isEmpty);
+        expect(find.textContaining('无法读取所选图片文件'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'cancels in-flight async Web paste when session switches before read completes',
+      (tester) async {
+        final fakePasteboard = _FakePasteboardImagesPort();
+        final env = await mountPasteComposer(
+          tester,
+          pasteboardImages: fakePasteboard,
+          isWebOverride: true,
+        );
+
+        await _focusComposer(tester);
+        expect(env.controller.currentSessionId, 'router');
+        expect(fakePasteboard.listenCalls, 1);
+        expect(fakePasteboard.cancelCalls, 0);
+
+        // 1. Normal session switch (notify: true) cancels old listener & aborts delivery.
+        final completerA = Completer<List<PasteboardImage>>();
+        final pasteFutureA = fakePasteboard.emitAsyncPaste(completerA.future);
+
+        env.controller.switchSession('ticket-99');
+        await tester.pump();
+        expect(fakePasteboard.cancelCalls, 1);
+        expect(fakePasteboard.listenCalls, 2);
+
+        completerA.complete([
+          PasteboardImage(bytes: _validPngBytes, mimeType: 'image/png'),
+        ]);
+        await pasteFutureA;
+        await tester.pumpAndSettle();
+
+        expect(env.controller.stagedImagesFor('router'), isEmpty);
+        expect(env.controller.stagedImagesFor('ticket-99'), isEmpty);
+
+        // 2. Silent session switch (notify: false) still aborts via synchronous session guard.
+        final completerB = Completer<List<PasteboardImage>>();
+        final pasteFutureB = fakePasteboard.emitAsyncPaste(completerB.future);
+
+        env.controller.switchSession('ticket-100', notify: false);
+        completerB.complete([
+          PasteboardImage(bytes: _validPngBytes, mimeType: 'image/png'),
+        ]);
+        await pasteFutureB;
+        await tester.pumpAndSettle();
+
+        expect(env.controller.stagedImagesFor('ticket-99'), isEmpty);
+        expect(env.controller.stagedImagesFor('ticket-100'), isEmpty);
+      },
+    );
   });
 }
 
@@ -1639,13 +1825,33 @@ class _FakePasteboardImagesPort implements PasteboardImagesPort {
   int readImagesCalls = 0;
   int listenCalls = 0;
   int cancelCalls = 0;
+  int? lastMaxImageBytes;
   PasteImagesCallback? _onImages;
   bool Function()? _shouldHandle;
+  PasteAcceptedCallback? _onPasteAccepted;
+  bool _currentCancelled = false;
 
   bool get canHandleNow => _shouldHandle?.call() ?? true;
 
   void emitImages(List<PasteboardImage> images) {
     _onImages?.call(images);
+  }
+
+  /// Simulates an asynchronous Web DOM paste read (such as `arrayBuffer()`),
+  /// invoking `shouldHandle` and `onPasteAccepted` synchronously before
+  /// awaiting [future].
+  Future<void> emitAsyncPaste(Future<List<PasteboardImage>> future) async {
+    if (_currentCancelled) return;
+    if (_shouldHandle != null && !_shouldHandle!()) return;
+    final onImages = _onImages;
+    final canDeliver = _onPasteAccepted?.call();
+    final capturedListenCall = listenCalls;
+    final images = await future;
+    if (_currentCancelled || listenCalls != capturedListenCall) return;
+    if (canDeliver != null && !canDeliver()) return;
+    if (images.isNotEmpty) {
+      onImages?.call(images);
+    }
   }
 
   @override
@@ -1661,17 +1867,24 @@ class _FakePasteboardImagesPort implements PasteboardImagesPort {
   VoidCallback listenForPasteImages(
     PasteImagesCallback onImages, {
     bool Function()? shouldHandle,
+    PasteAcceptedCallback? onPasteAccepted,
+    int? maxImageBytes = defaultMaxPickedImageBytes,
   }) {
     listenCalls++;
+    lastMaxImageBytes = maxImageBytes;
     _onImages = onImages;
     _shouldHandle = shouldHandle;
+    _onPasteAccepted = onPasteAccepted;
+    _currentCancelled = false;
     var cancelled = false;
     return () {
       if (cancelled) return;
       cancelled = true;
+      _currentCancelled = true;
       cancelCalls++;
       _onImages = null;
       _shouldHandle = null;
+      _onPasteAccepted = null;
     };
   }
 }
