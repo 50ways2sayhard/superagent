@@ -3029,6 +3029,88 @@ void main() {
       board.setArchiveViewActive(false, owner: incomingOwner);
       expect(board.shouldIncludeArchived, isFalse);
     });
+
+    test('searchChanged uses ensureArchivedLoaded without queueing extra waves per keystroke and onReset clears _batchIncludeArchived', () async {
+      final transport = _ProgrammableTicketsTransport(
+        initialTickets: const [
+          TicketSummary(
+            id: 'T-ACT-1',
+            shortName: 't-act-1',
+            title: 'Active work',
+            phase: TicketPhase.working,
+          ),
+          TicketSummary(
+            id: 'T-ARC-1',
+            shortName: 't-arc-1',
+            title: 'Archived alpha',
+            phase: TicketPhase.archived,
+          ),
+        ],
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      addTearDown(() async {
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(conn, (s) => s.isConnected);
+
+      // 1. Typing multiple characters in an archived search while wave 1 is in
+      // flight must NOT queue extra waves per keystroke.
+      final searchGate = Completer<void>();
+      transport.nextGates.add(searchGate);
+      board.searchChanged('is:archived a');
+      board.searchChanged('is:archived al');
+      board.searchChanged('is:archived alp');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      searchGate.complete();
+      await _until(board, (s) => s.summaryById('T-ARC-1') != null);
+      expect(transport.ticketQueryLog, hasLength(1));
+      expect(transport.ticketQueryLog.single.includeArchived, isTrue);
+
+      // Clear archived search so shouldIncludeArchived returns to false.
+      board.searchChanged('');
+      expect(board.shouldIncludeArchived, isFalse);
+
+      // 2. An in-flight old-session refresh(null, true) interrupted by
+      // disconnect/onReset + reconnect + refresh(null, false) must NOT inherit
+      // _batchIncludeArchived == true on the post-reconnect fetch.
+      final oldSessionGate = Completer<void>();
+      transport.nextGates.add(oldSessionGate);
+      final oldRefresh = board.refresh(null, true);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      conn.add(const ConnectionDisconnected());
+      await _until(conn, (s) => !s.isConnected);
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(conn, (s) => s.isConnected);
+
+      final queryCountBeforeNewRefresh = transport.ticketQueryLog.length;
+      final newRefresh = board.refresh(null, false);
+      oldSessionGate.complete();
+      await Future.wait([oldRefresh, newRefresh]);
+
+      final postReconnectQueries = transport.ticketQueryLog.sublist(
+        queryCountBeforeNewRefresh,
+      );
+      expect(postReconnectQueries, isNotEmpty);
+      expect(postReconnectQueries.last.includeArchived, isFalse);
+      expect(board.archivedLoaded, isFalse);
+    });
   });
 }
 

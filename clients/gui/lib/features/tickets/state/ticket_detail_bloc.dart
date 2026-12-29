@@ -1199,15 +1199,19 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       if (state.openTicketId == event.ticketId &&
           _board.state.summaryById(event.ticketId)?.phase.isArchived != true) {
         final fetched = await active.tickets(ticketIds: [event.ticketId]);
-        if (!isClosed && fetched.isNotEmpty) {
+        if (!isClosed &&
+            identical(_client, active) &&
+            state.openTicketId == event.ticketId &&
+            fetched.isNotEmpty) {
           _board.upsertTickets(fetched);
           archivedSummary = _board.state.byId(event.ticketId) ?? fetched.first;
         }
       }
+      if (isClosed || !identical(_client, active)) return;
       _connection.clearError();
       emit(
         state.copyWith(
-          ticket: archivedSummary,
+          ticket: state.openTicketId == event.ticketId ? archivedSummary : null,
           actionOutcomeNonce: state.actionOutcomeNonce + 1,
           lastActionOutcome: TicketActionOutcome.success(
             kind: TicketActionKind.archive,

@@ -266,6 +266,7 @@ class RouterSync {
   Future<
     ({
       List<RouterChatEntry> history,
+      List<TicketSummary> tickets,
       Map<String, List<TicketActivity>> activities,
       Set<String> polledTicketIds,
     })
@@ -280,12 +281,15 @@ class RouterSync {
       _entryMessageCursors.clear();
       return (
         history: const <RouterChatEntry>[],
+        tickets: tickets,
         activities: initialActivities,
         polledTicketIds: const <String>{},
       );
     }
+    var reconciledTickets = tickets;
     final ticketsById = {for (final t in tickets) t.id: t};
     final ticketIds = ticketsById.keys.toSet();
+    final unverifiedTicketIds = <String>{};
     final missingStoredIds = <String>[];
     final seenMissingStored = <String>{};
     for (final item in stored) {
@@ -298,10 +302,29 @@ class RouterSync {
       }
     }
     if (missingStoredIds.isNotEmpty) {
-      final fetchedMissing = await active.tickets(ticketIds: missingStoredIds);
-      for (final t in fetchedMissing) {
-        ticketsById[t.id] = t;
-        ticketIds.add(t.id);
+      try {
+        final fetchedMissing = await active.tickets(
+          ticketIds: missingStoredIds,
+        );
+        if (fetchedMissing.isNotEmpty) {
+          final merged = List<TicketSummary>.of(reconciledTickets);
+          for (final t in fetchedMissing) {
+            final idx = merged.indexWhere((x) => x.id == t.id);
+            if (idx >= 0) {
+              merged[idx] = t;
+            } else {
+              merged.add(t);
+            }
+            ticketsById[t.id] = t;
+            ticketIds.add(t.id);
+          }
+          reconciledTickets = merged;
+        }
+      } catch (_) {
+        // Transient hydration failure: preserve unverified stored entries
+        // (matching _entryUpdate's catch behavior) rather than pruning them or
+        // aborting _onSynced.
+        unverifiedTicketIds.addAll(missingStoredIds);
       }
     }
     final keepAsIs = <int>{};
@@ -315,7 +338,9 @@ class RouterSync {
       if (item.ticketId == null && item.outcomeError != null) {
         continue;
       }
-      if (item.ticketId != null && !ticketIds.contains(item.ticketId)) {
+      if (item.ticketId != null &&
+          !ticketIds.contains(item.ticketId) &&
+          !unverifiedTicketIds.contains(item.ticketId)) {
         continue;
       }
       final inactive =
@@ -358,12 +383,27 @@ class RouterSync {
       }
     }
     if (missingResolvedIds.isNotEmpty) {
-      final fetchedMissing = await active.tickets(
-        ticketIds: missingResolvedIds,
-      );
-      for (final t in fetchedMissing) {
-        ticketsById[t.id] = t;
-        ticketIds.add(t.id);
+      try {
+        final fetchedMissing = await active.tickets(
+          ticketIds: missingResolvedIds,
+        );
+        if (fetchedMissing.isNotEmpty) {
+          final merged = List<TicketSummary>.of(reconciledTickets);
+          for (final t in fetchedMissing) {
+            final idx = merged.indexWhere((x) => x.id == t.id);
+            if (idx >= 0) {
+              merged[idx] = t;
+            } else {
+              merged.add(t);
+            }
+            ticketsById[t.id] = t;
+            ticketIds.add(t.id);
+          }
+          reconciledTickets = merged;
+        }
+        unverifiedTicketIds.removeAll(missingResolvedIds);
+      } catch (_) {
+        unverifiedTicketIds.addAll(missingResolvedIds);
       }
     }
 
@@ -384,7 +424,9 @@ class RouterSync {
           (item.ticketId == null || !ticketIds.contains(item.ticketId))) {
         continue;
       }
-      if (r.entry.ticketId != null && !ticketIds.contains(r.entry.ticketId)) {
+      if (r.entry.ticketId != null &&
+          !ticketIds.contains(r.entry.ticketId) &&
+          !unverifiedTicketIds.contains(r.entry.ticketId)) {
         continue;
       }
       if (r.entry.ticketId == null && r.entry.outcomeError != null) {
@@ -412,6 +454,7 @@ class RouterSync {
     pruneEntryCursors({for (final item in out) item.requestId});
     return (
       history: out,
+      tickets: reconciledTickets,
       activities: activities,
       polledTicketIds: polledTicketIds,
     );
@@ -520,21 +563,26 @@ class RouterSync {
         }
       }
       if (missingIds.isNotEmpty) {
-        final fetchedMissing = await active.tickets(ticketIds: missingIds);
-        if (fetchedMissing.isNotEmpty) {
-          final merged = List<TicketSummary>.of(polledTickets);
-          final nextById = Map<String, TicketSummary>.of(ticketsById);
-          for (final t in fetchedMissing) {
-            final existingIdx = merged.indexWhere((x) => x.id == t.id);
-            if (existingIdx >= 0) {
-              merged[existingIdx] = t;
-            } else {
-              merged.add(t);
+        try {
+          final fetchedMissing = await active.tickets(ticketIds: missingIds);
+          if (fetchedMissing.isNotEmpty) {
+            final merged = List<TicketSummary>.of(polledTickets);
+            final nextById = Map<String, TicketSummary>.of(ticketsById);
+            for (final t in fetchedMissing) {
+              final existingIdx = merged.indexWhere((x) => x.id == t.id);
+              if (existingIdx >= 0) {
+                merged[existingIdx] = t;
+              } else {
+                merged.add(t);
+              }
+              nextById[t.id] = t;
             }
-            nextById[t.id] = t;
+            polledTickets = merged;
+            ticketsById = nextById;
           }
-          polledTickets = merged;
-          ticketsById = nextById;
+        } catch (_) {
+          // Transient hydration failure: keep existing polledTickets rather
+          // than throwing unhandled out of _onPolled.
         }
       }
 

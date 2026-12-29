@@ -323,6 +323,7 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   static const _nonListKinds = {'ticket.activity', 'conversation'};
 
   static final Object _defaultArchiveViewOwner = Object();
+  static final Object _defaultPinnedTicketOwner = Object();
 
   final ConnectionSessionPort _connection;
   late final HubSyncCoordinator _sync;
@@ -330,7 +331,8 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   int _syncEpoch = 0;
   int _resetEpoch = 0;
   final Set<Object> _archiveViewOwners = <Object>{};
-  String? _pinnedTicketId;
+  final Map<Object, Set<String>> _pinnedTicketIdsByOwner =
+      <Object, Set<String>>{};
   bool _archivedLoaded = false;
   bool _refreshInFlight = false;
   bool _currentRefreshIncludeArchived = false;
@@ -357,6 +359,7 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
         _syncEpoch++;
         _resetEpoch++;
         _archivedLoaded = false;
+        _batchIncludeArchived = false;
         _queuedRefreshIncludeArchived = null;
         _queuedRefreshHasExplicit = false;
         _queuedRefreshRepo = null;
@@ -421,7 +424,52 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   /// `includeArchived: false` refreshes preserve its summary instead of
   /// evicting an archived open ticket.
   void setPinnedTicketId(String? ticketId) {
-    _pinnedTicketId = ticketId;
+    setPinnedTicketIds(
+      ticketId == null ? const <String>[] : <String>[ticketId],
+      owner: _defaultPinnedTicketOwner,
+    );
+  }
+
+  /// Registers [ticketIds] pinned by [owner] so subsequent
+  /// `includeArchived: false` refreshes preserve their summaries. Non-default
+  /// owners (such as `MainSessionBloc`'s `routerHistory`) only preserve
+  /// archived summaries so live tickets archived externally are not kept stale.
+  void setPinnedTicketIds(Iterable<String> ticketIds, {required Object owner}) {
+    final ids = ticketIds.where((id) => id.isNotEmpty).toSet();
+    if (ids.isEmpty) {
+      _pinnedTicketIdsByOwner.remove(owner);
+    } else {
+      _pinnedTicketIdsByOwner[owner] = ids;
+    }
+  }
+
+  /// Merges pinned ticket summaries into [tickets] when [includedArchived] is
+  /// false, using [previousById] (falling back to current state) to preserve
+  /// summaries that would otherwise be evicted by a non-archived fetch.
+  List<TicketSummary> preservePinnedTickets(
+    List<TicketSummary> tickets, {
+    required bool includedArchived,
+    Map<String, TicketSummary>? previousById,
+  }) {
+    if (includedArchived || _pinnedTicketIdsByOwner.isEmpty) {
+      return tickets;
+    }
+    final incomingIds = {for (final t in tickets) t.id};
+    final addedIds = <String>{};
+    List<TicketSummary>? extended;
+    for (final entry in _pinnedTicketIdsByOwner.entries) {
+      final preserveAny = identical(entry.key, _defaultPinnedTicketOwner);
+      for (final id in entry.value) {
+        if (incomingIds.contains(id) || addedIds.contains(id)) continue;
+        final preserved = previousById?[id] ?? state.summaryById(id);
+        if (preserved != null && (preserveAny || preserved.phase.isArchived)) {
+          extended ??= List<TicketSummary>.of(tickets);
+          extended.add(preserved);
+          addedIds.add(id);
+        }
+      }
+    }
+    return extended ?? tickets;
   }
 
   /// Notifies the cubit whether a board archive view (`kanban`, `list`, or
@@ -533,7 +581,7 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     if (ticketSearchQueryRequestsArchived(state.parsedSearchQuery) &&
         !_archivedLoaded &&
         _repo != null) {
-      unawaited(refresh(_repo, true).catchError((_) => state.tickets));
+      unawaited(ensureArchivedLoaded());
     }
   }
 
@@ -913,16 +961,10 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     if (includedArchived != null) {
       _archivedLoaded = includedArchived;
     }
-    var nextTickets = tickets;
-    final pinnedId = _pinnedTicketId;
-    if (includedArchived != true &&
-        pinnedId != null &&
-        !tickets.any((t) => t.id == pinnedId)) {
-      final preserved = state.summaryById(pinnedId);
-      if (preserved != null) {
-        nextTickets = [...tickets, preserved];
-      }
-    }
+    final nextTickets = preservePinnedTickets(
+      tickets,
+      includedArchived: includedArchived == true,
+    );
     emit(_pruneSelection(state.copyWith(tickets: nextTickets)));
   }
 

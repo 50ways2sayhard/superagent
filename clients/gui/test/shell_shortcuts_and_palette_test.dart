@@ -652,15 +652,41 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        expect(board.shouldIncludeArchived, isTrue);
         expect(board.archivedLoaded, isTrue);
         expect(
           find.byKey(const Key('shell.quickSearch.item.ticket.T-ARC-PREREQ')),
           findsOneWidget,
         );
 
+        // A mid-search hub.changed push must NOT evict archived results while
+        // Quick Search has an active non-command query.
+        transport.emitHubChange('ticket', ticketId: 'T-ACTIVE-DEP');
+        await tester.pumpAndSettle();
+        expect(board.shouldIncludeArchived, isTrue);
+        expect(board.archivedLoaded, isTrue);
+        expect(
+          find.byKey(const Key('shell.quickSearch.item.ticket.T-ARC-PREREQ')),
+          findsOneWidget,
+        );
+
+        // Clearing the Quick Search query releases the archive-view owner.
+        await tester.tap(find.byKey(const Key('shell.quickSearch.clear')));
+        await tester.pumpAndSettle();
+        expect(board.shouldIncludeArchived, isFalse);
+
+        // Re-entering a query re-acquires the owner, and closing releases it.
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          'is:archived',
+        );
+        await tester.pumpAndSettle();
+        expect(board.shouldIncludeArchived, isTrue);
+
         // Close Quick Search, reset to unarchived board state, and enter Work -> deps view.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
+        expect(board.shouldIncludeArchived, isFalse);
         await board.refresh(null, false);
         expect(board.archivedLoaded, isFalse);
 

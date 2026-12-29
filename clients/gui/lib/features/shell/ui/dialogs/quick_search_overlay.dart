@@ -55,6 +55,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     onKeyEvent: _handleInputKeyEvent,
   );
   final Map<String, GlobalKey> _itemKeys = <String, GlobalKey>{};
+  final Object _archiveViewOwner = Object();
+  TicketBoardCubit? _boardCubit;
+  bool _archiveOwnerActive = false;
 
   String _query = '';
   int _selectedIndex = 0;
@@ -72,7 +75,27 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextBoard = context.read<TicketBoardCubit?>();
+    if (!identical(_boardCubit, nextBoard)) {
+      if (_archiveOwnerActive) {
+        _boardCubit?.setArchiveViewActive(false, owner: _archiveViewOwner);
+        nextBoard?.setArchiveViewActive(true, owner: _archiveViewOwner);
+      }
+      _boardCubit = nextBoard;
+    }
+  }
+
+  void _setArchiveSearchActive(bool active) {
+    if (_archiveOwnerActive == active) return;
+    _archiveOwnerActive = active;
+    _boardCubit?.setArchiveViewActive(active, owner: _archiveViewOwner);
+  }
+
+  @override
   void dispose() {
+    _setArchiveSearchActive(false);
     _controller.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -342,12 +365,10 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                           _selectedIndex = 0;
                                         });
                                         final trimmed = nextQuery.trim();
-                                        if (trimmed.isNotEmpty &&
-                                            !trimmed.startsWith('>')) {
-                                          context
-                                              .read<TicketBoardCubit?>()
-                                              ?.ensureArchivedLoaded();
-                                        }
+                                        _setArchiveSearchActive(
+                                          trimmed.isNotEmpty &&
+                                              !trimmed.startsWith('>'),
+                                        );
                                         _scrollSelectedIntoView();
                                       },
                                     ),
@@ -366,6 +387,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                   size: FButtonSizeVariant.xs,
                                   onPress: () {
                                     _controller.clear();
+                                    _setArchiveSearchActive(false);
                                     setState(() {
                                       _query = '';
                                       _selectedIndex = 0;

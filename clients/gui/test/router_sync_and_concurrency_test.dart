@@ -9,6 +9,7 @@ import 'package:superagent_gui/data/repositories/ticket_repository.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/router_sync.dart';
+import 'package:superagent_gui/features/main_session/ui/router_timeline_builder.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 
@@ -1308,6 +1309,199 @@ void main() {
         'T-ACTIVE-1',
         'T-ARCHIVED-1',
       ]);
+      // Reconcile must also return the hydrated archived summary so callers can
+      // propagate it to the board.
+      expect(
+        reconciled.tickets.any(
+          (t) => t.id == 'T-ARCHIVED-1' && t.phase == TicketPhase.archived,
+        ),
+        isTrue,
+      );
+    });
+
+    test('reconcile propagates hydrated archived tickets across includeArchived:false pushes, keeps timeline hiding them, and skips re-polling', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = ConnectionStorage(prefs);
+      const hubUrl = 'http://127.0.0.1:7788';
+      await storage.saveRouterHistory(hubUrl, const [
+        RouterChatEntry(
+          requestId: 'req-arc-1',
+          triggerId: 'gui:instruct:req-arc-1',
+          text: 'archive me',
+          disposition: 'queued',
+          ticketId: 'T-ARC-1',
+          replyPreview: 'final archived reply',
+          at: 1000,
+        ),
+      ]);
+
+      final activeTicket = _workingTicket('T-ACT-1');
+      const archivedTicket = TicketSummary(
+        id: 'T-ARC-1',
+        shortName: 't-arc-1',
+        title: 'Archived router history ticket',
+        phase: TicketPhase.archived,
+      );
+      final updatesRefs = <String>[];
+      final transport = _TrackedUpdatesTransport()
+        ..currentTickets = [activeTicket, archivedTicket]
+        ..currentConversation = const [
+          ConversationItemView(
+            id: 1,
+            speaker: 'person',
+            author: 'alice',
+            triggerId: 'gui:instruct:req-arc-1',
+            text: 'archive me',
+            at: 1000,
+          ),
+        ]
+        ..onUpdates = (ref, after, activityAfter, waitMs) async {
+          updatesRefs.add(ref);
+          return const TicketUpdatesSnapshot(
+            ticketId: 'T-ARC-1',
+            phase: TicketPhase.archived,
+          );
+        };
+
+      final conn = ConnectionBloc(
+        storage: storage,
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      final detail = TicketDetailBloc(connection: conn, board: board);
+      final session = MainSessionBloc(
+        connection: conn,
+        board: board,
+        detail: detail,
+      );
+      addTearDown(() {
+        session.close();
+        detail.close();
+        board.close();
+        conn.close();
+      });
+
+      conn.add(const ConnectionRequested(hubUrl: hubUrl, token: 'tok-alice'));
+      await _until(session, (s) => s.initialLoaded);
+
+      // Hydrated archived summary must be on the board while archivedLoaded stays false.
+      expect(board.archivedLoaded, isFalse);
+      expect(board.state.summaryById('T-ARC-1')?.phase, TicketPhase.archived);
+      expect(session.state.routerHistory.map((e) => e.ticketId), ['T-ARC-1']);
+
+      // Timeline builder must treat T-ARC-1 as inactive (hiding its router card).
+      final planAfterSync = buildRouterTimelinePlan(
+        tickets: board.state.tickets,
+        routerHistory: session.state.routerHistory,
+        conversationItems: session.state.conversationItems,
+        activitiesByTicket: board.state.activities,
+      );
+      expect(planAfterSync.activeHistory, isEmpty);
+
+      // A hub.changed push refresh (includeArchived: false) must preserve T-ARC-1.
+      transport.currentTickets = [
+        const TicketSummary(
+          id: 'T-ACT-1',
+          shortName: 't-act-1',
+          title: 'Updated active ticket',
+          scope: 'acme/app',
+          role: 'coder',
+          phase: TicketPhase.working,
+        ),
+        archivedTicket,
+      ];
+      transport.emitHubChange('ticket', ticketId: 'T-ACT-1');
+      await _until(
+        board,
+        (s) => s.summaryById('T-ACT-1')?.title == 'Updated active ticket',
+      );
+      expect(board.archivedLoaded, isFalse);
+      expect(board.state.summaryById('T-ARC-1')?.phase, TicketPhase.archived);
+      final planAfterPush = buildRouterTimelinePlan(
+        tickets: board.state.tickets,
+        routerHistory: session.state.routerHistory,
+        conversationItems: session.state.conversationItems,
+        activitiesByTicket: board.state.activities,
+      );
+      expect(planAfterPush.activeHistory, isEmpty);
+
+      // Subsequent MainSessionPolled (even with conversationAdvanced = true)
+      // must NOT re-poll updates or tickets(ticketIds:) for T-ARC-1.
+      updatesRefs.clear();
+      final queriesBeforePoll = transport.ticketQueryLog.length;
+      transport.currentConversation = [
+        ...transport.currentConversation,
+        const ConversationItemView(
+          id: 2,
+          speaker: 'person',
+          author: 'alice',
+          text: 'unrelated chat',
+          at: 2000,
+        ),
+      ];
+      final pollDone = Completer<void>();
+      session.add(MainSessionPolled(pollDone));
+      await pollDone.future.timeout(const Duration(seconds: 3));
+
+      expect(updatesRefs, isEmpty);
+      final newTicketQueries = transport.ticketQueryLog.sublist(
+        queriesBeforePoll,
+      );
+      expect(newTicketQueries.where((q) => q.ticketIds != null), isEmpty);
+      expect(board.state.summaryById('T-ARC-1')?.phase, TicketPhase.archived);
+    });
+
+    test('reconcile and pollHistory catch transient active.tickets(ticketIds:) failures without aborting sync or poll', () async {
+      final activeTicket = _workingTicket('T-ACT-1');
+      const storedEntry = RouterChatEntry(
+        requestId: 'req-arc-err',
+        triggerId: 'gui:instruct:req-arc-err',
+        text: 'archived ask',
+        disposition: 'queued',
+        ticketId: 'T-ARC-ERR',
+        replyPreview: 'final reply',
+        at: 1000,
+      );
+
+      final transport = _TrackedUpdatesTransport()
+        ..currentTickets = [activeTicket]
+        ..onTickets = () async {
+          throw const SuperAgentApiException(503, 'transient tickets error');
+        }
+        ..onUpdates = (ref, after, activityAfter, waitMs) async {
+          throw const SuperAgentApiException(503, 'transient updates error');
+        };
+
+      final sync = RouterSync();
+      final repo = TransportTicketRepository(transport);
+
+      // 1. reconcile() catches active.tickets(ticketIds:) error and preserves unverified stored entry.
+      final reconciled = await sync.reconcile(
+        repo,
+        const [storedEntry],
+        [activeTicket],
+        const {},
+      );
+      expect(reconciled.history, const [storedEntry]);
+      expect(reconciled.tickets, [activeTicket]);
+
+      // 2. pollHistory() catches active.tickets(ticketIds:) error and preserves existing polledTickets.
+      transport.onUpdates = (ref, after, activityAfter, waitMs) async =>
+          const TicketUpdatesSnapshot(
+            ticketId: 'T-ARC-ERR',
+            phase: TicketPhase.archived,
+          );
+      final polled = await sync.pollHistory(
+        repo,
+        history: const [storedEntry],
+        tickets: [activeTicket],
+        activities: const {},
+        previousTicketsById: {'T-ACT-1': activeTicket},
+        openTicketId: null,
+      );
+      expect(polled.tickets, [activeTicket]);
+      expect(polled.history.single.ticketId, 'T-ARC-ERR');
     });
   });
 }
