@@ -300,6 +300,7 @@ CREATE TABLE IF NOT EXISTS plan_artifact (
   source_ticket_id TEXT,
   source_report_id INTEGER,
   role TEXT,
+  meta_json TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE (plan_id, key)
@@ -616,6 +617,10 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   const reportCols = db.prepare('PRAGMA table_info(report)').all() as { name: string }[]
   if (!reportCols.some((c) => c.name === 'origin')) {
     db.exec('ALTER TABLE report ADD COLUMN origin TEXT')
+  }
+  const artifactCols = db.prepare('PRAGMA table_info(plan_artifact)').all() as { name: string }[]
+  if (artifactCols.length > 0 && !artifactCols.some((c) => c.name === 'meta_json')) {
+    db.exec('ALTER TABLE plan_artifact ADD COLUMN meta_json TEXT')
   }
   const activityCols = db.prepare('PRAGMA table_info(activity)').all() as { name: string }[]
   if (!activityCols.some((c) => c.name === 'meta')) {

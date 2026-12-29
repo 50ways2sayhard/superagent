@@ -32,7 +32,9 @@ import { formatReviewUnplacedNotice } from '../engine/copy.ts'
 import { resetAutoWakeupChain } from '../services/wakeups.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+import { basename, resolve, sep } from 'node:path'
+import type { GitDiffTarget } from '../../protocol/git-diff.ts'
+import { verifyGitDiffTargetsSync } from '../shared/git-diff.ts'
 import { expandHome } from '../../config/path.ts'
 import type { Trigger } from '../../domain/trigger.ts'
 import {
@@ -442,6 +444,7 @@ export interface RoleEngine {
       deliverable?: Deliverable
       needsDecision?: boolean
       pr?: string
+      diffTargets?: GitDiffTarget[]
       verdict?: 'approve' | 'changes'
     },
   ): RoleToolResult
@@ -799,6 +802,30 @@ function reportFileLinks(
     }
   }
   return links
+}
+
+function reportDiffLinks(
+  diffTargets: readonly GitDiffTarget[],
+  ticketId: string,
+  project?: string,
+): UiActionLink[] {
+  if (diffTargets.length === 0) return []
+  const label =
+    diffTargets.length === 1
+      ? `查看 Diff · ${diffTargets[0].label || basename(diffTargets[0].repoPath)}`
+      : `查看 Diff (${diffTargets.length} 个仓库)`
+  return [
+    {
+      kind: 'open_diff',
+      label,
+      payload: {
+        targets: [...diffTargets],
+        rootPath: diffTargets[0].repoPath,
+        ticketId,
+        ...(project ? { project } : {}),
+      },
+    },
+  ]
 }
 
 function resolveTicketProject(
@@ -2056,6 +2083,21 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         const reportFiles = reportFileUiLinks
           .map((link) => (typeof link.payload.path === 'string' ? link.payload.path : ''))
           .filter(Boolean)
+        let verifiedDiffTargets: GitDiffTarget[] = []
+        if (Array.isArray(args.diffTargets) && args.diffTargets.length > 0) {
+          const diffCheck = verifyGitDiffTargetsSync(args.diffTargets)
+          if (diffCheck.verified.length === 0) {
+            return {
+              ok: false,
+              error: `invalid diffTargets: ${diffCheck.errors.join('; ') || 'check repoPath and branch refs'}`,
+            }
+          }
+          verifiedDiffTargets = diffCheck.verified
+        }
+        const reportDiffUiLinks =
+          (args.status as string) === 'progress'
+            ? []
+            : reportDiffLinks(verifiedDiffTargets, ticketId, p.project)
         const reportData = {
           status: args.status,
           ...(args.summary !== undefined ? { summary: args.summary } : {}),
@@ -2064,6 +2106,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
           ...(args.needsDecision === true ? { needsDecision: true } : {}),
           ...(args.pr ? { pr: args.pr } : {}),
           ...(reportFiles.length ? { files: reportFiles } : {}),
+          ...(verifiedDiffTargets.length ? { diffTargets: verifiedDiffTargets } : {}),
         }
         const reportId = insertReport(c.db, {
           ticketId,
@@ -2156,7 +2199,12 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
                 : needsPerson
                   ? 'person/review'
                   : 'ended'
-        const relayUiLinks = [...(submittedPlanLinks ?? []), ...reportFileUiLinks]
+        const relayUiLinks = [
+          ...(submittedPlanLinks ?? []),
+          ...reportDiffUiLinks,
+          ...reportFileUiLinks,
+        ]
+        const outcomeUiLinks = [...(submittedPlanLinks ?? []), ...reportDiffUiLinks]
         const baseRelayMeta: Omit<RelayDeliveryMeta, 'emitMainCard'> = {
           speaker: 'role',
           author: role,
@@ -2194,7 +2242,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
               links: reportLinks,
               needsPerson: stepNeedsAttention,
               phaseHint,
-              uiLinks: submittedPlanLinks,
+              uiLinks: outcomeUiLinks,
               notifyMainWhenPlanStep: hasPlanSession ? false : stepNeedsAttention,
             })
             if (hasPlanSession) {
@@ -2238,7 +2286,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
               needsPerson: stepNeedsAttention,
               phaseHint,
               planCard,
-              uiLinks: submittedPlanLinks,
+              uiLinks: outcomeUiLinks,
             })
             if (keptQuiet) {
               journal(
@@ -2280,7 +2328,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
                 links: reportLinks,
                 needsPerson: stepNeedsAttention,
                 phaseHint,
-                uiLinks: submittedPlanLinks,
+                uiLinks: outcomeUiLinks,
               })
             }
             if (shortSoloGui || urgentGui) {
@@ -2305,7 +2353,7 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
             needsPerson: true,
             phaseHint,
             planCard,
-            uiLinks: submittedPlanLinks,
+            uiLinks: outcomeUiLinks,
             notifyMainWhenPlanStep: hasPlanSession ? false : true,
           })
           if (hasPlanSession) {

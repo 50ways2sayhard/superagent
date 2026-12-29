@@ -100,12 +100,14 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   bool _pickingDir = false;
   bool _nameManuallyEdited = false;
   bool _settingNameProgrammatically = false;
+  bool _settingGitUrlProgrammatically = false;
   GovernanceEditorDirtyRegistry? _dirtyRegistry;
 
   bool _checkDirty() => _isDirty;
 
   GithubRepoListView? _githubRepos;
   bool _loadingGithubRepos = false;
+  bool _githubSearchPending = false;
   String? _githubLoadError;
   String? _selectedGithubRepoFullName;
   int _githubLoadEpoch = 0;
@@ -157,8 +159,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   bool get _isDirty {
     final p = widget.initialProject;
     if (p == null) {
-      return _kind != 'local' ||
-          (_kind == 'local' && _isolation != 'worktree') ||
+      return (_kind == 'local' && _isolation != 'worktree') ||
           _nameController.text.trim().isNotEmpty ||
           _pathController.text.trim().isNotEmpty ||
           _gitUrlController.text.trim().isNotEmpty ||
@@ -220,6 +221,10 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   }
 
   void _selectSourceMode(_ProjectSourceMode mode) {
+    if (mode != _ProjectSourceMode.github) {
+      _githubSearchDebounce?.cancel();
+      _githubSearchPending = false;
+    }
     setState(() {
       _sourceMode = mode;
       _kind = mode == _ProjectSourceMode.local ? 'local' : 'git';
@@ -233,6 +238,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   }
 
   Future<void> _loadGithubRepos({String? query}) async {
+    _githubSearchDebounce?.cancel();
+    _githubSearchPending = false;
     final epoch = ++_githubLoadEpoch;
     final trimmedQuery = (query ?? _githubSearchController.text).trim();
     if (!widget.conn.isConnected) {
@@ -250,7 +257,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       final govBloc = context.read<GovernanceBloc>();
       final result = await govBloc.listGithubRepos(
         query: trimmedQuery.isEmpty ? null : trimmedQuery,
-        limit: 30,
+        limit: 100,
       );
       if (!mounted || epoch != _githubLoadEpoch) return;
       setState(() {
@@ -268,8 +275,19 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   }
 
   void _onGithubSearchChanged(String raw) {
-    setState(() {});
     _githubSearchDebounce?.cancel();
+    final current = _githubRepos;
+    if (current != null && !current.ghReady) {
+      setState(() => _githubSearchPending = false);
+      return;
+    }
+    // When the full repository list is already loaded (!truncated), filter
+    // locally without spawning a fresh `gh` subprocess on every keystroke.
+    if (current != null && current.ghReady && !current.truncated) {
+      setState(() => _githubSearchPending = false);
+      return;
+    }
+    setState(() => _githubSearchPending = true);
     _githubSearchDebounce = Timer(const Duration(milliseconds: 250), () {
       if (!mounted || _sourceMode != _ProjectSourceMode.github) return;
       if (_githubRepos != null && !_githubRepos!.ghReady) return;
@@ -281,7 +299,9 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     setState(() {
       _selectedGithubRepoFullName = repo.nameWithOwner;
       _kind = 'git';
+      _settingGitUrlProgrammatically = true;
       _gitUrlController.text = repo.cloneUrl;
+      _settingGitUrlProgrammatically = false;
       _branchController.text = repo.defaultBranch ?? '';
       _formError = null;
       if (!_nameManuallyEdited || _nameController.text.trim().isEmpty) {
@@ -654,13 +674,17 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           if (_sourceMode == _ProjectSourceMode.github) ...[
             GithubRepoPickerPanel(
               result: _githubRepos,
-              isLoading: _loadingGithubRepos,
+              isLoading: _loadingGithubRepos || _githubSearchPending,
               loadError: _githubLoadError,
               searchController: _githubSearchController,
               selectedRepoFullName: _selectedGithubRepoFullName,
               onSearchChanged: _onGithubSearchChanged,
               onSelectRepo: _onGithubRepoSelected,
-              onRefresh: () => unawaited(_loadGithubRepos()),
+              onRefresh: () => unawaited(
+                _loadGithubRepos(
+                  query: (_githubRepos?.truncated ?? false) ? null : '',
+                ),
+              ),
               onSwitchToManualGit: () =>
                   _selectSourceMode(_ProjectSourceMode.git),
             ),
@@ -673,12 +697,14 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                 control: FTextFieldControl.managed(
                   controller: _gitUrlController,
                   onChange: (value) {
+                    if (_settingGitUrlProgrammatically) return;
                     final raw = value.text.trim();
                     if ((raw.startsWith('/') || raw.startsWith('~/')) &&
                         !raw.endsWith('.git')) {
                       setState(() {
                         _kind = 'local';
                         _sourceMode = _ProjectSourceMode.local;
+                        _selectedGithubRepoFullName = null;
                         _pathController.text = raw;
                         _gitUrlController.clear();
                         _formError = null;
@@ -686,6 +712,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                       return;
                     }
                     setState(() {
+                      _selectedGithubRepoFullName = null;
                       if (!_nameManuallyEdited) {
                         final suggested = _suggestProjectNameFromGitUrl(raw);
                         _setAutoSuggestedName(suggested);

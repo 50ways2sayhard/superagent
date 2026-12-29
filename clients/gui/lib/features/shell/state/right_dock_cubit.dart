@@ -25,6 +25,10 @@ class RightPanelTab extends Equatable {
   final bool pinned;
   final String? rootPath;
   final String? projectName;
+  final List<GitDiffTarget> diffTargets;
+  final String? diffLabel;
+  final int? diffPlanId;
+  final String? diffTicketId;
   final String? previewFilePath;
   final int? highlightStartLine;
   final int? highlightEndLine;
@@ -42,6 +46,10 @@ class RightPanelTab extends Equatable {
     this.pinned = false,
     this.rootPath,
     this.projectName,
+    this.diffTargets = const [],
+    this.diffLabel,
+    this.diffPlanId,
+    this.diffTicketId,
     this.previewFilePath,
     this.highlightStartLine,
     this.highlightEndLine,
@@ -63,6 +71,13 @@ class RightPanelTab extends Equatable {
   RightPanelTab copyWith({
     String? rootPath,
     String? projectName,
+    List<GitDiffTarget>? diffTargets,
+    String? diffLabel,
+    bool clearDiffLabel = false,
+    int? diffPlanId,
+    bool clearDiffPlanId = false,
+    String? diffTicketId,
+    bool clearDiffTicketId = false,
     String? previewFilePath,
     bool clearPreviewFilePath = false,
     int? highlightStartLine,
@@ -85,6 +100,12 @@ class RightPanelTab extends Equatable {
       pinned: pinned,
       rootPath: rootPath ?? this.rootPath,
       projectName: projectName ?? this.projectName,
+      diffTargets: diffTargets ?? this.diffTargets,
+      diffLabel: clearDiffLabel ? null : (diffLabel ?? this.diffLabel),
+      diffPlanId: clearDiffPlanId ? null : (diffPlanId ?? this.diffPlanId),
+      diffTicketId: clearDiffTicketId
+          ? null
+          : (diffTicketId ?? this.diffTicketId),
       previewFilePath: clearPreviewFilePath
           ? null
           : (previewFilePath ?? this.previewFilePath),
@@ -113,6 +134,10 @@ class RightPanelTab extends Equatable {
     pinned,
     rootPath,
     projectName,
+    diffTargets,
+    diffLabel,
+    diffPlanId,
+    diffTicketId,
     previewFilePath,
     highlightStartLine,
     highlightEndLine,
@@ -339,10 +364,22 @@ Map<String, ({String title, String tooltip})> resolveRightPanelTabLabels(
   final diffTabs = tabs.where((t) => t.kind == RightPanelTabKind.diff).toList();
   final diffBases = <String, String>{};
   for (final tab in diffTabs) {
-    final location = _locationLabel(tab);
-    diffBases[tab.id] = location == 'Git Diff'
-        ? 'Git Diff'
-        : 'Diff · $location';
+    final customLabel = tab.diffLabel?.trim();
+    if (tab.diffTargets.length > 1) {
+      diffBases[tab.id] = (customLabel != null && customLabel.isNotEmpty)
+          ? customLabel
+          : 'Diff · ${tab.diffTargets.length} 仓库';
+    } else if (tab.diffTargets.length == 1) {
+      final only = tab.diffTargets.first;
+      diffBases[tab.id] = (customLabel != null && customLabel.isNotEmpty)
+          ? customLabel
+          : 'Diff · ${only.displayName}';
+    } else {
+      final location = _locationLabel(tab);
+      diffBases[tab.id] = location == 'Git Diff'
+          ? 'Git Diff'
+          : 'Diff · $location';
+    }
   }
   for (final tab in diffTabs) {
     final base = diffBases[tab.id]!;
@@ -350,13 +387,30 @@ Map<String, ({String title, String tooltip})> resolveRightPanelTabLabels(
       (other) => other.id != tab.id && diffBases[other.id] == base,
     );
     final title = conflict ? '$base #${tab.ordinal}' : base;
-    final project = tab.projectName?.trim();
-    final tooltipPath = tab.rootPath ?? '~';
-    result[tab.id] = (
-      title: title,
-      tooltip:
-          'Git Diff · ${project != null && project.isNotEmpty ? "$project · " : ""}$tooltipPath',
-    );
+    String tooltip;
+    if (tab.diffTargets.length > 1) {
+      final lines = tab.diffTargets
+          .map((t) {
+            final spec = t.branchSpecLabel;
+            return spec != null && spec.isNotEmpty
+                ? '• ${t.displayName} ($spec): ${t.repoPath}'
+                : '• ${t.displayName}: ${t.repoPath}';
+          })
+          .join('\n');
+      tooltip = 'Git Diff (${tab.diffTargets.length} 仓库)\n$lines';
+    } else if (tab.diffTargets.length == 1) {
+      final t = tab.diffTargets.first;
+      final spec = t.branchSpecLabel;
+      tooltip = spec != null && spec.isNotEmpty
+          ? 'Git Diff · ${t.displayName} ($spec) · ${t.repoPath}'
+          : 'Git Diff · ${t.displayName} · ${t.repoPath}';
+    } else {
+      final project = tab.projectName?.trim();
+      final tooltipPath = tab.rootPath ?? '~';
+      tooltip =
+          'Git Diff · ${project != null && project.isNotEmpty ? "$project · " : ""}$tooltipPath';
+    }
+    result[tab.id] = (title: title, tooltip: tooltip);
   }
 
   // --- terminal tabs ---
@@ -465,7 +519,24 @@ class RightDockCubit extends Cubit<RightDockState> {
     return tab;
   }
 
-  RightPanelTab? openDiffTab({String? rootPath, String? projectName}) {
+  String _diffSignature(List<GitDiffTarget> targets, String? fallbackRoot) {
+    if (targets.isNotEmpty) {
+      final keys = targets.map((t) => t.dedupeKey).toList()..sort();
+      return keys.join('\n');
+    }
+    final trimmed = fallbackRoot?.trim().replaceAll(RegExp(r'/+$'), '') ?? '';
+    if (trimmed.isEmpty) return '';
+    return '$trimmed\x00working\x00\x00\x00';
+  }
+
+  RightPanelTab? openDiffTab({
+    String? rootPath,
+    String? projectName,
+    List<GitDiffTarget>? targets,
+    String? label,
+    int? planId,
+    String? ticketId,
+  }) {
     final trimmedRoot = rootPath?.trim();
     final effectiveRoot = (trimmedRoot != null && trimmedRoot.isNotEmpty)
         ? trimmedRoot
@@ -475,17 +546,53 @@ class RightDockCubit extends Cubit<RightDockState> {
         (trimmedProject != null && trimmedProject.isNotEmpty)
         ? trimmedProject
         : '';
-    final hasRoot = effectiveRoot.isNotEmpty;
+    final effectiveTargets = <GitDiffTarget>[];
+    final seenKeys = <String>{};
+    if (targets != null && targets.isNotEmpty) {
+      for (final t in targets) {
+        if (t.repoPath.trim().isEmpty) continue;
+        final k = t.dedupeKey;
+        if (seenKeys.add(k)) effectiveTargets.add(t);
+      }
+    } else if (effectiveRoot.isNotEmpty) {
+      effectiveTargets.add(
+        GitDiffTarget(
+          label: effectiveProject.isNotEmpty ? effectiveProject : null,
+          repoPath: effectiveRoot,
+          scope: 'working',
+        ),
+      );
+    }
+    final primaryRoot = effectiveTargets.isNotEmpty
+        ? effectiveTargets.first.repoPath
+        : effectiveRoot;
+    final hasRoot = primaryRoot.isNotEmpty;
     final hasProject = effectiveProject.isNotEmpty;
+    final sig = _diffSignature(effectiveTargets, primaryRoot);
+    final trimmedLabel = label?.trim();
+    final effectiveLabel = (trimmedLabel != null && trimmedLabel.isNotEmpty)
+        ? trimmedLabel
+        : null;
     for (final t in state.tabs) {
       if (t.kind != RightPanelTabKind.diff) continue;
-      final sameRoot = hasRoot && t.rootPath?.trim() == effectiveRoot;
+      final existingSig = _diffSignature(t.diffTargets, t.rootPath);
+      final sameSignature = sig.isNotEmpty && existingSig == sig;
       final sameProject =
-          !hasRoot && hasProject && t.projectName?.trim() == effectiveProject;
-      if (sameRoot || sameProject) {
+          !hasRoot &&
+          sig.isEmpty &&
+          hasProject &&
+          t.projectName?.trim() == effectiveProject;
+      if (sameSignature || sameProject) {
         final updated = t.copyWith(
-          rootPath: hasRoot ? effectiveRoot : t.rootPath,
+          rootPath: hasRoot ? primaryRoot : t.rootPath,
           projectName: hasProject ? effectiveProject : t.projectName,
+          diffTargets: effectiveTargets.isNotEmpty
+              ? effectiveTargets
+              : t.diffTargets,
+          diffLabel: effectiveLabel,
+          clearDiffLabel: effectiveLabel == null && t.diffLabel == null,
+          diffPlanId: planId,
+          diffTicketId: ticketId,
           openSeq: t.openSeq + 1,
         );
         emit(
@@ -505,8 +612,12 @@ class RightDockCubit extends Cubit<RightDockState> {
     final tab = RightPanelTab(
       id: 'diff-${_nextSerial++}',
       kind: RightPanelTabKind.diff,
-      rootPath: hasRoot ? effectiveRoot : null,
+      rootPath: hasRoot ? primaryRoot : null,
       projectName: hasProject ? effectiveProject : null,
+      diffTargets: effectiveTargets,
+      diffLabel: effectiveLabel,
+      diffPlanId: planId,
+      diffTicketId: ticketId,
       ordinal: ordinal,
     );
     emit(state.copyWith(tabs: [...state.tabs, tab], activeTabId: tab.id));

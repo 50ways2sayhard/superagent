@@ -17,16 +17,34 @@ abstract interface class WorkspaceFsRepository {
     int limit = 20,
   });
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
+  Future<GitRefsView> gitRefs({
+    required String path,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  });
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   });
   Future<GitFileDiffView> gitDiff({
     required String path,
     required String filePath,
+    String? oldPath,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   });
   Future<GitMutationResultView> gitStage({
     required String path,
@@ -105,23 +123,64 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
       _transport.readFile(path: path, maxBytes: maxBytes);
 
   @override
+  Future<GitRefsView> gitRefs({
+    required String path,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) => _transport.gitRefs(
+    path: path,
+    query: query,
+    limit: limit,
+    planId: planId,
+    ticketId: ticketId,
+  );
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
     String? baseRef,
-  }) => _transport.gitStatus(path: path, scope: scope, baseRef: baseRef);
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
+  }) => _transport.gitStatus(
+    path: path,
+    scope: scope,
+    baseRef: baseRef,
+    sourceRef: sourceRef,
+    targetRef: targetRef,
+    compareMode: compareMode,
+    planId: planId,
+    ticketId: ticketId,
+  );
 
   @override
   Future<GitFileDiffView> gitDiff({
     required String path,
     required String filePath,
+    String? oldPath,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) => _transport.gitDiff(
     path: path,
     filePath: filePath,
+    oldPath: oldPath,
     scope: scope,
     baseRef: baseRef,
+    sourceRef: sourceRef,
+    targetRef: targetRef,
+    compareMode: compareMode,
+    planId: planId,
+    ticketId: ticketId,
   );
 
   @override

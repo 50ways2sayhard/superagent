@@ -73,20 +73,34 @@ class GithubRepoPickerPanel extends StatelessWidget {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final res = result;
-    final showUnreadyBanner =
-        (res != null && !res.ghReady) || (res == null && loadError != null);
+    final hasError = loadError != null && loadError!.trim().isNotEmpty;
+    final hasNotice = res?.ghNotice != null && res!.ghNotice!.trim().isNotEmpty;
+    final showBlockingBanner =
+        (res != null && !res.ghReady) ||
+        ((hasError || hasNotice) && (res == null || res.repos.isEmpty));
 
-    if (showUnreadyBanner) {
+    if (showBlockingBanner) {
       return _buildNoticeBanner(context, theme, tokens, res);
     }
 
     final repos = _filteredRepos();
+    final hasWarning = hasError || hasNotice;
 
     return Column(
       key: const Key('shell.projects.github.panel'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildConnectedStatusBar(context, theme, tokens),
+        _buildStatusBar(
+          context,
+          theme,
+          tokens,
+          hasWarning: hasWarning,
+          hasError: hasError,
+        ),
+        if (hasWarning) ...[
+          const SizedBox(height: 10),
+          _buildNoticeBanner(context, theme, tokens, res),
+        ],
         const SizedBox(height: 10),
         Semantics(
           label: '搜索 GitHub 仓库',
@@ -115,28 +129,52 @@ class GithubRepoPickerPanel extends StatelessWidget {
     );
   }
 
-  Widget _buildConnectedStatusBar(
+  Widget _buildStatusBar(
     BuildContext context,
     FThemeData theme,
-    AppVisualTokens tokens,
-  ) {
+    AppVisualTokens tokens, {
+    required bool hasWarning,
+    required bool hasError,
+  }) {
+    final res = result;
+    final String statusText;
+    if (isLoading && res == null) {
+      statusText = '正在检查 GitHub CLI (gh) 连接…';
+    } else if (hasError) {
+      statusText = 'GitHub 仓库列表刷新失败';
+    } else if (hasWarning) {
+      statusText = 'GitHub CLI (gh) 状态异常';
+    } else if (res != null && res.truncated) {
+      statusText = '已通过 GitHub CLI (gh) 连接（显示最近 ${res.repos.length} 个仓库）';
+    } else {
+      statusText = '已通过 GitHub CLI (gh) 连接';
+    }
+
     return Container(
       key: const Key('shell.projects.github.statusBar'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: tokens.softCard,
+        color: hasWarning ? tokens.statusWarningSurface : tokens.softCard,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-        border: Border.all(color: tokens.borderSubtle),
+        border: Border.all(
+          color: hasWarning ? tokens.statusWarningBorder : tokens.borderSubtle,
+        ),
       ),
       child: Row(
         children: [
-          if (isLoading && result == null)
+          if (isLoading && res == null)
             const ExcludeSemantics(
               child: SizedBox(
                 width: 14,
                 height: 14,
                 child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
               ),
+            )
+          else if (hasWarning)
+            Icon(
+              FLucideIcons.triangleAlert,
+              size: 15,
+              color: tokens.statusWarning,
             )
           else
             Icon(
@@ -147,11 +185,9 @@ class GithubRepoPickerPanel extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              isLoading && result == null
-                  ? '正在检查 GitHub CLI (gh) 连接…'
-                  : '已通过 GitHub CLI (gh) 连接',
+              statusText,
               style: theme.typography.body.xs.copyWith(
-                color: tokens.textSecondary,
+                color: hasWarning ? tokens.textPrimary : tokens.textSecondary,
                 fontWeight: FontWeight.w500,
               ),
               overflow: TextOverflow.ellipsis,
@@ -432,6 +468,10 @@ class _GithubRepoRow extends StatelessWidget {
                 ],
               );
 
+              final descriptionText = repo.description?.trim();
+              final hasDescription =
+                  descriptionText != null && descriptionText.isNotEmpty;
+
               final metaCluster = Wrap(
                 spacing: 10,
                 runSpacing: 4,
@@ -448,10 +488,15 @@ class _GithubRepoRow extends StatelessWidget {
                           color: tokens.textTertiary,
                         ),
                         const SizedBox(width: 3),
-                        Text(
-                          repo.defaultBranch!,
-                          style: theme.typography.body.xs.copyWith(
-                            color: tokens.textSecondary,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 140),
+                          child: Text(
+                            repo.defaultBranch!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.xs.copyWith(
+                              color: tokens.textSecondary,
+                            ),
                           ),
                         ),
                       ],
@@ -459,6 +504,8 @@ class _GithubRepoRow extends StatelessWidget {
                   if (updatedLabel != null)
                     Text(
                       updatedLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.typography.body.xs.copyWith(
                         color: tokens.textTertiary,
                       ),
@@ -466,11 +513,26 @@ class _GithubRepoRow extends StatelessWidget {
                 ],
               );
 
+              final descriptionWidget = hasDescription
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: 22, top: 3),
+                      child: Text(
+                        descriptionText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    )
+                  : null;
+
               if (compact) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     leadingCluster,
+                    ?descriptionWidget,
                     if (repo.defaultBranch != null || updatedLabel != null) ...[
                       const SizedBox(height: 4),
                       Padding(
@@ -482,11 +544,17 @@ class _GithubRepoRow extends StatelessWidget {
                 );
               }
 
-              return Row(
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(child: leadingCluster),
-                  const SizedBox(width: 12),
-                  metaCluster,
+                  Row(
+                    children: [
+                      Expanded(child: leadingCluster),
+                      const SizedBox(width: 12),
+                      Flexible(flex: 0, child: metaCluster),
+                    ],
+                  ),
+                  ?descriptionWidget,
                 ],
               );
             },

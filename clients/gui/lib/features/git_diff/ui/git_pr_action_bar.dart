@@ -17,12 +17,17 @@ class GitPrActionBar extends StatelessWidget {
   final String? prError;
   final bool canMutate;
   final bool isDetachedHead;
+  final bool isCrossBranchReadOnly;
+  final String? compareSpecLabel;
+  final String? externalPrUrl;
+  final bool workingTreeDirty;
   final bool mutationBusy;
   final String? mutationError;
   final String? mutationNotice;
   final VoidCallback onCommitOrPush;
   final VoidCallback onCreatePr;
   final VoidCallback onOpenPr;
+  final VoidCallback? onOpenExternalPr;
   final VoidCallback onFixChecks;
   final VoidCallback onMergePr;
   final VoidCallback onDismissFeedback;
@@ -35,12 +40,17 @@ class GitPrActionBar extends StatelessWidget {
     this.prError,
     this.canMutate = true,
     this.isDetachedHead = false,
+    this.isCrossBranchReadOnly = false,
+    this.compareSpecLabel,
+    this.externalPrUrl,
+    this.workingTreeDirty = false,
     required this.mutationBusy,
     required this.mutationError,
     required this.mutationNotice,
     required this.onCommitOrPush,
     required this.onCreatePr,
     required this.onOpenPr,
+    this.onOpenExternalPr,
     required this.onFixChecks,
     required this.onMergePr,
     required this.onDismissFeedback,
@@ -50,19 +60,41 @@ class GitPrActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
     final theme = context.theme;
-    final branch = status.branch ?? prStatus?.branch ?? 'HEAD';
-    final uncommittedCount = status.files.length;
-    final pr = prStatus?.pr;
-    final ghReady = prStatus?.ghReady ?? false;
+    final branch =
+        status.checkedOutBranch ?? status.branch ?? prStatus?.branch ?? 'HEAD';
+    final trimmedCompareLabel = compareSpecLabel?.trim();
+    final headerBranchLabel =
+        isCrossBranchReadOnly &&
+            trimmedCompareLabel != null &&
+            trimmedCompareLabel.isNotEmpty
+        ? trimmedCompareLabel
+        : branch;
+    final uncommittedCount = status.scope == 'working'
+        ? status.files.length
+        : (status.uncommittedCount ?? (workingTreeDirty ? 1 : 0));
+    final isBranchDiffScope = status.isBranchDiffScope;
+    final diffFileCount = status.files.length;
+    final pr = isCrossBranchReadOnly ? null : prStatus?.pr;
+    final ghReady = !isCrossBranchReadOnly && (prStatus?.ghReady ?? false);
+    final trimmedExtPr = externalPrUrl?.trim();
+    final hasExternalPr = trimmedExtPr != null && trimmedExtPr.isNotEmpty;
     final ghNotice = prStatus?.ghNotice?.trim();
-    final showGhNotice = ghNotice != null && ghNotice.isNotEmpty;
+    final showGhNotice =
+        !isCrossBranchReadOnly &&
+        !hasExternalPr &&
+        ghNotice != null &&
+        ghNotice.isNotEmpty;
     final trimmedPrError = prError?.trim();
-    final showPrError = trimmedPrError != null && trimmedPrError.isNotEmpty;
+    final showPrError =
+        !isCrossBranchReadOnly &&
+        trimmedPrError != null &&
+        trimmedPrError.isNotEmpty;
     final commitPushLabel = uncommittedCount > 0
         ? (isDetachedHead ? '提交变更' : '提交并推送')
         : '推送';
     final commitPushDisabled =
         mutationBusy || (uncommittedCount == 0 && isDetachedHead);
+    final effectiveCanMutate = canMutate && !isCrossBranchReadOnly;
 
     return Column(
       key: const Key('shell.gitDiff.prBar'),
@@ -97,7 +129,7 @@ class GitPrActionBar extends StatelessWidget {
                       ),
                       const SizedBox(width: 5),
                       Text(
-                        branch,
+                        headerBranchLabel,
                         key: const Key('shell.gitDiff.branchName'),
                         style: theme.typography.body.xs.copyWith(
                           fontSize: 12,
@@ -107,7 +139,44 @@ class GitPrActionBar extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (uncommittedCount > 0)
+                  if (isCrossBranchReadOnly) ...[
+                    _StatusPill(
+                      key: const Key('shell.gitDiff.readOnlyCompareBadge'),
+                      icon: FLucideIcons.eye,
+                      label: '只读审查（当前: $branch）',
+                      bgColor: tokens.statusInfoSurface,
+                      borderColor: tokens.statusInfoBorder,
+                      fgColor: tokens.statusInfo,
+                    ),
+                    if (diffFileCount > 0)
+                      _StatusPill(
+                        key: const Key('shell.gitDiff.diffCountBadge'),
+                        label: '$diffFileCount 个差异文件',
+                        bgColor: tokens.hover,
+                        borderColor: tokens.borderSubtle,
+                        fgColor: tokens.textSecondary,
+                      ),
+                    if (uncommittedCount > 0 || workingTreeDirty)
+                      _StatusPill(
+                        label: status.uncommittedCount != null
+                            ? '工作区另有 $uncommittedCount 个未提交改动'
+                            : '工作区另有未提交改动',
+                        bgColor: tokens.statusWarningSurface,
+                        borderColor: tokens.statusWarningBorder,
+                        fgColor: tokens.statusWarning,
+                      ),
+                  ],
+                  if (!isCrossBranchReadOnly &&
+                      isBranchDiffScope &&
+                      diffFileCount > 0)
+                    _StatusPill(
+                      key: const Key('shell.gitDiff.diffCountBadge'),
+                      label: '$diffFileCount 个差异文件',
+                      bgColor: tokens.hover,
+                      borderColor: tokens.borderSubtle,
+                      fgColor: tokens.textSecondary,
+                    ),
+                  if (!isCrossBranchReadOnly && uncommittedCount > 0)
                     _StatusPill(
                       key: const Key('shell.gitDiff.uncommittedBadge'),
                       label: '$uncommittedCount 个未提交变更',
@@ -168,7 +237,15 @@ class GitPrActionBar extends StatelessWidget {
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (canMutate)
+                  if (hasExternalPr && onOpenExternalPr != null)
+                    _ActionBarButton(
+                      key: const Key('shell.gitDiff.openExternalPrButton'),
+                      label: '打开 PR/MR',
+                      primary: false,
+                      disabled: false,
+                      onTap: onOpenExternalPr!,
+                    ),
+                  if (effectiveCanMutate)
                     _ActionBarButton(
                       key: const Key('shell.gitDiff.commitPushButton'),
                       label: commitPushLabel,
@@ -176,7 +253,10 @@ class GitPrActionBar extends StatelessWidget {
                       disabled: commitPushDisabled,
                       onTap: onCommitOrPush,
                     ),
-                  if (canMutate && pr == null && ghReady && !isDetachedHead)
+                  if (effectiveCanMutate &&
+                      pr == null &&
+                      ghReady &&
+                      !isDetachedHead)
                     _ActionBarButton(
                       key: const Key('shell.gitDiff.createPrButton'),
                       label: '创建 PR',
@@ -201,7 +281,7 @@ class GitPrActionBar extends StatelessWidget {
                       disabled: false,
                       onTap: onOpenPr,
                     ),
-                  if (canMutate && pr != null && pr.isOpen)
+                  if (effectiveCanMutate && pr != null && pr.isOpen)
                     _ActionBarButton(
                       key: const Key('shell.gitDiff.mergePrButton'),
                       label: '合并 PR',

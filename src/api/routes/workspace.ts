@@ -8,6 +8,7 @@ import {
   listDirectories,
   listFsEntries,
   listGithubRepos,
+  listGitRefs,
   mergePr,
   pushGitBranch,
   readFilePreview,
@@ -16,7 +17,24 @@ import {
   stageGitFiles,
   unstageGitFiles,
 } from '../fs-browse.ts'
-import { fail, type RouteDef } from './types.ts'
+import { fail, type ClientApiDeps, type RouteDef } from './types.ts'
+
+function resolveExtraDiffRoots(
+  d: ClientApiDeps,
+  user: { login: string; admin: boolean },
+  b: Record<string, unknown> | undefined,
+): string[] {
+  if (user.admin) return []
+  const rawPlanId = b?.planId
+  const planId =
+    typeof rawPlanId === 'number' && Number.isInteger(rawPlanId) && rawPlanId > 0
+      ? rawPlanId
+      : undefined
+  const ticketId =
+    typeof b?.ticketId === 'string' && b.ticketId.trim() ? b.ticketId.trim() : undefined
+  if (!planId && !ticketId) return []
+  return d.queries.listAuthorizedDiffRoots(user, { planId, ticketId })
+}
 
 export const workspaceRoutes: Record<string, RouteDef> = {
   'terminal/sessions': {
@@ -111,14 +129,33 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         : out
     },
   },
+  'fs/git-refs': {
+    run: async (d, user, b) => {
+      const out = await listGitRefs({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        query: typeof b?.query === 'string' ? b.query : undefined,
+        limit: typeof b?.limit === 'number' ? b.limit : undefined,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+        extraAllowedRoots: resolveExtraDiffRoots(d, user, b),
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
   'fs/git-status': {
     run: async (d, user, b) => {
       const out = await getGitStatus({
         path: typeof b?.path === 'string' ? b.path : undefined,
         scope: typeof b?.scope === 'string' ? b.scope : undefined,
         baseRef: typeof b?.baseRef === 'string' ? b.baseRef : undefined,
+        sourceRef: typeof b?.sourceRef === 'string' ? b.sourceRef : undefined,
+        targetRef: typeof b?.targetRef === 'string' ? b.targetRef : undefined,
+        compareMode: typeof b?.compareMode === 'string' ? b.compareMode : undefined,
         projects: d.projects ?? [],
         allowHostPaths: user.admin,
+        extraAllowedRoots: resolveExtraDiffRoots(d, user, b),
       })
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
@@ -130,10 +167,15 @@ export const workspaceRoutes: Record<string, RouteDef> = {
       const out = await getGitFileDiff({
         path: typeof b?.path === 'string' ? b.path : undefined,
         filePath: typeof b?.filePath === 'string' ? b.filePath : undefined,
+        oldPath: typeof b?.oldPath === 'string' ? b.oldPath : undefined,
         scope: typeof b?.scope === 'string' ? b.scope : undefined,
         baseRef: typeof b?.baseRef === 'string' ? b.baseRef : undefined,
+        sourceRef: typeof b?.sourceRef === 'string' ? b.sourceRef : undefined,
+        targetRef: typeof b?.targetRef === 'string' ? b.targetRef : undefined,
+        compareMode: typeof b?.compareMode === 'string' ? b.compareMode : undefined,
         projects: d.projects ?? [],
         allowHostPaths: user.admin,
+        extraAllowedRoots: resolveExtraDiffRoots(d, user, b),
       })
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
@@ -273,12 +315,13 @@ export const workspaceRoutes: Record<string, RouteDef> = {
     admin: true,
     run: async (_d, _u, b) => {
       let limit: number | undefined
-      if (b?.limit !== undefined && b?.limit !== '') {
+      const rawLimit = typeof b?.limit === 'string' ? b.limit.trim() : b?.limit
+      if (rawLimit !== undefined && rawLimit !== '') {
         const parsed =
-          typeof b.limit === 'number'
-            ? b.limit
-            : typeof b.limit === 'string' && /^\d+$/.test(b.limit.trim())
-              ? Number(b.limit.trim())
+          typeof rawLimit === 'number'
+            ? rawLimit
+            : typeof rawLimit === 'string' && /^\d+$/.test(rawLimit)
+              ? Number(rawLimit)
               : NaN
         if (!Number.isSafeInteger(parsed) || parsed < 1) {
           return fail(400, 'limit must be a positive integer')

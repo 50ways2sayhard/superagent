@@ -869,16 +869,35 @@ export function isTicketLongLived(db: Db, ticketId: string): boolean {
   return !!row?.l
 }
 
+export type TicketLifecycleScope = 'all' | 'non_archived' | 'live' | 'ended' | 'archived' | 'closed'
+
+const TICKET_INSPECT_SELECT =
+  "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket"
+
+export function listTicketInspectRowsByLifecycle(
+  db: Db,
+  scope: TicketLifecycleScope,
+): TicketInspectRow[] {
+  let where = ''
+  if (scope === 'non_archived') where = ' WHERE archived IS NULL'
+  else if (scope === 'live') where = ' WHERE ended IS NULL AND archived IS NULL'
+  else if (scope === 'ended') where = ' WHERE ended IS NOT NULL AND archived IS NULL'
+  else if (scope === 'archived') where = ' WHERE archived IS NOT NULL'
+  else if (scope === 'closed') where = ' WHERE archived IS NOT NULL OR ended IS NOT NULL'
+  const rows = db
+    .prepare(`${TICKET_INSPECT_SELECT}${where} ORDER BY created_at, id`)
+    .all() as unknown as RawInspectTicketRow[]
+  return rows.map(mapInspectTicketRow)
+}
+
 export function listTicketInspectRows(
   db: Db,
   opts?: { includeArchived?: boolean },
 ): TicketInspectRow[] {
-  const sql =
-    opts?.includeArchived === true
-      ? "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket ORDER BY created_at, id"
-      : "SELECT id, short_name, placement, follows, ended, archived, plan_id, plan_step_id, created_at, json_extract(mandate, '$.longLived') AS long_lived FROM ticket WHERE archived IS NULL ORDER BY created_at, id"
-  const rows = db.prepare(sql).all() as unknown as RawInspectTicketRow[]
-  return rows.map(mapInspectTicketRow)
+  return listTicketInspectRowsByLifecycle(
+    db,
+    opts?.includeArchived === true ? 'all' : 'non_archived',
+  )
 }
 
 export function getTicketInspectRow(db: Db, ticketId: string): TicketInspectRow | undefined {
