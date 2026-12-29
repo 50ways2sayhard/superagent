@@ -19,7 +19,7 @@ import {
   listPendingProposalsBySourceTicket,
 } from '../repos/control-proposals.ts'
 import { hasPendingRoleCardEffect, listPendingRoleCardTicketIds } from '../repos/effects.ts'
-import { getState, hasState, listStateByPrefixes } from '../repos/kv.ts'
+import { getState, getStatesByKeys, hasState } from '../repos/kv.ts'
 import {
   getLatestPendingQuestionForTicket,
   hasPendingQuestionForTicketRow,
@@ -30,9 +30,9 @@ import {
   isTicketLongLived,
   listBlockedByTicket,
   listTicketDependencies as listTicketDependenciesRepo,
-  listTicketDependencyGraph,
   listTicketPhaseMetaByIds,
   listUnmetTicketDependencies,
+  listUnmetTicketDependenciesByTicketIds,
 } from '../repos/tickets.ts'
 import { hasQueuedHandbackTrigger, listQueuedHandbackTicketIds } from '../repos/triggers.ts'
 import { getReviewCycleState, type ReviewCycle } from './ticket-flags.ts'
@@ -214,9 +214,16 @@ export function loadBulkPhasePreload(
     }
   }
 
-  const state = shared?.state ?? listStateByPrefixes(c.db, PHASE_STATE_PREFIXES)
+  const liveIds = liveRows.map((r) => r.id)
+  const state =
+    shared?.state ??
+    getStatesByKeys(
+      c.db,
+      liveIds.flatMap((id) => PHASE_STATE_PREFIXES.map((prefix) => `${prefix}${id}`)),
+    )
   const pendingRoleCardTickets = listPendingRoleCardTicketIds(c.db)
-  const latestAssignments = shared?.latestAssignments ?? listLatestAssignmentSummariesByTicket(c.db)
+  const latestAssignments =
+    shared?.latestAssignments ?? listLatestAssignmentSummariesByTicket(c.db, liveIds)
   const activeAssignments = listActiveAssignmentStatusSets(c.db)
   const queuedHandbackTickets = listQueuedHandbackTicketIds(c.db)
   const pendingProposals = listPendingProposalsBySourceTicket(c.db, c.now())
@@ -229,7 +236,7 @@ export function loadBulkPhasePreload(
       firstPrompt: q.questions[0]?.prompt ?? '',
     })
   }
-  const unmetDeps = shared?.unmetDeps ?? listTicketDependencyGraph(c.db).unmet
+  const unmetDeps = shared?.unmetDeps ?? listUnmetTicketDependenciesByTicketIds(c.db, liveIds)
 
   const missingMetaIds: string[] = []
   for (const r of liveRows) {

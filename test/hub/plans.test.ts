@@ -3583,17 +3583,32 @@ test('plan ownership: non-owner non-admin receives 403 on plans/message, instruc
   }
 })
 
-function captureSql<T>(db: Db, fn: () => T): { result: T; sqls: string[] } {
+function captureSql<T>(
+  db: Db,
+  fn: () => T,
+): { result: T; sqls: string[]; queries: Array<{ sql: string; params: unknown[] }> } {
   const sqls: string[] = []
+  const queries: Array<{ sql: string; params: unknown[] }> = []
   const orig = db.prepare.bind(db)
   const wrapped = ((sql: string) => {
     sqls.push(sql)
-    return orig(sql)
+    const stmt = orig(sql)
+    const origAll = stmt.all.bind(stmt)
+    const origGet = stmt.get.bind(stmt)
+    stmt.all = ((...params: unknown[]) => {
+      queries.push({ sql, params })
+      return origAll(...(params as Parameters<typeof origAll>))
+    }) as typeof stmt.all
+    stmt.get = ((...params: unknown[]) => {
+      queries.push({ sql, params })
+      return origGet(...(params as Parameters<typeof origGet>))
+    }) as typeof stmt.get
+    return stmt
   }) as Db['prepare']
   db.prepare = wrapped
   try {
     const result = fn()
-    return { result, sqls }
+    return { result, sqls, queries }
   } finally {
     db.prepare = orig
   }
@@ -3605,6 +3620,7 @@ test('computePlanStatusCode runs constant O(1) SQLite queries regardless of exec
   function measure(opts: { count: number; rolePlaced: boolean; allEndedOrArchived?: boolean }): {
     result: ReturnType<typeof computePlanStatusCode>
     sqlCount: number
+    sqls: string[]
   } {
     const db = openStore(':memory:')
     try {
@@ -3644,7 +3660,7 @@ test('computePlanStatusCode runs constant O(1) SQLite queries regardless of exec
         ).run(tid, tid, ended, archived, placement, planId, stepId, now + i)
       }
       const { result, sqls } = captureSql(db, () => computePlanStatusCode(c, planId))
-      return { result, sqlCount: sqls.length }
+      return { result, sqlCount: sqls.length, sqls }
     } finally {
       db.close()
     }
@@ -3652,15 +3668,30 @@ test('computePlanStatusCode runs constant O(1) SQLite queries regardless of exec
 
   for (const rolePlaced of [true, false]) {
     const small = measure({ count: 5, rolePlaced })
+    const medium = measure({ count: 50, rolePlaced })
     const large = measure({ count: 100, rolePlaced })
     assert.equal(small.result, PLAN_STATUS_CODE.executing)
+    assert.equal(medium.result, PLAN_STATUS_CODE.executing)
     assert.equal(large.result, PLAN_STATUS_CODE.executing)
     assert.equal(
-      large.sqlCount,
+      medium.sqlCount,
       small.sqlCount,
-      `expected constant SQL count for ${rolePlaced ? 'role-placed' : 'non-role'} tickets`,
+      `expected constant SQL count within chunk for ${rolePlaced ? 'role-placed' : 'non-role'} tickets`,
     )
-    assert.ok(large.sqlCount <= 20, `expected O(1) SQL count <= 20, got ${large.sqlCount}`)
+    assert.ok(
+      large.sqlCount <= small.sqlCount + 1,
+      `expected bounded chunked SQL count at N=100 (<= ${small.sqlCount + 1}), got ${large.sqlCount}`,
+    )
+    assert.ok(large.sqlCount <= 15, `expected O(1) SQL count <= 15, got ${large.sqlCount}`)
+    // listPlanTickets projects long_lived directly, so no fallback listTicketPhaseMetaByIds query runs.
+    for (const sql of small.sqls) {
+      assert.ok(
+        !/SELECT\s+id,\s*placement,\s*json_extract\(mandate,\s*'\$\.longLived'\)\s+AS\s+long_lived\s+FROM\s+ticket\s+WHERE\s+id\s+IN/i.test(
+          sql,
+        ),
+        `unexpected fallback listTicketPhaseMetaByIds query: ${sql}`,
+      )
+    }
   }
 
   const endedSmall = measure({ count: 5, rolePlaced: true, allEndedOrArchived: true })
@@ -3672,6 +3703,156 @@ test('computePlanStatusCode runs constant O(1) SQLite queries regardless of exec
     endedLarge.sqlCount <= 5,
     `expected zero-preload fast path <= 5, got ${endedLarge.sqlCount}`,
   )
+})
+
+test('computePlanStatusCode avoids full scans on mature DB with large historical ended records', () => {
+  const db = openStore(':memory:')
+  const now = 1_700_000_000_000
+  const c = { db, now: () => now }
+
+  try {
+    db.exec('BEGIN')
+    const histPlanId = Number(
+      db
+        .prepare(
+          "INSERT INTO plan (slug, title, initiator, status, created_at, updated_at) VALUES ('p-hist', 'Historical', 'alice', ?, ?, ?)",
+        )
+        .run(PLAN_STATUS_CODE.completed, now - 100_000, now - 100_000).lastInsertRowid,
+    )
+    const insertTicket = db.prepare(
+      `INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, plan_id, plan_step_id, created_at)
+       VALUES (?, ?, ?, '{}', '[]', ?, ?, ?, ?, ?, ?)`,
+    )
+    const insertAssignment = db.prepare(
+      `INSERT INTO assignment (id, ticket_id, status, role, prompt, context, accepted, attempt, created_at)
+       VALUES (?, ?, 'ended', 'work', 'hist work', '[]', 1, 1, ?)`,
+    )
+    const insertState = db.prepare('INSERT INTO hub_state (key, value) VALUES (?, ?)')
+    const insertDep = db.prepare(
+      'INSERT INTO ticket_dep (ticket_id, depends_on, created_at) VALUES (?, ?, ?)',
+    )
+
+    // Seed 2,000 historical ended/archived tickets with assignments, hub_state keys, and dependencies.
+    const histCount = 2_000
+    for (let i = 0; i < histCount; i++) {
+      const tid = `HIST-${i}`
+      const ended = i % 2 === 0 ? JSON.stringify({ reason: 'done' }) : null
+      const archived = i % 2 === 1 ? JSON.stringify({ by: 'alice', at: now - 50_000 + i }) : null
+      insertTicket.run(
+        tid,
+        tid,
+        '{}',
+        ended,
+        archived,
+        JSON.stringify({
+          capability: 'default',
+          dataClass: 'internal',
+          initiator: 'alice',
+          source: 'cli',
+          role: 'coder',
+        }),
+        histPlanId,
+        null,
+        now - 100_000 + i,
+      )
+      insertAssignment.run(`A-HIST-${i}-1`, tid, now - 90_000 + i)
+      insertAssignment.run(`A-HIST-${i}-2`, tid, now - 80_000 + i)
+      insertState.run(`role_final_report:${tid}`, String(i + 1))
+      insertState.run(`ticket_backlog:${tid}`, '1')
+      if (i > 0) {
+        insertDep.run(tid, `HIST-${i - 1}`, now - 100_000 + i)
+      }
+    }
+
+    // Seed an active plan with 5 live execution tickets (mix of role-placed, non-role, long-lived, dep).
+    const activePlanId = Number(
+      db
+        .prepare(
+          "INSERT INTO plan (slug, title, initiator, status, created_at, updated_at) VALUES ('p-live', 'Live', 'alice', ?, ?, ?)",
+        )
+        .run(PLAN_STATUS_CODE.executing, now, now).lastInsertRowid,
+    )
+    const insertStep = db.prepare(
+      'INSERT INTO plan_step (plan_id, step_key, sort_order, title, ticket_id) VALUES (?, ?, ?, ?, ?)',
+    )
+    for (let i = 0; i < 5; i++) {
+      const tid = `LIVE-${i}`
+      const stepId = Number(
+        insertStep.run(activePlanId, `L-${i}`, i, `Live ${i}`, tid).lastInsertRowid,
+      )
+      const isLongLived = i === 0
+      const role = i % 2 === 0 ? 'coder' : undefined
+      insertTicket.run(
+        tid,
+        tid,
+        JSON.stringify(isLongLived ? { longLived: true } : {}),
+        null,
+        null,
+        JSON.stringify({
+          capability: 'default',
+          dataClass: 'internal',
+          initiator: 'alice',
+          source: 'cli',
+          ...(role ? { role } : {}),
+        }),
+        activePlanId,
+        stepId,
+        now + i,
+      )
+    }
+    // LIVE-0 is long-lived role-placed with a ready final report -> resolves to idle (not needs_attention).
+    insertAssignment.run('A-LIVE-0', 'LIVE-0', now + 10)
+    const liveReportId = Number(
+      db
+        .prepare(
+          "INSERT INTO report (ticket_id, assignment_id, status, data, at) VALUES ('LIVE-0', 'A-LIVE-0', 'ready', '{}', ?)",
+        )
+        .run(now + 11).lastInsertRowid,
+    )
+    insertState.run('role_final_report:LIVE-0', String(liveReportId))
+    // LIVE-2 depends on live LIVE-1 (unmet dependency -> idle).
+    insertDep.run('LIVE-2', 'LIVE-1', now + 12)
+    db.exec('COMMIT')
+
+    const { result, queries } = captureSql(db, () => computePlanStatusCode(c, activePlanId))
+    assert.equal(result, PLAN_STATUS_CODE.executing)
+
+    // Verify EXPLAIN QUERY PLAN for every executed query: zero full scans on assignment, hub_state, or ticket_dep.
+    for (const q of queries) {
+      const planRows = db
+        .prepare(`EXPLAIN QUERY PLAN ${q.sql}`)
+        .all(...(q.params as Parameters<ReturnType<Db['prepare']>['all']>)) as unknown as {
+        detail: string
+      }[]
+      const details = planRows.map((r) => r.detail)
+      for (const detail of details) {
+        assert.ok(
+          !/\bSCAN\s+assignment\b/i.test(detail),
+          `unexpected full scan on assignment:\nSQL: ${q.sql}\nPLAN: ${details.join('\n')}`,
+        )
+        assert.ok(
+          !/\bSCAN\s+hub_state\b/i.test(detail),
+          `unexpected full scan on hub_state:\nSQL: ${q.sql}\nPLAN: ${details.join('\n')}`,
+        )
+        assert.ok(
+          !/\bSCAN\s+(?:d|ticket_dep)\b/i.test(detail),
+          `unexpected full scan on ticket_dep:\nSQL: ${q.sql}\nPLAN: ${details.join('\n')}`,
+        )
+      }
+      assert.ok(
+        !/SELECT\s+id,\s*placement,\s*json_extract\(mandate,\s*'\$\.longLived'\)\s+AS\s+long_lived\s+FROM\s+ticket\s+WHERE\s+id\s+IN/i.test(
+          q.sql,
+        ),
+        `unexpected fallback listTicketPhaseMetaByIds query: ${q.sql}`,
+      )
+    }
+
+    // Marking one live ticket as stopped must still transition the plan to needs_attention.
+    setState(db, 'ticket_stopped:LIVE-3', '1')
+    assert.equal(computePlanStatusCode(c, activePlanId), PLAN_STATUS_CODE.needs_attention)
+  } finally {
+    db.close()
+  }
 })
 
 test('computePlanStatusCode preserves exact status parity across ticket types and lifecycle states', () => {

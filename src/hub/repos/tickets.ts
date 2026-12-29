@@ -623,6 +623,35 @@ export function listUnmetTicketDependencies(db: Db, ticketId: string): string[] 
   return rows.map((r) => r.depends_on)
 }
 
+export function listUnmetTicketDependenciesByTicketIds(
+  db: Db,
+  ticketIds: readonly string[],
+): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    const rows = db
+      .prepare(
+        `SELECT d.ticket_id, d.depends_on
+           FROM ticket_dep d
+           JOIN ticket t ON t.id = d.depends_on
+          WHERE d.ticket_id IN (${placeholders})
+            AND t.ended IS NULL
+            AND t.archived IS NULL
+          ORDER BY d.ticket_id, d.depends_on`,
+      )
+      .all(...chunk) as unknown as { ticket_id: string; depends_on: string }[]
+    for (const r of rows) {
+      let unmetList = out.get(r.ticket_id)
+      if (!unmetList) {
+        unmetList = []
+        out.set(r.ticket_id, unmetList)
+      }
+      unmetList.push(r.depends_on)
+    }
+  })
+  return out
+}
+
 export interface TicketDependencyGraph {
   dependsOn: Map<string, string[]>
   blocks: Map<string, string[]>
@@ -1452,6 +1481,7 @@ export function listPlanTickets(
   id: string
   shortName: string
   placement: string | null
+  longLived: boolean
   ended: string | null
   archived: string | null
   createdAt: number
@@ -1467,7 +1497,7 @@ export function listPlanTickets(
   }
   const rows = db
     .prepare(
-      `SELECT id, short_name, placement, ended, archived, created_at
+      `SELECT id, short_name, placement, json_extract(mandate, '$.longLived') AS long_lived, ended, archived, created_at
          FROM ticket
         WHERE ${clauses.join(' AND ')}
         ORDER BY created_at ASC, id ASC`,
@@ -1476,6 +1506,7 @@ export function listPlanTickets(
     id: string
     short_name: string
     placement: string | null
+    long_lived: string | null
     ended: string | null
     archived: string | null
     created_at: number
@@ -1484,6 +1515,7 @@ export function listPlanTickets(
     id: r.id,
     shortName: r.short_name,
     placement: r.placement,
+    longLived: Boolean(r.long_lived),
     ended: r.ended,
     archived: r.archived,
     createdAt: r.created_at,
@@ -1499,6 +1531,7 @@ export function listPlanTicketsForPlans(
     id: string
     shortName: string
     placement: string | null
+    longLived: boolean
     ended: string | null
     archived: string | null
     createdAt: number
@@ -1511,6 +1544,7 @@ export function listPlanTicketsForPlans(
       id: string
       shortName: string
       placement: string | null
+      longLived: boolean
       ended: string | null
       archived: string | null
       createdAt: number
@@ -1522,7 +1556,7 @@ export function listPlanTicketsForPlans(
     const placeholders = chunk.map(() => '?').join(', ')
     const rows = db
       .prepare(
-        `SELECT plan_id, id, short_name, placement, ended, archived, created_at
+        `SELECT plan_id, id, short_name, placement, json_extract(mandate, '$.longLived') AS long_lived, ended, archived, created_at
            FROM ticket
           WHERE plan_id IN (${placeholders})
           ORDER BY created_at ASC, id ASC`,
@@ -1532,6 +1566,7 @@ export function listPlanTicketsForPlans(
       id: string
       short_name: string
       placement: string | null
+      long_lived: string | null
       ended: string | null
       archived: string | null
       created_at: number
@@ -1546,6 +1581,7 @@ export function listPlanTicketsForPlans(
         id: r.id,
         shortName: r.short_name,
         placement: r.placement,
+        longLived: Boolean(r.long_lived),
         ended: r.ended,
         archived: r.archived,
         createdAt: r.created_at,
