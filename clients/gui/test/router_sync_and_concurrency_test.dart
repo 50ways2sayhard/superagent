@@ -51,12 +51,18 @@ class _BarrierTransport extends FakeTransport {
   bool postSendActive = false;
 
   @override
-  Future<List<TicketSummary>> tickets() async {
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
     final barrier = postSendActive ? postSendBarrier : syncBarrier;
     if (barrier != null) {
       await barrier.arrive('tickets');
     }
-    return super.tickets();
+    return super.tickets(
+      includeArchived: includeArchived,
+      ticketIds: ticketIds,
+    );
   }
 
   @override
@@ -121,12 +127,24 @@ class _TrackedUpdatesTransport extends FakeTransport {
   Future<List<TicketSummary>> Function()? onTickets;
 
   @override
-  Future<List<TicketSummary>> tickets() async {
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
     ticketsCallCount++;
     if (onTickets != null) {
+      ticketQueryLog.add((
+        includeArchived: includeArchived,
+        ticketIds: ticketIds == null
+            ? null
+            : List<String>.unmodifiable(ticketIds),
+      ));
       return onTickets!();
     }
-    return super.tickets();
+    return super.tickets(
+      includeArchived: includeArchived,
+      ticketIds: ticketIds,
+    );
   }
 
   @override
@@ -231,11 +249,17 @@ class _GatedTransport extends FakeTransport {
   }
 
   @override
-  Future<List<TicketSummary>> tickets() async {
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
     if (onTickets != null) {
       return onTickets!();
     }
-    return super.tickets();
+    return super.tickets(
+      includeArchived: includeArchived,
+      ticketIds: ticketIds,
+    );
   }
 
   @override
@@ -1174,6 +1198,55 @@ void main() {
         openTicketId: null,
       );
       expect(recordedAfter, [0, 0]);
+    });
+
+    test('pollHistory fetches only missing ticketIds and merges them into existing polledTickets without dropping loaded tickets', () async {
+      final existingTicket = _workingTicket('T-EXISTING-1');
+      const archivedMissing = TicketSummary(
+        id: 'T-ARC-MISSING',
+        shortName: 't-arc-missing',
+        title: 'Archived referenced ticket',
+        phase: TicketPhase.archived,
+      );
+      final history = [_routerEntry(0), _routerEntry(1)];
+
+      final transport = _TrackedUpdatesTransport()
+        ..currentTickets = [existingTicket, archivedMissing]
+        ..onUpdates = (ref, after, activityAfter, waitMs) async {
+          if (ref.endsWith('req-0')) {
+            return const TicketUpdatesSnapshot(
+              ticketId: 'T-EXISTING-1',
+              phase: TicketPhase.working,
+            );
+          }
+          return const TicketUpdatesSnapshot(
+            ticketId: 'T-ARC-MISSING',
+            phase: TicketPhase.archived,
+          );
+        };
+
+      final sync = RouterSync();
+      final repo = TransportTicketRepository(transport);
+      final res = await sync.pollHistory(
+        repo,
+        history: history,
+        tickets: [existingTicket],
+        activities: const {},
+        previousTicketsById: {'T-EXISTING-1': existingTicket},
+        openTicketId: null,
+      );
+
+      expect(transport.ticketsCallCount, 1);
+      expect(transport.ticketQueryLog.single.ticketIds, ['T-ARC-MISSING']);
+      expect(transport.ticketQueryLog.single.includeArchived, isFalse);
+      expect(res.tickets.map((t) => t.id).toList(), [
+        'T-EXISTING-1',
+        'T-ARC-MISSING',
+      ]);
+      expect(
+        res.tickets.firstWhere((t) => t.id == 'T-ARC-MISSING').phase,
+        TicketPhase.archived,
+      );
     });
   });
 }

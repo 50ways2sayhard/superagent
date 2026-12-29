@@ -46,7 +46,10 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   /// before authenticating.
   @override
   Future<HubBuildInfo> health();
-  Future<List<TicketSummary>> tickets();
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  });
   Future<TicketConversation> messages(String ticketId);
   Future<TicketUpdatesSnapshot> updates({
     required String ref,
@@ -927,8 +930,15 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<List<TicketSummary>> tickets() async {
-    final data = await call('tickets');
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
+    final body = <String, dynamic>{
+      if (includeArchived) 'includeArchived': true,
+      'ticketIds': ?ticketIds,
+    };
+    final data = await call('tickets', body);
     final list = data['tickets'] as List<dynamic>? ?? const [];
     return list
         .whereType<Map<String, dynamic>>()

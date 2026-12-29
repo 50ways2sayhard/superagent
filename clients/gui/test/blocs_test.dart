@@ -42,7 +42,10 @@ class _RolesFailingTransport extends FakeTransport {
 
 class _TicketsFailingTransport extends FakeTransport {
   @override
-  Future<List<TicketSummary>> tickets() async {
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
     calls.add('tickets');
     throw const SuperAgentApiException(500, 'tickets exploded');
   }
@@ -2665,6 +2668,137 @@ void main() {
       },
     );
   });
+
+  group('TicketBoardCubit archive on demand & coalescing', () {
+    test('defaults to includeArchived: false on refresh and push, and loads archived on demand for is:archived search and board archive view', () async {
+      final transport = FakeTransport(
+        initialTickets: const [
+          TicketSummary(
+            id: 'T-ACT-1',
+            shortName: 't-act-1',
+            title: 'Active work',
+            phase: TicketPhase.working,
+          ),
+          TicketSummary(
+            id: 'T-ARC-1',
+            shortName: 't-arc-1',
+            title: 'Archived history',
+            phase: TicketPhase.archived,
+          ),
+        ],
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      addTearDown(() async {
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(conn, (s) => s.isConnected);
+
+      // 1. Default refresh excludes archived tickets.
+      await board.refresh();
+      expect(transport.ticketQueryLog.last.includeArchived, isFalse);
+      expect(board.state.tickets.map((t) => t.id).toList(), ['T-ACT-1']);
+      expect(board.archivedLoaded, isFalse);
+
+      // 2. Push hub.changed refresh also stays at includeArchived: false.
+      transport.emitHubChange('ticket', ticketId: 'T-ACT-1');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(transport.ticketQueryLog.last.includeArchived, isFalse);
+      expect(board.state.tickets.map((t) => t.id).toList(), ['T-ACT-1']);
+
+      // 3. Enabling archived search triggers on-demand includeArchived: true fetch.
+      board.searchChanged('is:archived');
+      await _until(board, (s) => s.summaryById('T-ARC-1') != null);
+      expect(transport.ticketQueryLog.last.includeArchived, isTrue);
+      expect(board.archivedLoaded, isTrue);
+
+      // 4. Clearing search and refreshing returns to includeArchived: false.
+      board.searchChanged('');
+      await board.refresh();
+      expect(transport.ticketQueryLog.last.includeArchived, isFalse);
+      expect(board.state.tickets.map((t) => t.id).toList(), ['T-ACT-1']);
+      expect(board.archivedLoaded, isFalse);
+
+      // 5. Opening board archive view triggers on-demand includeArchived: true fetch.
+      board.setArchiveViewActive(true);
+      await _until(board, (s) => s.summaryById('T-ARC-1') != null);
+      expect(transport.ticketQueryLog.last.includeArchived, isTrue);
+      expect(board.archivedLoaded, isTrue);
+
+      // 6. Leaving board archive view returns subsequent refreshes to includeArchived: false.
+      board.setArchiveViewActive(false);
+      await board.refresh();
+      expect(transport.ticketQueryLog.last.includeArchived, isFalse);
+      expect(board.state.tickets.map((t) => t.id).toList(), ['T-ACT-1']);
+    });
+
+    test('coalesces concurrent refreshes so an includeArchived: true request is never downgraded to false', () async {
+      final firstGate = Completer<void>();
+      final transport = _GatedTicketsTransport(
+        firstGate: firstGate,
+        initialTickets: const [
+          TicketSummary(
+            id: 'T-ACT-1',
+            shortName: 't-act-1',
+            title: 'Active work',
+            phase: TicketPhase.working,
+          ),
+          TicketSummary(
+            id: 'T-ARC-1',
+            shortName: 't-arc-1',
+            title: 'Archived history',
+            phase: TicketPhase.archived,
+          ),
+        ],
+      );
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final board = TicketBoardCubit(connection: conn);
+      addTearDown(() async {
+        await board.close();
+        await conn.close();
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(conn, (s) => s.isConnected);
+
+      // Start default includeArchived: false refresh (blocked on firstGate).
+      final f1 = board.refresh();
+      // Queue an includeArchived: true refresh, followed by an includeArchived: false refresh.
+      final f2 = board.refresh(null, true);
+      final f3 = board.refresh(null, false);
+
+      firstGate.complete();
+      await Future.wait([f1, f2, f3]);
+
+      // Exactly 2 network calls: initial false + coalesced trailing true (never downgraded).
+      expect(transport.ticketQueryLog.map((e) => e.includeArchived).toList(), [
+        false,
+        true,
+      ]);
+      expect(board.state.tickets.map((t) => t.id).toList(), [
+        'T-ACT-1',
+        'T-ARC-1',
+      ]);
+      expect(board.archivedLoaded, isTrue);
+    });
+  });
 }
 
 class _GatedMessagesTransport extends FakeTransport {
@@ -2925,5 +3059,27 @@ class _ReentryGatedTransport extends FakeTransport {
       await onT101Messages();
     }
     return super.messages(ticketId);
+  }
+}
+
+class _GatedTicketsTransport extends FakeTransport {
+  final Completer<void> firstGate;
+  bool _gatedOnce = false;
+
+  _GatedTicketsTransport({required this.firstGate, super.initialTickets});
+
+  @override
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
+    if (!_gatedOnce) {
+      _gatedOnce = true;
+      await firstGate.future;
+    }
+    return super.tickets(
+      includeArchived: includeArchived,
+      ticketIds: ticketIds,
+    );
   }
 }

@@ -533,8 +533,43 @@ function buildTicketViewsFromRows(
   return rows.map((r) => ticketRowToView(c, r, usageMap, activeSnoozes, activityMap, preloaded))
 }
 
-export function tickets(c: InspectCtx, opts?: { initiator?: string }): TicketView[] {
-  const rawRows = listTicketInspectRows(c.db)
+export interface TicketsInspectOptions {
+  initiator?: string
+  includeArchived?: boolean
+  ticketIds?: readonly string[]
+}
+
+export function tickets(c: InspectCtx, opts?: TicketsInspectOptions): TicketView[] {
+  const scopedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
+  if (opts?.ticketIds !== undefined) {
+    return ticketsByIds(
+      c,
+      opts.ticketIds,
+      scopedInitiator !== undefined ? { initiator: scopedInitiator } : undefined,
+    )
+  }
+  const includeArchived = opts?.includeArchived === true
+  const rawRows = listTicketInspectRows(c.db, { includeArchived })
+  const rows =
+    scopedInitiator !== undefined
+      ? scopedInitiator
+        ? rawRows.filter((r) => placementInitiator(r.placement) === scopedInitiator)
+        : []
+      : rawRows
+  if (rows.length === 0) return []
+  const scopedTicketIds =
+    scopedInitiator !== undefined || !includeArchived ? rows.map((r) => r.id) : undefined
+  return buildTicketViewsFromRows(c, rows, scopedTicketIds)
+}
+
+export function ticketsByIds(
+  c: InspectCtx,
+  ids: readonly string[],
+  opts?: { initiator?: string },
+): TicketView[] {
+  const uniqueIds = [...new Set(ids.filter(Boolean))]
+  if (uniqueIds.length === 0) return []
+  const rawRows = listTicketInspectRowsByIds(c.db, uniqueIds)
   const scopedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
   const rows =
     scopedInitiator !== undefined
@@ -543,16 +578,11 @@ export function tickets(c: InspectCtx, opts?: { initiator?: string }): TicketVie
         : []
       : rawRows
   if (rows.length === 0) return []
-  const scopedTicketIds = scopedInitiator !== undefined ? rows.map((r) => r.id) : undefined
-  return buildTicketViewsFromRows(c, rows, scopedTicketIds)
-}
-
-export function ticketsByIds(c: InspectCtx, ids: readonly string[]): TicketView[] {
-  const uniqueIds = [...new Set(ids.filter(Boolean))]
-  if (uniqueIds.length === 0) return []
-  const rows = listTicketInspectRowsByIds(c.db, uniqueIds)
-  if (rows.length === 0) return []
-  const views = buildTicketViewsFromRows(c, rows, uniqueIds)
+  const views = buildTicketViewsFromRows(
+    c,
+    rows,
+    rows.map((r) => r.id),
+  )
   const byId = new Map(views.map((v) => [v.id, v]))
   const ordered: TicketView[] = []
   for (const id of uniqueIds) {

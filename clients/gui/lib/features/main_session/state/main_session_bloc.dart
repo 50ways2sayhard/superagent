@@ -1177,7 +1177,9 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
       var polledTickets = startTickets;
       if (conversationAdvanced) {
         try {
-          polledTickets = await ticketRepo.tickets();
+          polledTickets = await ticketRepo.tickets(
+            includeArchived: _board.shouldIncludeArchived,
+          );
         } catch (_) {}
       }
 

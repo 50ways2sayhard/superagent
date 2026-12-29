@@ -472,13 +472,33 @@ class RouterSync {
           ),
       };
 
-      final hasMissingTicket = fetchedResults.any((r) {
+      final missingIds = <String>[];
+      final seenMissing = <String>{};
+      for (final r in fetchedResults) {
         final resolvedId = r.entry.ticketId;
-        return resolvedId != null && !ticketsById.containsKey(resolvedId);
-      });
-      if (hasMissingTicket) {
-        polledTickets = await active.tickets();
-        ticketsById = {for (final x in polledTickets) x.id: x};
+        if (resolvedId != null &&
+            !ticketsById.containsKey(resolvedId) &&
+            seenMissing.add(resolvedId)) {
+          missingIds.add(resolvedId);
+        }
+      }
+      if (missingIds.isNotEmpty) {
+        final fetchedMissing = await active.tickets(ticketIds: missingIds);
+        if (fetchedMissing.isNotEmpty) {
+          final merged = List<TicketSummary>.of(polledTickets);
+          final nextById = Map<String, TicketSummary>.of(ticketsById);
+          for (final t in fetchedMissing) {
+            final existingIdx = merged.indexWhere((x) => x.id == t.id);
+            if (existingIdx >= 0) {
+              merged[existingIdx] = t;
+            } else {
+              merged.add(t);
+            }
+            nextById[t.id] = t;
+          }
+          polledTickets = merged;
+          ticketsById = nextById;
+        }
       }
 
       final nextHistory = <RouterChatEntry>[];

@@ -3565,8 +3565,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const query = args.query?.trim().toLowerCase()
         const limit = clamp(args.limit, 15, 1, MAX_LIST_LIMIT)
 
+        const includeArchived = group === 'all' || group === 'archived'
         const matched = deps.inspect
-          .tickets()
+          .tickets(includeArchived ? { includeArchived: true } : undefined)
           .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
           .filter((t) => matchesPhaseGroup(t, group))
           .filter((t) => {
@@ -3829,7 +3830,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const st = deps.inspect.status()
         const p = paused(c.db)
         const visibleTickets = deps.inspect
-          .tickets()
+          .tickets({ includeArchived: true })
           .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
         const working = visibleTickets
           .filter((t) => t.phase === 'working' || t.phase === 'working/queued')
@@ -3877,7 +3878,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const projectFilter = stripAt(args.project)?.toLowerCase()
         const visibleIds = new Set(
           deps.inspect
-            .tickets()
+            .tickets({ includeArchived: true })
             .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
             .filter((t) =>
               !projectFilter
@@ -4270,7 +4271,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const auth = authorize(triggerId)
       if (!auth.ok) return { ...auth }
 
-      const allTickets = deps.inspect.tickets()
+      const allTickets = deps.inspect.tickets({ includeArchived: true })
       const allowedRoots = allowedFileRootsFor(c, auth.caller, allTickets)
 
       if (args.action === 'search') {
@@ -4389,7 +4390,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const auth = authorize(triggerId)
       if (!auth.ok) return { ...auth }
 
-      const allTickets = deps.inspect.tickets()
+      const allTickets = deps.inspect.tickets({ includeArchived: true })
       const allowedRoots = allowedFileRootsFor(c, auth.caller, allTickets)
 
       const emit = (

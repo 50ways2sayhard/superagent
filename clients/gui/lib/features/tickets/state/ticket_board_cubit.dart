@@ -291,6 +291,12 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   late final HubSyncCoordinator _sync;
   int _listVersion = 0;
   int _pushEpoch = 0;
+  bool _boardArchiveVisible = false;
+  bool _archivedLoaded = false;
+  bool _refreshInFlight = false;
+  bool? _queuedRefreshIncludeArchived;
+  TicketRepository? _queuedRefreshRepo;
+  Future<List<TicketSummary>>? _activeRefreshFuture;
 
   TicketBoardCubit({required ConnectionSessionPort connection})
     : _connection = connection,
@@ -300,9 +306,15 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
       autoRefreshOnChange: false,
       onSync: (session, {required fresh}) {
         _pushEpoch++;
+        if (fresh) {
+          _archivedLoaded = false;
+        }
       },
       onReset: () {
         _pushEpoch++;
+        _archivedLoaded = false;
+        _queuedRefreshIncludeArchived = null;
+        _queuedRefreshRepo = null;
         emit(
           TicketBoardState(
             searchQuery: state.searchQuery,
@@ -331,16 +343,36 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
       onRefresh: (session) async {
         final repo = session.repositories?.tickets;
         if (repo == null) return;
-        final epoch = _pushEpoch;
         try {
-          final tickets = await repo.tickets();
-          if (isClosed || epoch != _pushEpoch) return;
-          _storeTickets(tickets);
+          await _runCoalescedRefresh(
+            repo: repo,
+            includeArchived: shouldIncludeArchived,
+          );
         } catch (_) {
           // Best-effort push refresh; do not hijack the error banner.
         }
       },
     );
+  }
+
+  /// Whether archived tickets should be included in refreshes (true when the
+  /// board archive view is visible or the search query requests archived items).
+  bool get shouldIncludeArchived =>
+      _boardArchiveVisible ||
+      ticketSearchQueryRequestsArchived(state.parsedSearchQuery);
+
+  /// Whether the currently stored ticket list includes archived tickets.
+  bool get archivedLoaded => _archivedLoaded;
+
+  /// Notifies the cubit whether the board archive column/list view is active.
+  /// When entering archive view before archived tickets are loaded, triggers
+  /// an on-demand `includeArchived: true` refresh.
+  void setArchiveViewActive(bool active) {
+    if (_boardArchiveVisible == active) return;
+    _boardArchiveVisible = active;
+    if (active && !_archivedLoaded && _repo != null) {
+      unawaited(refresh(_repo, true).catchError((_) => state.tickets));
+    }
   }
 
   TicketRepository? get _repo =>
@@ -394,7 +426,14 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
     );
   }
 
-  void searchChanged(String query) => emit(state.copyWith(searchQuery: query));
+  void searchChanged(String query) {
+    emit(state.copyWith(searchQuery: query));
+    if (ticketSearchQueryRequestsArchived(state.parsedSearchQuery) &&
+        !_archivedLoaded &&
+        _repo != null) {
+      unawaited(refresh(_repo, true).catchError((_) => state.tickets));
+    }
+  }
 
   void artifactsSearchChanged(String query) =>
       emit(state.copyWith(artifactsSearchQuery: query));
@@ -410,13 +449,83 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   }
 
   /// Fetches the ticket list from [repo] (or the active session repository),
-  /// stores and returns it.
-  Future<List<TicketSummary>> refresh([TicketRepository? repo]) async {
+  /// stores and returns it. Concurrent refreshes coalesce so an
+  /// `includeArchived: true` request is never downgraded to `false`.
+  Future<List<TicketSummary>> refresh([
+    TicketRepository? repo,
+    bool? includeArchived,
+  ]) async {
     final active = repo ?? _repo;
     if (active == null) return state.tickets;
-    final tickets = await active.tickets();
-    if (!isClosed) _storeTickets(tickets);
-    return tickets;
+    return _runCoalescedRefresh(
+      repo: active,
+      includeArchived: includeArchived ?? shouldIncludeArchived,
+    );
+  }
+
+  Future<List<TicketSummary>> _runCoalescedRefresh({
+    required TicketRepository repo,
+    required bool includeArchived,
+  }) {
+    if (_refreshInFlight) {
+      _queuedRefreshIncludeArchived =
+          (_queuedRefreshIncludeArchived ?? false) || includeArchived;
+      _queuedRefreshRepo = repo;
+      return _activeRefreshFuture ?? Future.value(state.tickets);
+    }
+    _refreshInFlight = true;
+    final future = _executeRefreshLoop(
+      initialRepo: repo,
+      initialIncludeArchived: includeArchived,
+    );
+    _activeRefreshFuture = future;
+    return future;
+  }
+
+  Future<List<TicketSummary>> _executeRefreshLoop({
+    required TicketRepository initialRepo,
+    required bool initialIncludeArchived,
+  }) async {
+    var activeRepo = initialRepo;
+    var currentIncludeArchived = initialIncludeArchived;
+    Object? lastError;
+    StackTrace? lastStack;
+    try {
+      while (!isClosed) {
+        final epoch = _pushEpoch;
+        lastError = null;
+        lastStack = null;
+        try {
+          final fetched = await activeRepo.tickets(
+            includeArchived: currentIncludeArchived,
+          );
+          if (isClosed) break;
+          if (epoch == _pushEpoch) {
+            _storeTickets(fetched, includedArchived: currentIncludeArchived);
+          }
+        } catch (e, st) {
+          lastError = e;
+          lastStack = st;
+        }
+        final nextIncludeArchived = _queuedRefreshIncludeArchived;
+        if (nextIncludeArchived == null) {
+          break;
+        }
+        _queuedRefreshIncludeArchived = null;
+        activeRepo = _queuedRefreshRepo ?? activeRepo;
+        _queuedRefreshRepo = null;
+        currentIncludeArchived = nextIncludeArchived || shouldIncludeArchived;
+      }
+      if (lastError != null) {
+        Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
+      }
+      return state.tickets;
+    } finally {
+      _refreshInFlight = false;
+      _queuedRefreshIncludeArchived = null;
+      _queuedRefreshRepo = null;
+      _activeRefreshFuture = null;
+    }
   }
 
   /// Starts a backlog ticket and refreshes the board list.
@@ -457,9 +566,30 @@ class TicketBoardCubit extends Cubit<TicketBoardState> {
   /// overwrites one written meanwhile (by a push refresh or another loader).
   int get listVersion => _listVersion;
 
-  void _storeTickets(List<TicketSummary> tickets) {
+  void _storeTickets(List<TicketSummary> tickets, {bool? includedArchived}) {
     _listVersion++;
+    if (includedArchived != null) {
+      _archivedLoaded = includedArchived;
+    }
     emit(state.copyWith(tickets: tickets));
+  }
+
+  /// Merges specifically fetched tickets (for example a ticket fetched via
+  /// `ticketIds` after archiving) into the current list without replacing
+  /// unrelated tickets.
+  void upsertTickets(List<TicketSummary> incoming) {
+    if (incoming.isEmpty) return;
+    final next = List<TicketSummary>.of(state.tickets);
+    for (final t in incoming) {
+      final idx = next.indexWhere((x) => x.id == t.id);
+      if (idx >= 0) {
+        next[idx] = t;
+      } else {
+        next.add(t);
+      }
+    }
+    _listVersion++;
+    emit(state.copyWith(tickets: next));
   }
 
   /// Applies a full list a poll derived from the [listVersion] snapshot.

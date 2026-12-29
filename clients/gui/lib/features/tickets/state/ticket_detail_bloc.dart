@@ -1172,6 +1172,13 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         if (state.openTicketId == event.ticketId)
           _reload(active, event.ticketId, emit),
       ]);
+      if (state.openTicketId == event.ticketId &&
+          _board.state.summaryById(event.ticketId) == null) {
+        final fetched = await active.tickets(ticketIds: [event.ticketId]);
+        if (!isClosed && fetched.isNotEmpty) {
+          _board.upsertTickets(fetched);
+        }
+      }
       _connection.clearError();
       emit(
         state.copyWith(

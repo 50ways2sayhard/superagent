@@ -172,9 +172,33 @@ export const ticketRoutes: Record<string, RouteDef> = {
     },
   },
   tickets: {
-    run: async (d, user) => ({
-      tickets: d.inspect.tickets(canGlobalDebug(user) ? undefined : { initiator: user.login }),
-    }),
+    run: async (d, user, b) => {
+      const includeArchived =
+        b?.includeArchived === true || b?.includeArchived === 'true' || b?.includeArchived === '1'
+      let ticketIds: string[] | undefined
+      if (b?.ticketIds !== undefined) {
+        if (!Array.isArray(b.ticketIds)) {
+          return fail(400, 'ticketIds must be an array of ticket IDs')
+        }
+        const normalized: string[] = []
+        for (const raw of b.ticketIds) {
+          if (typeof raw !== 'string') {
+            return fail(400, 'ticketIds must contain only strings')
+          }
+          const trimmed = raw.trim()
+          if (trimmed) normalized.push(trimmed)
+        }
+        ticketIds = normalized
+      }
+      const opts = {
+        ...(canGlobalDebug(user) ? {} : { initiator: user.login }),
+        ...(includeArchived ? { includeArchived: true } : {}),
+        ...(ticketIds !== undefined ? { ticketIds } : {}),
+      }
+      return {
+        tickets: d.inspect.tickets(Object.keys(opts).length > 0 ? opts : undefined),
+      }
+    },
   },
   'tickets/deps': {
     run: async (d, user, b) => {

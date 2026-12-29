@@ -74,13 +74,21 @@ class BoardStage extends StatefulWidget {
 
 class _BoardStageState extends State<BoardStage> {
   ScrollController? _ownedPlansScrollController;
+  TicketBoardCubit? _boardCubit;
 
   ScrollController get _plansScrollController =>
       widget.plansScrollController ??
       (_ownedPlansScrollController ??= ScrollController());
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _boardCubit = context.read<TicketBoardCubit?>();
+  }
+
+  @override
   void dispose() {
+    _boardCubit?.setArchiveViewActive(false);
     _ownedPlansScrollController?.dispose();
     super.dispose();
   }
@@ -198,6 +206,8 @@ class _BoardStageState extends State<BoardStage> {
     };
     final showTokens = layoutSlice.boardShowTokens;
     final isPlansOrArtifacts = viewMode == 'plans' || viewMode == 'artifacts';
+    final archiveColumnVisible = viewMode == 'kanban' || viewMode == 'list';
+    _boardCubit?.setArchiveViewActive(archiveColumnVisible);
     final selectedTicketId = widget.detail != null
         ? widget.detail!.openTicketId
         : context.select((TicketDetailBloc? b) => b?.state.openTicketId);

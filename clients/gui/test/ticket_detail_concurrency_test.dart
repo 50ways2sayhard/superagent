@@ -51,11 +51,17 @@ class _TicketDetailTestTransport extends FakeTransport {
   bool failNextMessages = false;
 
   @override
-  Future<List<TicketSummary>> tickets() async {
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) async {
     if (mutationRefreshBarrier != null) {
       await mutationRefreshBarrier!.arrive('tickets');
     }
-    return super.tickets();
+    return super.tickets(
+      includeArchived: includeArchived,
+      ticketIds: ticketIds,
+    );
   }
 
   @override

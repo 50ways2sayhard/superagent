@@ -190,7 +190,7 @@ test('attach to an ended or archived ticket takes it up again instead of droppin
   hub.closeTicket(ticket, { login: 'alice', admin: false })
   assert.deepEqual(hub.tickets()[0].ended, { reason: 'closed' })
   assert.equal(hub.archiveTicket(ticket, { login: 'alice', admin: false }, 'done'), 'archived')
-  assert.equal(hub.tickets()[0].phase, 'archived')
+  assert.equal(hub.tickets({ includeArchived: true })[0].phase, 'archived')
 
   session.plan = (c) => [{ triggerId: c.triggerId, decision: 'attach', ticketId: ticket }]
   hub.receive(

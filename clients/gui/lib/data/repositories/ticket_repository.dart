@@ -4,7 +4,10 @@ import '../../core/protocol/superagent_client.dart';
 /// Narrow repository port for Ticket lifecycle, detail polling, deliverables,
 /// diagnostics (`trace` / `why` / `run` / `context`), and snooze.
 abstract interface class TicketRepository {
-  Future<List<TicketSummary>> tickets();
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  });
   Future<TicketConversation> messages(String ticketId);
   Future<TicketUpdatesSnapshot> updates({
     required String ref,
@@ -85,7 +88,13 @@ class TransportTicketRepository implements TicketRepository {
   const TransportTicketRepository(this._transport);
 
   @override
-  Future<List<TicketSummary>> tickets() => _transport.tickets();
+  Future<List<TicketSummary>> tickets({
+    bool includeArchived = false,
+    List<String>? ticketIds,
+  }) => _transport.tickets(
+    includeArchived: includeArchived,
+    ticketIds: ticketIds,
+  );
 
   @override
   Future<TicketConversation> messages(String ticketId) =>
