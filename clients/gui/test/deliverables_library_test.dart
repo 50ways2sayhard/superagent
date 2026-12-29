@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -943,6 +944,7 @@ void main() {
           kind: 'report',
           title: 'Lazy Markdown Report',
           body: 'Full lazy markdown content from Hub.',
+          links: ['https://example.com/report-501'],
           at: 5000,
         ),
         DeliverableView(
@@ -1022,13 +1024,16 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.loadingBody')),
         findsOneWidget,
       );
-      // Copy button must be disabled while body is still loading (item has links/files or pr? Check if present).
+      final copyButtonLoading = tester.widget<FButton>(
+        find.byKey(const Key('shell.artifactDialog.copy')),
+      );
+      expect(copyButtonLoading.onPress, isNull);
       expect(recordedCalls.length, 2);
       expect(recordedCalls.last.reportId, 501);
       expect(recordedCalls.last.includeBody, isTrue);
       expect(recordedCalls.last.limit, 1);
 
-      // Complete lazy body fetch -> dialog renders full body.
+      // Complete lazy body fetch -> dialog renders full body and enables copy button.
       bodyCompleter.complete([fake.currentDeliverables.first]);
       await tester.pumpAndSettle();
 
@@ -1036,6 +1041,10 @@ void main() {
         find.byKey(const Key('shell.artifactDialog.loadingBody')),
         findsNothing,
       );
+      final copyButtonLoaded = tester.widget<FButton>(
+        find.byKey(const Key('shell.artifactDialog.copy')),
+      );
+      expect(copyButtonLoaded.onPress, isNotNull);
       expect(
         find.textContaining('Full lazy markdown content from Hub.'),
         findsOneWidget,
@@ -1125,10 +1134,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(fake.deliverablesCalls.length, 1);
 
-      // ticket.activity must NOT invalidate/refetch globalDeliverables.
-      fake.hubChangesController.add(
-        const HubChangeEvent(kind: 'ticket.activity', ticketId: 'T-0'),
-      );
+      // Non-deliverable hub.changed events must NOT invalidate/refetch globalDeliverables.
+      for (final noisyEvent in const [
+        HubChangeEvent(kind: 'ticket.activity', ticketId: 'T-0'),
+        HubChangeEvent(kind: 'outbox.sent', ticketId: 'T-0'),
+        HubChangeEvent(kind: 'assignment.accepted', ticketId: 'T-0'),
+        HubChangeEvent(kind: 'assignment.ended', ticketId: 'T-0'),
+        HubChangeEvent(kind: 'ticket.phase_changed', ticketId: 'T-0'),
+        HubChangeEvent(kind: 'question', ticketId: 'T-0'),
+        HubChangeEvent(kind: 'watches', ticketId: 'T-0'),
+        HubChangeEvent(kind: 'effect.claims_reclaimed', ticketId: 'T-0'),
+      ]) {
+        fake.hubChangesController.add(noisyEvent);
+      }
       await tester.pumpAndSettle();
       expect(fake.deliverablesCalls.length, 1);
 
@@ -1164,6 +1182,149 @@ void main() {
         fake.deliverablesCalls.last.limit,
         TicketDetailBloc.globalDeliverablesLimit * 2 + 1,
       );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsTruncated')),
+        findsNothing,
+      );
+
+      // Subsequent hub.changed invalidation must keep the expanded Load More limit (400 + 1),
+      // not reset back to 200 + 1.
+      fake.hubChangesController.add(
+        const HubChangeEvent(kind: 'report.received', ticketId: 'T-0'),
+      );
+      await tester.pumpAndSettle();
+      expect(fake.deliverablesCalls.length, 3);
+      expect(
+        fake.deliverablesCalls.last.limit,
+        TicketDetailBloc.globalDeliverablesLimit * 2 + 1,
+      );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsTruncated')),
+        findsNothing,
+      );
+
+      // Manual refresh must also preserve the expanded Load More limit.
+      await tester.tap(
+        find.byKey(const Key('shell.rightPanel.artifactsRefresh')),
+      );
+      await tester.pumpAndSettle();
+      expect(fake.deliverablesCalls.length, 4);
+      expect(
+        fake.deliverablesCalls.last.limit,
+        TicketDetailBloc.globalDeliverablesLimit * 2 + 1,
+      );
+    },
+  );
+
+  testWidgets(
+    'DeliverablesLibraryView keeps truncation notice and Load More in project-scoped and search-filtered empty states',
+    (tester) async {
+      final fake = FakeTransport();
+      final limit = TicketDetailBloc.globalDeliverablesLimit;
+      fake.currentDeliverables = [
+        for (var i = 0; i < limit; i++)
+          DeliverableView(
+            reportId: 2000 + i,
+            ticketId: 'T-alpha-$i',
+            ticketTitle: 'Alpha Ticket $i',
+            assignmentId: 'A-alpha-$i',
+            project: 'alpha',
+            status: 'ready',
+            kind: 'document',
+            title: 'Alpha Artifact #$i',
+            body: 'Body $i',
+            at: 3000000 - i,
+          ),
+        DeliverableView(
+          reportId: 2999,
+          ticketId: 'T-beta-old',
+          ticketTitle: 'Beta Legacy Ticket',
+          assignmentId: 'A-beta-old',
+          project: 'beta',
+          status: 'ready',
+          kind: 'document',
+          title: 'Legacy Beta Spec',
+          body: 'Older deliverable beyond initial 200.',
+          at: 1000,
+        ),
+      ];
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:4242',
+          token: 'test-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      layoutCubit.openWork(mode: 'artifacts');
+      await tester.pumpAndSettle();
+
+      final artifactsTab = find.byKey(
+        const Key('shell.rightPanel.artifactsTab'),
+      );
+      final boardCubit = BlocProvider.of<TicketBoardCubit>(
+        tester.element(artifactsTab),
+      );
+
+      // 1. Search-filtered empty state while truncated: offers both "清除筛选" and "加载更多".
+      boardCubit.artifactsSearchChanged('Legacy Beta Spec');
+      await tester.pumpAndSettle();
+      expect(find.text('最近 $limit 条产物中暂无匹配项'), findsOneWidget);
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsClearFilters')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsTruncated')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsLoadMore')),
+        findsOneWidget,
+      );
+
+      // 2. Project-scoped empty state while truncated: does NOT say "还没有产物", shows Load More.
+      boardCubit.artifactsSearchChanged('');
+      boardCubit.projectScopeChanged('beta');
+      await tester.pumpAndSettle();
+      expect(find.text('还没有产物'), findsNothing);
+      expect(find.text('最近 $limit 条产物中暂无匹配项'), findsOneWidget);
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsTruncated')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('shell.rightPanel.artifactsLoadMore')),
+        findsOneWidget,
+      );
+
+      // Tapping Load More loads the older beta deliverable and displays it.
+      await tester.tap(
+        find.byKey(const Key('shell.rightPanel.artifactsLoadMore')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Legacy Beta Spec'), findsOneWidget);
       expect(
         find.byKey(const Key('shell.rightPanel.artifactsTruncated')),
         findsNothing,

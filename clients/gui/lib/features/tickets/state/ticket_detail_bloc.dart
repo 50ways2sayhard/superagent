@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -629,10 +630,20 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   static const int globalDeliverablesLimit = 200;
   static const int _maxCachedTickets = 30;
   static const int _maxCachedDeliverableBodies = 30;
-  static const Set<String> _nonDeliverableTicketKinds = {
-    'ticket.activity',
-    'conversation',
-    'snooze',
+  static const Set<String> _deliverableChangeKinds = {
+    'report.received',
+    'role.reported',
+    'plan.artifact_published',
+    'plan.artifact_removed',
+    'plan.deleted',
+    'plan.archived',
+    'plan.unarchived',
+    'plan',
+    'ticket',
+    'ticket.pr_bound',
+    'ticket.titled',
+    'ticket.rewound',
+    'hub.changed',
   };
   final LinkedHashMap<String, _TicketDetailSnapshot> _snapshotCache =
       LinkedHashMap<String, _TicketDetailSnapshot>();
@@ -644,6 +655,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   int _deliverableBodyEpoch = 0;
   int _nextDeliverableBodySeq = 0;
   final Map<int, int> _deliverableBodySeq = <int, int>{};
+  int _globalDeliverablesLimit = globalDeliverablesLimit;
   int _globalDeliverablesFetchSeq = 0;
   bool _globalDeliverablesDirtyDuringFetch = false;
   final Map<String, int> _inputsCursors = <String, int>{};
@@ -751,17 +763,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       autoRefreshOnChange: false,
       onSync: (session, {required fresh}) => add(const _TicketDetailSynced()),
       onReset: () => add(const _TicketDetailReset()),
-      changeFilter: (event) {
-        if (event.kind == 'plan' ||
-            event.kind.startsWith('plan.artifact') ||
-            event.kind == 'ticket') {
-          return true;
-        }
-        if (event.ticketId != null) {
-          return !_nonDeliverableTicketKinds.contains(event.kind);
-        }
-        return false;
-      },
+      changeFilter: (event) =>
+          _deliverableChangeKinds.contains(event.kind) ||
+          event.kind.startsWith('plan.artifact'),
       onChange: (event, session) {
         if (isClosed) return;
         add(const _GlobalDeliverablesInvalidated());
@@ -1056,7 +1060,13 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
-    final requestedLimit = event.limit ?? globalDeliverablesLimit;
+    if (event.limit != null) {
+      _globalDeliverablesLimit = math.max(
+        _globalDeliverablesLimit,
+        event.limit!,
+      );
+    }
+    final requestedLimit = _globalDeliverablesLimit;
     final fetchSeq = ++_globalDeliverablesFetchSeq;
     _globalDeliverablesDirtyDuringFetch = false;
     emit(
@@ -1633,6 +1643,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _deliverableBodyEpoch++;
     _deliverableBodySeq.clear();
     _deliverableBodyCache.clear();
+    _globalDeliverablesLimit = globalDeliverablesLimit;
     _globalDeliverablesFetchSeq++;
     _globalDeliverablesDirtyDuringFetch = false;
     _snapshotCache.clear();

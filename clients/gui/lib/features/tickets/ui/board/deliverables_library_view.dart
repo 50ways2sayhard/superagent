@@ -83,6 +83,43 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
     });
   }
 
+  Widget _buildTruncationFooter(BuildContext context, FThemeData theme) {
+    return Padding(
+      key: const Key('shell.rightPanel.artifactsTruncated'),
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              '仅显示最近 ${widget.detail.globalDeliverables.length} 条产物',
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FButton(
+            key: const Key('shell.rightPanel.artifactsLoadMore'),
+            variant: FButtonVariant.outline,
+            size: FButtonSizeVariant.xs,
+            mainAxisSize: MainAxisSize.min,
+            onPress: widget.detail.loadingGlobalDeliverables
+                ? null
+                : () => context.read<TicketDetailBloc?>()?.add(
+                    GlobalDeliverablesRequested(
+                      limit:
+                          widget.detail.globalDeliverables.length +
+                          TicketDetailBloc.globalDeliverablesLimit,
+                    ),
+                  ),
+            child: const Text('加载更多'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
@@ -247,15 +284,25 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           if (libraryArtifacts.isEmpty)
-                            Text(
-                              '还没有产物',
-                              style: theme.typography.body.xs.copyWith(
-                                color: theme.colors.mutedForeground,
-                              ),
-                            )
+                            widget.detail.globalDeliverablesHasMore
+                                ? SearchResultStatus(
+                                    message:
+                                        '最近 ${widget.detail.globalDeliverables.length} 条产物中暂无匹配项',
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                  )
+                                : Text(
+                                    '还没有产物',
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: theme.colors.mutedForeground,
+                                    ),
+                                  )
                           else
                             SearchResultStatus(
-                              message: '没有匹配当前筛选条件的产物',
+                              message: widget.detail.globalDeliverablesHasMore
+                                  ? '最近 ${widget.detail.globalDeliverables.length} 条产物中暂无匹配项'
+                                  : '没有匹配当前筛选条件的产物',
                               style: theme.typography.body.xs.copyWith(
                                 color: theme.colors.mutedForeground,
                               ),
@@ -273,6 +320,8 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                               child: const Text('清除筛选'),
                             ),
                           ],
+                          if (widget.detail.globalDeliverablesHasMore)
+                            _buildTruncationFooter(context, theme),
                         ],
                       ),
                     ),
@@ -303,47 +352,7 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                     final itemIndex =
                         index - (deliverablesError != null ? 1 : 0);
                     if (itemIndex == filtered.length) {
-                      return Padding(
-                        key: const Key('shell.rightPanel.artifactsTruncated'),
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '仅显示最近 ${widget.detail.globalDeliverables.length} 条产物',
-                                style: theme.typography.body.xs.copyWith(
-                                  color: theme.colors.mutedForeground,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            FButton(
-                              key: const Key(
-                                'shell.rightPanel.artifactsLoadMore',
-                              ),
-                              variant: FButtonVariant.outline,
-                              size: FButtonSizeVariant.xs,
-                              mainAxisSize: MainAxisSize.min,
-                              onPress: widget.detail.loadingGlobalDeliverables
-                                  ? null
-                                  : () =>
-                                        context.read<TicketDetailBloc?>()?.add(
-                                          GlobalDeliverablesRequested(
-                                            limit:
-                                                widget
-                                                    .detail
-                                                    .globalDeliverables
-                                                    .length +
-                                                TicketDetailBloc
-                                                    .globalDeliverablesLimit,
-                                          ),
-                                        ),
-                              child: const Text('加载更多'),
-                            ),
-                          ],
-                        ),
-                      );
+                      return _buildTruncationFooter(context, theme);
                     }
                     final d = filtered[itemIndex];
                     return ArtifactListRow(

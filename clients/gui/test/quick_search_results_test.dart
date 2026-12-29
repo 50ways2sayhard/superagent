@@ -319,4 +319,65 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'QuickSearchOverlay surfaces truncation notice when global deliverables are truncated',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = FakeTransport();
+      final limit = TicketDetailBloc.globalDeliverablesLimit;
+      fake.currentDeliverables = [
+        for (var i = 0; i < limit + 3; i++)
+          DeliverableView(
+            reportId: 8000 + i,
+            ticketId: 'T-$i',
+            ticketTitle: 'Ticket $i',
+            assignmentId: 'A-$i',
+            status: 'ready',
+            kind: 'document',
+            title: 'Artifact #$i',
+            body: 'Body $i',
+            at: 2000000 - i,
+          ),
+      ];
+
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:4242',
+          token: 'test-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('shell.quickSearch.deliverablesTruncated')),
+        findsOneWidget,
+      );
+      expect(find.text('产物仅含最近 $limit 条'), findsOneWidget);
+    },
+  );
 }
