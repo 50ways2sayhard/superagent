@@ -435,30 +435,40 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                   ),
                   child: Row(
                     children: [
-                      Text(
-                        '↑↓ 选择 · Enter 执行 · Esc 关闭',
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 11,
-                          color: tokens.textSecondary,
-                        ),
-                      ),
-                      const Spacer(),
-                      if (loadingDeliverables)
-                        Text(
-                          '正在加载产物…',
+                      Expanded(
+                        child: Text(
+                          '↑↓ 选择 · Enter 执行 · Esc 关闭',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: theme.typography.body.xs.copyWith(
                             fontSize: 11,
                             color: tokens.textSecondary,
                           ),
-                        )
-                      else
+                        ),
+                      ),
+                      if (loadingDeliverables) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '正在加载产物…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: tokens.textSecondary,
+                          ),
+                        ),
+                      ] else if (cardWidth >= 360) ...[
+                        const SizedBox(width: 8),
                         Text(
                           'SuperAgent Palette',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: buildMonoTextStyle(
                             fontSize: 11,
                             color: tokens.textTertiary,
                           ),
                         ),
+                      ],
                     ],
                   ),
                 ),

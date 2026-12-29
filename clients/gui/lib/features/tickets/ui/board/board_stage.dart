@@ -1590,22 +1590,26 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                         if (onToggleSelect != null)
                           AnimatedOpacity(
                             opacity: showCheckbox ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 120),
+                            duration:
+                                FocusableInteractiveControl.transitionDuration(
+                                  context,
+                                  normal: const Duration(milliseconds: 120),
+                                ),
                             child: Padding(
                               padding: const EdgeInsets.only(top: 1, right: 8),
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
+                              child: FocusableInteractiveControl(
+                                key: Key(
+                                  'shell.board.card.checkbox.${ticket.id}',
+                                ),
                                 onTap: onToggleSelect,
+                                borderRadius: BorderRadius.circular(4),
+                                selected: checked,
+                                semanticLabel: checked
+                                    ? '取消选择 ${ticket.displayTitle}'
+                                    : '选择 ${ticket.displayTitle}',
                                 child: Semantics(
-                                  button: true,
                                   checked: checked,
-                                  label: checked
-                                      ? '取消选择 ${ticket.displayTitle}'
-                                      : '选择 ${ticket.displayTitle}',
                                   child: Container(
-                                    key: Key(
-                                      'shell.board.card.checkbox.${ticket.id}',
-                                    ),
                                     width: 18,
                                     height: 18,
                                     decoration: BoxDecoration(
