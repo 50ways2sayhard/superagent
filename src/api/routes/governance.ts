@@ -223,6 +223,8 @@ function serializeProjects(projects: ProjectConfig[]) {
       ...(p.path ? { path: p.path } : {}),
       ...(p.gitUrl ? { gitUrl: p.gitUrl } : {}),
       ...(p.branch ? { branch: p.branch } : {}),
+      ...(p.isolation ? { isolation: p.isolation } : {}),
+      ...(p.baseBranch ? { baseBranch: p.baseBranch } : {}),
       ...(p.ownerRole ? { ownerRole: p.ownerRole } : {}),
       ...(p.description ? { description: p.description } : {}),
     })),
@@ -237,6 +239,13 @@ function parseProjectInput(raw: any): ProjectConfig {
       : ''
   const branch =
     typeof raw?.branch === 'string' && raw.branch.trim() ? raw.branch.trim() : undefined
+  const isolation =
+    typeof raw?.isolation === 'string' && raw.isolation.trim()
+      ? (raw.isolation.trim() as ProjectConfig['isolation'])
+      : undefined
+  const baseBranchRaw = raw?.baseBranch ?? raw?.base_branch
+  const baseBranch =
+    typeof baseBranchRaw === 'string' && baseBranchRaw.trim() ? baseBranchRaw.trim() : undefined
   const ownerRoleRaw = raw?.ownerRole ?? raw?.owner_role
   const ownerRole =
     typeof ownerRoleRaw === 'string' && ownerRoleRaw.trim() ? ownerRoleRaw.trim() : undefined
@@ -252,6 +261,8 @@ function parseProjectInput(raw: any): ProjectConfig {
     ...(path ? { path } : {}),
     ...(gitUrl ? { gitUrl } : {}),
     ...(branch ? { branch } : {}),
+    ...(isolation ? { isolation } : {}),
+    ...(baseBranch ? { baseBranch } : {}),
     ...(ownerRole ? { ownerRole } : {}),
     ...(description ? { description } : {}),
   }

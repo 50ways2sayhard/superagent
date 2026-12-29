@@ -86,6 +86,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   final _descriptionController = TextEditingController();
 
   String _kind = 'local';
+  String _isolation = 'worktree';
   String _ownerRole = '';
   String? _editingOriginalName;
   String? _formError;
@@ -107,6 +108,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     if (project != null) {
       _editingOriginalName = project.name;
       _kind = project.kind;
+      _isolation = project.isolation == 'direct' ? 'direct' : 'worktree';
       _ownerRole = project.ownerRole ?? '';
       _nameController.text = project.name;
       _pathController.text = project.path ?? '';
@@ -128,6 +130,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           _ownerRole.isNotEmpty;
     }
     return _kind != p.kind ||
+        (_kind == 'local' &&
+            _isolation != (p.isolation == 'direct' ? 'direct' : 'worktree')) ||
         _nameController.text.trim() != p.name ||
         _pathController.text.trim() != (p.path ?? '') ||
         _gitUrlController.text.trim() != (p.gitUrl ?? '') ||
@@ -276,6 +280,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       path: _kind == 'local' ? path : null,
       gitUrl: _kind == 'git' ? gitUrl : null,
       branch: _kind == 'git' && branch.isNotEmpty ? branch : null,
+      isolation: _kind == 'local' ? _isolation : null,
+      baseBranch: widget.initialProject?.baseBranch,
       ownerRole: _ownerRole.trim().isNotEmpty ? _ownerRole.trim() : null,
       description: description.isNotEmpty ? description : null,
     );
@@ -458,6 +464,66 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                 child: Text(_pickingDir ? '选择中…' : '选择目录'),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '工作区隔离模式',
+            style: theme.typography.body.sm.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            key: const Key('shell.projects.isolationSelect'),
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: tokens.hover,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FButton(
+                  key: const Key('shell.projects.isolation.worktree'),
+                  variant: _isolation == 'worktree'
+                      ? FButtonVariant.primary
+                      : FButtonVariant.ghost,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  prefix: const Icon(FLucideIcons.gitBranch, size: 14),
+                  onPress: () => setState(() {
+                    _isolation = 'worktree';
+                    _formError = null;
+                  }),
+                  child: const Text('Worktree 隔离'),
+                ),
+                const SizedBox(width: 4),
+                FButton(
+                  key: const Key('shell.projects.isolation.direct'),
+                  variant: _isolation == 'direct'
+                      ? FButtonVariant.primary
+                      : FButtonVariant.ghost,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  prefix: const Icon(FLucideIcons.folder, size: 14),
+                  onPress: () => setState(() {
+                    _isolation = 'direct';
+                    _formError = null;
+                  }),
+                  child: const Text('直接编辑目录'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _isolation == 'worktree'
+                ? '为每个工单自动创建独立 Git Worktree 与分支，互不冲突（非 Git 目录自动回退为直接模式）'
+                : '直接在本地目录中运行并修改文件，不创建隔离 Worktree',
+            style: theme.typography.body.xs.copyWith(
+              color: theme.colors.mutedForeground,
+            ),
           ),
         ] else
           LayoutBuilder(

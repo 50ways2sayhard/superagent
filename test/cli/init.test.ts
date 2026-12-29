@@ -363,12 +363,13 @@ test('interactive init inside a git repo registers project, starts daemon, and a
   assert.match(r.out, /superagent setup/)
 
   const projectsYaml = parse(readFileSync(join(m.dir, 'projects.yaml'), 'utf8')) as {
-    projects: { name: string; kind: string; path: string }[]
+    projects: { name: string; kind: string; path: string; isolation?: string }[]
   }
   assert.equal(projectsYaml.projects.length, 1)
   assert.equal(projectsYaml.projects[0].name, 'demo-repo')
   assert.equal(projectsYaml.projects[0].kind, 'local')
   assert.equal(projectsYaml.projects[0].path, realpathSync(repoDir))
+  assert.equal(projectsYaml.projects[0].isolation, 'worktree')
 
   const healthRes = await fetch(`http://127.0.0.1:${port}/api/v1/health`)
   assert.equal(healthRes.status, 200)

@@ -295,7 +295,10 @@ function registerCurrentGitProject(dir: string): ProjectRegistrationResult | und
   while (usedNames.has(name)) {
     name = `${baseName}-${suffix++}`
   }
-  saveProjects(projectsPath, [...existing, { name, kind: 'local', path: repoRoot }])
+  saveProjects(projectsPath, [
+    ...existing,
+    { name, kind: 'local', path: repoRoot, isolation: 'worktree' },
+  ])
   return { ok: true, name, path: repoRoot, alreadyRegistered: false }
 }
 

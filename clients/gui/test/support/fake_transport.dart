@@ -1081,6 +1081,8 @@ class FakeTransport implements SuperAgentTransport {
             path: project.path,
             gitUrl: project.gitUrl,
             branch: project.branch,
+            isolation: project.isolation,
+            baseBranch: project.baseBranch,
             ownerRole: project.ownerRole,
             description: project.description,
           );

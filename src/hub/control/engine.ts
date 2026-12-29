@@ -297,6 +297,8 @@ export interface ControlEngine {
       path?: string
       gitUrl?: string
       branch?: string
+      isolation?: 'worktree' | 'direct'
+      baseBranch?: string
       ownerRole?: string
       description?: string
     },
@@ -2157,6 +2159,11 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               : existing?.description
           const branch =
             args.branch !== undefined ? args.branch.trim() || undefined : existing?.branch
+          const isolation = args.isolation !== undefined ? args.isolation : existing?.isolation
+          const baseBranch =
+            args.baseBranch !== undefined
+              ? args.baseBranch.trim() || undefined
+              : existing?.baseBranch
           const candidate: ProjectConfig = {
             ...(existing?.id ? { id: existing.id } : {}),
             name: existing?.name ?? name,
@@ -2164,6 +2171,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ...(kind === 'local'
               ? { path: rawPath ?? existing?.path ?? '' }
               : { gitUrl: rawGitUrl ?? existing?.gitUrl ?? '', ...(branch ? { branch } : {}) }),
+            ...(isolation ? { isolation } : {}),
+            ...(baseBranch ? { baseBranch } : {}),
             ...(ownerRole ? { ownerRole } : {}),
             ...(description ? { description } : {}),
           }

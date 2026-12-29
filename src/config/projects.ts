@@ -4,6 +4,7 @@ import type { ProjectWorkspace } from '../protocol/assignment.ts'
 import type { ProjectConfig, RoleConfig } from './defaults.ts'
 
 const PROJECT_KINDS = new Set<string>(['local', 'git'])
+const PROJECT_ISOLATIONS = new Set<string>(['worktree', 'direct'])
 
 export function generateProjectId(): string {
   return `prj_${randomBytes(6).toString('hex')}`
@@ -69,6 +70,19 @@ export function validateProjects(
     if (!PROJECT_KINDS.has(kind)) throw new Error(`project ${name}: kind must be local or git`)
     const branch =
       typeof raw.branch === 'string' && raw.branch.trim() ? raw.branch.trim() : undefined
+    const rawIsolation =
+      typeof raw.isolation === 'string' && raw.isolation.trim() ? raw.isolation.trim() : undefined
+    if (rawIsolation !== undefined && !PROJECT_ISOLATIONS.has(rawIsolation)) {
+      throw new Error(`project ${name}: isolation must be worktree or direct`)
+    }
+    const isolation = rawIsolation as ProjectConfig['isolation']
+    const baseBranch =
+      typeof raw.baseBranch === 'string' && raw.baseBranch.trim()
+        ? raw.baseBranch.trim()
+        : undefined
+    if (baseBranch?.startsWith('-')) {
+      throw new Error(`project ${name}: baseBranch must not start with -`)
+    }
     const ownerRole =
       typeof raw.ownerRole === 'string' && raw.ownerRole.trim() ? raw.ownerRole.trim() : undefined
     const description =
@@ -93,6 +107,8 @@ export function validateProjects(
       name,
       kind: kind as ProjectConfig['kind'],
       ...(kind === 'local' ? { path } : { gitUrl, ...(branch ? { branch } : {}) }),
+      ...(isolation ? { isolation } : {}),
+      ...(baseBranch ? { baseBranch } : {}),
       ...(ownerRole ? { ownerRole } : {}),
       ...(description ? { description } : {}),
     }
@@ -101,13 +117,21 @@ export function validateProjects(
 
 export function projectWorkspaceOf(project: ProjectConfig): ProjectWorkspace {
   if (project.kind === 'local') {
-    return { kind: 'local', name: project.name, path: project.path! }
+    return {
+      kind: 'local',
+      name: project.name,
+      path: project.path!,
+      ...(project.isolation ? { isolation: project.isolation } : {}),
+      ...(project.baseBranch ? { baseBranch: project.baseBranch } : {}),
+    }
   }
   return {
     kind: 'git',
     name: project.name,
     gitUrl: project.gitUrl!,
     ...(project.branch ? { branch: project.branch } : {}),
+    ...(project.isolation ? { isolation: project.isolation } : {}),
+    ...(project.baseBranch ? { baseBranch: project.baseBranch } : {}),
   }
 }
 
