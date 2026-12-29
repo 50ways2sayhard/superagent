@@ -1,6 +1,7 @@
 import 'dart:ui' show CheckedState;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -327,12 +328,32 @@ void main() {
             findsNothing,
           );
 
-          // Outer card button exposes an accessible name without duplicating
-          // descendant text (explicitChildNodes keeps children separate).
+          // Outer card button exposes the title as its single accessible name,
+          // while descendant nodes carry metadata without repeating the title.
           final cardSem = tester.getSemantics(
             find.byKey(const Key('shell.board.card.T-10')),
           );
           expect(cardSem.label, 'Alpha task');
+          final descendantLabels = <String>[];
+          void collectDescendantLabels(SemanticsNode node) {
+            node.visitChildren((child) {
+              if (child.label.isNotEmpty) {
+                descendantLabels.add(child.label);
+              }
+              collectDescendantLabels(child);
+              return true;
+            });
+          }
+
+          collectDescendantLabels(cardSem);
+          expect(descendantLabels, isNotEmpty);
+          for (final label in descendantLabels) {
+            expect(label, isNot(contains('Alpha task')));
+          }
+          expect(
+            descendantLabels.any((label) => label.contains('alpha')),
+            isTrue,
+          );
 
           // Hover card T-10 to reveal checkbox without shifting title layout
           final mouse = await tester.createGesture(

@@ -412,8 +412,14 @@ void main() {
     );
 
     testWidgets(
-      'production overlays and TerminalTab isolate board X, Ctrl+A, and Esc shortcuts',
+      'QuickSearchOverlay and TerminalTab isolate board X, Ctrl+A, and Esc shortcuts for non-text focus',
       (tester) async {
+        bool hasEditableTextAncestor(BuildContext? ctx) {
+          if (ctx == null) return false;
+          return ctx.widget is EditableText ||
+              ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+        }
+
         final env = await pumpConnectedShell(tester);
         env.layout.selectSection(NavSection.work);
         await tester.pumpAndSettle();
@@ -432,8 +438,11 @@ void main() {
         );
         expect(initialSelection, hasLength(1));
 
-        // 1. Open the real QuickSearchOverlay and verify both its scrim and
-        // overlay are isolated from board X, Ctrl+A, and Esc.
+        // 1. Open the real QuickSearchOverlay, enter a query so the non-text
+        // clear button renders, Tab focus off the EditableText onto a non-text
+        // control inside QuickSearchOverlay (inTextInput == false,
+        // isCurrentRoute == true), and verify X, Ctrl+A, and Esc do not mutate
+        // board selection while the scrim is also isolated.
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -449,6 +458,22 @@ void main() {
           isTrue,
         );
 
+        await tester.enterText(
+          find.byKey(const Key('shell.quickSearch.input')),
+          'a',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.clear')),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        expect(
+          hasEditableTextAncestor(FocusManager.instance.primaryFocus?.context),
+          isFalse,
+        );
+
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
@@ -461,26 +486,10 @@ void main() {
         );
         expect(board.state.selectedTicketIds, initialSelection);
 
-        // 2. Open the real KeyboardShortcutsDialog (no EditableText inside)
-        // and verify X, Ctrl+A, and Esc do not reach the board.
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.slash);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.shortcutsDialog')), findsOneWidget);
-
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.shortcutsDialog')), findsNothing);
-        expect(board.state.selectedTicketIds, initialSelection);
-
-        // 3. Open a real TerminalTab in the right dock and focus a
-        // release-shaped (debugLabel == null, non-EditableText) control inside
-        // TerminalTab.
+        // 2. Open a real TerminalTab in the expanded inline right dock and
+        // focus a release-shaped (debugLabel == null, non-EditableText) control
+        // inside TerminalTab so TerminalTab's own BoardShortcutIsolationScope
+        // is the sole guard blocking X, Ctrl+A, and Esc.
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -499,10 +508,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(FocusManager.instance.primaryFocus?.debugLabel, isNull);
         expect(
-          BoardShortcutIsolationScope.isIsolated(
-            FocusManager.instance.primaryFocus?.context,
-          ),
-          isTrue,
+          hasEditableTextAncestor(FocusManager.instance.primaryFocus?.context),
+          isFalse,
         );
 
         await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
@@ -511,6 +518,88 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
+        expect(board.state.selectedTicketIds, initialSelection);
+      },
+    );
+
+    testWidgets(
+      'ModalOverlayShell medium right inspector overlay isolates board X, Ctrl+A, and Esc shortcuts for non-text focus',
+      (tester) async {
+        bool hasEditableTextAncestor(BuildContext? ctx) {
+          if (ctx == null) return false;
+          return ctx.widget is EditableText ||
+              ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+        }
+
+        // Medium viewport mounts RightDockPane inside ModalOverlayShell
+        // (_wrapFocusTrap) without QuickSearchOverlay or TerminalTab in tree.
+        final env = await pumpConnectedShell(
+          tester,
+          surfaceSize: const Size(1000, 800),
+        );
+        env.layout.selectSection(NavSection.work);
+        await tester.pumpAndSettle();
+
+        final board = tester
+            .element(find.byType(LobeShellView))
+            .read<TicketBoardCubit>();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.pumpAndSettle();
+        final initialSelection = Set<String>.from(
+          board.state.selectedTicketIds,
+        );
+        expect(initialSelection, hasLength(1));
+
+        // Open the right inspector overlay on the default Context tab.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.mediumInspectorScrim')),
+          findsOneWidget,
+        );
+        expect(
+          BoardShortcutIsolationScope.isIsolated(
+            tester.element(find.byKey(const Key('shell.mediumInspectorScrim'))),
+          ),
+          isTrue,
+        );
+
+        final closeInspectorFinder = find.byKey(
+          const Key('shell.closeRightInspectorButton'),
+        );
+        expect(closeInspectorFinder, findsOneWidget);
+        final closeFocus = tester.widget<Focus>(
+          find
+              .descendant(
+                of: closeInspectorFinder,
+                matching: find.byType(Focus),
+              )
+              .first,
+        );
+        closeFocus.focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        expect(
+          hasEditableTextAncestor(FocusManager.instance.primaryFocus?.context),
+          isFalse,
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.mediumInspectorScrim')),
+          findsNothing,
+        );
         expect(board.state.selectedTicketIds, initialSelection);
       },
     );

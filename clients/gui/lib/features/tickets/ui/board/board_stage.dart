@@ -1794,15 +1794,17 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            ticket.displayTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.typography.body.sm.copyWith(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              height: 1.35,
-                              color: tokens.textPrimary,
+                          child: ExcludeSemantics(
+                            child: Text(
+                              ticket.displayTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.typography.body.sm.copyWith(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.35,
+                                color: tokens.textPrimary,
+                              ),
                             ),
                           ),
                         ),
