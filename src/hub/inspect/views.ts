@@ -118,6 +118,7 @@ export interface TicketView {
   planStepId?: number
   createdAt?: number
   updatedAt?: number
+  lastActiveAt?: number
   snoozedUntil?: number
   follows: { url: string; closed: boolean }[]
   ended: { reason: string } | null
@@ -438,6 +439,7 @@ function ticketRowToView(
     latestJournalAt ?? 0,
     archivedParsed?.at ?? 0,
   )
+  const lastActiveAt = latestJournalAt ?? r.createdAt
   const snoozedUntil = activeSnoozes
     ? activeSnoozes.get(`ticket:${r.id}`)
     : activeSnoozeUntil(c.db, c.now(), 'ticket', r.id)
@@ -467,6 +469,7 @@ function ticketRowToView(
     ...(typeof r.planStepId === 'number' ? { planStepId: r.planStepId } : {}),
     createdAt: r.createdAt,
     updatedAt,
+    lastActiveAt,
     ...(typeof snoozedUntil === 'number' ? { snoozedUntil } : {}),
     follows,
     ended: r.ended ? JSON.parse(r.ended) : null,

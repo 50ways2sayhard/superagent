@@ -48,7 +48,7 @@ import { FEEDBACK_LABELS, type FeedbackLabel } from '../inspect/replay.ts'
 import { analyzeRunArchive } from '../inspect/run-analysis.ts'
 import { buildL0Brief, readTicketDelta } from '../inspect/brief.ts'
 import { activeSnoozeMap } from '../services/snooze.ts'
-import type { TicketView } from '../inspect/views.ts'
+import type { TicketFilter, TicketView } from '../inspect/views.ts'
 import type { MainSessionModel } from '../session/main-session.ts'
 import { paused } from '../services/pause.ts'
 import {
@@ -85,7 +85,6 @@ import type { ModelCatalog } from '../../config/models.ts'
 import { listRecentAssignmentsForTicket } from '../repos/assignments.ts'
 import { getDeadEffectById, getDeadOutboxById, listSentOutboxForTicket } from '../repos/effects.ts'
 import {
-  getTicketLastActiveAt,
   getTicketPlacementRaw,
   listClientSubscribedThreads,
   listRecentTicketInputs,
@@ -660,7 +659,7 @@ function clamp(n: number | undefined, fallback: number, min: number, max: number
 function allowedFileRootsFor(
   c: Ctx,
   caller: Pick<ControlCaller, 'login' | 'admin'>,
-  allTickets: TicketView[],
+  visibleTickets: TicketView[],
 ): string[] {
   const roots = new Set<string>()
   for (const p of c.projects) {
@@ -675,8 +674,8 @@ function allowedFileRootsFor(
     if (caller.admin) {
       roots.add(scratchRoot)
     } else {
-      for (const t of allTickets) {
-        if (!t.project && canAccessTicket(c.db, t.id, caller)) {
+      for (const t of visibleTickets) {
+        if (!t.project) {
           roots.add(join(scratchRoot, t.shortName))
         }
       }
@@ -766,8 +765,8 @@ function matchesPhaseGroup(
   return true
 }
 
-function ticketLastActiveAt(c: Ctx, ticketId: string): number {
-  return getTicketLastActiveAt(c.db, ticketId)
+function ticketLastActiveMs(t: TicketView): number {
+  return t.lastActiveAt ?? t.createdAt ?? 0
 }
 
 function summarizeTicket(t: TicketView, lastActiveAt?: number) {
@@ -873,6 +872,18 @@ function inferProviderKind(
 export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
   const authorize: ControlEngine['authorize'] = (triggerId, opts) =>
     authorizeControlTrigger(c.db, triggerId, opts)
+
+  const listVisibleTickets = (
+    caller: Pick<ControlCaller, 'login' | 'admin'>,
+    opts?: Omit<TicketFilter, 'initiator'>,
+  ): TicketView[] => {
+    if (caller.admin) {
+      return deps.inspect.tickets(opts)
+    }
+    const login = caller.login.trim()
+    if (!login) return []
+    return deps.inspect.tickets({ ...opts, initiator: login })
+  }
 
   const currentDomainHash = (domain: string, payload?: Record<string, unknown>): string | null => {
     if (domain === 'projects') return computeBaseHash(c.projects)
@@ -2561,9 +2572,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         })
       }
 
-      const allTickets = deps.inspect
-        .tickets(args.action === 'get' ? { includeArchived: true } : undefined)
-        .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+      const allTickets = listVisibleTickets(
+        auth.caller,
+        args.action === 'get' ? { includeArchived: true } : undefined,
+      )
       const allPlans = listPlans(c, { includeArchived: false })
 
       if (args.action === 'list') {
@@ -2600,7 +2612,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
 
       const matchingTickets = allTickets
         .filter((t) => t.project === proj.name || (proj.id && t.projectId === proj.id))
-        .sort((a, b) => ticketLastActiveAt(c, b.id) - ticketLastActiveAt(c, a.id))
+        .sort((a, b) => ticketLastActiveMs(b) - ticketLastActiveMs(a))
       const matchingPlans = allPlans.filter(
         (pl) => pl.project === proj.name || (proj.id && pl.projectId === proj.id),
       )
@@ -2910,9 +2922,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         })
       }
 
-      const activeTickets = deps.inspect
-        .tickets()
-        .filter((t) => isTicketActive(t) && canAccessTicket(c.db, t.id, auth.caller))
+      const activeTickets = listVisibleTickets(auth.caller).filter(isTicketActive)
 
       if (args.action === 'list') {
         const roles = c.roles.map((r) => ({
@@ -4098,9 +4108,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const limit = clamp(args.limit, 15, 1, MAX_LIST_LIMIT)
 
         const includeArchived = group === 'all' || group === 'archived'
-        const matched = deps.inspect
-          .tickets(includeArchived ? { includeArchived: true } : undefined)
-          .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+        const matched = listVisibleTickets(
+          auth.caller,
+          includeArchived ? { includeArchived: true } : undefined,
+        )
           .filter((t) => matchesPhaseGroup(t, group))
           .filter((t) => {
             if (!projectFilter) return true
@@ -4110,7 +4121,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           })
           .filter((t) => (!roleFilter ? true : t.role?.toLowerCase() === roleFilter))
           .filter((t) => (args.planId !== undefined ? t.planId === args.planId : true))
-          .map((t) => ({ ticket: t, lastActiveAt: ticketLastActiveAt(c, t.id) }))
+          .map((t) => ({ ticket: t, lastActiveAt: ticketLastActiveMs(t) }))
           .filter(({ lastActiveAt }) => {
             if (args.sinceMs !== undefined && lastActiveAt < args.sinceMs) return false
             if (args.untilMs !== undefined && lastActiveAt > args.untilMs) return false
@@ -4345,7 +4356,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
 
       return {
         ok: true,
-        ticket: summarizeTicket(ticket, ticketLastActiveAt(c, ticket.id)),
+        ticket: summarizeTicket(ticket, ticketLastActiveMs(ticket)),
         why: whyView,
         usage: usageView,
         traceTotal: traceView.entries.length,
@@ -4361,18 +4372,19 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       if (args.action === 'overview') {
         const st = deps.inspect.status()
         const p = paused(c.db)
-        const visibleTickets = deps.inspect
-          .tickets({ includeArchived: true })
-          .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+        const visibleTickets = listVisibleTickets(auth.caller, { includeArchived: true })
         const working = visibleTickets
           .filter((t) => t.phase === 'working' || t.phase === 'working/queued')
-          .map((t) => summarizeTicket(t, ticketLastActiveAt(c, t.id)))
+          .map((t) => summarizeTicket(t, ticketLastActiveMs(t)))
         const needsPerson = visibleTickets
           .filter((t) => t.phase.startsWith('person/'))
-          .map((t) => summarizeTicket(t, ticketLastActiveAt(c, t.id)))
+          .map((t) => summarizeTicket(t, ticketLastActiveMs(t)))
+        const visibleTicketIds = auth.caller.admin
+          ? undefined
+          : new Set(visibleTickets.map((t) => t.id))
         const healthItems = st.items.filter((item) => {
-          if (!item.ticketId) return true
-          return canAccessTicket(c.db, item.ticketId, auth.caller)
+          if (!item.ticketId || auth.caller.admin) return true
+          return visibleTicketIds!.has(item.ticketId)
         })
         const cronJobs = deps.listCronJobs()
 
@@ -4409,9 +4421,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const rawUsage = deps.inspect.usage()
         const projectFilter = stripAt(args.project)?.toLowerCase()
         const visibleIds = new Set(
-          deps.inspect
-            .tickets({ includeArchived: true })
-            .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+          listVisibleTickets(auth.caller, { includeArchived: true })
             .filter((t) =>
               !projectFilter
                 ? true
@@ -4803,8 +4813,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const auth = authorize(triggerId)
       if (!auth.ok) return { ...auth }
 
-      const allTickets = deps.inspect.tickets({ includeArchived: true })
-      const allowedRoots = allowedFileRootsFor(c, auth.caller, allTickets)
+      const visibleTickets = listVisibleTickets(auth.caller, { includeArchived: true })
+      const allowedRoots = allowedFileRootsFor(c, auth.caller, visibleTickets)
 
       if (args.action === 'search') {
         const limit = clamp(args.limit, 20, 1, MAX_LIST_LIMIT)
@@ -4922,8 +4932,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const auth = authorize(triggerId)
       if (!auth.ok) return { ...auth }
 
-      const allTickets = deps.inspect.tickets({ includeArchived: true })
-      const allowedRoots = allowedFileRootsFor(c, auth.caller, allTickets)
+      const visibleTickets = listVisibleTickets(auth.caller, { includeArchived: true })
+      const allowedRoots = allowedFileRootsFor(c, auth.caller, visibleTickets)
 
       const emit = (
         kind: UiActionKind,
