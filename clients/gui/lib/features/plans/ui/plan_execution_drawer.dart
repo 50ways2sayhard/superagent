@@ -7,6 +7,8 @@ import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/status_indicators.dart';
+import '../../shell/state/shell_layout_cubit.dart';
+import '../../shell/ui/ui_action_coordinator.dart';
 import '../../tickets/ui/inspector/artifact_detail_dialog.dart';
 
 /// Inline collapsible side drawer (docked when available pane width >= 940px,
@@ -125,6 +127,42 @@ class _PlanExecutionDrawerState extends State<PlanExecutionDrawer> {
               padding: const EdgeInsets.all(12),
               children: [
                 // Core Artifacts section
+                if (plan.diffTargets.isNotEmpty) ...[
+                  FButton(
+                    key: const Key('plans.detail.openAllDiffs'),
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    prefix: const Icon(FLucideIcons.fileDiff, size: 13),
+                    onPress: () {
+                      final width = MediaQuery.sizeOf(context).width;
+                      UiActionCoordinator.dispatch(
+                        context,
+                        UiActionEvent(
+                          actionId: 'plan-diff-${plan.id}',
+                          kind: 'open_diff',
+                          label: plan.diffTargets.length > 1
+                              ? 'Diff (${plan.diffTargets.length} 个仓库)'
+                              : 'Diff · ${plan.diffTargets.first.displayName}',
+                          at: DateTime.now().millisecondsSinceEpoch,
+                          payload: {
+                            'targets': plan.diffTargets
+                                .map((t) => t.toJson())
+                                .toList(),
+                            'rootPath': plan.diffTargets.first.repoPath,
+                            'planId': plan.id,
+                          },
+                        ),
+                        sizeClass: WindowSizeClass.fromWidth(width),
+                      );
+                    },
+                    child: Text(
+                      plan.diffTargets.length > 1
+                          ? '查看全部变更 (${plan.diffTargets.length} 仓库)'
+                          : '查看变更 · ${plan.diffTargets.first.displayName}',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(

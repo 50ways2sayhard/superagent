@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -8,6 +9,7 @@ import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../executors/executor_editor_card.dart';
+import '../shared/governance_unsaved_guard.dart';
 import 'mcp_form_helpers.dart';
 import 'mcp_form_sections.dart';
 import 'watches_summary_card.dart';
@@ -44,6 +46,10 @@ class McpDetailView extends StatefulWidget {
   final IntegrationView integration;
   final bool isAdmin;
   final bool isBusy;
+  final int? saveSuccessNonce;
+  final int? saveErrorNonce;
+  final String? lastSaveAction;
+  final String? lastSaveTargetId;
   final String? saveError;
   final String? saveErrorAction;
   final VoidCallback? onClearSaveError;
@@ -64,6 +70,10 @@ class McpDetailView extends StatefulWidget {
     required this.integration,
     required this.isAdmin,
     required this.isBusy,
+    this.saveSuccessNonce,
+    this.saveErrorNonce,
+    this.lastSaveAction,
+    this.lastSaveTargetId,
     this.saveError,
     this.saveErrorAction,
     this.onClearSaveError,
@@ -102,9 +112,16 @@ class _McpDetailViewState extends State<McpDetailView> {
   bool _toolsExpanded = false;
   bool _testedHere = false;
   bool _reloadOnNextUpdate = false;
+  bool _confirmingDiscard = false;
+  int? _saveStartSuccessNonce;
+  int? _saveStartErrorNonce;
   String? _formError;
+  late _McpFormSnapshot _baselineSnapshot;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
 
   static const int _collapsedToolLimit = 12;
+
+  bool _checkDirty() => _isDirty;
 
   @override
   void initState() {
@@ -113,33 +130,104 @@ class _McpDetailViewState extends State<McpDetailView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的 MCP 设置？',
+        description: '当前 MCP 服务有尚未保存的更改，离开后将丢失。',
+      );
+    }
+  }
+
+  bool get _useScopedSaveNonces =>
+      widget.saveSuccessNonce != null || widget.saveErrorNonce != null;
+
+  bool _matchesSaveMutation() {
+    return widget.lastSaveAction == 'integration.save' &&
+        widget.lastSaveTargetId == widget.integration.id;
+  }
+
+  @override
   void didUpdateWidget(covariant McpDetailView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final changedId = oldWidget.integration.id != widget.integration.id;
-    final savedSnapshotUpdated =
-        _reloadOnNextUpdate &&
-        (oldWidget.integration.settings != widget.integration.settings ||
-            oldWidget.integration.secretStatus !=
-                widget.integration.secretStatus ||
-            oldWidget.integration.name != widget.integration.name);
-    if (changedId || savedSnapshotUpdated) {
-      if (changedId) {
-        _testedHere = false;
-        _toolsExpanded = false;
-      }
+    if (changedId) {
+      _testedHere = false;
+      _toolsExpanded = false;
       _reloadOnNextUpdate = false;
+      _saveStartSuccessNonce = null;
+      _saveStartErrorNonce = null;
       _formError = null;
       _loadFromIntegration(widget.integration);
-    } else if (_reloadOnNextUpdate &&
-        !widget.isBusy &&
-        widget.saveError != null) {
-      // Preserve unsaved user edits when a Hub save RPC fails.
+      return;
+    }
+    if (!_reloadOnNextUpdate) return;
+
+    if (_useScopedSaveNonces) {
+      final successNonce = widget.saveSuccessNonce;
+      final successAdvanced =
+          _saveStartSuccessNonce != null &&
+          successNonce != null &&
+          successNonce > _saveStartSuccessNonce!;
+      if (successAdvanced) {
+        if (_matchesSaveMutation()) {
+          _reloadOnNextUpdate = false;
+          _saveStartSuccessNonce = null;
+          _saveStartErrorNonce = null;
+          _formError = null;
+          _loadFromIntegration(widget.integration);
+        } else {
+          _saveStartSuccessNonce = successNonce;
+        }
+        return;
+      }
+
+      final errorNonce = widget.saveErrorNonce;
+      final errorAdvanced =
+          _saveStartErrorNonce != null &&
+          errorNonce != null &&
+          errorNonce > _saveStartErrorNonce!;
+      if (errorAdvanced) {
+        if (_matchesSaveMutation()) {
+          // Preserve unsaved user edits when a Hub save RPC fails (including
+          // repeated offline failures with the same error string).
+          _reloadOnNextUpdate = false;
+          _saveStartSuccessNonce = null;
+          _saveStartErrorNonce = null;
+        } else {
+          _saveStartErrorNonce = errorNonce;
+        }
+      }
+      return;
+    }
+
+    // Fallback for standalone widget tests that update integration/saveError
+    // directly without passing GovernanceBloc nonces.
+    if (oldWidget.integration.settings != widget.integration.settings ||
+        oldWidget.integration.secretStatus != widget.integration.secretStatus ||
+        oldWidget.integration.name != widget.integration.name) {
       _reloadOnNextUpdate = false;
+      _saveStartSuccessNonce = null;
+      _saveStartErrorNonce = null;
+      _formError = null;
+      _loadFromIntegration(widget.integration);
+    } else if (!widget.isBusy &&
+        widget.saveError != null &&
+        (oldWidget.isBusy || oldWidget.saveError != widget.saveError)) {
+      _reloadOnNextUpdate = false;
+      _saveStartSuccessNonce = null;
+      _saveStartErrorNonce = null;
     }
   }
 
   @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _nameCtrl.dispose();
     _commandCtrl.dispose();
     _argsCtrl.dispose();
@@ -176,6 +264,60 @@ class _McpDetailViewState extends State<McpDetailView> {
 
     populateMcpKvRows(_envRows, 'env', item);
     populateMcpKvRows(_headerRows, 'headers', item);
+    _baselineSnapshot = _currentSnapshot();
+  }
+
+  _McpFormSnapshot _currentSnapshot() {
+    return _McpFormSnapshot(
+      name: _nameCtrl.text.trim(),
+      transport: _transport,
+      accessMode: _accessMode,
+      command: _commandCtrl.text.trim(),
+      args: parseExecutorArgs(_argsCtrl.text),
+      url: _urlCtrl.text.trim(),
+      envRows: [
+        for (final r in _envRows)
+          (r.keyCtrl.text.trim(), r.valueCtrl.text.trim(), r.originalSavedKey),
+      ],
+      headerRows: [
+        for (final r in _headerRows)
+          (r.keyCtrl.text.trim(), r.valueCtrl.text.trim(), r.originalSavedKey),
+      ],
+      clearSecrets: _clearSecrets.toSet(),
+      allowedTools: splitIntegrationList(_allowedToolsCtrl.text),
+      blockedTools: splitIntegrationList(_blockedToolsCtrl.text),
+      timeout: _timeoutCtrl.text.trim(),
+    );
+  }
+
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
+
+  Future<void> _handleBack() async {
+    if (_isDirty) {
+      final registry = _dirtyRegistry;
+      bool discard;
+      if (registry != null) {
+        discard = await registry.confirmDiscardIfDirty(
+          context,
+          title: '放弃未保存的 MCP 设置？',
+          description: '当前 MCP 服务有尚未保存的更改，返回列表后将丢失。',
+        );
+      } else {
+        if (_confirmingDiscard) return;
+        _confirmingDiscard = true;
+        try {
+          discard = await confirmDiscardGovernanceChanges(
+            context,
+            title: '放弃未保存的 MCP 设置？',
+            description: '当前 MCP 服务有尚未保存的更改，返回列表后将丢失。',
+          );
+        } finally {
+          _confirmingDiscard = false;
+        }
+      }
+      if (!discard || !mounted) return;
+    }
+    widget.onBack();
   }
 
   void _addKvRow(List<McpKvRow> rows) {
@@ -239,6 +381,8 @@ class _McpDetailViewState extends State<McpDetailView> {
     setState(() {
       _formError = null;
       _reloadOnNextUpdate = true;
+      _saveStartSuccessNonce = widget.saveSuccessNonce;
+      _saveStartErrorNonce = widget.saveErrorNonce;
     });
     widget.onSave(
       widget.integration.copyWith(name: name, settings: settings),
@@ -350,7 +494,7 @@ class _McpDetailViewState extends State<McpDetailView> {
               variant: FButtonVariant.ghost,
               size: FButtonSizeVariant.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: widget.onBack,
+              onPress: _handleBack,
               prefix: const Icon(FLucideIcons.chevronLeft, size: 14),
               child: const Text('MCP 工具'),
             ),
@@ -829,4 +973,67 @@ class _McpDetailViewState extends State<McpDetailView> {
       ],
     );
   }
+}
+
+class _McpFormSnapshot {
+  final String name;
+  final String transport;
+  final String accessMode;
+  final String command;
+  final List<String> args;
+  final String url;
+  final List<(String, String, String?)> envRows;
+  final List<(String, String, String?)> headerRows;
+  final Set<String> clearSecrets;
+  final List<String> allowedTools;
+  final List<String> blockedTools;
+  final String timeout;
+
+  const _McpFormSnapshot({
+    required this.name,
+    required this.transport,
+    required this.accessMode,
+    required this.command,
+    required this.args,
+    required this.url,
+    required this.envRows,
+    required this.headerRows,
+    required this.clearSecrets,
+    required this.allowedTools,
+    required this.blockedTools,
+    required this.timeout,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _McpFormSnapshot &&
+          name == other.name &&
+          transport == other.transport &&
+          accessMode == other.accessMode &&
+          command == other.command &&
+          listEquals(args, other.args) &&
+          url == other.url &&
+          listEquals(envRows, other.envRows) &&
+          listEquals(headerRows, other.headerRows) &&
+          setEquals(clearSecrets, other.clearSecrets) &&
+          listEquals(allowedTools, other.allowedTools) &&
+          listEquals(blockedTools, other.blockedTools) &&
+          timeout == other.timeout;
+
+  @override
+  int get hashCode => Object.hash(
+    name,
+    transport,
+    accessMode,
+    command,
+    Object.hashAll(args),
+    url,
+    Object.hashAll(envRows),
+    Object.hashAll(headerRows),
+    Object.hashAllUnordered(clearSecrets),
+    Object.hashAll(allowedTools),
+    Object.hashAll(blockedTools),
+    timeout,
+  );
 }

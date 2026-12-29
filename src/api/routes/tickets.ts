@@ -18,6 +18,7 @@ const VALID_DELIVERABLE_KINDS = new Set<DeliverableViewKind>([
   'summary',
   'plan_doc',
   'pr',
+  'diff',
   'document',
   'report',
   'handoff',
