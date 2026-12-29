@@ -4,6 +4,7 @@
 import { arr, bool, num, obj, oneOf, opt, str } from '@earendil-works/pi-schema'
 import { defineTool } from '@earendil-works/pi-durable'
 import type { SessionEngine } from '../../../hub/session/types.ts'
+import { HOOK_COMMAND_CONTRACT_BRIEF } from '../shared/hook-contract.ts'
 
 export const CONTROL_TOOL_NAMES: ReadonlySet<string> = new Set([
   'sa_projects',
@@ -272,8 +273,7 @@ export function createControlTools(engine: SessionEngine) {
 
   const saHooks = defineTool({
     name: 'sa_hooks',
-    description:
-      'Inspect or manage global/project Lifecycle Hooks (`hooks.yaml`): `list`, `runs`, `run_log`, `upsert` (ALWAYS requires admin confirmation card), `delete` (ALWAYS requires admin confirmation card), or `retry` (ALWAYS requires admin confirmation card). All writes require admin and never auto-apply.',
+    description: `Inspect or manage global/project Lifecycle Hooks (\`hooks.yaml\`): \`list\`, \`runs\`, \`run_log\`, \`upsert\` (ALWAYS requires admin confirmation card), \`delete\` (ALWAYS requires admin confirmation card), or \`retry\` (ALWAYS requires admin confirmation card). All writes require admin and never auto-apply. ${HOOK_COMMAND_CONTRACT_BRIEF}`,
     parameters: obj({
       triggerId: str(),
       action: oneOf(['list', 'upsert', 'delete', 'runs', 'run_log', 'retry'] as const),
@@ -286,7 +286,12 @@ export function createControlTools(engine: SessionEngine) {
       projectId: opt(str()),
       on: opt(arr(oneOf(['plan.completed', 'plan.cancelled'] as const))),
       priority: opt(num()),
-      command: opt(str()),
+      command: opt(
+        str({
+          description:
+            'Concise single-line POSIX /bin/sh command invoking a project script (avoid multi-line inline bash 4 scripts).',
+        }),
+      ),
       cwd: opt(str()),
       timeoutMs: opt(num()),
       visibility: opt(oneOf(['silent', 'summary', 'on_failure'] as const)),

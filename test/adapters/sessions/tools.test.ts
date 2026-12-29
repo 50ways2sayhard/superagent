@@ -115,13 +115,26 @@ test('orchestrator prompt documents lifecycle hooks, sa_hooks, and PlanSession h
   assert.ok(CONTROL_TOOL_NAMES.has('sa_hooks'))
   assert.match(CONTROL_PROMPT_TEXT, /sa_hooks/)
   const tools = createControlTools({} as SessionEngine)
-  assert.ok(
-    tools.some((t) => t.name === 'sa_hooks'),
-    'createControlTools must include sa_hooks',
-  )
+  const hooksTool = tools.find((t) => t.name === 'sa_hooks')
+  assert.ok(hooksTool, 'createControlTools must include sa_hooks')
+  assert.match(hooksTool.description, /\/bin\/sh -c/)
+  assert.match(hooksTool.description, /SA_HOOK_CONTEXT_FILE/)
   const uiTool = tools.find((t) => t.name === 'sa_ui')
   assert.ok(uiTool)
   assert.match(uiTool.description, /hooks/)
+
+  const planBase =
+    planPromptSections({ planId: 3, isReadOnly: true }).stable.find((s) => s.id === 'base')?.text ??
+    ''
+  for (const promptText of [orch, planBase]) {
+    assert.match(promptText, /\/bin\/sh -c/)
+    assert.match(promptText, /SA_HOOK_CONTEXT_FILE/)
+    assert.match(promptText, /SA_VAR_<KEY>/)
+    assert.match(promptText, /tickets/)
+    assert.match(promptText, /plan: \{/)
+    assert.match(promptText, /mapfile/)
+    assert.match(promptText, /multi-line inline scripts/i)
+  }
 })
 
 test('superagent state bash guard blocks hooks.yaml', () => {
