@@ -5,7 +5,12 @@ import { expandHome } from '../../config/path.ts'
 import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
 import type { CronJob } from '../../config/cron.ts'
 import type { ModelCatalog } from '../../config/models.ts'
-import { parseThinkingLevel, type ProfileInfo } from '../../protocol/assignment.ts'
+import {
+  parsePermissionMode,
+  parseSandboxPolicy,
+  parseThinkingLevel,
+  type ProfileInfo,
+} from '../../protocol/assignment.ts'
 import type { MainSessionModel } from '../../hub/session/main-session.ts'
 import type { ControlConfirmMode } from '../../hub/control/proposals.ts'
 import { fail, requireNonEmpty, type ClientApiDeps, type RouteDef } from './types.ts'
@@ -44,6 +49,8 @@ function serializeProfiles(profiles: ProfileInfo[], capabilityClasses?: string[]
       ...(p.capabilities?.length ? { capabilities: p.capabilities } : {}),
       ...(p.model ? { model: p.model } : {}),
       ...(p.effort ? { effort: p.effort } : {}),
+      ...(p.permissionMode ? { permissionMode: p.permissionMode } : {}),
+      ...(p.sandboxPolicy ? { sandboxPolicy: p.sandboxPolicy } : {}),
       ...(p.bin ? { bin: p.bin } : {}),
       ...(p.args?.length ? { args: p.args } : {}),
       ...(p.piProvider ? { piProvider: p.piProvider } : {}),
@@ -53,6 +60,7 @@ function serializeProfiles(profiles: ProfileInfo[], capabilityClasses?: string[]
 }
 
 function parseProfileInput(raw: any): ProfileInfo {
+  const agent = typeof raw?.agent === 'string' ? raw.agent.trim() : ''
   const providerName =
     typeof (raw?.provider?.name ?? raw?.providerName) === 'string'
       ? String(raw?.provider?.name ?? raw?.providerName).trim()
@@ -72,6 +80,16 @@ function parseProfileInput(raw: any): ProfileInfo {
     raw?.effort ?? raw?.thinkingLevel ?? raw?.thinking_level,
     'effort',
   )
+  const permissionMode = parsePermissionMode(
+    raw?.permissionMode ?? raw?.permission_mode,
+    'permissionMode',
+    agent || undefined,
+  )
+  const sandboxPolicy = parseSandboxPolicy(
+    raw?.sandboxPolicy ?? raw?.sandbox_policy,
+    'sandboxPolicy',
+    agent || undefined,
+  )
   const bin = typeof raw?.bin === 'string' && raw.bin.trim() ? raw.bin.trim() : undefined
   const args = Array.isArray(raw?.args)
     ? raw.args.map((a: unknown) => String(a)).filter((a: string) => a.length > 0)
@@ -81,12 +99,14 @@ function parseProfileInput(raw: any): ProfileInfo {
     typeof rawPiProvider === 'string' && rawPiProvider.trim() ? rawPiProvider.trim() : undefined
   return {
     id: typeof raw?.id === 'string' ? raw.id.trim() : '',
-    agent: typeof raw?.agent === 'string' ? raw.agent.trim() : '',
+    agent,
     provider: { name: providerName, kind: providerKind },
     satisfies,
     ...(capabilities?.length ? { capabilities } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(effort !== undefined ? { effort } : {}),
+    ...(permissionMode !== undefined ? { permissionMode } : {}),
+    ...(sandboxPolicy !== undefined ? { sandboxPolicy } : {}),
     ...(bin !== undefined ? { bin } : {}),
     ...(args?.length ? { args } : {}),
     ...(piProvider !== undefined ? { piProvider } : {}),
