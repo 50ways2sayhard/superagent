@@ -2658,6 +2658,197 @@ void main() {
       },
     );
 
+    testWidgets(
+      'HookEditorDialog preserves in-flight test and test result when focusing or moving selection without editing text',
+      (tester) async {
+        final fake = FakeTransport();
+        fake.currentProjects = const [
+          ProjectView(
+            id: 'prj_1',
+            name: 'driver',
+            kind: 'local',
+            path: '/workspace/superagent-core',
+          ),
+        ];
+        fake.currentHooks = [
+          const HookConfigView(
+            id: 'hook-focus',
+            name: 'Hook Focus',
+            enabled: true,
+            scope: 'project',
+            projectId: 'prj_1',
+            project: 'driver',
+            on: ['plan.completed'],
+            action: HookCommandActionView(
+              command: './scripts/check.sh --verbose',
+              cwd: 'project',
+              timeoutMs: 30000,
+            ),
+          ),
+        ];
+        final testCompleter = Completer<HookTestResultView>();
+        fake.onTestHook = ({id, hook, event}) => testCompleter.future;
+
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final scroll = ScrollController();
+
+        tester.view.physicalSize = const Size(1280, 1000);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          scroll.dispose();
+          unawaited(govBloc.close());
+          unawaited(connBloc.close());
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: FTheme(
+              data: systemCjkLightDesktopTheme,
+              child: ActionToastHost(
+                child: MultiBlocProvider(
+                  providers: [
+                    BlocProvider.value(value: connBloc),
+                    BlocProvider.value(value: govBloc),
+                  ],
+                  child: Scaffold(
+                    body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                      builder: (_, conn) =>
+                          BlocBuilder<GovernanceBloc, GovernanceState>(
+                            builder: (_, gov) => HooksStage(
+                              conn: conn,
+                              gov: gov,
+                              scrollController: scroll,
+                            ),
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open HookEditorDialog.
+        await tester.tap(find.text('编辑'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.dialog')), findsOneWidget);
+
+        // 1. Start an in-flight test.
+        await tester.tap(find.byKey(const Key('hooks.editor.test')));
+        await tester.pump();
+        expect(
+          find.byKey(const Key('hooks.editor.testingBanner')),
+          findsOneWidget,
+        );
+
+        // Focusing command field and moving selection without editing text
+        // must NOT cancel the in-flight dry-run test.
+        final commandFieldFinder = find.byKey(
+          const Key('hooks.editor.command'),
+        );
+        await tester.ensureVisible(commandFieldFinder);
+        await tester.pump();
+        final commandEditableFinder = find.descendant(
+          of: commandFieldFinder,
+          matching: find.byType(EditableText),
+        );
+        await tester.tap(commandFieldFinder);
+        await tester.pump();
+        final commandEditable = tester.widget<EditableText>(
+          commandEditableFinder,
+        );
+        expect(commandEditable.focusNode.hasFocus, isTrue);
+        commandEditable.controller.selection = const TextSelection.collapsed(
+          offset: 2,
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('hooks.editor.testingBanner')),
+          findsOneWidget,
+        );
+
+        // Complete the in-flight test and verify result renders.
+        testCompleter.complete(
+          const HookTestResultView(
+            ok: false,
+            hookId: 'hook-focus',
+            hookName: 'Hook Focus',
+            event: 'plan.completed',
+            cwd: '/workspace/superagent-core',
+            status: 'failed',
+            exitCode: 1,
+            durationMs: 42,
+            timedOut: false,
+            stderr: 'lint error on line 12\n',
+            error: 'exited with code 1',
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('hooks.editor.testResult')),
+          findsOneWidget,
+        );
+
+        // 2. Focusing/clicking/moving cursor or selecting text in command or
+        // name fields without changing text must keep testResult visible.
+        await tester.ensureVisible(commandFieldFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(commandFieldFinder);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<EditableText>(commandEditableFinder).focusNode.hasFocus,
+          isTrue,
+        );
+        commandEditable.controller.selection = const TextSelection(
+          baseOffset: 0,
+          extentOffset: 9,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('hooks.editor.testResult')),
+          findsOneWidget,
+        );
+
+        final nameFieldFinder = find.byKey(const Key('hooks.editor.name'));
+        await tester.ensureVisible(nameFieldFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(nameFieldFinder);
+        await tester.pumpAndSettle();
+        final nameEditableFinder = find.descendant(
+          of: nameFieldFinder,
+          matching: find.byType(EditableText),
+        );
+        expect(
+          tester.widget<EditableText>(nameEditableFinder).focusNode.hasFocus,
+          isTrue,
+        );
+        expect(
+          find.byKey(const Key('hooks.editor.testResult')),
+          findsOneWidget,
+        );
+
+        // 3. Actually changing the command text clears the stale test result.
+        await tester.ensureVisible(commandFieldFinder);
+        await tester.pumpAndSettle();
+        await tester.enterText(commandFieldFinder, './scripts/check.sh --fix');
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('hooks.editor.testResult')), findsNothing);
+      },
+    );
+
     testWidgets('HooksStage hides card test button for non-admin users', (
       tester,
     ) async {

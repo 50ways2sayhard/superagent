@@ -91,11 +91,13 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
   late bool _advancedOpen;
   bool _isTesting = false;
   HookTestResultView? _testResult;
+  _HookTestSnapshot? _testedSnapshot;
   int _testSeq = 0;
   final ScrollController _scrollCtrl = ScrollController();
   final GlobalKey _testResultAnchorKey = GlobalKey();
   String? _error;
   late _HookFormSnapshot _baselineSnapshot;
+  late String _lastAdvancedSummaryKey;
   GovernanceEditorDirtyRegistry? _dirtyRegistry;
 
   bool _checkDirty() => _isDirty;
@@ -138,6 +140,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
             ex.priority != 100 ||
             ex.visibility != 'summary');
     _baselineSnapshot = _currentSnapshot();
+    _lastAdvancedSummaryKey = _advancedSummaryKey();
   }
 
   @override
@@ -176,6 +179,27 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     );
   }
 
+  _HookTestSnapshot _currentTestSnapshot() {
+    final projectOptions = _buildProjectOptions();
+    final effectiveProjectKey = _scope == 'project'
+        ? _resolveEffectiveProjectKey(projectOptions)
+        : null;
+    return _HookTestSnapshot(
+      id: _idCtrl.text.trim(),
+      name: _nameCtrl.text.trim(),
+      command: _commandCtrl.text.trim(),
+      cwd: _cwdCtrl.text.trim(),
+      timeout: _timeoutCtrl.text.trim(),
+      scope: _scope,
+      projectKey: effectiveProjectKey,
+      onCompleted: _onCompleted,
+      onCancelled: _onCancelled,
+    );
+  }
+
+  String _advancedSummaryKey() =>
+      '${_cwdCtrl.text.trim()}\u0000${_timeoutCtrl.text.trim()}\u0000${_priorityCtrl.text.trim()}';
+
   bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
 
   @override
@@ -191,16 +215,39 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     super.dispose();
   }
 
-  void _clearStaleTestResult({bool forceRebuild = false}) {
+  void _clearTestResultIfStaleLocked() {
+    if (_testedSnapshot == null) return;
+    if (_currentTestSnapshot() == _testedSnapshot) return;
     if (_isTesting || _testResult != null) {
       _testSeq++;
-      setState(() {
+      _isTesting = false;
+      _testResult = null;
+    }
+    _testedSnapshot = null;
+  }
+
+  void _onTestRelevantFieldChanged({bool updateAdvancedSummary = false}) {
+    final shouldClear =
+        _testedSnapshot != null &&
+        (_isTesting || _testResult != null) &&
+        _currentTestSnapshot() != _testedSnapshot;
+    final nextSummaryKey = updateAdvancedSummary ? _advancedSummaryKey() : null;
+    final summaryChanged =
+        updateAdvancedSummary && nextSummaryKey != _lastAdvancedSummaryKey;
+    if (!shouldClear && !summaryChanged) return;
+    if (shouldClear) {
+      _testSeq++;
+    }
+    setState(() {
+      if (shouldClear) {
         _isTesting = false;
         _testResult = null;
-      });
-    } else if (forceRebuild) {
-      setState(() {});
-    }
+        _testedSnapshot = null;
+      }
+      if (summaryChanged && nextSummaryKey != null) {
+        _lastAdvancedSummaryKey = nextSummaryKey;
+      }
+    });
   }
 
   void _scrollTestResultIntoView() {
@@ -305,9 +352,11 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     if (draft == null) return;
     final bloc = context.read<GovernanceBloc>();
     final seq = ++_testSeq;
+    final testedSnapshot = _currentTestSnapshot();
     setState(() {
       _isTesting = true;
       _testResult = null;
+      _testedSnapshot = testedSnapshot;
     });
     _scrollTestResultIntoView();
     try {
@@ -547,11 +596,8 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                       control: FSelectControl.lifted(
                         value: _scope,
                         onChange: (v) {
-                          if (v == null) return;
-                          _testSeq++;
+                          if (v == null || v == _scope) return;
                           setState(() {
-                            _isTesting = false;
-                            _testResult = null;
                             _scope = v;
                             if (v == 'project' &&
                                 (_projectKey == null ||
@@ -561,6 +607,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   widget.projects.first.id ??
                                   widget.projects.first.name;
                             }
+                            _clearTestResultIfStaleLocked();
                           });
                         },
                       ),
@@ -574,14 +621,13 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             control: FSelectControl.lifted(
                               value: effectiveProjectKey,
                               onChange: (v) {
-                                if (v != null) {
-                                  _testSeq++;
-                                  setState(() {
-                                    _isTesting = false;
-                                    _testResult = null;
-                                    _projectKey = v;
-                                  });
+                                if (v == null || v == effectiveProjectKey) {
+                                  return;
                                 }
+                                setState(() {
+                                  _projectKey = v;
+                                  _clearTestResultIfStaleLocked();
+                                });
                               },
                             ),
                             children: [
@@ -642,7 +688,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             enabled: !isSaving,
                             control: FTextFieldControl.managed(
                               controller: _nameCtrl,
-                              onChange: (_) => _clearStaleTestResult(),
+                              onChange: (_) => _onTestRelevantFieldChanged(),
                             ),
                             label: const Text('显示名称'),
                             hint: '例如：验收后清理工作区',
@@ -652,7 +698,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             enabled: !isSaving,
                             control: FTextFieldControl.managed(
                               controller: _idCtrl,
-                              onChange: (_) => _clearStaleTestResult(),
+                              onChange: (_) => _onTestRelevantFieldChanged(),
                             ),
                             label: Text(hookIdLabel),
                             hint: '例如：superagent-cleanup',
@@ -720,11 +766,9 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   selected: _onCompleted,
                                   enabled: !isSaving,
                                   onTap: () {
-                                    _testSeq++;
                                     setState(() {
-                                      _isTesting = false;
-                                      _testResult = null;
                                       _onCompleted = !_onCompleted;
+                                      _clearTestResultIfStaleLocked();
                                     });
                                   },
                                 ),
@@ -737,11 +781,9 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   selected: _onCancelled,
                                   enabled: !isSaving,
                                   onTap: () {
-                                    _testSeq++;
                                     setState(() {
-                                      _isTesting = false;
-                                      _testResult = null;
                                       _onCancelled = !_onCancelled;
+                                      _clearTestResultIfStaleLocked();
                                     });
                                   },
                                 ),
@@ -759,7 +801,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           enabled: !isSaving,
                           control: FTextFieldControl.managed(
                             controller: _commandCtrl,
-                            onChange: (_) => _clearStaleTestResult(),
+                            onChange: (_) => _onTestRelevantFieldChanged(),
                           ),
                           label: const Text('执行命令'),
                           minLines: 2,
@@ -860,9 +902,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                     enabled: !isSaving,
                                     control: FTextFieldControl.managed(
                                       controller: _cwdCtrl,
-                                      onChange: (_) => _clearStaleTestResult(
-                                        forceRebuild: true,
-                                      ),
+                                      onChange: (_) =>
+                                          _onTestRelevantFieldChanged(
+                                            updateAdvancedSummary: true,
+                                          ),
                                     ),
                                     label: const Text('工作目录'),
                                     description: const Text(
@@ -878,9 +921,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                       enabled: !isSaving,
                                       control: FTextFieldControl.managed(
                                         controller: _timeoutCtrl,
-                                        onChange: (_) => _clearStaleTestResult(
-                                          forceRebuild: true,
-                                        ),
+                                        onChange: (_) =>
+                                            _onTestRelevantFieldChanged(
+                                              updateAdvancedSummary: true,
+                                            ),
                                       ),
                                       label: const Text('超时时间（秒）'),
                                       hint: '60',
@@ -891,7 +935,16 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                       enabled: !isSaving,
                                       control: FTextFieldControl.managed(
                                         controller: _priorityCtrl,
-                                        onChange: (_) => setState(() {}),
+                                        onChange: (_) {
+                                          final nextKey = _advancedSummaryKey();
+                                          if (nextKey !=
+                                              _lastAdvancedSummaryKey) {
+                                            setState(
+                                              () => _lastAdvancedSummaryKey =
+                                                  nextKey,
+                                            );
+                                          }
+                                        },
                                       ),
                                       label: const Text('优先级'),
                                       hint: '100',
@@ -911,9 +964,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                     control: FSelectControl.lifted(
                                       value: _visibility,
                                       onChange: (v) {
-                                        if (v != null) {
-                                          setState(() => _visibility = v);
+                                        if (v == null || v == _visibility) {
+                                          return;
                                         }
+                                        setState(() => _visibility = v);
                                       },
                                     ),
                                   ),
@@ -1075,6 +1129,57 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
       ),
     );
   }
+}
+
+class _HookTestSnapshot {
+  final String id;
+  final String name;
+  final String command;
+  final String cwd;
+  final String timeout;
+  final String scope;
+  final String? projectKey;
+  final bool onCompleted;
+  final bool onCancelled;
+
+  const _HookTestSnapshot({
+    required this.id,
+    required this.name,
+    required this.command,
+    required this.cwd,
+    required this.timeout,
+    required this.scope,
+    required this.projectKey,
+    required this.onCompleted,
+    required this.onCancelled,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _HookTestSnapshot &&
+          id == other.id &&
+          name == other.name &&
+          command == other.command &&
+          cwd == other.cwd &&
+          timeout == other.timeout &&
+          scope == other.scope &&
+          projectKey == other.projectKey &&
+          onCompleted == other.onCompleted &&
+          onCancelled == other.onCancelled;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    command,
+    cwd,
+    timeout,
+    scope,
+    projectKey,
+    onCompleted,
+    onCancelled,
+  );
 }
 
 class _HookFormSnapshot {
