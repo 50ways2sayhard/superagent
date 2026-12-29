@@ -60,7 +60,9 @@ export const MAX_DIFF_BYTES = 512 * 1024
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 4 * 1024 * 1024
 const BINARY_PROBE_BYTES = 8192
+const UNTRACKED_READ_CHUNK_BYTES = 64 * 1024
 const MAX_STATUS_FILES = 500
+const STATUS_CONCURRENCY = 16
 
 export const CUSTOM_PATH_FORBIDDEN = 'admin permission required to inspect custom paths'
 export const SENSITIVE_FILE_BLOCKED = 'access to sensitive or credential files is blocked'
@@ -243,12 +245,23 @@ async function resolveBaseRef(
     candidates.push('origin/main', 'origin/master', 'main', 'master', 'HEAD~1')
   }
 
+  const uniqueCandidates: string[] = []
   const seen = new Set<string>()
   for (const ref of candidates) {
     if (seen.has(ref)) continue
     seen.add(ref)
-    const verify = await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`])
-    if (verify.exitCode !== 0) continue
+    uniqueCandidates.push(ref)
+  }
+
+  const verifiedRefs = await Promise.all(
+    uniqueCandidates.map(async (ref) => {
+      const verify = await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`])
+      return verify.exitCode === 0 ? ref : null
+    }),
+  )
+
+  for (const ref of verifiedRefs) {
+    if (!ref) continue
     const mb = await runGit(repoRoot, ['merge-base', 'HEAD', ref])
     if (mb.exitCode === 0) {
       const sha = mb.stdout.toString('utf8').trim()
@@ -292,7 +305,10 @@ function parseNumstatZ(
   return stats
 }
 
-async function inspectUntrackedFile(absPath: string): Promise<{ added: number; binary: boolean }> {
+async function inspectUntrackedFile(
+  absPath: string,
+  chunkBuf: Buffer,
+): Promise<{ added: number; binary: boolean }> {
   let handle
   try {
     handle = await open(absPath, 'r')
@@ -300,18 +316,27 @@ async function inspectUntrackedFile(absPath: string): Promise<{ added: number; b
     return { added: 0, binary: false }
   }
   try {
-    const buf = Buffer.alloc(MAX_DIFF_BYTES)
-    const { bytesRead } = await handle.read(buf, 0, MAX_DIFF_BYTES, 0)
-    const probe = Math.min(bytesRead, BINARY_PROBE_BYTES)
-    for (let i = 0; i < probe; i++) {
-      if (buf[i] === 0) return { added: 0, binary: true }
-    }
-    if (bytesRead === 0) return { added: 0, binary: false }
+    let totalRead = 0
     let lines = 0
-    for (let i = 0; i < bytesRead; i++) {
-      if (buf[i] === 0x0a) lines++
+    let lastByte = 0
+    while (totalRead < MAX_DIFF_BYTES) {
+      const toRead = Math.min(chunkBuf.length, MAX_DIFF_BYTES - totalRead)
+      const { bytesRead } = await handle.read(chunkBuf, 0, toRead, totalRead)
+      if (bytesRead === 0) break
+      if (totalRead < BINARY_PROBE_BYTES) {
+        const probeEnd = Math.min(bytesRead, BINARY_PROBE_BYTES - totalRead)
+        for (let i = 0; i < probeEnd; i++) {
+          if (chunkBuf[i] === 0) return { added: 0, binary: true }
+        }
+      }
+      for (let i = 0; i < bytesRead; i++) {
+        if (chunkBuf[i] === 0x0a) lines++
+      }
+      lastByte = chunkBuf[bytesRead - 1]
+      totalRead += bytesRead
     }
-    if (buf[bytesRead - 1] !== 0x0a) lines++
+    if (totalRead === 0) return { added: 0, binary: false }
+    if (lastByte !== 0x0a) lines++
     return { added: lines, binary: false }
   } finally {
     await handle.close()
@@ -419,8 +444,7 @@ export async function getGitStatus(input: {
     }
   }
 
-  const branch = await detectBranch(repoRoot)
-  const headExists = await hasHeadCommit(repoRoot)
+  const [branch, headExists] = await Promise.all([detectBranch(repoRoot), hasHeadCommit(repoRoot)])
 
   if (scope === 'base') {
     if (!headExists) {
@@ -471,7 +495,12 @@ export async function getGitStatus(input: {
     }
     const statsMap = parseNumstatZ(numstatRes.stdout)
     const tokens = nameStatusRes.stdout.toString('utf8').split('\0')
-    const rawFiles: GitChangedFile[] = []
+    const candidates: {
+      status: GitFileStatus
+      filePath: string
+      absPath: string
+      oldPath?: string
+    }[] = []
     let i = 0
     while (i < tokens.length) {
       const code = tokens[i]
@@ -492,17 +521,35 @@ export async function getGitStatus(input: {
       if (!filePath) continue
       const absPath = resolve(repoRoot, filePath)
       if (!isPathInside(absPath, repoRoot)) continue
-      if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) continue
-      const st = statsMap.get(filePath)
-      rawFiles.push({
-        path: toPosixPath(filePath),
-        absolutePath: absPath,
-        status,
-        added: st?.added ?? 0,
-        removed: st?.removed ?? 0,
-        binary: st?.binary ?? false,
-        ...(oldPath ? { oldPath: toPosixPath(oldPath) } : {}),
-      })
+      candidates.push({ status, filePath, absPath, oldPath })
+    }
+
+    const rawFiles: GitChangedFile[] = []
+    const maxCollect = MAX_STATUS_FILES + 1
+    for (
+      let offset = 0;
+      offset < candidates.length && rawFiles.length < maxCollect;
+      offset += STATUS_CONCURRENCY
+    ) {
+      const batch = candidates.slice(offset, offset + STATUS_CONCURRENCY)
+      const allowedFlags = await Promise.all(
+        batch.map((c) => isAllowedRepoFile(c.absPath, allowHostPaths, owning)),
+      )
+      for (let j = 0; j < batch.length; j++) {
+        if (!allowedFlags[j]) continue
+        const c = batch[j]
+        const st = statsMap.get(c.filePath)
+        rawFiles.push({
+          path: toPosixPath(c.filePath),
+          absolutePath: c.absPath,
+          status: c.status,
+          added: st?.added ?? 0,
+          removed: st?.removed ?? 0,
+          binary: st?.binary ?? false,
+          ...(c.oldPath ? { oldPath: toPosixPath(c.oldPath) } : {}),
+        })
+        if (rawFiles.length >= maxCollect) break
+      }
     }
 
     const truncated = rawFiles.length > MAX_STATUS_FILES
@@ -573,40 +620,64 @@ export async function getGitStatus(input: {
 
   const files: GitChangedFile[] = []
   let truncated = false
-  for (const item of rawEntries) {
+  const workerBuffers: (Buffer | undefined)[] = Array.from({ length: STATUS_CONCURRENCY })
+  const getWorkerBuffer = (slot: number): Buffer => {
+    let buf = workerBuffers[slot]
+    if (!buf) {
+      buf = Buffer.alloc(UNTRACKED_READ_CHUNK_BYTES)
+      workerBuffers[slot] = buf
+    }
+    return buf
+  }
+
+  for (let offset = 0; offset < rawEntries.length; offset += STATUS_CONCURRENCY) {
     if (files.length >= MAX_STATUS_FILES) {
       truncated = true
       break
     }
-    const absPath = resolve(repoRoot, item.path)
-    if (!isPathInside(absPath, repoRoot)) continue
-    if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) continue
-    if (item.status === '?') {
-      const inspected = await inspectUntrackedFile(absPath)
-      files.push({
-        path: toPosixPath(item.path),
-        absolutePath: absPath,
-        status: '?',
-        added: inspected.added,
-        removed: 0,
-        binary: inspected.binary,
-        staged: false,
-        unstaged: true,
-      })
-    } else {
-      const st = statsMap.get(item.path)
-      files.push({
-        path: toPosixPath(item.path),
-        absolutePath: absPath,
-        status: item.status,
-        added: st?.added ?? 0,
-        removed: st?.removed ?? 0,
-        binary: st?.binary ?? false,
-        staged: item.staged,
-        unstaged: item.unstaged,
-        ...(item.oldPath ? { oldPath: toPosixPath(item.oldPath) } : {}),
-      })
+    const batch = rawEntries.slice(offset, offset + STATUS_CONCURRENCY)
+    const batchResults = await Promise.all(
+      batch.map(async (item, slot): Promise<GitChangedFile | null> => {
+        const absPath = resolve(repoRoot, item.path)
+        if (!isPathInside(absPath, repoRoot)) return null
+        if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) return null
+        if (item.status === '?') {
+          const inspected = await inspectUntrackedFile(absPath, getWorkerBuffer(slot))
+          return {
+            path: toPosixPath(item.path),
+            absolutePath: absPath,
+            status: '?',
+            added: inspected.added,
+            removed: 0,
+            binary: inspected.binary,
+            staged: false,
+            unstaged: true,
+          }
+        }
+        const st = statsMap.get(item.path)
+        return {
+          path: toPosixPath(item.path),
+          absolutePath: absPath,
+          status: item.status,
+          added: st?.added ?? 0,
+          removed: st?.removed ?? 0,
+          binary: st?.binary ?? false,
+          staged: item.staged,
+          unstaged: item.unstaged,
+          ...(item.oldPath ? { oldPath: toPosixPath(item.oldPath) } : {}),
+        }
+      }),
+    )
+
+    for (let j = 0; j < batchResults.length; j++) {
+      if (files.length >= MAX_STATUS_FILES) {
+        truncated = true
+        break
+      }
+      const file = batchResults[j]
+      if (file) files.push(file)
     }
+    if (truncated) break
   }
 
   let totalAdded = 0
