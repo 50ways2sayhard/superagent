@@ -671,7 +671,7 @@ export interface Hub extends Inspector {
   }): Promise<PluginInstallResult>
   removePlugin(input: { id: string; force?: boolean }): Promise<PluginRemoveResult>
   reloadPlugin(id: string): Promise<PluginReloadResult>
-  readPluginInstallLog(id: string, opts?: { tailBytes?: number }): PluginLogsResult
+  readPluginInstallLog(id: string, opts?: { tailBytes?: number }): Promise<PluginLogsResult>
   beginIntegrationAuth(input: {
     id: string
     mode?: IntegrationAuthMode
@@ -2992,7 +2992,10 @@ export function openHub(opts: HubOptions): Hub {
     notifyChange({ kind: 'integrations' })
     return res
   }
-  const readPluginInstallLog = (id: string, logOpts?: { tailBytes?: number }) => {
+  const readPluginInstallLog = async (
+    id: string,
+    logOpts?: { tailBytes?: number },
+  ): Promise<PluginLogsResult> => {
     if (!c.integrations?.readPluginInstallLog) {
       return {
         ok: false,

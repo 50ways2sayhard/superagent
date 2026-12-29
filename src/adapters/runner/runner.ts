@@ -1,6 +1,6 @@
 // Runner: prepares the workspace, drives the Agent, and reports back through ExecutorEvents —
 // never touching domain state. In-process it is the Hub's only Executor.
-import { access, mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { access, mkdir, realpath } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -32,6 +32,12 @@ import {
   rewindGitCheckpoint,
 } from './checkpoints.ts'
 import { SkillCache, type SkillSource } from './skill-cache.ts'
+import {
+  cleanupTicketWorktree,
+  prepareGitWorkspace,
+  prepareLocalWorkspace,
+  worktreeDirFor,
+} from './worktree.ts'
 
 export type { SkillSource } from './skill-cache.ts'
 import type { AgentAdapter, SessionHandle } from './agents/adapter.ts'
@@ -274,6 +280,22 @@ export class Runner implements Executor {
     }
   }
 
+  cleanupWorkspace(ticket: {
+    ticketId: string
+    shortName: string
+    workspace?: ProjectWorkspace
+  }): Promise<void> {
+    const task = cleanupTicketWorktree({
+      workRoot: this.workRoot,
+      shortName: ticket.shortName,
+      workspace: ticket.workspace,
+    }).finally(() => {
+      this.pendingCleanup.delete(task)
+    })
+    this.pendingCleanup.add(task)
+    return task
+  }
+
   async close(): Promise<void> {
     this.cancelled = true
     await Promise.all([...this.running.values()].map((r) => r.handle && r.agent.cancel(r.handle)))
@@ -287,14 +309,30 @@ export class Runner implements Executor {
     if (entry.handle) await entry.agent.cancel(entry.handle)
   }
 
-  private resolveExistingWorkspaceDir(
+  private async runPrepareScript(spec: AssignmentSpec, dir: string, cwd?: string): Promise<void> {
+    if (!this.prepare) return
+    await promisify(execFile)('/bin/sh', ['-c', this.prepare], {
+      ...(cwd ? { cwd } : {}),
+      env: { ...cleanEnv(), SA_TICKET: spec.ticketId, SA_NAME: spec.shortName, SA_DIR: dir },
+    })
+  }
+
+  private async resolveExistingWorkspaceDir(
     shortName: string,
     workspace?: ProjectWorkspace,
     workspaceDir?: string,
-  ): string {
+  ): Promise<string> {
     if (workspaceDir) return workspaceDir
     if (!workspace) return join(this.scratchRoot ?? this.workRoot, shortName)
-    if (workspace.kind === 'local') return expandHome(workspace.path)
+    if (workspace.kind === 'local') {
+      if (workspace.isolation !== 'direct') {
+        const wtDir = worktreeDirFor(this.workRoot, workspace.name, shortName)
+        if (await pathExists(wtDir)) return wtDir
+      }
+      return expandHome(workspace.path)
+    }
+    const wtDir = worktreeDirFor(this.workRoot, workspace.name, shortName)
+    if (await pathExists(wtDir)) return wtDir
     return join(this.workRoot, shortName)
   }
 
@@ -305,7 +343,11 @@ export class Runner implements Executor {
     workspaceDir?: string
     kind: CheckpointKind
   }): Promise<CheckpointCaptured | null> {
-    const dir = this.resolveExistingWorkspaceDir(args.shortName, args.workspace, args.workspaceDir)
+    const dir = await this.resolveExistingWorkspaceDir(
+      args.shortName,
+      args.workspace,
+      args.workspaceDir,
+    )
     return captureGitCheckpoint({
       dir,
       ticketId: args.ticketId,
@@ -333,7 +375,11 @@ export class Runner implements Executor {
     workspace?: ProjectWorkspace
     workspaceDir?: string
   }): Promise<{ isGitWorkspace: boolean; workspaceDir?: string; hasUncommittedChanges: boolean }> {
-    const dir = this.resolveExistingWorkspaceDir(args.shortName, args.workspace, args.workspaceDir)
+    const dir = await this.resolveExistingWorkspaceDir(
+      args.shortName,
+      args.workspace,
+      args.workspaceDir,
+    )
     const repoRoot = await resolveGitRepoRoot(dir)
     if (!repoRoot) {
       return { isGitWorkspace: false, hasUncommittedChanges: false }
@@ -342,57 +388,39 @@ export class Runner implements Executor {
     return { isGitWorkspace: true, workspaceDir: repoRoot, hasUncommittedChanges }
   }
 
-  private async prepareWorkspace(spec: AssignmentSpec): Promise<string> {
+  private async prepareWorkspace(spec: AssignmentSpec, sink: ExecutorEvents): Promise<string> {
     const ws = spec.workspace
     if (!ws) {
       const dir = join(this.scratchRoot ?? this.workRoot, spec.shortName)
       if (!(await pathExists(dir))) {
-        if (this.prepare) {
-          await promisify(execFile)('/bin/sh', ['-c', this.prepare], {
-            env: { ...cleanEnv(), SA_TICKET: spec.ticketId, SA_NAME: spec.shortName, SA_DIR: dir },
-          })
-        }
+        await this.runPrepareScript(spec, dir)
         await mkdir(dir, { recursive: true })
       }
       return dir
     }
-    if (ws.kind === 'local') {
-      const dir = expandHome(ws.path)
-      let dirStat
-      try {
-        dirStat = await stat(dir)
-      } catch {
-        throw new Error(`project ${ws.name}: local directory not found: ${dir}`)
-      }
-      if (!dirStat.isDirectory()) {
-        throw new Error(`project ${ws.name}: local path is not a directory: ${dir}`)
-      }
-      return dir
-    }
-    if (ws.gitUrl.startsWith('-') || ws.branch?.startsWith('-')) {
-      throw new Error(`project ${ws.name}: invalid git clone arguments`)
-    }
-    const dir = join(this.workRoot, spec.shortName)
-    if (await pathExists(join(dir, '.git'))) return dir
-    if (await pathExists(dir)) {
-      const dirStat = await stat(dir)
-      if (dirStat.isDirectory() && (await readdir(dir)).length === 0) {
-        await rm(dir, { recursive: true, force: true })
-      } else {
-        await rename(dir, `${dir}.preclone-${Date.now()}`)
-      }
-    }
-    await mkdir(dirname(dir), { recursive: true })
-    const args = ['clone', ...(ws.branch ? ['--branch', ws.branch] : []), '--', ws.gitUrl, dir]
-    try {
-      await promisify(execFile)('git', args, {
-        env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: '0' },
+    const prepared =
+      ws.kind === 'local'
+        ? await prepareLocalWorkspace({
+            workRoot: this.workRoot,
+            shortName: spec.shortName,
+            workspace: ws,
+          })
+        : await prepareGitWorkspace({
+            workRoot: this.workRoot,
+            shortName: spec.shortName,
+            workspace: ws,
+          })
+    for (const warning of prepared.warnings) {
+      sink.activity?.(spec.assignmentId, {
+        kind: 'text',
+        text: `Warning: ${warning}`,
+        meta: { actor: 'worker' },
       })
-    } catch (e) {
-      if (!(await pathExists(join(dir, '.git')))) await rm(dir, { recursive: true, force: true })
-      throw e
     }
-    return dir
+    if (prepared.created && this.prepare) {
+      await this.runPrepareScript(spec, prepared.dir, prepared.dir)
+    }
+    return prepared.dir
   }
 
   private async run(spec: AssignmentSpec, sink: ExecutorEvents, entry: Entry) {
@@ -408,7 +436,7 @@ export class Runner implements Executor {
       try {
         await archive.init()
         if (stopped()) return
-        const dir = await this.prepareWorkspace(spec)
+        const dir = await this.prepareWorkspace(spec, sink)
         if (stopped()) return
         if (!isReadOnlyAssignment(spec)) {
           try {
