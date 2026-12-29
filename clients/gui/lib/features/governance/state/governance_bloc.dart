@@ -33,6 +33,8 @@ class GovernanceState extends Equatable {
   final bool skillsReloadable;
   final List<RuntimeProbeView> runtimeProbes;
   final bool probingRuntimes;
+  final bool runtimeProbingSupported;
+  final bool runtimeProbeAttempted;
   final List<FleetProfileView> profiles;
   final ModelCatalogView? modelCatalog;
   final MainSessionModelView? mainSessionModel;
@@ -71,6 +73,8 @@ class GovernanceState extends Equatable {
     this.skillsReloadable = false,
     this.runtimeProbes = const [],
     this.probingRuntimes = false,
+    this.runtimeProbingSupported = true,
+    this.runtimeProbeAttempted = false,
     this.profiles = const [],
     this.modelCatalog,
     this.mainSessionModel,
@@ -135,6 +139,31 @@ class GovernanceState extends Equatable {
     return seen.toList()..sort();
   }
 
+  /// Whether configured executor profiles exist, runtime auth status was probed
+  /// for at least one configured agent, and none of the configured agents are
+  /// authenticated (or exclusively `unknown` API-key setups).
+  bool get executorsNeedLogin {
+    if (profiles.isEmpty) return false;
+    final configuredAgents = {for (final p in profiles) p.agent};
+    final configuredProbes = [
+      for (final probe in runtimeProbes)
+        if (configuredAgents.contains(probe.agent)) probe,
+    ];
+    final hasProbedAuth = configuredProbes.any((p) => p.authStatus != null);
+    if (!hasProbedAuth) return false;
+    final hasAuthenticatedRuntime = configuredProbes.any(
+      (p) => p.isAuthenticated,
+    );
+    if (hasAuthenticatedRuntime) return false;
+    final hasOnlyUnknownAuth =
+        configuredProbes.any((p) => p.isAuthUnknown) &&
+        !configuredProbes.any((p) => p.isUnauthenticated);
+    return !hasOnlyUnknownAuth;
+  }
+
+  /// Whether at least one configured executor profile is ready to run tasks.
+  bool get executorsReady => profiles.isNotEmpty && !executorsNeedLogin;
+
   GovernanceState copyWith({
     List<RoleView>? roles,
     String? defaultRole,
@@ -160,6 +189,8 @@ class GovernanceState extends Equatable {
     bool? skillsReloadable,
     List<RuntimeProbeView>? runtimeProbes,
     bool? probingRuntimes,
+    bool? runtimeProbingSupported,
+    bool? runtimeProbeAttempted,
     List<FleetProfileView>? profiles,
     ModelCatalogView? modelCatalog,
     MainSessionModelView? mainSessionModel,
@@ -208,6 +239,10 @@ class GovernanceState extends Equatable {
       skillsReloadable: skillsReloadable ?? this.skillsReloadable,
       runtimeProbes: runtimeProbes ?? this.runtimeProbes,
       probingRuntimes: probingRuntimes ?? this.probingRuntimes,
+      runtimeProbingSupported:
+          runtimeProbingSupported ?? this.runtimeProbingSupported,
+      runtimeProbeAttempted:
+          runtimeProbeAttempted ?? this.runtimeProbeAttempted,
       profiles: profiles ?? this.profiles,
       modelCatalog: modelCatalog ?? this.modelCatalog,
       mainSessionModel: clearMainSessionModel
@@ -260,6 +295,8 @@ class GovernanceState extends Equatable {
     skillsReloadable,
     runtimeProbes,
     probingRuntimes,
+    runtimeProbingSupported,
+    runtimeProbeAttempted,
     profiles,
     modelCatalog,
     mainSessionModel,
@@ -529,7 +566,12 @@ final class GovernanceSkillsReloadRequested extends GovernanceEvent {
 }
 
 final class GovernanceRuntimesProbeRequested extends GovernanceEvent {
-  const GovernanceRuntimesProbeRequested();
+  final bool silent;
+
+  const GovernanceRuntimesProbeRequested({this.silent = false});
+
+  @override
+  List<Object?> get props => [silent];
 }
 
 /// The connection finished a connect/refresh; reload everything.
@@ -2206,11 +2248,36 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     emit(state.copyWith(probingRuntimes: true));
     try {
       final probes = await active.probeRuntimes();
-      emit(state.copyWith(runtimeProbes: probes, probingRuntimes: false));
+      emit(
+        state.copyWith(
+          runtimeProbes: probes,
+          probingRuntimes: false,
+          runtimeProbingSupported: true,
+          runtimeProbeAttempted: true,
+        ),
+      );
       _connection.clearError();
+    } on SuperAgentApiException catch (e) {
+      if (e.status == 404 || e.status == 501) {
+        emit(
+          state.copyWith(
+            runtimeProbes: const [],
+            probingRuntimes: false,
+            runtimeProbingSupported: false,
+            runtimeProbeAttempted: true,
+          ),
+        );
+        return;
+      }
+      emit(state.copyWith(probingRuntimes: false, runtimeProbeAttempted: true));
+      if (!event.silent) {
+        _reportError(e, '检测本机运行环境失败');
+      }
     } catch (e) {
-      emit(state.copyWith(probingRuntimes: false));
-      _reportError(e, '检测本机运行环境失败');
+      emit(state.copyWith(probingRuntimes: false, runtimeProbeAttempted: true));
+      if (!event.silent) {
+        _reportError(e, '检测本机运行环境失败');
+      }
     }
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/async_state_widgets.dart';
+import '../../../core/widgets/copyable_command_chip.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/stage_scaffold.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -855,36 +857,330 @@ class _DoctorCard extends StatelessWidget {
               ),
               if (data.checks.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                for (final c in data.checks)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                for (final c in data.checks) _DoctorCheckRow(check: c),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+const Set<String> _knownDoctorCliExecutables = {
+  'superagent',
+  'claude',
+  'codex',
+  'pi',
+  'npm',
+  'npx',
+  'git',
+  'node',
+  'brew',
+  'chmod',
+};
+
+final RegExp _doctorHintInvocationPrefixRe = RegExp(
+  r'\b(?:run|with)\s+$',
+  caseSensitive: false,
+);
+
+/// Extracts unique runnable CLI invocations from backticked spans in a doctor
+/// [hint], filtering out bare tool/package names (such as `` `claude` ``,
+/// `` `codex` ``, or `` `pi` `` in installation lists).
+List<String> extractDoctorHintCommands(String? hint) {
+  if (hint == null || hint.isEmpty) return const [];
+  final matches = RegExp(r'`([^`]+)`').allMatches(hint);
+  final seen = <String>{};
+  final result = <String>[];
+  for (final m in matches) {
+    final cmd = m.group(1)?.trim() ?? '';
+    if (cmd.isEmpty) continue;
+    final tokens = cmd.split(RegExp(r'\s+'));
+    final isMultiTokenKnownCli =
+        tokens.length >= 2 &&
+        _knownDoctorCliExecutables.contains(tokens.first.toLowerCase());
+    final prefix = hint.substring(0, m.start);
+    final isExplicitInvocation = _doctorHintInvocationPrefixRe.hasMatch(prefix);
+    if (!isMultiTokenKnownCli && !isExplicitInvocation) continue;
+    if (seen.add(cmd)) {
+      result.add(cmd);
+    }
+  }
+  return result;
+}
+
+String _doctorQueueLabel(String key) => switch (key) {
+  'effect' => effectQueueLabel,
+  'outbox' => outboxQueueLabel,
+  _ => key,
+};
+
+String _doctorQueueStateLabel(String key) => switch (key) {
+  'pending' => '待处理',
+  'retrying' => '重试中',
+  'dead' => '已失败',
+  _ => key,
+};
+
+String? _formatDoctorListItem(Object? item) {
+  if (item == null) return null;
+  if (item is Map) {
+    final planSlug = (item['planSlug'] as String?)?.trim();
+    final stepKey = (item['stepKey'] as String?)?.trim();
+    final assignmentId = ((item['assignmentId'] ?? item['id']) as String?)
+        ?.trim();
+    final ticketId = (item['ticketId'] as String?)?.trim();
+    if (stepKey != null && stepKey.isNotEmpty) {
+      final stepLabel = planSlug != null && planSlug.isNotEmpty
+          ? '$planSlug/$stepKey'
+          : stepKey;
+      return ticketId != null && ticketId.isNotEmpty
+          ? '$stepLabel ($ticketId)'
+          : stepLabel;
+    }
+    if (assignmentId != null && assignmentId.isNotEmpty) {
+      return ticketId != null && ticketId.isNotEmpty
+          ? '$assignmentId ($ticketId)'
+          : assignmentId;
+    }
+    if (ticketId != null && ticketId.isNotEmpty) {
+      return ticketId;
+    }
+    for (final fallbackKey in const ['name', 'agent', 'job']) {
+      final v = (item[fallbackKey] as String?)?.trim();
+      if (v != null && v.isNotEmpty) return v;
+    }
+    final kv = <String>[];
+    for (final e in item.entries) {
+      final v = e.value;
+      if (v == null || v is Map || v is List) continue;
+      final s = v.toString().trim();
+      if (s.isNotEmpty) kv.add('${e.key}: $s');
+      if (kv.length >= 2) break;
+    }
+    return kv.isEmpty ? null : kv.join(', ');
+  }
+  final str = item.toString().trim();
+  return str.isEmpty ? null : str;
+}
+
+/// Formats structured doctor [details] into a compact single-line summary.
+String? formatDoctorDetailsSummary(Map<String, dynamic>? details) {
+  if (details == null || details.isEmpty) return null;
+  final parts = <String>[];
+  for (final entry in details.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (value == null) continue;
+    if (key == 'runtimes' && value is List) {
+      final runtimeParts = <String>[];
+      for (final item in value.whereType<Map>()) {
+        final agent = (item['agent'] as String?)?.trim();
+        if (agent == null || agent.isEmpty) continue;
+        final available = item['available'] == true;
+        final auth = (item['authStatus'] as String?)?.trim();
+        final err = (item['error'] as String?)?.trim();
+        if (!available) {
+          runtimeParts.add(
+            '$agent: ${err?.isNotEmpty == true ? err : "missing"}',
+          );
+        } else if (auth != null && auth.isNotEmpty) {
+          runtimeParts.add('$agent: $auth');
+        } else {
+          runtimeParts.add('$agent: available');
+        }
+      }
+      if (runtimeParts.isNotEmpty) {
+        parts.add('runtimes: ${runtimeParts.join(', ')}');
+      }
+    } else if (value is List) {
+      const maxItems = 5;
+      final formatted = <String>[];
+      for (final item in value) {
+        final label = _formatDoctorListItem(item);
+        if (label != null) formatted.add(label);
+      }
+      if (formatted.isNotEmpty) {
+        final shown = formatted.take(maxItems).join(', ');
+        final suffix = formatted.length > maxItems
+            ? ' (+${formatted.length - maxItems})'
+            : '';
+        parts.add('$key: $shown$suffix');
+      }
+    } else if (value is Map) {
+      if (value.isEmpty) continue;
+      final isNumericCountMap = value.values.every((v) => v is num);
+      if (isNumericCountMap) {
+        final nonZero = <String>[];
+        for (final sub in value.entries) {
+          final count = sub.value as num;
+          if (count > 0) {
+            nonZero.add('${_doctorQueueStateLabel('${sub.key}')} $count');
+          }
+        }
+        if (nonZero.isNotEmpty) {
+          parts.add('${_doctorQueueLabel(key)}: ${nonZero.join(' / ')}');
+        }
+      } else {
+        final kv = <String>[];
+        for (final sub in value.entries) {
+          final v = sub.value;
+          if (v == null || v is Map || v is List) continue;
+          final s = v.toString().trim();
+          if (s.isNotEmpty) kv.add('${sub.key}: $s');
+          if (kv.length >= 3) break;
+        }
+        if (kv.isNotEmpty) {
+          parts.add('$key: ${kv.join(', ')}');
+        }
+      }
+    } else {
+      final str = value.toString().trim();
+      if (str.isNotEmpty) {
+        parts.add('$key: $str');
+      }
+    }
+    if (parts.length >= 4) break;
+  }
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+class _DoctorCheckRow extends StatelessWidget {
+  final DebugDoctorCheck check;
+
+  const _DoctorCheckRow({required this.check});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final isFail = check.severity == 'fail';
+    final isWarn = check.severity == 'warn';
+    final isOk = check.severity == 'ok';
+    final severityColor = isFail
+        ? theme.colors.destructive
+        : isWarn
+        ? tokens.statusWarning
+        : isOk
+        ? tokens.statusSuccess
+        : theme.colors.mutedForeground;
+    final hint = check.hint;
+    final showHint = !isOk && hint != null && hint.isNotEmpty;
+    final commands = showHint
+        ? extractDoctorHintCommands(hint)
+        : const <String>[];
+    final detailsSummary = isOk
+        ? null
+        : formatDoctorDetailsSummary(check.details);
+
+    return Padding(
+      key: Key('shell.observability.doctor.check.${check.id}'),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '[${check.severity.toUpperCase()}] ',
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: severityColor,
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  '${check.id}: ${check.summary}',
+                  style: theme.typography.body.xs,
+                ),
+              ),
+            ],
+          ),
+          if (detailsSummary != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 16, top: 3),
+              child: Text(
+                detailsSummary,
+                key: Key('shell.observability.doctor.details.${check.id}'),
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 11,
+                  color: theme.colors.mutedForeground,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          if (showHint)
+            Container(
+              key: Key('shell.observability.doctor.hint.${check.id}'),
+              width: double.infinity,
+              margin: const EdgeInsets.only(left: 16, top: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: isFail
+                    ? tokens.dangerSurface
+                    : tokens.statusWarningSurface,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                border: Border(
+                  left: BorderSide(
+                    color: isFail
+                        ? theme.colors.destructive
+                        : tokens.statusWarning,
+                    width: 2.5,
+                  ),
+                ),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text.rich(
+                    TextSpan(
                       children: [
-                        Text(
-                          '[${c.severity.toUpperCase()}] ',
+                        TextSpan(
+                          text: '修复建议: ',
                           style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: c.severity == 'fail'
-                                ? theme.colors.destructive
-                                : c.severity == 'warn'
-                                ? theme.colors.foreground
-                                : theme.colors.mutedForeground,
+                            color: isFail
+                                ? tokens.dangerText
+                                : tokens.statusWarning,
                           ),
                         ),
-                        Expanded(
-                          child: Text(
-                            '${c.id}: ${c.summary}',
-                            style: theme.typography.body.xs,
+                        TextSpan(
+                          text: hint,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: isFail
+                                ? tokens.dangerText
+                                : tokens.statusWarning,
                           ),
                         ),
                       ],
                     ),
                   ),
-              ],
-            ],
-          ],
-        ),
+                  if (commands.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (var i = 0; i < commands.length; i++)
+                          CopyableCommandChip(
+                            key: Key(
+                              'shell.observability.doctor.copyCmd.${check.id}.$i',
+                            ),
+                            command: commands[i],
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
