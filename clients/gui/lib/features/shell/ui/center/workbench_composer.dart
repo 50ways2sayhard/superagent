@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -34,17 +36,23 @@ import '../../../../core/widgets/message_image_thumbnails.dart';
 /// `ProjectsStage` survives mounting `WorkbenchComposer`) and exposes the
 /// current Telegram-style reply target.
 class WorkbenchComposerController extends ChangeNotifier {
+  static const int maxPromptHistory = 50;
+
   final Map<String, TextEditingController> _textControllers = {
     'router': TextEditingController(),
   };
   final Map<String, List<ImageAttachmentView>> _stagedImagesBySession = {};
   final Map<String, ComposerReplyTarget?> _replyTargetsBySession = {};
   final Map<String, int> _consumedFailedDraftNonceBySession = {};
+  final Map<String, List<String>> _promptHistoryBySession = {};
+  final Map<String, int> _historyIndexBySession = {};
+  final Map<String, String> _stashedDraftBySession = {};
   String _currentSessionId = 'router';
   List<ImageAttachmentView> _stagedImages = <ImageAttachmentView>[];
   ComposerReplyTarget? _replyTarget;
   bool _pendingFocusRequest = false;
   bool _pendingPrefillReset = false;
+  bool _applyingHistory = false;
 
   TextEditingController get textController => _textControllers.putIfAbsent(
     _currentSessionId,
@@ -55,6 +63,12 @@ class WorkbenchComposerController extends ChangeNotifier {
   List<ImageAttachmentView> get stagedImages =>
       List<ImageAttachmentView>.unmodifiable(_stagedImages);
   String draftFor(String sessionId) => _textControllers[sessionId]?.text ?? '';
+  List<String> promptHistoryFor(String sessionId) => List<String>.unmodifiable(
+    _promptHistoryBySession[sessionId] ?? const <String>[],
+  );
+  bool get isNavigatingHistory =>
+      _historyIndexBySession.containsKey(_currentSessionId);
+  bool get isApplyingHistory => _applyingHistory;
   List<ImageAttachmentView> stagedImagesFor(String sessionId) =>
       List<ImageAttachmentView>.unmodifiable(
         sessionId == _currentSessionId
@@ -82,7 +96,9 @@ class WorkbenchComposerController extends ChangeNotifier {
     } else {
       _replyTargetsBySession.remove(_currentSessionId);
     }
+    resetHistoryNavigation(sessionId: _currentSessionId);
     _currentSessionId = nextSessionId;
+    resetHistoryNavigation(sessionId: nextSessionId);
     _textControllers.putIfAbsent(nextSessionId, () => TextEditingController());
     _stagedImages = List<ImageAttachmentView>.from(
       _stagedImagesBySession[nextSessionId] ?? const [],
@@ -167,8 +183,85 @@ class WorkbenchComposerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Records a sent prompt in the bounded per-session history list, suppressing
+  /// consecutive duplicates and resetting any active history navigation.
+  void recordSentPrompt(String prompt, {String? sessionId}) {
+    final trimmed = prompt.trim();
+    if (trimmed.isEmpty) return;
+    final slot = sessionId ?? _currentSessionId;
+    final history = _promptHistoryBySession.putIfAbsent(slot, () => <String>[]);
+    if (history.isEmpty || history.last != trimmed) {
+      history.add(trimmed);
+      if (history.length > maxPromptHistory) {
+        history.removeRange(0, history.length - maxPromptHistory);
+      }
+    }
+    resetHistoryNavigation(sessionId: slot);
+  }
+
+  /// Cycles backward (older) through the current session's prompt history,
+  /// stashing any unsent draft on the first recall. Returns `true` if the
+  /// composer text was updated.
+  bool recallPreviousPrompt() {
+    final history = _promptHistoryBySession[_currentSessionId];
+    if (history == null || history.isEmpty) return false;
+    final currentIdx = _historyIndexBySession[_currentSessionId];
+    final int nextIdx;
+    if (currentIdx == null) {
+      _stashedDraftBySession[_currentSessionId] = textController.text;
+      nextIdx = history.length - 1;
+    } else if (currentIdx > 0) {
+      nextIdx = currentIdx - 1;
+    } else {
+      return false;
+    }
+    _historyIndexBySession[_currentSessionId] = nextIdx;
+    _applyHistoryText(history[nextIdx]);
+    return true;
+  }
+
+  /// Cycles forward (newer) through the current session's prompt history,
+  /// restoring the stashed unsent draft when advancing past the newest entry.
+  /// Returns `true` if the composer text was updated.
+  bool recallNextPrompt() {
+    final currentIdx = _historyIndexBySession[_currentSessionId];
+    if (currentIdx == null) return false;
+    final history = _promptHistoryBySession[_currentSessionId] ?? const [];
+    if (currentIdx + 1 < history.length) {
+      final nextIdx = currentIdx + 1;
+      _historyIndexBySession[_currentSessionId] = nextIdx;
+      _applyHistoryText(history[nextIdx]);
+      return true;
+    }
+    final draft = _stashedDraftBySession.remove(_currentSessionId) ?? '';
+    _historyIndexBySession.remove(_currentSessionId);
+    _applyHistoryText(draft);
+    return true;
+  }
+
+  /// Clears active history navigation state and any stashed draft for
+  /// [sessionId] (defaults to the active session).
+  void resetHistoryNavigation({String? sessionId}) {
+    final slot = sessionId ?? _currentSessionId;
+    _historyIndexBySession.remove(slot);
+    _stashedDraftBySession.remove(slot);
+  }
+
+  void _applyHistoryText(String text) {
+    _applyingHistory = true;
+    try {
+      textController.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    } finally {
+      _applyingHistory = false;
+    }
+  }
+
   /// Prepends [text] to any existing non-empty draft rather than overwriting it.
   void prefillAndFocus(String text) {
+    resetHistoryNavigation();
     final existing = textController.text;
     final trimmedPrefix = text.trim();
     final String next;
@@ -190,6 +283,7 @@ class WorkbenchComposerController extends ChangeNotifier {
   }
 
   void insertToken(String token) {
+    resetHistoryNavigation();
     final value = textController.value;
     final text = value.text;
     final sel = value.selection;
@@ -214,6 +308,7 @@ class WorkbenchComposerController extends ChangeNotifier {
   /// separation from surrounding prose and the caret lands after its trailing
   /// blank line.
   void _insertBlockAtCaret(String block, {required String emptySuffix}) {
+    resetHistoryNavigation();
     final value = textController.value;
     final text = value.text;
     if (text.isEmpty) {
@@ -517,7 +612,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   int _lastSeenFailedDraftNonce = 0;
   List<ImageAttachmentView>? _lastSentImages;
   String? _pasteError;
+  bool _isDraggingFiles = false;
   TextEditingController? _attachedTextController;
+  String _lastObservedText = '';
 
   TextEditingController get _textController => widget.controller.textController;
 
@@ -527,6 +624,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     _attachedTextController?.removeListener(_onComposerChanged);
     _attachedTextController = current;
     current.addListener(_onComposerChanged);
+    _lastObservedText = current.text;
     _hasNonEmptyText = current.text.trim().isNotEmpty;
   }
 
@@ -677,6 +775,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final oldSending =
         oldWidget.sendingOverride ||
         (!oldWidget.ignoreSessionSending && oldWidget.session.sending);
+    if (_isSending && _isDraggingFiles) {
+      _isDraggingFiles = false;
+    }
     if (!_isSending &&
         oldSending &&
         currentFailedNonce == _lastSeenFailedDraftNonce) {
@@ -921,6 +1022,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
 
   void _onComposerChanged() {
     final value = _textController.value;
+    if (value.text != _lastObservedText) {
+      _lastObservedText = value.text;
+      if (!widget.controller.isApplyingHistory) {
+        widget.controller.resetHistoryNavigation();
+      }
+    }
     final cursor = value.selection.isValid && value.selection.isCollapsed
         ? value.selection.extentOffset
         : value.text.length;
@@ -1057,7 +1164,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     }
   }
 
-  void _stagePickedImages(List<PickedImageFile> images) {
+  ComposerImageStagingResult _stagePickedImages(List<PickedImageFile> images) {
     final result = stageComposerImages(
       existing: _stagedImages,
       incoming: images,
@@ -1070,6 +1177,66 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       setState(() {
         _pasteError = result.error;
       });
+    }
+    return result;
+  }
+
+  Future<void> _handleDroppedFiles(List<XFile> files) async {
+    if (files.isEmpty || _isSending) return;
+    final imageFiles = <XFile>[];
+    final nonImageFiles = <XFile>[];
+    for (final file in files) {
+      final candidateName = file.name.isNotEmpty ? file.name : file.path;
+      final imageMime = normalizeSupportedImageMimeType(
+        mimeType: file.mimeType,
+        fileName: candidateName,
+      );
+      if (imageMime != null) {
+        imageFiles.add(file);
+      } else {
+        nonImageFiles.add(file);
+      }
+    }
+
+    final errors = <String>[];
+    var stagedAny = false;
+    var insertedAny = false;
+
+    if (imageFiles.isNotEmpty) {
+      final picked = await readPickedXFiles(
+        imageFiles,
+        maxImageBytes: maxStagedImageBytes,
+      );
+      if (!mounted || _isSending) return;
+      final result = _stagePickedImages(picked);
+      stagedAny = result.staged.isNotEmpty;
+      if (result.error != null) {
+        errors.add(result.error!);
+      }
+    }
+
+    if (nonImageFiles.isNotEmpty) {
+      if (!NativeDirectoryPicker.isLoopbackHubUrl(widget.conn.hubUrl)) {
+        errors.add('当前连接的是远程 Hub，不支持直接拖入本地文件，请使用 @file: 搜索工作区文件');
+      } else {
+        for (final file in nonImageFiles) {
+          final token = formatFileMentionToken(file.path);
+          if (token.isNotEmpty) {
+            widget.controller.insertToken('$token ');
+            insertedAny = true;
+          }
+        }
+      }
+    }
+
+    if (!mounted) return;
+    if (errors.isNotEmpty) {
+      setState(() => _pasteError = errors.join('；'));
+    } else if ((stagedAny || insertedAny) && _pasteError != null) {
+      setState(() => _pasteError = null);
+    }
+    if (stagedAny || insertedAny || errors.isNotEmpty) {
+      _composerFocus.requestFocus();
     }
   }
 
@@ -1122,6 +1289,42 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     return KeyEventResult.handled;
   }
 
+  KeyEventResult _handleComposerHistoryKey(LogicalKeyboardKey key) {
+    if (HardwareKeyboard.instance.isShiftPressed ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed ||
+        HardwareKeyboard.instance.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final value = _textController.value;
+    if (value.composing.isValid && !value.composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    final sel = value.selection;
+    if (sel.isValid && !sel.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    final text = value.text;
+    final offset = sel.isValid
+        ? sel.extentOffset.clamp(0, text.length)
+        : text.length;
+    if (key == LogicalKeyboardKey.arrowUp) {
+      final onFirstLine = !text.substring(0, offset).contains('\n');
+      if (!onFirstLine) return KeyEventResult.ignored;
+      return widget.controller.recallPreviousPrompt()
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      final onLastLine = !text.substring(offset).contains('\n');
+      if (!onLastLine) return KeyEventResult.ignored;
+      return widget.controller.recallNextPrompt()
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
+  }
+
   KeyEventResult _handleComposerKeyEvent(FocusNode node, KeyEvent event) {
     final isRepeat = event is KeyRepeatEvent;
     if (event is! KeyDownEvent && !isRepeat) {
@@ -1148,6 +1351,10 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       if (key == LogicalKeyboardKey.enter ||
           key == LogicalKeyboardKey.numpadEnter) {
         return _handleComposerEnterKey(isRepeat: isRepeat);
+      }
+      if (key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowDown) {
+        return _handleComposerHistoryKey(key);
       }
       return KeyEventResult.ignored;
     }
@@ -1222,6 +1429,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     if (override != null) {
       final handled = override(text: text, images: images, replyTarget: target);
       if (handled) {
+        widget.controller.recordSentPrompt(text);
         if (target != null) widget.controller.clearReplyTarget(notify: false);
         widget.controller.clearStagedImages(notify: false);
         _textController.clear();
@@ -1281,6 +1489,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         ),
       );
     }
+    widget.controller.recordSentPrompt(text);
     widget.controller.clearStagedImages(notify: false);
     _textController.clear();
     setState(() {
@@ -1485,7 +1694,10 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   : '说说你想做什么（Enter 发送 · Shift+Enter 换行）…'));
 
     final tokens = context.visualTokens;
-    final borderColor = _isFocused ? tokens.borderFocus : tokens.borderSubtle;
+    final showDropOverlay = _isDraggingFiles && !sending;
+    final borderColor = showDropOverlay
+        ? tokens.statusInfoBorder
+        : (_isFocused ? tokens.borderFocus : tokens.borderSubtle);
 
     final horizontalPadding = MediaQuery.sizeOf(context).width < 600
         ? 14.0
@@ -1610,257 +1822,371 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    AnimatedContainer(
-                      key: const Key('shell.composerCard'),
-                      duration: const Duration(milliseconds: 140),
-                      decoration: BoxDecoration(
-                        color: tokens.elevated,
-                        borderRadius: BorderRadius.circular(
-                          AppVisualTokens.radius2xl,
+                    DropTarget(
+                      enable: !sending,
+                      onDragEntered: (_) {
+                        if (_isSending || _isDraggingFiles) return;
+                        setState(() => _isDraggingFiles = true);
+                      },
+                      onDragExited: (_) {
+                        if (!_isDraggingFiles) return;
+                        setState(() => _isDraggingFiles = false);
+                      },
+                      onDragDone: (details) {
+                        if (_isDraggingFiles) {
+                          setState(() => _isDraggingFiles = false);
+                        }
+                        if (_isSending) return;
+                        unawaited(_handleDroppedFiles(details.files));
+                      },
+                      child: AnimatedContainer(
+                        key: const Key('shell.composerCard'),
+                        duration: const Duration(milliseconds: 140),
+                        decoration: BoxDecoration(
+                          color: tokens.elevated,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radius2xl,
+                          ),
+                          border: Border.all(color: borderColor),
+                          boxShadow: tokens.floatingShadow,
                         ),
-                        border: Border.all(color: borderColor),
-                        boxShadow: tokens.floatingShadow,
-                      ),
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (target != null)
-                              _ComposerReplyHeader(
-                                target: target,
-                                targetTicketInactive: targetTicketInactive,
-                                onJumpToMessage: target.jumpTargetId != null
-                                    ? () => widget.onJumpToMessage(
-                                        target.jumpTargetId!,
-                                      )
-                                    : null,
-                                onToggleReplyMode:
-                                    widget.controller.toggleReplyMode,
-                                onClearReplyTarget:
-                                    widget.controller.clearReplyTarget,
-                              ),
-                            if (!_contextMentions.isEmpty)
-                              ComposerContextChips(
-                                mentions: _contextMentions,
-                                onRemove: _removeContextMention,
-                                padding: const EdgeInsets.fromLTRB(
-                                  12,
-                                  10,
-                                  12,
-                                  0,
-                                ),
-                              ),
-                            if (_stagedImages.isNotEmpty || _pasteError != null)
-                              _ComposerImageStaging(
-                                images: _stagedImages,
-                                error: _pasteError,
-                                onRemove: (index) {
-                                  widget.controller.removeStagedImageAt(
-                                    index,
-                                    notify: false,
-                                  );
-                                  setState(() {
-                                    if (_stagedImages.isEmpty) {
-                                      _pasteError = null;
-                                    }
-                                  });
-                                  // Tapping the remove button costs the field its focus;
-                                  // hand it back so the user can keep typing and pasting.
-                                  _composerFocus.requestFocus();
-                                },
-                                onDismissError: () {
-                                  setState(() => _pasteError = null);
-                                  _composerFocus.requestFocus();
-                                },
-                              ),
-                            Listener(
-                              behavior: HitTestBehavior.translucent,
-                              onPointerDown: sending
-                                  ? null
-                                  : (_) {
-                                      unawaited(
-                                        _attachPopoverController.hide(),
-                                      );
-                                      _composerFocus.requestFocus();
-                                    },
-                              child: Semantics(
-                                label: '消息输入框',
-                                child: FTextField.multiline(
-                                  key: const Key('shell.composerField'),
-                                  control: FTextFieldControl.managed(
-                                    controller: _textController,
-                                  ),
-                                  focusNode: _composerFocus,
-                                  enabled: !sending,
-                                  minLines: 1,
-                                  maxLines: 6,
-                                  keyboardType: TextInputType.multiline,
-                                  textInputAction: TextInputAction.newline,
-                                  onTapOutside: (_) => _composerFocus.unfocus(),
-                                  onSubmit: _handleComposerSubmit,
-                                  hint: hint,
-                                  style: .delta(
-                                    color: .delta([.base(null), .removeAll()]),
-                                    border: .delta([.all(InputBorder.none)]),
-                                    constraints: const BoxConstraints(),
-                                    contentPadding: const .value(
-                                      EdgeInsets.fromLTRB(18, 14, 18, 8),
-                                    ),
-                                    contentTextStyle: .delta([
-                                      .all(.delta(fontSize: 14.5, height: 1.5)),
-                                    ]),
-                                    hintTextStyle: .delta([
-                                      .all(.delta(fontSize: 14.5, height: 1.5)),
-                                    ]),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Expanded(
-                                    child: SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.center,
-                                        children: [
-                                          AppIconButton.compact(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radius2xl,
+                          ),
+                          child: Stack(
+                            children: [
+                              AnimatedOpacity(
+                                duration: const Duration(milliseconds: 140),
+                                opacity: showDropOverlay ? 0.35 : 1.0,
+                                child: Material(
+                                  type: MaterialType.transparency,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (target != null)
+                                        _ComposerReplyHeader(
+                                          target: target,
+                                          targetTicketInactive:
+                                              targetTicketInactive,
+                                          onJumpToMessage:
+                                              target.jumpTargetId != null
+                                              ? () => widget.onJumpToMessage(
+                                                  target.jumpTargetId!,
+                                                )
+                                              : null,
+                                          onToggleReplyMode:
+                                              widget.controller.toggleReplyMode,
+                                          onClearReplyTarget: widget
+                                              .controller
+                                              .clearReplyTarget,
+                                        ),
+                                      if (!_contextMentions.isEmpty)
+                                        ComposerContextChips(
+                                          mentions: _contextMentions,
+                                          onRemove: _removeContextMention,
+                                          padding: const EdgeInsets.fromLTRB(
+                                            12,
+                                            10,
+                                            12,
+                                            0,
+                                          ),
+                                        ),
+                                      if (_stagedImages.isNotEmpty ||
+                                          _pasteError != null)
+                                        _ComposerImageStaging(
+                                          images: _stagedImages,
+                                          error: _pasteError,
+                                          onRemove: (index) {
+                                            widget.controller
+                                                .removeStagedImageAt(
+                                                  index,
+                                                  notify: false,
+                                                );
+                                            setState(() {
+                                              if (_stagedImages.isEmpty) {
+                                                _pasteError = null;
+                                              }
+                                            });
+                                            // Tapping the remove button costs the field its focus;
+                                            // hand it back so the user can keep typing and pasting.
+                                            _composerFocus.requestFocus();
+                                          },
+                                          onDismissError: () {
+                                            setState(() => _pasteError = null);
+                                            _composerFocus.requestFocus();
+                                          },
+                                        ),
+                                      Listener(
+                                        behavior: HitTestBehavior.translucent,
+                                        onPointerDown: sending
+                                            ? null
+                                            : (_) {
+                                                unawaited(
+                                                  _attachPopoverController
+                                                      .hide(),
+                                                );
+                                                _composerFocus.requestFocus();
+                                              },
+                                        child: Semantics(
+                                          label: '消息输入框',
+                                          child: FTextField.multiline(
                                             key: const Key(
-                                              'shell.composer.attachMenuButton',
+                                              'shell.composerField',
                                             ),
-                                            semanticLabel: '插入图片、文件或 @提及',
-                                            borderRadius: BorderRadius.circular(
-                                              999,
+                                            control: FTextFieldControl.managed(
+                                              controller: _textController,
                                             ),
-                                            constraints:
-                                                const BoxConstraints.tightFor(
-                                                  width: 32,
-                                                  height: 32,
+                                            focusNode: _composerFocus,
+                                            enabled: !sending,
+                                            minLines: 1,
+                                            maxLines: 6,
+                                            keyboardType:
+                                                TextInputType.multiline,
+                                            textInputAction:
+                                                TextInputAction.newline,
+                                            onTapOutside: (_) =>
+                                                _composerFocus.unfocus(),
+                                            onSubmit: _handleComposerSubmit,
+                                            hint: hint,
+                                            style: .delta(
+                                              color: .delta([
+                                                .base(null),
+                                                .removeAll(),
+                                              ]),
+                                              border: .delta([
+                                                .all(InputBorder.none),
+                                              ]),
+                                              constraints:
+                                                  const BoxConstraints(),
+                                              contentPadding: const .value(
+                                                EdgeInsets.fromLTRB(
+                                                  18,
+                                                  14,
+                                                  18,
+                                                  8,
                                                 ),
-                                            padding: EdgeInsets.zero,
-                                            onPress: sending
-                                                ? null
-                                                : () => unawaited(
-                                                    _attachPopoverController
-                                                        .toggle(),
+                                              ),
+                                              contentTextStyle: .delta([
+                                                .all(
+                                                  .delta(
+                                                    fontSize: 14.5,
+                                                    height: 1.5,
                                                   ),
-                                            child: Icon(
-                                              FLucideIcons.plus,
-                                              size: 18,
-                                              color: sending
-                                                  ? tokens.textTertiary
-                                                  : tokens.textSecondary,
+                                                ),
+                                              ]),
+                                              hintTextStyle: .delta([
+                                                .all(
+                                                  .delta(
+                                                    fontSize: 14.5,
+                                                    height: 1.5,
+                                                  ),
+                                                ),
+                                              ]),
                                             ),
                                           ),
-                                          if (widget.onSubmitOverride ==
-                                              null) ...[
-                                            const SizedBox(width: 4),
-                                            ComposerRoutingBar(
-                                              isTicketMode: false,
-                                              openTicket: null,
-                                              draftText: _textController.text,
-                                              roles: widget.gov.roles,
-                                              projects: widget.gov.projects,
-                                              defaultRole:
-                                                  widget.gov.defaultRole,
-                                              activeProjectScope: widget
-                                                  .board
-                                                  .selectedProjectScope,
-                                              onSelectRole: _applySelectedRole,
-                                            ),
-                                            if (selectedScope != null) ...[
-                                              const SizedBox(width: 6),
-                                              _ComposerScopePill(
-                                                scope: selectedScope,
-                                                onTap: () {
-                                                  if (projectScopes.isEmpty) {
-                                                    context
-                                                        .read<
-                                                          TicketBoardCubit
-                                                        >()
-                                                        .projectScopeChanged(
-                                                          null,
-                                                        );
-                                                    return;
-                                                  }
-                                                  final idx = projectScopes
-                                                      .indexOf(selectedScope);
-                                                  final next =
-                                                      idx + 1 >=
-                                                          projectScopes.length
-                                                      ? null
-                                                      : projectScopes[idx + 1];
-                                                  context
-                                                      .read<TicketBoardCubit>()
-                                                      .projectScopeChanged(
-                                                        next,
-                                                      );
-                                                },
-                                                onClear: () => context
-                                                    .read<TicketBoardCubit>()
-                                                    .projectScopeChanged(null),
-                                              ),
-                                            ],
-                                          ],
-                                        ],
+                                        ),
                                       ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  AppIconButton.compact(
-                                    key: const Key('shell.composerSendButton'),
-                                    semanticLabel: sending ? '正在发送' : '发送消息',
-                                    tooltip: sending
-                                        ? '正在发送…'
-                                        : (hasText
-                                              ? '发送消息 (Enter)'
-                                              : '请输入消息内容'),
-                                    borderRadius: BorderRadius.circular(999),
-                                    constraints: const BoxConstraints.tightFor(
-                                      width: 32,
-                                      height: 32,
-                                    ),
-                                    padding: EdgeInsets.zero,
-                                    backgroundColor: (sending || hasText)
-                                        ? tokens.actionBg
-                                        : tokens.actionDisabledBg,
-                                    hoverBackgroundColor: (sending || hasText)
-                                        ? tokens.actionBg
-                                        : tokens.actionDisabledBg,
-                                    onPress: sending ? null : _sendMessage,
-                                    child: sending
-                                        ? SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: FCircularProgress(
-                                              size: FCircularProgressSizeVariant
-                                                  .xs,
-                                              style: .delta(
-                                                iconStyle: .delta(
-                                                  color: tokens.actionFg,
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          10,
+                                          4,
+                                          10,
+                                          10,
+                                        ),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.center,
+                                          children: [
+                                            Expanded(
+                                              child: SingleChildScrollView(
+                                                scrollDirection:
+                                                    Axis.horizontal,
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.center,
+                                                  children: [
+                                                    AppIconButton.compact(
+                                                      key: const Key(
+                                                        'shell.composer.attachMenuButton',
+                                                      ),
+                                                      semanticLabel:
+                                                          '插入图片、文件或 @提及',
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            999,
+                                                          ),
+                                                      constraints:
+                                                          const BoxConstraints.tightFor(
+                                                            width: 32,
+                                                            height: 32,
+                                                          ),
+                                                      padding: EdgeInsets.zero,
+                                                      onPress: sending
+                                                          ? null
+                                                          : () => unawaited(
+                                                              _attachPopoverController
+                                                                  .toggle(),
+                                                            ),
+                                                      child: Icon(
+                                                        FLucideIcons.plus,
+                                                        size: 18,
+                                                        color: sending
+                                                            ? tokens
+                                                                  .textTertiary
+                                                            : tokens
+                                                                  .textSecondary,
+                                                      ),
+                                                    ),
+                                                    if (widget
+                                                            .onSubmitOverride ==
+                                                        null) ...[
+                                                      const SizedBox(width: 4),
+                                                      ComposerRoutingBar(
+                                                        isTicketMode: false,
+                                                        openTicket: null,
+                                                        draftText:
+                                                            _textController
+                                                                .text,
+                                                        roles: widget.gov.roles,
+                                                        projects:
+                                                            widget.gov.projects,
+                                                        defaultRole: widget
+                                                            .gov
+                                                            .defaultRole,
+                                                        activeProjectScope: widget
+                                                            .board
+                                                            .selectedProjectScope,
+                                                        onSelectRole:
+                                                            _applySelectedRole,
+                                                      ),
+                                                      if (selectedScope !=
+                                                          null) ...[
+                                                        const SizedBox(
+                                                          width: 6,
+                                                        ),
+                                                        _ComposerScopePill(
+                                                          scope: selectedScope,
+                                                          onTap: () {
+                                                            if (projectScopes
+                                                                .isEmpty) {
+                                                              context
+                                                                  .read<
+                                                                    TicketBoardCubit
+                                                                  >()
+                                                                  .projectScopeChanged(
+                                                                    null,
+                                                                  );
+                                                              return;
+                                                            }
+                                                            final idx =
+                                                                projectScopes
+                                                                    .indexOf(
+                                                                      selectedScope,
+                                                                    );
+                                                            final next =
+                                                                idx + 1 >=
+                                                                    projectScopes
+                                                                        .length
+                                                                ? null
+                                                                : projectScopes[idx +
+                                                                      1];
+                                                            context
+                                                                .read<
+                                                                  TicketBoardCubit
+                                                                >()
+                                                                .projectScopeChanged(
+                                                                  next,
+                                                                );
+                                                          },
+                                                          onClear: () => context
+                                                              .read<
+                                                                TicketBoardCubit
+                                                              >()
+                                                              .projectScopeChanged(
+                                                                null,
+                                                              ),
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ],
                                                 ),
                                               ),
                                             ),
-                                          )
-                                        : Icon(
-                                            FLucideIcons.arrowUp,
-                                            size: 16,
-                                            color: hasText
-                                                ? tokens.actionFg
-                                                : tokens.actionDisabledFg,
-                                          ),
+                                            const SizedBox(width: 8),
+                                            AppIconButton.compact(
+                                              key: const Key(
+                                                'shell.composerSendButton',
+                                              ),
+                                              semanticLabel: sending
+                                                  ? '正在发送'
+                                                  : '发送消息',
+                                              tooltip: sending
+                                                  ? '正在发送…'
+                                                  : (hasText
+                                                        ? '发送消息 (Enter)'
+                                                        : '请输入消息内容'),
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                              constraints:
+                                                  const BoxConstraints.tightFor(
+                                                    width: 32,
+                                                    height: 32,
+                                                  ),
+                                              padding: EdgeInsets.zero,
+                                              backgroundColor:
+                                                  (sending || hasText)
+                                                  ? tokens.actionBg
+                                                  : tokens.actionDisabledBg,
+                                              hoverBackgroundColor:
+                                                  (sending || hasText)
+                                                  ? tokens.actionBg
+                                                  : tokens.actionDisabledBg,
+                                              onPress: sending
+                                                  ? null
+                                                  : _sendMessage,
+                                              child: sending
+                                                  ? SizedBox(
+                                                      width: 14,
+                                                      height: 14,
+                                                      child: FCircularProgress(
+                                                        size:
+                                                            FCircularProgressSizeVariant
+                                                                .xs,
+                                                        style: .delta(
+                                                          iconStyle: .delta(
+                                                            color:
+                                                                tokens.actionFg,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    )
+                                                  : Icon(
+                                                      FLucideIcons.arrowUp,
+                                                      size: 16,
+                                                      color: hasText
+                                                          ? tokens.actionFg
+                                                          : tokens
+                                                                .actionDisabledFg,
+                                                    ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
-                          ],
+                              if (showDropOverlay)
+                                Positioned.fill(
+                                  child: _ComposerDropOverlay(tokens: tokens),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -2292,6 +2618,68 @@ class _ComposerImageStaging extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Translucent file drop-zone overlay rendered over the composer card without
+/// shifting its layout while the user drags images or local files over it.
+class _ComposerDropOverlay extends StatelessWidget {
+  final AppVisualTokens tokens;
+
+  const _ComposerDropOverlay({required this.tokens});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return IgnorePointer(
+      child: Container(
+        key: const Key('shell.composerDropOverlay'),
+        decoration: BoxDecoration(
+          color: tokens.statusInfoSurface.withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radius2xl),
+          border: Border.all(color: tokens.statusInfoBorder, width: 1.5),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: tokens.statusInfo.withValues(alpha: 0.14),
+                  ),
+                  child: Icon(
+                    FLucideIcons.fileUp,
+                    size: 18,
+                    color: tokens.statusInfo,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '释放以添加图片或文件',
+                  style: theme.typography.body.sm.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: tokens.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '支持图片附件或本地文件引用',
+                  style: theme.typography.body.xs.copyWith(
+                    color: tokens.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
