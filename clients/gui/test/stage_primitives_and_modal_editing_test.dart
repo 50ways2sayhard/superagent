@@ -164,6 +164,10 @@ void main() {
         expect(find.byType(StageEmptyCard), findsOneWidget);
         expect(find.byKey(const Key('shell.mcps.moreMenu')), findsNothing);
         expect(find.byKey(const Key('shell.mcps.addButton')), findsNothing);
+        expect(
+          find.byKey(const Key('shell.mcps.importJsonButton')),
+          findsNothing,
+        );
         expect(find.textContaining('添加服务'), findsNothing);
         expect(find.text('暂未配置 MCP 服务，请联系管理员添加。'), findsOneWidget);
 
@@ -183,8 +187,17 @@ void main() {
 
         expect(find.byKey(const Key('shell.readOnlyHint')), findsNothing);
         expect(find.byKey(const Key('shell.mcps.addButton')), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.mcps.importJsonButton')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('shell.mcps.moreMenu')), findsOneWidget);
-        expect(find.text('点击右上角「添加服务」配置新的 MCP 服务。'), findsOneWidget);
+        expect(
+          find.text(
+            '点击右上角「添加服务」手动配置，或点击「导入 JSON」批量导入来自 Claude Code / Cursor 的配置。',
+          ),
+          findsOneWidget,
+        );
       },
     );
 
