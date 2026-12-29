@@ -384,6 +384,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                     alignment: Alignment.centerRight,
                     child: FSwitch(
                       key: const Key('hooks.editor.enabled'),
+                      semanticsLabel: '启用 Hook',
                       value: _enabled,
                       enabled: !isSaving,
                       onChange: (v) => setState(() => _enabled = v),
@@ -915,7 +916,13 @@ class _TriggerEventTile extends StatelessWidget {
           children: [
             IgnorePointer(
               child: ExcludeFocus(
-                child: FCheckbox(value: selected, onChange: (_) {}),
+                child: ExcludeSemantics(
+                  child: FCheckbox(
+                    semanticsLabel: title,
+                    value: selected,
+                    onChange: (_) {},
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 8),

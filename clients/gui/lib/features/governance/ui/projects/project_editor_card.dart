@@ -413,38 +413,41 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
-                child: FTextField(
-                  key: const Key('shell.projects.pathField'),
-                  control: FTextFieldControl.managed(
-                    controller: _pathController,
-                    onChange: (value) {
-                      final raw = value.text.trim();
-                      if (RegExp(
-                            r'^(https?://|git@|ssh://)',
-                            caseSensitive: false,
-                          ).hasMatch(raw) ||
-                          raw.endsWith('.git')) {
-                        setState(() {
-                          _kind = 'git';
-                          _gitUrlController.text = raw;
-                          _pathController.clear();
-                          _formError = null;
-                          if (!_nameManuallyEdited) {
-                            final suggested = _suggestProjectNameFromGitUrl(
-                              raw,
-                            );
-                            _setAutoSuggestedName(suggested);
-                          }
-                        });
-                        return;
-                      }
-                      if (_formError != null) {
-                        setState(() => _formError = null);
-                      }
-                    },
+                child: Semantics(
+                  label: '项目目录',
+                  child: FTextField(
+                    key: const Key('shell.projects.pathField'),
+                    control: FTextFieldControl.managed(
+                      controller: _pathController,
+                      onChange: (value) {
+                        final raw = value.text.trim();
+                        if (RegExp(
+                              r'^(https?://|git@|ssh://)',
+                              caseSensitive: false,
+                            ).hasMatch(raw) ||
+                            raw.endsWith('.git')) {
+                          setState(() {
+                            _kind = 'git';
+                            _gitUrlController.text = raw;
+                            _pathController.clear();
+                            _formError = null;
+                            if (!_nameManuallyEdited) {
+                              final suggested = _suggestProjectNameFromGitUrl(
+                                raw,
+                              );
+                              _setAutoSuggestedName(suggested);
+                            }
+                          });
+                          return;
+                        }
+                        if (_formError != null) {
+                          setState(() => _formError = null);
+                        }
+                      },
+                    ),
+                    hint: '例如：~/Documents/projects/my-app 或 /abs/path（粘贴 Git 地址可自动切换）',
+                    clearable: (v) => v.text.isNotEmpty,
                   ),
-                  hint: '例如：~/Documents/projects/my-app 或 /abs/path（粘贴 Git 地址可自动切换）',
-                  clearable: (v) => v.text.isNotEmpty,
                 ),
               ),
               const SizedBox(width: 8),

@@ -261,13 +261,16 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
               Row(
                 children: [
                   Expanded(
-                    child: FTextField(
-                      key: Key('shell.$_keyPrefix.pathInput'),
-                      control: FTextFieldControl.managed(
-                        controller: _pathInputController,
+                    child: Semantics(
+                      label: '目录路径',
+                      child: FTextField(
+                        key: Key('shell.$_keyPrefix.pathInput'),
+                        control: FTextFieldControl.managed(
+                          controller: _pathInputController,
+                        ),
+                        hint: '输入或粘贴绝对路径，如 /Users/alice/projects/app…',
+                        onSubmit: (_) => _load(_pathInputController.text),
                       ),
-                      hint: '输入或粘贴绝对路径，如 /Users/alice/projects/app…',
-                      onSubmit: (_) => _load(_pathInputController.text),
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -397,14 +400,17 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                 ],
               ),
               const SizedBox(height: 8),
-              FTextField(
-                key: Key('shell.$_keyPrefix.filterField'),
-                control: FTextFieldControl.managed(
-                  controller: _filterController,
-                  onChange: (_) => setState(() {}),
+              Semantics(
+                label: '筛选子文件夹',
+                child: FTextField(
+                  key: Key('shell.$_keyPrefix.filterField'),
+                  control: FTextFieldControl.managed(
+                    controller: _filterController,
+                    onChange: (_) => setState(() {}),
+                  ),
+                  clearable: (v) => v.text.isNotEmpty,
+                  hint: '筛选当前目录下的子文件夹…',
                 ),
-                clearable: (v) => v.text.isNotEmpty,
-                hint: '筛选当前目录下的子文件夹…',
               ),
               if (listing?.truncated == true) ...[
                 const SizedBox(height: 6),
