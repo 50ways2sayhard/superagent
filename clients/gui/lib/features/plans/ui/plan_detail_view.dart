@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -86,6 +87,10 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   bool _drawerRestoreFocusOnClose = true;
   bool _hooksExpanded = false;
   bool _timelineExpanded = false;
+  final ScrollController _blueprintScrollController = ScrollController();
+  final GlobalKey _hooksSectionKey = GlobalKey();
+  int _hooksScrollRequestId = 0;
+  Timer? _hooksScrollFollowupTimer;
 
   void _closeDrawer({bool restoreFocus = true}) {
     setState(() {
@@ -121,6 +126,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     final oldPlan = oldWidget.data.detail;
     final nextPlan = widget.data.detail;
     if (oldPlan.id != nextPlan.id) {
+      _cancelPendingHooksScroll();
       _selectedStepKey = null;
       _metaExpanded = false;
       _drawerOpenOverride = null;
@@ -132,6 +138,116 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     } else if (oldPlan.status != nextPlan.status &&
         _leadsWithSummary(nextPlan)) {
       _mode = _PlanDetailMode.blueprint;
+    }
+  }
+
+  @override
+  void dispose() {
+    _hooksScrollFollowupTimer?.cancel();
+    _blueprintScrollController.dispose();
+    super.dispose();
+  }
+
+  void _cancelPendingHooksScroll() {
+    _hooksScrollRequestId++;
+    _hooksScrollFollowupTimer?.cancel();
+    _hooksScrollFollowupTimer = null;
+  }
+
+  void _openAndScrollToHooks() {
+    final wasExpandingInPlace =
+        _mode == _PlanDetailMode.blueprint && !_hooksExpanded;
+    _cancelPendingHooksScroll();
+    final requestId = _hooksScrollRequestId;
+    setState(() {
+      _mode = _PlanDetailMode.blueprint;
+      _hooksExpanded = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _hooksScrollRequestId != requestId) return;
+      unawaited(
+        _scrollToHooksSection(
+          requestId: requestId,
+          wasExpandingInPlace: wasExpandingInPlace,
+        ),
+      );
+    });
+  }
+
+  Future<void> _scrollToHooksSection({
+    required int requestId,
+    required bool wasExpandingInPlace,
+  }) async {
+    bool isStale() =>
+        !mounted ||
+        _hooksScrollRequestId != requestId ||
+        _mode != _PlanDetailMode.blueprint ||
+        !_hooksExpanded;
+
+    if (isStale()) return;
+
+    // When the Markdown body is long, PlanHooksPanel can sit below the lazy
+    // ListView cache extent and have no BuildContext yet. Scroll toward the
+    // bottom in bounded steps until the hooks section is built.
+    const maxRevealAttempts = 8;
+    for (
+      var attempt = 0;
+      attempt < maxRevealAttempts && _hooksSectionKey.currentContext == null;
+      attempt++
+    ) {
+      if (isStale() || !_blueprintScrollController.hasClients) return;
+      final position = _blueprintScrollController.position;
+      final target = position.maxScrollExtent;
+      if ((target - position.pixels).abs() < 1.0) {
+        break;
+      }
+      await _blueprintScrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      );
+      if (isStale()) return;
+    }
+
+    final hooksContext = _hooksSectionKey.currentContext;
+    if (hooksContext == null || !hooksContext.mounted) {
+      if (!isStale() && _blueprintScrollController.hasClients) {
+        await _blueprintScrollController.animateTo(
+          _blueprintScrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      return;
+    }
+
+    await Scrollable.ensureVisible(
+      hooksContext,
+      alignment: 0.0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+    if (isStale()) return;
+
+    // If the hooks disclosure was expanding in-place in Blueprint mode, its
+    // AnimatedDisclosure height animates over defaultDuration. Re-align once
+    // expansion finishes so PlanHooksPanel is brought cleanly into view.
+    if (wasExpandingInPlace) {
+      _hooksScrollFollowupTimer?.cancel();
+      _hooksScrollFollowupTimer = Timer(AnimatedDisclosure.defaultDuration, () {
+        _hooksScrollFollowupTimer = null;
+        if (isStale()) return;
+        final settledContext = _hooksSectionKey.currentContext;
+        if (settledContext == null || !settledContext.mounted) return;
+        unawaited(
+          Scrollable.ensureVisible(
+            settledContext,
+            alignment: 0.0,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      });
     }
   }
 
@@ -230,6 +346,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                     SegmentedPillControl<_PlanDetailMode>(
                       selected: _mode,
                       onSelected: (nextMode) {
+                        if (nextMode != _PlanDetailMode.blueprint) {
+                          _cancelPendingHooksScroll();
+                        }
                         setState(() => _mode = nextMode);
                         if (nextMode == _PlanDetailMode.execute) {
                           context.read<PlansBloc>().add(
@@ -314,10 +433,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                               child: FocusableInteractiveControl(
                                 key: const Key('plans.detail.hooksLink'),
                                 borderRadius: BorderRadius.circular(6),
-                                onTap: () => setState(() {
-                                  _mode = _PlanDetailMode.blueprint;
-                                  _hooksExpanded = true;
-                                }),
+                                onTap: _openAndScrollToHooks,
                                 child: MinTargetBox(
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
@@ -566,6 +682,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
 
     return ListView(
       key: const Key('plans.detail.blueprintView'),
+      controller: _blueprintScrollController,
       padding: const EdgeInsets.all(16),
       children: [
         if (hasSummary) ...[
@@ -634,60 +751,70 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           child: _buildStepsTab(context, plan),
         ),
         const SizedBox(height: 16),
-        FocusableInteractiveControl(
-          key: const Key('plans.detail.blueprint.hooksToggle'),
-          borderRadius: BorderRadius.circular(10),
-          expanded: _hooksExpanded,
-          onTap: () => setState(() => _hooksExpanded = !_hooksExpanded),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-              color: tokens.softCard,
+        Column(
+          key: _hooksSectionKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FocusableInteractiveControl(
+              key: const Key('plans.detail.blueprint.hooksToggle'),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Row(
-              children: [
-                AnimatedDisclosureChevron(
-                  expanded: _hooksExpanded,
-                  size: 14,
-                  color: tokens.textTertiary,
+              expanded: _hooksExpanded,
+              onTap: () => setState(() => _hooksExpanded = !_hooksExpanded),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
                 ),
-                const SizedBox(width: 6),
-                Icon(
-                  FLucideIcons.webhook,
-                  size: 13,
-                  color: tokens.textSecondary,
+                decoration: BoxDecoration(
+                  color: tokens.softCard,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: tokens.borderSubtle),
                 ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    '$hookTabLabel与目标工作区 (${plan.hooks.length}${plan.hookRuns.isNotEmpty ? ' · 运行记录 ${plan.hookRuns.length}' : ''})',
-                    style: theme.typography.body.xs.copyWith(
-                      fontWeight: FontWeight.w600,
+                child: Row(
+                  children: [
+                    AnimatedDisclosureChevron(
+                      expanded: _hooksExpanded,
+                      size: 14,
+                      color: tokens.textTertiary,
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      FLucideIcons.webhook,
+                      size: 13,
                       color: tokens.textSecondary,
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '$hookTabLabel与目标工作区 (${plan.hooks.length}${plan.hookRuns.isNotEmpty ? ' · 运行记录 ${plan.hookRuns.length}' : ''})',
+                        style: theme.typography.body.xs.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-        AnimatedDisclosure(
-          expanded: _hooksExpanded,
-          builder: (_) => Container(
-            margin: const EdgeInsets.only(top: 8),
-            decoration: BoxDecoration(
-              color: tokens.panel,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: tokens.borderSubtle),
+            AnimatedDisclosure(
+              expanded: _hooksExpanded,
+              builder: (_) => Container(
+                margin: const EdgeInsets.only(top: 8),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: tokens.borderSubtle),
+                ),
+                child: PlanHooksPanel(
+                  plan: plan,
+                  embedded: true,
+                  onOpenHooksSettings: () => _openHooksSettings(context),
+                ),
+              ),
             ),
-            child: PlanHooksPanel(
-              plan: plan,
-              embedded: true,
-              onOpenHooksSettings: () => _openHooksSettings(context),
-            ),
-          ),
+          ],
         ),
         if (plan.timeline.isNotEmpty) ...[
           const SizedBox(height: 16),
