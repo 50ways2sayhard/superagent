@@ -94,21 +94,55 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
 
   final Map<String, GitStatusView> gitStatuses = {};
   final Map<String, GitFileDiffView> gitDiffs = {};
+  final Map<String, GitRefsView> gitRefsMap = {};
+  Object? Function(String? path, String scope)? onGitStatusError;
+
+  @override
+  Future<GitRefsView> gitRefs({
+    required String path,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) async {
+    if (nextError != null) throw nextError!;
+    return gitRefsMap[path] ??
+        GitRefsView(
+          isGitRepo: true,
+          repoRoot: path,
+          currentBranch: 'main',
+          defaultBaseRef: 'origin/main',
+          localBranches: const ['main'],
+          remoteBranches: const ['origin/main'],
+        );
+  }
 
   @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) async {
     if (nextError != null) throw nextError!;
-    return gitStatuses['${path ?? ''}:$scope'] ??
+    final perRepoErr = onGitStatusError?.call(path, scope);
+    if (perRepoErr != null) throw perRepoErr;
+    return gitStatuses['${path ?? ''}:$scope:$sourceRef:$targetRef:$compareMode'] ??
+        gitStatuses['${path ?? ''}:$scope'] ??
         gitStatuses[path ?? ''] ??
         GitStatusView(
           isGitRepo: true,
           repoRoot: path ?? '',
           branch: 'main',
+          checkedOutBranch: 'main',
           scope: scope,
+          sourceRef: sourceRef,
+          targetRef: targetRef ?? baseRef,
+          compareMode: compareMode,
         );
   }
 
@@ -116,17 +150,29 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
   Future<GitFileDiffView> gitDiff({
     required String path,
     required String filePath,
+    String? oldPath,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) async {
     if (nextError != null) throw nextError!;
-    return gitDiffs['$filePath:$scope'] ??
+    return gitDiffs['$path:$filePath:$scope'] ??
+        gitDiffs['$path:$filePath'] ??
+        gitDiffs['$filePath:$scope'] ??
         gitDiffs[filePath] ??
         GitFileDiffView(
           repoRoot: path,
           filePath: filePath,
           absolutePath: '$path/$filePath',
           scope: scope,
+          sourceRef: sourceRef,
+          targetRef: targetRef ?? baseRef,
+          compareMode: compareMode,
+          oldPath: oldPath,
         );
   }
 

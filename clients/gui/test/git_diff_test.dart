@@ -20,6 +20,7 @@ import 'package:superagent_gui/features/git_diff/ui/inline_review_widgets.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/ui_action_coordinator.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
@@ -1469,6 +1470,875 @@ index 3333333..4444444 100644
         );
       },
     );
+  });
+
+  group('Multi-repo and compare-branch Git Diff', () {
+    const repoA = '/Users/alice/repos/service-a';
+    const repoB = '/Users/alice/repos/service-b';
+    const readmeDiffA = '''diff --git a/README.md b/README.md
+index 1111111..2222222 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,3 @@
+ line 1
+-old-a
++new-a
++extra-a
+''';
+    const readmeDiffB = '''diff --git a/README.md b/README.md
+index 3333333..4444444 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,2 @@
+ line 1
+-old-b
++new-b
+''';
+
+    Future<ConnectionBloc> pumpConnectedBloc(FakeTransport fake) async {
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      addTearDown(conn.close);
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+      return conn;
+    }
+
+    test('GitDiffTarget and GitRefsView JSON round-trip and dedupeKey', () {
+      const target = GitDiffTarget(
+        key: 'svc-a',
+        label: 'Service A',
+        repoPath: repoA,
+        scope: 'compare',
+        sourceRef: 'feat/x',
+        targetRef: 'main',
+        compareMode: 'two-dot',
+        prUrl: 'https://github.com/acme/service-a/pull/42',
+        note: 'API changes',
+      );
+      final parsed = GitDiffTarget.fromJson(target.toJson());
+      expect(parsed, target);
+      expect(parsed.isCompare, isTrue);
+      expect(parsed.displayName, 'Service A');
+      expect(parsed.branchSpecLabel, 'main ← feat/x');
+
+      const trimmedDup = GitDiffTarget(
+        repoPath: '$repoA/',
+        scope: 'compare',
+        sourceRef: 'feat/x',
+        targetRef: 'main',
+        compareMode: 'two-dot',
+      );
+      expect(trimmedDup.dedupeKey, target.dedupeKey);
+
+      const diffMode = GitDiffTarget(
+        repoPath: repoA,
+        scope: 'compare',
+        sourceRef: 'feat/x',
+        targetRef: 'main',
+        compareMode: 'three-dot',
+      );
+      expect(diffMode.dedupeKey, isNot(target.dedupeKey));
+
+      final refs = GitRefsView.fromJson(const {
+        'isGitRepo': true,
+        'repoRoot': repoA,
+        'currentBranch': 'feat/x',
+        'defaultBaseRef': 'origin/main',
+        'localBranches': ['main', 'feat/x'],
+        'remoteBranches': ['origin/main'],
+        'truncated': true,
+      });
+      expect(refs.isGitRepo, isTrue);
+      expect(refs.currentBranch, 'feat/x');
+      expect(refs.defaultBaseRef, 'origin/main');
+      expect(refs.localBranches, ['main', 'feat/x']);
+      expect(refs.remoteBranches, ['origin/main']);
+      expect(refs.truncated, isTrue);
+    });
+
+    test('RightDockCubit.openDiffTab creates multi-repo tabs, dedupes order-insensitively, and separates distinct compare specs', () async {
+      final conn = await pumpConnectedBloc(FakeTransport());
+      final dock = RightDockCubit(connection: conn);
+      addTearDown(dock.close);
+
+      const tA = GitDiffTarget(
+        label: 'Service A',
+        repoPath: repoA,
+        scope: 'compare',
+        sourceRef: 'feat/a',
+        targetRef: 'main',
+      );
+      const tB = GitDiffTarget(
+        label: 'Service B',
+        repoPath: repoB,
+        scope: 'compare',
+        sourceRef: 'feat/b',
+        targetRef: 'main',
+      );
+      const tADiffBranch = GitDiffTarget(
+        label: 'Service A',
+        repoPath: repoA,
+        scope: 'compare',
+        sourceRef: 'feat/other',
+        targetRef: 'main',
+      );
+
+      final tab1 = dock.openDiffTab(targets: const [tA, tB]);
+      expect(tab1, isNotNull);
+      expect(tab1!.kind, RightPanelTabKind.diff);
+      expect(tab1.diffTargets, [tA, tB]);
+      expect(
+        resolveRightPanelTabLabels(dock.state.tabs)[tab1.id]?.title,
+        contains('2'),
+      );
+
+      // Same set in reversed order reuses the existing tab
+      final tab1Again = dock.openDiffTab(targets: const [tB, tA]);
+      expect(tab1Again, isNotNull);
+      expect(tab1Again!.id, tab1.id);
+
+      // Distinct branch comparison opens a separate tab
+      final tab2 = dock.openDiffTab(targets: const [tADiffBranch]);
+      expect(tab2, isNotNull);
+      expect(tab2!.id, isNot(tab1.id));
+      expect(tab2.diffTargets, [tADiffBranch]);
+    });
+
+    test('GitDiffCubit isolates partial multi-repo errors, supports compare/refs/swap, separates same-path comments, and guards cross-branch writes', () async {
+      final fake = FakeTransport(
+        initialProjects: const [
+          ProjectView(name: 'orch', kind: 'local', path: projPath),
+        ],
+      );
+      fake.gitRefsMap[repoA] = const GitRefsView(
+        isGitRepo: true,
+        repoRoot: repoA,
+        currentBranch: 'main',
+        defaultBaseRef: 'origin/main',
+        localBranches: ['main', 'feat/a', 'other'],
+        remoteBranches: ['origin/main'],
+      );
+      fake.gitStatuses['$repoA:compare:feat/a:main:three-dot'] =
+          const GitStatusView(
+            isGitRepo: true,
+            repoRoot: repoA,
+            branch: 'main',
+            checkedOutBranch: 'main',
+            scope: 'compare',
+            sourceRef: 'feat/a',
+            targetRef: 'main',
+            compareMode: 'three-dot',
+            files: [
+              GitChangedFileView(
+                path: 'README.md',
+                absolutePath: '$repoA/README.md',
+                status: 'M',
+                added: 2,
+                removed: 1,
+              ),
+            ],
+            totalAdded: 2,
+            totalRemoved: 1,
+          );
+      fake.gitStatuses['$repoA:compare:main:feat/a:three-dot'] =
+          const GitStatusView(
+            isGitRepo: true,
+            repoRoot: repoA,
+            branch: 'main',
+            checkedOutBranch: 'main',
+            scope: 'compare',
+            sourceRef: 'main',
+            targetRef: 'feat/a',
+            compareMode: 'three-dot',
+            files: [
+              GitChangedFileView(
+                path: 'README.md',
+                absolutePath: '$repoA/README.md',
+                status: 'M',
+                added: 1,
+                removed: 2,
+              ),
+            ],
+            totalAdded: 1,
+            totalRemoved: 2,
+          );
+      fake.gitDiffs['$repoA:README.md:compare'] = const GitFileDiffView(
+        repoRoot: repoA,
+        filePath: 'README.md',
+        absolutePath: '$repoA/README.md',
+        status: 'M',
+        scope: 'compare',
+        sourceRef: 'feat/a',
+        targetRef: 'main',
+        compareMode: 'three-dot',
+        added: 2,
+        removed: 1,
+        diff: readmeDiffA,
+      );
+      fake.gitDiffs['$repoB:README.md:compare'] = const GitFileDiffView(
+        repoRoot: repoB,
+        filePath: 'README.md',
+        absolutePath: '$repoB/README.md',
+        status: 'M',
+        scope: 'compare',
+        sourceRef: 'feat/b',
+        targetRef: 'main',
+        compareMode: 'three-dot',
+        added: 1,
+        removed: 1,
+        diff: readmeDiffB,
+      );
+
+      // Partial error: repoB fails while repoA succeeds
+      fake.onGitStatus = (path, scope, baseRef) async {
+        if (path == repoB) {
+          throw StateError('branch feat/b missing');
+        }
+        return fake.gitStatuses['$repoA:compare:feat/a:main:three-dot']!;
+      };
+
+      final conn = await pumpConnectedBloc(fake);
+      final cubit = GitDiffCubit(sessionPort: conn);
+      addTearDown(cubit.close);
+
+      await cubit.initialize(
+        initialTargets: const [
+          GitDiffTarget(
+            key: 'a',
+            label: 'Service A',
+            repoPath: repoA,
+            scope: 'compare',
+            sourceRef: 'feat/a',
+            targetRef: 'main',
+          ),
+          GitDiffTarget(
+            key: 'b',
+            label: 'Service B',
+            repoPath: repoB,
+            scope: 'compare',
+            sourceRef: 'feat/b',
+            targetRef: 'main',
+          ),
+        ],
+        localProjects: const [],
+      );
+
+      expect(cubit.state.entries, hasLength(2));
+      expect(cubit.state.entryById('a')?.statusError, isNull);
+      expect(cubit.state.entryById('a')?.status?.files, hasLength(1));
+      expect(cubit.state.entryById('b')?.statusError, contains('feat/b'));
+
+      // Cross-branch read-only blocks mutations when sourceRef != checkedOutBranch
+      expect(cubit.state.isCrossBranchReadOnly, isTrue);
+      final commitOk = await cubit.commitAndPush(message: 'should block');
+      expect(commitOk, isFalse);
+      expect(fake.calls.any((c) => c.startsWith('gitCommit:')), isFalse);
+
+      // Collapse, remove, add, loadRefs, and swap refs
+      cubit.toggleTargetCollapsed('b');
+      expect(cubit.state.entryById('b')?.collapsed, isTrue);
+
+      await cubit.loadRefs('a');
+      expect(
+        cubit.state.entryById('a')?.refs?.localBranches,
+        contains('feat/a'),
+      );
+
+      // Add comments on identical relative path README.md in two different repos
+      cubit.addReviewComment(
+        targetKey: 'a',
+        repoLabel: 'Service A',
+        repoPath: repoA,
+        diffContextLabel: 'main...feat/a',
+        filePath: 'README.md',
+        startLine: 2,
+        body: 'Comment in A',
+      );
+      cubit.addReviewComment(
+        targetKey: 'b',
+        repoLabel: 'Service B',
+        repoPath: repoB,
+        diffContextLabel: 'main...feat/b',
+        filePath: 'README.md',
+        startLine: 2,
+        body: 'Comment in B',
+      );
+      expect(
+        cubit.state.commentsForFile('README.md', targetKey: 'a'),
+        hasLength(1),
+      );
+      expect(
+        cubit.state.commentsForFile('README.md', targetKey: 'b'),
+        hasLength(1),
+      );
+      expect(cubit.state.reviewCommentRepoCount, 2);
+      expect(cubit.state.reviewCommentFileCount, 2);
+
+      final batch = cubit.formatReviewBatch();
+      expect(batch, contains('Service A'));
+      expect(batch, contains('main...feat/a'));
+      expect(batch, contains('Comment in A'));
+      expect(batch, contains('Service B'));
+      expect(batch, contains('main...feat/b'));
+      expect(batch, contains('Comment in B'));
+
+      await cubit.removeTarget('b');
+      expect(cubit.state.entries, hasLength(1));
+      expect(cubit.state.reviewComments, hasLength(1));
+
+      fake.onGitStatus = null;
+      await cubit.swapCompareRefs();
+      expect(cubit.state.activeTarget?.sourceRef, 'main');
+      expect(cubit.state.activeTarget?.targetRef, 'feat/a');
+
+      await cubit.addTarget(
+        const GitDiffTarget(
+          key: 'c',
+          label: 'Service B',
+          repoPath: repoB,
+          scope: 'working',
+        ),
+      );
+      expect(cubit.state.entries, hasLength(2));
+      cubit.selectTarget('a');
+      expect(cubit.state.activeTargetId, 'a');
+    });
+
+    testWidgets(
+      'GitDiffTab renders compare bar, multi-repo collapsible sidebar, read-only cross-branch external PR link, and StickyReviewBar repo count',
+      (tester) async {
+        final fake = FakeTransport(
+          user: const HubUser(login: 'alice', admin: true),
+        );
+        fake.gitRefsMap[repoA] = const GitRefsView(
+          isGitRepo: true,
+          repoRoot: repoA,
+          currentBranch: 'main',
+          defaultBaseRef: 'origin/main',
+          localBranches: ['main', 'feat/a'],
+          remoteBranches: ['origin/main'],
+        );
+        fake.gitStatuses['$repoA:compare:feat/a:main:three-dot'] =
+            const GitStatusView(
+              isGitRepo: true,
+              repoRoot: repoA,
+              branch: 'main',
+              checkedOutBranch: 'main',
+              scope: 'compare',
+              sourceRef: 'feat/a',
+              targetRef: 'main',
+              compareMode: 'three-dot',
+              files: [
+                GitChangedFileView(
+                  path: 'README.md',
+                  absolutePath: '$repoA/README.md',
+                  status: 'M',
+                  added: 2,
+                  removed: 1,
+                ),
+              ],
+              totalAdded: 2,
+              totalRemoved: 1,
+            );
+        fake.gitStatuses['$repoB:compare:feat/b:main:three-dot'] =
+            const GitStatusView(
+              isGitRepo: true,
+              repoRoot: repoB,
+              branch: 'main',
+              checkedOutBranch: 'main',
+              scope: 'compare',
+              sourceRef: 'feat/b',
+              targetRef: 'main',
+              compareMode: 'three-dot',
+              files: [
+                GitChangedFileView(
+                  path: 'README.md',
+                  absolutePath: '$repoB/README.md',
+                  status: 'M',
+                  added: 1,
+                  removed: 1,
+                ),
+              ],
+              totalAdded: 1,
+              totalRemoved: 1,
+            );
+        fake.gitDiffs['$repoA:README.md:compare'] = const GitFileDiffView(
+          repoRoot: repoA,
+          filePath: 'README.md',
+          absolutePath: '$repoA/README.md',
+          status: 'M',
+          scope: 'compare',
+          sourceRef: 'feat/a',
+          targetRef: 'main',
+          compareMode: 'three-dot',
+          added: 2,
+          removed: 1,
+          diff: readmeDiffA,
+        );
+        fake.gitDiffs['$repoB:README.md:compare'] = const GitFileDiffView(
+          repoRoot: repoB,
+          filePath: 'README.md',
+          absolutePath: '$repoB/README.md',
+          status: 'M',
+          scope: 'compare',
+          sourceRef: 'feat/b',
+          targetRef: 'main',
+          compareMode: 'three-dot',
+          added: 1,
+          removed: 1,
+          diff: readmeDiffB,
+        );
+        fake.prStatuses[repoA] = const PrStatusView(
+          isGitRepo: true,
+          repoRoot: repoA,
+          ghAvailable: false,
+          ghAuthenticated: false,
+          ghNotice: 'gh CLI missing',
+        );
+
+        final launched = <Uri>[];
+        final conn = await pumpConnectedBloc(fake);
+        final theme = buildSystemCjkTheme(dark: false);
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: MaterialApp(
+              theme: theme.toApproximateMaterialTheme().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: theme,
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 1020,
+                    height: 760,
+                    child: GitDiffTab(
+                      tab: const RightPanelTab(
+                        id: 'diff-multi-1',
+                        kind: RightPanelTabKind.diff,
+                        ordinal: 1,
+                        diffTargets: [
+                          GitDiffTarget(
+                            key: 'svc-a',
+                            label: 'Service A',
+                            repoPath: repoA,
+                            scope: 'compare',
+                            sourceRef: 'feat/a',
+                            targetRef: 'main',
+                            prUrl: 'https://github.com/acme/service-a/pull/12',
+                          ),
+                          GitDiffTarget(
+                            key: 'svc-b',
+                            label: 'Service B',
+                            repoPath: repoB,
+                            scope: 'compare',
+                            sourceRef: 'feat/b',
+                            targetRef: 'main',
+                          ),
+                        ],
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(projects: [projView]),
+                      onLaunchUrl: (uri) async {
+                        launched.add(uri);
+                        return true;
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Compare bar and multi-repo collapsible sections are rendered
+        expect(
+          find.byKey(const Key('shell.gitDiff.compareBar')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.targetRefButton')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.sourceRefButton')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.swapRefsButton')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.compareMode.threeDot')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.compareMode.twoDot')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.repoSection.svc-a')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.repoSection.svc-b')),
+          findsOneWidget,
+        );
+
+        // Cross-branch read-only hides write buttons & ghNoticeBanner, shows external PR button
+        expect(
+          find.byKey(const Key('shell.gitDiff.readOnlyCompareBadge')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.commitPushButton')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.createPrButton')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.ghNoticeBanner')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.gitDiff.openExternalPrButton')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.openExternalPrButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(launched, [
+          Uri.parse('https://github.com/acme/service-a/pull/12'),
+        ]);
+
+        // Add comment on svc-a README.md, switch to svc-b README.md, verify StickyReviewBar repoCount == 2
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Check svc-a README',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.file.svc-b.README.md')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Check svc-b README',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.gitDiff.pendingCommentsSummary')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('2 个仓库'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'UiActionCoordinator.dispatch open_diff handles plural targets and single-repo compare payload',
+      (tester) async {
+        final conn = await pumpConnectedBloc(FakeTransport());
+        final layout = ShellLayoutCubit();
+        final dock = RightDockCubit(connection: conn);
+        addTearDown(layout.close);
+        addTearDown(dock.close);
+        late BuildContext captured;
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<ShellLayoutCubit>.value(value: layout),
+              BlocProvider<RightDockCubit>.value(value: dock),
+            ],
+            child: MaterialApp(
+              home: Builder(
+                builder: (ctx) {
+                  captured = ctx;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Multi-repo targets payload
+        UiActionCoordinator.dispatch(
+          captured,
+          const UiActionEvent(
+            actionId: 'act-diff-multi',
+            at: 1000,
+            kind: 'open_diff',
+            label: 'Diff · 2 个仓库',
+            payload: {
+              'planId': 42,
+              'ticketId': 'T-9',
+              'targets': [
+                {
+                  'label': 'Service A',
+                  'repoPath': repoA,
+                  'scope': 'compare',
+                  'sourceRef': 'feat/a',
+                  'targetRef': 'main',
+                },
+                {
+                  'label': 'Service B',
+                  'repoPath': repoB,
+                  'scope': 'compare',
+                  'sourceRef': 'feat/b',
+                  'targetRef': 'main',
+                },
+              ],
+            },
+          ),
+          sizeClass: WindowSizeClass.expanded,
+        );
+        final multiTab = dock.state.activeTab;
+        expect(multiTab.kind, RightPanelTabKind.diff);
+        expect(multiTab.diffTargets, hasLength(2));
+        expect(multiTab.diffPlanId, 42);
+        expect(multiTab.diffTicketId, 'T-9');
+
+        // 2. Single-repo compare payload synthesizes a GitDiffTarget
+        UiActionCoordinator.dispatch(
+          captured,
+          const UiActionEvent(
+            actionId: 'act-diff-single',
+            at: 2000,
+            kind: 'open_diff',
+            payload: {
+              'repoPath': repoA,
+              'sourceRef': 'feat/single',
+              'targetRef': 'main',
+              'compareMode': 'two-dot',
+            },
+          ),
+          sizeClass: WindowSizeClass.expanded,
+        );
+        final singleTab = dock.state.activeTab;
+        expect(singleTab.id, isNot(multiTab.id));
+        expect(singleTab.diffTargets, hasLength(1));
+        expect(singleTab.diffTargets.first.scope, 'compare');
+        expect(singleTab.diffTargets.first.sourceRef, 'feat/single');
+        expect(singleTab.diffTargets.first.targetRef, 'main');
+        expect(singleTab.diffTargets.first.compareMode, 'two-dot');
+      },
+    );
+
+    testWidgets(
+      'GitPrActionBar distinguishes branch diff file count from uncommitted working-tree changes in compare scope',
+      (tester) async {
+        final theme = buildSystemCjkTheme(dark: false);
+        const diffFile = GitChangedFileView(
+          path: 'lib/a.dart',
+          absolutePath: '$repoA/lib/a.dart',
+          status: 'M',
+          added: 10,
+          removed: 2,
+        );
+
+        Widget buildBar(GitStatusView status) {
+          return MaterialApp(
+            theme: theme.toApproximateMaterialTheme().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: theme,
+              child: Scaffold(
+                body: GitPrActionBar(
+                  status: status,
+                  prStatus: null,
+                  prLoading: false,
+                  mutationBusy: false,
+                  mutationError: null,
+                  mutationNotice: null,
+                  workingTreeDirty: status.workingTreeDirty == true,
+                  onCommitOrPush: () {},
+                  onCreatePr: () {},
+                  onOpenPr: () {},
+                  onFixChecks: () {},
+                  onMergePr: () {},
+                  onDismissFeedback: () {},
+                ),
+              ),
+            ),
+          );
+        }
+
+        // 1. Clean working tree in compare mode on checked-out branch
+        await tester.pumpWidget(
+          buildBar(
+            const GitStatusView(
+              isGitRepo: true,
+              repoRoot: repoA,
+              branch: 'feat/a',
+              checkedOutBranch: 'feat/a',
+              scope: 'compare',
+              sourceRef: 'feat/a',
+              targetRef: 'main',
+              compareMode: 'three-dot',
+              workingTreeDirty: false,
+              uncommittedCount: 0,
+              files: [diffFile],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.gitDiff.diffCountBadge')),
+          findsOneWidget,
+        );
+        expect(find.text('1 个差异文件'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.gitDiff.uncommittedBadge')),
+          findsNothing,
+        );
+        expect(find.text('推送'), findsOneWidget);
+        expect(find.text('提交并推送'), findsNothing);
+
+        // 2. Dirty working tree with 2 uncommitted changes + 1 diff file
+        await tester.pumpWidget(
+          buildBar(
+            const GitStatusView(
+              isGitRepo: true,
+              repoRoot: repoA,
+              branch: 'feat/a',
+              checkedOutBranch: 'feat/a',
+              scope: 'compare',
+              sourceRef: 'feat/a',
+              targetRef: 'main',
+              compareMode: 'three-dot',
+              workingTreeDirty: true,
+              uncommittedCount: 2,
+              files: [diffFile],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('1 个差异文件'), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.gitDiff.uncommittedBadge')),
+          findsOneWidget,
+        );
+        expect(find.text('2 个未提交变更'), findsOneWidget);
+        expect(find.text('提交并推送'), findsOneWidget);
+      },
+    );
+
+    test('resolveDiffReviewTarget prioritizes active Plan-originated Diff and Plans view over active Ticket', () {
+      const activePlanSummary = PlanSummary(
+        id: 42,
+        slug: 'slide-anim-fix',
+        title: 'Slide Anim Fix',
+        summary: '',
+        status: PlanStatus.executing,
+        initiator: 'alice',
+      );
+      const completedPlanSummary = PlanSummary(
+        id: 99,
+        slug: 'old-plan',
+        title: 'Old Plan',
+        summary: '',
+        status: PlanStatus.completed,
+        initiator: 'alice',
+      );
+      const activePlanDetail = PlanDetailView(
+        id: 77,
+        slug: 'active-detail',
+        title: 'Active Detail',
+        summary: '',
+        bodyMarkdown: '',
+        status: PlanStatus.pendingAcceptance,
+        initiator: 'alice',
+      );
+      final activeTicket = TicketSummary(
+        id: 'T-1',
+        shortName: 'fix-bug',
+        phase: TicketPhase.working,
+        title: 'Fix bug',
+        updatedAt: 1000,
+      );
+
+      // 1. Explicit diffPlanId pointing to an active Plan wins over active Ticket even when not viewing Plans
+      final explicitPlan = resolveDiffReviewTarget(
+        diffPlanId: 42,
+        knownPlans: const [activePlanSummary, completedPlanSummary],
+        viewingPlans: false,
+        activeTicket: activeTicket,
+      );
+      expect(explicitPlan.kind, DiffReviewTargetKind.plan);
+      expect(explicitPlan.planId, 42);
+      expect(explicitPlan.label, '发送到计划「Slide Anim Fix」');
+
+      // 2. Active Plan in Plans view wins over a previously selected active Ticket even when diffPlanId is null
+      final viewingPlan = resolveDiffReviewTarget(
+        activePlanDetail: activePlanDetail,
+        viewingPlans: true,
+        activeTicket: activeTicket,
+      );
+      expect(viewingPlan.kind, DiffReviewTargetKind.plan);
+      expect(viewingPlan.planId, 77);
+      expect(viewingPlan.label, '发送到计划「Active Detail」');
+
+      // 3. Inactive/completed diffPlanId falls through to active Ticket (or workbench if none)
+      final inactivePlanWithTicket = resolveDiffReviewTarget(
+        diffPlanId: 99,
+        knownPlans: const [completedPlanSummary],
+        viewingPlans: false,
+        activeTicket: activeTicket,
+      );
+      expect(inactivePlanWithTicket.kind, DiffReviewTargetKind.ticket);
+      expect(inactivePlanWithTicket.ticketId, 'T-1');
+      expect(inactivePlanWithTicket.label, '发送到任务 fix-bug');
+
+      final inactivePlanNoTicket = resolveDiffReviewTarget(
+        diffPlanId: 99,
+        knownPlans: const [completedPlanSummary],
+        viewingPlans: false,
+      );
+      expect(inactivePlanNoTicket.kind, DiffReviewTargetKind.workbench);
+      expect(inactivePlanNoTicket.label, '插入工作台输入框');
+
+      // 4. Standalone Diff routes to active Ticket when present, else workbench
+      final standaloneWithTicket = resolveDiffReviewTarget(
+        viewingPlans: false,
+        activeTicket: activeTicket,
+      );
+      expect(standaloneWithTicket.kind, DiffReviewTargetKind.ticket);
+      final standaloneEmpty = resolveDiffReviewTarget(viewingPlans: false);
+      expect(standaloneEmpty.kind, DiffReviewTargetKind.workbench);
+    });
   });
 
   group('GitDiffTab virtualization, caching, and performance', () {

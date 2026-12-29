@@ -12,6 +12,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
+import '../shared/governance_unsaved_guard.dart';
 
 /// Opens a modal dialog to create or edit a global/project lifecycle Hook.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
@@ -88,6 +89,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
   late String _visibility;
   late bool _advancedOpen;
   String? _error;
+  late _HookFormSnapshot _baselineSnapshot;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
+
+  bool _checkDirty() => _isDirty;
 
   @override
   void initState() {
@@ -126,10 +131,50 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
             ex.action.timeoutMs != 60000 ||
             ex.priority != 100 ||
             ex.visibility != 'summary');
+    _baselineSnapshot = _currentSnapshot();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的 Hook 修改？',
+        description: '当前生命周期 Hook 配置有尚未保存的更改，关闭后将丢失。',
+      );
+    }
+  }
+
+  _HookFormSnapshot _currentSnapshot() {
+    final projectOptions = _buildProjectOptions();
+    final effectiveProjectKey = _scope == 'project'
+        ? _resolveEffectiveProjectKey(projectOptions)
+        : null;
+    return _HookFormSnapshot(
+      id: _idCtrl.text.trim(),
+      name: _nameCtrl.text.trim(),
+      command: _commandCtrl.text.trim(),
+      cwd: _cwdCtrl.text.trim(),
+      timeout: _timeoutCtrl.text.trim(),
+      priority: _priorityCtrl.text.trim(),
+      enabled: _enabled,
+      scope: _scope,
+      projectKey: effectiveProjectKey,
+      onCompleted: _onCompleted,
+      onCancelled: _onCancelled,
+      visibility: _visibility,
+    );
+  }
+
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
+
+  @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
     _idCtrl.dispose();
     _nameCtrl.dispose();
     _commandCtrl.dispose();
@@ -853,6 +898,69 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
       ),
     );
   }
+}
+
+class _HookFormSnapshot {
+  final String id;
+  final String name;
+  final String command;
+  final String cwd;
+  final String timeout;
+  final String priority;
+  final bool enabled;
+  final String scope;
+  final String? projectKey;
+  final bool onCompleted;
+  final bool onCancelled;
+  final String visibility;
+
+  const _HookFormSnapshot({
+    required this.id,
+    required this.name,
+    required this.command,
+    required this.cwd,
+    required this.timeout,
+    required this.priority,
+    required this.enabled,
+    required this.scope,
+    required this.projectKey,
+    required this.onCompleted,
+    required this.onCancelled,
+    required this.visibility,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _HookFormSnapshot &&
+          id == other.id &&
+          name == other.name &&
+          command == other.command &&
+          cwd == other.cwd &&
+          timeout == other.timeout &&
+          priority == other.priority &&
+          enabled == other.enabled &&
+          scope == other.scope &&
+          projectKey == other.projectKey &&
+          onCompleted == other.onCompleted &&
+          onCancelled == other.onCancelled &&
+          visibility == other.visibility;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    command,
+    cwd,
+    timeout,
+    priority,
+    enabled,
+    scope,
+    projectKey,
+    onCompleted,
+    onCancelled,
+    visibility,
+  );
 }
 
 class _SectionLabel extends StatelessWidget {

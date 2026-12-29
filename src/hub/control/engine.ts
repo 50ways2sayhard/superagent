@@ -33,6 +33,15 @@ import {
   type HookVisibility,
 } from '../../protocol/hooks.ts'
 import { listFsEntries, readFilePreview, searchFiles } from '../shared/fs-browse.ts'
+import { detectRepoRoot, isValidGitRef } from '../shared/git-diff.ts'
+import {
+  cleanGitDiffTargets,
+  diffTargetDedupeKey,
+  type GitCompareMode,
+  type GitDiffScope,
+  type GitDiffTarget,
+} from '../../protocol/git-diff.ts'
+import { listPlanArtifacts } from '../repos/plans.ts'
 import { validateCronJob, type CronJob } from '../services/cron.ts'
 import type { Ctx } from '../engine/context.ts'
 import { journal } from '../store/journal.ts'
@@ -78,7 +87,7 @@ import {
   type MemoryTrust,
 } from '../services/memory.ts'
 import { getMemoryById } from '../repos/memory.ts'
-import { getHookRunById } from '../repos/hooks.ts'
+import { getHookRunById, listPlanTargets } from '../repos/hooks.ts'
 import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
 import type { SessionContextSnapshot } from '../session/context-inspect.ts'
 import type { ModelCatalog } from '../../config/models.ts'
@@ -557,6 +566,7 @@ export interface ControlEngine {
       action:
         | 'open_file'
         | 'open_directory'
+        | 'open_diff'
         | 'open_terminal'
         | 'open_ticket'
         | 'open_plan'
@@ -568,6 +578,13 @@ export interface ControlEngine {
       endLine?: number
       cwd?: string
       runCommand?: string
+      scope?: GitDiffScope
+      sourceRef?: string
+      targetRef?: string
+      compareMode?: GitCompareMode
+      label?: string
+      prUrl?: string
+      targets?: GitDiffTarget[]
       ticketId?: string
       openInspector?: boolean
       inspectorTab?: 'tasks' | 'artifacts' | 'roles' | 'context'
@@ -747,6 +764,21 @@ function compactText(raw: string | null | undefined, maxLen: number): string | u
   const clean = raw.replace(/\s+/g, ' ').trim()
   if (!clean) return undefined
   return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trimEnd()}…` : clean
+}
+
+const LIVE_PHASES_FILTER =
+  'working,working/queued,idle,person/review,person/blocked,person/failed,person/answer'
+const WORKING_PHASES_FILTER = 'working,working/queued'
+const NEEDS_PERSON_PHASES_FILTER = 'person/review,person/blocked,person/failed,person/answer'
+
+function phaseFilterForGroup(
+  group: 'needs_person' | 'working' | 'ended' | 'archived' | 'all',
+): string | undefined {
+  if (group === 'needs_person') return NEEDS_PERSON_PHASES_FILTER
+  if (group === 'working') return 'working,working/queued,idle'
+  if (group === 'ended') return 'ended'
+  if (group === 'archived') return 'archived'
+  return undefined
 }
 
 function isTicketActive(t: TicketView): boolean {
@@ -2561,15 +2593,17 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         })
       }
 
-      const allTickets = deps.inspect
-        .tickets(args.action === 'get' ? { includeArchived: true } : undefined)
-        .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+      const initiator = auth.caller.admin ? undefined : auth.caller.login
       const allPlans = listPlans(c, { includeArchived: false })
 
       if (args.action === 'list') {
+        const liveTickets = deps.inspect.tickets({
+          phase: LIVE_PHASES_FILTER,
+          ...(initiator !== undefined ? { initiator } : {}),
+        })
         const projects = c.projects.map((p) => {
-          const activeTicketCount = allTickets.filter(
-            (t) => isTicketActive(t) && (t.project === p.name || (p.id && t.projectId === p.id)),
+          const activeTicketCount = liveTickets.filter(
+            (t) => t.project === p.name || (p.id && t.projectId === p.id),
           ).length
           const activePlanCount = allPlans.filter(
             (pl) =>
@@ -2598,7 +2632,12 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const proj = findProjectByRef(c.projects, { id: targetName, name: targetName })
       if (!proj) return { ok: false, error: `project not found: ${targetName}` }
 
-      const matchingTickets = allTickets
+      const matchingTickets = deps.inspect
+        .tickets({
+          includeArchived: true,
+          project: proj.name,
+          ...(initiator !== undefined ? { initiator } : {}),
+        })
         .filter((t) => t.project === proj.name || (proj.id && t.projectId === proj.id))
         .sort((a, b) => ticketLastActiveAt(c, b.id) - ticketLastActiveAt(c, a.id))
       const matchingPlans = allPlans.filter(
@@ -2910,9 +2949,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         })
       }
 
-      const activeTickets = deps.inspect
-        .tickets()
-        .filter((t) => isTicketActive(t) && canAccessTicket(c.db, t.id, auth.caller))
+      const activeTickets = deps.inspect.tickets({
+        phase: LIVE_PHASES_FILTER,
+        ...(auth.caller.admin ? {} : { initiator: auth.caller.login }),
+      })
 
       if (args.action === 'list') {
         const roles = c.roles.map((r) => ({
@@ -4098,9 +4138,14 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const limit = clamp(args.limit, 15, 1, MAX_LIST_LIMIT)
 
         const includeArchived = group === 'all' || group === 'archived'
+        const phaseFilter = phaseFilterForGroup(group)
         const matched = deps.inspect
-          .tickets(includeArchived ? { includeArchived: true } : undefined)
-          .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+          .tickets({
+            ...(includeArchived ? { includeArchived: true } : {}),
+            ...(auth.caller.admin ? {} : { initiator: auth.caller.login }),
+            ...(phaseFilter ? { phase: phaseFilter } : {}),
+            ...(projectFilter ? { project: projectFilter } : {}),
+          })
           .filter((t) => matchesPhaseGroup(t, group))
           .filter((t) => {
             if (!projectFilter) return true
@@ -4361,14 +4406,23 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       if (args.action === 'overview') {
         const st = deps.inspect.status()
         const p = paused(c.db)
-        const visibleTickets = deps.inspect
-          .tickets({ includeArchived: true })
-          .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
-        const working = visibleTickets
-          .filter((t) => t.phase === 'working' || t.phase === 'working/queued')
+        const initiator = auth.caller.admin ? undefined : auth.caller.login
+        const phaseCounts = deps.inspect.ticketPhaseCounts(
+          initiator !== undefined ? { initiator } : undefined,
+        )
+        const working = deps.inspect
+          .tickets({
+            phase: WORKING_PHASES_FILTER,
+            limit: 15,
+            ...(initiator !== undefined ? { initiator } : {}),
+          })
           .map((t) => summarizeTicket(t, ticketLastActiveAt(c, t.id)))
-        const needsPerson = visibleTickets
-          .filter((t) => t.phase.startsWith('person/'))
+        const needsPerson = deps.inspect
+          .tickets({
+            phase: NEEDS_PERSON_PHASES_FILTER,
+            limit: 15,
+            ...(initiator !== undefined ? { initiator } : {}),
+          })
           .map((t) => summarizeTicket(t, ticketLastActiveAt(c, t.id)))
         const healthItems = st.items.filter((item) => {
           if (!item.ticketId) return true
@@ -4383,16 +4437,16 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ? { paused: true, by: p.by, ...(p.reason ? { reason: p.reason } : {}) }
             : { paused: false },
           counts: {
-            working: working.length,
-            needsPerson: needsPerson.length,
-            ended: visibleTickets.filter((t) => t.phase === 'ended').length,
-            archived: visibleTickets.filter((t) => t.phase === 'archived').length,
+            working: phaseCounts.working,
+            needsPerson: phaseCounts.needsPerson,
+            ended: phaseCounts.ended,
+            archived: phaseCounts.archived,
             healthItems: healthItems.length,
             cronTotal: cronJobs.length,
             cronEnabled: cronJobs.filter((j) => j.enabled !== false).length,
           },
-          working: working.slice(0, 15),
-          needsPerson: needsPerson.slice(0, 15),
+          working,
+          needsPerson,
           healthItems: healthItems.slice(0, 20),
         }
       }
@@ -4408,17 +4462,23 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
 
         const rawUsage = deps.inspect.usage()
         const projectFilter = stripAt(args.project)?.toLowerCase()
+        const usageTicketIds = rawUsage.tickets.map((tu) => tu.ticketId)
         const visibleIds = new Set(
-          deps.inspect
-            .tickets({ includeArchived: true })
-            .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
-            .filter((t) =>
-              !projectFilter
-                ? true
-                : t.project?.toLowerCase() === projectFilter ||
-                  t.scope?.toLowerCase() === projectFilter,
-            )
-            .map((t) => t.id),
+          usageTicketIds.length === 0
+            ? []
+            : deps.inspect
+                .tickets({
+                  ticketIds: usageTicketIds,
+                  ...(auth.caller.admin ? {} : { initiator: auth.caller.login }),
+                  ...(projectFilter ? { project: projectFilter } : {}),
+                })
+                .filter((t) =>
+                  !projectFilter
+                    ? true
+                    : t.project?.toLowerCase() === projectFilter ||
+                      t.scope?.toLowerCase() === projectFilter,
+                )
+                .map((t) => t.id),
         )
         const filteredTickets = rawUsage.tickets.filter((tu) => visibleIds.has(tu.ticketId))
         const aggregated = {
@@ -5078,6 +5138,157 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           delivered,
           ...(actionId ? { actionId } : {}),
           ...payload,
+          ...(cliFallback ? { cliFallback } : {}),
+        }
+      }
+
+      if (args.action === 'open_diff') {
+        const projectHint = stripAt(args.project)
+        const rawTargets: GitDiffTarget[] = []
+        if (Array.isArray(args.targets) && args.targets.length > 0) {
+          rawTargets.push(...args.targets)
+        } else {
+          let singlePath: string | undefined
+          if (args.path?.trim()) {
+            singlePath = resolveCandidateFilePath(c, args.path, projectHint)
+          } else if (projectHint) {
+            const proj = findProjectByRef(c.projects, { id: projectHint, name: projectHint })
+            if (proj?.kind === 'local' && proj.path?.trim()) {
+              singlePath = resolve(expandHome(proj.path.trim()))
+            }
+          } else if (allowedRoots.length > 0) {
+            singlePath = allowedRoots[0]
+          }
+          if (!singlePath) {
+            return {
+              ok: false,
+              error: 'targets or path (or local project) is required for open_diff',
+            }
+          }
+          rawTargets.push({
+            repoPath: singlePath,
+            ...(args.scope ? { scope: args.scope } : {}),
+            ...(args.sourceRef ? { sourceRef: args.sourceRef } : {}),
+            ...(args.targetRef ? { targetRef: args.targetRef } : {}),
+            ...(args.compareMode ? { compareMode: args.compareMode } : {}),
+            ...(args.label ? { label: args.label } : {}),
+            ...(args.prUrl ? { prUrl: args.prUrl } : {}),
+          })
+        }
+        const cleaned = cleanGitDiffTargets(rawTargets)
+        if (cleaned.length === 0) {
+          return {
+            ok: false,
+            error: 'no valid diff targets (check repoPath, scope, sourceRef, and targetRef)',
+          }
+        }
+        // Resolve optional planRef (forwarding planId for both admins and non-admins)
+        // and build extra authorized roots for non-admins from accessible plans/tickets.
+        let resolvedPlanId: number | undefined
+        const extraDiffRoots = new Set<string>()
+        if (args.planRef?.trim()) {
+          const detail = getPlanDetail(c, stripPlanRef(args.planRef) ?? args.planRef.trim())
+          if (detail && (auth.caller.admin || detail.initiator === auth.caller.login)) {
+            resolvedPlanId = detail.id
+          }
+          if (!auth.caller.admin && detail && detail.initiator === auth.caller.login) {
+            for (const art of listPlanArtifacts(c.db, detail.id)) {
+              for (const dt of art.diffTargets ?? []) extraDiffRoots.add(dt.repoPath)
+            }
+            for (const pt of listPlanTargets(c.db, detail.id)) {
+              if (pt.kind === 'workspace' && pt.path.trim()) extraDiffRoots.add(pt.path.trim())
+            }
+          }
+        }
+        if (!auth.caller.admin) {
+          const reqTicketId = args.ticketId?.trim()
+          if (reqTicketId && canAccessTicket(c.db, reqTicketId, auth.caller)) {
+            const placement = getTicketPlacementRaw<{
+              workspace?: { kind?: string; path?: string }
+            }>(c.db, reqTicketId)
+            if (placement?.workspace?.kind === 'local' && placement.workspace.path?.trim()) {
+              extraDiffRoots.add(placement.workspace.path.trim())
+            }
+            for (const deliv of deps.inspect.deliverables({ ticketId: reqTicketId })) {
+              for (const dt of deliv.diffTargets ?? []) extraDiffRoots.add(dt.repoPath)
+            }
+          }
+        }
+        const effectiveAllowedRoots = [...allowedRoots, ...extraDiffRoots]
+        const verified: GitDiffTarget[] = []
+        const seen = new Set<string>()
+        for (const t of cleaned) {
+          if (t.sourceRef && t.sourceRef !== 'HEAD' && !isValidGitRef(t.sourceRef)) {
+            return { ok: false, error: `invalid sourceRef: ${t.sourceRef}` }
+          }
+          if (t.targetRef && !isValidGitRef(t.targetRef)) {
+            return { ok: false, error: `invalid targetRef: ${t.targetRef}` }
+          }
+          const candidate = resolveCandidateFilePath(c, t.repoPath, projectHint)
+          let realPath: string
+          if (auth.caller.admin) {
+            if (!existsSync(candidate)) {
+              return { ok: false, code: 'NOT_FOUND', error: `directory not found: ${t.repoPath}` }
+            }
+            const realCheck = await checkAllowedFilePath(candidate, [candidate])
+            if (!realCheck.ok) return { ...realCheck }
+            realPath = realCheck.realPath
+          } else {
+            const check = await checkAllowedFilePath(candidate, effectiveAllowedRoots)
+            if (!check.ok) return { ...check }
+            realPath = check.realPath
+          }
+          const repoRoot = await detectRepoRoot(realPath)
+          if (!repoRoot) {
+            return { ok: false, error: `path is not a git repository: ${t.repoPath}` }
+          }
+          const rootCheck = auth.caller.admin
+            ? null
+            : await checkAllowedFilePath(repoRoot, effectiveAllowedRoots)
+          const normalizedRepoPath = auth.caller.admin || rootCheck?.ok ? repoRoot : realPath
+          const norm: GitDiffTarget = { ...t, repoPath: normalizedRepoPath }
+          const dedupe = diffTargetDedupeKey(norm)
+          if (!seen.has(dedupe)) {
+            seen.add(dedupe)
+            verified.push(norm)
+          }
+        }
+        const project = projectHint || resolveProjectNameForPath(c, verified[0].repoPath)
+        const chipLabel =
+          args.label?.trim() ||
+          (verified.length === 1
+            ? `Diff · ${verified[0].label || basename(verified[0].repoPath)}`
+            : `Diff · ${verified.length} 个仓库`)
+        const payload: Record<string, unknown> = {
+          targets: verified,
+          rootPath: verified[0].repoPath,
+          ...(project ? { project } : {}),
+          ...(chipLabel ? { label: chipLabel } : {}),
+          ...(resolvedPlanId ? { planId: resolvedPlanId } : {}),
+          ...(args.ticketId?.trim() ? { ticketId: args.ticketId.trim() } : {}),
+        }
+        const { delivered, actionId } = emit('open_diff', chipLabel, payload, true)
+        const cliHints = verified.map((t) => {
+          if (t.scope === 'compare' && t.targetRef) {
+            const sep = t.compareMode === 'two-dot' ? '..' : '...'
+            return `git -C ${JSON.stringify(t.repoPath)} diff ${t.targetRef}${sep}${t.sourceRef || 'HEAD'}`
+          }
+          return `git -C ${JSON.stringify(t.repoPath)} status`
+        })
+        const cliFallback =
+          auth.caller.source === 'cli' || (delivered === 0 && !auth.caller.clientSessionId)
+            ? {
+                mode: 'cli_fallback',
+                commands: cliHints,
+                hint: `GUI 未连接，可在终端运行：\n${cliHints.join('\n')}`,
+              }
+            : undefined
+        return {
+          ok: true,
+          delivered,
+          ...(actionId ? { actionId } : {}),
+          targets: verified,
+          rootPath: verified[0].repoPath,
           ...(cliFallback ? { cliFallback } : {}),
         }
       }

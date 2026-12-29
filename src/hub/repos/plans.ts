@@ -1,4 +1,5 @@
 import type { Db } from '../store/db.ts'
+import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
 import { tableExists } from './kv.ts'
 import { forEachPositiveIntIdChunk } from './sql.ts'
 
@@ -1152,7 +1153,7 @@ export function listPlanActivityAfter(
   }))
 }
 
-export type PlanArtifactKind = 'document' | 'report' | 'pr' | 'file' | 'link'
+export type PlanArtifactKind = 'document' | 'report' | 'pr' | 'file' | 'link' | 'diff'
 
 export interface PlanArtifactRecord {
   id: number
@@ -1164,6 +1165,7 @@ export interface PlanArtifactRecord {
   pr: string | null
   filePath: string | null
   links: string[]
+  diffTargets?: GitDiffTarget[]
   sourceTicketId: string | null
   sourceReportId: number | null
   role: string | null
@@ -1189,6 +1191,7 @@ type RawPlanArtifactRow = {
   pr: string | null
   file_path: string | null
   links_json: string
+  meta_json?: string | null
   source_ticket_id: string | null
   source_report_id: number | null
   role: string | null
@@ -1205,7 +1208,19 @@ function parseArtifactLinks(raw: string): string[] {
   }
 }
 
+function parseArtifactDiffTargets(raw: string | null | undefined): GitDiffTarget[] | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed = JSON.parse(raw) as { diffTargets?: unknown }
+    const cleaned = cleanGitDiffTargets(parsed?.diffTargets)
+    return cleaned.length > 0 ? cleaned : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function mapPlanArtifactRow(r: RawPlanArtifactRow): PlanArtifactRecord {
+  const diffTargets = parseArtifactDiffTargets(r.meta_json)
   return {
     id: r.id,
     planId: r.plan_id,
@@ -1216,6 +1231,7 @@ function mapPlanArtifactRow(r: RawPlanArtifactRow): PlanArtifactRecord {
     pr: r.pr,
     filePath: r.file_path,
     links: parseArtifactLinks(r.links_json),
+    ...(diffTargets ? { diffTargets } : {}),
     sourceTicketId: r.source_ticket_id,
     sourceReportId: r.source_report_id,
     role: r.role,
@@ -1235,17 +1251,22 @@ export function upsertPlanArtifact(
     pr?: string | null
     filePath?: string | null
     links?: string[]
+    diffTargets?: GitDiffTarget[]
     sourceTicketId?: string | null
     sourceReportId?: number | null
     role?: string | null
     at: number
   },
 ): PlanArtifactRecord {
+  const metaJson =
+    input.diffTargets && input.diffTargets.length > 0
+      ? JSON.stringify({ diffTargets: input.diffTargets })
+      : null
   db.prepare(
     `INSERT INTO plan_artifact (
-       plan_id, key, kind, title, body, pr, file_path, links_json,
+       plan_id, key, kind, title, body, pr, file_path, links_json, meta_json,
        source_ticket_id, source_report_id, role, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(plan_id, key) DO UPDATE SET
        kind = excluded.kind,
        title = excluded.title,
@@ -1253,6 +1274,7 @@ export function upsertPlanArtifact(
        pr = excluded.pr,
        file_path = excluded.file_path,
        links_json = excluded.links_json,
+       meta_json = excluded.meta_json,
        source_ticket_id = excluded.source_ticket_id,
        source_report_id = excluded.source_report_id,
        role = excluded.role,
@@ -1266,6 +1288,7 @@ export function upsertPlanArtifact(
     input.pr ?? null,
     input.filePath ?? null,
     JSON.stringify(input.links ?? []),
+    metaJson,
     input.sourceTicketId ?? null,
     input.sourceReportId ?? null,
     input.role ?? null,

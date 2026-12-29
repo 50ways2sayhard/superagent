@@ -9,6 +9,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/models/fs_models.dart';
 import '../../../core/models/governance_models.dart';
+import '../../../core/models/hook_models.dart';
+import '../../../core/models/plan_models.dart';
+import '../../../core/models/ticket_models.dart';
 import '../../../core/platform/external_editor.dart';
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
@@ -20,8 +23,10 @@ import '../../../core/widgets/quote_intent_scope.dart';
 import '../../connect/state/connection_bloc.dart';
 import '../../file_browser/ui/code_syntax_highlighter.dart';
 import '../../governance/state/governance_bloc.dart';
+import '../../plans/state/plans_bloc.dart';
 import '../../shell/state/right_dock_cubit.dart';
 import '../../shell/state/shell_layout_cubit.dart';
+import '../../shell/ui/dialogs/directory_picker_dialog.dart';
 import '../../tickets/state/ticket_detail_bloc.dart';
 import '../state/diff_parser.dart';
 import '../state/git_diff_cubit.dart';
@@ -235,6 +240,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   List<DiffHunk>? _unifiedItemsHunks;
   List<ReviewCommentDraft>? _unifiedItemsComments;
   String? _unifiedItemsFilePath;
+  String? _unifiedItemsTargetId;
   _ActiveCommentAnchor? _unifiedItemsAnchor;
   List<_UnifiedDiffItem> _cachedUnifiedItems = const [];
 
@@ -242,6 +248,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
   List<List<SplitDiffRow>>? _splitItemsRows;
   List<ReviewCommentDraft>? _splitItemsComments;
   String? _splitItemsFilePath;
+  String? _splitItemsTargetId;
   _ActiveCommentAnchor? _splitItemsAnchor;
   List<_SplitDiffItem> _cachedSplitItems = const [];
 
@@ -267,6 +274,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
     unawaited(
       _cubit.initialize(
         initialRoot: widget.tab.rootPath,
+        initialTargets: widget.tab.diffTargets.isNotEmpty
+            ? widget.tab.diffTargets
+            : null,
+        planId: widget.tab.diffPlanId,
+        ticketId: widget.tab.diffTicketId,
         localProjects: _localProjects,
       ),
     );
@@ -275,10 +287,24 @@ class _GitDiffTabState extends State<GitDiffTab> {
   @override
   void didUpdateWidget(covariant GitDiffTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final seqChanged = widget.tab.openSeq != oldWidget.tab.openSeq;
+    final nextTargets = widget.tab.diffTargets;
+    final prevTargets = oldWidget.tab.diffTargets;
+    final targetsChanged = nextTargets != prevTargets;
+    if (nextTargets.isNotEmpty && (targetsChanged || seqChanged)) {
+      unawaited(
+        _cubit.applyTargets(
+          nextTargets,
+          planId: widget.tab.diffPlanId,
+          ticketId: widget.tab.diffTicketId,
+        ),
+      );
+      return;
+    }
     final nextRoot = widget.tab.rootPath?.trim();
     if (nextRoot != null &&
         nextRoot.isNotEmpty &&
-        nextRoot != oldWidget.tab.rootPath?.trim() &&
+        (nextRoot != oldWidget.tab.rootPath?.trim() || seqChanged) &&
         nextRoot != _cubit.state.rootPath) {
       unawaited(_cubit.setRootPath(nextRoot));
     }
@@ -418,7 +444,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
     if (status == null) return;
     final detached = state.isDetachedHead;
     final branch = state.effectiveBranch ?? 'HEAD';
-    if (status.files.isEmpty) {
+    final uncommittedCount = status.effectiveUncommittedCount;
+    if (uncommittedCount == 0) {
       if (detached) return;
       final confirmed = await showPushConfirmDialog(context, branch: branch);
       if (confirmed && mounted) {
@@ -429,7 +456,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     final input = await showCommitAndPushDialog(
       context,
       branch: branch,
-      uncommittedCount: status.files.length,
+      uncommittedCount: uncommittedCount,
       isDetachedHead: detached,
     );
     if (input == null || !mounted) return;
@@ -541,44 +568,293 @@ class _GitDiffTabState extends State<GitDiffTab> {
     ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
   }
 
+  Future<String?> _pickHostDirectory({String? initialPath}) async {
+    final fs = context
+        .read<ConnectionBloc>()
+        .currentSession
+        .repositories
+        ?.workspaceFs;
+    if (fs == null) return null;
+    return showDirectoryPickerDialog(
+      context: context,
+      listDirectories: fs.listDirectories,
+      initialPath: initialPath,
+    );
+  }
+
+  List<GitDiffTarget> _agentDiffPresets(BuildContext context) {
+    final out = <GitDiffTarget>[];
+    final seen = <String>{};
+    void addAll(Iterable<GitDiffTarget> items) {
+      for (final t in items) {
+        if (t.repoPath.trim().isEmpty) continue;
+        if (seen.add(t.dedupeKey)) out.add(t);
+      }
+    }
+
+    final planDetail = context.read<PlansBloc?>()?.state.detail;
+    if (planDetail != null) addAll(planDetail.diffTargets);
+    final detailState = context.read<TicketDetailBloc?>()?.state;
+    if (detailState != null) {
+      for (final d in detailState.deliverables) {
+        addAll(d.diffTargets);
+      }
+    }
+    return out;
+  }
+
+  List<PlanTargetView> _planWorkspaceTargets(BuildContext context) {
+    final planDetail = context.read<PlansBloc?>()?.state.detail;
+    if (planDetail == null) return const [];
+    return planDetail.targets
+        .where((t) => t.kind == 'workspace' && t.path.trim().isNotEmpty)
+        .toList();
+  }
+
+  Widget _buildRefPickerButton(
+    BuildContext context, {
+    required Key buttonKey,
+    required String semanticLabel,
+    required String placeholder,
+    required String? currentValue,
+    required GitDiffTargetEntry entry,
+    required ValueChanged<String> onSelected,
+  }) {
+    final tokens = context.visualTokens;
+    final display = (currentValue != null && currentValue.trim().isNotEmpty)
+        ? currentValue.trim()
+        : placeholder;
+    return FPopover(
+      popoverAnchor: Alignment.topLeft,
+      childAnchor: Alignment.bottomLeft,
+      spacing: const FPortalSpacing(4),
+      hideRegion: FPopoverHideRegion.excludeChild,
+      popoverBuilder: (menuContext, controller) => _BranchPickerMenuBody(
+        entryId: entry.id,
+        cubit: _cubit,
+        currentValue: currentValue,
+        label: semanticLabel,
+        onSelect: (ref) {
+          unawaited(controller.hide());
+          onSelected(ref);
+        },
+      ),
+      builder: (ctx, controller, _) => FocusableInteractiveControl(
+        key: buttonKey,
+        semanticLabel: '$semanticLabel：$display',
+        onTap: () {
+          if (entry.refs == null && !entry.refsLoading) {
+            unawaited(_cubit.loadRefs(entry.id));
+          }
+          controller.toggle();
+        },
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          decoration: BoxDecoration(
+            color: tokens.canvas,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            border: Border.all(color: tokens.borderSubtle),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                FLucideIcons.gitBranch,
+                size: 12,
+                color: tokens.textSecondary,
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  display,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _monoStyle(
+                    ctx,
+                    fontSize: 11.5,
+                    color: (currentValue != null && currentValue.isNotEmpty)
+                        ? tokens.textPrimary
+                        : tokens.textTertiary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 3),
+              Icon(
+                FLucideIcons.chevronDown,
+                size: 12,
+                color: tokens.textSecondary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompareBar(
+    BuildContext context,
+    GitDiffState state,
+    GitDiffTargetEntry activeEntry,
+  ) {
+    final tokens = context.visualTokens;
+    final theme = context.theme;
+    final currentTarget =
+        activeEntry.status?.targetRef ?? activeEntry.target.targetRef;
+    final currentSource =
+        activeEntry.status?.sourceRef ?? activeEntry.target.sourceRef;
+    final isExternal = !_localProjects.any(
+      (p) => (p.path?.trim() ?? '') == activeEntry.effectiveRepoPath,
+    );
+    return Container(
+      key: const Key('shell.gitDiff.compareBar'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        border: Border(bottom: BorderSide(color: tokens.hairline)),
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _buildRefPickerButton(
+            context,
+            buttonKey: const Key('shell.gitDiff.targetRefButton'),
+            semanticLabel: '目标分支',
+            placeholder: '选择目标分支',
+            currentValue: currentTarget,
+            entry: activeEntry,
+            onSelected: (ref) =>
+                unawaited(_cubit.updateActiveCompare(targetRef: ref)),
+          ),
+          Icon(FLucideIcons.arrowLeft, size: 13, color: tokens.textTertiary),
+          _buildRefPickerButton(
+            context,
+            buttonKey: const Key('shell.gitDiff.sourceRefButton'),
+            semanticLabel: '源分支',
+            placeholder: 'HEAD',
+            currentValue: currentSource,
+            entry: activeEntry,
+            onSelected: (ref) =>
+                unawaited(_cubit.updateActiveCompare(sourceRef: ref)),
+          ),
+          AppIconButton(
+            key: const Key('shell.gitDiff.swapRefsButton'),
+            semanticLabel: '交换源分支和目标分支',
+            variant: FButtonVariant.ghost,
+            size: FButtonSizeVariant.xs,
+            onPress: () => unawaited(_cubit.swapCompareRefs()),
+            child: const Icon(FLucideIcons.arrowLeftRight, size: 13),
+          ),
+          Container(
+            key: const Key('shell.gitDiff.compareModeToggle'),
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              color: tokens.hover,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              border: Border.all(color: tokens.hairline),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ModeSegmentButton(
+                  key: const Key('shell.gitDiff.compareMode.threeDot'),
+                  label: '... 三点',
+                  active: activeEntry.compareMode == GitCompareMode.threeDot,
+                  onTap: () => unawaited(
+                    _cubit.updateActiveCompare(
+                      compareMode: GitCompareMode.threeDot,
+                    ),
+                  ),
+                ),
+                _ModeSegmentButton(
+                  key: const Key('shell.gitDiff.compareMode.twoDot'),
+                  label: '.. 两点',
+                  active: activeEntry.compareMode == GitCompareMode.twoDot,
+                  onTap: () => unawaited(
+                    _cubit.updateActiveCompare(
+                      compareMode: GitCompareMode.twoDot,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (isExternal && activeEntry.effectiveRepoPath.isNotEmpty)
+            AppTooltip(
+              message: activeEntry.effectiveRepoPath,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 220),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: tokens.hover,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  activeEntry.effectiveRepoPath,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.xs.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 10.5,
+                    color: tokens.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isAdmin = context.select<ConnectionBloc?, bool>(
       (b) => b?.state.user?.admin == true,
     );
-    final reviewTargetLabel = context.select<TicketDetailBloc?, String>((b) {
-      final activeTicket = b?.state.ticket;
-      if (activeTicket != null && !activeTicket.phase.isInactive) {
-        final ticketLabel = activeTicket.shortName.isNotEmpty
-            ? activeTicket.shortName
-            : activeTicket.id;
-        return '发送到任务 $ticketLabel';
-      }
-      return '插入工作台输入框';
-    });
+    final activeTicket = context.select<TicketDetailBloc?, TicketSummary?>(
+      (b) => b?.state.ticket,
+    );
+    final activePlanDetail = context.select<PlansBloc?, PlanDetailView?>(
+      (b) => b?.state.detail,
+    );
+    final knownPlans = context.select<PlansBloc?, List<PlanSummary>>(
+      (b) => b?.state.plans ?? const [],
+    );
+    final viewingPlans = context.select<ShellLayoutCubit?, bool>(
+      (c) =>
+          c?.state.section == NavSection.work &&
+          c?.state.boardViewMode == 'plans',
+    );
     return BlocProvider<GitDiffCubit>.value(
       value: _cubit,
       child: BlocBuilder<GitDiffCubit, GitDiffState>(
         buildWhen: (prev, curr) =>
-            prev.rootPath != curr.rootPath ||
-            prev.scope != curr.scope ||
+            prev.entries != curr.entries ||
+            prev.activeTargetId != curr.activeTargetId ||
+            prev.planId != curr.planId ||
+            prev.ticketId != curr.ticketId ||
             prev.viewMode != curr.viewMode ||
-            prev.statusLoading != curr.statusLoading ||
-            prev.statusError != curr.statusError ||
-            prev.status != curr.status ||
             prev.selectedFilePath != curr.selectedFilePath ||
             prev.diffLoading != curr.diffLoading ||
             prev.diffError != curr.diffError ||
             prev.activeDiff != curr.activeDiff ||
             !identical(prev.hunks, curr.hunks) ||
             !identical(prev.reviewComments, curr.reviewComments) ||
-            prev.prLoading != curr.prLoading ||
-            prev.prStatus != curr.prStatus ||
-            prev.prError != curr.prError ||
             prev.mutationBusy != curr.mutationBusy ||
             prev.mutationError != curr.mutationError ||
             prev.mutationNotice != curr.mutationNotice,
         builder: (context, state) {
+          final reviewTarget = resolveDiffReviewTarget(
+            diffPlanId: state.planId ?? widget.tab.diffPlanId,
+            activePlanDetail: activePlanDetail,
+            knownPlans: knownPlans,
+            viewingPlans: viewingPlans,
+            activeTicket: activeTicket,
+          );
+          final activeEntry = state.activeEntry;
           return LayoutBuilder(
             builder: (context, constraints) {
               final isWide = constraints.maxWidth >= kGitDiffWideBreakpoint;
@@ -611,8 +887,17 @@ class _GitDiffTabState extends State<GitDiffTab> {
                       key: const Key('shell.gitDiff.root'),
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _buildToolbar(context, state, isWide: isWide),
-                        if (state.status?.isGitRepo == true)
+                        _buildToolbar(
+                          context,
+                          state,
+                          isWide: isWide,
+                          isAdmin: isAdmin,
+                        ),
+                        if (activeEntry != null &&
+                            activeEntry.scope == GitDiffScope.compare)
+                          _buildCompareBar(context, state, activeEntry),
+                        if (state.status?.isGitRepo == true &&
+                            activeEntry != null)
                           GitPrActionBar(
                             status: state.status!,
                             prStatus: state.prStatus,
@@ -623,6 +908,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             mutationNotice: state.mutationNotice,
                             canMutate: isAdmin,
                             isDetachedHead: state.isDetachedHead,
+                            isCrossBranchReadOnly:
+                                activeEntry.isCrossBranchReadOnly,
+                            compareSpecLabel: activeEntry.diffContextLabel,
+                            externalPrUrl: activeEntry.target.prUrl,
+                            workingTreeDirty:
+                                state.status?.workingTreeDirty == true,
                             onCommitOrPush: () =>
                                 unawaited(_handleCommitOrPush(state)),
                             onCreatePr: () => unawaited(_handleCreatePr(state)),
@@ -632,6 +923,13 @@ class _GitDiffTabState extends State<GitDiffTab> {
                                 unawaited(_openExternalUrl(url));
                               }
                             },
+                            onOpenExternalPr:
+                                activeEntry.target.prUrl != null &&
+                                    activeEntry.target.prUrl!.isNotEmpty
+                                ? () => unawaited(
+                                    _openExternalUrl(activeEntry.target.prUrl!),
+                                  )
+                                : null,
                             onFixChecks: () =>
                                 unawaited(_handleFixChecks(state)),
                             onMergePr: () => unawaited(_handleMergePr(state)),
@@ -649,8 +947,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                         if (state.reviewComments.isNotEmpty)
                           StickyReviewBar(
                             commentCount: state.reviewComments.length,
+                            repoCount: state.reviewCommentRepoCount,
                             fileCount: state.reviewCommentFileCount,
-                            targetLabel: reviewTargetLabel,
+                            targetLabel: reviewTarget.label,
                             onSubmit: _submitReviewBatch,
                             onClear: _cubit.clearReviewComments,
                           ),
@@ -670,6 +969,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     BuildContext context,
     GitDiffState state, {
     required bool isWide,
+    required bool isAdmin,
   }) {
     final tokens = context.visualTokens;
     final theme = context.theme;
@@ -682,6 +982,10 @@ class _GitDiffTabState extends State<GitDiffTab> {
         state.scope == GitDiffScope.base && state.status?.baseRef != null
         ? '基线: ${state.status!.baseRef}'
         : state.scope.label;
+    final activeEntry = state.activeEntry;
+    final repoButtonLabel = state.entries.length > 1
+        ? '${activeEntry?.target.displayName ?? 'Git Diff'} (${state.entries.length})'
+        : (activeEntry?.target.displayName ?? '选择仓库');
 
     return Container(
       key: const Key('shell.gitDiff.toolbar'),
@@ -692,7 +996,185 @@ class _GitDiffTabState extends State<GitDiffTab> {
       ),
       child: Row(
         children: [
-          // Scope selector (Working Tree vs Base Branch)
+          // Repo / Preset selector
+          FPopoverMenu(
+            menuAnchor: Alignment.topLeft,
+            childAnchor: Alignment.bottomLeft,
+            spacing: const FPortalSpacing(4),
+            menuBuilder: (menuContext, controller, _) {
+              final presets = _agentDiffPresets(context);
+              final planTargets = _planWorkspaceTargets(context);
+              final groups = <FItemGroup>[];
+              if (presets.isNotEmpty) {
+                groups.add(
+                  FItemGroup(
+                    divider: FItemDivider.none,
+                    children: [
+                      if (presets.length > 1)
+                        FItem(
+                          key: const Key('shell.gitDiff.preset.all'),
+                          prefix: const Icon(FLucideIcons.layers, size: 14),
+                          title: Text('全部变更 (${presets.length} 个仓库)'),
+                          onPress: () {
+                            controller.hide();
+                            unawaited(_cubit.applyTargets(presets));
+                          },
+                        ),
+                      for (var i = 0; i < presets.length; i++)
+                        FItem(
+                          key: Key('shell.gitDiff.preset.$i'),
+                          prefix: const Icon(FLucideIcons.fileDiff, size: 14),
+                          title: Text(presets[i].displayName),
+                          subtitle: presets[i].branchSpecLabel != null
+                              ? Text(presets[i].branchSpecLabel!)
+                              : Text(presets[i].repoPath),
+                          onPress: () {
+                            controller.hide();
+                            unawaited(_cubit.applyTargets([presets[i]]));
+                          },
+                        ),
+                    ],
+                  ),
+                );
+              }
+              if (planTargets.isNotEmpty) {
+                groups.add(
+                  FItemGroup(
+                    divider: FItemDivider.none,
+                    children: [
+                      for (final t in planTargets)
+                        FItem(
+                          key: Key('shell.gitDiff.planTarget.${t.key}'),
+                          prefix: const Icon(FLucideIcons.folderGit2, size: 14),
+                          title: Text(t.key),
+                          subtitle: Text(t.path),
+                          onPress: () {
+                            controller.hide();
+                            unawaited(_cubit.setRootPath(t.path));
+                          },
+                        ),
+                    ],
+                  ),
+                );
+              }
+              if (_localProjects.isNotEmpty) {
+                groups.add(
+                  FItemGroup(
+                    divider: FItemDivider.none,
+                    children: [
+                      for (final p in _localProjects)
+                        FItem(
+                          key: Key('shell.gitDiff.project.${p.name}'),
+                          prefix: Icon(
+                            state.rootPath == p.path?.trim()
+                                ? FLucideIcons.check
+                                : FLucideIcons.folder,
+                            size: 14,
+                          ),
+                          title: Text(p.name),
+                          onPress: () {
+                            controller.hide();
+                            final path = p.path?.trim();
+                            if (path != null && path.isNotEmpty) {
+                              unawaited(_cubit.setRootPath(path));
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                );
+              }
+              if (isAdmin) {
+                groups.add(
+                  FItemGroup(
+                    divider: FItemDivider.none,
+                    children: [
+                      FItem(
+                        key: const Key('shell.gitDiff.pickRepoDir'),
+                        prefix: const Icon(FLucideIcons.folderOpen, size: 14),
+                        title: const Text('选择其他目录…'),
+                        onPress: () async {
+                          unawaited(controller.hide());
+                          final picked = await _pickHostDirectory(
+                            initialPath: state.rootPath,
+                          );
+                          if (picked != null && picked.trim().isNotEmpty) {
+                            await _cubit.setRootPath(picked.trim());
+                          }
+                        },
+                      ),
+                      FItem(
+                        key: const Key('shell.gitDiff.addRepoDir'),
+                        prefix: const Icon(FLucideIcons.plus, size: 14),
+                        title: const Text('添加对比仓库…'),
+                        onPress: () async {
+                          unawaited(controller.hide());
+                          final picked = await _pickHostDirectory(
+                            initialPath: state.rootPath,
+                          );
+                          if (picked != null && picked.trim().isNotEmpty) {
+                            await _cubit.addTarget(
+                              GitDiffTarget(
+                                repoPath: picked.trim(),
+                                scope: 'working',
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                );
+              }
+              return groups;
+            },
+            builder: (ctx, controller, _) => FocusableInteractiveControl(
+              key: const Key('shell.gitDiff.repoSelector'),
+              semanticLabel: '切换仓库：$repoButtonLabel',
+              onTap: controller.toggle,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 160),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                decoration: BoxDecoration(
+                  color: tokens.canvas,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                  border: Border.all(color: tokens.borderSubtle),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      FLucideIcons.folderGit2,
+                      size: 13,
+                      color: tokens.textSecondary,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        repoButtonLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Icon(
+                      FLucideIcons.chevronDown,
+                      size: 12,
+                      color: tokens.textSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          // Scope selector (Working Tree vs Base Branch vs Compare Refs)
           FPopoverMenu(
             menuAnchor: Alignment.topLeft,
             childAnchor: Alignment.bottomLeft,
@@ -848,53 +1330,57 @@ class _GitDiffTabState extends State<GitDiffTab> {
       );
     }
 
-    if (state.statusLoading && state.status == null) {
-      return const Center(
-        key: Key('shell.gitDiff.loading'),
-        child: SizedBox(
-          width: 20,
-          height: 20,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      );
-    }
+    if (!state.isMultiRepo) {
+      if (state.statusLoading && state.status == null) {
+        return const Center(
+          key: Key('shell.gitDiff.loading'),
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        );
+      }
 
-    final statusError = state.statusError;
-    if (statusError != null && state.status == null) {
-      return _DiffEmptyState(
-        key: const Key('shell.gitDiff.error'),
-        icon: FLucideIcons.triangleAlert,
-        title: '无法加载 Git 状态',
-        subtitle: statusError,
-        actionLabel: '重试',
-        onAction: () => _cubit.loadStatus(),
-      );
-    }
+      final statusError = state.statusError;
+      if (statusError != null && state.status == null) {
+        return _DiffEmptyState(
+          key: const Key('shell.gitDiff.error'),
+          icon: FLucideIcons.triangleAlert,
+          title: '无法加载 Git 状态',
+          subtitle: statusError,
+          actionLabel: '重试',
+          onAction: () => _cubit.loadStatus(),
+        );
+      }
 
-    final status = state.status;
-    if (status == null) {
-      return const SizedBox.shrink();
-    }
+      final status = state.status;
+      if (status == null) {
+        return const SizedBox.shrink();
+      }
 
-    if (!status.isGitRepo) {
-      return const _DiffEmptyState(
-        key: Key('shell.gitDiff.notGitRepo'),
-        icon: FLucideIcons.folderGit2,
-        title: '非 Git 仓库',
-        subtitle: '当前目录不包含 Git 仓库。',
-      );
-    }
+      if (!status.isGitRepo) {
+        return const _DiffEmptyState(
+          key: Key('shell.gitDiff.notGitRepo'),
+          icon: FLucideIcons.folderGit2,
+          title: '非 Git 仓库',
+          subtitle: '当前目录不包含 Git 仓库。',
+        );
+      }
 
-    if (status.files.isEmpty) {
-      final subtitle = state.scope == GitDiffScope.base
-          ? '与基线分支相比没有差异。'
-          : '工作区干净，修改文件后会显示在这里。';
-      return _DiffEmptyState(
-        key: const Key('shell.gitDiff.noChanges'),
-        icon: FLucideIcons.checkCheck,
-        title: '暂无变更',
-        subtitle: subtitle,
-      );
+      if (status.files.isEmpty) {
+        final subtitle = state.scope == GitDiffScope.compare
+            ? '指定分支对比没有差异。'
+            : state.scope == GitDiffScope.base
+            ? '与基线分支相比没有差异。'
+            : '工作区干净，修改文件后会显示在这里。';
+        return _DiffEmptyState(
+          key: const Key('shell.gitDiff.noChanges'),
+          icon: FLucideIcons.checkCheck,
+          title: '暂无变更',
+          subtitle: subtitle,
+        );
+      }
     }
 
     if (isWide) {
@@ -938,9 +1424,57 @@ class _GitDiffTabState extends State<GitDiffTab> {
   }) {
     final tokens = context.visualTokens;
     final theme = context.theme;
-    final files = state.status?.files ?? const <GitChangedFileView>[];
     final selectedPath = state.selectedFilePath;
+    final activeEntryId = state.activeEntry?.id ?? '';
 
+    if (state.isMultiRepo) {
+      var totalFiles = 0;
+      for (final e in state.entries) {
+        totalFiles += e.status?.files.length ?? 0;
+      }
+      return ColoredBox(
+        key: const Key('shell.gitDiff.fileList'),
+        color: tokens.panel,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: tokens.hairline)),
+              ),
+              child: Text(
+                '变更仓库 (${state.entries.length}) · $totalFiles 文件',
+                style: theme.typography.body.xs.copyWith(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: tokens.textSecondary,
+                ),
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                controller: _filesScrollController,
+                padding: const EdgeInsets.all(6),
+                children: [
+                  for (final entry in state.entries)
+                    _buildRepoGroupSection(
+                      context,
+                      state,
+                      entry,
+                      isWide: isWide,
+                      activeEntryId: activeEntryId,
+                      selectedPath: selectedPath,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final files = state.status?.files ?? const <GitChangedFileView>[];
     return ColoredBox(
       key: const Key('shell.gitDiff.fileList'),
       color: tokens.panel,
@@ -970,7 +1504,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
                 final file = files[index];
                 final active = file.path == selectedPath;
                 final fileCommentCount = state
-                    .commentsForFile(file.path)
+                    .commentsForFile(file.path, targetKey: activeEntryId)
                     .length;
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 2),
@@ -981,7 +1515,9 @@ class _GitDiffTabState extends State<GitDiffTab> {
                     commentCount: fileCommentCount,
                     onTap: () {
                       setState(() => _editingAnchor = null);
-                      unawaited(_cubit.selectFile(file.path));
+                      unawaited(
+                        _cubit.selectFile(file.path, targetId: activeEntryId),
+                      );
                       if (!isWide) {
                         setState(() => _narrowShowingDiff = true);
                       }
@@ -991,6 +1527,203 @@ class _GitDiffTabState extends State<GitDiffTab> {
               },
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRepoGroupSection(
+    BuildContext context,
+    GitDiffState state,
+    GitDiffTargetEntry entry, {
+    required bool isWide,
+    required String activeEntryId,
+    required String? selectedPath,
+  }) {
+    final tokens = context.visualTokens;
+    final theme = context.theme;
+    final status = entry.status;
+    final files = status?.files ?? const <GitChangedFileView>[];
+    final isActiveRepo = entry.id == activeEntryId;
+    final branchHint = entry.target.branchSpecLabel ?? entry.effectiveBranch;
+    final statusErr = entry.statusError;
+    final repoCommentCount = state.reviewComments
+        .where((c) => c.targetKey == entry.id)
+        .length;
+
+    return Padding(
+      key: Key('shell.gitDiff.repoSection.${entry.id}'),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FocusableInteractiveControl(
+            semanticLabel: '切换仓库分组 ${entry.target.displayName}',
+            onTap: () => _cubit.toggleTargetCollapsed(entry.id),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              decoration: BoxDecoration(
+                color: isActiveRepo ? tokens.hover : Colors.transparent,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    entry.collapsed
+                        ? FLucideIcons.chevronRight
+                        : FLucideIcons.chevronDown,
+                    size: 13,
+                    color: tokens.textSecondary,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          entry.target.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        if (branchHint != null && branchHint.isNotEmpty)
+                          Text(
+                            branchHint,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.xs.copyWith(
+                              fontFamily: 'monospace',
+                              fontSize: 9.5,
+                              color: tokens.textTertiary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (repoCommentCount > 0) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.actionBg,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$repoCommentCount',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.actionFg,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                  ],
+                  AppIconButton(
+                    key: Key('shell.gitDiff.removeRepo.${entry.id}'),
+                    semanticLabel: '移出仓库 ${entry.target.displayName}',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: () => unawaited(_cubit.removeTarget(entry.id)),
+                    child: Icon(
+                      FLucideIcons.x,
+                      size: 11,
+                      color: tokens.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (!entry.collapsed) ...[
+            if (entry.statusLoading && status == null)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Center(
+                  child: SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 1.5),
+                  ),
+                ),
+              )
+            else if (statusErr != null && status == null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        statusErr,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.dangerText,
+                        ),
+                      ),
+                    ),
+                    AppIconButton(
+                      semanticLabel: '重试加载 ${entry.target.displayName}',
+                      variant: FButtonVariant.ghost,
+                      size: FButtonSizeVariant.xs,
+                      onPress: () =>
+                          unawaited(_cubit.loadStatus(targetId: entry.id)),
+                      child: const Icon(FLucideIcons.refreshCw, size: 12),
+                    ),
+                  ],
+                ),
+              )
+            else if (status != null && !status.isGitRepo)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(
+                  '非 Git 仓库',
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 10.5,
+                    color: tokens.textTertiary,
+                  ),
+                ),
+              )
+            else if (files.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(
+                  '暂无变更',
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 10.5,
+                    color: tokens.textTertiary,
+                  ),
+                ),
+              )
+            else
+              for (final file in files)
+                Padding(
+                  padding: const EdgeInsets.only(left: 10, bottom: 2),
+                  child: _ChangedFileTile(
+                    key: Key('shell.gitDiff.file.${entry.id}.${file.path}'),
+                    file: file,
+                    active: isActiveRepo && file.path == selectedPath,
+                    commentCount: state
+                        .commentsForFile(file.path, targetKey: entry.id)
+                        .length,
+                    onTap: () {
+                      setState(() => _editingAnchor = null);
+                      unawaited(
+                        _cubit.selectFile(file.path, targetId: entry.id),
+                      );
+                      if (!isWide) {
+                        setState(() => _narrowShowingDiff = true);
+                      }
+                    },
+                  ),
+                ),
+          ],
         ],
       ),
     );
@@ -1460,9 +2193,11 @@ class _GitDiffTabState extends State<GitDiffTab> {
     String filePath,
   ) {
     final activeAnchor = _editingAnchor;
+    final activeTargetId = state.activeEntry?.id ?? '';
     if (identical(_unifiedItemsHunks, state.hunks) &&
         identical(_unifiedItemsComments, state.reviewComments) &&
         _unifiedItemsFilePath == filePath &&
+        _unifiedItemsTargetId == activeTargetId &&
         identical(_unifiedItemsAnchor, activeAnchor)) {
       return _cachedUnifiedItems;
     }
@@ -1501,6 +2236,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     _unifiedItemsHunks = state.hunks;
     _unifiedItemsComments = state.reviewComments;
     _unifiedItemsFilePath = filePath;
+    _unifiedItemsTargetId = activeTargetId;
     _unifiedItemsAnchor = activeAnchor;
     _cachedUnifiedItems = items;
     return items;
@@ -1508,10 +2244,12 @@ class _GitDiffTabState extends State<GitDiffTab> {
 
   List<_SplitDiffItem> _ensureSplitItems(GitDiffState state, String filePath) {
     final activeAnchor = _editingAnchor;
+    final activeTargetId = state.activeEntry?.id ?? '';
     if (identical(_splitItemsHunks, state.hunks) &&
         identical(_splitItemsRows, state.splitRowsByHunk) &&
         identical(_splitItemsComments, state.reviewComments) &&
         _splitItemsFilePath == filePath &&
+        _splitItemsTargetId == activeTargetId &&
         identical(_splitItemsAnchor, activeAnchor)) {
       return _cachedSplitItems;
     }
@@ -1580,6 +2318,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     _splitItemsRows = state.splitRowsByHunk;
     _splitItemsComments = state.reviewComments;
     _splitItemsFilePath = filePath;
+    _splitItemsTargetId = activeTargetId;
     _splitItemsAnchor = activeAnchor;
     _cachedSplitItems = items;
     return items;
@@ -1869,6 +2608,226 @@ class _GitDiffTabState extends State<GitDiffTab> {
             ),
           };
         },
+      ),
+    );
+  }
+}
+
+class _BranchPickerMenuBody extends StatefulWidget {
+  final String entryId;
+  final GitDiffCubit cubit;
+  final String? currentValue;
+  final String label;
+  final ValueChanged<String> onSelect;
+
+  const _BranchPickerMenuBody({
+    required this.entryId,
+    required this.cubit,
+    required this.currentValue,
+    required this.label,
+    required this.onSelect,
+  });
+
+  @override
+  State<_BranchPickerMenuBody> createState() => _BranchPickerMenuBodyState();
+}
+
+class _BranchPickerMenuBodyState extends State<_BranchPickerMenuBody> {
+  final TextEditingController _controller = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.visualTokens;
+    final theme = context.theme;
+    return BlocBuilder<GitDiffCubit, GitDiffState>(
+      bloc: widget.cubit,
+      builder: (ctx, state) {
+        final entry = state.entryById(widget.entryId);
+        final refs = entry?.refs;
+        final loading = entry?.refsLoading ?? false;
+        final q = _query.trim().toLowerCase();
+        final locals = (refs?.localBranches ?? const <String>[])
+            .where((b) => q.isEmpty || b.toLowerCase().contains(q))
+            .take(30)
+            .toList();
+        final remotes = (refs?.remoteBranches ?? const <String>[])
+            .where((b) => q.isEmpty || b.toLowerCase().contains(q))
+            .take(30)
+            .toList();
+        final exactMatch =
+            locals.contains(_query.trim()) || remotes.contains(_query.trim());
+
+        return SizedBox(
+          width: 240,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  label: '搜索或输入${widget.label}',
+                  child: FTextField(
+                    key: Key('shell.gitDiff.refInput.${widget.label}'),
+                    control: FTextFieldControl.managed(
+                      controller: _controller,
+                      onChange: (v) => setState(() => _query = v.text),
+                    ),
+                    hint: '搜索分支或输入 commit SHA…',
+                    onSubmit: (v) {
+                      final trimmed = v.trim();
+                      if (trimmed.isNotEmpty) widget.onSelect(trimmed);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (_query.trim().isNotEmpty && !exactMatch)
+                  FocusableInteractiveControl(
+                    semanticLabel: '使用引用 ${_query.trim()}',
+                    onTap: () => widget.onSelect(_query.trim()),
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        '使用「${_query.trim()}」',
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (loading && refs == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Center(
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 1.5),
+                      ),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (locals.isNotEmpty) ...[
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                '本地分支',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.textTertiary,
+                                ),
+                              ),
+                            ),
+                            for (final b in locals)
+                              _refItemRow(
+                                context,
+                                ref: b,
+                                selected: b == widget.currentValue,
+                              ),
+                          ],
+                          if (remotes.isNotEmpty) ...[
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(6, 6, 6, 3),
+                              child: Text(
+                                '远程分支',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.textTertiary,
+                                ),
+                              ),
+                            ),
+                            for (final b in remotes)
+                              _refItemRow(
+                                context,
+                                ref: b,
+                                selected: b == widget.currentValue,
+                              ),
+                          ],
+                          if (locals.isEmpty && remotes.isEmpty && !loading)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 8,
+                              ),
+                              child: Text(
+                                '无匹配分支，可直接回车使用输入的引用。',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.textTertiary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _refItemRow(
+    BuildContext context, {
+    required String ref,
+    required bool selected,
+  }) {
+    final tokens = context.visualTokens;
+    final theme = context.theme;
+    return FocusableInteractiveControl(
+      semanticLabel: ref,
+      selected: selected,
+      onTap: () => widget.onSelect(ref),
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          children: [
+            Icon(
+              selected ? FLucideIcons.check : FLucideIcons.gitBranch,
+              size: 12,
+              color: selected ? tokens.textPrimary : tokens.textTertiary,
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                ref,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.typography.body.xs.copyWith(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  color: tokens.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

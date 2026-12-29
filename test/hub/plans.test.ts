@@ -3,7 +3,8 @@
 // materialized status transitions, Markdown export, project rename cascade, and Client API.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -31,7 +32,11 @@ import {
 import { roleExtension } from '../../src/adapters/sessions/role/role-tools.ts'
 import {
   PLAN_STATUS_CODE,
+  completePlanForAcceptance,
   computePlanStatusCode,
+  createPlan,
+  getPlanDetail,
+  publishPlanArtifact,
   validatePlanSteps,
 } from '../../src/hub/orchestration/plans/plans.ts'
 import { openStore, type Db } from '../../src/hub/store/db.ts'
@@ -3870,4 +3875,130 @@ test('computePlanStatusCode preserves exact status parity across ticket types an
   } finally {
     db.close()
   }
+})
+
+test('publishPlanArtifact persists multi-repo diffTargets, aggregates onto PlanDetailView, and emits open_diff uiLinks on pending_acceptance', (t) => {
+  const repoA = mkdtempSync(join(tmpdir(), 'sa-plan-diff-a-'))
+  const repoB = mkdtempSync(join(tmpdir(), 'sa-plan-diff-b-'))
+  const nonGit = mkdtempSync(join(tmpdir(), 'sa-plan-diff-nongit-'))
+  t.after(() => {
+    rmSync(repoA, { recursive: true, force: true })
+    rmSync(repoB, { recursive: true, force: true })
+    rmSync(nonGit, { recursive: true, force: true })
+  })
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  }
+  for (const dir of [repoA, repoB]) {
+    execFileSync('git', ['init', '-b', 'main'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+    writeFileSync(join(dir, 'index.ts'), 'export const a = 1\n')
+    execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'pipe', env: gitEnv })
+  }
+  const realA = realpathSync(repoA)
+  const realB = realpathSync(repoB)
+
+  const db = openStore(tempDbPath())
+  t.after(() => db.close())
+  const now = 1_700_000_000_000
+  const c = {
+    db,
+    now: () => now,
+    projects: [],
+    roles: ROLES,
+    settings: { workers: [], roles: [] },
+    allowlist: ['alice'],
+  } as unknown as Parameters<typeof createPlan>[0]
+
+  const created = createPlan(c, {
+    title: 'Multi-repo Feature',
+    slug: 'multi-repo-feature',
+    initiator: 'alice',
+    status: 'pending_review',
+    steps: [{ stepKey: 'S1', title: 'Implement changes' }],
+  })
+  assert.equal(created.ok, true)
+  const planId = created.plan.id
+  db.prepare('UPDATE plan SET status = ? WHERE id = ?').run(PLAN_STATUS_CODE.executing, planId)
+
+  // Invalid non-git repoPath is rejected
+  const bad = publishPlanArtifact(c, planId, {
+    kind: 'diff',
+    diffs: [{ repoPath: nonGit, scope: 'compare', sourceRef: 'feat', targetRef: 'main' }],
+  })
+  assert.equal(bad.ok, false)
+
+  // Multi-repo diff artifact persists diffTargets in meta_json
+  const pub1 = publishPlanArtifact(c, planId, {
+    kind: 'diff',
+    title: 'Cross-repo diff',
+    diffs: [
+      {
+        label: 'Repo A',
+        repoPath: repoA,
+        scope: 'compare',
+        sourceRef: 'feat/a',
+        targetRef: 'main',
+        compareMode: 'three-dot',
+      },
+      {
+        label: 'Repo B',
+        repoPath: repoB,
+        scope: 'compare',
+        sourceRef: 'feat/b',
+        targetRef: 'main',
+        compareMode: 'two-dot',
+      },
+    ],
+  })
+  assert.equal(pub1.ok, true)
+  assert.equal(pub1.artifact.kind, 'diff')
+  assert.equal(pub1.artifact.diffTargets?.length, 2)
+  assert.equal(pub1.artifact.diffTargets?.[0].repoPath, realA)
+  assert.equal(pub1.artifact.diffTargets?.[1].repoPath, realB)
+
+  // Duplicate target in a second artifact is deduplicated on getPlanDetail().diffTargets
+  const pub2 = publishPlanArtifact(c, planId, {
+    key: 'diff-dup',
+    diffs: [
+      {
+        label: 'Repo A',
+        repoPath: repoA,
+        scope: 'compare',
+        sourceRef: 'feat/a',
+        targetRef: 'main',
+        compareMode: 'three-dot',
+      },
+    ],
+  })
+  assert.equal(pub2.ok, true)
+
+  const detail = getPlanDetail(c, planId)
+  assert.ok(detail)
+  assert.equal(detail.diffTargets?.length, 2)
+  assert.deepEqual(
+    detail.diffTargets?.map((d) => d.repoPath),
+    [realA, realB],
+  )
+
+  // Transitioning to pending_acceptance emits an open_diff UiActionLink with targets + planId
+  const accepted = completePlanForAcceptance(c, planId, { completionSummary: 'Ready for review' })
+  assert.equal(accepted.ok, true)
+  const convRows = db.prepare('SELECT body FROM conversation ORDER BY id').all() as {
+    body: string
+  }[]
+  const noticeMsg = convRows
+    .map(
+      (r) =>
+        JSON.parse(r.body) as { uiLinks?: { kind: string; payload: Record<string, unknown> }[] },
+    )
+    .find((m) => m.uiLinks?.some((l) => l.kind === 'open_diff'))
+  assert.ok(noticeMsg, 'expected conversation notice with open_diff uiLink')
+  const openDiffLink = noticeMsg.uiLinks!.find((l) => l.kind === 'open_diff')!
+  assert.equal(openDiffLink.payload.planId, planId)
+  assert.equal((openDiffLink.payload.targets as unknown[]).length, 2)
 })
