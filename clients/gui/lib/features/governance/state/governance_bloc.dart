@@ -943,6 +943,18 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     return fs.listDirectories(path: path, showHidden: showHidden);
   }
 
+  /// Lists authenticated GitHub repositories via the Hub host's `gh` CLI.
+  Future<GithubRepoListView> listGithubRepos({
+    String? query,
+    int limit = 30,
+  }) async {
+    final fs = _fsRepo;
+    if (fs == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    return fs.listGithubRepos(query: query, limit: limit);
+  }
+
   void _reportError(Object e, String fallback) {
     _connection.reportError(formatHubError(e, fallbackPrefix: fallback));
   }

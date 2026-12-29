@@ -94,6 +94,24 @@ export interface PrMergeResult {
   message: string
 }
 
+export interface GithubRepoItem {
+  nameWithOwner: string
+  name: string
+  cloneUrl: string
+  url: string
+  defaultBranch: string | null
+  visibility: string
+  updatedAt: string | null
+  description?: string
+}
+
+export interface GithubReposResult {
+  ghAvailable: boolean
+  ghAuthenticated: boolean
+  ghNotice?: string
+  repos: GithubRepoItem[]
+}
+
 const LOCAL_GIT_TIMEOUT_MS = 15_000
 const NETWORK_TIMEOUT_MS = 30_000
 const CMD_MAX_BUFFER = 2 * 1024 * 1024
@@ -1071,5 +1089,166 @@ export async function mergePr(input: {
     repoRoot: ctx.repoRoot,
     merged: true,
     message: mergeRes.stdout.trim() || mergeRes.stderr.trim() || 'Pull request merged',
+  }
+}
+
+const GH_REPO_LIST_FIELDS =
+  'nameWithOwner,name,url,defaultBranchRef,visibility,isPrivate,updatedAt,description'
+const DEFAULT_GH_REPO_LIMIT = 30
+const MAX_GH_REPO_LIMIT = 100
+const MAX_GH_REPO_QUERY_FETCH_LIMIT = 200
+
+function toGithubCloneUrl(rawUrl: string, rawCloneUrl?: string): string {
+  const candidate = (rawCloneUrl ?? '').trim() || rawUrl.trim()
+  if (!candidate || candidate.startsWith('-')) return ''
+  const trimmed = candidate.replace(/\/+$/, '')
+  if (trimmed.endsWith('.git')) return trimmed
+  return `${trimmed}.git`
+}
+
+function normalizeVisibility(rawVisibility: unknown, rawIsPrivate: unknown): string {
+  if (typeof rawVisibility === 'string' && rawVisibility.trim()) {
+    const normalized = rawVisibility.trim().toLowerCase()
+    if (normalized === 'private' || normalized === 'public' || normalized === 'internal') {
+      return normalized
+    }
+  }
+  return rawIsPrivate === true ? 'private' : 'public'
+}
+
+function parseGithubReposJson(stdout: string): GithubRepoItem[] | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(stdout)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(raw)) return null
+  const repos: GithubRepoItem[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const obj = item as Record<string, unknown>
+    const nameWithOwner = typeof obj.nameWithOwner === 'string' ? obj.nameWithOwner.trim() : ''
+    const url = typeof obj.url === 'string' ? obj.url.trim() : ''
+    const cloneUrl = toGithubCloneUrl(
+      url,
+      typeof obj.cloneUrl === 'string' ? obj.cloneUrl : undefined,
+    )
+    if (!nameWithOwner || !cloneUrl) continue
+    const fallbackName = nameWithOwner.includes('/')
+      ? nameWithOwner.slice(nameWithOwner.lastIndexOf('/') + 1)
+      : nameWithOwner
+    const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : fallbackName
+    const defaultBranchRef = obj.defaultBranchRef as Record<string, unknown> | null | undefined
+    const rawBranch =
+      typeof defaultBranchRef?.name === 'string'
+        ? defaultBranchRef.name.trim()
+        : typeof obj.defaultBranch === 'string'
+          ? obj.defaultBranch.trim()
+          : ''
+    const defaultBranch = rawBranch && !rawBranch.startsWith('-') ? rawBranch : null
+    const updatedAt =
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim() ? obj.updatedAt.trim() : null
+    const description =
+      typeof obj.description === 'string' && obj.description.trim()
+        ? obj.description.trim()
+        : undefined
+    repos.push({
+      nameWithOwner,
+      name,
+      cloneUrl,
+      url: url || cloneUrl.replace(/\.git$/, ''),
+      defaultBranch,
+      visibility: normalizeVisibility(obj.visibility, obj.isPrivate),
+      updatedAt,
+      ...(description ? { description } : {}),
+    })
+  }
+  return repos
+}
+
+export async function listGithubRepos(input?: {
+  query?: string
+  limit?: number
+  cwd?: string
+  exec?: ExecCommandFn
+}): Promise<GithubReposResult | FsBrowseError> {
+  const run = input?.exec ?? defaultExecCommand
+  const query = typeof input?.query === 'string' ? input.query.trim() : ''
+  let limit = DEFAULT_GH_REPO_LIMIT
+  if (input?.limit !== undefined) {
+    if (typeof input.limit !== 'number' || !Number.isSafeInteger(input.limit) || input.limit < 1) {
+      return { status: 400, error: 'limit must be a positive integer' }
+    }
+    limit = Math.min(input.limit, MAX_GH_REPO_LIMIT)
+  }
+
+  const fetchLimit = query
+    ? Math.min(Math.max(limit * 3, MAX_GH_REPO_LIMIT), MAX_GH_REPO_QUERY_FETCH_LIMIT)
+    : limit
+  const cwd = input?.cwd ?? process.cwd()
+
+  const res = await run(
+    'gh',
+    cwd,
+    ['repo', 'list', '--limit', String(fetchLimit), '--json', GH_REPO_LIST_FIELDS],
+    NETWORK_TIMEOUT_MS,
+  )
+
+  if (res.enoent) {
+    return {
+      ghAvailable: false,
+      ghAuthenticated: false,
+      ghNotice:
+        'GitHub CLI (gh) is not installed. Install it from https://cli.github.com and run `gh auth login` to browse GitHub repositories.',
+      repos: [],
+    }
+  }
+  if (res.timedOut) {
+    return { status: 504, error: 'gh repo list timed out' }
+  }
+  if (res.exitCode !== 0) {
+    const errText = res.stderr.trim()
+    if (isGhUnauthenticatedError(errText)) {
+      return {
+        ghAvailable: true,
+        ghAuthenticated: false,
+        ghNotice:
+          'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to browse your GitHub repositories.',
+        repos: [],
+      }
+    }
+    return {
+      ghAvailable: true,
+      ghAuthenticated: true,
+      ghNotice: errText || 'Unable to list GitHub repositories.',
+      repos: [],
+    }
+  }
+
+  const parsed = parseGithubReposJson(res.stdout)
+  if (!parsed) {
+    return {
+      ghAvailable: true,
+      ghAuthenticated: true,
+      ghNotice: 'Failed to parse GitHub CLI repository list output.',
+      repos: [],
+    }
+  }
+
+  const needle = query.toLowerCase()
+  const filtered = needle
+    ? parsed.filter(
+        (repo) =>
+          repo.nameWithOwner.toLowerCase().includes(needle) ||
+          repo.name.toLowerCase().includes(needle) ||
+          (repo.description?.toLowerCase().includes(needle) ?? false),
+      )
+    : parsed
+
+  return {
+    ghAvailable: true,
+    ghAuthenticated: true,
+    repos: filtered.slice(0, limit),
   }
 }

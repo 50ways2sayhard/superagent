@@ -211,6 +211,8 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     bool deleteBranch = false,
   });
 
+  Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
+
   @override
   Future<TerminalSessionView> createTerminalSession({
     String? cwd,
@@ -1556,6 +1558,20 @@ class SuperAgentClient implements SuperAgentTransport {
       'deleteBranch': deleteBranch,
     });
     return PrMergeResultView.fromJson(data);
+  }
+
+  @override
+  Future<GithubRepoListView> listGithubRepos({
+    String? query,
+    int limit = 30,
+  }) async {
+    final trimmedQuery = query?.trim();
+    final data = await call('workspace/github-repos', {
+      if (trimmedQuery != null && trimmedQuery.isNotEmpty)
+        'query': trimmedQuery,
+      'limit': limit,
+    });
+    return GithubRepoListView.fromJson(data);
   }
 
   @override

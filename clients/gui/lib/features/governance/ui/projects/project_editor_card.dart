@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -14,6 +16,9 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/form_error_banner.dart';
+import 'github_repo_picker_panel.dart';
+
+enum _ProjectSourceMode { local, github, git }
 
 /// Validates project editor fields and returns a localized error message, or `null` when valid.
 String? validateProjectForm({
@@ -84,8 +89,10 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   final _gitUrlController = TextEditingController();
   final _branchController = TextEditingController();
   final _descriptionController = TextEditingController();
+  final _githubSearchController = TextEditingController();
 
   String _kind = 'local';
+  _ProjectSourceMode _sourceMode = _ProjectSourceMode.local;
   String _isolation = 'worktree';
   String _ownerRole = '';
   String? _editingOriginalName;
@@ -93,6 +100,13 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   bool _pickingDir = false;
   bool _nameManuallyEdited = false;
   bool _settingNameProgrammatically = false;
+
+  GithubRepoListView? _githubRepos;
+  bool _loadingGithubRepos = false;
+  String? _githubLoadError;
+  String? _selectedGithubRepoFullName;
+  int _githubLoadEpoch = 0;
+  Timer? _githubSearchDebounce;
 
   void _setAutoSuggestedName(String suggested) {
     if (suggested.isEmpty) return;
@@ -108,6 +122,9 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     if (project != null) {
       _editingOriginalName = project.name;
       _kind = project.kind;
+      _sourceMode = project.kind == 'local'
+          ? _ProjectSourceMode.local
+          : _ProjectSourceMode.git;
       _isolation = project.isolation == 'direct' ? 'direct' : 'worktree';
       _ownerRole = project.ownerRole ?? '';
       _nameController.text = project.name;
@@ -169,12 +186,88 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
 
   @override
   void dispose() {
+    _githubSearchDebounce?.cancel();
     _nameController.dispose();
     _pathController.dispose();
     _gitUrlController.dispose();
     _branchController.dispose();
     _descriptionController.dispose();
+    _githubSearchController.dispose();
     super.dispose();
+  }
+
+  void _selectSourceMode(_ProjectSourceMode mode) {
+    setState(() {
+      _sourceMode = mode;
+      _kind = mode == _ProjectSourceMode.local ? 'local' : 'git';
+      _formError = null;
+    });
+    if (mode == _ProjectSourceMode.github &&
+        _githubRepos == null &&
+        !_loadingGithubRepos) {
+      unawaited(_loadGithubRepos());
+    }
+  }
+
+  Future<void> _loadGithubRepos({String? query}) async {
+    final epoch = ++_githubLoadEpoch;
+    final trimmedQuery = (query ?? _githubSearchController.text).trim();
+    if (!widget.conn.isConnected) {
+      setState(() {
+        _loadingGithubRepos = false;
+        _githubLoadError = '当前未连接到 Hub，无法读取 GitHub 仓库列表';
+      });
+      return;
+    }
+    setState(() {
+      _loadingGithubRepos = true;
+      _githubLoadError = null;
+    });
+    try {
+      final govBloc = context.read<GovernanceBloc>();
+      final result = await govBloc.listGithubRepos(
+        query: trimmedQuery.isEmpty ? null : trimmedQuery,
+        limit: 30,
+      );
+      if (!mounted || epoch != _githubLoadEpoch) return;
+      setState(() {
+        _githubRepos = result;
+        _loadingGithubRepos = false;
+        _githubLoadError = null;
+      });
+    } catch (e) {
+      if (!mounted || epoch != _githubLoadEpoch) return;
+      setState(() {
+        _loadingGithubRepos = false;
+        _githubLoadError = formatHubError(e, fallbackPrefix: '读取 GitHub 仓库失败');
+      });
+    }
+  }
+
+  void _onGithubSearchChanged(String raw) {
+    setState(() {});
+    _githubSearchDebounce?.cancel();
+    _githubSearchDebounce = Timer(const Duration(milliseconds: 250), () {
+      if (!mounted || _sourceMode != _ProjectSourceMode.github) return;
+      if (_githubRepos != null && !_githubRepos!.ghReady) return;
+      unawaited(_loadGithubRepos(query: raw));
+    });
+  }
+
+  void _onGithubRepoSelected(GithubRepoView repo) {
+    setState(() {
+      _selectedGithubRepoFullName = repo.nameWithOwner;
+      _kind = 'git';
+      _gitUrlController.text = repo.cloneUrl;
+      _branchController.text = repo.defaultBranch ?? '';
+      _formError = null;
+      if (!_nameManuallyEdited || _nameController.text.trim().isEmpty) {
+        final suggested = repo.slug.isNotEmpty
+            ? repo.slug
+            : _suggestProjectNameFromGitUrl(repo.cloneUrl);
+        _setAutoSuggestedName(suggested);
+      }
+    });
   }
 
   Map<String, String> _ownerRoleItems() {
@@ -357,36 +450,41 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: tokens.borderSubtle),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          child: Wrap(
+            spacing: 4,
+            runSpacing: 4,
             children: [
               FButton(
                 key: const Key('shell.projects.kind.local'),
-                variant: _kind == 'local'
+                variant: _sourceMode == _ProjectSourceMode.local
                     ? FButtonVariant.primary
                     : FButtonVariant.ghost,
                 size: FButtonSizeVariant.xs,
                 mainAxisSize: MainAxisSize.min,
                 prefix: const Icon(FLucideIcons.folder, size: 14),
-                onPress: () => setState(() {
-                  _kind = 'local';
-                  _formError = null;
-                }),
+                onPress: () => _selectSourceMode(_ProjectSourceMode.local),
                 child: const Text('本地目录'),
               ),
-              const SizedBox(width: 4),
+              FButton(
+                key: const Key('shell.projects.kind.github'),
+                variant: _sourceMode == _ProjectSourceMode.github
+                    ? FButtonVariant.primary
+                    : FButtonVariant.ghost,
+                size: FButtonSizeVariant.xs,
+                mainAxisSize: MainAxisSize.min,
+                prefix: const Icon(FLucideIcons.folderGit2, size: 14),
+                onPress: () => _selectSourceMode(_ProjectSourceMode.github),
+                child: const Text('GitHub 仓库'),
+              ),
               FButton(
                 key: const Key('shell.projects.kind.git'),
-                variant: _kind == 'git'
+                variant: _sourceMode == _ProjectSourceMode.git
                     ? FButtonVariant.primary
                     : FButtonVariant.ghost,
                 size: FButtonSizeVariant.xs,
                 mainAxisSize: MainAxisSize.min,
                 prefix: const Icon(FLucideIcons.gitBranch, size: 14),
-                onPress: () => setState(() {
-                  _kind = 'git';
-                  _formError = null;
-                }),
+                onPress: () => _selectSourceMode(_ProjectSourceMode.git),
                 child: const Text('远程 Git 仓库'),
               ),
             ],
@@ -434,6 +532,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                             raw.endsWith('.git')) {
                           setState(() {
                             _kind = 'git';
+                            _sourceMode = _ProjectSourceMode.git;
                             _gitUrlController.text = raw;
                             _pathController.clear();
                             _formError = null;
@@ -528,7 +627,22 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
               color: theme.colors.mutedForeground,
             ),
           ),
-        ] else
+        ] else ...[
+          if (_sourceMode == _ProjectSourceMode.github) ...[
+            GithubRepoPickerPanel(
+              result: _githubRepos,
+              isLoading: _loadingGithubRepos,
+              loadError: _githubLoadError,
+              searchController: _githubSearchController,
+              selectedRepoFullName: _selectedGithubRepoFullName,
+              onSearchChanged: _onGithubSearchChanged,
+              onSelectRepo: _onGithubRepoSelected,
+              onRefresh: () => unawaited(_loadGithubRepos()),
+              onSwitchToManualGit: () =>
+                  _selectSourceMode(_ProjectSourceMode.git),
+            ),
+            const SizedBox(height: 12),
+          ],
           LayoutBuilder(
             builder: (context, constraints) {
               final gitUrlField = FTextField(
@@ -541,6 +655,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
                         !raw.endsWith('.git')) {
                       setState(() {
                         _kind = 'local';
+                        _sourceMode = _ProjectSourceMode.local;
                         _pathController.text = raw;
                         _gitUrlController.clear();
                         _formError = null;
@@ -587,6 +702,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
               );
             },
           ),
+        ],
         const SizedBox(height: 12),
         LayoutBuilder(
           builder: (context, constraints) {

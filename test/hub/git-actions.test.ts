@@ -13,11 +13,13 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProjectConfig } from '../../src/config/defaults.ts'
+import { READONLY_DEBUG_ALLOWED_ROUTES } from '../../src/api/http.ts'
 import { workspaceRoutes } from '../../src/api/routes/workspace.ts'
 import {
   commitGitChanges,
   createPr,
   getPrStatus,
+  listGithubRepos,
   mergePr,
   pushGitBranch,
   revertGitFile,
@@ -717,4 +719,135 @@ test('revertGitFile restores overwritten HEAD blob when reverting a staged renam
   assert.deepEqual(recorded[4], ['checkout', 'HEAD', '--', 'existing.ts'])
   // existing.ts must NOT be unlinked when HEAD:existing.ts is a blob.
   assert.equal(existsSync(join(repoDir, 'existing.ts')), true)
+})
+
+test('listGithubRepos handles authenticated repos, query/limit filtering, missing/unauthenticated gh, and sanitization', async () => {
+  const sampleJson = JSON.stringify([
+    {
+      nameWithOwner: '50ways2sayhard/superagent',
+      name: 'superagent',
+      url: 'https://github.com/50ways2sayhard/superagent',
+      defaultBranchRef: { name: 'master' },
+      visibility: 'PRIVATE',
+      isPrivate: true,
+      updatedAt: '2026-12-28T10:00:00Z',
+      description: 'Multi-agent workspace control plane',
+    },
+    {
+      nameWithOwner: '50ways2sayhard/agent-skills',
+      name: 'agent-skills',
+      url: 'https://github.com/50ways2sayhard/agent-skills',
+      defaultBranchRef: { name: 'main' },
+      visibility: 'PUBLIC',
+      isPrivate: false,
+      updatedAt: '2026-12-25T08:30:00Z',
+      description: 'Reusable agent skills',
+    },
+    {
+      nameWithOwner: '50ways2sayhard/docs-site',
+      name: 'docs-site',
+      url: 'https://github.com/50ways2sayhard/docs-site',
+      defaultBranchRef: { name: '-bad-branch' },
+      visibility: 'INTERNAL',
+      isPrivate: false,
+      updatedAt: '2026-12-20T00:00:00Z',
+    },
+  ])
+
+  const capturedArgs: string[][] = []
+  const okExec: ExecCommandFn = async (binary, _cwd, args) => {
+    assert.equal(binary, 'gh')
+    capturedArgs.push(args)
+    return { stdout: sampleJson, stderr: '', exitCode: 0, timedOut: false, enoent: false }
+  }
+
+  // 1. Default listing
+  const listRes = await listGithubRepos({ exec: okExec })
+  assert.ok(!('error' in listRes))
+  assert.equal(listRes.ghAvailable, true)
+  assert.equal(listRes.ghAuthenticated, true)
+  assert.equal(listRes.ghNotice, undefined)
+  assert.equal(listRes.repos.length, 3)
+  assert.equal(listRes.repos[0]?.nameWithOwner, '50ways2sayhard/superagent')
+  assert.equal(listRes.repos[0]?.cloneUrl, 'https://github.com/50ways2sayhard/superagent.git')
+  assert.equal(listRes.repos[0]?.defaultBranch, 'master')
+  assert.equal(listRes.repos[0]?.visibility, 'private')
+  assert.equal(listRes.repos[0]?.updatedAt, '2026-12-28T10:00:00Z')
+  assert.equal(listRes.repos[1]?.visibility, 'public')
+  // Leading '-' branch is sanitized to null.
+  assert.equal(listRes.repos[2]?.defaultBranch, null)
+  assert.equal(listRes.repos[2]?.visibility, 'internal')
+  assert.deepEqual(capturedArgs[0]?.slice(0, 4), ['repo', 'list', '--limit', '30'])
+
+  // 2. Query filtering and result limit
+  const filteredRes = await listGithubRepos({ query: 'skills', limit: 1, exec: okExec })
+  assert.ok(!('error' in filteredRes))
+  assert.equal(filteredRes.repos.length, 1)
+  assert.equal(filteredRes.repos[0]?.nameWithOwner, '50ways2sayhard/agent-skills')
+
+  // 3. Invalid limit rejected with 400
+  const invalidLimit = await listGithubRepos({ limit: 0, exec: okExec })
+  assert.ok('error' in invalidLimit)
+  assert.equal(invalidLimit.status, 400)
+
+  // 4. Missing gh (ENOENT) -> non-500 structured response
+  const missingRes = await listGithubRepos({
+    exec: async () => ({
+      stdout: '',
+      stderr: 'spawn gh ENOENT',
+      exitCode: 1,
+      timedOut: false,
+      enoent: true,
+    }),
+  })
+  assert.ok(!('error' in missingRes))
+  assert.equal(missingRes.ghAvailable, false)
+  assert.equal(missingRes.ghAuthenticated, false)
+  assert.match(missingRes.ghNotice ?? '', /not installed/i)
+  assert.deepEqual(missingRes.repos, [])
+
+  // 5. Unauthenticated gh -> non-500 structured response with gh auth login hint
+  const unauthRes = await listGithubRepos({
+    exec: async () => ({
+      stdout: '',
+      stderr: 'You are not logged into any GitHub hosts. Run gh auth login',
+      exitCode: 1,
+      timedOut: false,
+      enoent: false,
+    }),
+  })
+  assert.ok(!('error' in unauthRes))
+  assert.equal(unauthRes.ghAvailable, true)
+  assert.equal(unauthRes.ghAuthenticated, false)
+  assert.match(unauthRes.ghNotice ?? '', /gh auth login/i)
+  assert.deepEqual(unauthRes.repos, [])
+
+  // 6. Timeout -> 504
+  const timeoutRes = await listGithubRepos({
+    exec: async () => ({
+      stdout: '',
+      stderr: 'timed out',
+      exitCode: 1,
+      timedOut: true,
+      enoent: false,
+    }),
+  })
+  assert.ok('error' in timeoutRes)
+  assert.equal(timeoutRes.status, 504)
+})
+
+test('workspace/github-repos route requires admin and rejects invalid limit / readonly_debug', async () => {
+  const route = workspaceRoutes['workspace/github-repos']
+  assert.ok(route, 'workspace/github-repos route must be registered')
+  assert.equal(route.admin, true, 'workspace/github-repos must require admin authentication')
+  assert.equal(
+    READONLY_DEBUG_ALLOWED_ROUTES.has('workspace/github-repos'),
+    false,
+    'readonly_debug tokens must not access workspace/github-repos',
+  )
+
+  const badLimit = await route.run({} as never, { login: 'admin', admin: true } as never, {
+    limit: 'not-a-number',
+  })
+  assert.equal((badLimit as { status?: number }).status, 400)
 })
