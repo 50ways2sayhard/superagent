@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/completion_popup.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/search_result_status.dart';
@@ -356,9 +355,12 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                           QuickSearchResultKind.deliverable &&
                                       loadingDeliverables) ...[
                                     const SizedBox(width: 6),
-                                    const AsyncLoadingIndicator(
-                                      label: '正在加载产物…',
-                                      dimension: 10,
+                                    const SizedBox(
+                                      width: 10,
+                                      height: 10,
+                                      child: ExcludeSemantics(
+                                        child: FCircularProgress(),
+                                      ),
                                     ),
                                   ],
                                 ],
@@ -402,13 +404,21 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                       ),
                       const Spacer(),
                       if (loadingDeliverables)
-                        SearchResultStatus(
-                          message: '正在加载产物…',
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            color: tokens.textSecondary,
-                          ),
-                        ),
+                        (!hasEntityMatches && _query.trim().isNotEmpty)
+                            ? Text(
+                                '正在加载产物…',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.textSecondary,
+                                ),
+                              )
+                            : SearchResultStatus(
+                                message: '正在加载产物…',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.textSecondary,
+                                ),
+                              ),
                     ],
                   ),
                 ),

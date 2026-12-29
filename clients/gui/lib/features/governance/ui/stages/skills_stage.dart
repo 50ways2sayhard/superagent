@@ -229,14 +229,19 @@ class _SkillsStageState extends State<SkillsStage> {
               skeletonKey: const Key('shell.skills.loading'),
               emptyBuilder: (_) => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 14),
-                child: SearchResultStatus(
-                  message: widget.gov.skills.isEmpty
-                      ? '当前未配置本地 Skills。\n可在 workers.yaml 的 skills.local 中添加技能目录。'
-                      : '没有匹配当前筛选条件的技能。',
-                  style: theme.typography.body.xs.copyWith(
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
+                child: widget.gov.skills.isEmpty
+                    ? Text(
+                        '当前未配置本地 Skills。\n可在 workers.yaml 的 skills.local 中添加技能目录。',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      )
+                    : SearchResultStatus(
+                        message: '没有匹配当前筛选条件的技能。',
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
               ),
               contentBuilder: (_) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

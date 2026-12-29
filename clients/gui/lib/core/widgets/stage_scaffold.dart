@@ -121,31 +121,53 @@ class StageEmptyCard extends StatelessWidget {
     final trimmedDescription = description?.trim();
     final hasDescription =
         trimmedDescription != null && trimmedDescription.isNotEmpty;
-    final textBlock = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SemanticHeading(
-          level: 3,
-          child: Text(
-            title,
-            style: theme.typography.body.sm.copyWith(
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-        if (hasDescription) ...[
-          const SizedBox(height: 4),
-          Text(
+    final heading = SemanticHeading(
+      level: 3,
+      child: Text(
+        title,
+        style: theme.typography.body.sm.copyWith(fontWeight: FontWeight.w500),
+      ),
+    );
+    final announcement = hasDescription ? '$title：$trimmedDescription' : title;
+    final Widget? descriptionWidget = hasDescription
+        ? Text(
             description!,
             style: theme.typography.body.xs.copyWith(
               color: theme.colors.mutedForeground,
             ),
-          ),
-        ],
-      ],
-    );
-    final announcement = hasDescription ? '$title：$trimmedDescription' : title;
+          )
+        : null;
+
+    // When a description is present, keep the h3 heading outside
+    // SearchResultStatus (which sets excludeSemantics: true) so heading
+    // navigation is preserved while still announcing "$title：$description".
+    // If no description is provided, the live region wraps the title directly.
+    final Widget textContent = liveStatus
+        ? (descriptionWidget != null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    heading,
+                    const SizedBox(height: 4),
+                    SearchResultStatus(
+                      message: announcement,
+                      child: descriptionWidget,
+                    ),
+                  ],
+                )
+              : SearchResultStatus(message: announcement, child: heading))
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              heading,
+              if (descriptionWidget != null) ...[
+                const SizedBox(height: 4),
+                descriptionWidget,
+              ],
+            ],
+          );
 
     return Container(
       key: cardKey,
@@ -167,10 +189,7 @@ class StageEmptyCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (liveStatus)
-                    SearchResultStatus(message: announcement, child: textBlock)
-                  else
-                    textBlock,
+                  textContent,
                   if (action != null) ...[const SizedBox(height: 10), action!],
                 ],
               ),

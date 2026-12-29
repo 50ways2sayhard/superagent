@@ -304,14 +304,23 @@ class ComposerMentionPopup extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: SearchResultStatus(
-                    message: headerText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.typography.body.xs.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  child: candidates.isEmpty
+                      ? Text(
+                          headerText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        )
+                      : SearchResultStatus(
+                          message: headerText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.body.xs.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ),
                 if (constraints.maxWidth >= 420) ...[
                   const SizedBox(width: 8),

@@ -12,6 +12,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/form_error_banner.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../roles/role_card.dart';
 import '../shared/main_session_activation_form.dart';
@@ -308,60 +309,77 @@ class _MainSessionSectionState extends State<MainSessionSection> {
           ],
           const SizedBox(height: 10),
           if (showDegradedWarning) ...[
-            ErrorCallout.custom(
-              key: const Key('shell.mainSession.degradedWarning'),
-              padding: const EdgeInsets.all(14),
-              borderRadius: AppVisualTokens.radiusMd,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+            Builder(
+              builder: (_) {
+                const degradedTitle = '主会话未启用：对话路由、角色协作与 /plan 规划已停用';
+                final degradedBody = isUnconfigured
+                    ? '当前 Hub 运行在显式接纳模式（尚未配置主会话）。$reasonSuffix\n'
+                          '${isAdmin ? '你可以在下方直接输入模型提供商 API Key 并选择默认模型，无需切换到终端即可立即热启用主会话。' : '请联系 Hub 管理员在应用内完成主会话模型与凭据配置。'}'
+                    : '当前主会话处于降级状态。$reasonSuffix\n'
+                          '${isAdmin ? '请检查下方主会话模型配置与凭据，或在修复后重启本机服务以恢复主会话。' : '请联系 Hub 管理员检查主会话模型与凭据配置。'}';
+                return ErrorCallout.custom(
+                  key: const Key('shell.mainSession.degradedWarning'),
+                  padding: const EdgeInsets.all(14),
+                  borderRadius: AppVisualTokens.radiusMd,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        FLucideIcons.triangleAlert,
-                        size: 16,
-                        color: tokens.dangerText,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '主会话未启用：对话路由、角色协作与 /plan 规划已停用',
-                          style: theme.typography.body.sm.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: tokens.dangerText,
-                          ),
+                      LiveStatusRegion(
+                        label: '$degradedTitle $degradedBody',
+                        kind: LiveStatusKind.alert,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  FLucideIcons.triangleAlert,
+                                  size: 16,
+                                  color: tokens.dangerText,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    degradedTitle,
+                                    style: theme.typography.body.sm.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.dangerText,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              degradedBody,
+                              style: theme.typography.body.xs.copyWith(
+                                color: theme.colors.foreground,
+                                height: 1.5,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                      if (widget.conn.localHubSupported &&
+                          widget.conn.isLocalMode) ...[
+                        const SizedBox(height: 10),
+                        FButton(
+                          key: const Key(
+                            'shell.mainSession.restartLocalButton',
+                          ),
+                          variant: FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => context.read<ConnectionBloc>().add(
+                            const LocalHubRestartRequested(),
+                          ),
+                          child: const Text('重启本机服务'),
+                        ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    isUnconfigured
-                        ? '当前 Hub 运行在显式接纳模式（尚未配置主会话）。$reasonSuffix\n'
-                              '${isAdmin ? '你可以在下方直接输入模型提供商 API Key 并选择默认模型，无需切换到终端即可立即热启用主会话。' : '请联系 Hub 管理员在应用内完成主会话模型与凭据配置。'}'
-                        : '当前主会话处于降级状态。$reasonSuffix\n'
-                              '${isAdmin ? '请检查下方主会话模型配置与凭据，或在修复后重启本机服务以恢复主会话。' : '请联系 Hub 管理员检查主会话模型与凭据配置。'}',
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.foreground,
-                      height: 1.5,
-                    ),
-                  ),
-                  if (widget.conn.localHubSupported &&
-                      widget.conn.isLocalMode) ...[
-                    const SizedBox(height: 10),
-                    FButton(
-                      key: const Key('shell.mainSession.restartLocalButton'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => context.read<ConnectionBloc>().add(
-                        const LocalHubRestartRequested(),
-                      ),
-                      child: const Text('重启本机服务'),
-                    ),
-                  ],
-                ],
-              ),
+                );
+              },
             ),
             const SizedBox(height: 12),
           ],

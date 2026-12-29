@@ -18,6 +18,7 @@ import 'package:superagent_gui/core/widgets/async_state_widgets.dart';
 import 'package:superagent_gui/core/widgets/form_error_banner.dart';
 import 'package:superagent_gui/core/widgets/live_status_region.dart';
 import 'package:superagent_gui/core/widgets/search_result_status.dart';
+import 'package:superagent_gui/core/widgets/semantic_heading.dart';
 import 'package:superagent_gui/core/widgets/stage_scaffold.dart';
 import 'package:superagent_gui/data/repositories/hub_repositories.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
@@ -1234,6 +1235,22 @@ void main() {
           expect(emptyCardNode.flagsCollection.isLiveRegion, isTrue);
           expect(emptyCardNode.label, '没有匹配的记忆记录：可清除筛选条件后重试。');
 
+          // Heading role (h3) stays outside LiveStatusRegion when description is present.
+          final headingFinder = find.descendant(
+            of: find.byType(StageEmptyCard),
+            matching: find.byType(SemanticHeading),
+          );
+          expect(headingFinder, findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(LiveStatusRegion),
+              matching: find.byType(SemanticHeading),
+            ),
+            findsNothing,
+          );
+          final headingNode = tester.getSemantics(headingFinder);
+          expect(headingNode.flagsCollection.isHeader, isTrue);
+
           // Clear-filters button must stay outside LiveStatusRegion.
           expect(
             find.descendant(
@@ -1303,6 +1320,27 @@ void main() {
         } finally {
           semantics.dispose();
         }
+      },
+    );
+
+    testWidgets(
+      'showLabel wraps text in Flexible without overflowing narrow containers',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapWithTheme(
+            const SizedBox(
+              width: 90,
+              child: AsyncLoadingIndicator(
+                label: '正在加载非常长的异步状态描述文本…',
+                dimension: 14,
+                showLabel: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('正在加载非常长的异步状态描述文本…'), findsOneWidget);
       },
     );
   });
@@ -1423,7 +1461,7 @@ void main() {
           );
           final runningNode = tester.getSemantics(statusRegionFinder);
           expect(runningNode.flagsCollection.isLiveRegion, isTrue);
-          expect(runningNode.label, '运行中');
+          expect(runningNode.label, '终端状态：运行中');
 
           // Toolbar buttons must stay outside LiveStatusRegion.
           expect(
@@ -1441,7 +1479,7 @@ void main() {
             findsNothing,
           );
 
-          // Transition to error state -> LiveStatusKind.alert.
+          // Transition to error state -> LiveStatusKind.alert with error details.
           final channel = repo.channels.single;
           channel.emitFrame({'type': 'error', 'message': 'PTY 启动失败'});
           channel.drop();
@@ -1453,7 +1491,7 @@ void main() {
           );
           final errorNode = tester.getSemantics(statusRegionFinder);
           expect(errorNode.flagsCollection.isLiveRegion, isTrue);
-          expect(errorNode.label, '错误');
+          expect(errorNode.label, '终端状态：错误，PTY 启动失败');
           expect(
             find.descendant(
               of: find.byType(LiveStatusRegion),

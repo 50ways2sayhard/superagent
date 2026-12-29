@@ -62,13 +62,15 @@ class AsyncLoadingIndicator extends StatelessWidget {
             children: [
               spinner,
               SizedBox(width: spacing),
-              Text(
-                label,
-                style:
-                    labelStyle ??
-                    theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
+              Flexible(
+                child: Text(
+                  label,
+                  style:
+                      labelStyle ??
+                      theme.typography.body.xs.copyWith(
+                        color: theme.colors.mutedForeground,
+                      ),
+                ),
               ),
             ],
           )

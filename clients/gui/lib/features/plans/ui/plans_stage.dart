@@ -251,12 +251,20 @@ class _PlansStageState extends State<PlansStage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        SearchResultStatus(
-                          message: hasActiveFilter ? '没有匹配当前筛选条件的计划' : '暂无计划',
-                          style: theme.typography.body.md.copyWith(
-                            fontWeight: FontWeight.w600,
+                        if (hasActiveFilter)
+                          SearchResultStatus(
+                            message: '没有匹配当前筛选条件的计划',
+                            style: theme.typography.body.md.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          )
+                        else
+                          Text(
+                            '暂无计划',
+                            style: theme.typography.body.md.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
                         const SizedBox(height: 6),
                         if (hasActiveFilter) ...[
                           FButton(

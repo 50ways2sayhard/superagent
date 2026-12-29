@@ -175,7 +175,7 @@ class _TerminalTabState extends State<TerminalTab> {
                 _statusDot(tokens, session.status),
                 const SizedBox(width: 6),
                 LiveStatusRegion(
-                  label: _statusLabel(session),
+                  label: _liveStatusLabel(session),
                   kind: _statusKind(session.status),
                   child: Text(
                     _statusLabel(session),
@@ -368,6 +368,17 @@ class _TerminalTabState extends State<TerminalTab> {
     return status == TerminalSessionStatus.error
         ? LiveStatusKind.alert
         : LiveStatusKind.status;
+  }
+
+  String _liveStatusLabel(TerminalTabSession session) {
+    final status = _statusLabel(session);
+    if (session.status == TerminalSessionStatus.error) {
+      final detail = session.errorMessage?.trim();
+      if (detail != null && detail.isNotEmpty) {
+        return '终端状态：$status，$detail';
+      }
+    }
+    return '终端状态：$status';
   }
 
   String _statusLabel(TerminalTabSession session) {

@@ -216,14 +216,20 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        SearchResultStatus(
-                          message: libraryArtifacts.isEmpty
-                              ? '还没有产物'
-                              : '没有匹配当前筛选条件的产物',
-                          style: theme.typography.body.xs.copyWith(
-                            color: theme.colors.mutedForeground,
+                        if (libraryArtifacts.isEmpty)
+                          Text(
+                            '还没有产物',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
+                          )
+                        else
+                          SearchResultStatus(
+                            message: '没有匹配当前筛选条件的产物',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
                           ),
-                        ),
                         if (libraryArtifacts.isNotEmpty) ...[
                           const SizedBox(height: 8),
                           FButton(

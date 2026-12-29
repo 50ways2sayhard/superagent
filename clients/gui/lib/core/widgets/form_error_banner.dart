@@ -34,10 +34,10 @@ class FormErrorBanner extends StatelessWidget {
     this.margin,
     this.borderRadius = AppVisualTokens.radiusXs,
     this.width = double.infinity,
-    this.style,
-    this.textAlign,
     this.onAnnounced,
-  }) : _inline = false;
+  }) : _inline = false,
+       style = null,
+       textAlign = null;
 
   /// Renders compact inline destructive error text without a surrounding
   /// callout container, announced immediately as a live alert.
