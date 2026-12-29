@@ -79,19 +79,30 @@ function isValidGitRef(ref: string): boolean {
   return true
 }
 
+export function buildReadOnlyGitArgs(args: string[]): string[] {
+  return ['--no-optional-locks', ...args]
+}
+
 function runGit(
   cwd: string,
   args: string[],
   timeoutMs = GIT_TIMEOUT_MS,
-): Promise<{ stdout: Buffer; stderr: string; exitCode: number; timedOut: boolean }> {
+  maxBuffer = GIT_MAX_BUFFER,
+): Promise<{
+  stdout: Buffer
+  stderr: string
+  exitCode: number
+  timedOut: boolean
+  maxBufferExceeded: boolean
+}> {
   return new Promise((resolvePromise) => {
     execFile(
       'git',
-      args,
+      buildReadOnlyGitArgs(args),
       {
         cwd,
         timeout: timeoutMs,
-        maxBuffer: GIT_MAX_BUFFER,
+        maxBuffer,
         encoding: 'buffer',
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
       },
@@ -99,9 +110,16 @@ function runGit(
         const outBuf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? '')
         const errStr = Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr ?? '')
         if (!err) {
-          resolvePromise({ stdout: outBuf, stderr: errStr, exitCode: 0, timedOut: false })
+          resolvePromise({
+            stdout: outBuf,
+            stderr: errStr,
+            exitCode: 0,
+            timedOut: false,
+            maxBufferExceeded: false,
+          })
           return
         }
+        const maxBufferExceeded = err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
         const killed = (err as { killed?: boolean }).killed === true
         const signal = (err as { signal?: string }).signal
         const code = typeof err.code === 'number' ? err.code : 1
@@ -109,7 +127,8 @@ function runGit(
           stdout: outBuf,
           stderr: errStr || err.message,
           exitCode: code,
-          timedOut: killed || signal === 'SIGTERM',
+          timedOut: !maxBufferExceeded && (killed || signal === 'SIGTERM'),
+          maxBufferExceeded,
         })
       },
     )
@@ -370,8 +389,10 @@ export async function getGitStatus(input: {
   baseRef?: string
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
+  maxBuffer?: number
 }): Promise<GitStatusResult | FsBrowseError> {
   const scope: GitDiffScope = input.scope === 'base' ? 'base' : 'working'
+  const maxBuffer = input.maxBuffer ?? GIT_MAX_BUFFER
   if (input.baseRef !== undefined && input.baseRef.trim() && !isValidGitRef(input.baseRef)) {
     return { status: 400, error: 'invalid baseRef' }
   }
@@ -429,11 +450,22 @@ export async function getGitStatus(input: {
     }
 
     const [nameStatusRes, numstatRes] = await Promise.all([
-      runGit(repoRoot, ['diff', '--name-status', '-z', baseInfo.mergeBase]),
-      runGit(repoRoot, ['diff', '--numstat', '-z', baseInfo.mergeBase]),
+      runGit(
+        repoRoot,
+        ['diff', '--name-status', '-z', baseInfo.mergeBase],
+        GIT_TIMEOUT_MS,
+        maxBuffer,
+      ),
+      runGit(repoRoot, ['diff', '--numstat', '-z', baseInfo.mergeBase], GIT_TIMEOUT_MS, maxBuffer),
     ])
     if (nameStatusRes.timedOut || numstatRes.timedOut) {
       return { status: 504, error: 'git diff timed out' }
+    }
+    if (nameStatusRes.maxBufferExceeded || numstatRes.maxBufferExceeded) {
+      return { status: 413, error: 'too many changes to list' }
+    }
+    if (nameStatusRes.exitCode !== 0) {
+      return { status: 400, error: nameStatusRes.stderr.trim() || 'git diff failed' }
     }
     const statsMap = parseNumstatZ(numstatRes.stdout)
     const tokens = nameStatusRes.stdout.toString('utf8').split('\0')
@@ -494,13 +526,16 @@ export async function getGitStatus(input: {
 
   // Working tree scope: staged + unstaged + untracked.
   const [porcelainRes, numstatRes] = await Promise.all([
-    runGit(repoRoot, ['status', '--porcelain=v1', '-uall', '-z']),
+    runGit(repoRoot, ['status', '--porcelain=v1', '-uall', '-z'], GIT_TIMEOUT_MS, maxBuffer),
     headExists
-      ? runGit(repoRoot, ['diff', '--numstat', '-z', 'HEAD'])
-      : runGit(repoRoot, ['diff', '--cached', '--numstat', '-z']),
+      ? runGit(repoRoot, ['diff', '--numstat', '-z', 'HEAD'], GIT_TIMEOUT_MS, maxBuffer)
+      : runGit(repoRoot, ['diff', '--cached', '--numstat', '-z'], GIT_TIMEOUT_MS, maxBuffer),
   ])
   if (porcelainRes.timedOut || numstatRes.timedOut) {
     return { status: 504, error: 'git status timed out' }
+  }
+  if (porcelainRes.maxBufferExceeded || numstatRes.maxBufferExceeded) {
+    return { status: 413, error: 'too many changes to list' }
   }
   if (porcelainRes.exitCode !== 0) {
     return { status: 400, error: porcelainRes.stderr.trim() || 'git status failed' }
@@ -647,8 +682,10 @@ export async function getGitFileDiff(input: {
   baseRef?: string
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
+  maxBuffer?: number
 }): Promise<GitFileDiffResult | FsBrowseError> {
   const scope: GitDiffScope = input.scope === 'base' ? 'base' : 'working'
+  const maxBuffer = input.maxBuffer ?? GIT_MAX_BUFFER
   if (input.baseRef !== undefined && input.baseRef.trim() && !isValidGitRef(input.baseRef)) {
     return { status: 400, error: 'invalid baseRef' }
   }
@@ -746,9 +783,12 @@ export async function getGitFileDiff(input: {
       : ['diff', '--cached', '--no-color', '--unified=3', '--', relPath]
   }
 
-  const diffRes = await runGit(repoRoot, diffArgs)
+  const diffRes = await runGit(repoRoot, diffArgs, GIT_TIMEOUT_MS, maxBuffer)
   if (diffRes.timedOut) {
     return { status: 504, error: 'git diff timed out' }
+  }
+  if (diffRes.maxBufferExceeded) {
+    return { status: 413, error: 'diff output too large to display' }
   }
   if (diffRes.exitCode !== 0) {
     return { status: 400, error: diffRes.stderr.trim() || 'git diff failed' }

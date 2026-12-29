@@ -5,7 +5,12 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProjectConfig } from '../../src/config/defaults.ts'
-import { getGitFileDiff, getGitStatus, MAX_DIFF_BYTES } from '../../src/hub/shared/git-diff.ts'
+import {
+  buildReadOnlyGitArgs,
+  getGitFileDiff,
+  getGitStatus,
+  MAX_DIFF_BYTES,
+} from '../../src/hub/shared/git-diff.ts'
 
 function git(cwd: string, args: string[]) {
   execFileSync('git', args, {
@@ -314,4 +319,77 @@ test('subdirectory inside project root resolves to git repo while keeping projec
     status.files.map((f) => f.path),
     ['packages/app/index.ts'],
   )
+})
+
+test('read-only git invocations pass --no-optional-locks and tolerate existing index.lock', async (t) => {
+  assert.deepEqual(buildReadOnlyGitArgs(['status', '--porcelain=v1', '-uall', '-z']), [
+    '--no-optional-locks',
+    'status',
+    '--porcelain=v1',
+    '-uall',
+    '-z',
+  ])
+
+  const repoDir = makeTempDir(t, 'sa-git-no-lock-')
+  initRepo(repoDir)
+  writeFileSync(join(repoDir, 'README.md'), 'line 1\nline 2 modified\nline 3\n')
+  // Simulate a concurrent git operation holding .git/index.lock
+  writeFileSync(join(repoDir, '.git', 'index.lock'), 'locked\n')
+
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+  const status = await getGitStatus({ path: repoDir, projects, allowHostPaths: false })
+  assert.ok(!('error' in status), `unexpected error: ${'error' in status ? status.error : ''}`)
+  assert.equal(status.files.length, 1)
+  assert.equal(status.files[0].path, 'README.md')
+  assert.equal(status.files[0].status, 'M')
+})
+
+test('getGitStatus and getGitFileDiff surface clear 413 errors on maxBuffer overflow', async (t) => {
+  const repoDir = makeTempDir(t, 'sa-git-maxbuf-')
+  initRepo(repoDir)
+
+  for (let i = 0; i < 10; i++) {
+    writeFileSync(join(repoDir, `changed-file-with-long-name-${i}.txt`), `content ${i}\n`)
+  }
+  const projects: ProjectConfig[] = [{ name: 'demo', kind: 'local', path: repoDir }]
+
+  // Working tree status overflow
+  const workingOverflow = await getGitStatus({
+    path: repoDir,
+    projects,
+    allowHostPaths: false,
+    maxBuffer: 64,
+  })
+  assert.ok('error' in workingOverflow)
+  assert.equal(workingOverflow.status, 413)
+  assert.equal(workingOverflow.error, 'too many changes to list')
+
+  // Base branch scope status overflow
+  git(repoDir, ['checkout', '-b', 'feat/many'])
+  git(repoDir, ['add', '.'])
+  git(repoDir, ['commit', '-m', 'add many files'])
+  const baseOverflow = await getGitStatus({
+    path: repoDir,
+    scope: 'base',
+    baseRef: 'main',
+    projects,
+    allowHostPaths: false,
+    maxBuffer: 64,
+  })
+  assert.ok('error' in baseOverflow)
+  assert.equal(baseOverflow.status, 413)
+  assert.equal(baseOverflow.error, 'too many changes to list')
+
+  // Single-file diff overflow
+  writeFileSync(join(repoDir, 'README.md'), `${'x'.repeat(200)}\n`)
+  const diffOverflow = await getGitFileDiff({
+    path: repoDir,
+    filePath: 'README.md',
+    projects,
+    allowHostPaths: false,
+    maxBuffer: 64,
+  })
+  assert.ok('error' in diffOverflow)
+  assert.equal(diffOverflow.status, 413)
+  assert.equal(diffOverflow.error, 'diff output too large to display')
 })
