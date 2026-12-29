@@ -14,7 +14,18 @@ class ActiveContextDockTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final detail = context.watch<TicketDetailBloc>().state;
+    final slice = context.select(
+      (TicketDetailBloc b) => (
+        selectedTicketId: b.state.ticket?.id,
+        contextSnapshot: b.state.contextSnapshot,
+        contextTarget: b.state.contextTarget,
+        loadingContext: b.state.loadingContext,
+        compactingContext: b.state.compactingContext,
+      ),
+    );
+    final selectedTicket = slice.selectedTicketId == null
+        ? null
+        : context.read<TicketDetailBloc>().state.ticket;
     final isAdmin = context.select(
       (ConnectionBloc b) => b.state.user?.admin == true,
     );
@@ -22,8 +33,11 @@ class ActiveContextDockTab extends StatelessWidget {
     return KeyedSubtree(
       key: const Key('shell.rightDock.activeContext'),
       child: ContextSnapshotView(
-        selectedTicket: detail.ticket,
-        detail: detail,
+        selectedTicket: selectedTicket,
+        contextSnapshot: slice.contextSnapshot,
+        contextTarget: slice.contextTarget,
+        loadingContext: slice.loadingContext,
+        compactingContext: slice.compactingContext,
         isAdmin: isAdmin,
       ),
     );
