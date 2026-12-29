@@ -26,6 +26,8 @@ export interface GitChangedFile {
   removed: number
   binary: boolean
   oldPath?: string
+  staged?: boolean
+  unstaged?: boolean
 }
 
 export interface GitStatusResult {
@@ -60,18 +62,18 @@ const GIT_MAX_BUFFER = 4 * 1024 * 1024
 const BINARY_PROBE_BYTES = 8192
 const MAX_STATUS_FILES = 500
 
-const CUSTOM_PATH_FORBIDDEN = 'admin permission required to inspect custom paths'
-const SENSITIVE_FILE_BLOCKED = 'access to sensitive or credential files is blocked'
+export const CUSTOM_PATH_FORBIDDEN = 'admin permission required to inspect custom paths'
+export const SENSITIVE_FILE_BLOCKED = 'access to sensitive or credential files is blocked'
 
 function errorCode(e: unknown): string | undefined {
   return (e as { code?: string } | null)?.code
 }
 
-function toPosixPath(p: string): string {
+export function toPosixPath(p: string): string {
   return sep === '/' ? p : p.split(sep).join('/')
 }
 
-function isValidGitRef(ref: string): boolean {
+export function isValidGitRef(ref: string): boolean {
   const trimmed = ref.trim()
   if (!trimmed || trimmed.startsWith('-')) return false
   if (/[\0\r\n\s~^:?*[\]\\]/.test(trimmed)) return false
@@ -135,7 +137,7 @@ function runGit(
   })
 }
 
-async function resolveDirectoryAccess(input: {
+export async function resolveDirectoryAccess(input: {
   path?: string
   projects?: ProjectConfig[]
   allowHostPaths?: boolean
@@ -188,7 +190,7 @@ async function resolveDirectoryAccess(input: {
   return { realDir, owning }
 }
 
-async function detectRepoRoot(dir: string): Promise<string | null> {
+export async function detectRepoRoot(dir: string): Promise<string | null> {
   const res = await runGit(dir, ['rev-parse', '--show-toplevel'])
   if (res.exitCode !== 0) return null
   const top = res.stdout.toString('utf8').trim()
@@ -200,7 +202,7 @@ async function detectRepoRoot(dir: string): Promise<string | null> {
   }
 }
 
-async function detectBranch(repoRoot: string): Promise<string | null> {
+export async function detectBranch(repoRoot: string): Promise<string | null> {
   const symbolic = await runGit(repoRoot, ['symbolic-ref', '--short', 'HEAD'])
   if (symbolic.exitCode === 0) {
     const name = symbolic.stdout.toString('utf8').trim()
@@ -332,7 +334,7 @@ function mapNameStatusCode(code: string): GitFileStatus {
   return 'M'
 }
 
-async function isAllowedRepoFile(
+export async function isAllowedRepoFile(
   absPath: string,
   allowHostPaths: boolean,
   owning?: ProjectRoot,
@@ -543,7 +545,13 @@ export async function getGitStatus(input: {
 
   const statsMap = parseNumstatZ(numstatRes.stdout)
   const tokens = porcelainRes.stdout.toString('utf8').split('\0')
-  const rawEntries: { status: GitFileStatus; path: string; oldPath?: string }[] = []
+  const rawEntries: {
+    status: GitFileStatus
+    path: string
+    oldPath?: string
+    staged: boolean
+    unstaged: boolean
+  }[] = []
   let i = 0
   while (i < tokens.length) {
     const entry = tokens[i]
@@ -552,13 +560,15 @@ export async function getGitStatus(input: {
     const xy = entry.slice(0, 2)
     const filePath = entry.slice(3)
     const status = mapPorcelainStatus(xy)
+    const staged = xy !== '??' && xy[0] !== ' ' && xy[0] !== '?'
+    const unstaged = xy === '??' || (xy[1] !== ' ' && xy[1] !== undefined)
     let oldPath: string | undefined
     if (xy.includes('R') || xy.includes('C')) {
       oldPath = tokens[i] || undefined
       i++
     }
     if (!filePath) continue
-    rawEntries.push({ status, path: filePath, oldPath })
+    rawEntries.push({ status, path: filePath, oldPath, staged, unstaged })
   }
 
   const files: GitChangedFile[] = []
@@ -580,6 +590,8 @@ export async function getGitStatus(input: {
         added: inspected.added,
         removed: 0,
         binary: inspected.binary,
+        staged: false,
+        unstaged: true,
       })
     } else {
       const st = statsMap.get(item.path)
@@ -590,6 +602,8 @@ export async function getGitStatus(input: {
         added: st?.added ?? 0,
         removed: st?.removed ?? 0,
         binary: st?.binary ?? false,
+        staged: item.staged,
+        unstaged: item.unstaged,
         ...(item.oldPath ? { oldPath: toPosixPath(item.oldPath) } : {}),
       })
     }

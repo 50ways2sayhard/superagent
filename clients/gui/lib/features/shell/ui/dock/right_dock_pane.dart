@@ -32,6 +32,7 @@ class RightDockPane extends StatelessWidget {
     String? projectName,
   })?
   onQuoteFromFile;
+  final bool Function(String message)? onSendReviewBatch;
   final void Function(bool focused)? onTerminalFocusChanged;
 
   const RightDockPane({
@@ -39,6 +40,7 @@ class RightDockPane extends StatelessWidget {
     required this.sizeClass,
     this.onInsertFileMention,
     this.onQuoteFromFile,
+    this.onSendReviewBatch,
     this.onTerminalFocusChanged,
   });
 
@@ -166,6 +168,7 @@ class RightDockPane extends StatelessWidget {
                           layout: layout,
                           gov: gov,
                           onQuoteFromFile: onQuoteFromFile,
+                          onSendReviewBatch: onSendReviewBatch,
                         );
                       },
                     ),
