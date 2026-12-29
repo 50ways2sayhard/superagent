@@ -45,8 +45,7 @@ const AGENTS = [
       provider: { name: 'anthropic', kind: 'approved_saas' },
       satisfies: ['coder.high'],
       capabilities: ['tools:write', 'network:git'],
-      // Headless workers cannot ask interactively; grant everything up front.
-      args: ['--permission-mode', 'bypassPermissions'],
+      permissionMode: 'acceptEdits' as const,
     },
   },
   {
@@ -57,6 +56,7 @@ const AGENTS = [
       provider: { name: 'openai', kind: 'approved_saas' },
       satisfies: ['coder.high'],
       capabilities: ['tools:write', 'network:git'],
+      sandboxPolicy: 'workspace-write' as const,
     },
   },
 ] as const
@@ -144,7 +144,12 @@ export function detectedAgentFromRuntimeProbe(
       provider: { ...template.profile.provider },
       satisfies: [...template.profile.satisfies],
       capabilities: [...template.profile.capabilities],
-      ...('args' in template.profile ? { args: [...template.profile.args] } : {}),
+      ...('permissionMode' in template.profile
+        ? { permissionMode: template.profile.permissionMode }
+        : {}),
+      ...('sandboxPolicy' in template.profile
+        ? { sandboxPolicy: template.profile.sandboxPolicy }
+        : {}),
       bin: probe.bin,
     },
     version: probe.version ?? 'unknown',
@@ -168,7 +173,8 @@ export async function probeLocalAgents(
           provider: { ...a.profile.provider },
           satisfies: [...a.profile.satisfies],
           capabilities: [...a.profile.capabilities],
-          ...('args' in a.profile ? { args: [...a.profile.args] } : {}),
+          ...('permissionMode' in a.profile ? { permissionMode: a.profile.permissionMode } : {}),
+          ...('sandboxPolicy' in a.profile ? { sandboxPolicy: a.profile.sandboxPolicy } : {}),
           bin,
         },
         version: probe.version!,
@@ -377,6 +383,8 @@ export async function init(o: Opts): Promise<number> {
           ...(p.piProvider ? { pi_provider: p.piProvider } : {}),
           provider: { name: p.provider.name, kind: p.provider.kind },
           ...(p.model ? { model: p.model } : {}),
+          ...(p.permissionMode ? { permission_mode: p.permissionMode } : {}),
+          ...(p.sandboxPolicy ? { sandbox_policy: p.sandboxPolicy } : {}),
           satisfies: [...p.satisfies],
           ...(p.capabilities?.length ? { capabilities: [...p.capabilities] } : {}),
           ...(p.args?.length ? { args: [...p.args] } : {}),

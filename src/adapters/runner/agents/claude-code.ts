@@ -4,6 +4,10 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import {
+  extractClaudePermissionModeArg,
+  type ClaudePermissionMode,
+} from '../../../protocol/assignment.ts'
 import { isReadOnlyContext, type AgentEvent, type AssignmentContext } from './adapter.ts'
 import {
   CliAgent,
@@ -24,12 +28,30 @@ import {
 export interface ClaudeCodeOptions {
   bin?: string
   effort?: string
+  permissionMode?: ClaudePermissionMode
   extraArgs?: string[]
+}
+
+function stripClaudePermissionFlags(args: readonly string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '--permission-mode') {
+      i++
+      continue
+    }
+    if (token.startsWith('--permission-mode=') || token === '--dangerously-skip-permissions') {
+      continue
+    }
+    out.push(token)
+  }
+  return out
 }
 
 export class ClaudeCodeAdapter extends CliAgent {
   kind = 'claude_code'
   effort?: string
+  permissionMode?: ClaudePermissionMode
   extraArgs: string[]
   // Runs whose first result already carried `total_cost_usd` (per CliHandle, spans repair turns).
   private reportedCost = new WeakSet<CliHandle>()
@@ -37,6 +59,7 @@ export class ClaudeCodeAdapter extends CliAgent {
   constructor(opts: ClaudeCodeOptions = {}) {
     super(opts.bin ?? 'claude')
     this.effort = opts.effort
+    this.permissionMode = opts.permissionMode
     this.extraArgs = opts.extraArgs ?? []
   }
 
@@ -55,9 +78,18 @@ export class ClaudeCodeAdapter extends CliAgent {
   }
 
   protected args(ctx: AssignmentContext, prompt: string, ref: string, mode: TurnMode): string[] {
+    const readOnly = isReadOnlyContext(ctx)
     const contextDir = dirname(ctx.contextFile)
     const addDirs = [...new Set([contextDir, ...(ctx.extraDirs ?? []).filter(Boolean)])]
     const mcpConfigPath = ctx.debugMcp || ctx.externalMcps?.length ? writeMcpConfig(ctx) : undefined
+    const effectiveExtraArgs = readOnly
+      ? stripClaudePermissionFlags(this.extraArgs)
+      : this.extraArgs
+    const permissionArgs = readOnly
+      ? ['--permission-mode', 'plan']
+      : this.permissionMode && extractClaudePermissionModeArg(this.extraArgs) === undefined
+        ? ['--permission-mode', this.permissionMode]
+        : []
     return [
       '-p',
       prompt,
@@ -70,7 +102,7 @@ export class ClaudeCodeAdapter extends CliAgent {
       // A reviewer also loses the file-editing tools: denied even under bypassPermissions
       // (checked against 2.1.311). Bash stays, so it can run checks; the shell is not sandboxed.
       '--disallowedTools',
-      isReadOnlyContext(ctx)
+      readOnly
         ? 'EnterWorktree,ExitWorktree,Edit,Write,NotebookEdit'
         : 'EnterWorktree,ExitWorktree',
       ...(ctx.skills?.length ? ['--plugin-dir', pluginPath(ctx)] : []),
@@ -79,8 +111,9 @@ export class ClaudeCodeAdapter extends CliAgent {
       // headless runs cannot ask for permission to read them.
       ...addDirs.flatMap((d) => ['--add-dir', d]),
       ...(this.effort ? ['--effort', this.effort] : []),
+      ...permissionArgs,
       ...(mode === 'new' ? ['--session-id', ref] : ['--resume', ref]),
-      ...this.extraArgs,
+      ...effectiveExtraArgs,
     ]
   }
 

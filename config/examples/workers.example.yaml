@@ -16,6 +16,7 @@ profiles:                     # what this machine can run; Placement picks one p
     agent: claude_code
     provider: { name: anthropic, kind: approved_saas }
     model: opus
+    permission_mode: acceptEdits  # default | acceptEdits | plan | auto | dontAsk | bypassPermissions
     satisfies: [coder.high]
     capabilities: [tools:write, network:git]
     # max_concurrent: 2   # optional per-profile worker slot cap (omit for unlimited)
@@ -25,12 +26,14 @@ profiles:                     # what this machine can run; Placement picks one p
     agent: claude_code
     provider: { name: anthropic, kind: approved_saas }
     model: sonnet
+    permission_mode: acceptEdits
     satisfies: [coder.fast]
     capabilities: [tools:write, network:git]
   - id: codex-review
     agent: codex
     provider: { name: openai, kind: approved_saas }
     model: gpt-5.5
+    sandbox_policy: read-only     # read-only | workspace-write | danger-full-access
     satisfies: [reviewer.readonly]
     capabilities: [tools:readonly]
   - id: private-coder
