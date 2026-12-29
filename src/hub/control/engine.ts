@@ -749,6 +749,21 @@ function compactText(raw: string | null | undefined, maxLen: number): string | u
   return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trimEnd()}…` : clean
 }
 
+const LIVE_PHASES_FILTER =
+  'working,working/queued,idle,person/review,person/blocked,person/failed,person/answer'
+const WORKING_PHASES_FILTER = 'working,working/queued'
+const NEEDS_PERSON_PHASES_FILTER = 'person/review,person/blocked,person/failed,person/answer'
+
+function phaseFilterForGroup(
+  group: 'needs_person' | 'working' | 'ended' | 'archived' | 'all',
+): string | undefined {
+  if (group === 'needs_person') return NEEDS_PERSON_PHASES_FILTER
+  if (group === 'working') return 'working,working/queued,idle'
+  if (group === 'ended') return 'ended'
+  if (group === 'archived') return 'archived'
+  return undefined
+}
+
 function isTicketActive(t: TicketView): boolean {
   return t.phase !== 'ended' && t.phase !== 'archived'
 }
@@ -2561,15 +2576,17 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         })
       }
 
-      const allTickets = deps.inspect
-        .tickets(args.action === 'get' ? { includeArchived: true } : undefined)
-        .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+      const initiator = auth.caller.admin ? undefined : auth.caller.login
       const allPlans = listPlans(c, { includeArchived: false })
 
       if (args.action === 'list') {
+        const liveTickets = deps.inspect.tickets({
+          phase: LIVE_PHASES_FILTER,
+          ...(initiator !== undefined ? { initiator } : {}),
+        })
         const projects = c.projects.map((p) => {
-          const activeTicketCount = allTickets.filter(
-            (t) => isTicketActive(t) && (t.project === p.name || (p.id && t.projectId === p.id)),
+          const activeTicketCount = liveTickets.filter(
+            (t) => t.project === p.name || (p.id && t.projectId === p.id),
           ).length
           const activePlanCount = allPlans.filter(
             (pl) =>
@@ -2598,7 +2615,12 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const proj = findProjectByRef(c.projects, { id: targetName, name: targetName })
       if (!proj) return { ok: false, error: `project not found: ${targetName}` }
 
-      const matchingTickets = allTickets
+      const matchingTickets = deps.inspect
+        .tickets({
+          includeArchived: true,
+          project: proj.name,
+          ...(initiator !== undefined ? { initiator } : {}),
+        })
         .filter((t) => t.project === proj.name || (proj.id && t.projectId === proj.id))
         .sort((a, b) => ticketLastActiveAt(c, b.id) - ticketLastActiveAt(c, a.id))
       const matchingPlans = allPlans.filter(
@@ -2910,9 +2932,10 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         })
       }
 
-      const activeTickets = deps.inspect
-        .tickets()
-        .filter((t) => isTicketActive(t) && canAccessTicket(c.db, t.id, auth.caller))
+      const activeTickets = deps.inspect.tickets({
+        phase: LIVE_PHASES_FILTER,
+        ...(auth.caller.admin ? {} : { initiator: auth.caller.login }),
+      })
 
       if (args.action === 'list') {
         const roles = c.roles.map((r) => ({
@@ -4098,9 +4121,14 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         const limit = clamp(args.limit, 15, 1, MAX_LIST_LIMIT)
 
         const includeArchived = group === 'all' || group === 'archived'
+        const phaseFilter = phaseFilterForGroup(group)
         const matched = deps.inspect
-          .tickets(includeArchived ? { includeArchived: true } : undefined)
-          .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
+          .tickets({
+            ...(includeArchived ? { includeArchived: true } : {}),
+            ...(auth.caller.admin ? {} : { initiator: auth.caller.login }),
+            ...(phaseFilter ? { phase: phaseFilter } : {}),
+            ...(projectFilter ? { project: projectFilter } : {}),
+          })
           .filter((t) => matchesPhaseGroup(t, group))
           .filter((t) => {
             if (!projectFilter) return true
@@ -4361,14 +4389,23 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       if (args.action === 'overview') {
         const st = deps.inspect.status()
         const p = paused(c.db)
-        const visibleTickets = deps.inspect
-          .tickets({ includeArchived: true })
-          .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
-        const working = visibleTickets
-          .filter((t) => t.phase === 'working' || t.phase === 'working/queued')
+        const initiator = auth.caller.admin ? undefined : auth.caller.login
+        const phaseCounts = deps.inspect.ticketPhaseCounts(
+          initiator !== undefined ? { initiator } : undefined,
+        )
+        const working = deps.inspect
+          .tickets({
+            phase: WORKING_PHASES_FILTER,
+            limit: 15,
+            ...(initiator !== undefined ? { initiator } : {}),
+          })
           .map((t) => summarizeTicket(t, ticketLastActiveAt(c, t.id)))
-        const needsPerson = visibleTickets
-          .filter((t) => t.phase.startsWith('person/'))
+        const needsPerson = deps.inspect
+          .tickets({
+            phase: NEEDS_PERSON_PHASES_FILTER,
+            limit: 15,
+            ...(initiator !== undefined ? { initiator } : {}),
+          })
           .map((t) => summarizeTicket(t, ticketLastActiveAt(c, t.id)))
         const healthItems = st.items.filter((item) => {
           if (!item.ticketId) return true
@@ -4383,16 +4420,16 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ? { paused: true, by: p.by, ...(p.reason ? { reason: p.reason } : {}) }
             : { paused: false },
           counts: {
-            working: working.length,
-            needsPerson: needsPerson.length,
-            ended: visibleTickets.filter((t) => t.phase === 'ended').length,
-            archived: visibleTickets.filter((t) => t.phase === 'archived').length,
+            working: phaseCounts.working,
+            needsPerson: phaseCounts.needsPerson,
+            ended: phaseCounts.ended,
+            archived: phaseCounts.archived,
             healthItems: healthItems.length,
             cronTotal: cronJobs.length,
             cronEnabled: cronJobs.filter((j) => j.enabled !== false).length,
           },
-          working: working.slice(0, 15),
-          needsPerson: needsPerson.slice(0, 15),
+          working,
+          needsPerson,
           healthItems: healthItems.slice(0, 20),
         }
       }
@@ -4408,17 +4445,23 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
 
         const rawUsage = deps.inspect.usage()
         const projectFilter = stripAt(args.project)?.toLowerCase()
+        const usageTicketIds = rawUsage.tickets.map((tu) => tu.ticketId)
         const visibleIds = new Set(
-          deps.inspect
-            .tickets({ includeArchived: true })
-            .filter((t) => canAccessTicket(c.db, t.id, auth.caller))
-            .filter((t) =>
-              !projectFilter
-                ? true
-                : t.project?.toLowerCase() === projectFilter ||
-                  t.scope?.toLowerCase() === projectFilter,
-            )
-            .map((t) => t.id),
+          usageTicketIds.length === 0
+            ? []
+            : deps.inspect
+                .tickets({
+                  ticketIds: usageTicketIds,
+                  ...(auth.caller.admin ? {} : { initiator: auth.caller.login }),
+                  ...(projectFilter ? { project: projectFilter } : {}),
+                })
+                .filter((t) =>
+                  !projectFilter
+                    ? true
+                    : t.project?.toLowerCase() === projectFilter ||
+                      t.scope?.toLowerCase() === projectFilter,
+                )
+                .map((t) => t.id),
         )
         const filteredTickets = rawUsage.tickets.filter((tu) => visibleIds.has(tu.ticketId))
         const aggregated = {
