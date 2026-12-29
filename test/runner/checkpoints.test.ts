@@ -1,13 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import {
   CHECKPOINT_REF_PREFIX,
   captureGitCheckpoint,
   deleteGitCheckpointRefs,
+  isValidCheckpointRef,
   rewindGitCheckpoint,
+  runWithConcurrency,
 } from '../../src/adapters/runner/checkpoints.ts'
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import type { CheckpointCaptured, Outcome } from '../../src/protocol/assignment.ts'
@@ -267,4 +270,358 @@ test('Runner logs a warning and continues the turn if checkpoint capture fails',
     warnings.some((w) => w.includes('checkpoint capture failed') && w.includes('T-warn')),
     `expected warn log mentioning checkpoint capture failure, got: ${JSON.stringify(warnings)}`,
   )
+})
+
+test('rewindGitCheckpoint removes nested post-checkpoint files and empty parent directories while keeping non-empty and ignored directories intact', async () => {
+  const repo = initRepo('sa-cp-nested-')
+  mkdirSync(join(repo, 'shared/keep-dir'), { recursive: true })
+  writeFileSync(join(repo, 'shared/keep-dir/existing.txt'), 'pre-checkpoint\n')
+  mkdirSync(join(repo, 'shared/only-ignored'), { recursive: true })
+  writeFileSync(join(repo, 'shared/only-ignored/debug.log'), 'ignored-log\n')
+  mkdirSync(join(repo, 'dist/nested'), { recursive: true })
+  writeFileSync(join(repo, 'dist/nested/bundle.js'), 'ignored-bundle\n')
+
+  const cp = await captureGitCheckpoint({
+    dir: repo,
+    ticketId: 'T-nested',
+    kind: 'turn',
+  })
+  assert.ok(cp)
+
+  // Add deeply nested post-checkpoint files across multiple branches.
+  mkdirSync(join(repo, 'deep/a/b/c'), { recursive: true })
+  writeFileSync(join(repo, 'deep/a/b/c/file1.txt'), 'new1\n')
+  writeFileSync(join(repo, 'deep/a/b/file2.txt'), 'new2\n')
+  mkdirSync(join(repo, 'shared/keep-dir/post-turn/sub'), { recursive: true })
+  writeFileSync(join(repo, 'shared/keep-dir/post-turn/sub/tmp.txt'), 'tmp\n')
+  writeFileSync(join(repo, 'shared/only-ignored/post.txt'), 'post\n')
+
+  const res = await rewindGitCheckpoint({ workspaceDir: repo, ref: cp.ref })
+  assert.deepEqual(res, { ok: true })
+
+  // All empty post-checkpoint directories are pruned bottom-up.
+  assert.equal(existsSync(join(repo, 'deep')), false)
+  assert.equal(existsSync(join(repo, 'shared/keep-dir/post-turn')), false)
+
+  // Non-empty parent directories and .gitignore artifacts remain intact.
+  assert.equal(readFileSync(join(repo, 'shared/keep-dir/existing.txt'), 'utf8'), 'pre-checkpoint\n')
+  assert.equal(existsSync(join(repo, 'shared/only-ignored/post.txt')), false)
+  assert.equal(readFileSync(join(repo, 'shared/only-ignored/debug.log'), 'utf8'), 'ignored-log\n')
+  assert.equal(readFileSync(join(repo, 'dist/nested/bundle.js'), 'utf8'), 'ignored-bundle\n')
+  assert.equal(existsSync(repo), true)
+})
+
+function withGitInvocationLog<T>(
+  fn: (readInvocations: () => string[][]) => Promise<T>,
+): Promise<T> {
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  const shimDir = tempDir('sa-git-shim-')
+  const logFile = join(shimDir, 'git-invocations.tsv')
+  const shimPath = join(shimDir, 'git')
+  const script = `#!/bin/sh
+{
+  first=1
+  for arg in "$@"; do
+    if [ "$first" -eq 1 ]; then
+      printf '%s' "$arg"
+      first=0
+    else
+      printf '\\t%s' "$arg"
+    fi
+  done
+  printf '\\n'
+} >> "${logFile}"
+exec "${realGit}" "$@"
+`
+  writeFileSync(shimPath, script)
+  chmodSync(shimPath, 0o755)
+  const origPath = process.env.PATH ?? ''
+  process.env.PATH = `${shimDir}${delimiter}${origPath}`
+  const readInvocations = (): string[][] => {
+    if (!existsSync(logFile)) return []
+    return readFileSync(logFile, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => line.split('\t'))
+  }
+  return fn(readInvocations).finally(() => {
+    process.env.PATH = origPath
+  })
+}
+
+test('isValidCheckpointRef accepts valid checkpoint refs and rejects control chars and invalid git ref tokens', () => {
+  assert.equal(isValidCheckpointRef(`${CHECKPOINT_REF_PREFIX}T-1/cp_123_abcd1234`), true)
+  assert.equal(isValidCheckpointRef(`${CHECKPOINT_REF_PREFIX}ticket.1_a/cp-2`), true)
+
+  const invalidRefs = [
+    '',
+    'refs/heads/master',
+    CHECKPOINT_REF_PREFIX,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp\0delete`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp\nline`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp\rline`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp\x1fctrl`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp\x7fdel`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp@{0}`,
+    `${CHECKPOINT_REF_PREFIX}T-1//cp_1`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp_1/`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp_1.lock`,
+    `${CHECKPOINT_REF_PREFIX}T-1.lock/cp_1`,
+    `${CHECKPOINT_REF_PREFIX}../heads/master`,
+    `${CHECKPOINT_REF_PREFIX}bad ref`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp~1`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp^1`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp:1`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp?1`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp*1`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp[1`,
+    `${CHECKPOINT_REF_PREFIX}T-1/cp\\1`,
+  ]
+  for (const ref of invalidRefs) {
+    assert.equal(
+      isValidCheckpointRef(ref),
+      false,
+      `expected invalid ref to be rejected: ${JSON.stringify(ref)}`,
+    )
+  }
+})
+
+test('runWithConcurrency stops scheduling new work on first error and drains all in-flight workers before rejecting', async () => {
+  const items = Array.from({ length: 20 }, (_, i) => i)
+  const started: number[] = []
+  let inFlight = 0
+  let releaseInFlight!: () => void
+  const gate = new Promise<void>((resolve) => {
+    releaseInFlight = resolve
+  })
+  let allInitialStarted!: () => void
+  const initialReady = new Promise<void>((resolve) => {
+    allInitialStarted = resolve
+  })
+
+  let settled = false
+  const runPromise = runWithConcurrency(items, 4, async (item) => {
+    started.push(item)
+    inFlight++
+    if (started.length === 4) allInitialStarted()
+    try {
+      if (item === 1) {
+        await initialReady
+        throw new Error('boom-1')
+      }
+      await gate
+    } finally {
+      inFlight--
+    }
+  }).then(
+    () => {
+      settled = true
+      return { ok: true as const }
+    },
+    (err: unknown) => {
+      settled = true
+      return { ok: false as const, err }
+    },
+  )
+
+  await initialReady
+  // Allow item 1 to throw and trigger the failure flag while items 0, 2, 3 remain in flight.
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(
+    settled,
+    false,
+    'runWithConcurrency must wait for in-flight workers before rejecting',
+  )
+  assert.equal(inFlight, 3)
+
+  releaseInFlight()
+  const result = await runPromise
+  assert.equal(result.ok, false)
+  assert.match((result.err as Error).message, /boom-1/)
+  assert.equal(inFlight, 0, 'all in-flight workers must be drained on return')
+  assert.deepEqual(
+    started.slice().sort((a, b) => a - b),
+    [0, 1, 2, 3],
+    'no additional items should be started after the first worker fails',
+  )
+})
+
+test('rewindGitCheckpoint treats rmdir EACCES during empty-dir pruning as non-fatal and still restores tracked files', async () => {
+  const repo = initRepo('sa-cp-prune-eacces-')
+  const cp = await captureGitCheckpoint({
+    dir: repo,
+    ticketId: 'T-eacces',
+    kind: 'turn',
+  })
+  assert.ok(cp)
+
+  // Mutate a tracked file and add a post-checkpoint file inside a directory whose parent will be read-only.
+  writeFileSync(join(repo, 'tracked.txt'), 'broken\n')
+  const roParent = join(repo, 'ro-parent')
+  const childDir = join(roParent, 'empty-child')
+  mkdirSync(childDir, { recursive: true })
+  writeFileSync(join(childDir, 'post.txt'), 'extra\n')
+
+  if (process.getuid && process.getuid() !== 0) {
+    chmodSync(roParent, 0o555)
+  }
+  try {
+    const res = await rewindGitCheckpoint({ workspaceDir: repo, ref: cp.ref })
+    assert.deepEqual(res, { ok: true })
+    assert.equal(readFileSync(join(repo, 'tracked.txt'), 'utf8'), 'v1\n')
+    assert.equal(existsSync(join(childDir, 'post.txt')), false)
+  } finally {
+    if (process.getuid && process.getuid() !== 0) {
+      chmodSync(roParent, 0o755)
+    }
+  }
+})
+
+test('deleteGitCheckpointRefs uses a single --no-deref --stdin -z batch on happy path and preserves symref targets', async () => {
+  const repo = initRepo('sa-cp-batch-del-')
+  const headSha = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'branch', 'keep-branch', headSha)
+  const validRefs: string[] = []
+  const updateLines: string[] = []
+  for (let i = 0; i < 10; i++) {
+    const ref = `${CHECKPOINT_REF_PREFIX}T-batch/cp_${i}`
+    validRefs.push(ref)
+    updateLines.push(`update ${ref} ${headSha}`)
+  }
+  const keepRef = `${CHECKPOINT_REF_PREFIX}T-other/cp_keep`
+  updateLines.push(`update ${keepRef} ${headSha}`)
+  execFileSync('git', ['-C', repo, 'update-ref', '--stdin'], {
+    input: `${updateLines.join('\n')}\n`,
+    encoding: 'utf8',
+  })
+
+  // Create a checkpoint symbolic ref pointing to keep-branch; --no-deref must delete only the symref.
+  const symRef = `${CHECKPOINT_REF_PREFIX}T-batch/cp_sym`
+  git(repo, 'symbolic-ref', symRef, 'refs/heads/keep-branch')
+
+  await withGitInvocationLog(async (readInvocations) => {
+    await deleteGitCheckpointRefs({
+      workspaceDir: repo,
+      refs: [
+        ...validRefs.slice(0, 5),
+        validRefs[0],
+        validRefs[2],
+        symRef,
+        `${CHECKPOINT_REF_PREFIX}T-batch/already_deleted_1`,
+        'refs/heads/master',
+        `${CHECKPOINT_REF_PREFIX}../heads/master`,
+        `${CHECKPOINT_REF_PREFIX}T-batch/cp\0evil`,
+        `${CHECKPOINT_REF_PREFIX}bad ref`,
+        CHECKPOINT_REF_PREFIX,
+        ...validRefs.slice(5),
+        `${CHECKPOINT_REF_PREFIX}T-batch/already_deleted_2`,
+      ],
+    })
+
+    const updateRefCalls = readInvocations().filter((args) => args.includes('update-ref'))
+    assert.equal(
+      updateRefCalls.length,
+      1,
+      `expected 1 batched update-ref call, got ${JSON.stringify(updateRefCalls)}`,
+    )
+    assert.deepEqual(updateRefCalls[0].slice(2), ['update-ref', '--no-deref', '--stdin', '-z'])
+  })
+
+  const remaining = git(repo, 'for-each-ref', '--format=%(refname)', CHECKPOINT_REF_PREFIX)
+    .split('\n')
+    .filter(Boolean)
+  assert.deepEqual(remaining, [keepRef])
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), headSha)
+  assert.equal(git(repo, 'rev-parse', '--verify', 'refs/heads/keep-branch'), headSha)
+
+  // Only invalid refs should also be a safe no-op.
+  await deleteGitCheckpointRefs({
+    workspaceDir: repo,
+    refs: ['refs/heads/master', 'invalid', `${CHECKPOINT_REF_PREFIX}T-batch/cp.lock`],
+  })
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), headSha)
+})
+
+test('deleteGitCheckpointRefs falls back to sequential --no-deref -d calls when batch transaction fails and preserves symref targets', async () => {
+  const repo = initRepo('sa-cp-fallback-del-')
+  const headSha = git(repo, 'rev-parse', 'HEAD')
+  git(repo, 'branch', 'keep-fallback-branch', headSha)
+
+  const ref1 = `${CHECKPOINT_REF_PREFIX}T-fb/cp_1`
+  const refLocked = `${CHECKPOINT_REF_PREFIX}T-fb/cp_locked`
+  const symRef = `${CHECKPOINT_REF_PREFIX}T-fb/cp_sym`
+  git(repo, 'update-ref', ref1, headSha)
+  git(repo, 'update-ref', refLocked, headSha)
+  git(repo, 'symbolic-ref', symRef, 'refs/heads/keep-fallback-branch')
+
+  // Create a .lock file on refLocked so the atomic --stdin -z batch fails, forcing sequential fallback.
+  const lockFile = join(repo, '.git', `${refLocked}.lock`)
+  writeFileSync(lockFile, '')
+  try {
+    await withGitInvocationLog(async (readInvocations) => {
+      await deleteGitCheckpointRefs({
+        workspaceDir: repo,
+        refs: [ref1, refLocked, symRef],
+      })
+
+      const updateRefCalls = readInvocations()
+        .filter((args) => args.includes('update-ref'))
+        .map((args) => args.slice(2))
+      assert.deepEqual(updateRefCalls[0], ['update-ref', '--no-deref', '--stdin', '-z'])
+      assert.deepEqual(updateRefCalls.slice(1), [
+        ['update-ref', '--no-deref', '-d', ref1],
+        ['update-ref', '--no-deref', '-d', refLocked],
+        ['update-ref', '--no-deref', '-d', symRef],
+      ])
+    })
+
+    // Unlocked ref and symref were deleted; locked ref and target branch remain intact.
+    assert.throws(() => git(repo, 'rev-parse', '--verify', ref1))
+    assert.throws(() => git(repo, 'symbolic-ref', symRef))
+    assert.equal(git(repo, 'rev-parse', '--verify', refLocked), headSha)
+    assert.equal(git(repo, 'rev-parse', '--verify', 'refs/heads/keep-fallback-branch'), headSha)
+  } finally {
+    rmSync(lockFile, { force: true })
+  }
+})
+
+test('rewindGitCheckpoint keeps the event loop responsive during a 1,000-file rewind', async () => {
+  const repo = initRepo('sa-cp-evloop-')
+  const cp = await captureGitCheckpoint({
+    dir: repo,
+    ticketId: 'T-evloop',
+    kind: 'turn',
+  })
+  assert.ok(cp)
+
+  const dirCount = 50
+  const fileCount = 1000
+  for (let d = 0; d < dirCount; d++) {
+    mkdirSync(join(repo, 'gen', `g-${d % 10}`, `d-${d}`), { recursive: true })
+  }
+  for (let i = 0; i < fileCount; i++) {
+    const d = i % dirCount
+    writeFileSync(join(repo, 'gen', `g-${d % 10}`, `d-${d}`, `file-${i}.txt`), `data-${i}\n`)
+  }
+
+  const histogram = monitorEventLoopDelay({ resolution: 1 })
+  let timerTicks = 0
+  const timer = setInterval(() => {
+    timerTicks++
+  }, 5)
+  histogram.enable()
+  try {
+    const res = await rewindGitCheckpoint({ workspaceDir: repo, ref: cp.ref })
+    assert.deepEqual(res, { ok: true })
+  } finally {
+    histogram.disable()
+    clearInterval(timer)
+  }
+
+  assert.equal(existsSync(join(repo, 'gen')), false)
+  const p99Ms = histogram.percentile(99) / 1e6
+  const maxMs = histogram.max / 1e6
+  assert.ok(p99Ms < 100, `expected event-loop p99 delay < 100ms, got ${p99Ms.toFixed(2)}ms`)
+  assert.ok(maxMs < 250, `expected max event-loop delay < 250ms, got ${maxMs.toFixed(2)}ms`)
+  assert.ok(timerTicks > 0, `expected timer callbacks to fire during rewind, got ${timerTicks}`)
 })

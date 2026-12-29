@@ -1,7 +1,7 @@
 // Read-only git status and single-file diff helpers for Hub workspace routes.
 import { execFile } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { open, realpath, stat } from 'node:fs/promises'
+import { lstat, open, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
@@ -90,7 +90,9 @@ export const MAX_DIFF_BYTES = 512 * 1024
 const GIT_TIMEOUT_MS = 10_000
 const GIT_MAX_BUFFER = 4 * 1024 * 1024
 const BINARY_PROBE_BYTES = 8192
+const UNTRACKED_READ_CHUNK_BYTES = 64 * 1024
 const MAX_STATUS_FILES = 500
+const STATUS_CONCURRENCY = 16
 const DEFAULT_REFS_LIMIT = 200
 const MAX_REFS_LIMIT = 500
 
@@ -370,12 +372,23 @@ async function resolveBaseRef(
     candidates.push('origin/main', 'origin/master', 'main', 'master', 'HEAD~1')
   }
 
+  const uniqueCandidates: string[] = []
   const seen = new Set<string>()
   for (const ref of candidates) {
     if (seen.has(ref)) continue
     seen.add(ref)
-    const verify = await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`])
-    if (verify.exitCode !== 0) continue
+    uniqueCandidates.push(ref)
+  }
+
+  const verifiedRefs = await Promise.all(
+    uniqueCandidates.map(async (ref) => {
+      const verify = await runGit(repoRoot, ['rev-parse', '--verify', `${ref}^{commit}`])
+      return verify.exitCode === 0 ? ref : null
+    }),
+  )
+
+  for (const ref of verifiedRefs) {
+    if (!ref) continue
     const mb = await runGit(repoRoot, ['merge-base', 'HEAD', ref])
     if (mb.exitCode === 0) {
       const sha = mb.stdout.toString('utf8').trim()
@@ -419,27 +432,43 @@ function parseNumstatZ(
   return stats
 }
 
-async function inspectUntrackedFile(absPath: string): Promise<{ added: number; binary: boolean }> {
+async function inspectUntrackedFile(
+  absPath: string,
+  chunkBuf: Buffer,
+): Promise<{ added: number; binary: boolean }> {
   let handle
   try {
+    const st = await lstat(absPath)
+    if (!st.isFile()) return { added: 0, binary: false }
     handle = await open(absPath, 'r')
   } catch {
     return { added: 0, binary: false }
   }
   try {
-    const buf = Buffer.alloc(MAX_DIFF_BYTES)
-    const { bytesRead } = await handle.read(buf, 0, MAX_DIFF_BYTES, 0)
-    const probe = Math.min(bytesRead, BINARY_PROBE_BYTES)
-    for (let i = 0; i < probe; i++) {
-      if (buf[i] === 0) return { added: 0, binary: true }
-    }
-    if (bytesRead === 0) return { added: 0, binary: false }
+    let totalRead = 0
     let lines = 0
-    for (let i = 0; i < bytesRead; i++) {
-      if (buf[i] === 0x0a) lines++
+    let lastByte = 0
+    while (totalRead < MAX_DIFF_BYTES) {
+      const toRead = Math.min(chunkBuf.length, MAX_DIFF_BYTES - totalRead)
+      const { bytesRead } = await handle.read(chunkBuf, 0, toRead, totalRead)
+      if (bytesRead === 0) break
+      if (totalRead < BINARY_PROBE_BYTES) {
+        const probeEnd = Math.min(bytesRead, BINARY_PROBE_BYTES - totalRead)
+        for (let i = 0; i < probeEnd; i++) {
+          if (chunkBuf[i] === 0) return { added: 0, binary: true }
+        }
+      }
+      for (let i = 0; i < bytesRead; i++) {
+        if (chunkBuf[i] === 0x0a) lines++
+      }
+      lastByte = chunkBuf[bytesRead - 1]
+      totalRead += bytesRead
     }
-    if (buf[bytesRead - 1] !== 0x0a) lines++
+    if (totalRead === 0) return { added: 0, binary: false }
+    if (lastByte !== 0x0a) lines++
     return { added: lines, binary: false }
+  } catch {
+    return { added: 0, binary: false }
   } finally {
     await handle.close()
   }
@@ -613,6 +642,100 @@ function parseDiffScope(raw?: string): GitDiffScope {
   return 'working'
 }
 
+async function collectDiffStatusFiles(
+  repoRoot: string,
+  nameStatusStdout: Buffer,
+  numstatStdout: Buffer,
+  allowHostPaths: boolean,
+  owning?: ProjectRoot,
+): Promise<{
+  files: GitChangedFile[]
+  totalAdded: number
+  totalRemoved: number
+  truncated: boolean
+}> {
+  const statsMap = parseNumstatZ(numstatStdout)
+  const tokens = nameStatusStdout.toString('utf8').split('\0')
+  const candidates: {
+    status: GitFileStatus
+    filePath: string
+    absPath: string
+    oldPath?: string
+    absOldPath?: string
+  }[] = []
+  let i = 0
+  while (i < tokens.length) {
+    const code = tokens[i]
+    i++
+    if (!code) continue
+    const status = mapNameStatusCode(code)
+    let oldPath: string | undefined
+    let filePath: string
+    if (status === 'R') {
+      oldPath = tokens[i] ?? ''
+      i++
+      filePath = tokens[i] ?? ''
+      i++
+    } else {
+      filePath = tokens[i] ?? ''
+      i++
+    }
+    if (!filePath) continue
+    const absPath = resolve(repoRoot, filePath)
+    if (!isPathInside(absPath, repoRoot)) continue
+    let absOldPath: string | undefined
+    if (oldPath) {
+      absOldPath = resolve(repoRoot, oldPath)
+      if (!isPathInside(absOldPath, repoRoot)) continue
+    }
+    candidates.push({ status, filePath, absPath, oldPath, absOldPath })
+  }
+
+  const rawFiles: GitChangedFile[] = []
+  const maxCollect = MAX_STATUS_FILES + 1
+  for (
+    let offset = 0;
+    offset < candidates.length && rawFiles.length < maxCollect;
+    offset += STATUS_CONCURRENCY
+  ) {
+    const batch = candidates.slice(offset, offset + STATUS_CONCURRENCY)
+    const allowedFlags = await Promise.all(
+      batch.map(async (c) => {
+        if (!(await isAllowedRepoFile(c.absPath, allowHostPaths, owning))) return false
+        if (c.absOldPath && !(await isAllowedRepoFile(c.absOldPath, allowHostPaths, owning))) {
+          return false
+        }
+        return true
+      }),
+    )
+    for (let j = 0; j < batch.length; j++) {
+      if (!allowedFlags[j]) continue
+      const c = batch[j]
+      const st = statsMap.get(c.filePath)
+      rawFiles.push({
+        path: toPosixPath(c.filePath),
+        absolutePath: c.absPath,
+        status: c.status,
+        added: st?.added ?? 0,
+        removed: st?.removed ?? 0,
+        binary: st?.binary ?? false,
+        ...(c.oldPath ? { oldPath: toPosixPath(c.oldPath) } : {}),
+      })
+      if (rawFiles.length >= maxCollect) break
+    }
+  }
+
+  const truncated = rawFiles.length > MAX_STATUS_FILES
+  const files = rawFiles.slice(0, MAX_STATUS_FILES)
+  let totalAdded = 0
+  let totalRemoved = 0
+  for (const f of files) {
+    totalAdded += f.added
+    totalRemoved += f.removed
+  }
+  return { files, totalAdded, totalRemoved, truncated }
+}
+
 export async function listGitRefs(input: {
   path?: string
   query?: string
@@ -743,8 +866,7 @@ export async function getGitStatus(input: {
     }
   }
 
-  const branch = await detectBranch(repoRoot)
-  const headExists = await hasHeadCommit(repoRoot)
+  const [branch, headExists] = await Promise.all([detectBranch(repoRoot), hasHeadCommit(repoRoot)])
 
   if (scope === 'compare') {
     const compare = await resolveCompareRefs(repoRoot, input)
@@ -769,55 +891,13 @@ export async function getGitStatus(input: {
     if (nameStatusRes.exitCode !== 0) {
       return { status: 400, error: nameStatusRes.stderr.trim() || 'git diff failed' }
     }
-    const statsMap = parseNumstatZ(numstatRes.stdout)
-    const tokens = nameStatusRes.stdout.toString('utf8').split('\0')
-    const rawFiles: GitChangedFile[] = []
-    let i = 0
-    while (i < tokens.length) {
-      const code = tokens[i]
-      i++
-      if (!code) continue
-      const status = mapNameStatusCode(code)
-      let oldPath: string | undefined
-      let filePath: string
-      if (status === 'R') {
-        oldPath = tokens[i] ?? ''
-        i++
-        filePath = tokens[i] ?? ''
-        i++
-      } else {
-        filePath = tokens[i] ?? ''
-        i++
-      }
-      if (!filePath) continue
-      const absPath = resolve(repoRoot, filePath)
-      if (!isPathInside(absPath, repoRoot)) continue
-      if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) continue
-      if (oldPath) {
-        const absOld = resolve(repoRoot, oldPath)
-        if (!isPathInside(absOld, repoRoot)) continue
-        if (!(await isAllowedRepoFile(absOld, allowHostPaths, owning))) continue
-      }
-      const st = statsMap.get(filePath)
-      rawFiles.push({
-        path: toPosixPath(filePath),
-        absolutePath: absPath,
-        status,
-        added: st?.added ?? 0,
-        removed: st?.removed ?? 0,
-        binary: st?.binary ?? false,
-        ...(oldPath ? { oldPath: toPosixPath(oldPath) } : {}),
-      })
-    }
-
-    const truncated = rawFiles.length > MAX_STATUS_FILES
-    const files = rawFiles.slice(0, MAX_STATUS_FILES)
-    let totalAdded = 0
-    let totalRemoved = 0
-    for (const f of files) {
-      totalAdded += f.added
-      totalRemoved += f.removed
-    }
+    const { files, totalAdded, totalRemoved, truncated } = await collectDiffStatusFiles(
+      repoRoot,
+      nameStatusRes.stdout,
+      numstatRes.stdout,
+      allowHostPaths,
+      owning,
+    )
     const uncommittedCount = dirtyRes.exitCode === 0 ? countPorcelainZEntries(dirtyRes.stdout) : 0
     return {
       isGitRepo: true,
@@ -902,55 +982,13 @@ export async function getGitStatus(input: {
     if (nameStatusRes.exitCode !== 0) {
       return { status: 400, error: nameStatusRes.stderr.trim() || 'git diff failed' }
     }
-    const statsMap = parseNumstatZ(numstatRes.stdout)
-    const tokens = nameStatusRes.stdout.toString('utf8').split('\0')
-    const rawFiles: GitChangedFile[] = []
-    let i = 0
-    while (i < tokens.length) {
-      const code = tokens[i]
-      i++
-      if (!code) continue
-      const status = mapNameStatusCode(code)
-      let oldPath: string | undefined
-      let filePath: string
-      if (status === 'R') {
-        oldPath = tokens[i] ?? ''
-        i++
-        filePath = tokens[i] ?? ''
-        i++
-      } else {
-        filePath = tokens[i] ?? ''
-        i++
-      }
-      if (!filePath) continue
-      const absPath = resolve(repoRoot, filePath)
-      if (!isPathInside(absPath, repoRoot)) continue
-      if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) continue
-      if (oldPath) {
-        const absOld = resolve(repoRoot, oldPath)
-        if (!isPathInside(absOld, repoRoot)) continue
-        if (!(await isAllowedRepoFile(absOld, allowHostPaths, owning))) continue
-      }
-      const st = statsMap.get(filePath)
-      rawFiles.push({
-        path: toPosixPath(filePath),
-        absolutePath: absPath,
-        status,
-        added: st?.added ?? 0,
-        removed: st?.removed ?? 0,
-        binary: st?.binary ?? false,
-        ...(oldPath ? { oldPath: toPosixPath(oldPath) } : {}),
-      })
-    }
-
-    const truncated = rawFiles.length > MAX_STATUS_FILES
-    const files = rawFiles.slice(0, MAX_STATUS_FILES)
-    let totalAdded = 0
-    let totalRemoved = 0
-    for (const f of files) {
-      totalAdded += f.added
-      totalRemoved += f.removed
-    }
+    const { files, totalAdded, totalRemoved, truncated } = await collectDiffStatusFiles(
+      repoRoot,
+      nameStatusRes.stdout,
+      numstatRes.stdout,
+      allowHostPaths,
+      owning,
+    )
     const uncommittedCount = dirtyRes.exitCode === 0 ? countPorcelainZEntries(dirtyRes.stdout) : 0
     return {
       isGitRepo: true,
@@ -1019,40 +1057,75 @@ export async function getGitStatus(input: {
 
   const files: GitChangedFile[] = []
   let truncated = false
-  for (const item of rawEntries) {
+  const workerBuffers: (Buffer | undefined)[] = Array.from({ length: STATUS_CONCURRENCY })
+  const getWorkerBuffer = (slot: number): Buffer => {
+    let buf = workerBuffers[slot]
+    if (!buf) {
+      buf = Buffer.alloc(UNTRACKED_READ_CHUNK_BYTES)
+      workerBuffers[slot] = buf
+    }
+    return buf
+  }
+
+  for (let offset = 0; offset < rawEntries.length; offset += STATUS_CONCURRENCY) {
+    const batch = rawEntries.slice(offset, offset + STATUS_CONCURRENCY)
     if (files.length >= MAX_STATUS_FILES) {
-      truncated = true
-      break
+      const allowedFlags = await Promise.all(
+        batch.map(async (item) => {
+          const absPath = resolve(repoRoot, item.path)
+          if (!isPathInside(absPath, repoRoot)) return false
+          return isAllowedRepoFile(absPath, allowHostPaths, owning)
+        }),
+      )
+      if (allowedFlags.some(Boolean)) {
+        truncated = true
+        break
+      }
+      continue
     }
-    const absPath = resolve(repoRoot, item.path)
-    if (!isPathInside(absPath, repoRoot)) continue
-    if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) continue
-    if (item.status === '?') {
-      const inspected = await inspectUntrackedFile(absPath)
-      files.push({
-        path: toPosixPath(item.path),
-        absolutePath: absPath,
-        status: '?',
-        added: inspected.added,
-        removed: 0,
-        binary: inspected.binary,
-        staged: false,
-        unstaged: true,
-      })
-    } else {
-      const st = statsMap.get(item.path)
-      files.push({
-        path: toPosixPath(item.path),
-        absolutePath: absPath,
-        status: item.status,
-        added: st?.added ?? 0,
-        removed: st?.removed ?? 0,
-        binary: st?.binary ?? false,
-        staged: item.staged,
-        unstaged: item.unstaged,
-        ...(item.oldPath ? { oldPath: toPosixPath(item.oldPath) } : {}),
-      })
+    const batchResults = await Promise.all(
+      batch.map(async (item, slot): Promise<GitChangedFile | null> => {
+        const absPath = resolve(repoRoot, item.path)
+        if (!isPathInside(absPath, repoRoot)) return null
+        if (!(await isAllowedRepoFile(absPath, allowHostPaths, owning))) return null
+        if (item.status === '?') {
+          const inspected = await inspectUntrackedFile(absPath, getWorkerBuffer(slot))
+          return {
+            path: toPosixPath(item.path),
+            absolutePath: absPath,
+            status: '?',
+            added: inspected.added,
+            removed: 0,
+            binary: inspected.binary,
+            staged: false,
+            unstaged: true,
+          }
+        }
+        const st = statsMap.get(item.path)
+        return {
+          path: toPosixPath(item.path),
+          absolutePath: absPath,
+          status: item.status,
+          added: st?.added ?? 0,
+          removed: st?.removed ?? 0,
+          binary: st?.binary ?? false,
+          staged: item.staged,
+          unstaged: item.unstaged,
+          ...(item.oldPath ? { oldPath: toPosixPath(item.oldPath) } : {}),
+        }
+      }),
+    )
+
+    for (let j = 0; j < batchResults.length; j++) {
+      const file = batchResults[j]
+      if (!file) continue
+      if (files.length >= MAX_STATUS_FILES) {
+        truncated = true
+        break
+      }
+      files.push(file)
     }
+    if (truncated) break
   }
 
   let totalAdded = 0
