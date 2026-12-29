@@ -1,6 +1,7 @@
 // Read-only views over Engine state.
 import type { ProjectConfig } from '../../config/defaults.ts'
 import type { ActivityView, Assignee, Report } from '../../protocol/assignment.ts'
+import { cleanGitDiffTargets, type GitDiffTarget } from '../../protocol/git-diff.ts'
 import type { FollowedThread } from '../engine/context.ts'
 import {
   getBlockedTickets,
@@ -150,6 +151,7 @@ export type DeliverableViewKind =
   | 'summary'
   | 'plan_doc'
   | 'pr'
+  | 'diff'
   | 'document'
   | 'report'
   | 'handoff'
@@ -196,6 +198,7 @@ export interface DeliverableView {
   hasBody?: boolean
   links: string[]
   files?: string[]
+  diffTargets?: GitDiffTarget[]
   pr?: string
   at: number
 }
@@ -1202,6 +1205,7 @@ interface ParsedDeliverableFields {
   body?: string
   links: string[]
   files: string[]
+  diffTargets: GitDiffTarget[]
   pr?: string
   kind?: DeliverableViewKind
 }
@@ -1239,7 +1243,9 @@ function parseDeliverableFields(
   const deliv = parsed.deliverable
   const delivKind = deliv?.kind
   const pr = typeof parsed.pr === 'string' && parsed.pr.trim() ? parsed.pr.trim() : undefined
-  if (!allowHandoffWithoutPr && delivKind === 'handoff' && !pr) return null
+  const diffTargets = cleanGitDiffTargets(parsed.diffTargets)
+  if (!allowHandoffWithoutPr && delivKind === 'handoff' && !pr && diffTargets.length === 0)
+    return null
   const title =
     typeof deliv?.title === 'string' && deliv.title.trim() ? deliv.title.trim() : undefined
   const delivBody =
@@ -1255,22 +1261,36 @@ function parseDeliverableFields(
   const files = Array.isArray(parsed.files)
     ? [...new Set(parsed.files.map((x) => String(x).trim()).filter(Boolean))]
     : []
-  if (!title && !body && links.length === 0 && files.length === 0 && !pr) return null
+  if (
+    !title &&
+    !body &&
+    links.length === 0 &&
+    files.length === 0 &&
+    diffTargets.length === 0 &&
+    !pr
+  )
+    return null
   const kind: DeliverableViewKind | undefined =
     delivKind === 'handoff'
       ? allowHandoffWithoutPr
         ? 'handoff'
-        : 'pr'
+        : pr
+          ? 'pr'
+          : diffTargets.length > 0
+            ? 'diff'
+            : 'handoff'
       : delivKind === 'document' || delivKind === 'report'
         ? delivKind
         : pr
           ? 'pr'
-          : !title && !body && files.length > 0
-            ? 'file'
-            : !title && !body && links.length > 0
-              ? 'link'
-              : undefined
-  return { title, body, links, files, pr, kind }
+          : diffTargets.length > 0
+            ? 'diff'
+            : !title && !body && files.length > 0
+              ? 'file'
+              : !title && !body && links.length > 0
+                ? 'link'
+                : undefined
+  return { title, body, links, files, diffTargets, pr, kind }
 }
 
 interface DeliverableMeta {
@@ -1308,6 +1328,7 @@ function buildDeliverableViewFromFields(
     hasBody,
     links: [...fields.links],
     ...(fields.files.length ? { files: [...fields.files] } : {}),
+    ...(fields.diffTargets.length ? { diffTargets: [...fields.diffTargets] } : {}),
     ...(fields.pr ? { pr: fields.pr } : {}),
     at: row.at,
   }
@@ -1409,6 +1430,7 @@ export function planArtifactToDeliverableView(
     curated: true,
     artifactKey: row.key,
     ...(row.filePath ? { filePath: row.filePath } : {}),
+    ...(row.diffTargets?.length ? { diffTargets: [...row.diffTargets] } : {}),
     title: row.title,
     ...(body ? { body } : {}),
     hasBody,

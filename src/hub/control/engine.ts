@@ -33,6 +33,15 @@ import {
   type HookVisibility,
 } from '../../protocol/hooks.ts'
 import { listFsEntries, readFilePreview, searchFiles } from '../shared/fs-browse.ts'
+import { detectRepoRoot, isValidGitRef } from '../shared/git-diff.ts'
+import {
+  cleanGitDiffTargets,
+  diffTargetDedupeKey,
+  type GitCompareMode,
+  type GitDiffScope,
+  type GitDiffTarget,
+} from '../../protocol/git-diff.ts'
+import { listPlanArtifacts } from '../repos/plans.ts'
 import { validateCronJob, type CronJob } from '../services/cron.ts'
 import type { Ctx } from '../engine/context.ts'
 import { journal } from '../store/journal.ts'
@@ -78,7 +87,7 @@ import {
   type MemoryTrust,
 } from '../services/memory.ts'
 import { getMemoryById } from '../repos/memory.ts'
-import { getHookRunById } from '../repos/hooks.ts'
+import { getHookRunById, listPlanTargets } from '../repos/hooks.ts'
 import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
 import type { SessionContextSnapshot } from '../session/context-inspect.ts'
 import type { ModelCatalog } from '../../config/models.ts'
@@ -557,6 +566,7 @@ export interface ControlEngine {
       action:
         | 'open_file'
         | 'open_directory'
+        | 'open_diff'
         | 'open_terminal'
         | 'open_ticket'
         | 'open_plan'
@@ -568,6 +578,13 @@ export interface ControlEngine {
       endLine?: number
       cwd?: string
       runCommand?: string
+      scope?: GitDiffScope
+      sourceRef?: string
+      targetRef?: string
+      compareMode?: GitCompareMode
+      label?: string
+      prUrl?: string
+      targets?: GitDiffTarget[]
       ticketId?: string
       openInspector?: boolean
       inspectorTab?: 'tasks' | 'artifacts' | 'roles' | 'context'
@@ -5121,6 +5138,157 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           delivered,
           ...(actionId ? { actionId } : {}),
           ...payload,
+          ...(cliFallback ? { cliFallback } : {}),
+        }
+      }
+
+      if (args.action === 'open_diff') {
+        const projectHint = stripAt(args.project)
+        const rawTargets: GitDiffTarget[] = []
+        if (Array.isArray(args.targets) && args.targets.length > 0) {
+          rawTargets.push(...args.targets)
+        } else {
+          let singlePath: string | undefined
+          if (args.path?.trim()) {
+            singlePath = resolveCandidateFilePath(c, args.path, projectHint)
+          } else if (projectHint) {
+            const proj = findProjectByRef(c.projects, { id: projectHint, name: projectHint })
+            if (proj?.kind === 'local' && proj.path?.trim()) {
+              singlePath = resolve(expandHome(proj.path.trim()))
+            }
+          } else if (allowedRoots.length > 0) {
+            singlePath = allowedRoots[0]
+          }
+          if (!singlePath) {
+            return {
+              ok: false,
+              error: 'targets or path (or local project) is required for open_diff',
+            }
+          }
+          rawTargets.push({
+            repoPath: singlePath,
+            ...(args.scope ? { scope: args.scope } : {}),
+            ...(args.sourceRef ? { sourceRef: args.sourceRef } : {}),
+            ...(args.targetRef ? { targetRef: args.targetRef } : {}),
+            ...(args.compareMode ? { compareMode: args.compareMode } : {}),
+            ...(args.label ? { label: args.label } : {}),
+            ...(args.prUrl ? { prUrl: args.prUrl } : {}),
+          })
+        }
+        const cleaned = cleanGitDiffTargets(rawTargets)
+        if (cleaned.length === 0) {
+          return {
+            ok: false,
+            error: 'no valid diff targets (check repoPath, scope, sourceRef, and targetRef)',
+          }
+        }
+        // Resolve optional planRef (forwarding planId for both admins and non-admins)
+        // and build extra authorized roots for non-admins from accessible plans/tickets.
+        let resolvedPlanId: number | undefined
+        const extraDiffRoots = new Set<string>()
+        if (args.planRef?.trim()) {
+          const detail = getPlanDetail(c, stripPlanRef(args.planRef) ?? args.planRef.trim())
+          if (detail && (auth.caller.admin || detail.initiator === auth.caller.login)) {
+            resolvedPlanId = detail.id
+          }
+          if (!auth.caller.admin && detail && detail.initiator === auth.caller.login) {
+            for (const art of listPlanArtifacts(c.db, detail.id)) {
+              for (const dt of art.diffTargets ?? []) extraDiffRoots.add(dt.repoPath)
+            }
+            for (const pt of listPlanTargets(c.db, detail.id)) {
+              if (pt.kind === 'workspace' && pt.path.trim()) extraDiffRoots.add(pt.path.trim())
+            }
+          }
+        }
+        if (!auth.caller.admin) {
+          const reqTicketId = args.ticketId?.trim()
+          if (reqTicketId && canAccessTicket(c.db, reqTicketId, auth.caller)) {
+            const placement = getTicketPlacementRaw<{
+              workspace?: { kind?: string; path?: string }
+            }>(c.db, reqTicketId)
+            if (placement?.workspace?.kind === 'local' && placement.workspace.path?.trim()) {
+              extraDiffRoots.add(placement.workspace.path.trim())
+            }
+            for (const deliv of deps.inspect.deliverables({ ticketId: reqTicketId })) {
+              for (const dt of deliv.diffTargets ?? []) extraDiffRoots.add(dt.repoPath)
+            }
+          }
+        }
+        const effectiveAllowedRoots = [...allowedRoots, ...extraDiffRoots]
+        const verified: GitDiffTarget[] = []
+        const seen = new Set<string>()
+        for (const t of cleaned) {
+          if (t.sourceRef && t.sourceRef !== 'HEAD' && !isValidGitRef(t.sourceRef)) {
+            return { ok: false, error: `invalid sourceRef: ${t.sourceRef}` }
+          }
+          if (t.targetRef && !isValidGitRef(t.targetRef)) {
+            return { ok: false, error: `invalid targetRef: ${t.targetRef}` }
+          }
+          const candidate = resolveCandidateFilePath(c, t.repoPath, projectHint)
+          let realPath: string
+          if (auth.caller.admin) {
+            if (!existsSync(candidate)) {
+              return { ok: false, code: 'NOT_FOUND', error: `directory not found: ${t.repoPath}` }
+            }
+            const realCheck = await checkAllowedFilePath(candidate, [candidate])
+            if (!realCheck.ok) return { ...realCheck }
+            realPath = realCheck.realPath
+          } else {
+            const check = await checkAllowedFilePath(candidate, effectiveAllowedRoots)
+            if (!check.ok) return { ...check }
+            realPath = check.realPath
+          }
+          const repoRoot = await detectRepoRoot(realPath)
+          if (!repoRoot) {
+            return { ok: false, error: `path is not a git repository: ${t.repoPath}` }
+          }
+          const rootCheck = auth.caller.admin
+            ? null
+            : await checkAllowedFilePath(repoRoot, effectiveAllowedRoots)
+          const normalizedRepoPath = auth.caller.admin || rootCheck?.ok ? repoRoot : realPath
+          const norm: GitDiffTarget = { ...t, repoPath: normalizedRepoPath }
+          const dedupe = diffTargetDedupeKey(norm)
+          if (!seen.has(dedupe)) {
+            seen.add(dedupe)
+            verified.push(norm)
+          }
+        }
+        const project = projectHint || resolveProjectNameForPath(c, verified[0].repoPath)
+        const chipLabel =
+          args.label?.trim() ||
+          (verified.length === 1
+            ? `Diff · ${verified[0].label || basename(verified[0].repoPath)}`
+            : `Diff · ${verified.length} 个仓库`)
+        const payload: Record<string, unknown> = {
+          targets: verified,
+          rootPath: verified[0].repoPath,
+          ...(project ? { project } : {}),
+          ...(chipLabel ? { label: chipLabel } : {}),
+          ...(resolvedPlanId ? { planId: resolvedPlanId } : {}),
+          ...(args.ticketId?.trim() ? { ticketId: args.ticketId.trim() } : {}),
+        }
+        const { delivered, actionId } = emit('open_diff', chipLabel, payload, true)
+        const cliHints = verified.map((t) => {
+          if (t.scope === 'compare' && t.targetRef) {
+            const sep = t.compareMode === 'two-dot' ? '..' : '...'
+            return `git -C ${JSON.stringify(t.repoPath)} diff ${t.targetRef}${sep}${t.sourceRef || 'HEAD'}`
+          }
+          return `git -C ${JSON.stringify(t.repoPath)} status`
+        })
+        const cliFallback =
+          auth.caller.source === 'cli' || (delivered === 0 && !auth.caller.clientSessionId)
+            ? {
+                mode: 'cli_fallback',
+                commands: cliHints,
+                hint: `GUI 未连接，可在终端运行：\n${cliHints.join('\n')}`,
+              }
+            : undefined
+        return {
+          ok: true,
+          delivered,
+          ...(actionId ? { actionId } : {}),
+          targets: verified,
+          rootPath: verified[0].repoPath,
           ...(cliFallback ? { cliFallback } : {}),
         }
       }

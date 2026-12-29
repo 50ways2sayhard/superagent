@@ -9,6 +9,7 @@ import 'package:forui/forui.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../connect/state/connection_bloc.dart';
+import '../../git_diff/state/review_comment.dart';
 import '../../governance/state/governance_bloc.dart';
 import '../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../main_session/state/main_session_bloc.dart';
@@ -190,17 +191,55 @@ class _LobeShellViewState extends State<LobeShellView> {
     if (trimmed.isEmpty) return false;
     final ticket = context.read<TicketDetailBloc?>()?.state.ticket;
     final mainSession = context.read<MainSessionBloc?>();
-    if (ticket != null && !ticket.phase.isInactive && mainSession != null) {
-      mainSession.add(
-        MainSessionReplySubmitted(ticketId: ticket.id, text: trimmed),
-      );
-      final label = ticket.shortName.trim().isNotEmpty
-          ? ticket.shortName.trim()
-          : ticket.id;
-      ActionToastScope.maybeOf(context)?.showInfo('已发送评审意见到任务 $label');
-      return true;
-    }
+    final plansBloc = context.read<PlansBloc?>();
+    final plansState = plansBloc?.state;
     final layoutCubit = context.read<ShellLayoutCubit?>();
+    final activeTab = context.read<RightDockCubit?>()?.state.activeTab;
+    final diffPlanId = activeTab?.kind == RightPanelTabKind.diff
+        ? activeTab?.diffPlanId
+        : null;
+    final viewingPlans =
+        layoutCubit?.state.section == NavSection.work &&
+        layoutCubit?.state.boardViewMode == 'plans';
+    final target = resolveDiffReviewTarget(
+      diffPlanId: diffPlanId,
+      activePlanDetail: plansState?.detail,
+      knownPlans: plansState?.plans ?? const [],
+      viewingPlans: viewingPlans,
+      activeTicket: ticket,
+    );
+    switch (target.kind) {
+      case DiffReviewTargetKind.plan:
+        if (plansBloc != null &&
+            target.planId != null &&
+            target.planSlug != null) {
+          plansBloc.add(
+            PlanMessageSubmitted(
+              planId: target.planId!,
+              planSlug: target.planSlug!,
+              text: trimmed,
+              project: target.planProject,
+            ),
+          );
+          ActionToastScope.maybeOf(context)
+              ?.showInfo('已发送评审意见到计划「${target.planTitle ?? target.planSlug}」');
+          return true;
+        }
+      case DiffReviewTargetKind.ticket:
+        if (mainSession != null && target.ticketId != null) {
+          mainSession.add(
+            MainSessionReplySubmitted(
+              ticketId: target.ticketId!,
+              text: trimmed,
+            ),
+          );
+          ActionToastScope.maybeOf(context)
+              ?.showInfo('已发送评审意见到任务 ${target.ticketLabel ?? target.ticketId}');
+          return true;
+        }
+      case DiffReviewTargetKind.workbench:
+        break;
+    }
     if (layoutCubit != null &&
         layoutCubit.state.section != NavSection.workbench) {
       layoutCubit.selectSection(NavSection.workbench);

@@ -3,10 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
+import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
+import '../../../plans/state/plans_bloc.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../state/right_dock_cubit.dart';
@@ -452,11 +454,75 @@ class _AddTabButton extends StatelessWidget {
                 onPress: dock.canAddDiffTab
                     ? () {
                         controller.hide();
+                        final layoutState = actionContext
+                            .read<ShellLayoutCubit?>()
+                            ?.state;
+                        final viewingPlans =
+                            layoutState?.section == NavSection.work &&
+                            layoutState?.boardViewMode == 'plans';
+                        final planDetail = viewingPlans
+                            ? actionContext.read<PlansBloc?>()?.state.detail
+                            : null;
+                        final detailState = actionContext
+                            .read<TicketDetailBloc>()
+                            .state;
+                        final selectedTicket = detailState.ticket;
+                        final dockCubit = actionContext.read<RightDockCubit>();
+                        if (planDetail != null &&
+                            planDetail.diffTargets.isNotEmpty) {
+                          dockCubit.openDiffTab(
+                            targets: planDetail.diffTargets,
+                            rootPath: planDetail.diffTargets.first.repoPath,
+                            planId: planDetail.id,
+                          );
+                          return;
+                        }
+                        if (selectedTicket != null) {
+                          final ticketDiffTargets = <GitDiffTarget>[];
+                          final seen = <String>{};
+                          for (final d in detailState.deliverables) {
+                            for (final t in d.diffTargets) {
+                              if (seen.add(t.dedupeKey)) {
+                                ticketDiffTargets.add(t);
+                              }
+                            }
+                          }
+                          if (ticketDiffTargets.isNotEmpty) {
+                            dockCubit.openDiffTab(
+                              targets: ticketDiffTargets,
+                              rootPath: ticketDiffTargets.first.repoPath,
+                              ticketId: selectedTicket.id,
+                            );
+                            return;
+                          }
+                        }
+                        if (planDetail != null) {
+                          final wsTargets = planDetail.targets
+                              .where(
+                                (t) =>
+                                    t.kind == 'workspace' &&
+                                    t.path.trim().isNotEmpty,
+                              )
+                              .map(
+                                (t) => GitDiffTarget(
+                                  key: t.key,
+                                  label: t.key,
+                                  repoPath: t.path.trim(),
+                                  scope: 'working',
+                                ),
+                              )
+                              .toList();
+                          if (wsTargets.isNotEmpty) {
+                            dockCubit.openDiffTab(
+                              targets: wsTargets,
+                              rootPath: wsTargets.first.repoPath,
+                              planId: planDetail.id,
+                            );
+                            return;
+                          }
+                        }
                         final resolved = resolveDefaultDockContext(
-                          selectedTicket: actionContext
-                              .read<TicketDetailBloc>()
-                              .state
-                              .ticket,
+                          selectedTicket: selectedTicket,
                           selectedProjectScope: actionContext
                               .read<TicketBoardCubit>()
                               .state
@@ -466,9 +532,10 @@ class _AddTabButton extends StatelessWidget {
                               .state
                               .projects,
                         );
-                        actionContext.read<RightDockCubit>().openDiffTab(
+                        dockCubit.openDiffTab(
                           rootPath: resolved.path,
                           projectName: resolved.projectName,
+                          planId: planDetail?.id,
                         );
                       }
                     : null,

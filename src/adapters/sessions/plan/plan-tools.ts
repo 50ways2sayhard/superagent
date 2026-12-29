@@ -21,6 +21,7 @@ import type { RoleConfig } from '../../../config/defaults.ts'
 import type { ContextSectionInput } from '../../../protocol/context.ts'
 import { checkDbAccessToolCall } from '../../../protocol/db-guard.ts'
 import { PLAN_UPDATE_CHANGE_KINDS } from '../../../protocol/plans.ts'
+import { GIT_COMPARE_MODES, GIT_DIFF_SCOPES } from '../../../protocol/git-diff.ts'
 import { HOOK_EVENTS, HOOK_VISIBILITIES, PLAN_TARGET_KINDS } from '../../../protocol/hooks.ts'
 import { extractToolTarget, sanitizeActivityText } from '../../runner/agents/tool-summary.ts'
 import { createReadOnlyHook } from '../shared/read-only-mode.ts'
@@ -106,6 +107,7 @@ export function planPromptSections(opts: {
     '- Artifact Curation (keep Plan artifacts high-signal):',
     '  - Child Ticket `deliverable` payloads default to internal `handoff` receipts (read them via `read_report`; only PRs and explicit `document`/`report` deliverables auto-surface).',
     '  - Use `publish_artifact` / `remove_artifact` to curate genuine human-facing Plan deliverables: promote key child `reportId`s, register verified workspace `filePath`s, or publish curated summaries/PRs/links (upserted idempotently by `key`).',
+    '  - Multi-repo / orchestrator Git Diffs: when work modifies external or child repositories outside the orchestrator repo, declare them with `publish_artifact({ kind: "diff", diffs: [{ repoPath, sourceRef, targetRef, compareMode?, label?, prUrl? }, ...] })` (or attach `diff`/`diffs` to `kind: "pr"`), using exact local git directories and branch names so the human can review every repository in one unified multi-repo diff tab.',
     '- Structured Step Descriptions: write each `steps[].description` as scannable Markdown using short sections or `- ` bullet points separated by blank lines (background, concrete changes, constraints, verification) rather than one flat paragraph.',
     '- Lifecycle Hook Targets & Context (for orchestrator/multi-workspace projects): when this Plan operates on external directories, temp folders, or worktrees outside the bound project directory, register them via `register_plan_target(key, path, kind: "workspace" | "temp" | "output", note?)` (and remove stale entries with `remove_plan_target`), and pass dynamic parameters to post-acceptance cleanup scripts via `set_plan_hook_context(vars)`. Use `propose_plan_hook(...)` only when a Plan needs a custom cleanup command — agent-proposed hooks always wait for explicit human approval on acceptance.',
     HOOK_COMMAND_CONTRACT_PROMPT,
@@ -476,18 +478,32 @@ export function planExtension(
     },
   })
 
+  const diffTargetSchema = obj({
+    key: opt(str()),
+    label: opt(str()),
+    repoPath: str({ description: 'Absolute or ~/ path to the target Git repository directory.' }),
+    scope: opt(oneOf(GIT_DIFF_SCOPES)),
+    sourceRef: opt(str({ description: 'Source branch/tag/commit containing the new changes.' })),
+    targetRef: opt(str({ description: 'Target/base branch to compare against (e.g. main).' })),
+    compareMode: opt(oneOf(GIT_COMPARE_MODES)),
+    prUrl: opt(str()),
+    note: opt(str()),
+  })
+
   const publishArtifact = defineTool({
     name: 'publish_artifact',
     description:
-      'Register or update a curated human-facing Plan artifact (document, report, pr, verified workspace file, or link). Upserts idempotently by `key` (or auto-derived key from pr/reportId/filePath/title).',
+      'Register or update a curated human-facing Plan artifact (document, report, pr, diff, verified workspace file, or link). For orchestrator / multi-repo plans, pass `kind: "diff"` with `diffs` (or attach `diff`/`diffs` on `kind: "pr"`) specifying exact `repoPath`, `sourceRef`, and `targetRef`. Upserts idempotently by `key`.',
     parameters: obj({
       key: opt(str()),
-      kind: opt(oneOf(['document', 'report', 'pr', 'file', 'link'] as const)),
+      kind: opt(oneOf(['document', 'report', 'pr', 'diff', 'file', 'link'] as const)),
       title: opt(str()),
       body: opt(str()),
       pr: opt(str()),
       filePath: opt(str()),
       links: opt(arr(str())),
+      diff: opt(diffTargetSchema),
+      diffs: opt(arr(diffTargetSchema)),
       ticketId: opt(str()),
       reportId: opt(num()),
     }),

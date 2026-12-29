@@ -2,6 +2,7 @@
 // receives it from Nodes it does not control. Both pass it through here, which keeps only
 // well-formed fields and bounds their size.
 import type { DeliverableKind, Emit, Later, Report, ReportStatus } from './assignment.ts'
+import { cleanGitDiffTargets } from './git-diff.ts'
 
 const STATUSES: ReportStatus[] = ['progress', 'waiting', 'ready', 'blocked', 'failed', 'dropped']
 const DELIVERABLE_KINDS: DeliverableKind[] = ['document', 'report', 'handoff']
@@ -14,12 +15,14 @@ export function cleanReport(raw: unknown): Report | null {
   const r = raw as Record<string, any>
   if (!STATUSES.includes(r.status)) return null
   const d = r.deliverable
+  const diffTargets = cleanGitDiffTargets(r.diffTargets)
   return {
     status: r.status,
     ...(r.summary ? { summary: String(r.summary) } : {}),
     ...(r.pr ? { pr: String(r.pr) } : {}),
     ...(r.needsDecision === true ? { needsDecision: true } : {}),
     ...(r.verdict === 'approve' || r.verdict === 'changes' ? { verdict: r.verdict } : {}),
+    ...(diffTargets.length > 0 ? { diffTargets } : {}),
     ...(d && typeof d.body === 'string' && d.body.trim()
       ? {
           deliverable: {
