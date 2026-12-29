@@ -233,11 +233,16 @@ class _LobeShellViewState extends State<LobeShellView> {
     });
   }
 
-  void _handleQuickSearchSelectTicket(
+  Future<void> _handleQuickSearchSelectTicket(
     BuildContext context,
     TicketSummary ticket,
-  ) {
+  ) async {
     _closeQuickSearch(restoreFocus: false);
+    final cubit = context.read<ShellLayoutCubit>();
+    if (cubit.state.section != NavSection.work) {
+      final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
+      if (!proceed || !mounted || !context.mounted) return;
+    }
     openTicketInRightPanel(context, ticket.id);
   }
 

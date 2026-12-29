@@ -242,6 +242,7 @@ class ShellBannerHost extends StatelessWidget {
       vertical: 6,
     ),
     VoidCallback? onActionTriggered,
+    BuildContext? navigationContext,
   }) => switch (kind) {
     ShellGlobalAlertKind.hubUnreachable => HubUnreachableBanner(
       conn: conn,
@@ -265,6 +266,7 @@ class ShellBannerHost extends StatelessWidget {
       showBottomBorder: showBottomBorder,
       padding: padding,
       onActionTriggered: onActionTriggered,
+      navigationContext: navigationContext,
     ),
     ShellGlobalAlertKind.realtimeDegraded => RealtimeDegradedBanner(
       conn: conn,
@@ -340,6 +342,7 @@ class ShellBannerHost extends StatelessWidget {
                           vertical: 10,
                         ),
                         onActionTriggered: controller.hide,
+                        navigationContext: context,
                       ),
                     ),
                 ],
@@ -610,6 +613,7 @@ class MainSessionDegradedBanner extends StatelessWidget {
   final bool showBottomBorder;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onActionTriggered;
+  final BuildContext? navigationContext;
 
   const MainSessionDegradedBanner({
     super.key,
@@ -618,6 +622,7 @@ class MainSessionDegradedBanner extends StatelessWidget {
     this.showBottomBorder = true,
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
     this.onActionTriggered,
+    this.navigationContext,
   });
 
   @override
@@ -640,14 +645,16 @@ class MainSessionDegradedBanner extends StatelessWidget {
           size: FButtonSizeVariant.xs,
           mainAxisSize: MainAxisSize.min,
           onPress: () async {
+            final navContext = navigationContext ?? context;
+            final cubit = navContext.read<ShellLayoutCubit>();
             onActionTriggered?.call();
-            final cubit = context.read<ShellLayoutCubit>();
             if (cubit.state.section != NavSection.mainSession) {
               final proceed = await confirmDiscardBeforeGovernanceNavigation(
-                context,
+                navContext,
               );
-              if (!proceed || !context.mounted) return;
+              if (!proceed || !navContext.mounted || cubit.isClosed) return;
             }
+            if (cubit.isClosed) return;
             cubit.selectSection(NavSection.mainSession);
           },
           child: const Text('查看配置'),

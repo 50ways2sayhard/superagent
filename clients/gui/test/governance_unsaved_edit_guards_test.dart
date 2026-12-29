@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
@@ -13,6 +14,7 @@ import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/governance/ui/executors/executor_editor_card.dart';
 import 'package:superagent_gui/features/governance/ui/executors/executors_section.dart';
 import 'package:superagent_gui/features/governance/ui/hooks/hooks_stage.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/mcp_detail_view.dart';
@@ -27,13 +29,16 @@ import 'package:superagent_gui/features/governance/ui/stages/cron_stage.dart';
 import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
+import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/chrome/banners.dart';
 import 'package:superagent_gui/features/shell/ui/settings/settings_stage.dart';
 import 'package:superagent_gui/features/shell/ui/sidebar/left_sidebar_pane.dart';
+import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 
+import 'support/fake_terminal_adapter.dart';
 import 'support/fake_transport.dart';
 
 class _GuardTestTransport extends FakeTransport {
@@ -2283,6 +2288,315 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Local weekly draft'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'MainSessionDegradedBanner inside ShellBannerHost overflow popover navigates after confirming discard',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 960);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _GuardTestTransport();
+        final blocs = await _connect(tester, fake);
+        final layoutCubit = ShellLayoutCubit()..selectSection(NavSection.cron);
+        addTearDown(layoutCubit.close);
+
+        final registry = GovernanceEditorDirtyRegistry();
+        registry.register(() => true);
+
+        const conn = HubConnectionState(
+          phase: HubConnectionPhase.connected,
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'admin-token',
+          hubReachable: true,
+          webSocketState: WebSocketConnectionState.connected,
+          user: HubUser(login: 'admin', admin: true),
+          hubStatus: HubStatus(
+            code: 0,
+            items: [
+              HubStatusItem(kind: 'hub_paused', by: 'admin', reason: '维护'),
+            ],
+          ),
+          hubBuild: HubBuildInfo(
+            commit: 'abcdef1',
+            mainSessionStatus: 'degraded',
+            degradedReasons: ['main_session_not_configured'],
+          ),
+        );
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: blocs.conn),
+              BlocProvider.value(value: layoutCubit),
+            ],
+            child: _wrapForui(
+              GovernanceEditorGuardScope(
+                registry: registry,
+                child: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ShellBannerHost(conn: conn, isMainSessionSection: false),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // PauseBanner is primary; MainSessionDegradedBanner is inside overflow popover.
+        expect(find.byKey(const Key('shell.pauseBanner')), findsOneWidget);
+        expect(
+          find.byKey(const Key('shell.bannerOverflowTrigger')),
+          findsOneWidget,
+        );
+
+        // Open overflow popover and tap Configure -> prompts, Cancel stays on cron.
+        await tester.tap(find.byKey(const Key('shell.bannerOverflowTrigger')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.bannerOverflowPopover')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.mainSessionDegradedBanner.configure')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        expect(layoutCubit.state.section, NavSection.cron);
+
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(layoutCubit.state.section, NavSection.cron);
+
+        // Re-open overflow popover, tap Configure, and confirm discard -> navigates to mainSession.
+        await tester.tap(find.byKey(const Key('shell.bannerOverflowTrigger')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.bannerOverflowPopover')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('shell.mainSessionDegradedBanner.configure')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(layoutCubit.state.section, NavSection.mainSession);
+      },
+    );
+
+    testWidgets(
+      'QuickSearch ticket selection guards unsaved inline governance edits before switching to work',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final fake = _GuardTestTransport()
+          ..currentCronJobs = [
+            const CronJobView(
+              job: 'daily-standup',
+              enabled: true,
+              prompt: 'Daily standup summary',
+            ),
+          ];
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layout = ShellLayoutCubit();
+        final terminalRegistry = TerminalSessionRegistry(
+          connection: conn,
+          adapterFactory: FakeTerminalEmulatorAdapter.new,
+        );
+        final dock = RightDockCubit(
+          connection: conn,
+          onTabClosed: (tab) => terminalRegistry.disposeTabById(tab.id),
+          onReset: (tabs) =>
+              terminalRegistry.disposeAllByIds(tabs.map((t) => t.id)),
+        );
+        addTearDown(() {
+          terminalRegistry.dispose();
+          dock.close();
+          layout.close();
+          conn.close();
+        });
+
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: conn,
+            layoutCubit: layout,
+            rightDockCubit: dock,
+            terminalSessionRegistry: terminalRegistry,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'admin-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        layout.selectSection(NavSection.cron);
+        await tester.pumpAndSettle();
+
+        // Make CronStage dirty.
+        await tester.enterText(
+          find.byKey(const Key('shell.cron.promptField')),
+          'Unsaved cron prompt',
+        );
+        await tester.pump();
+
+        // Open QuickSearch via Ctrl+K and select ticket T-1.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.quickSearch.overlay')),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.quickSearch.item.ticket.T-101')),
+        );
+        await tester.pumpAndSettle();
+
+        // Discard dialog must appear; cancelling stays on cron with edits intact.
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        expect(layout.state.section, NavSection.cron);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(layout.state.section, NavSection.cron);
+        expect(find.text('Unsaved cron prompt'), findsOneWidget);
+
+        // Re-open QuickSearch, select ticket T-101, and confirm discard -> switches to work.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.quickSearch.item.ticket.T-101')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(layout.state.section, NavSection.work);
+      },
+    );
+
+    testWidgets(
+      'ExecutorEditorCard discard guard triggers on budget caps and env edits',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        var cancelCount = 0;
+        const existing = FleetProfileView(
+          id: 'claude-budgeted',
+          agent: 'claude_code',
+          providerName: 'anthropic',
+          providerKind: 'approved_saas',
+          satisfies: ['coder.high'],
+          capabilities: ['tools:write'],
+          maxConcurrent: 2,
+          maxCostUsd: 5.0,
+          maxTurns: 40,
+          env: {'CUSTOM_TOKEN': kProfileEnvMask},
+        );
+
+        await tester.pumpWidget(
+          _wrapForui(
+            SingleChildScrollView(
+              child: ExecutorEditorCard(
+                gov: const GovernanceState(profiles: [existing]),
+                initialProfile: existing,
+                onCancel: () => cancelCount++,
+                onSave: (_, _) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Clean edit form closes immediately without prompting.
+        await tester.tap(find.byKey(const Key('shell.executors.cancelButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+        expect(cancelCount, 1);
+
+        // 2) Editing maxCostUsd marks form dirty -> Cancel prompts.
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.maxCostUsdField')),
+          '9.5',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('shell.executors.cancelButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        expect(cancelCount, 1);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+
+        // Reverting maxCostUsd back to baseline makes form clean again.
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.maxCostUsdField')),
+          '5.0',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('shell.executors.cancelButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+        expect(cancelCount, 2);
+
+        // 3) Editing env (adding a new env var) marks form dirty -> Cancel prompts.
+        await tester.tap(
+          find.byKey(const Key('shell.executors.advancedToggle')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.executors.addEnvButton')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.envKey.1')),
+          'HTTP_PROXY',
+        );
+        await tester.enterText(
+          find.byKey(const Key('shell.executors.envValue.1')),
+          'http://127.0.0.1:8080',
+        );
+        await tester.pump();
+
+        final cancelBtn = find.byKey(const Key('shell.executors.cancelButton'));
+        await tester.ensureVisible(cancelBtn);
+        await tester.tap(cancelBtn);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        expect(cancelCount, 2);
+
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(cancelCount, 3);
       },
     );
   });
