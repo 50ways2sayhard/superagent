@@ -15,9 +15,10 @@ import { PLAN_UPDATE_CHANGE_KINDS, type PlanUpdateChangeKind } from '../../../pr
 import { tx, type Db } from '../../store/db.ts'
 import {
   findActiveAssignmentId,
-  getLatestNonProgressReport,
   getReportWithTicketPlan,
   listDeliverableCountReportRowsForTickets,
+  listLatestNonProgressReportsForTickets,
+  type ReportSummaryRow,
 } from '../../repos/assignments.ts'
 import {
   hasPendingPlanCardEffect,
@@ -32,7 +33,6 @@ import {
 } from '../../repos/journal.ts'
 import {
   deleteState,
-  getState,
   getStatesByKeys,
   hasState,
   listStateByPrefixes,
@@ -75,6 +75,7 @@ import {
   type PlanArtifactKind,
   type PlanArtifactRecord,
   type PlanRecord,
+  type PlanStepRecord,
   type PlanSummaryRow,
 } from '../../repos/plans.ts'
 import {
@@ -137,7 +138,6 @@ import {
 import {
   combineCuratedAndTicketDeliverables,
   countPlanExecutionArtifactsFromBatch,
-  deliverables as loadDeliverables,
   deliverablesForTickets,
   extractDeliverableCountItemsByTicket,
   normalizePrUrl,
@@ -530,26 +530,53 @@ function summarizeReportData(raw: string): {
   }
 }
 
+function computePlanCompletionTiming(
+  db: Db,
+  row: Pick<PlanRecord, 'id' | 'completedAt' | 'updatedAt'>,
+  execTickets: readonly { createdAt: number }[],
+  completedAtOverride?: number,
+): { completedAt: number; durationMs?: number } {
+  const execStartAt = getPlanEarliestExecJournalAt(db, row.id)
+  const completedEventAt =
+    completedAtOverride !== undefined || row.completedAt !== null
+      ? undefined
+      : getPlanLatestCompletedJournalAt(db, row.id)
+
+  const completedAt = completedAtOverride ?? row.completedAt ?? completedEventAt ?? row.updatedAt
+  const earliestTicketAt = execTickets.length > 0 ? execTickets[0].createdAt : undefined
+  const startedAt = execStartAt ?? earliestTicketAt
+  const durationMs =
+    startedAt !== undefined && completedAt >= startedAt ? completedAt - startedAt : undefined
+
+  return {
+    completedAt,
+    ...(durationMs !== undefined ? { durationMs } : {}),
+  }
+}
+
 function buildPlanCompletionSummary(
   c: Pick<Ctx, 'db' | 'now'> & { projects?: ProjectConfig[] },
   row: PlanRecord,
-  opts?: { completedAt?: number; curatedRows?: PlanArtifactRecord[] },
+  opts?: {
+    completedAt?: number
+    curatedRows?: PlanArtifactRecord[]
+    stepRows?: PlanStepRecord[]
+    ticketRows?: ReturnType<typeof listPlanTickets>
+  },
 ): { markdown: string; completedAt: number; durationMs?: number } {
-  const { rows: stepRows } = listPlanStepsWithDeps(c.db, row.id)
-  const ticketRows = listPlanTickets(c.db, row.id)
+  const stepRows = opts?.stepRows ?? listPlanStepsWithDeps(c.db, row.id).rows
+  const ticketRows = opts?.ticketRows ?? listPlanTickets(c.db, row.id)
 
   const execTickets = ticketRows.filter((t) => t.id !== row.planningTicketId)
   const stepTicketIds = new Set(stepRows.map((s) => s.ticketId).filter((id): id is string => !!id))
   const adhocTickets = execTickets.filter((t) => !stepTicketIds.has(t.id))
 
-  const execStartAt = getPlanEarliestExecJournalAt(c.db, row.id)
-  const completedEventAt = getPlanLatestCompletedJournalAt(c.db, row.id)
-
-  const completedAt = opts?.completedAt ?? row.completedAt ?? completedEventAt ?? row.updatedAt
-  const earliestTicketAt = execTickets.length > 0 ? execTickets[0].createdAt : undefined
-  const startedAt = execStartAt ?? earliestTicketAt
-  const durationMs =
-    startedAt !== undefined && completedAt >= startedAt ? completedAt - startedAt : undefined
+  const { completedAt, durationMs } = computePlanCompletionTiming(
+    c.db,
+    row,
+    execTickets,
+    opts?.completedAt,
+  )
 
   const roles = new Set<string>()
   if (row.authorRole) roles.add(row.authorRole)
@@ -576,10 +603,27 @@ function buildPlanCompletionSummary(
     )
     seenBulletTitles.add(art.title)
   }
+
+  const reportTicketIds: string[] = []
+  for (const s of stepRows) {
+    if (s.ticketId) reportTicketIds.push(s.ticketId)
+  }
+  for (const t of adhocTickets) {
+    reportTicketIds.push(t.id)
+  }
+  const latestReports = listLatestNonProgressReportsForTickets(c.db, reportTicketIds)
+  const adhocTitleState =
+    adhocTickets.length > 0
+      ? getStatesByKeys(
+          c.db,
+          adhocTickets.map((t) => `ticket_title:${t.id}`),
+        )
+      : new Map<string, string>()
+
   const stepSections: string[] = []
 
   stepRows.forEach((s, idx) => {
-    const repRow = s.ticketId ? getLatestNonProgressReport(c.db, s.ticketId) : undefined
+    const repRow = s.ticketId ? latestReports.get(s.ticketId) : undefined
     const rep = repRow ? summarizeReportData(repRow.data) : { links: [] }
     for (const l of rep.links) allLinks.add(l)
     if (
@@ -610,10 +654,10 @@ function buildPlanCompletionSummary(
 
   const adhocSections: string[] = []
   for (const t of adhocTickets) {
-    const repRow = getLatestNonProgressReport(c.db, t.id)
+    const repRow = latestReports.get(t.id)
     const rep = repRow ? summarizeReportData(repRow.data) : { links: [] }
     for (const l of rep.links) allLinks.add(l)
-    const title = getState(c.db, `ticket_title:${t.id}`) || t.shortName
+    const title = adhocTitleState.get(`ticket_title:${t.id}`) || t.shortName
     const summaryText = rep.summary ?? rep.deliverableTitle
     adhocSections.push(
       `- **${title}**（\`${t.id}\`）${summaryText ? `：${summaryText.replace(/\n+/g, ' ')}` : ''}`,
@@ -3265,8 +3309,9 @@ export function getPlanDetail(
   })
 
   // Completion summary (persisted on acceptance/completion, or synthesized on demand for already-completed plans).
+  const persistedCompletionSummary = row.completionSummary?.trim()
   const hasSummary = hasPlanCompletionSummary(
-    Boolean(row.completionSummary?.trim()),
+    Boolean(persistedCompletionSummary),
     summary.status,
     summary.totalTaskCount,
     summary.completedTaskCount,
@@ -3275,10 +3320,21 @@ export function getPlanDetail(
   let completedAt: number | undefined
   let durationMs: number | undefined
   if (hasSummary) {
-    const built = buildPlanCompletionSummary(c, row, { curatedRows })
-    completionSummary = row.completionSummary?.trim() || built.markdown
-    completedAt = row.completedAt ?? built.completedAt
-    durationMs = built.durationMs
+    if (persistedCompletionSummary) {
+      const timing = computePlanCompletionTiming(c.db, row, execRows)
+      completionSummary = persistedCompletionSummary
+      completedAt = timing.completedAt
+      durationMs = timing.durationMs
+    } else {
+      const built = buildPlanCompletionSummary(c, row, {
+        curatedRows,
+        stepRows,
+        ticketRows,
+      })
+      completionSummary = built.markdown
+      completedAt = row.completedAt ?? built.completedAt
+      durationMs = built.durationMs
+    }
   }
 
   // Artifacts: pinned completion summary (when completed), pinned plan document, + merged deliverables from execution tickets.
@@ -3436,66 +3492,105 @@ export function planContextItemsForTicket(
 ): ContextItem[] {
   const tRow = getTicketScopeRow(c.db, ticketId)
   if (!tRow || typeof tRow.planId !== 'number') return []
-  const detail = getPlanDetail(c, tRow.planId)
-  if (!detail) return []
+  const row = getPlanById(c.db, tRow.planId)
+  if (!row) return []
+  const planStatus = planStatusFromCode(row.status)
+  const { rows: stepRows, depsByStepId } = listPlanStepsWithDeps(c.db, row.id)
   const currentStep =
-    typeof tRow.planStepId === 'number'
-      ? detail.steps.find((s) => s.id === tRow.planStepId)
-      : undefined
+    typeof tRow.planStepId === 'number' ? stepRows.find((s) => s.id === tRow.planStepId) : undefined
+  const currentStepDeps = currentStep ? (depsByStepId.get(currentStep.id) ?? []) : []
   const prereqSummaries: string[] = []
-  if (currentStep && currentStep.dependsOn.length > 0) {
-    for (const depKey of currentStep.dependsOn) {
-      const depStep = detail.steps.find((s) => s.stepKey === depKey)
-      if (!depStep?.ticketId) continue
-      const delivs = loadDeliverables(c, depStep.ticketId)
-      const latest = delivs[0]
-      if (latest) {
-        prereqSummaries.push(
-          `- ${depStep.stepKey} (${depStep.title}): ${latest.title ?? latest.status}${latest.body ? `\n  ${latest.body.slice(0, 600)}` : ''}`,
-        )
-      } else {
-        const repRow = getLatestNonProgressReport(c.db, depStep.ticketId)
-        const rep = repRow ? summarizeReportData(repRow.data) : undefined
-        if (rep) {
-          const label = rep.deliverableTitle ?? repRow!.status
-          const body = rep.deliverableBody ?? rep.summary
+  if (currentStep && currentStepDeps.length > 0) {
+    const stepByKey = new Map<string, PlanStepRecord>()
+    for (const s of stepRows) stepByKey.set(s.stepKey, s)
+    const depSteps: PlanStepRecord[] = []
+    for (const depKey of currentStepDeps) {
+      const depStep = stepByKey.get(depKey)
+      if (depStep?.ticketId) depSteps.push(depStep)
+    }
+    if (depSteps.length > 0) {
+      const depTicketIds = depSteps.map((s) => s.ticketId!)
+      const latestDeliverableByTicket = new Map<string, DeliverableView>()
+      for (const d of deliverablesForTickets(c, depTicketIds)) {
+        if (d.kind === 'handoff') continue
+        if (!latestDeliverableByTicket.has(d.ticketId)) {
+          latestDeliverableByTicket.set(d.ticketId, d)
+        }
+      }
+      const fallbackTicketIds = depTicketIds.filter((id) => !latestDeliverableByTicket.has(id))
+      const fallbackReports: Map<string, ReportSummaryRow> =
+        fallbackTicketIds.length > 0
+          ? listLatestNonProgressReportsForTickets(c.db, fallbackTicketIds)
+          : new Map()
+      for (const depStep of depSteps) {
+        const latest = latestDeliverableByTicket.get(depStep.ticketId!)
+        if (latest) {
           prereqSummaries.push(
-            `- ${depStep.stepKey} (${depStep.title}): ${label}${body ? `\n  ${body.slice(0, 600)}` : ''}`,
+            `- ${depStep.stepKey} (${depStep.title}): ${latest.title ?? latest.status}${latest.body ? `\n  ${latest.body.slice(0, 600)}` : ''}`,
           )
+        } else {
+          const repRow = fallbackReports.get(depStep.ticketId!)
+          const rep = repRow ? summarizeReportData(repRow.data) : undefined
+          if (rep) {
+            const label = rep.deliverableTitle ?? repRow!.status
+            const body = rep.deliverableBody ?? rep.summary
+            prereqSummaries.push(
+              `- ${depStep.stepKey} (${depStep.title}): ${label}${body ? `\n  ${body.slice(0, 600)}` : ''}`,
+            )
+          }
         }
       }
     }
   } else if (!currentStep) {
     // Ad-hoc / acceptance rework ticket under this plan: inject completed step outcomes
     // so the Role immediately knows both the original plan AND what was already implemented.
-    for (const step of detail.steps) {
-      if (!step.ticketId || step.ticketId === ticketId) continue
-      const repRow = getLatestNonProgressReport(c.db, step.ticketId)
-      const rep = repRow ? summarizeReportData(repRow.data) : undefined
-      const summaryLine =
-        rep?.summary ??
-        (rep?.deliverableBody
-          ? `${rep.deliverableTitle ? `${rep.deliverableTitle}: ` : ''}${rep.deliverableBody.slice(0, 500)}`
-          : rep?.deliverableTitle)
-      const linksSuffix = rep && rep.links.length > 0 ? ` (links: ${rep.links.join(', ')})` : ''
-      prereqSummaries.push(
-        `- ${step.stepKey} (${step.title}, phase=${step.ticketPhase ?? 'unknown'}): ${summaryLine ?? 'completed'}${linksSuffix}`,
+    const reworkSteps = stepRows.filter((s) => Boolean(s.ticketId) && s.ticketId !== ticketId)
+    if (reworkSteps.length > 0) {
+      const reworkTicketIds = reworkSteps.map((s) => s.ticketId!)
+      const reworkTicketIdSet = new Set(reworkTicketIds)
+      const planTicketRows = listPlanTickets(c.db, row.id).filter((t) =>
+        reworkTicketIdSet.has(t.id),
       )
+      const stepPhases = phasesOf(c, planTicketRows)
+      const latestReports = listLatestNonProgressReportsForTickets(c.db, reworkTicketIds)
+      for (const step of reworkSteps) {
+        const repRow = latestReports.get(step.ticketId!)
+        const rep = repRow ? summarizeReportData(repRow.data) : undefined
+        const summaryLine =
+          rep?.summary ??
+          (rep?.deliverableBody
+            ? `${rep.deliverableTitle ? `${rep.deliverableTitle}: ` : ''}${rep.deliverableBody.slice(0, 500)}`
+            : rep?.deliverableTitle)
+        const linksSuffix = rep && rep.links.length > 0 ? ` (links: ${rep.links.join(', ')})` : ''
+        const ticketPhase = stepPhases.get(step.ticketId!)
+        prereqSummaries.push(
+          `- ${step.stepKey} (${step.title}, phase=${ticketPhase ?? 'unknown'}): ${summaryLine ?? 'completed'}${linksSuffix}`,
+        )
+      }
     }
   }
-  const recentConv = formatRecentPlanConversation(c.db, tRow.planId, ticketId)
+  let completionSummary = row.completionSummary?.trim()
+  if (
+    !currentStep &&
+    !prereqSummaries.length &&
+    !completionSummary &&
+    (planStatus === 'pending_acceptance' || planStatus === 'completed')
+  ) {
+    completionSummary = buildPlanCompletionSummary(c, row, { stepRows }).markdown
+  }
+  const recentConv = formatRecentPlanConversation(c.db, row.id, ticketId)
   const sections = [
-    `# Plan: ${detail.title} (@plan:${detail.slug}, v${detail.version}, status=${detail.status})`,
-    detail.summary ? `Summary: ${detail.summary}` : '',
+    `# Plan: ${row.title} (@plan:${row.slug}, v${row.version}, status=${planStatus})`,
+    row.summary ? `Summary: ${row.summary}` : '',
     currentStep
       ? `Current Step: ${currentStep.stepKey} — ${currentStep.title}`
       : 'Task Type: Follow-up / acceptance rework under this plan',
-    detail.bodyMarkdown.trim() ? `\n## Plan Document\n${detail.bodyMarkdown.trim()}` : '',
+    row.bodyMarkdown.trim() ? `\n## Plan Document\n${row.bodyMarkdown.trim()}` : '',
     prereqSummaries.length
       ? `\n## ${currentStep ? 'Completed Prerequisite Deliverables' : 'Completed Steps & Previous Execution Results'}\n${prereqSummaries.join('\n')}`
       : '',
-    !currentStep && !prereqSummaries.length && detail.completionSummary?.trim()
-      ? `\n## Completion Summary\n${detail.completionSummary.trim().slice(0, 2000)}`
+    !currentStep && !prereqSummaries.length && completionSummary
+      ? `\n## Completion Summary\n${completionSummary.slice(0, 2000)}`
       : '',
     recentConv ? `\n## Recent Plan Conversation\n${recentConv}` : '',
   ]
@@ -3505,9 +3600,9 @@ export function planContextItemsForTicket(
   return [
     {
       source: 'plan',
-      author: detail.authorRole ?? detail.initiator,
-      url: `superagent://plan/${detail.slug}`,
-      title: `Plan @plan:${detail.slug} (v${detail.version})`,
+      author: row.authorRole ?? row.initiator,
+      url: `superagent://plan/${row.slug}`,
+      title: `Plan @plan:${row.slug} (v${row.version})`,
       text: sections,
     },
   ]

@@ -3079,7 +3079,25 @@ class FakeTransport implements SuperAgentTransport {
     int limit = 30,
   }) async {
     calls.add('debug/queues:$queue:$state');
-    return currentDebugQueues;
+    final effects = (queue == 'all' || queue == 'effect')
+        ? currentDebugQueues.effects
+              .where((item) => state == 'all' || item.state == state)
+              .take(limit)
+              .toList()
+        : const <DebugQueueItemView>[];
+    final outbox = (queue == 'all' || queue == 'outbox')
+        ? currentDebugQueues.outbox
+              .where((item) => state == 'all' || item.state == state)
+              .take(limit)
+              .toList()
+        : const <DebugQueueItemView>[];
+    return DebugQueuesView(
+      now: currentDebugQueues.now,
+      effectCounts: currentDebugQueues.effectCounts,
+      outboxCounts: currentDebugQueues.outboxCounts,
+      effects: effects,
+      outbox: outbox,
+    );
   }
 
   @override

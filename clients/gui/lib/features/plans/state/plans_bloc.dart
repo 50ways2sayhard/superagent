@@ -792,6 +792,17 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
     return client.hookRunLog(runId, tailBytes: tailBytes);
   }
 
+  /// Fetches full plan detail (including resolved hooks) on demand.
+  Future<PlanDetailView?> fetchPlanDetail(Object planRef) async {
+    final client = _client;
+    if (client == null) return null;
+    return client.planDetail(planRef);
+  }
+
+  /// Reports an error through the active connection error banner.
+  void reportError(Object error, String fallbackPrefix) =>
+      _reportError(error, fallbackPrefix);
+
   /// Plan state is otherwise only refreshed by `hub.changed`; a dropped WS
   /// event would leave `sessionActive` stuck true and the plan conversation
   /// footer claiming work forever. This catches up silently, without the
