@@ -15,6 +15,8 @@ import 'package:superagent_gui/features/main_session/state/main_session_bloc.dar
 import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/plans/ui/plan_accept_hooks_dialog.dart';
 import 'package:superagent_gui/features/plans/ui/plan_detail_view.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/ui_action_coordinator.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 
@@ -2070,6 +2072,43 @@ void main() {
         expect(capturedApprove, isEmpty);
       },
     );
+  });
+
+  testWidgets('UiActionCoordinator navigate switches to NavSection.hooks', (
+    tester,
+  ) async {
+    final layoutCubit = ShellLayoutCubit();
+    addTearDown(layoutCubit.close);
+    late BuildContext capturedContext;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BlocProvider<ShellLayoutCubit>.value(
+          value: layoutCubit,
+          child: Builder(
+            builder: (context) {
+              capturedContext = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+
+    layoutCubit.selectSection(NavSection.work);
+    expect(layoutCubit.state.section, NavSection.work);
+
+    UiActionCoordinator.dispatch(
+      capturedContext,
+      const UiActionEvent(
+        actionId: 'nav-hooks',
+        kind: 'navigate',
+        payload: {'section': 'hooks'},
+        at: 1,
+      ),
+      sizeClass: WindowSizeClass.expanded,
+    );
+
+    expect(layoutCubit.state.section, NavSection.hooks);
   });
 }
 

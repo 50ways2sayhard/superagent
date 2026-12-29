@@ -163,7 +163,8 @@ void main() {
         expect(find.byType(StageReadOnlyBanner), findsOneWidget);
         expect(find.byType(StageEmptyCard), findsOneWidget);
         expect(find.byKey(const Key('shell.mcps.moreMenu')), findsNothing);
-        expect(find.textContaining('...'), findsNothing);
+        expect(find.byKey(const Key('shell.mcps.addButton')), findsNothing);
+        expect(find.textContaining('添加服务'), findsNothing);
         expect(find.text('暂未配置 MCP 服务，请联系管理员添加。'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -181,8 +182,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('shell.readOnlyHint')), findsNothing);
+        expect(find.byKey(const Key('shell.mcps.addButton')), findsOneWidget);
         expect(find.byKey(const Key('shell.mcps.moreMenu')), findsOneWidget);
-        expect(find.text('点击右上角「...」菜单添加服务。'), findsOneWidget);
+        expect(find.text('点击右上角「添加服务」配置新的 MCP 服务。'), findsOneWidget);
       },
     );
 
@@ -221,7 +223,11 @@ void main() {
         expect(find.byType(StageReadOnlyBanner), findsOneWidget);
         expect(find.byType(StageEmptyCard), findsOneWidget);
         expect(find.byKey(const Key('shell.plugins.moreMenu')), findsNothing);
-        expect(find.textContaining('...'), findsNothing);
+        expect(
+          find.byKey(const Key('shell.plugins.installButton')),
+          findsNothing,
+        );
+        expect(find.textContaining('点击右上角「从来源安装」'), findsNothing);
         expect(find.text('暂未安装插件，请联系管理员从来源安装。'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -239,8 +245,12 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('shell.readOnlyHint')), findsNothing);
+        expect(
+          find.byKey(const Key('shell.plugins.installButton')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('shell.plugins.moreMenu')), findsOneWidget);
-        expect(find.text('点击右上角「...」菜单从来源安装插件。'), findsOneWidget);
+        expect(find.text('点击右上角「从来源安装」安装插件。'), findsOneWidget);
       },
     );
 
@@ -417,7 +427,7 @@ void main() {
           find.byKey(const Key('shell.executors.openEditorButton')),
           findsNothing,
         );
-        expect(find.textContaining('+ 新建执行器'), findsNothing);
+        expect(find.textContaining('新建执行器'), findsNothing);
         expect(find.text('暂未配置本机执行器，请联系管理员添加。'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -440,7 +450,7 @@ void main() {
           find.byKey(const Key('shell.executors.openEditorButton')),
           findsOneWidget,
         );
-        expect(find.textContaining('点击右上角「+ 新建执行器」'), findsOneWidget);
+        expect(find.textContaining('点击右上角「新建执行器」'), findsOneWidget);
       },
     );
 
@@ -482,7 +492,7 @@ void main() {
           find.byKey(const Key('shell.roles.openEditorButton')),
           findsNothing,
         );
-        expect(find.textContaining('+ 新建角色'), findsNothing);
+        expect(find.textContaining('新建角色'), findsNothing);
         expect(find.text('暂未配置团队角色，请联系管理员添加。'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -505,7 +515,7 @@ void main() {
           find.byKey(const Key('shell.roles.openEditorButton')),
           findsOneWidget,
         );
-        expect(find.textContaining('点击右上角「+ 新建角色」'), findsOneWidget);
+        expect(find.textContaining('点击右上角「新建角色」'), findsOneWidget);
       },
     );
 

@@ -385,7 +385,9 @@ export function roleExtension(
         {
           type: 'text',
           text: JSON.stringify(
-            engine.readSkills ? engine.readSkills(args) : { error: 'read_skills unavailable' },
+            engine.readSkills
+              ? await engine.readSkills(args)
+              : { error: 'read_skills unavailable' },
             null,
             2,
           ),

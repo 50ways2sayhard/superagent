@@ -3,11 +3,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
+import '../../state/governance_search_query.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../../../../core/widgets/structured_search_bar.dart';
 import '../hooks/hook_editor_dialog.dart';
 import '../shared/governance_editor_dialog.dart';
 import 'project_card.dart';
@@ -31,6 +34,8 @@ class ProjectsSection extends StatefulWidget {
 }
 
 class _ProjectsSectionState extends State<ProjectsSection> {
+  String _searchQuery = '';
+
   Future<void> _openEditor([ProjectView? project]) {
     return showGovernanceEditorDialog(
       context,
@@ -81,47 +86,82 @@ class _ProjectsSectionState extends State<ProjectsSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
     final conn = widget.conn;
     final gov = widget.gov;
     final isAdmin = conn.user?.admin == true;
+    final parsedQuery = parseProjectSearchQuery(_searchQuery);
+    final filtered = gov.projects
+        .where((p) => matchesProjectSearchQuery(parsedQuery, p))
+        .toList();
+    final countLabel = parsedQuery.hasActiveFilters
+        ? '已配置 · ${filtered.length} / ${gov.projects.length}'
+        : '已配置 · ${gov.projects.length}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '项目列表（${gov.projects.length}）',
-                key: const Key('shell.projects.section'),
-                style: theme.typography.body.md.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (isAdmin)
-              FButton(
-                key: const Key('shell.projects.openEditorButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.plus, size: 14),
-                onPress: _openEditor,
-                child: const Text('新建项目'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '可绑定本地目录或远程 Git 仓库并指定项目负责人；聊到相关项目或在输入框输入 @项目名 时，将优先由项目负责人处理并在项目工作区执行。',
-          style: theme.typography.body.xs.copyWith(
-            color: theme.colors.mutedForeground,
-          ),
+        StageHeader(
+          title: '项目列表',
+          titleKey: const Key('shell.projects.section'),
+          itemCount: gov.projects.length,
+          subtitle: '可绑定本地目录或远程 Git 仓库并指定项目负责人；聊到相关项目或在输入框输入 @项目名 时，将优先由项目负责人处理并在项目工作区执行。',
+          primaryAction: isAdmin
+              ? StageHeaderAction(
+                  key: const Key('shell.projects.openEditorButton'),
+                  label: '新建项目',
+                  onPress: _openEditor,
+                )
+              : null,
         ),
         if (!isAdmin) ...[
           const SizedBox(height: 10),
           const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除项目）'),
         ],
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: tokens.softCard,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              ),
+              child: Text(
+                countLabel,
+                key: const Key('shell.projects.countPill'),
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: tokens.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: StructuredSearchBar(
+                    query: _searchQuery,
+                    schema: kProjectSearchSchema,
+                    facets: buildProjectSearchFacets(gov.projects),
+                    fieldKey: const Key('shell.projects.search'),
+                    clearButtonKey: const Key('shell.projects.search.clear'),
+                    filterToggleKey: const Key('shell.projects.filterToggle'),
+                    suggestionsKey: const Key('shell.projects.suggestions'),
+                    activeFiltersKey: const Key('shell.projects.activeFilters'),
+                    suggestionKeyPrefix: 'shell.projects.suggestion',
+                    chipKeyPrefix: 'shell.projects.chip',
+                    hint: '搜索项目，或输入 kind: owner:…',
+                    onQueryChanged: (q) => setState(() => _searchQuery = q),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         if (gov.isLoading && gov.projects.isEmpty)
           const Padding(
@@ -171,8 +211,24 @@ class _ProjectsSectionState extends State<ProjectsSection> {
               ),
             ),
           )
+        else if (filtered.isEmpty)
+          StageEmptyCard(
+            cardKey: const Key('shell.projects.emptyFiltered'),
+            icon: FLucideIcons.folderGit2,
+            title: '没有匹配的项目',
+            description: '当前筛选条件下未找到匹配的项目，可清除筛选条件后重试。',
+            liveStatus: true,
+            action: FButton(
+              key: const Key('shell.projects.clearFilters'),
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => setState(() => _searchQuery = ''),
+              child: const Text('清除筛选'),
+            ),
+          )
         else
-          for (final project in gov.projects)
+          for (final project in filtered)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: ProjectCard(

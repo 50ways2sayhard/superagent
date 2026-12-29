@@ -792,10 +792,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Open add MCP dialog from McpStage overflow menu.
-        await tester.tap(find.byKey(const Key('shell.mcps.moreMenu')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.mcps.menu.add')));
+        // Open add MCP dialog from McpStage header primary CTA.
+        await tester.tap(find.byKey(const Key('shell.mcps.addButton')));
         await tester.pumpAndSettle();
 
         expect(
@@ -1561,9 +1559,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const Key('shell.mcps.moreMenu')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.mcps.menu.add')));
+        await tester.tap(find.byKey(const Key('shell.mcps.addButton')));
         await tester.pumpAndSettle();
 
         await tester.enterText(

@@ -3969,7 +3969,7 @@ test('Eta Phase 3 (E8): /api/v1/skills, skills/file traversal guard, skills/relo
   const runner = new Runner({
     agent: new ScriptedAgent(() => []),
     workRoot: join(root, 'work'),
-    localSkills: discoverLocalSkills([{ path: skillDir, bind: 'always' }]),
+    localSkills: await discoverLocalSkills([{ path: skillDir, bind: 'always' }]),
     localSkillConfigs: [{ path: skillDir, bind: 'always' }],
     runtimeBins: {
       claude_code: fakeBin,

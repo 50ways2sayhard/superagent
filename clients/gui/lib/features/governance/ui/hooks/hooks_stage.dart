@@ -9,8 +9,10 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
+import '../../state/governance_search_query.dart';
 import 'hook_editor_dialog.dart';
 
 /// Settings → Hooks management stage: configure global & project lifecycle Hooks
@@ -32,7 +34,7 @@ class HooksStage extends StatefulWidget {
 }
 
 class _HooksStageState extends State<HooksStage> {
-  String _scopeFilter = 'all'; // all | global | project
+  String _searchQuery = '';
 
   @override
   void didUpdateWidget(covariant HooksStage oldWidget) {
@@ -148,49 +150,37 @@ class _HooksStageState extends State<HooksStage> {
     final tokens = context.visualTokens;
     final isAdmin = widget.conn.user?.admin == true;
     final hooksSupported = widget.gov.hooksSupported;
-    final filtered = widget.gov.hooks.where((h) {
-      if (_scopeFilter == 'all') return true;
-      return h.scope == _scopeFilter;
-    }).toList();
+    final parsedQuery = parseHookSearchQuery(_searchQuery);
+    final hooks = widget.gov.hooks;
+    final filtered = hooks
+        .where((h) => matchesHookSearchQuery(parsedQuery, h))
+        .toList();
     final runs = widget.gov.hookRuns;
+    final filteredRuns = runs
+        .where((r) => matchesHookRunSearchQuery(parsedQuery, r))
+        .toList();
+    final countLabel = parsedQuery.hasActiveFilters
+        ? '已配置 · ${filtered.length} / ${hooks.length}'
+        : '已配置 · ${hooks.length}';
+    final runsHeading = parsedQuery.hasActiveFilters
+        ? '最近执行记录（${filteredRuns.length} / ${runs.length}）'
+        : '最近执行记录（${runs.length}）';
 
     return StageScrollBody(
       scrollKey: const Key('shell.hooksStage'),
       controller: widget.scrollController,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '$lifecycleHooksLabel（${widget.gov.hooks.length}）',
-                    style: theme.typography.body.lg.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '配置工作区默认生命周期规则（全局或项目默认），在计划验收通过或取消后自动执行清理脚本。',
-                    style: theme.typography.body.xs.copyWith(
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (isAdmin && hooksSupported)
-              FButton(
-                key: const Key('shell.hooks.createButton'),
-                variant: FButtonVariant.primary,
-                size: FButtonSizeVariant.sm,
-                mainAxisSize: MainAxisSize.min,
-                prefix: const Icon(FLucideIcons.plus, size: 14),
-                onPress: () => _openEditor(),
-                child: const Text('新建$hookTabLabel'),
-              ),
-          ],
+        StageHeader(
+          title: lifecycleHooksLabel,
+          itemCount: hooks.length,
+          subtitle: '配置工作区默认生命周期规则（全局或项目默认），在计划验收通过或取消后自动执行清理脚本。',
+          primaryAction: isAdmin && hooksSupported
+              ? StageHeaderAction(
+                  key: const Key('shell.hooks.createButton'),
+                  label: '新建$hookTabLabel',
+                  onPress: () => _openEditor(),
+                )
+              : null,
         ),
         const SizedBox(height: 12),
         if (!hooksSupported) ...[
@@ -212,25 +202,41 @@ class _HooksStageState extends State<HooksStage> {
           const SizedBox(height: 12),
         ],
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final tab in const [
-              ('all', '全部'),
-              ('project', '项目级'),
-              ('global', '全局'),
-            ])
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: FButton(
-                  variant: _scopeFilter == tab.$1
-                      ? FButtonVariant.secondary
-                      : FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => setState(() => _scopeFilter = tab.$1),
-                  child: Text(tab.$2),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: tokens.softCard,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              ),
+              child: Text(
+                countLabel,
+                key: const Key('shell.hooks.countPill'),
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: tokens.textPrimary,
                 ),
               ),
-            const Spacer(),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: StructuredSearchBar(
+                query: _searchQuery,
+                schema: kHookSearchSchema,
+                facets: buildHookSearchFacets(hooks, runs),
+                fieldKey: const Key('shell.hooks.search'),
+                clearButtonKey: const Key('shell.hooks.search.clear'),
+                filterToggleKey: const Key('shell.hooks.filterToggle'),
+                suggestionsKey: const Key('shell.hooks.suggestions'),
+                activeFiltersKey: const Key('shell.hooks.activeFilters'),
+                suggestionKeyPrefix: 'shell.hooks.suggestion',
+                chipKeyPrefix: 'shell.hooks.chip',
+                hint: '搜索$hookTabLabel或执行记录，或输入 scope: status: plan:…',
+                onQueryChanged: (q) => setState(() => _searchQuery = q),
+              ),
+            ),
+            const SizedBox(width: 8),
             FButton(
               variant: FButtonVariant.ghost,
               size: FButtonSizeVariant.xs,
@@ -258,8 +264,8 @@ class _HooksStageState extends State<HooksStage> {
           const SizedBox(height: 12),
         ],
         AsyncListSection(
-          isLoading: widget.gov.isLoading && widget.gov.hooks.isEmpty,
-          isEmpty: filtered.isEmpty,
+          isLoading: widget.gov.isLoading && hooks.isEmpty,
+          isEmpty: hooks.isEmpty,
           skeletonKey: const Key('shell.hooks.loading'),
           emptyBuilder: (_) => !hooksSupported
               ? StageEmptyCard(
@@ -278,125 +284,143 @@ class _HooksStageState extends State<HooksStage> {
                       '点击右上角「新建$hookTabLabel」为项目或全局添加清理脚本，验收通过或取消后将自动执行并回报结果。',
                   readOnlyDescription: '暂未配置生命周期$hookTabLabel，请联系管理员添加。',
                 ),
-          contentBuilder: (_) => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final hook in filtered)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Container(
-                    key: Key('shell.hooks.card.${hook.id}'),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: tokens.panel,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: tokens.borderSubtle),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
+          contentBuilder: (_) => filtered.isEmpty
+              ? StageEmptyCard(
+                  cardKey: const Key('shell.hooks.emptyFiltered'),
+                  icon: FLucideIcons.webhook,
+                  title: '没有匹配的$hookTabLabel配置',
+                  description: '当前筛选条件下未找到匹配的$hookTabLabel规则，可清除筛选条件后重试。',
+                  liveStatus: true,
+                  action: FButton(
+                    key: const Key('shell.hooks.clearFilters'),
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => setState(() => _searchQuery = ''),
+                    child: const Text('清除筛选'),
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final hook in filtered)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Container(
+                          key: Key('shell.hooks.card.${hook.id}'),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: tokens.panel,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: tokens.borderSubtle),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
                                 children: [
-                                  Text(
-                                    hook.name,
-                                    style: theme.typography.body.sm.copyWith(
-                                      fontWeight: FontWeight.w600,
+                                  Expanded(
+                                    child: Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          hook.name,
+                                          style: theme.typography.body.sm
+                                              .copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                        FBadge(
+                                          variant: FBadgeVariant.secondary,
+                                          child: Text(
+                                            hook.scope == 'global'
+                                                ? '全局'
+                                                : '@${hook.project ?? hook.projectId ?? '?'}',
+                                          ),
+                                        ),
+                                        if (!hook.enabled)
+                                          FBadge(
+                                            variant: FBadgeVariant.outline,
+                                            child: const Text('已停用'),
+                                          ),
+                                        for (final ev in hook.on)
+                                          FBadge(
+                                            variant: FBadgeVariant.outline,
+                                            child: Text(hookEventLabel(ev)),
+                                          ),
+                                      ],
                                     ),
                                   ),
-                                  FBadge(
-                                    variant: FBadgeVariant.secondary,
-                                    child: Text(
-                                      hook.scope == 'global'
-                                          ? '全局'
-                                          : '@${hook.project ?? hook.projectId ?? '?'}',
+                                  if (isAdmin) ...[
+                                    FButton(
+                                      variant: FButtonVariant.ghost,
+                                      size: FButtonSizeVariant.xs,
+                                      mainAxisSize: MainAxisSize.min,
+                                      onPress: () =>
+                                          context.read<GovernanceBloc>().add(
+                                            GovernanceHookSaved(
+                                              hook: hook.copyWith(
+                                                enabled: !hook.enabled,
+                                              ),
+                                            ),
+                                          ),
+                                      child: Text(hook.enabled ? '停用' : '启用'),
                                     ),
-                                  ),
-                                  if (!hook.enabled)
-                                    FBadge(
-                                      variant: FBadgeVariant.outline,
-                                      child: const Text('已停用'),
+                                    FButton(
+                                      variant: FButtonVariant.ghost,
+                                      size: FButtonSizeVariant.xs,
+                                      mainAxisSize: MainAxisSize.min,
+                                      onPress: () => _openEditor(hook),
+                                      child: const Text('编辑'),
                                     ),
-                                  for (final ev in hook.on)
-                                    FBadge(
-                                      variant: FBadgeVariant.outline,
-                                      child: Text(hookEventLabel(ev)),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            if (isAdmin) ...[
-                              FButton(
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
-                                mainAxisSize: MainAxisSize.min,
-                                onPress: () =>
-                                    context.read<GovernanceBloc>().add(
-                                      GovernanceHookSaved(
-                                        hook: hook.copyWith(
-                                          enabled: !hook.enabled,
+                                    FButton(
+                                      variant: FButtonVariant.ghost,
+                                      size: FButtonSizeVariant.xs,
+                                      mainAxisSize: MainAxisSize.min,
+                                      onPress: () => _confirmDelete(hook),
+                                      child: Text(
+                                        '删除',
+                                        style: TextStyle(
+                                          color: theme.colors.destructive,
                                         ),
                                       ),
                                     ),
-                                child: Text(hook.enabled ? '停用' : '启用'),
+                                  ],
+                                ],
                               ),
-                              FButton(
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
-                                mainAxisSize: MainAxisSize.min,
-                                onPress: () => _openEditor(hook),
-                                child: const Text('编辑'),
-                              ),
-                              FButton(
-                                variant: FButtonVariant.ghost,
-                                size: FButtonSizeVariant.xs,
-                                mainAxisSize: MainAxisSize.min,
-                                onPress: () => _confirmDelete(hook),
+                              const SizedBox(height: 8),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.sidebar,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
                                 child: Text(
-                                  '删除',
-                                  style: TextStyle(
-                                    color: theme.colors.destructive,
+                                  hook.action.command,
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontFamily: 'monospace',
+                                    color: theme.colors.mutedForeground,
                                   ),
                                 ),
                               ),
                             ],
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.sidebar,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            hook.action.command,
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
-                              color: theme.colors.mutedForeground,
-                            ),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
         ),
         const SizedBox(height: 20),
         Text(
-          '最近执行记录（${runs.length}）',
+          runsHeading,
           style: theme.typography.body.md.copyWith(fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
@@ -407,8 +431,24 @@ class _HooksStageState extends State<HooksStage> {
               color: theme.colors.mutedForeground,
             ),
           )
+        else if (filteredRuns.isEmpty)
+          StageEmptyCard(
+            cardKey: const Key('shell.hooks.runs.emptyFiltered'),
+            icon: FLucideIcons.webhook,
+            title: '没有匹配的执行记录',
+            description: '当前筛选条件下未找到匹配的$hookTabLabel执行记录，可清除筛选条件后重试。',
+            liveStatus: true,
+            action: FButton(
+              key: const Key('shell.hooks.runs.clearFilters'),
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => setState(() => _searchQuery = ''),
+              child: const Text('清除筛选'),
+            ),
+          )
         else
-          for (final run in runs)
+          for (final run in filteredRuns)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Container(

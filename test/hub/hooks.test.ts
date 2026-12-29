@@ -49,6 +49,8 @@ import { readConversationPage, planConversationScope } from '../../src/hub/store
 import type { HookConfig, HookContextPayload, HookRunnerPort } from '../../src/protocol/hooks.ts'
 import type { ProjectConfig, RoleConfig } from '../../src/config/defaults.ts'
 import type { GuiEvent } from '../../src/adapters/sources/gui.ts'
+import type { MainSession } from '../../src/hub/session/main-session.ts'
+import type { SessionEngine } from '../../src/hub/session/types.ts'
 import { AcceptAllMainSession, defaultClientSources, ScriptedAgent } from '../support/fakes.ts'
 import { tempDir } from '../support/tmp.ts'
 
@@ -2061,4 +2063,292 @@ test('enqueuePlanHooksInTx executes constant read queries across ticket and hook
   assert.equal(run100x5.result.enqueuedRunIds.length, 5)
   assert.equal(run51x3.selectSqls.length, 7)
   assert.equal(run100x5.selectSqls.length, 7)
+})
+
+test('ControlEngine.hooks (sa_hooks) enforces L2 confirmation for all writes, merges partial upserts, detects stale updates, scopes reads, retries runs, and sa_ui navigates to hooks', async () => {
+  const dir = tempDir('sa-hooks-control-')
+  const projDir = join(dir, 'driver')
+  mkdirSync(projDir, { recursive: true })
+  const dbPath = join(dir, 'hub.db')
+  const changedSnapshots: HookConfig[][] = []
+  let boundEngine!: SessionEngine
+  const mainSession: MainSession = {
+    bind(e) {
+      boundEngine = e
+    },
+    async route() {
+      return []
+    },
+  }
+  const hookRunner = new ShellHookRunner({ hooksDir: join(dir, '.hooks') })
+  const projects: ProjectConfig[] = [
+    { id: 'prj_orchestrator', name: 'driver', kind: 'local', path: projDir },
+    { id: 'prj_other', name: 'other', kind: 'local', path: join(dir, 'other') },
+  ]
+  const initialHooks: HookConfig[] = [
+    {
+      id: 'global-note',
+      name: 'Global Hook',
+      enabled: true,
+      scope: 'global',
+      on: ['plan.cancelled'],
+      priority: 50,
+      action: { type: 'command', command: 'echo global-hook', cwd: 'hub_dir', timeoutMs: 5_000 },
+      visibility: 'summary',
+    },
+    {
+      id: 'proj-echo',
+      name: 'Project Hook',
+      enabled: true,
+      scope: 'project',
+      projectId: 'prj_orchestrator',
+      project: 'driver',
+      on: ['plan.completed'],
+      priority: 100,
+      action: { type: 'command', command: 'echo proj-hook', cwd: 'project', timeoutMs: 5_000 },
+      visibility: 'summary',
+    },
+  ]
+
+  const hub = openHub({
+    clientSources: defaultClientSources(),
+    dbPath,
+    allowlist: ['alice', 'bob'],
+    sources: [],
+    mainSession,
+    executor: new Runner({
+      agent: new ScriptedAgent(() => [{ type: 'report', status: 'ready', summary: 'done' }]),
+      workRoot: join(dir, 'work'),
+      profiles: [
+        {
+          id: 'w-coder',
+          agent: 'claude_code',
+          provider: { name: 'anthropic', kind: 'approved_saas' },
+          satisfies: ['coder.high'],
+          capabilities: ['tools:write'],
+        },
+      ],
+    }),
+    roles: ROLES,
+    projects,
+    hooks: initialHooks,
+    onHooksChanged: (next) => changedSnapshots.push(next),
+    hookRunner,
+    now: () => 1_700_000_000_000,
+  })
+  hub.users.add('alice', { admin: true })
+  hub.users.add('bob', { admin: false })
+  // Even under auto confirm mode, every sa_hooks write must still require an L2 proposal card.
+  hub.apiDeps.setControlConfirmMode('alice', 'auto')
+
+  try {
+    const aliceGui: GuiEvent = {
+      source: 'gui',
+      kind: 'instruct',
+      requestId: 'hooks-alice-1',
+      login: 'alice',
+      text: '配置生命周期钩子',
+      clientSessionId: 'win-alice',
+    }
+    const bobGui: GuiEvent = {
+      source: 'gui',
+      kind: 'instruct',
+      requestId: 'hooks-bob-1',
+      login: 'bob',
+      text: '查看生命周期钩子',
+      clientSessionId: 'win-bob',
+    }
+    hub.receive(aliceGui)
+    hub.receive(bobGui)
+    const aliceTid = 'gui:instruct:hooks-alice-1'
+    const bobTid = 'gui:instruct:hooks-bob-1'
+    const ctrl = boundEngine.control!
+
+    // list with global / @project filters works for admin and non-admin.
+    const allList = await ctrl.hooks(aliceTid, { action: 'list' })
+    assert.equal(allList.ok, true)
+    assert.equal(allList.configurable, true)
+    assert.equal(allList.total, 2)
+
+    const globalList = await ctrl.hooks(bobTid, { action: 'list', scope: 'global' })
+    assert.equal(globalList.ok, true)
+    assert.deepEqual(
+      (globalList.hooks as HookConfig[]).map((h) => h.id),
+      ['global-note'],
+    )
+
+    const driverList = await ctrl.hooks(bobTid, { action: 'list', project: '@driver' })
+    assert.equal(driverList.ok, true)
+    assert.deepEqual(
+      (driverList.hooks as HookConfig[]).map((h) => h.id),
+      ['proj-echo'],
+    )
+
+    // Non-admin writes are rejected with ADMIN_ONLY (403).
+    assert.equal(
+      (
+        await ctrl.hooks(bobTid, {
+          action: 'upsert',
+          id: 'bob-hook',
+          name: 'Bob Hook',
+          scope: 'global',
+          on: ['plan.completed'],
+          command: 'echo no',
+        })
+      ).code,
+      'ADMIN_ONLY',
+    )
+    assert.equal(
+      (await ctrl.hooks(bobTid, { action: 'delete', id: 'proj-echo' })).code,
+      'ADMIN_ONLY',
+    )
+    assert.equal(
+      (await ctrl.hooks(bobTid, { action: 'retry', runId: 'hr_none' })).code,
+      'ADMIN_ONLY',
+    )
+
+    // Admin upsert ALWAYS creates an L2 proposal (never auto-applies even in auto mode).
+    const upsertRes = await ctrl.hooks(aliceTid, {
+      action: 'upsert',
+      id: 'release-slot',
+      name: 'Release Slot',
+      scope: 'project',
+      project: '@driver',
+      on: ['plan.completed'],
+      command: 'echo released',
+      vars: { MODE: 'safe' },
+    })
+    assert.equal(upsertRes.ok, true)
+    assert.equal(upsertRes.status, 'proposal_created')
+    const prop = upsertRes.proposal as { proposalId: string; riskLevel: string; status: string }
+    assert.equal(prop.riskLevel, 'L2')
+    assert.equal(prop.status, 'pending')
+    assert.equal(changedSnapshots.length, 0)
+
+    const confirmedUpsert = await ctrl.confirmProposal(prop.proposalId, {
+      login: 'alice',
+      admin: true,
+    })
+    assert.equal(confirmedUpsert.ok, true)
+    if (confirmedUpsert.ok) {
+      assert.equal(confirmedUpsert.receipt?.navSection, 'hooks')
+    }
+    assert.equal(changedSnapshots.length, 1)
+    assert.ok(hub.listHooks().some((h) => h.id === 'release-slot' && h.vars?.MODE === 'safe'))
+
+    // Partial upsert merges over existing fields and detects concurrent modification as stale.
+    const partialRes = await ctrl.hooks(aliceTid, {
+      action: 'upsert',
+      id: 'release-slot',
+      enabled: false,
+    })
+    assert.equal(partialRes.status, 'proposal_created')
+    const partialProp = partialRes.proposal as {
+      proposalId: string
+      diff: { after: HookConfig }
+    }
+    assert.equal(partialProp.diff.after.name, 'Release Slot')
+    assert.equal(partialProp.diff.after.action.command, 'echo released')
+    assert.equal(partialProp.diff.after.enabled, false)
+
+    // Mutate hooks concurrently before confirming the partial proposal.
+    hub.apiDeps.saveHook('alice', {
+      ...hub.listHooks().find((h) => h.id === 'global-note')!,
+      name: 'Global Hook Updated',
+    })
+    const staleConfirm = await ctrl.confirmProposal(partialProp.proposalId, {
+      login: 'alice',
+      admin: true,
+    })
+    assert.equal(staleConfirm.ok, false)
+    if (!staleConfirm.ok) {
+      assert.equal(staleConfirm.code, 'PROPOSAL_STALE')
+      assert.equal(staleConfirm.proposal?.status, 'stale')
+    }
+
+    // Create & accept a plan owned by alice to produce a real hook run.
+    const planRes = hub.apiDeps.createPlan({
+      title: 'Control Hooks Plan',
+      project: 'driver',
+      initiator: 'alice',
+      createdBy: 'alice',
+    })
+    assert.equal(planRes.ok, true)
+    const planId = planRes.plan.id
+    movePlanToPendingAcceptance(dbPath, planId)
+    const accRes = hub.apiDeps.acceptPlan(planId, { by: { login: 'alice', admin: true } })
+    assert.equal(accRes.ok, true)
+    const finished = await waitForRuns(
+      hub,
+      (list) => list.filter((r) => r.planId === planId && r.status === 'succeeded').length === 2,
+    )
+    const targetRun = finished.find((r) => r.planId === planId && r.hookId === 'release-slot')!
+    assert.ok(targetRun)
+
+    // runs & run_log RBAC: admin sees run and log; bob sees 0 runs and gets 403 on run_log.
+    const adminRuns = await ctrl.hooks(aliceTid, { action: 'runs', project: '@driver', limit: 10 })
+    assert.equal(adminRuns.ok, true)
+    assert.ok((adminRuns.runs as Array<{ id: string }>).some((r) => r.id === targetRun.id))
+
+    const bobRuns = await ctrl.hooks(bobTid, { action: 'runs', project: '@driver', limit: 10 })
+    assert.equal(bobRuns.ok, true)
+    assert.equal(bobRuns.total, 0)
+
+    const adminLog = await ctrl.hooks(aliceTid, { action: 'run_log', runId: targetRun.id })
+    assert.equal(adminLog.ok, true)
+    assert.match(String(adminLog.content), /released/)
+
+    const bobLog = await ctrl.hooks(bobTid, { action: 'run_log', runId: targetRun.id })
+    assert.equal(bobLog.ok, false)
+    assert.equal(bobLog.status, 403)
+
+    // retry ALWAYS creates an L2 proposal; confirming executes a retried run.
+    const retryPropRes = await ctrl.hooks(aliceTid, { action: 'retry', runId: targetRun.id })
+    assert.equal(retryPropRes.ok, true)
+    assert.equal(retryPropRes.status, 'proposal_created')
+    const retryProp = retryPropRes.proposal as { proposalId: string; riskLevel: string }
+    assert.equal(retryProp.riskLevel, 'L2')
+    const retryConfirm = await ctrl.confirmProposal(retryProp.proposalId, {
+      login: 'alice',
+      admin: true,
+    })
+    assert.equal(retryConfirm.ok, true)
+    if (retryConfirm.ok) {
+      assert.equal(retryConfirm.receipt?.navSection, 'hooks')
+    }
+    const retried = await waitForRuns(
+      hub,
+      (list) =>
+        list.filter(
+          (r) => r.planId === planId && r.retryOfRunId === targetRun.id && r.status === 'succeeded',
+        ).length === 1,
+    )
+    assert.ok(retried.some((r) => r.retryOfRunId === targetRun.id))
+
+    // delete ALWAYS creates an L2 proposal; confirming deletes the hook with navSection: 'hooks'.
+    const delRes = await ctrl.hooks(aliceTid, { action: 'delete', id: 'release-slot' })
+    assert.equal(delRes.ok, true)
+    assert.equal(delRes.status, 'proposal_created')
+    const delProp = delRes.proposal as { proposalId: string; riskLevel: string }
+    assert.equal(delProp.riskLevel, 'L2')
+    const delConfirm = await ctrl.confirmProposal(delProp.proposalId, {
+      login: 'alice',
+      admin: true,
+    })
+    assert.equal(delConfirm.ok, true)
+    if (delConfirm.ok) {
+      assert.equal(delConfirm.receipt?.navSection, 'hooks')
+    }
+    assert.equal(
+      hub.listHooks().some((h) => h.id === 'release-slot'),
+      false,
+    )
+
+    // sa_ui navigate accepts section: 'hooks'.
+    const navRes = await ctrl.ui(aliceTid, { action: 'navigate', section: 'hooks' })
+    assert.equal(navRes.ok, true)
+    assert.equal(navRes.section, 'hooks')
+  } finally {
+    await hub.close?.()
+  }
 })

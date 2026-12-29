@@ -84,8 +84,8 @@ class ScriptedMainSession implements MainSession {
 class ScriptedRoleSessions implements RoleSessions {
   engine!: RoleEngine
   cards: RoleCard[] = []
-  handler: (engine: RoleEngine, card: RoleCard) => void
-  constructor(handler: (engine: RoleEngine, card: RoleCard) => void) {
+  handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>
+  constructor(handler: (engine: RoleEngine, card: RoleCard) => void | Promise<void>) {
     this.handler = handler
   }
   bind(e: RoleEngine) {
@@ -93,7 +93,7 @@ class ScriptedRoleSessions implements RoleSessions {
   }
   async send(card: RoleCard): Promise<void> {
     this.cards.push(card)
-    this.handler(this.engine, card)
+    await this.handler(this.engine, card)
   }
 }
 
@@ -2703,7 +2703,7 @@ test('Role-bound local skills: validateRoles, saveRoles/loadRoles, Worker inject
   assert.doesNotMatch(soloSections.stable[2].text, /Always write a failing test first\./)
 
   // 4) Delegated worker receives role-bound local skill via AssignmentSpec.localSkillNames even when match capability differs.
-  const discovered = discoverLocalSkills([
+  const discovered = await discoverLocalSkills([
     { path: skillsDir, bind: 'match', when: { capability: 'reviewer.readonly' } },
   ])
   const wCoder = new ScriptedAgent(() => [
@@ -2712,9 +2712,9 @@ test('Role-bound local skills: validateRoles, saveRoles/loadRoles, Worker inject
   ])
   const main = new ScriptedMainSession()
   main.routeRole = 'coder'
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind === 'dispatch') {
-      const bound = engine.readBoundSkill?.('local/tdd')
+      const bound = await engine.readBoundSkill?.('local/tdd')
       assert.ok(bound)
       assert.match(bound.content, /Always write a failing test first/)
       assert.equal(engine.spawn(card.ticketId, card.role, { prompt: 'Do work' }).ok, true)
@@ -3195,7 +3195,7 @@ test('Role read-only governance tools (read_roles, read_executors, read_projects
   let observedProjectSingle: unknown
   let observedSkills: unknown
 
-  const roleSessions = new ScriptedRoleSessions((engine, card) => {
+  const roleSessions = new ScriptedRoleSessions(async (engine, card) => {
     if (card.kind !== 'dispatch') return
     observedRoles = engine.readRoles?.()
     observedRoleSingle = engine.readRoles?.({ name: '@coder' })
@@ -3203,7 +3203,7 @@ test('Role read-only governance tools (read_roles, read_executors, read_projects
     observedExecutors = engine.readExecutors?.()
     observedProjects = engine.readProjects?.()
     observedProjectSingle = engine.readProjects?.({ name: '@demo' })
-    observedSkills = engine.readSkills?.()
+    observedSkills = await engine.readSkills?.()
     engine.report(card.ticketId, card.role, {
       status: 'ready',
       summary: 'inspected governance configs',
@@ -3219,7 +3219,7 @@ test('Role read-only governance tools (read_roles, read_executors, read_projects
     '---\nname: tdd\ndescription: Red-green-refactor workflow\n---\nBody\n',
     'utf8',
   )
-  const discovered = discoverLocalSkills([{ path: skillDir }])
+  const discovered = await discoverLocalSkills([{ path: skillDir }])
 
   const dbPath = tempDbPath()
   const github = new FakeGitHub()

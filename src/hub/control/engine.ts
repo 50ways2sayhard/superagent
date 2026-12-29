@@ -18,6 +18,19 @@ import {
   type RuntimeProbeResult,
   type SkillFileContent,
 } from '../../protocol/assignment.ts'
+import { validateHooks } from '../../config/hooks.ts'
+import {
+  DEFAULT_HOOK_PRIORITY,
+  DEFAULT_HOOK_TIMEOUT_MS,
+  HOOK_RUN_STATUSES,
+  sanitizeHookVars,
+  type HookConfig,
+  type HookEvent,
+  type HookRunStatus,
+  type HookRunView,
+  type HookScope,
+  type HookVisibility,
+} from '../../protocol/hooks.ts'
 import { listFsEntries, readFilePreview, searchFiles } from '../shared/fs-browse.ts'
 import { validateCronJob, type CronJob } from '../services/cron.ts'
 import type { Ctx } from '../engine/context.ts'
@@ -64,6 +77,7 @@ import {
   type MemoryTrust,
 } from '../services/memory.ts'
 import { getMemoryById } from '../repos/memory.ts'
+import { getHookRunById } from '../repos/hooks.ts'
 import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
 import type { SessionContextSnapshot } from '../session/context-inspect.ts'
 import type { ModelCatalog } from '../../config/models.ts'
@@ -119,6 +133,7 @@ const VALID_NAV_SECTIONS = new Set([
   'integrations',
   'skills',
   'cron',
+  'hooks',
   'decisions',
   'observability',
   'appearance',
@@ -133,7 +148,7 @@ export interface ControlDeps {
   getAutoArchiveDays(): number
   listCronJobs(): CronJobStatusView[]
   listSkills(): LocalSkillSummary[]
-  readSkillFile(name: string, relPath: string): SkillFileContent | null
+  readSkillFile(name: string, relPath: string): Promise<SkillFileContent | null>
   probeRuntimes?(): Promise<RuntimeProbeResult[]>
   uiActions?: UiActionBroker
   proposals?: ControlProposalStore
@@ -159,11 +174,34 @@ export interface ControlDeps {
   setMainSessionModel?(by: string, model: MainSessionModel): Promise<MainSessionModel>
   setAutoArchiveDays?(by: string, days: number): number
   setPaused?(by: string, on: boolean, reason?: string): void
-  reloadSkills?(by: string): LocalSkillSummary[]
+  reloadSkills?(by: string): Promise<LocalSkillSummary[]>
   kick?(): void
   saveCronJob?(by: string, job: CronJob, opts?: { renameFrom?: string }): CronJobStatusView[]
   deleteCronJob?(by: string, jobName: string): CronJobStatusView[]
   runCronJobNow?(by: string, jobName: string): { triggerId: string; job: string }
+  hooksConfigurable?: boolean
+  listHooks?(opts?: { projectId?: string; project?: string }): HookConfig[]
+  saveHook?(by: string, hook: HookConfig, opts?: { renameFrom?: string }): HookConfig[]
+  deleteHook?(by: string, id: string): HookConfig[]
+  listHookRuns?(filter?: {
+    planId?: number
+    hookId?: string
+    projectId?: string
+    status?: HookRunStatus
+    by?: { login: string; admin: boolean }
+    limit?: number
+  }): HookRunView[]
+  readHookRunLog?(
+    runId: string,
+    opts?: { tailBytes?: number; by?: { login: string; admin: boolean } },
+  ): Promise<
+    | { ok: true; runId: string; logPath: string; content: string; truncated: boolean }
+    | { ok: false; status: number; error: string }
+  >
+  retryHookRun?(
+    runId: string,
+    by: { login: string; admin: boolean },
+  ): { ok: true; run: HookRunView } | { ok: false; status: number; error: string }
   saveIntegration?(
     by: string,
     cfg: IntegrationConfig,
@@ -375,7 +413,7 @@ export interface ControlEngine {
       reason?: string
       mode?: ControlConfirmMode
     },
-  ): Record<string, unknown>
+  ): Promise<Record<string, unknown>>
   cron(
     triggerId: string,
     args: {
@@ -394,6 +432,32 @@ export interface ControlEngine {
       cron?: string
     },
   ): Record<string, unknown>
+  hooks(
+    triggerId: string,
+    args: {
+      action: 'list' | 'upsert' | 'delete' | 'runs' | 'run_log' | 'retry'
+      id?: string
+      renameFrom?: string
+      name?: string
+      enabled?: boolean
+      scope?: HookScope
+      project?: string
+      projectId?: string
+      on?: HookEvent[]
+      priority?: number
+      command?: string
+      cwd?: string
+      timeoutMs?: number
+      visibility?: HookVisibility
+      vars?: Record<string, string>
+      runId?: string
+      planId?: number
+      hookId?: string
+      status?: HookRunStatus
+      tailBytes?: number
+      limit?: number
+    },
+  ): Promise<Record<string, unknown>>
   integrations(
     triggerId: string,
     args: {
@@ -822,6 +886,9 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               rest,
           ),
       )
+    }
+    if (domain === 'hooks') {
+      return computeBaseHash(deps.listHooks ? deps.listHooks() : (c.lifecycleHooks ?? []))
     }
     if (domain === 'integrations') {
       return computeBaseHash(
@@ -1306,7 +1373,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
               error: 'skill reloading is not enabled',
             }
           }
-          const skills = deps.reloadSkills(by)
+          const skills = await deps.reloadSkills(by)
           const receipt: ControlActionReceipt = {
             domain: 'settings',
             action: 'reload_skills',
@@ -1597,6 +1664,111 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             navSection: 'cron',
           }
           return { ok: true, result: triggered, receipt }
+        }
+      }
+
+      if (prop.domain === 'hooks') {
+        if (prop.action === 'upsert') {
+          if (!deps.saveHook || deps.hooksConfigurable === false) {
+            return {
+              ok: false,
+              status: 501,
+              code: 'UNSUPPORTED',
+              error: 'hooks editing is not enabled',
+            }
+          }
+          const hook = p.hook as HookConfig
+          const renameFrom =
+            typeof p.renameFrom === 'string' && p.renameFrom.trim()
+              ? p.renameFrom.trim()
+              : undefined
+          try {
+            const hooks = deps.saveHook(by, hook, renameFrom ? { renameFrom } : undefined)
+            const receipt: ControlActionReceipt = {
+              domain: 'hooks',
+              action: 'upsert',
+              target: hook.id,
+              summary: `已保存生命周期钩子 ${hook.id}`,
+              proposalId: prop.id,
+              navSection: 'hooks',
+            }
+            return { ok: true, result: { hook: hook.id, total: hooks.length }, receipt }
+          } catch (e) {
+            const status =
+              typeof (e as { status?: unknown })?.status === 'number'
+                ? (e as { status: number }).status
+                : 400
+            return {
+              ok: false,
+              status,
+              code: status === 404 ? 'NOT_FOUND' : 'INVALID',
+              error: e instanceof Error ? e.message : String(e),
+            }
+          }
+        }
+        if (prop.action === 'delete') {
+          if (!deps.deleteHook || deps.hooksConfigurable === false) {
+            return {
+              ok: false,
+              status: 501,
+              code: 'UNSUPPORTED',
+              error: 'hooks editing is not enabled',
+            }
+          }
+          const id = String(p.id ?? '')
+          try {
+            const hooks = deps.deleteHook(by, id)
+            const receipt: ControlActionReceipt = {
+              domain: 'hooks',
+              action: 'delete',
+              target: id,
+              summary: `已删除生命周期钩子 ${id}`,
+              proposalId: prop.id,
+              navSection: 'hooks',
+            }
+            return { ok: true, result: { deleted: id, total: hooks.length }, receipt }
+          } catch (e) {
+            const status =
+              typeof (e as { status?: unknown })?.status === 'number'
+                ? (e as { status: number }).status
+                : 400
+            return {
+              ok: false,
+              status,
+              code: status === 404 ? 'NOT_FOUND' : 'CONFLICT',
+              error: e instanceof Error ? e.message : String(e),
+            }
+          }
+        }
+        if (prop.action === 'retry') {
+          if (!deps.retryHookRun) {
+            return {
+              ok: false,
+              status: 501,
+              code: 'UNSUPPORTED',
+              error: 'hook retry is not enabled',
+            }
+          }
+          const runId = String(p.runId ?? '')
+          const res = deps.retryHookRun(runId, { login: by, admin: true })
+          if (!res.ok) {
+            return {
+              ok: false,
+              status: res.status,
+              code:
+                res.status === 404 ? 'NOT_FOUND' : res.status === 403 ? 'FORBIDDEN' : 'CONFLICT',
+              error: res.error,
+            }
+          }
+          const receipt: ControlActionReceipt = {
+            domain: 'hooks',
+            action: 'retry',
+            target: res.run.id,
+            summary: `已重试生命周期钩子 ${res.run.hookId}（新运行 ${res.run.id}）`,
+            proposalId: prop.id,
+            navSection: 'hooks',
+          }
+          return { ok: true, result: { run: res.run }, receipt }
         }
       }
 
@@ -2976,7 +3148,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       }
     },
 
-    settings(triggerId, args) {
+    async settings(triggerId, args) {
       const isWrite =
         args.action === 'set_main_model' ||
         args.action === 'set_auto_archive' ||
@@ -3165,7 +3337,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             baseHash: currentDomainHash('settings') ?? undefined,
           })
         }
-        const skills = deps.reloadSkills(auth.caller.login)
+        const skills = await deps.reloadSkills(auth.caller.login)
         const receipt: ControlActionReceipt = {
           domain: 'settings',
           action: 'reload_skills',
@@ -3247,7 +3419,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       const skillName = args.skillName?.trim()
       if (!skillName) return { ok: false, error: 'skillName is required' }
       const relPath = args.relPath?.trim() || 'SKILL.md'
-      const file = deps.readSkillFile(skillName, relPath)
+      const file = await deps.readSkillFile(skillName, relPath)
       if (!file) return { ok: false, error: `skill file not found: ${skillName}/${relPath}` }
       const bytes = Buffer.byteLength(file.content, 'utf8')
       const truncated = bytes > MAX_SKILL_BYTES
@@ -3442,6 +3614,316 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           warnings: ['确认后将立即产生一次定时任务触发并派发执行'],
         },
         payload: { job: jobName },
+      })
+    },
+
+    async hooks(triggerId, args) {
+      const isWrite =
+        args.action === 'upsert' || args.action === 'delete' || args.action === 'retry'
+      const auth = authorize(triggerId, { requireAdmin: isWrite })
+      if (!auth.ok) return { ...auth }
+
+      if (args.action === 'list') {
+        const projectName = stripAt(args.project)
+        const projectId = args.projectId?.trim() || undefined
+        const list = deps.listHooks
+          ? deps.listHooks({
+              ...(projectId ? { projectId } : {}),
+              ...(projectName ? { project: projectName } : {}),
+            })
+          : [...(c.lifecycleHooks ?? [])]
+        const hooks = args.scope ? list.filter((h) => h.scope === args.scope) : list
+        return {
+          ok: true,
+          configurable: Boolean(deps.hooksConfigurable),
+          total: hooks.length,
+          hooks,
+        }
+      }
+
+      if (args.action === 'runs') {
+        if (!deps.listHookRuns) {
+          return {
+            ok: false,
+            status: 501,
+            code: 'UNSUPPORTED',
+            error: 'hook run history is not enabled on this hub',
+          }
+        }
+        if (
+          args.status !== undefined &&
+          !(HOOK_RUN_STATUSES as readonly string[]).includes(args.status)
+        ) {
+          return {
+            ok: false,
+            error: `invalid status; expected one of: ${HOOK_RUN_STATUSES.join(', ')}`,
+          }
+        }
+        let projectId = args.projectId?.trim() || undefined
+        const projectName = stripAt(args.project)
+        if (!projectId && projectName) {
+          const matched = findProjectByRef(c.projects, { id: projectName, name: projectName })
+          if (!matched?.id) return { ok: true, total: 0, runs: [] }
+          projectId = matched.id
+        }
+        const limit = clamp(args.limit, 20, 1, MAX_LIST_LIMIT)
+        const runs = deps.listHookRuns({
+          ...(args.planId !== undefined ? { planId: args.planId } : {}),
+          ...(args.hookId?.trim() ? { hookId: args.hookId.trim() } : {}),
+          ...(projectId ? { projectId } : {}),
+          ...(args.status ? { status: args.status } : {}),
+          by: { login: auth.caller.login, admin: auth.caller.admin },
+          limit,
+        })
+        return { ok: true, total: runs.length, runs }
+      }
+
+      if (args.action === 'run_log') {
+        if (!deps.readHookRunLog) {
+          return {
+            ok: false,
+            status: 501,
+            code: 'UNSUPPORTED',
+            error: 'hook log reading is not enabled on this hub',
+          }
+        }
+        const runId = (args.runId ?? args.id)?.trim()
+        if (!runId) return { ok: false, error: 'runId is required' }
+        const tailBytes = clamp(args.tailBytes, 8192, 256, 16_384)
+        const out = await deps.readHookRunLog(runId, {
+          tailBytes,
+          by: { login: auth.caller.login, admin: auth.caller.admin },
+        })
+        if (!out.ok) {
+          return {
+            ok: false,
+            status: out.status,
+            code:
+              out.status === 403 ? 'FORBIDDEN' : out.status === 404 ? 'NOT_FOUND' : 'UNSUPPORTED',
+            error: out.error,
+          }
+        }
+        return { ...out }
+      }
+
+      if (args.action === 'upsert') {
+        if (!deps.saveHook || deps.hooksConfigurable === false) {
+          return {
+            ok: false,
+            status: 501,
+            code: 'UNSUPPORTED',
+            error: 'hooks editing is not enabled on this hub',
+          }
+        }
+        const id = args.id?.trim()
+        if (!id) return { ok: false, error: 'hook id is required' }
+        const renameFrom = args.renameFrom?.trim() || undefined
+        const cur = deps.listHooks ? deps.listHooks() : [...(c.lifecycleHooks ?? [])]
+        const targetId = renameFrom ?? id
+        const idx = cur.findIndex((h) => h.id === targetId)
+        const existing = idx >= 0 ? cur[idx] : undefined
+        const scope: HookScope = args.scope ?? existing?.scope ?? 'project'
+        const hasProjectInput = args.project !== undefined || args.projectId !== undefined
+        const projectName = hasProjectInput ? stripAt(args.project) : existing?.project
+        const projectId = hasProjectInput
+          ? args.projectId?.trim() || undefined
+          : existing?.projectId
+        const rawVars = args.vars !== undefined ? sanitizeHookVars(args.vars) : existing?.vars
+        const rawCandidate: HookConfig = {
+          id,
+          name: args.name !== undefined ? args.name : (existing?.name ?? ''),
+          enabled: args.enabled !== undefined ? args.enabled : (existing?.enabled ?? true),
+          scope,
+          ...(scope === 'project' && projectId ? { projectId } : {}),
+          ...(scope === 'project' && projectName ? { project: projectName } : {}),
+          on: args.on !== undefined ? args.on : (existing?.on ?? []),
+          priority:
+            args.priority !== undefined
+              ? args.priority
+              : (existing?.priority ?? DEFAULT_HOOK_PRIORITY),
+          action: {
+            type: 'command',
+            command: args.command !== undefined ? args.command : (existing?.action.command ?? ''),
+            cwd: args.cwd !== undefined ? args.cwd : (existing?.action.cwd ?? 'project'),
+            timeoutMs:
+              args.timeoutMs !== undefined
+                ? args.timeoutMs
+                : (existing?.action.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS),
+          },
+          visibility: args.visibility ?? existing?.visibility ?? 'summary',
+          ...(rawVars && Object.keys(rawVars).length > 0 ? { vars: rawVars } : {}),
+        }
+        const nextRaw =
+          idx >= 0 ? cur.map((h, i) => (i === idx ? rawCandidate : h)) : [...cur, rawCandidate]
+        let candidate: HookConfig
+        try {
+          const validated = validateHooks(nextRaw, c.projects, 'hooks')
+          candidate = validated.find((h) => h.id === id)!
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : String(e) }
+        }
+        const diffItems: ControlProposalDiffItem[] = [
+          { field: 'id', ...(existing ? { before: existing.id } : {}), after: candidate.id },
+          {
+            field: 'name',
+            ...(existing ? { before: existing.name } : {}),
+            after: candidate.name,
+          },
+          {
+            field: 'scope',
+            ...(existing ? { before: existing.scope } : {}),
+            after: candidate.scope,
+          },
+          ...(existing?.project || existing?.projectId || candidate.project || candidate.projectId
+            ? [
+                {
+                  field: 'project',
+                  ...(existing?.project || existing?.projectId
+                    ? { before: existing.project ?? existing.projectId }
+                    : {}),
+                  ...(candidate.project || candidate.projectId
+                    ? { after: candidate.project ?? candidate.projectId }
+                    : {}),
+                },
+              ]
+            : []),
+          {
+            field: 'on',
+            ...(existing ? { before: existing.on.join(', ') } : {}),
+            after: candidate.on.join(', '),
+          },
+          {
+            field: 'command',
+            ...(existing ? { before: existing.action.command } : {}),
+            after: candidate.action.command,
+          },
+          {
+            field: 'cwd',
+            ...(existing?.action.cwd ? { before: existing.action.cwd } : {}),
+            after: candidate.action.cwd ?? 'project',
+          },
+          {
+            field: 'timeoutMs',
+            ...(existing?.action.timeoutMs !== undefined
+              ? { before: String(existing.action.timeoutMs) }
+              : {}),
+            after: String(candidate.action.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS),
+          },
+          {
+            field: 'visibility',
+            ...(existing ? { before: existing.visibility } : {}),
+            after: candidate.visibility,
+          },
+          {
+            field: 'enabled',
+            ...(existing ? { before: String(existing.enabled) } : {}),
+            after: String(candidate.enabled),
+          },
+          {
+            field: 'priority',
+            ...(existing ? { before: String(existing.priority) } : {}),
+            after: String(candidate.priority),
+          },
+          ...(existing?.vars || candidate.vars
+            ? [
+                {
+                  field: 'vars',
+                  ...(existing?.vars ? { before: JSON.stringify(existing.vars) } : {}),
+                  ...(candidate.vars ? { after: JSON.stringify(candidate.vars) } : {}),
+                },
+              ]
+            : []),
+        ]
+        // Always require explicit L2 human confirmation for shell hooks.
+        return createProposalResponse(auth.caller, triggerId, {
+          domain: 'hooks',
+          action: 'upsert',
+          riskLevel: 'L2',
+          summary: existing
+            ? `更新生命周期钩子 ${candidate.id}`
+            : `新增生命周期钩子 ${candidate.id}`,
+          diff: {
+            items: diffItems,
+            before: existing ?? null,
+            after: candidate,
+            warnings: ['确认后该 Shell 命令将在匹配的计划生命周期事件自动执行'],
+          },
+          payload: { hook: candidate, ...(renameFrom ? { renameFrom } : {}) },
+          baseHash: currentDomainHash('hooks') ?? undefined,
+        })
+      }
+
+      if (args.action === 'delete') {
+        if (!deps.deleteHook || deps.hooksConfigurable === false) {
+          return {
+            ok: false,
+            status: 501,
+            code: 'UNSUPPORTED',
+            error: 'hooks editing is not enabled on this hub',
+          }
+        }
+        const id = args.id?.trim()
+        if (!id) return { ok: false, error: 'hook id is required' }
+        const cur = deps.listHooks ? deps.listHooks() : [...(c.lifecycleHooks ?? [])]
+        const existing = cur.find((h) => h.id === id)
+        if (!existing)
+          return { ok: false, status: 404, code: 'NOT_FOUND', error: `hook not found: ${id}` }
+        return createProposalResponse(auth.caller, triggerId, {
+          domain: 'hooks',
+          action: 'delete',
+          riskLevel: 'L2',
+          summary: `删除生命周期钩子 ${id}`,
+          diff: {
+            items: [
+              { field: 'id', before: existing.id, after: '(删除)' },
+              { field: 'name', before: existing.name, after: '(删除)' },
+            ],
+            before: existing,
+            after: null,
+          },
+          payload: { id },
+          baseHash: currentDomainHash('hooks') ?? undefined,
+        })
+      }
+
+      // retry
+      if (!deps.retryHookRun) {
+        return {
+          ok: false,
+          status: 501,
+          code: 'UNSUPPORTED',
+          error: 'hook retry is not enabled on this hub',
+        }
+      }
+      const runId = (args.runId ?? args.id)?.trim()
+      if (!runId) return { ok: false, error: 'runId is required' }
+      const orig = getHookRunById(c.db, runId)
+      if (!orig) {
+        return { ok: false, status: 404, code: 'NOT_FOUND', error: `no such hook run ${runId}` }
+      }
+      if (orig.status === 'pending' || orig.status === 'running') {
+        return {
+          ok: false,
+          status: 409,
+          code: 'CONFLICT',
+          error: `hook run ${runId} is still ${orig.status}`,
+        }
+      }
+      return createProposalResponse(auth.caller, triggerId, {
+        domain: 'hooks',
+        action: 'retry',
+        riskLevel: 'L2',
+        summary: `重试生命周期钩子 ${orig.hookId}（${runId}）`,
+        diff: {
+          items: [
+            { field: 'runId', after: runId },
+            { field: 'hookId', after: orig.hookId },
+            { field: 'command', after: orig.command },
+            { field: 'cwd', after: orig.cwd },
+          ],
+          warnings: ['确认后该 Shell 命令将在匹配的计划生命周期事件自动执行'],
+        },
+        payload: { runId },
       })
     },
 

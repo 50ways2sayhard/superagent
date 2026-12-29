@@ -1919,10 +1919,12 @@ void main() {
         await tester.scrollUntilVisible(
           find.byKey(const Key('shell.roles.card.researcher')),
           200,
-          scrollable: find.descendant(
-            of: find.byKey(const Key('shell.fleetStage')),
-            matching: find.byType(Scrollable),
-          ),
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('shell.fleetStage')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
         expect(
           find.byKey(const Key('shell.roles.card.researcher')),
@@ -13324,15 +13326,13 @@ void main() {
           isTrue,
         );
 
-        // Return to list and open Add MCP dialog via overflow menu.
+        // Return to list and open Add MCP dialog via header primary CTA.
         final backFinder = find.byKey(const Key('shell.mcps.detail.back'));
         await tester.ensureVisible(backFinder);
         await tester.pumpAndSettle();
         await tester.tap(backFinder);
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.mcps.moreMenu')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('shell.mcps.menu.add')));
+        await tester.tap(find.byKey(const Key('shell.mcps.addButton')));
         await tester.pumpAndSettle();
 
         expect(find.text('添加 MCP 服务'), findsOneWidget);

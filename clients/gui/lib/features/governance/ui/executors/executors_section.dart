@@ -6,9 +6,11 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
+import '../../state/governance_search_query.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../../../../core/widgets/structured_search_bar.dart';
 import 'executor_card.dart';
 import 'executor_editor_card.dart';
 import '../shared/governance_editor_dialog.dart';
@@ -25,6 +27,8 @@ class ExecutorsSection extends StatefulWidget {
 }
 
 class _ExecutorsSectionState extends State<ExecutorsSection> {
+  String _searchQuery = '';
+
   @override
   void initState() {
     super.initState();
@@ -134,38 +138,30 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
     final tokens = context.visualTokens;
     final gov = widget.gov;
     final isAdmin = widget.conn.user?.admin == true;
+    final parsedQuery = parseExecutorSearchQuery(_searchQuery);
+    final filtered = gov.profiles
+        .where((p) => matchesExecutorSearchQuery(parsedQuery, p))
+        .toList();
+    final countLabel = parsedQuery.hasActiveFilters
+        ? '已配置 · ${filtered.length} / ${gov.profiles.length}'
+        : '已配置 · ${gov.profiles.length}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '本机执行器（${gov.profiles.length}）',
-                key: const Key('shell.executors.section'),
-                style: theme.typography.body.sm.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (isAdmin)
-              FButton(
-                key: const Key('shell.executors.openEditorButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _openEditor,
-                child: const Text('+ 新建执行器'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'SuperAgent 在本机直接调度本地编码 Agent（保存至 workers.yaml），供角色绑定与派发使用。',
-          style: theme.typography.body.xs.copyWith(
-            color: theme.colors.mutedForeground,
-          ),
+        StageHeader(
+          title: '本机执行器',
+          titleKey: const Key('shell.executors.section'),
+          itemCount: gov.profiles.length,
+          subtitle:
+              'SuperAgent 在本机直接调度本地编码 Agent（保存至 workers.yaml），供角色绑定与派发使用。',
+          primaryAction: isAdmin
+              ? StageHeaderAction(
+                  key: const Key('shell.executors.openEditorButton'),
+                  label: '新建执行器',
+                  onPress: _openEditor,
+                )
+              : null,
         ),
         if (isAdmin) ...[
           const SizedBox(height: 10),
@@ -301,7 +297,53 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
           const SizedBox(height: 8),
           const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除本机执行器）'),
         ],
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: tokens.softCard,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              ),
+              child: Text(
+                countLabel,
+                key: const Key('shell.executors.countPill'),
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: tokens.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: StructuredSearchBar(
+                    query: _searchQuery,
+                    schema: kExecutorSearchSchema,
+                    facets: buildExecutorSearchFacets(gov.profiles),
+                    fieldKey: const Key('shell.executors.search'),
+                    clearButtonKey: const Key('shell.executors.search.clear'),
+                    filterToggleKey: const Key('shell.executors.filterToggle'),
+                    suggestionsKey: const Key('shell.executors.suggestions'),
+                    activeFiltersKey: const Key(
+                      'shell.executors.activeFilters',
+                    ),
+                    suggestionKeyPrefix: 'shell.executors.suggestion',
+                    chipKeyPrefix: 'shell.executors.chip',
+                    hint: '搜索执行器，或输入 agent: provider: capability:…',
+                    onQueryChanged: (q) => setState(() => _searchQuery = q),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
         if (gov.isLoading && gov.profiles.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 16),
@@ -314,11 +356,27 @@ class _ExecutorsSectionState extends State<ExecutorsSection> {
             title: '暂未配置本机执行器',
             isAdmin: isAdmin,
             adminDescription:
-                '点击右上角「+ 新建执行器」添加配置，或在服务端目录运行 superagent init 生成 workers.yaml。',
+                '点击右上角「新建执行器」添加配置，或在服务端目录运行 superagent init 生成 workers.yaml。',
             readOnlyDescription: '暂未配置本机执行器，请联系管理员添加。',
           )
+        else if (filtered.isEmpty)
+          StageEmptyCard(
+            cardKey: const Key('shell.executors.emptyFiltered'),
+            icon: FLucideIcons.cpu,
+            title: '没有匹配的本机执行器',
+            description: '当前筛选条件下未找到匹配的执行器，可清除筛选条件后重试。',
+            liveStatus: true,
+            action: FButton(
+              key: const Key('shell.executors.clearFilters'),
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => setState(() => _searchQuery = ''),
+              child: const Text('清除筛选'),
+            ),
+          )
         else
-          for (final p in gov.profiles)
+          for (final p in filtered)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: ExecutorCard(

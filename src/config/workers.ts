@@ -1,5 +1,6 @@
 // workers.yaml configuration schema, YAML load/save, and ProfileInfo mapping (zero adapter/runtime dependencies).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parse, stringify } from 'yaml'
 import {
@@ -45,15 +46,12 @@ export function expandHome(p: string): string {
   return resolve(expandHomeRaw(p))
 }
 
-export function loadRunnerConfigFile(
+function parseRunnerConfig(
+  rawText: string,
   path: string,
   opts: { allowEmpty?: boolean } = {},
 ): RunnerConfig {
-  if (!existsSync(path))
-    throw new Error(
-      `${path} not found (see config/examples/workers.example.yaml, or run superagent init)`,
-    )
-  const raw = (parse(readFileSync(path, 'utf8')) ?? {}) as Partial<RunnerConfig>
+  const raw = (parse(rawText) ?? {}) as Partial<RunnerConfig>
   const workRootRaw = raw.workspace?.root || join(dirname(path), 'work')
   const profilesRaw = raw.profiles ?? (opts.allowEmpty ? [] : undefined)
   if (!Array.isArray(profilesRaw)) throw new Error(`${path}: profiles must be a list`)
@@ -128,6 +126,35 @@ export function loadRunnerConfigFile(
     },
     profiles,
   }
+}
+
+export function loadRunnerConfigFile(
+  path: string,
+  opts: { allowEmpty?: boolean } = {},
+): RunnerConfig {
+  if (!existsSync(path))
+    throw new Error(
+      `${path} not found (see config/examples/workers.example.yaml, or run superagent init)`,
+    )
+  return parseRunnerConfig(readFileSync(path, 'utf8'), path, opts)
+}
+
+export async function loadRunnerConfigFileAsync(
+  path: string,
+  opts: { allowEmpty?: boolean } = {},
+): Promise<RunnerConfig> {
+  let rawText: string
+  try {
+    rawText = await readFile(path, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw new Error(
+        `${path} not found (see config/examples/workers.example.yaml, or run superagent init)`,
+      )
+    }
+    throw err
+  }
+  return parseRunnerConfig(rawText, path, opts)
 }
 
 export function toProfileInfo(p: ProfileConfig): ProfileInfo {

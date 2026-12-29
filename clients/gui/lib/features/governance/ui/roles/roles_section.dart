@@ -3,11 +3,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
+import '../../state/governance_search_query.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../../../../core/widgets/structured_search_bar.dart';
 import '../shared/governance_editor_dialog.dart';
 import 'role_card.dart';
 import 'role_editor_card.dart';
@@ -24,6 +27,8 @@ class RolesSection extends StatefulWidget {
 }
 
 class _RolesSectionState extends State<RolesSection> {
+  String _searchQuery = '';
+
   @override
   void didUpdateWidget(covariant RolesSection oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -115,39 +120,81 @@ class _RolesSectionState extends State<RolesSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
+    final tokens = context.visualTokens;
     final gov = widget.gov;
     final isAdmin = widget.conn.user?.admin == true;
+    final parsedQuery = parseRoleSearchQuery(_searchQuery);
+    final filtered = gov.roles
+        .where((r) => matchesRoleSearchQuery(parsedQuery, r))
+        .toList();
+    final countLabel = parsedQuery.hasActiveFilters
+        ? '已配置 · ${filtered.length} / ${gov.roles.length}'
+        : '已配置 · ${gov.roles.length}';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '团队角色配置（${gov.roles.length}）',
-                key: const Key('shell.roles.section'),
-                style: theme.typography.body.sm.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            if (isAdmin)
-              FButton(
-                key: const Key('shell.roles.openEditorButton'),
-                variant: FButtonVariant.outline,
-                size: FButtonSizeVariant.xs,
-                mainAxisSize: MainAxisSize.min,
-                onPress: _openEditor,
-                child: const Text('+ 新建角色'),
-              ),
-          ],
+        StageHeader(
+          title: '团队角色配置',
+          titleKey: const Key('shell.roles.section'),
+          itemCount: gov.roles.length,
+          primaryAction: isAdmin
+              ? StageHeaderAction(
+                  key: const Key('shell.roles.openEditorButton'),
+                  label: '新建角色',
+                  onPress: _openEditor,
+                )
+              : null,
         ),
         if (!isAdmin) ...[
           const SizedBox(height: 8),
           const StageReadOnlyBanner(message: '当前为只读视图（仅管理员可新建、修改或删除角色）'),
         ],
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: tokens.softCard,
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              ),
+              child: Text(
+                countLabel,
+                key: const Key('shell.roles.countPill'),
+                style: theme.typography.body.xs.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: tokens.textPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: StructuredSearchBar(
+                    query: _searchQuery,
+                    schema: kRoleSearchSchema,
+                    facets: buildRoleSearchFacets(gov.roles),
+                    fieldKey: const Key('shell.roles.search'),
+                    clearButtonKey: const Key('shell.roles.search.clear'),
+                    filterToggleKey: const Key('shell.roles.filterToggle'),
+                    suggestionsKey: const Key('shell.roles.suggestions'),
+                    activeFiltersKey: const Key('shell.roles.activeFilters'),
+                    suggestionKeyPrefix: 'shell.roles.suggestion',
+                    chipKeyPrefix: 'shell.roles.chip',
+                    hint: '搜索角色，或输入 collaboration: provider: executor:…',
+                    onQueryChanged: (q) => setState(() => _searchQuery = q),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
         if (gov.isLoading && gov.roles.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 16),
@@ -159,11 +206,27 @@ class _RolesSectionState extends State<RolesSection> {
             icon: FLucideIcons.users,
             title: '暂未配置团队角色',
             isAdmin: isAdmin,
-            adminDescription: '点击右上角「+ 新建角色」配置团队协作角色与职责分工。',
+            adminDescription: '点击右上角「新建角色」配置团队协作角色与职责分工。',
             readOnlyDescription: '暂未配置团队角色，请联系管理员添加。',
           )
+        else if (filtered.isEmpty)
+          StageEmptyCard(
+            cardKey: const Key('shell.roles.emptyFiltered'),
+            icon: FLucideIcons.users,
+            title: '没有匹配的团队角色',
+            description: '当前筛选条件下未找到匹配的角色，可清除筛选条件后重试。',
+            liveStatus: true,
+            action: FButton(
+              key: const Key('shell.roles.clearFilters'),
+              variant: FButtonVariant.outline,
+              size: FButtonSizeVariant.xs,
+              mainAxisSize: MainAxisSize.min,
+              onPress: () => setState(() => _searchQuery = ''),
+              child: const Text('清除筛选'),
+            ),
+          )
         else
-          for (final role in gov.roles)
+          for (final role in filtered)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: RoleCard(

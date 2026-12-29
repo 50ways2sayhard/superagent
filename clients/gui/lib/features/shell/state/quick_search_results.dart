@@ -5,7 +5,130 @@ import '../../plans/state/plan_search_query.dart';
 import '../../tickets/state/artifact_search_query.dart';
 import '../../tickets/state/ticket_search_query.dart';
 
-enum QuickSearchResultKind { ticket, plan, deliverable, applyToWork }
+enum QuickSearchResultKind { command, ticket, plan, deliverable, applyToWork }
+
+enum QuickSearchCommandId {
+  toggleRightDock('toggle_right_dock'),
+  newTerminalTab('new_terminal_tab'),
+  focusComposer('focus_composer'),
+  showShortcuts('show_shortcuts'),
+  toggleTheme('toggle_theme'),
+  toggleSidebar('toggle_sidebar'),
+  openSettings('open_settings'),
+  createTicket('create_ticket');
+
+  final String key;
+
+  const QuickSearchCommandId(this.key);
+}
+
+class QuickSearchCommand extends Equatable {
+  final QuickSearchCommandId id;
+  final String title;
+  final String? subtitle;
+  final String? shortcutHint;
+  final List<String> keywords;
+
+  const QuickSearchCommand({
+    required this.id,
+    required this.title,
+    this.subtitle,
+    this.shortcutHint,
+    this.keywords = const [],
+  });
+
+  @override
+  List<Object?> get props => [id, title, subtitle, shortcutHint, keywords];
+}
+
+List<QuickSearchCommand> defaultShellQuickSearchCommands({
+  bool isMacOs = false,
+  bool canCreateTerminal = true,
+}) {
+  String mod(String mac, String other) => isMacOs ? mac : other;
+  return [
+    QuickSearchCommand(
+      id: QuickSearchCommandId.toggleRightDock,
+      title: '切换右侧工作区',
+      subtitle: '展开或收起右侧工作区面板',
+      shortcutHint: mod('⌘⌥B', 'Ctrl+Alt+B'),
+      keywords: const [
+        'dock',
+        'right',
+        'inspector',
+        'panel',
+        '右侧',
+        '工作区',
+        '面板',
+      ],
+    ),
+    if (canCreateTerminal)
+      QuickSearchCommand(
+        id: QuickSearchCommandId.newTerminalTab,
+        title: '新建终端标签',
+        subtitle: '在右侧工作区打开新终端',
+        shortcutHint: mod('⌘J', 'Ctrl+J'),
+        keywords: const ['terminal', 'shell', 'pty', 'console', '终端', '命令行'],
+      ),
+    QuickSearchCommand(
+      id: QuickSearchCommandId.focusComposer,
+      title: '聚焦主会话输入框',
+      subtitle: '跳转到对话并聚焦输入胶囊',
+      shortcutHint: mod('⌘L', 'Ctrl+L'),
+      keywords: const ['composer', 'chat', 'input', 'focus', '对话', '输入框', '聚焦'],
+    ),
+    QuickSearchCommand(
+      id: QuickSearchCommandId.showShortcuts,
+      title: '快捷键速查',
+      subtitle: '查看所有全局与看板快捷键',
+      shortcutHint: mod('⌘/', 'Ctrl+/'),
+      keywords: const [
+        'shortcuts',
+        'keyboard',
+        'help',
+        'cheatsheet',
+        '快捷键',
+        '帮助',
+        '速查',
+      ],
+    ),
+    const QuickSearchCommand(
+      id: QuickSearchCommandId.toggleTheme,
+      title: '切换浅色 / 深色主题',
+      subtitle: '在浅色与深色外观之间切换',
+      keywords: [
+        'theme',
+        'dark',
+        'light',
+        'appearance',
+        '主题',
+        '深色',
+        '浅色',
+        '外观',
+      ],
+    ),
+    QuickSearchCommand(
+      id: QuickSearchCommandId.toggleSidebar,
+      title: '切换左侧边栏',
+      subtitle: '展开或收起左侧导航栏',
+      shortcutHint: mod('⌘\\', 'Ctrl+\\'),
+      keywords: const ['sidebar', 'nav', 'fold', 'left', '侧边栏', '导航'],
+    ),
+    QuickSearchCommand(
+      id: QuickSearchCommandId.openSettings,
+      title: '打开设置',
+      subtitle: '前往项目、模型、角色与外观设置',
+      shortcutHint: mod('⌘,', 'Ctrl+,'),
+      keywords: const ['settings', 'preferences', 'config', '设置', '偏好'],
+    ),
+    const QuickSearchCommand(
+      id: QuickSearchCommandId.createTicket,
+      title: '新建任务',
+      subtitle: '打开新建任务弹窗并分配执行器',
+      keywords: ['new', 'create', 'task', 'ticket', '新建', '任务', '工单'],
+    ),
+  ];
+}
 
 class QuickSearchItem extends Equatable {
   final QuickSearchResultKind kind;
@@ -13,6 +136,7 @@ class QuickSearchItem extends Equatable {
   final String title;
   final String? subtitle;
   final String? badge;
+  final QuickSearchCommand? command;
   final TicketSummary? ticket;
   final PlanSummary? plan;
   final DeliverableView? deliverable;
@@ -23,6 +147,7 @@ class QuickSearchItem extends Equatable {
     required this.title,
     this.subtitle,
     this.badge,
+    this.command,
     this.ticket,
     this.plan,
     this.deliverable,
@@ -35,26 +160,68 @@ class QuickSearchItem extends Equatable {
     title,
     subtitle,
     badge,
+    command,
     ticket,
     plan,
     deliverable,
   ];
 }
 
-/// Aggregates and filters tickets, plans, and non-handoff deliverables for the
-/// shell-level quick-search overlay, appending a quick action to apply the
-/// query to the active Work view search bar.
+bool _matchesQuickSearchCommand(QuickSearchCommand command, String rawQuery) {
+  final query = rawQuery.trim().toLowerCase();
+  if (query.isEmpty) return true;
+  final tokens = query
+      .split(RegExp(r'\s+'))
+      .where((t) => t.isNotEmpty)
+      .toList();
+  if (tokens.isEmpty) return true;
+  final haystack = <String>[
+    command.id.key,
+    command.title,
+    if (command.subtitle != null) command.subtitle!,
+    if (command.shortcutHint != null) command.shortcutHint!,
+    ...command.keywords,
+  ].join(' ').toLowerCase();
+  for (final token in tokens) {
+    if (!haystack.contains(token)) return false;
+  }
+  return true;
+}
+
+QuickSearchItem _toCommandItem(QuickSearchCommand command) {
+  return QuickSearchItem(
+    kind: QuickSearchResultKind.command,
+    id: 'command:${command.id.key}',
+    title: command.title,
+    subtitle: command.subtitle,
+    badge: command.shortcutHint,
+    command: command,
+  );
+}
+
+/// Aggregates and filters commands, tickets, plans, and non-handoff
+/// deliverables for the shell-level quick-search overlay, appending a quick
+/// action to apply the query to the active Work view search bar.
 List<QuickSearchItem> buildQuickSearchItems({
   required String query,
   required List<TicketSummary> tickets,
   required List<PlanSummary> plans,
   required List<DeliverableView> deliverables,
+  List<QuickSearchCommand> commands = const [],
   String activeWorkTargetLabel = '工作',
   int maxPerGroup = 8,
   int emptyLimitPerGroup = 5,
   int? nowMs,
 }) {
   final trimmed = query.trim();
+  if (trimmed.startsWith('>')) {
+    final commandQuery = trimmed.substring(1).trim();
+    return commands
+        .where((c) => _matchesQuickSearchCommand(c, commandQuery))
+        .map(_toCommandItem)
+        .toList();
+  }
+
   final effectiveNowMs = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   final limit = trimmed.isEmpty ? emptyLimitPerGroup : maxPerGroup;
 
@@ -64,6 +231,16 @@ List<QuickSearchItem> buildQuickSearchItems({
       resolveDeliverableProject(d, ticketProjectById: ticketProjectById);
 
   final items = <QuickSearchItem>[];
+
+  // 0. Executable commands matching non-empty query keywords
+  if (trimmed.isNotEmpty && commands.isNotEmpty) {
+    final matchedCommands = commands
+        .where((c) => _matchesQuickSearchCommand(c, trimmed))
+        .take(limit);
+    for (final c in matchedCommands) {
+      items.add(_toCommandItem(c));
+    }
+  }
 
   // 1. Tickets
   final parsedTicket = parseTicketSearchQuery(trimmed);
