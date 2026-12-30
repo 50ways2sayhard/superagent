@@ -1712,273 +1712,300 @@ class _KanbanTicketCardState extends State<_KanbanTicketCard> {
           alertTint: highlightAlert,
           selected: selected || checked,
           checked: checked,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Stack(
             children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  14,
-                  12,
-                  14,
-                  prRef != null && prLink != null ? 7 : 11,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      14,
+                      12,
+                      14,
+                      prRef != null && prLink != null ? 7 : 11,
+                    ),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: IgnorePointer(
-                            ignoring: !showCheckbox,
-                            child: ExcludeFocus(
-                              excluding: !showCheckbox,
-                              child: ExcludeSemantics(
-                                excluding: !showCheckbox,
-                                child: AnimatedOpacity(
-                                  duration:
-                                      FocusableInteractiveControl.transitionDuration(
-                                        context,
-                                      ),
-                                  opacity: showCheckbox ? 1.0 : 0.0,
-                                  child: FocusableInteractiveControl(
-                                    key: Key(
-                                      'shell.board.card.checkbox.${ticket.id}',
-                                    ),
-                                    onTap: onToggleSelect,
-                                    borderRadius: BorderRadius.circular(
-                                      AppVisualTokens.radiusXs,
-                                    ),
-                                    selected: checked,
-                                    checked: checked,
-                                    semanticLabel: checked
-                                        ? '取消选择 ${ticket.displayTitle}'
-                                        : '选择 ${ticket.displayTitle}',
-                                    onFocusChanged: (focused) => setState(
-                                      () => _checkboxFocused = focused,
-                                    ),
-                                    child: MinTargetBox(
-                                      child: Container(
-                                        width: 18,
-                                        height: 18,
-                                        decoration: BoxDecoration(
-                                          color: checked
-                                              ? theme.colors.primary
-                                              : tokens.canvas,
-                                          borderRadius: BorderRadius.circular(
-                                            AppVisualTokens.radiusXs,
-                                          ),
-                                          border: Border.all(
-                                            color: checked
-                                                ? theme.colors.primary
-                                                : tokens.borderFocus,
-                                          ),
-                                        ),
-                                        alignment: Alignment.center,
-                                        child: checked
-                                            ? Icon(
-                                                FLucideIcons.check,
-                                                size: 12,
-                                                color: theme
-                                                    .colors
-                                                    .primaryForeground,
-                                              )
-                                            : null,
-                                      ),
-                                    ),
+                        ExcludeSemantics(
+                          child: Text(
+                            ticket.displayTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.sm.copyWith(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              height: 1.35,
+                              color: tokens.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (ticket.worker != null) ...[
+                          const SizedBox(height: 7),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TicketWorkerChip(
+                              key: Key('shell.board.worker.${ticket.id}'),
+                              worker: ticket.worker!,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 9),
+                        Row(
+                          children: [
+                            Icon(
+                              FLucideIcons.gitBranch,
+                              size: 12.5,
+                              color: tokens.textTertiary,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(text: slug, style: monoMeta),
+                                    if (showScopeInline) ...[
+                                      TextSpan(text: ' · ', style: monoMuted),
+                                      TextSpan(text: scope, style: monoMuted),
+                                    ],
+                                  ],
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (prRef != null && prLink != null) ...[
+                          const SizedBox(height: 4),
+                          _BoardPrRefActions(
+                            keyPrefix: 'shell.board.pr.${ticket.id}',
+                            prRef: prRef,
+                            url: prLink.url,
+                            projectScope: ticket.project ?? scope,
+                            compact: false,
+                            monoMeta: monoMeta,
+                            monoMuted: monoMuted,
+                          ),
+                        ],
+                        if (ticket.dependsOn.isNotEmpty ||
+                            ticket.blocks.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Icon(
+                                FLucideIcons.link2,
+                                size: 12.5,
+                                color: tokens.textTertiary,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  [
+                                    if (ticket.dependsOn.isNotEmpty)
+                                      '等待 ${ticket.dependsOn.length}',
+                                    if (ticket.blocks.isNotEmpty)
+                                      '阻塞 ${ticket.blocks.length}',
+                                  ].join(' · '),
+                                  style: monoMuted,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (showTokens && ticket.usageSummary != null) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            key: Key('shell.board.tokens.${ticket.id}'),
+                            children: [
+                              Icon(
+                                FLucideIcons.coins,
+                                size: 12,
+                                color: tokens.textTertiary,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  formatTicketUsagePill(ticket.usageSummary!),
+                                  style: monoMuted,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Container(
+                    height: 1,
+                    color: highlightAlert
+                        ? tokens.alertDivider
+                        : tokens.hairline,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
+                    child: Row(
+                      children: [
+                        if (status.spinning) ...[
+                          _CompactWorkingSpinner(color: status.color),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(
+                          child: Text(
+                            status.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: status.color,
+                              height: 1.3,
+                            ),
+                          ),
+                        ),
+                        if (onSnooze != null) ...[
+                          const SizedBox(width: 6),
+                          EditorialSnoozeMenu(
+                            triggerKey: Key(
+                              'shell.ticketTile.snoozeTrigger.${ticket.id}',
+                            ),
+                            key4h: Key(
+                              'shell.ticketTile.snooze.4h.${ticket.id}',
+                            ),
+                            key1d: Key(
+                              'shell.ticketTile.snooze.1d.${ticket.id}',
+                            ),
+                            key3d: Key(
+                              'shell.ticketTile.snooze.3d.${ticket.id}',
+                            ),
+                            compact: true,
+                            onSnooze: onSnooze,
+                          ),
+                        ],
+                        if (hasRole) ...[
+                          const SizedBox(width: 6),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              RoleAvatar(
+                                roleName: ticket.role!,
+                                avatar: gov.avatarForRole(ticket.role),
+                                size: 18,
+                              ),
+                              const SizedBox(width: 4),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 112,
+                                ),
+                                child: Text(
+                                  ticket.role!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    color: tokens.textSecondary,
+                                    height: 1.2,
                                   ),
                                 ),
                               ),
-                            ),
+                            ],
                           ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1),
-                          child: hasRole
-                              ? RoleAvatar(
-                                  roleName: ticket.role!,
-                                  avatar: gov.avatarForRole(ticket.role),
-                                  size: 20,
-                                )
-                              : _FallbackCardIcon(tokens: tokens),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ExcludeSemantics(
-                            child: Text(
-                              ticket.displayTitle,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.typography.body.sm.copyWith(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                height: 1.35,
-                                color: tokens.textPrimary,
-                              ),
-                            ),
+                        ],
+                        if (ticket.isBacklog) ...[
+                          const SizedBox(width: 8),
+                          FButton(
+                            key: Key('shell.board.start.${ticket.id}'),
+                            variant: FButtonVariant.outline,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            onPress: onStartBacklog,
+                            child: const Text('立即开始'),
                           ),
-                        ),
-                      ],
-                    ),
-                    if (ticket.worker != null) ...[
-                      const SizedBox(height: 7),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TicketWorkerChip(
-                          key: Key('shell.board.worker.${ticket.id}'),
-                          worker: ticket.worker!,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 9),
-                    Row(
-                      children: [
-                        Icon(
-                          FLucideIcons.gitBranch,
-                          size: 12.5,
-                          color: tokens.textTertiary,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text.rich(
-                            TextSpan(
-                              children: [
-                                TextSpan(text: slug, style: monoMeta),
-                                if (showScopeInline) ...[
-                                  TextSpan(text: ' · ', style: monoMuted),
-                                  TextSpan(text: scope, style: monoMuted),
-                                ],
+                        ] else if (elapsed != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            elapsed,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w400,
+                              color: tokens.textTertiary,
+                              height: 1.2,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
                               ],
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
+                        ],
                       ],
                     ),
-                    if (prRef != null && prLink != null) ...[
-                      const SizedBox(height: 4),
-                      _BoardPrRefActions(
-                        keyPrefix: 'shell.board.pr.${ticket.id}',
-                        prRef: prRef,
-                        url: prLink.url,
-                        projectScope: ticket.project ?? scope,
-                        compact: false,
-                        monoMeta: monoMeta,
-                        monoMuted: monoMuted,
-                      ),
-                    ],
-                    if (ticket.dependsOn.isNotEmpty ||
-                        ticket.blocks.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Icon(
-                            FLucideIcons.link2,
-                            size: 12.5,
-                            color: tokens.textTertiary,
+                  ),
+                ],
+              ),
+              PositionedDirectional(
+                top: 6,
+                end: 6,
+                child: IgnorePointer(
+                  ignoring: !showCheckbox,
+                  child: ExcludeFocus(
+                    excluding: !showCheckbox,
+                    child: ExcludeSemantics(
+                      excluding: !showCheckbox,
+                      child: AnimatedOpacity(
+                        duration:
+                            FocusableInteractiveControl.transitionDuration(
+                              context,
+                            ),
+                        opacity: showCheckbox ? 1.0 : 0.0,
+                        child: FocusableInteractiveControl(
+                          key: Key('shell.board.card.checkbox.${ticket.id}'),
+                          onTap: onToggleSelect,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
                           ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              [
-                                if (ticket.dependsOn.isNotEmpty)
-                                  '等待 ${ticket.dependsOn.length}',
-                                if (ticket.blocks.isNotEmpty)
-                                  '阻塞 ${ticket.blocks.length}',
-                              ].join(' · '),
-                              style: monoMuted,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          selected: checked,
+                          checked: checked,
+                          semanticLabel: checked
+                              ? '取消选择 ${ticket.displayTitle}'
+                              : '选择 ${ticket.displayTitle}',
+                          onFocusChanged: (focused) =>
+                              setState(() => _checkboxFocused = focused),
+                          child: MinTargetBox(
+                            child: Container(
+                              width: 18,
+                              height: 18,
+                              decoration: BoxDecoration(
+                                color: checked
+                                    ? theme.colors.primary
+                                    : tokens.canvas,
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusXs,
+                                ),
+                                border: Border.all(
+                                  color: checked
+                                      ? theme.colors.primary
+                                      : tokens.borderFocus,
+                                ),
+                                boxShadow: tokens.cardShadow,
+                              ),
+                              alignment: Alignment.center,
+                              child: checked
+                                  ? Icon(
+                                      FLucideIcons.check,
+                                      size: 12,
+                                      color: theme.colors.primaryForeground,
+                                    )
+                                  : null,
                             ),
                           ),
-                        ],
-                      ),
-                    ],
-                    if (showTokens && ticket.usageSummary != null) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        key: Key('shell.board.tokens.${ticket.id}'),
-                        children: [
-                          Icon(
-                            FLucideIcons.coins,
-                            size: 12,
-                            color: tokens.textTertiary,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              formatTicketUsagePill(ticket.usageSummary!),
-                              style: monoMuted,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              Container(
-                height: 1,
-                color: highlightAlert ? tokens.alertDivider : tokens.hairline,
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
-                child: Row(
-                  children: [
-                    if (status.spinning) ...[
-                      _CompactWorkingSpinner(color: status.color),
-                      const SizedBox(width: 6),
-                    ],
-                    Expanded(
-                      child: Text(
-                        status.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                          color: status.color,
-                          height: 1.3,
                         ),
                       ),
                     ),
-                    if (onSnooze != null) ...[
-                      const SizedBox(width: 6),
-                      EditorialSnoozeMenu(
-                        triggerKey: Key(
-                          'shell.ticketTile.snoozeTrigger.${ticket.id}',
-                        ),
-                        key4h: Key('shell.ticketTile.snooze.4h.${ticket.id}'),
-                        key1d: Key('shell.ticketTile.snooze.1d.${ticket.id}'),
-                        key3d: Key('shell.ticketTile.snooze.3d.${ticket.id}'),
-                        compact: true,
-                        onSnooze: onSnooze,
-                      ),
-                    ],
-                    if (ticket.isBacklog) ...[
-                      const SizedBox(width: 8),
-                      FButton(
-                        key: Key('shell.board.start.${ticket.id}'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: onStartBacklog,
-                        child: const Text('立即开始'),
-                      ),
-                    ] else if (elapsed != null) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        elapsed,
-                        style: monoMuted.copyWith(
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
               ),
             ],
