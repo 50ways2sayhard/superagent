@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +11,7 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/app_icon_button.dart';
+import 'package:superagent_gui/core/widgets/completion_popup.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
@@ -245,6 +245,7 @@ void main() {
         final executed = <int>[];
         final started = <int>[];
         final cited = <String>[];
+        final opened = <int>[];
         var openedAll = 0;
 
         await tester.pumpWidget(
@@ -252,7 +253,7 @@ void main() {
             ActivePlansComposerStrip(
               plans: PlansState(plans: _samplePlans()),
               onCitePlan: cited.add,
-              onOpenPlan: (_) {},
+              onOpenPlan: opened.add,
               onOpenAllPlans: () => openedAll++,
               onAcceptPlan: accepted.add,
               onExecutePlan: executed.add,
@@ -337,7 +338,23 @@ void main() {
           findsNothing,
         );
 
-        // 5. View all ("查看全部")
+        // 5. Card body tap ("onOpenPlan")
+        await openPopover();
+        await tester.tap(
+          find.byKey(
+            const Key(
+              'shell.composer.activePlan.mobile-composer-layout-optimization',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(opened, [1]);
+        expect(
+          find.byKey(const Key('shell.composer.activePlans.popover')),
+          findsNothing,
+        );
+
+        // 6. View all ("查看全部")
         await openPopover();
         await tester.tap(
           find.byKey(const Key('shell.composer.activePlans.more')),
@@ -349,6 +366,181 @@ void main() {
           findsNothing,
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Escape closes active plans popover and restores focus to toggle pill',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            ActivePlansComposerStrip(
+              plans: PlansState(plans: _samplePlans()),
+              onCitePlan: (_) {},
+              onOpenPlan: (_) {},
+              onOpenAllPlans: () {},
+              onAcceptPlan: (_) {},
+              onExecutePlan: (_) {},
+              onStartBacklog: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final toggleFinder = find.byKey(
+          const Key('shell.composer.activePlans.toggle'),
+        );
+        await tester.tap(toggleFinder);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.activePlans.popover')),
+          findsOneWidget,
+        );
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.activePlans.popover')),
+          findsNothing,
+        );
+        final primaryFocus = FocusManager.instance.primaryFocus;
+        expect(primaryFocus, isNotNull);
+        expect(primaryFocus?.debugLabel, 'activePlansToggle');
+      },
+    );
+
+    testWidgets(
+      'resizing from narrow (<480px) to wide (>=480px) dismisses open popover and shows inline strip',
+      (tester) async {
+        tester.view.physicalSize = const Size(640, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final widthNotifier = ValueNotifier<double>(390);
+        addTearDown(widthNotifier.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            ValueListenableBuilder<double>(
+              valueListenable: widthNotifier,
+              builder: (context, width, _) => SizedBox(
+                width: width,
+                child: ActivePlansComposerStrip(
+                  plans: PlansState(plans: _samplePlans()),
+                  onCitePlan: (_) {},
+                  onOpenPlan: (_) {},
+                  onOpenAllPlans: () {},
+                  onAcceptPlan: (_) {},
+                  onExecutePlan: (_) {},
+                  onStartBacklog: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.composer.activePlans.toggle')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.activePlans.popover')),
+          findsOneWidget,
+        );
+
+        widthNotifier.value = 520;
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const Key('shell.composer.activePlans.popover')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(
+            const Key(
+              'shell.composer.activePlan.mobile-composer-layout-optimization',
+            ),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'pendingQuestions > 0 with long action label and large text scale does not overflow on ultra-narrow width',
+      (tester) async {
+        tester.view.physicalSize = const Size(240, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        const plan = PlanDetailView(
+          id: 9,
+          slug: 'pending-q-long-action',
+          title: '超窄屏和大字号下验证待你回答徽章与执行剩余步骤不溢出',
+          status: PlanStatus.executing,
+          stepCount: 5,
+          expandedStepCount: 2,
+          completedTaskCount: 1,
+          totalTaskCount: 4,
+          updatedAt: 5000,
+        );
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(240, 844),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: _wrapApp(
+              ActivePlansComposerStrip(
+                plans: const PlansState(
+                  plans: [plan],
+                  pendingHumanQuestionCounts: {9: 2},
+                ),
+                onCitePlan: (_) {},
+                onOpenPlan: (_) {},
+                onOpenAllPlans: () {},
+                onAcceptPlan: (_) {},
+                onExecutePlan: (_) {},
+                onStartBacklog: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(
+          find.byKey(const Key('shell.composer.activePlans.toggle')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final popoverFinder = find.byKey(
+          const Key('shell.composer.activePlans.popover'),
+        );
+        expect(popoverFinder, findsOneWidget);
+        // Clamped to maxWidth - 28 (212px) instead of forcing a 240px floor.
+        expect(tester.getSize(popoverFinder).width, lessThanOrEqualTo(212.0));
+
+        final badgeFinder = find.byKey(
+          const Key(
+            'shell.composer.activePlan.pendingQuestion.pending-q-long-action',
+          ),
+        );
+        expect(badgeFinder, findsOneWidget);
+        expect(
+          find.ancestor(of: badgeFinder, matching: find.byType(Flexible)),
+          findsWidgets,
+        );
+        expect(find.text('执行剩余步骤'), findsOneWidget);
       },
     );
 
@@ -747,6 +939,7 @@ void main() {
           final controller = WorkbenchComposerController();
           controller.selectReplyTarget(
             const ComposerReplyTarget(
+              jumpTargetId: 'msg-42',
               planId: 1,
               author: 'Architect',
               preview: 'Theme verification preview',
@@ -794,20 +987,41 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          // Summary pill uses tokens.softCard + tokens.borderSubtle.
+          // Summary pill uses tokens.softCard + tokens.active on hover (distinct in dark & light).
+          final toggleFinder = find.byKey(
+            const Key('shell.composer.activePlans.toggle'),
+          );
           final pillContainer = tester.widget<AnimatedContainer>(
             find.descendant(
-              of: find.byKey(const Key('shell.composer.activePlans.toggle')),
+              of: toggleFinder,
               matching: find.byType(AnimatedContainer),
             ),
           );
           final pillDecoration = pillContainer.decoration! as BoxDecoration;
           expect(pillDecoration.color, tokens.softCard);
 
-          // Reply header uses tokens.softCard and plan badge uses tokens.hover.
-          final replyBar = tester.widget<AnimatedContainer>(
-            find.byKey(const Key('shell.composerReplyBar')),
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
           );
+          await mouse.addPointer(location: tester.getCenter(toggleFinder));
+          await tester.pumpAndSettle();
+          final hoveredPill = tester.widget<AnimatedContainer>(
+            find.descendant(
+              of: toggleFinder,
+              matching: find.byType(AnimatedContainer),
+            ),
+          );
+          expect(
+            (hoveredPill.decoration! as BoxDecoration).color,
+            tokens.active,
+          );
+          expect(tokens.active, isNot(tokens.softCard));
+
+          // Reply header uses tokens.softCard (tokens.active on hover) and plan badge uses tokens.elevated.
+          final replyBarFinder = find.byKey(
+            const Key('shell.composerReplyBar'),
+          );
+          final replyBar = tester.widget<AnimatedContainer>(replyBarFinder);
           expect(
             (replyBar.decoration! as BoxDecoration).color,
             tokens.softCard,
@@ -815,17 +1029,79 @@ void main() {
           final replyBadge = tester.widget<Container>(
             find.byKey(const Key('shell.composerReplyPlanBadge')),
           );
-          expect((replyBadge.decoration! as BoxDecoration).color, tokens.hover);
+          final replyBadgeDeco = replyBadge.decoration! as BoxDecoration;
+          expect(replyBadgeDeco.color, tokens.elevated);
+          expect(replyBadgeDeco.color, isNot(tokens.softCard));
 
-          // Open popover and verify zero overflow in both themes.
-          await tester.tap(
-            find.byKey(const Key('shell.composer.activePlans.toggle')),
+          await mouse.moveTo(
+            tester.getTopLeft(replyBarFinder) + const Offset(24, 14),
           );
           await tester.pumpAndSettle();
-          expect(
-            find.byKey(const Key('shell.composer.activePlans.popover')),
-            findsOneWidget,
+          final hoveredReplyBar = tester.widget<AnimatedContainer>(
+            replyBarFinder,
           );
+          expect(
+            (hoveredReplyBar.decoration! as BoxDecoration).color,
+            tokens.active,
+          );
+
+          // Open popover and verify CompletionPopupColors dividers & hover fills in both themes.
+          await tester.tap(toggleFinder);
+          await tester.pumpAndSettle();
+          final popoverFinder = find.byKey(
+            const Key('shell.composer.activePlans.popover'),
+          );
+          expect(popoverFinder, findsOneWidget);
+
+          final popoverElement = tester.element(popoverFinder);
+          final popupColors = CompletionPopupColors.of(popoverElement);
+          final expectedDivider = brightness == Brightness.dark
+              ? tokens.borderSubtle
+              : tokens.hairline;
+          expect(popupColors.divider, expectedDivider);
+
+          final headerDivider = tester.widget<Container>(
+            find.byKey(
+              const Key('shell.composer.activePlans.popoverHeaderDivider'),
+            ),
+          );
+          expect(headerDivider.color, popupColors.divider);
+
+          final rowDivider = tester.widget<Container>(
+            find.byKey(
+              const Key('shell.composer.activePlans.popoverDivider.1'),
+            ),
+          );
+          expect(rowDivider.color, popupColors.divider);
+
+          final cardInkWell = tester.widget<InkWell>(
+            find.byKey(
+              const Key(
+                'shell.composer.activePlan.mobile-composer-layout-optimization',
+              ),
+            ),
+          );
+          expect(cardInkWell.hoverColor, popupColors.hoverFill);
+          if (brightness == Brightness.dark) {
+            expect(popupColors.divider, isNot(tokens.hairline));
+            expect(popupColors.hoverFill, isNot(tokens.hover));
+          }
+
+          // Hover "查看全部" and verify it uses popupColors.hoverFill.
+          final moreFinder = find.byKey(
+            const Key('shell.composer.activePlans.more'),
+          );
+          await mouse.moveTo(tester.getCenter(moreFinder));
+          await tester.pumpAndSettle();
+          final moreContainer = tester.widget<Container>(
+            find.descendant(of: moreFinder, matching: find.byType(Container)),
+          );
+          expect(
+            (moreContainer.decoration! as BoxDecoration).color,
+            popupColors.hoverFill,
+          );
+
+          await mouse.removePointer();
           expect(tester.takeException(), isNull);
 
           controller.dispose();

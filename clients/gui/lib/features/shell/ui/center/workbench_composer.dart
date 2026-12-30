@@ -3303,7 +3303,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
       curve: Curves.easeOut,
       padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
       decoration: BoxDecoration(
-        color: activeHover ? tokens.hover : tokens.softCard,
+        color: activeHover ? tokens.active : tokens.softCard,
         border: Border(bottom: BorderSide(color: tokens.hairline)),
       ),
       child: Row(
@@ -3326,11 +3326,11 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
                     vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: tokens.hover,
+                    color: tokens.elevated,
                     borderRadius: BorderRadius.circular(
                       AppVisualTokens.radiusXs,
                     ),
-                    border: Border.all(color: tokens.hairline),
+                    border: Border.all(color: tokens.borderSubtle),
                   ),
                   child: Text(
                     target.planSlug != null && target.planSlug!.isNotEmpty

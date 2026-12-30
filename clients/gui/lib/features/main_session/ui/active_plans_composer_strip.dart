@@ -8,6 +8,7 @@ import '../../../core/models/hub_models.dart';
 import '../../plans/state/plans_bloc.dart';
 import '../../../core/widgets/animated_disclosure.dart';
 import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/completion_popup.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -56,7 +57,9 @@ class _ActivePlansComposerStripState extends State<ActivePlansComposerStrip>
     with SingleTickerProviderStateMixin {
   bool _expanded = true;
   late final FPopoverController _popoverController;
+  final FocusNode _toggleFocusNode = FocusNode(debugLabel: 'activePlansToggle');
   bool _popoverOpen = false;
+  bool _isNarrowLayout = false;
 
   @override
   void initState() {
@@ -80,6 +83,7 @@ class _ActivePlansComposerStripState extends State<ActivePlansComposerStrip>
     widget.dismissPopoverSignal?.removeListener(_onDismissPopoverSignal);
     _popoverController.removeListener(_onPopoverChanged);
     _popoverController.dispose();
+    _toggleFocusNode.dispose();
     super.dispose();
   }
 
@@ -127,286 +131,304 @@ class _ActivePlansComposerStripState extends State<ActivePlansComposerStrip>
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth <
-            ActivePlansComposerStrip.narrowPopoverBreakpoint) {
-          return _buildNarrowSummaryPill(
-            context: context,
-            tokens: tokens,
-            maxWidth: constraints.maxWidth,
-            activeCount: active.length,
-            attentionCount: attentionCount,
-            visible: visible,
-            overflowCount: overflowCount,
-          );
-        }
-        if (_popoverController.status.isForwardOrCompleted) {
+        final isNarrow =
+            constraints.maxWidth <
+            ActivePlansComposerStrip.narrowPopoverBreakpoint;
+        _isNarrowLayout = isNarrow;
+        if (!isNarrow && _popoverController.status.isForwardOrCompleted) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _hidePopover();
+            if (mounted && !_isNarrowLayout) _hidePopover();
           });
         }
-        return _buildWideInlineStrip(
-          context: context,
-          tokens: tokens,
-          activeCount: active.length,
-          attentionCount: attentionCount,
-          visible: visible,
-          overflowCount: overflowCount,
+        final popoverWidth = (constraints.maxWidth - 28).clamp(0.0, 452.0);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+          child: FPopover(
+            control: FPopoverControl.managed(controller: _popoverController),
+            childFocusNode: _toggleFocusNode,
+            autofocus: true,
+            popoverAnchor: Alignment.bottomCenter,
+            childAnchor: Alignment.topCenter,
+            spacing: const FPortalSpacing(8),
+            hideRegion: FPopoverHideRegion.excludeChild,
+            style: .delta(
+              decoration: .value(
+                BoxDecoration(
+                  color: tokens.elevated,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+                  border: Border.all(color: tokens.borderSubtle),
+                  boxShadow: tokens.popoverShadow,
+                ),
+              ),
+            ),
+            popoverBuilder: (popoverContext, controller) =>
+                _buildPopoverContent(
+                  popoverContext: popoverContext,
+                  controller: controller,
+                  popoverWidth: popoverWidth,
+                  visible: visible,
+                  overflowCount: overflowCount,
+                ),
+            child: isNarrow
+                ? _buildNarrowSummaryPill(
+                    context: context,
+                    tokens: tokens,
+                    activeCount: active.length,
+                    attentionCount: attentionCount,
+                  )
+                : _buildWideInlineStrip(
+                    context: context,
+                    tokens: tokens,
+                    activeCount: active.length,
+                    attentionCount: attentionCount,
+                    visible: visible,
+                    overflowCount: overflowCount,
+                  ),
+          ),
         );
       },
+    );
+  }
+
+  Widget _buildPopoverContent({
+    required BuildContext popoverContext,
+    required FPopoverController controller,
+    required double popoverWidth,
+    required List<PlanSummary> visible,
+    required int overflowCount,
+  }) {
+    final popoverTokens = popoverContext.visualTokens;
+    final popupColors = CompletionPopupColors.of(popoverContext);
+    return SizedBox(
+      key: const Key('shell.composer.activePlans.popover'),
+      width: popoverWidth,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '进行中计划',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: popoverTokens.textPrimary,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                    if (overflowCount > 0) ...[
+                      const SizedBox(width: 8),
+                      CompactInteractiveChip(
+                        key: const Key('shell.composer.activePlans.more'),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
+                        semanticLabel: '查看全部进行中计划',
+                        onTap: () {
+                          unawaited(controller.hide());
+                          widget.onOpenAllPlans();
+                        },
+                        builder: (context, hovered, _) => Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: hovered
+                                ? popupColors.hoverFill
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '查看全部',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: popoverTokens.textSecondary,
+                                  height: 1.2,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                FLucideIcons.chevronRight,
+                                size: 13,
+                                color: popoverTokens.textTertiary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                key: const Key(
+                  'shell.composer.activePlans.popoverHeaderDivider',
+                ),
+                height: 1,
+                color: popupColors.divider,
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < visible.length; i++) ...[
+                        if (i > 0)
+                          Container(
+                            key: Key(
+                              'shell.composer.activePlans.popoverDivider.$i',
+                            ),
+                            height: 1,
+                            color: popupColors.divider,
+                          ),
+                        _ActivePlanPopoverCard(
+                          plan: visible[i],
+                          mutating: widget.plans.mutating,
+                          pendingQuestions: widget.plans
+                              .pendingHumanQuestionsFor(visible[i].id),
+                          onOpen: () {
+                            unawaited(controller.hide());
+                            widget.onOpenPlan(visible[i].id);
+                          },
+                          onCite: () {
+                            unawaited(controller.hide());
+                            widget.onCitePlan(visible[i].slug);
+                          },
+                          onAccept: () {
+                            unawaited(controller.hide());
+                            widget.onAcceptPlan(visible[i].id);
+                          },
+                          onExecute: () {
+                            unawaited(controller.hide());
+                            widget.onExecutePlan(visible[i].id);
+                          },
+                          onStartBacklog: () {
+                            unawaited(controller.hide());
+                            widget.onStartBacklog(visible[i].id);
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
   Widget _buildNarrowSummaryPill({
     required BuildContext context,
     required AppVisualTokens tokens,
-    required double maxWidth,
     required int activeCount,
     required int attentionCount,
-    required List<PlanSummary> visible,
-    required int overflowCount,
   }) {
-    final popoverWidth = (maxWidth - 28).clamp(240.0, 452.0);
     final pillRadius = BorderRadius.circular(AppVisualTokens.radiusFull);
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
-      child: KeyedSubtree(
-        key: const Key('shell.composer.activePlans'),
-        child: FPopover(
-          control: FPopoverControl.managed(controller: _popoverController),
-          popoverAnchor: Alignment.bottomCenter,
-          childAnchor: Alignment.topCenter,
-          spacing: const FPortalSpacing(8),
-          hideRegion: FPopoverHideRegion.excludeChild,
-          style: .delta(
-            decoration: .value(
-              BoxDecoration(
-                color: tokens.elevated,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-                boxShadow: tokens.popoverShadow,
-              ),
-            ),
+    return KeyedSubtree(
+      key: const Key('shell.composer.activePlans'),
+      child: FocusableInteractiveControl(
+        key: const Key('shell.composer.activePlans.toggle'),
+        focusNode: _toggleFocusNode,
+        button: true,
+        expanded: _popoverOpen,
+        semanticLabel: attentionCount > 0
+            ? '进行中计划 · $activeCount，$attentionCount 待处理'
+            : '进行中计划 · $activeCount',
+        borderRadius: pillRadius,
+        onTap: () => unawaited(_popoverController.toggle()),
+        builder: (context, hovered, _) => AnimatedContainer(
+          duration: FocusableInteractiveControl.transitionDuration(context),
+          constraints: const BoxConstraints(minHeight: 36),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: hovered ? tokens.active : tokens.softCard,
+            borderRadius: pillRadius,
+            border: Border.all(color: tokens.borderSubtle),
           ),
-          popoverBuilder: (popoverContext, controller) {
-            final popoverTokens = popoverContext.visualTokens;
-            return SizedBox(
-              key: const Key('shell.composer.activePlans.popover'),
-              width: popoverWidth,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '进行中计划',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: popoverTokens.textPrimary,
-                                  height: 1.2,
-                                ),
-                              ),
-                            ),
-                            if (overflowCount > 0) ...[
-                              const SizedBox(width: 8),
-                              CompactInteractiveChip(
-                                key: const Key(
-                                  'shell.composer.activePlans.more',
-                                ),
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusXs,
-                                ),
-                                semanticLabel: '查看全部进行中计划',
-                                onTap: () {
-                                  unawaited(controller.hide());
-                                  widget.onOpenAllPlans();
-                                },
-                                builder: (context, hovered, _) => Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: hovered
-                                        ? popoverTokens.hover
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(
-                                      AppVisualTokens.radiusXs,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        '查看全部',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w500,
-                                          color: popoverTokens.textSecondary,
-                                          height: 1.2,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 2),
-                                      Icon(
-                                        FLucideIcons.chevronRight,
-                                        size: 13,
-                                        color: popoverTokens.textTertiary,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ],
+          child: Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '进行中计划 · $activeCount',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.textPrimary,
+                          height: 1.2,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
-                      Container(height: 1, color: popoverTokens.hairline),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 320),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (var i = 0; i < visible.length; i++) ...[
-                                if (i > 0)
-                                  Container(
-                                    height: 1,
-                                    color: popoverTokens.hairline,
-                                  ),
-                                _ActivePlanPopoverCard(
-                                  plan: visible[i],
-                                  mutating: widget.plans.mutating,
-                                  pendingQuestions: widget.plans
-                                      .pendingHumanQuestionsFor(visible[i].id),
-                                  onOpen: () {
-                                    unawaited(controller.hide());
-                                    widget.onOpenPlan(visible[i].id);
-                                  },
-                                  onCite: () {
-                                    unawaited(controller.hide());
-                                    widget.onCitePlan(visible[i].slug);
-                                  },
-                                  onAccept: () {
-                                    unawaited(controller.hide());
-                                    widget.onAcceptPlan(visible[i].id);
-                                  },
-                                  onExecute: () {
-                                    unawaited(controller.hide());
-                                    widget.onExecutePlan(visible[i].id);
-                                  },
-                                  onStartBacklog: () {
-                                    unawaited(controller.hide());
-                                    widget.onStartBacklog(visible[i].id);
-                                  },
-                                ),
-                              ],
-                            ],
+                    ),
+                    if (attentionCount > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: tokens.statusAttention,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          '$attentionCount 待处理',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.textSecondary,
+                            height: 1.2,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                       ),
                     ],
-                  ),
+                  ],
                 ),
               ),
-            );
-          },
-          child: FocusableInteractiveControl(
-            key: const Key('shell.composer.activePlans.toggle'),
-            button: true,
-            expanded: _popoverOpen,
-            semanticLabel: attentionCount > 0
-                ? '进行中计划 · $activeCount，$attentionCount 待处理'
-                : '进行中计划 · $activeCount',
-            borderRadius: pillRadius,
-            onTap: () => unawaited(_popoverController.toggle()),
-            builder: (context, hovered, _) => AnimatedContainer(
-              duration: FocusableInteractiveControl.transitionDuration(context),
-              constraints: const BoxConstraints(minHeight: 36),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: hovered ? tokens.hover : tokens.softCard,
-                borderRadius: pillRadius,
-                border: Border.all(color: tokens.borderSubtle),
+              const SizedBox(width: 8),
+              AnimatedRotation(
+                turns: _popoverOpen ? 0.5 : 0.0,
+                duration: FocusableInteractiveControl.transitionDuration(
+                  context,
+                ),
+                child: Icon(
+                  FLucideIcons.chevronUp,
+                  size: 15,
+                  color: tokens.textTertiary,
+                ),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            '进行中计划 · $activeCount',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: tokens.textPrimary,
-                              height: 1.2,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (attentionCount > 0) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            width: 6,
-                            height: 6,
-                            decoration: BoxDecoration(
-                              color: tokens.statusAttention,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              '$attentionCount 待处理',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                color: tokens.textSecondary,
-                                height: 1.2,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  AnimatedRotation(
-                    turns: _popoverOpen ? 0.5 : 0.0,
-                    duration: FocusableInteractiveControl.transitionDuration(
-                      context,
-                    ),
-                    child: Icon(
-                      FLucideIcons.chevronUp,
-                      size: 15,
-                      color: tokens.textTertiary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            ],
           ),
         ),
       ),
@@ -421,181 +443,178 @@ class _ActivePlansComposerStripState extends State<ActivePlansComposerStrip>
     required List<PlanSummary> visible,
     required int overflowCount,
   }) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
-      child: Material(
-        // Keep this Material as the nearest ancestor of rows so ink hover/ripple
-        // stays clipped inside the rounded card corners.
-        color: tokens.softCard,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-          side: BorderSide(color: tokens.hairline),
-        ),
-        child: Column(
-          key: const Key('shell.composer.activePlans'),
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(6, 4, 6, _expanded ? 2 : 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FocusableInteractiveControl(
-                      key: const Key('shell.composer.activePlans.toggle'),
-                      button: true,
-                      expanded: _expanded,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusSm,
+    return Material(
+      // Keep this Material as the nearest ancestor of rows so ink hover/ripple
+      // stays clipped inside the rounded card corners.
+      color: tokens.softCard,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+        side: BorderSide(color: tokens.hairline),
+      ),
+      child: Column(
+        key: const Key('shell.composer.activePlans'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(6, 4, 6, _expanded ? 2 : 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: FocusableInteractiveControl(
+                    key: const Key('shell.composer.activePlans.toggle'),
+                    button: true,
+                    expanded: _expanded,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
+                    ),
+                    onTap: () => setState(() => _expanded = !_expanded),
+                    builder: (context, hovered, _) => Container(
+                      decoration: BoxDecoration(
+                        color: hovered ? tokens.active : Colors.transparent,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusSm,
+                        ),
                       ),
-                      onTap: () => setState(() => _expanded = !_expanded),
-                      builder: (context, hovered, _) => Container(
-                        decoration: BoxDecoration(
-                          color: hovered ? tokens.active : Colors.transparent,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusSm,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        children: [
+                          AnimatedDisclosureChevron(
+                            expanded: _expanded,
+                            size: 13,
+                            color: tokens.textTertiary,
                           ),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          children: [
-                            AnimatedDisclosureChevron(
-                              expanded: _expanded,
-                              size: 13,
+                          const SizedBox(width: 5),
+                          Text(
+                            '进行中计划',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: tokens.textSecondary,
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '$activeCount',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
                               color: tokens.textTertiary,
+                              height: 1.2,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
-                            const SizedBox(width: 5),
-                            Text(
-                              '进行中计划',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                color: tokens.textSecondary,
-                                height: 1.2,
+                          ),
+                          if (attentionCount > 0) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              width: 5.5,
+                              height: 5.5,
+                              decoration: BoxDecoration(
+                                color: tokens.statusAttention,
+                                shape: BoxShape.circle,
                               ),
                             ),
-                            const SizedBox(width: 5),
-                            Text(
-                              '$activeCount',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                                color: tokens.textTertiary,
-                                height: 1.2,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            if (attentionCount > 0) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                width: 5.5,
-                                height: 5.5,
-                                decoration: BoxDecoration(
-                                  color: tokens.statusAttention,
-                                  shape: BoxShape.circle,
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                '$attentionCount 待处理',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: tokens.textTertiary,
+                                  height: 1.2,
                                 ),
                               ),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  '$attentionCount 待处理',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                    color: tokens.textTertiary,
-                                    height: 1.2,
-                                  ),
-                                ),
-                              ),
-                            ],
+                            ),
                           ],
-                        ),
+                        ],
                       ),
                     ),
                   ),
-                  if (overflowCount > 0) ...[
-                    const SizedBox(width: 6),
-                    CompactInteractiveChip(
-                      key: const Key('shell.composer.activePlans.more'),
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
+                ),
+                if (overflowCount > 0) ...[
+                  const SizedBox(width: 6),
+                  CompactInteractiveChip(
+                    key: const Key('shell.composer.activePlans.more'),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusXs,
+                    ),
+                    semanticLabel: '还有 $overflowCount 个进行中计划 · 查看全部',
+                    onTap: widget.onOpenAllPlans,
+                    builder: (context, hovered, _) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
                       ),
-                      semanticLabel: '还有 $overflowCount 个进行中计划 · 查看全部',
-                      onTap: widget.onOpenAllPlans,
-                      builder: (context, hovered, _) => Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
+                      decoration: BoxDecoration(
+                        color: hovered ? tokens.active : Colors.transparent,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
                         ),
-                        decoration: BoxDecoration(
-                          color: hovered ? tokens.active : Colors.transparent,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusXs,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '还有 $overflowCount 个进行中计划 · 查看全部',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: tokens.textTertiary,
-                                height: 1.2,
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                            Icon(
-                              FLucideIcons.chevronRight,
-                              size: 12,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '还有 $overflowCount 个进行中计划 · 查看全部',
+                            style: TextStyle(
+                              fontSize: 11,
                               color: tokens.textTertiary,
+                              height: 1.2,
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            FLucideIcons.chevronRight,
+                            size: 12,
+                            color: tokens.textTertiary,
+                          ),
+                        ],
                       ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          AnimatedDisclosure(
+            expanded: _expanded,
+            builder: (_) => Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < visible.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 2),
+                    _ActivePlanRow(
+                      plan: visible[i],
+                      mutating: widget.plans.mutating,
+                      pendingQuestions: widget.plans.pendingHumanQuestionsFor(
+                        visible[i].id,
+                      ),
+                      onOpen: () => widget.onOpenPlan(visible[i].id),
+                      onCite: () => widget.onCitePlan(visible[i].slug),
+                      onAccept: () => widget.onAcceptPlan(visible[i].id),
+                      onExecute: () => widget.onExecutePlan(visible[i].id),
+                      onStartBacklog: () =>
+                          widget.onStartBacklog(visible[i].id),
                     ),
                   ],
                 ],
               ),
             ),
-            AnimatedDisclosure(
-              expanded: _expanded,
-              builder: (_) => Padding(
-                padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < visible.length; i++) ...[
-                      if (i > 0) const SizedBox(height: 2),
-                      _ActivePlanRow(
-                        plan: visible[i],
-                        mutating: widget.plans.mutating,
-                        pendingQuestions: widget.plans.pendingHumanQuestionsFor(
-                          visible[i].id,
-                        ),
-                        onOpen: () => widget.onOpenPlan(visible[i].id),
-                        onCite: () => widget.onCitePlan(visible[i].slug),
-                        onAccept: () => widget.onAcceptPlan(visible[i].id),
-                        onExecute: () => widget.onExecutePlan(visible[i].id),
-                        onStartBacklog: () =>
-                            widget.onStartBacklog(visible[i].id),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -628,6 +647,7 @@ class _ActivePlanPopoverCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
+    final popupColors = CompletionPopupColors.of(context);
     final tone = planSummaryStatusTone(plan);
     final statusColors = statusToneColors(tone, tokens);
     final progressText = plan.totalTaskCount > 0
@@ -662,7 +682,7 @@ class _ActivePlanPopoverCard extends StatelessWidget {
 
     return InkWell(
       key: Key('shell.composer.activePlan.${plan.slug}'),
-      hoverColor: tokens.hover,
+      hoverColor: popupColors.hoverFill,
       onTap: onOpen,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -698,35 +718,43 @@ class _ActivePlanPopoverCard extends StatelessWidget {
             const SizedBox(height: 6),
             Padding(
               padding: const EdgeInsets.only(left: 22),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Row(
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         if (pendingQuestions > 0) ...[
-                          Container(
-                            key: Key(
-                              'shell.composer.activePlan.pendingQuestion.${plan.slug}',
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.dangerSurface,
-                              borderRadius: BorderRadius.circular(
-                                AppVisualTokens.radiusXs,
+                          Flexible(
+                            child: Container(
+                              key: Key(
+                                'shell.composer.activePlan.pendingQuestion.${plan.slug}',
                               ),
-                            ),
-                            child: Text(
-                              '待你回答',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                height: 1.2,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.dangerText,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.dangerSurface,
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusXs,
+                                ),
+                              ),
+                              child: Text(
+                                '待你回答',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w600,
+                                  color: tokens.dangerText,
+                                ),
                               ),
                             ),
                           ),
@@ -766,41 +794,47 @@ class _ActivePlanPopoverCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  AppIconButton.compact(
-                    key: Key('shell.composer.activePlan.cite.${plan.slug}'),
-                    semanticLabel: '在输入框引用 @plan:${plan.slug}',
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusXs,
-                    ),
-                    constraints: const BoxConstraints.tightFor(
-                      width: 24,
-                      height: 24,
-                    ),
-                    padding: EdgeInsets.zero,
-                    onPress: onCite,
-                    child: Icon(
-                      FLucideIcons.atSign,
-                      size: 13,
-                      color: tokens.textTertiary,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  if (actionWidget != null)
-                    actionWidget
-                  else
-                    SizedBox(
-                      width: 18,
-                      child: Center(
-                        child: Icon(
-                          FLucideIcons.chevronRight,
-                          size: 13.5,
-                          color: tokens.textTertiary,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AppIconButton.compact(
+                          key: Key(
+                            'shell.composer.activePlan.cite.${plan.slug}',
+                          ),
+                          semanticLabel: '在输入框引用 @plan:${plan.slug}',
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusXs,
+                          ),
+                          constraints: const BoxConstraints.tightFor(
+                            width: 24,
+                            height: 24,
+                          ),
+                          padding: EdgeInsets.zero,
+                          onPress: onCite,
+                          child: Icon(
+                            FLucideIcons.atSign,
+                            size: 13,
+                            color: tokens.textTertiary,
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 4),
+                        if (actionWidget != null)
+                          actionWidget
+                        else
+                          SizedBox(
+                            width: 18,
+                            child: Center(
+                              child: Icon(
+                                FLucideIcons.chevronRight,
+                                size: 13.5,
+                                color: tokens.textTertiary,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
