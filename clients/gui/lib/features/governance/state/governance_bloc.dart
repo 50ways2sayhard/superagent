@@ -30,6 +30,7 @@ class GovernanceState extends Equatable {
   final bool integrationsConfigurable;
   final List<ExternalWatchView> watches;
   final List<ScheduledWakeupView> wakeups;
+  final Set<String> cancellingWatchKeys;
   final String? testingIntegrationId;
   final IntegrationTestResultView? lastIntegrationTestResult;
   final List<LocalSkillSummaryView> skills;
@@ -73,6 +74,7 @@ class GovernanceState extends Equatable {
     this.integrationsConfigurable = false,
     this.watches = const [],
     this.wakeups = const [],
+    this.cancellingWatchKeys = const {},
     this.testingIntegrationId,
     this.lastIntegrationTestResult,
     this.skills = const [],
@@ -192,6 +194,7 @@ class GovernanceState extends Equatable {
     bool? integrationsConfigurable,
     List<ExternalWatchView>? watches,
     List<ScheduledWakeupView>? wakeups,
+    Set<String>? cancellingWatchKeys,
     String? testingIntegrationId,
     bool clearTestingIntegrationId = false,
     IntegrationTestResultView? lastIntegrationTestResult,
@@ -247,6 +250,7 @@ class GovernanceState extends Equatable {
           integrationsConfigurable ?? this.integrationsConfigurable,
       watches: watches ?? this.watches,
       wakeups: wakeups ?? this.wakeups,
+      cancellingWatchKeys: cancellingWatchKeys ?? this.cancellingWatchKeys,
       testingIntegrationId: clearTestingIntegrationId
           ? null
           : (testingIntegrationId ?? this.testingIntegrationId),
@@ -310,6 +314,7 @@ class GovernanceState extends Equatable {
     integrationsConfigurable,
     watches,
     wakeups,
+    cancellingWatchKeys,
     testingIntegrationId,
     lastIntegrationTestResult,
     skills,
@@ -2538,15 +2543,29 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    final key = watchCancelKey(kind: event.kind, id: event.id);
+    if (state.cancellingWatchKeys.contains(key)) return;
     final action = event.kind == 'wakeup' ? 'wakeup.cancel' : 'watch.cancel';
     final fallback = event.kind == 'wakeup' ? '取消复查失败' : '取消监听失败';
+    emit(
+      state.copyWith(
+        cancellingWatchKeys: {...state.cancellingWatchKeys, key},
+        clearSaveError: true,
+      ),
+    );
     try {
       await active.cancelWatch(id: event.id, kind: event.kind);
+      if (isClosed || !identical(_client, active)) return;
       final watchesRes = await _fetchWatchesSafe(active);
+      if (isClosed || !identical(_client, active)) return;
       emit(
         state.copyWith(
           watches: watchesRes.watches,
           wakeups: watchesRes.wakeups,
+          cancellingWatchKeys: {
+            for (final k in state.cancellingWatchKeys)
+              if (k != key) k,
+          },
           saveSuccessNonce: state.saveSuccessNonce + 1,
           lastSaveAction: action,
           lastSaveTargetId: event.id,
@@ -2555,9 +2574,14 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       );
       _connection.clearError();
     } catch (e) {
+      if (isClosed || !identical(_client, active)) return;
       final msg = formatHubError(e, fallbackPrefix: fallback);
       emit(
         state.copyWith(
+          cancellingWatchKeys: {
+            for (final k in state.cancellingWatchKeys)
+              if (k != key) k,
+          },
           saveError: msg,
           saveErrorNonce: state.saveErrorNonce + 1,
           lastSaveAction: action,
