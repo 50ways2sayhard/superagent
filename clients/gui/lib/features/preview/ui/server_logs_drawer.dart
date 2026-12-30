@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -264,8 +265,8 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
             label,
             style:
                 (mono
-                        ? TextStyle(
-                            fontFamily: widget.monoFontFamily ?? 'monospace',
+                        ? buildMonoTextStyle(
+                            fontFamilyOverride: widget.monoFontFamily,
                             fontSize: 11,
                           )
                         : theme.typography.body.xs.copyWith(fontSize: 11))
@@ -330,8 +331,8 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
 
   TextSpan _buildRichLogsSpan(AppVisualTokens tokens) {
     final fontSize = widget.monoFontSize.clamp(10.0, 13.0);
-    final baseStyle = TextStyle(
-      fontFamily: widget.monoFontFamily ?? 'monospace',
+    final baseStyle = buildMonoTextStyle(
+      fontFamilyOverride: widget.monoFontFamily,
       fontSize: fontSize,
       height: 1.5,
       color: tokens.textPrimary,
@@ -358,9 +359,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
           TextSpan(
             text: '$ts  ',
             style: TextStyle(
-              color: isErr
-                  ? tokens.dangerText.withValues(alpha: 0.8)
-                  : tokens.textTertiary,
+              color: isErr ? tokens.dangerText : tokens.textTertiary,
               backgroundColor: lineBg,
             ),
           ),
@@ -370,9 +369,7 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
         TextSpan(
           text: '[${entry.server}]  ',
           style: TextStyle(
-            color: isErr
-                ? tokens.dangerText.withValues(alpha: 0.85)
-                : tokens.textTertiary,
+            color: isErr ? tokens.dangerText : tokens.textTertiary,
             fontWeight: FontWeight.w600,
             backgroundColor: lineBg,
           ),
@@ -453,7 +450,9 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
                     color: hovered || focused
                         ? tokens.textSecondary
                         : tokens.borderSubtle,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusMicro,
+                    ),
                   ),
                 ),
               ),

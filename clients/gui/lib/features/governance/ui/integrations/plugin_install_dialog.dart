@@ -14,6 +14,7 @@ import '../../../../core/widgets/person_source_avatar.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 import 'plugin_logs_dialog.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 Future<PluginInstallResultView?> showPluginInstallDialog(BuildContext context) {
   final govBloc = context.read<GovernanceBloc>();
@@ -378,7 +379,7 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: tokens.statusWarning.withValues(alpha: 0.12),
+              color: tokens.statusWarningSurface,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             ),
             child: Text(
@@ -445,8 +446,8 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
                   const SizedBox(height: 2),
                   Text(
                     step.commandLine,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       color: tokens.textSecondary,
                     ),
                   ),
@@ -517,7 +518,7 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: result.ok
-                ? tokens.statusSuccess.withValues(alpha: 0.12)
+                ? tokens.statusSuccessSurface
                 : tokens.dangerSurface,
             borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           ),
@@ -538,7 +539,7 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
             decoration: BoxDecoration(
               color: selfCheck.ok
                   ? tokens.softCard
-                  : tokens.statusWarning.withValues(alpha: 0.12),
+                  : tokens.statusWarningSurface,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
               border: Border.all(color: tokens.borderSubtle),
             ),
@@ -572,8 +573,8 @@ class _PluginInstallDialogBodyState extends State<_PluginInstallDialogBody> {
               ),
               child: Text(
                 '${step.ok ? 'OK' : 'FAIL'} · ${step.label} (${step.durationMs}ms)',
-                style: theme.typography.body.xs.copyWith(
-                  fontFamily: 'monospace',
+                style: buildMonoTextStyle(
+                  base: theme.typography.body.xs,
                   color: step.ok ? tokens.textSecondary : tokens.dangerText,
                 ),
               ),
@@ -631,14 +632,10 @@ class _PrerequisitePreviewRow extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: ok
-            ? tokens.softCard
-            : tokens.statusWarning.withValues(alpha: 0.10),
+        color: ok ? tokens.softCard : tokens.statusWarningSurface,
         borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
         border: Border.all(
-          color: ok
-              ? tokens.borderSubtle
-              : tokens.statusWarning.withValues(alpha: 0.35),
+          color: ok ? tokens.borderSubtle : tokens.statusWarningBorder,
         ),
       ),
       child: Column(
@@ -664,8 +661,8 @@ class _PrerequisitePreviewRow extends StatelessWidget {
               if (versionParts.isNotEmpty)
                 Text(
                   versionParts.join(' · '),
-                  style: theme.typography.body.xs.copyWith(
-                    fontFamily: 'monospace',
+                  style: buildMonoTextStyle(
+                    base: theme.typography.body.xs,
                     color: tokens.textTertiary,
                   ),
                 ),
@@ -678,8 +675,8 @@ class _PrerequisitePreviewRow extends StatelessWidget {
                 Expanded(
                   child: SelectableText(
                     installCmd,
-                    style: theme.typography.body.xs.copyWith(
-                      fontFamily: 'monospace',
+                    style: buildMonoTextStyle(
+                      base: theme.typography.body.xs,
                       color: tokens.statusWarning,
                     ),
                   ),

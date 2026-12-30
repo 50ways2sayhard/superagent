@@ -12,7 +12,7 @@ BoxDecoration highlightOverlayDecoration(
   return BoxDecoration(
     borderRadius: borderRadius,
     border: Border.all(
-      color: highlighted ? primary : primary.withValues(alpha: 0),
+      color: highlighted ? primary : Colors.transparent,
       width: 1.5,
     ),
   );

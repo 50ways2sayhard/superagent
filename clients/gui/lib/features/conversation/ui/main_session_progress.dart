@@ -8,6 +8,7 @@ import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/live_status_region.dart';
 import 'activity_widgets.dart';
+import '../../../core/platform/system_fonts.dart';
 
 /// Echoes a worker's live progress (interim text, tool calls, progress reports)
 /// inside a main-session reply card. While [live] is true it streams the latest
@@ -237,8 +238,8 @@ class _MainSessionStepRow extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               dur,
-              style: theme.typography.body.xs.copyWith(
-                fontFamily: 'monospace',
+              style: buildMonoTextStyle(
+                base: theme.typography.body.xs,
                 fontSize: 10.5,
                 color: theme.colors.mutedForeground,
                 fontFeatures: const [FontFeature.tabularFigures()],
@@ -316,8 +317,8 @@ class _MainSessionStepRow extends StatelessWidget {
                         if (isError || isOk) const SizedBox(width: 3),
                         Text(
                           dur,
-                          style: theme.typography.body.xs.copyWith(
-                            fontFamily: 'monospace',
+                          style: buildMonoTextStyle(
+                            base: theme.typography.body.xs,
                             fontSize: 10.5,
                             color: isError
                                 ? errorColor

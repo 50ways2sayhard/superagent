@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'async_state_widgets.dart';
 import 'live_status_region.dart';
 import 'search_result_status.dart';
 import 'semantic_heading.dart';
@@ -33,6 +34,7 @@ class StageHeader extends StatelessWidget {
   final String Function(int count)? itemCountFormatter;
   final StageHeaderAction? secondaryAction;
   final StageHeaderAction? primaryAction;
+  final Widget? statusIndicator;
   final Widget? overflowMenu;
   final TextStyle? titleStyle;
   final int headingLevel;
@@ -46,6 +48,7 @@ class StageHeader extends StatelessWidget {
     this.itemCountFormatter,
     this.secondaryAction,
     this.primaryAction,
+    this.statusIndicator,
     this.overflowMenu,
     this.titleStyle,
     this.headingLevel = 2,
@@ -68,6 +71,7 @@ class StageHeader extends StatelessWidget {
         );
 
     final hasActions =
+        statusIndicator != null ||
         secondaryAction != null ||
         primaryAction != null ||
         overflowMenu != null;
@@ -100,6 +104,7 @@ class StageHeader extends StatelessWidget {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    ?statusIndicator,
                     if (secondaryAction != null)
                       FButton(
                         key: secondaryAction!.key,
@@ -140,8 +145,83 @@ class StageHeader extends StatelessWidget {
   }
 }
 
-/// Shared scrollable shell for secondary stages (`maxWidth: 920`, centered,
-/// consistent padding) so Projects, Roles/Fleet, Decisions, and Observability
+/// Compact inline busy indicator shown in a stage header or section bar while a
+/// stage-level mutation is in flight.
+class StageSavingIndicator extends StatelessWidget {
+  final String label;
+
+  const StageSavingIndicator({super.key, this.label = '正在保存…'});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const ExcludeSemantics(
+          child: SizedBox(
+            width: 12,
+            height: 12,
+            child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+          ),
+        ),
+        const SizedBox(width: 6),
+        LiveStatusRegion(
+          label: label,
+          child: Text(
+            label,
+            style: theme.typography.body.xs.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Compact action button that disables itself, swaps its label, and shows a
+/// decorative inline spinner while an asynchronous action is in flight.
+class InlineBusyButton extends StatelessWidget {
+  final Key? buttonKey;
+  final bool isBusy;
+  final String idleLabel;
+  final String busyLabel;
+  final VoidCallback? onPress;
+  final FButtonVariant variant;
+  final FButtonSizeVariant size;
+  final MainAxisSize mainAxisSize;
+
+  const InlineBusyButton({
+    super.key,
+    this.buttonKey,
+    required this.isBusy,
+    required this.idleLabel,
+    required this.busyLabel,
+    required this.onPress,
+    this.variant = FButtonVariant.outline,
+    this.size = FButtonSizeVariant.xs,
+    this.mainAxisSize = MainAxisSize.min,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FButton(
+      key: buttonKey,
+      variant: variant,
+      size: size,
+      mainAxisSize: mainAxisSize,
+      prefix: isBusy ? const ButtonLoadingSpinner(dimension: 12) : null,
+      onPress: isBusy ? null : onPress,
+      child: Text(isBusy ? busyLabel : idleLabel),
+    );
+  }
+}
+
+/// Shared scrollable shell for secondary stages (default `maxWidth: 760`,
+/// overridable for wider layouts such as `920` or `1080`, centered, consistent
+/// padding) so Projects, Roles/Fleet, Decisions, Skills, and Observability
 /// share one visual rhythm.
 class StageScrollBody extends StatelessWidget {
   final Key? scrollKey;
@@ -245,7 +325,7 @@ class StageReadOnlyBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: tokens.card,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Text(
@@ -422,7 +502,7 @@ class StageEmptyCard extends StatelessWidget {
         color: Theme.of(context).brightness == Brightness.dark
             ? tokens.panel
             : tokens.canvas,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
         border: Border.all(color: tokens.borderSubtle),
       ),
       child: Padding(

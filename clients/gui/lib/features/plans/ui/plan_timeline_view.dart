@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/ui_labels.dart';
+import '../../../core/platform/system_fonts.dart';
 
 /// Vertical timeline view for a Plan's status & lifecycle history.
 ///
@@ -188,13 +189,15 @@ class _TimelineRow extends StatelessWidget {
                                   ),
                                   decoration: BoxDecoration(
                                     color: tokens.hover,
-                                    borderRadius: BorderRadius.circular(6),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusXs,
+                                    ),
                                   ),
                                   child: Text(
                                     stepKey!,
-                                    style: theme.typography.body.xs.copyWith(
+                                    style: buildMonoTextStyle(
+                                      base: theme.typography.body.xs,
                                       fontSize: 11.5,
-                                      fontFamily: 'monospace',
                                       color: tokens.textSecondary,
                                       height: 1.3,
                                     ),
@@ -208,7 +211,9 @@ class _TimelineRow extends StatelessWidget {
                                   ),
                                   decoration: BoxDecoration(
                                     color: _transitionFill(tokens, to),
-                                    borderRadius: BorderRadius.circular(999),
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusFull,
+                                    ),
                                   ),
                                   child: Text(
                                     transition,
@@ -277,7 +282,7 @@ class _TimelineRow extends StatelessWidget {
 
   static Color _transitionFill(AppVisualTokens tokens, String? to) {
     if (to == 'completed') {
-      return tokens.statusSuccess.withValues(alpha: 0.12);
+      return tokens.statusSuccessSurface;
     }
     if (to == 'needs_attention' || to == 'cancelled') {
       return tokens.dangerSurface;
@@ -297,7 +302,6 @@ class _TimelineRow extends StatelessWidget {
     AppVisualTokens tokens,
     PlanTimelineEntry item,
   ) {
-    final isDark = tokens.canvas.computeLuminance() < 0.5;
     final to = item.data['to']?.toString();
 
     // Completed / accepted / ended: soft emerald tint.
@@ -305,8 +309,8 @@ class _TimelineRow extends StatelessWidget {
         item.kind == 'ticket.ended' ||
         to == 'completed') {
       return (
-        fill: tokens.statusSuccess.withValues(alpha: isDark ? 0.16 : 0.12),
-        ring: tokens.statusSuccess.withValues(alpha: 0.30),
+        fill: tokens.statusSuccessSurface,
+        ring: tokens.statusSuccessBorder,
         iconColor: tokens.statusSuccess,
         icon: FLucideIcons.check,
         milestone: true,
@@ -320,7 +324,7 @@ class _TimelineRow extends StatelessWidget {
         to == 'cancelled') {
       return (
         fill: tokens.dangerSurface,
-        ring: tokens.dangerText.withValues(alpha: 0.28),
+        ring: tokens.dangerBorder,
         iconColor: tokens.dangerText,
         icon: FLucideIcons.circleAlert,
         milestone: true,

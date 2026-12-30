@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_visual_tokens.dart';
 import 'action_feedback.dart';
 import 'app_tooltip.dart';
+import '../platform/system_fonts.dart';
 
 /// Compact monospace command chip that copies [command] to the clipboard on tap
 /// with check-icon, tooltip, semantics, and optional toast feedback.
@@ -81,9 +82,9 @@ class _CopyableCommandChipState extends State<CopyableCommandChip> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               softWrap: false,
-              style: theme.typography.body.xs.copyWith(
+              style: buildMonoTextStyle(
+                base: theme.typography.body.xs,
                 fontSize: 11,
-                fontFamily: 'monospace',
               ),
             ),
           ),

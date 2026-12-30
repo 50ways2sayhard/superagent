@@ -230,15 +230,15 @@ class ArtifactListRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 8),
       child: FocusableInteractiveControl(
         key: Key('shell.inspector.deliverable.${d.reportId}'),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
         onTap: onTap,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           decoration: BoxDecoration(
             color: muted
-                ? context.visualTokens.elevated.withValues(alpha: 0.55)
+                ? context.visualTokens.elevatedSubtle
                 : context.visualTokens.elevated,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
             border: Border.all(color: context.visualTokens.borderSubtle),
           ),
           child: Row(
@@ -283,7 +283,9 @@ class ArtifactListRow extends StatelessWidget {
                             ),
                             decoration: BoxDecoration(
                               color: context.visualTokens.statusInfoSurface,
-                              borderRadius: BorderRadius.circular(999),
+                              borderRadius: BorderRadius.circular(
+                                AppVisualTokens.radiusFull,
+                              ),
                               border: Border.all(
                                 color: context.visualTokens.statusInfoBorder,
                               ),
@@ -329,7 +331,9 @@ class ArtifactListRow extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: context.visualTokens.active,
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusFull,
+                    ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,

@@ -30,7 +30,7 @@ class TicketWorkerChip extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 96),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
-          color: tokens.hover.withValues(alpha: 0.75),
+          color: tokens.hoverSubtle,
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
         ),
         child: Row(

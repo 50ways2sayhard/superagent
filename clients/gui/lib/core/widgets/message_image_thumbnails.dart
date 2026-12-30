@@ -136,7 +136,7 @@ class _ImageThumb extends StatelessWidget {
       enabled: clickable,
       button: clickable,
       onTap: clickable ? () => _open(context) : null,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
       semanticLabel: clickable ? label : '$label（无法解码）',
       semanticHint: clickable ? '点击放大查看' : null,
       excludeSemantics: true,
@@ -145,11 +145,13 @@ class _ImageThumb extends StatelessWidget {
         height: size,
         decoration: BoxDecoration(
           color: backgroundColor,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           border: Border.all(color: borderColor),
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(9),
+          borderRadius: BorderRadius.circular(
+            AppVisualTokens.innerRadius(AppVisualTokens.radiusMd),
+          ),
           child: bytes.isEmpty
               ? Center(
                   child: Icon(

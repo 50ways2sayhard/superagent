@@ -466,7 +466,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           padding: const EdgeInsets.all(3),
           decoration: BoxDecoration(
             color: tokens.hover,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
             border: Border.all(color: tokens.borderSubtle),
           ),
           child: Wrap(
@@ -599,7 +599,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
             padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
               color: tokens.hover,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
               border: Border.all(color: tokens.borderSubtle),
             ),
             child: Row(
