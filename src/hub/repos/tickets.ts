@@ -458,13 +458,6 @@ export function hasOtherActiveNonPlanStepTicket(db: Db, excludeTicketId: string)
     .get(excludeTicketId)
 }
 
-export function listEndedUnarchivedTickets(db: Db): { id: string; createdAt: number }[] {
-  const rows = db
-    .prepare('SELECT id, created_at FROM ticket WHERE ended IS NOT NULL AND archived IS NULL')
-    .all() as unknown as { id: string; created_at: number }[]
-  return rows.map((r) => ({ id: r.id, createdAt: r.created_at }))
-}
-
 export function listAutoArchiveCandidateIds(db: Db, cutoffAt: number): string[] {
   const rows = db
     .prepare(
@@ -793,10 +786,6 @@ function mapInspectTicketRow(r: RawInspectTicketRow): TicketInspectRow {
     createdAt: r.created_at,
     longLived: Boolean(r.long_lived),
   }
-}
-
-export function isTicketArchived(db: Db, ticketId: string): boolean {
-  return !!db.prepare('SELECT 1 FROM ticket WHERE id = ? AND archived IS NOT NULL').get(ticketId)
 }
 
 export function listArchivedTicketIds(db: Db, ticketIds: readonly string[]): Set<string> {

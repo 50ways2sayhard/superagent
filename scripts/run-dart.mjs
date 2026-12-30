@@ -3,9 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+const SCRIPT_DIR = import.meta.dirname
 const REPO_ROOT = resolve(SCRIPT_DIR, '..')
 const GUI_DIR = resolve(REPO_ROOT, 'clients/gui')
 const FVMRC_PATH = resolve(REPO_ROOT, '.fvmrc')
@@ -190,7 +189,7 @@ function canonicalPath(filePath) {
 
 const isDirectExecution =
   typeof process.argv[1] === 'string' &&
-  canonicalPath(process.argv[1]) === canonicalPath(fileURLToPath(import.meta.url))
+  canonicalPath(process.argv[1]) === canonicalPath(import.meta.filename)
 
 if (isDirectExecution) {
   process.exit(runDart(process.argv.slice(2)))

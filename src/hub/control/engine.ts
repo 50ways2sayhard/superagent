@@ -1,24 +1,13 @@
 // Conversational control-plane backend (C1 read-only + C2 files/UI + C3 governed writes &
 // L1/L2 proposal lifecycle). Every entrypoint enforces host-level guard checks via
 // `authorizeControlTrigger`.
-import type {
-  IntegrationConfig,
-  IntegrationSaveOptions,
-  McpAccessMode,
-} from '../../domain/integration.ts'
+import type { IntegrationConfig, McpAccessMode } from '../../domain/integration.ts'
 import { validateIntegrationConfig } from '../../config/integrations.ts'
 import { expandHome } from '../../config/path.ts'
 import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
-import {
-  maskProfileEnv,
-  parseThinkingLevel,
-  type LocalSkillSummary,
-  type ProfileInfo,
-  type RuntimeProbeResult,
-  type SkillFileContent,
-} from '../../protocol/assignment.ts'
+import { maskProfileEnv, parseThinkingLevel, type ProfileInfo } from '../../protocol/assignment.ts'
 import { validateHooks } from '../../config/hooks.ts'
 import {
   DEFAULT_HOOK_PRIORITY,
@@ -28,7 +17,6 @@ import {
   type HookConfig,
   type HookEvent,
   type HookRunStatus,
-  type HookRunView,
   type HookScope,
   type HookVisibility,
 } from '../../protocol/hooks.ts'
@@ -45,8 +33,6 @@ import { listPlanArtifacts } from '../repos/plans.ts'
 import { validateCronJob, type CronJob } from '../services/cron.ts'
 import type { Ctx } from '../engine/context.ts'
 import { journal } from '../store/journal.ts'
-import type { CronJobStatusView } from '../hub.ts'
-import type { Inspector } from '../inspect/index.ts'
 import {
   DEBUG_ARCHIVE_FILES,
   DEBUG_STATE_SECTIONS,
@@ -65,8 +51,6 @@ import {
   isPlanStatus,
   listPlans,
   type CreatePlanInput,
-  type PlanDetailView,
-  type PlanExportResult,
   type PlanStepInput,
   type UpdatePlanPatch,
 } from '../orchestration/plans/plans.ts'
@@ -89,7 +73,6 @@ import {
 import { getMemoryById } from '../repos/memory.ts'
 import { getHookRunById, listPlanTargets } from '../repos/hooks.ts'
 import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
-import type { SessionContextSnapshot } from '../session/context-inspect.ts'
 import type { ModelCatalog } from '../../config/models.ts'
 import { listRecentAssignmentsForTicket } from '../repos/assignments.ts'
 import { getDeadEffectById, getDeadOutboxById, listSentOutboxForTicket } from '../repos/effects.ts'
@@ -126,6 +109,7 @@ import {
   type ProposalExecOutcome,
 } from './proposals.ts'
 import type { UiActionBroker, UiActionKind } from './ui-actions.ts'
+import type { SharedHubDeps } from './hub-deps.ts'
 
 const MAX_LIST_LIMIT = 50
 const MAX_SKILL_BYTES = 16 * 1024
@@ -150,176 +134,19 @@ const VALID_NAV_SECTIONS = new Set([
   'general',
 ])
 
-export interface ControlDeps {
-  inspect: Inspector
+type RequiredControlSharedKey =
+  | 'getAutoArchiveDays'
+  | 'listCronJobs'
+  | 'listSkills'
+  | 'readSkillFile'
+
+export interface ControlDeps
+  extends
+    Omit<SharedHubDeps, RequiredControlSharedKey>,
+    Required<Pick<SharedHubDeps, RequiredControlSharedKey>> {
   getMainSessionModel(): MainSessionModel | null
-  modelCatalog?: ModelCatalog
-  inspectContext?(target?: string): Promise<SessionContextSnapshot | null>
-  getAutoArchiveDays(): number
-  listCronJobs(): CronJobStatusView[]
-  listSkills(): LocalSkillSummary[]
-  readSkillFile(name: string, relPath: string): Promise<SkillFileContent | null>
-  probeRuntimes?(): Promise<RuntimeProbeResult[]>
   uiActions?: UiActionBroker
   proposals?: ControlProposalStore
-  setProjects?(
-    by: string,
-    projects: ProjectConfig[],
-    opts?: { renamed?: { from: string; to: string } },
-  ): ProjectConfig[]
-  setRoles?(
-    by: string,
-    roles: RoleConfig[],
-    opts?: {
-      renamed?: { from: string; to: string }
-      force?: boolean
-      onClearedProjectOwners?: (names: string[]) => void
-    },
-  ): RoleConfig[]
-  setProfiles?(
-    by: string,
-    profiles: ProfileInfo[],
-    opts?: { renamed?: { from: string; to: string } },
-  ): ProfileInfo[]
-  setMainSessionModel?(by: string, model: MainSessionModel): Promise<MainSessionModel>
-  setAutoArchiveDays?(by: string, days: number): number
-  setPaused?(by: string, on: boolean, reason?: string): void
-  reloadSkills?(by: string): Promise<LocalSkillSummary[]>
-  kick?(): void
-  saveCronJob?(by: string, job: CronJob, opts?: { renameFrom?: string }): CronJobStatusView[]
-  deleteCronJob?(by: string, jobName: string): CronJobStatusView[]
-  runCronJobNow?(by: string, jobName: string): { triggerId: string; job: string }
-  hooksConfigurable?: boolean
-  listHooks?(opts?: {
-    projectId?: string
-    project?: string
-    by?: { login: string; admin: boolean }
-  }): HookConfig[]
-  saveHook?(by: string, hook: HookConfig, opts?: { renameFrom?: string }): HookConfig[]
-  deleteHook?(by: string, id: string): HookConfig[]
-  listHookRuns?(filter?: {
-    planId?: number
-    hookId?: string
-    projectId?: string
-    status?: HookRunStatus
-    by?: { login: string; admin: boolean }
-    limit?: number
-  }): HookRunView[]
-  readHookRunLog?(
-    runId: string,
-    opts?: { tailBytes?: number; by?: { login: string; admin: boolean } },
-  ): Promise<
-    | { ok: true; runId: string; logPath?: string; content: string; truncated: boolean }
-    | { ok: false; status: number; error: string }
-  >
-  retryHookRun?(
-    runId: string,
-    by: { login: string; admin: boolean },
-  ): { ok: true; run: HookRunView } | { ok: false; status: number; error: string }
-  saveIntegration?(
-    by: string,
-    cfg: IntegrationConfig,
-    opts?: IntegrationSaveOptions,
-  ): Promise<unknown>
-  deleteIntegration?(by: string, id: string): Promise<boolean>
-  stopTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    reason?: string,
-  ): 'stopped' | 'not_found' | 'forbidden' | 'ended'
-  retryTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    opts?: { fresh?: boolean; profile?: string },
-  ):
-    | 'retried'
-    | 'not_found'
-    | 'forbidden'
-    | 'ended'
-    | 'busy'
-    | 'unknown_profile'
-    | 'incompatible_profile'
-  closeTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    reason?: string,
-  ): 'closed' | 'not_found' | 'forbidden' | 'ended'
-  reopenTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    thread: string,
-  ): 'reopened' | 'not_found' | 'forbidden' | 'open'
-  archiveTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    reason?: string,
-  ): 'archived' | 'not_found' | 'forbidden' | 'already_archived' | 'in_progress'
-  unarchiveTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-  ): 'unarchived' | 'not_found' | 'forbidden' | 'not_archived'
-  startTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-  ): { ok: true; started: boolean } | { ok: false; status: number; error: string }
-  setTicketDeps?(
-    ticketId: string,
-    dependsOn: string[],
-    by: { login: string; admin: boolean },
-  ): { ok: true; unlocked: boolean } | { ok: false; status: number; error: string }
-  addFeedback?(
-    ref: string,
-    label: FeedbackLabel,
-    by: string,
-    note?: string,
-  ): { triggerId: string; ticketId?: string } | null
-  createPlan?(
-    input: CreatePlanInput,
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  updatePlan?(
-    planRef: number | string,
-    patch: UpdatePlanPatch,
-    by: { login: string; admin: boolean },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  acceptPlan?(
-    planRef: number | string,
-    opts: {
-      by: { login: string; admin: boolean }
-      skipHookIds?: string[]
-      approvedPlanHookIds?: string[]
-    },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  cancelPlan?(
-    planRef: number | string,
-    opts: {
-      stopRunningTickets?: boolean
-      reason?: string
-      by: { login: string; admin: boolean }
-      skipHookIds?: string[]
-      approvedPlanHookIds?: string[]
-    },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  archivePlan?(
-    planRef: number | string,
-    by: { login: string; admin: boolean },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  unarchivePlan?(
-    planRef: number | string,
-    by: { login: string; admin: boolean },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  deletePlan?(
-    planRef: number | string,
-    opts: { by: { login: string; admin: boolean } },
-  ):
-    | { ok: true; deletedPlanId: number; slug: string }
-    | { ok: false; status: number; error: string }
-  exportPlan?(
-    planRef: number | string,
-    by: { login: string; admin: boolean },
-    opts?: { writeToProject?: boolean },
-  ): { ok: true; result: PlanExportResult } | { ok: false; status: number; error: string }
-  retryHealthItem?(kind: 'effect' | 'outbox', id: number, by: string): boolean
-  dismissHealthItem?(kind: 'effect' | 'outbox', id: number, by: string): boolean
 }
 
 export interface ControlEngine {
@@ -1622,7 +1449,7 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           }
           const id = String(p.id ?? '')
           const deleted = deps.deleteIntegration
-            ? await deps.deleteIntegration(by, id)
+            ? (await deps.deleteIntegration(by, id, { force: true })).ok
             : await c.integrations!.delete(by, id)
           if (!deleted)
             return {

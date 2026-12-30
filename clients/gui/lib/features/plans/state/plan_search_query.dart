@@ -115,7 +115,6 @@ bool _matchesPlanStatus(PlanSummary p, String rawValue) {
 bool matchesPlanSearchQuery(
   StructuredSearchQuery query,
   PlanSummary p, {
-  String legacyStatusFilter = 'all',
   int pendingQuestions = 0,
   int? nowMs,
 }) {
@@ -124,17 +123,8 @@ bool matchesPlanSearchQuery(
       query.hasQualifier('status') ||
       query.hasQualifier('is', value: 'archived');
 
-  if (!hasExplicitStatus) {
-    final statusOk = switch (legacyStatusFilter) {
-      'pending_review' => p.status == PlanStatus.pendingReview,
-      'pending_acceptance' => p.status == PlanStatus.pendingAcceptance,
-      'in_progress' => p.status.isInProgress,
-      'completed' =>
-        p.status == PlanStatus.completed || p.status == PlanStatus.cancelled,
-      'archived' => p.status == PlanStatus.archived,
-      _ => p.status != PlanStatus.archived,
-    };
-    if (!statusOk) return false;
+  if (!hasExplicitStatus && p.status == PlanStatus.archived) {
+    return false;
   }
 
   if (!query.hasActiveFilters) return true;

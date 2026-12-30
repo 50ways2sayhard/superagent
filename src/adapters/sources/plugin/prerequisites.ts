@@ -16,6 +16,30 @@ import { SA_EXT_PROTOCOL_VERSION } from '../../../protocol/extension.ts'
 const DEFAULT_HUB_VERSION = '0.6.0'
 const DEFAULT_PROBE_TIMEOUT_MS = 3_000
 const SEMVER_RE = /(\d+)\.(\d+)(?:\.(\d+))?/
+const SAFE_VERSION_CHECK_FLAGS = new Set(['--version', '-version', '-v', '-V', 'version'])
+const SAFE_VERSION_CHECK_MODIFIERS = new Set(['--short', '--client', '--json'])
+
+export function validatePrerequisiteCheckArgs(
+  rawArgs: readonly string[] | undefined,
+): { ok: true; args: string[] } | { ok: false; error: string } {
+  if (!rawArgs || rawArgs.length === 0) {
+    return { ok: true, args: ['--version'] }
+  }
+  if (rawArgs.length === 1 && SAFE_VERSION_CHECK_FLAGS.has(rawArgs[0])) {
+    return { ok: true, args: [rawArgs[0]] }
+  }
+  if (
+    rawArgs.length === 2 &&
+    rawArgs[0] === 'version' &&
+    SAFE_VERSION_CHECK_MODIFIERS.has(rawArgs[1])
+  ) {
+    return { ok: true, args: [rawArgs[0], rawArgs[1]] }
+  }
+  return {
+    ok: false,
+    error: `disallowed checkArgs [${rawArgs.join(', ')}] (only safe version-inspection flags are permitted)`,
+  }
+}
 
 export function parseSemverTuple(raw: string | undefined): [number, number, number] | null {
   if (!raw) return null
@@ -353,7 +377,24 @@ export async function probePrerequisite(
     }
   }
 
-  const checkArgs = spec.checkArgs ?? ['--version']
+  const validatedArgs = validatePrerequisiteCheckArgs(spec.checkArgs)
+  if (!validatedArgs.ok) {
+    return {
+      id: spec.id,
+      label: spec.label,
+      kind: spec.kind,
+      command: spec.command,
+      ...(spec.optional ? { optional: true } : {}),
+      status: 'error',
+      resolvedPath,
+      ...(spec.minVersion ? { minVersion: spec.minVersion } : {}),
+      ...(installCommand ? { installCommand } : {}),
+      ...(spec.install?.manualUrl ? { manualUrl: spec.install.manualUrl } : {}),
+      detail: validatedArgs.error,
+    }
+  }
+
+  const checkArgs = validatedArgs.args
   try {
     const out = await execFn(resolvedPath, checkArgs, { env, timeoutMs })
     const combined = `${out.stdout}\n${out.stderr}`.trim()

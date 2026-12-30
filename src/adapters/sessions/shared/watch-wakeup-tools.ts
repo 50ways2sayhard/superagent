@@ -2,6 +2,7 @@
 // `list_watches`, `schedule_wakeup`, `cancel_wakeup`) for Plan and Role sessions.
 import { arr, num, obj, oneOf, opt, str } from '@earendil-works/pi-schema'
 import { defineTool, type ToolRegistration } from '@earendil-works/pi-durable'
+import { jsonOut } from './tool-output.ts'
 
 export interface WatchExternalArgs {
   integrationId: string
@@ -38,15 +39,6 @@ export interface WatchWakeupToolsOptions {
     cancelWakeup?: string
   }
 }
-
-const jsonOut = (value: unknown, pretty = false) => ({
-  output: [
-    {
-      type: 'text' as const,
-      text: pretty ? JSON.stringify(value, null, 2) : JSON.stringify(value),
-    },
-  ],
-})
 
 export function createWatchWakeupTools(opts: WatchWakeupToolsOptions): ToolRegistration[] {
   const watchExternalTool = defineTool({

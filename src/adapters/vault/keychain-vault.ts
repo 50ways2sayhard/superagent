@@ -20,15 +20,15 @@ const DEFAULT_TIMEOUT_MS = 5_000
 
 export type SecurityExecFn = (
   args: string[],
-  opts?: { timeoutMs?: number },
+  opts?: { timeoutMs?: number; stdin?: string },
 ) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 
 export function defaultSecurityExec(
   args: string[],
-  opts?: { timeoutMs?: number },
+  opts?: { timeoutMs?: number; stdin?: string },
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   return new Promise((res) => {
-    execFile(
+    const child = execFile(
       SECURITY_BIN,
       args,
       { shell: false, timeout: opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
@@ -46,7 +46,27 @@ export function defaultSecurityExec(
         })
       },
     )
+    if (opts?.stdin !== undefined && child.stdin) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(opts.stdin)
+    }
   })
+}
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+function quoteSecurityInteractiveArg(value: string, label: string): string {
+  if (hasControlChar(value)) {
+    throw new Error(`invalid keychain ${label}: control characters are not allowed`)
+  }
+  const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  return `"${escaped}"`
 }
 
 function isNotFound(res: { exitCode: number; stderr: string }): boolean {
@@ -170,21 +190,16 @@ export class MacKeychainVault implements CredentialVault {
 
   async set(integrationId: string, record: VaultTokenRecord): Promise<void> {
     const id = normalizeVaultIntegrationId(integrationId)
+    const quotedService = quoteSecurityInteractiveArg(this.serviceName, 'service name')
+    const quotedId = quoteSecurityInteractiveArg(id, 'account id')
     return this.enqueueForId(id, async () => {
       const payload = Buffer.from(JSON.stringify(record), 'utf8').toString('base64')
-      const res = await this.execSecurity([
-        'add-generic-password',
-        '-U',
-        '-s',
-        this.serviceName,
-        '-a',
-        id,
-        '-w',
-        payload,
-      ])
-      if (res.exitCode !== 0) {
+      const stdin = `add-generic-password -U -s ${quotedService} -a ${quotedId} -w ${payload}\n`
+      const res = await this.execSecurity(['-i'], { stdin })
+      const stderr = res.stderr.trim()
+      if (res.exitCode !== 0 || stderr.length > 0) {
         throw new Error(
-          `keychain write failed (exit=${res.exitCode}): ${res.stderr.trim() || 'unknown error'}`,
+          `keychain write failed (exit=${res.exitCode}): ${stderr || 'unknown error'}`,
         )
       }
       await this.updateIndex((ids) => (ids.includes(id) ? null : [...ids, id]))

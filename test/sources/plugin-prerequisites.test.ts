@@ -3,7 +3,7 @@
 // `install.json` pointer discovery (`mode: 'link' | 'managed'`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   checkPluginCompatibility,
@@ -14,6 +14,7 @@ import {
   resolveExecutableOnPath,
   resolveExecutableOnPathAsync,
   satisfiesSemverRange,
+  validatePrerequisiteCheckArgs,
 } from '../../src/adapters/sources/plugin/prerequisites.ts'
 import {
   discoverInstalledPlugins,
@@ -382,4 +383,106 @@ entry:
     await discoverInstalledPluginsAsync(pluginsRoot, undefined, opts),
     discoverInstalledPlugins(pluginsRoot, undefined, opts),
   )
+})
+
+test('probePrerequisite permits safe version flags and rejects disallowed checkArgs without spawning', async () => {
+  const binDir = tempDir('sa-prereq-checkargs-')
+  const fakeTool = join(binDir, 'demo-cli')
+  writeFileSync(fakeTool, '#!/bin/sh\necho "demo-cli v2.1.0"\n', 'utf8')
+  chmodSync(fakeTool, 0o755)
+  const env = { PATH: `${binDir}:${process.env.PATH ?? '/usr/bin:/bin'}` }
+
+  // Safe version-inspection flags are accepted
+  const safeCases: Array<{ input: string[] | undefined; expected: string[] }> = [
+    { input: undefined, expected: ['--version'] },
+    { input: [], expected: ['--version'] },
+    { input: ['--version'], expected: ['--version'] },
+    { input: ['-version'], expected: ['-version'] },
+    { input: ['-v'], expected: ['-v'] },
+    { input: ['-V'], expected: ['-V'] },
+    { input: ['version'], expected: ['version'] },
+    { input: ['version', '--short'], expected: ['version', '--short'] },
+    { input: ['version', '--client'], expected: ['version', '--client'] },
+    { input: ['version', '--json'], expected: ['version', '--json'] },
+  ]
+  for (const { input, expected } of safeCases) {
+    assert.deepEqual(validatePrerequisiteCheckArgs(input), { ok: true, args: expected })
+    let seenArgs: string[] | undefined
+    const res = await probePrerequisite(
+      {
+        id: 'demo',
+        label: 'Demo CLI',
+        kind: 'binary',
+        command: 'demo-cli',
+        ...(input ? { checkArgs: input } : {}),
+      },
+      {
+        env,
+        platform: 'linux',
+        exec: async (_bin, args) => {
+          seenArgs = args
+          return { stdout: 'demo-cli 2.1.0\n', stderr: '' }
+        },
+      },
+    )
+    assert.equal(res.status, 'ok')
+    assert.equal(res.detectedVersion, '2.1.0')
+    assert.deepEqual(seenArgs, expected)
+  }
+
+  // Disallowed flags (shell/interpreter execution flags, paths, extra args) are rejected without invoking exec
+  const disallowedCases: string[][] = [
+    ['-c', 'id'],
+    ['-e', 'process.exit(0)'],
+    ['--eval', '1+1'],
+    [join(binDir, 'canary.txt')],
+    ['--version', '-e', '1'],
+    ['version', '--exec'],
+    ['-v', 'extra'],
+  ]
+  for (const badArgs of disallowedCases) {
+    const validated = validatePrerequisiteCheckArgs(badArgs)
+    assert.equal(validated.ok, false)
+    let execCalls = 0
+    const res = await probePrerequisite(
+      {
+        id: 'demo',
+        label: 'Demo CLI',
+        kind: 'binary',
+        command: 'demo-cli',
+        checkArgs: badArgs,
+      },
+      {
+        env,
+        platform: 'linux',
+        exec: async () => {
+          execCalls += 1
+          return { stdout: '2.1.0', stderr: '' }
+        },
+      },
+    )
+    assert.equal(
+      execCalls,
+      0,
+      `exec must not be called for disallowed checkArgs: ${badArgs.join(' ')}`,
+    )
+    assert.equal(res.status, 'error')
+    assert.match(res.detail ?? '', /disallowed checkArgs/)
+  }
+
+  // Real-exec defense in depth: `touch <canary>` must never spawn or create the canary file
+  const canaryPath = join(binDir, 'canary-probe.txt')
+  const touchRes = await probePrerequisite(
+    {
+      id: 'canary',
+      label: 'Inert Canary Probe',
+      kind: 'binary',
+      command: 'touch',
+      checkArgs: [canaryPath],
+    },
+    { env, platform: 'linux' },
+  )
+  assert.equal(touchRes.status, 'error')
+  assert.match(touchRes.detail ?? '', /disallowed checkArgs/)
+  assert.equal(existsSync(canaryPath), false)
 })
