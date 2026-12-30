@@ -48,6 +48,10 @@ abstract interface class PreviewRepository {
     int? limit,
   });
 
+  Future<bool> subscribeLogs({String? project, String? path});
+
+  Future<void> unsubscribeLogs();
+
   Future<PreviewVerifyResultView> verify({
     String? project,
     String? path,
@@ -145,6 +149,13 @@ class TransportPreviewRepository implements PreviewRepository {
     afterSeq: afterSeq,
     limit: limit,
   );
+
+  @override
+  Future<bool> subscribeLogs({String? project, String? path}) =>
+      _transport.previewSubscribeLogs(project: project, path: path);
+
+  @override
+  Future<void> unsubscribeLogs() => _transport.previewUnsubscribeLogs();
 
   @override
   Future<PreviewVerifyResultView> verify({

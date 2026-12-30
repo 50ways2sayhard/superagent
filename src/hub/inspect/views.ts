@@ -79,6 +79,7 @@ import {
   type TicketLifecycleScope,
 } from '../repos/tickets.ts'
 import { hasQueuedHandbackTrigger, listAllDecisionRows } from '../repos/triggers.ts'
+import { countTicketTodos, countTodosByTicketIds } from '../repos/todos.ts'
 import { activeSnoozeMap, activeSnoozeUntil } from '../services/snooze.ts'
 import type { InspectCtx } from './index.ts'
 import { usageSummaryByTicket } from './usage.ts'
@@ -120,6 +121,8 @@ export interface TicketView {
   usageSummary?: { totalTokens: number; costUsd?: number }
   latestActivity?: ActivityView
   activityCount?: number
+  openTodoCount?: number
+  totalTodoCount?: number
   planId?: number
   planStepId?: number
   createdAt?: number
@@ -232,6 +235,7 @@ interface TicketViewPreload {
     { rejected?: { profileId?: string; reason: string }[]; reasons?: string[] }
   >
   resolvedProposals: Map<string, { id: string; status: string; summary: string; at: number }>
+  todoCounts?: Map<string, { open: number; total: number }>
 }
 
 interface ParsedTicketPlacement {
@@ -535,6 +539,9 @@ function ticketRowToView(
     ? activeSnoozes.get(`ticket:${r.id}`)
     : activeSnoozeUntil(c.db, c.now(), 'ticket', r.id)
   const actSummary = activityMap?.get(r.id)
+  const todoCounts = preloaded?.todoCounts
+    ? preloaded.todoCounts.get(r.id)
+    : countTicketTodos(c.db, r.id)
   return {
     id: r.id,
     shortName: r.shortName,
@@ -556,6 +563,9 @@ function ticketRowToView(
     ...(blocks.length ? { blocks } : {}),
     ...(usageSummary ? { usageSummary } : {}),
     ...(actSummary ? { latestActivity: actSummary.latest, activityCount: actSummary.count } : {}),
+    ...(todoCounts && todoCounts.total > 0
+      ? { openTodoCount: todoCounts.open, totalTodoCount: todoCounts.total }
+      : {}),
     ...(typeof r.planId === 'number' ? { planId: r.planId } : {}),
     ...(typeof r.planStepId === 'number' ? { planStepId: r.planStepId } : {}),
     createdAt: r.createdAt,
@@ -708,6 +718,10 @@ function buildTicketViewsFromRows(
   const resolvedProposals = needsResolvedProposals
     ? listLatestResolvedProposalsBySourceTicket(c.db)
     : new Map()
+  const todoCounts = countTodosByTicketIds(
+    c.db,
+    rows.map((r) => r.id),
+  )
 
   const preloaded: TicketViewPreload = {
     phases,
@@ -719,6 +733,7 @@ function buildTicketViewsFromRows(
     latestStartedAssignees,
     placementWaitingByAssignment,
     resolvedProposals,
+    todoCounts,
   }
   return rows.map((r) => ticketRowToView(c, r, usageMap, activeSnoozes, activityMap, preloaded))
 }

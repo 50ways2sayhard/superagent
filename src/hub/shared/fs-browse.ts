@@ -23,6 +23,7 @@ export type FsBrowseErrorCode =
   | 'PERMISSION_DENIED'
   | 'FILE_CONFLICT'
   | 'FILE_TOO_LARGE'
+  | 'UNFINISHED_TODOS'
 
 export interface FsBrowseError {
   status: number

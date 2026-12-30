@@ -1,10 +1,13 @@
 // Read/write queries used by the Client API gateway (`src/api/`), delegating strictly to
 // `src/hub/repos/*` so `src/api/` has zero direct SQLite or repository imports.
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { Trigger } from '../../domain/trigger.ts'
-import type { ContextItem } from '../../protocol/assignment.ts'
+import type { ContextItem, TicketTodoItem } from '../../protocol/assignment.ts'
 import { cleanGitDiffTargets } from '../../protocol/git-diff.ts'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import type { TicketPlacement } from '../engine/context.ts'
+import { findProjectByRef, projectWorkspaceOf } from '../shared/projects.ts'
 import type { Db } from './db.ts'
 import {
   getFirstWorkAssignmentId,
@@ -36,6 +39,7 @@ import {
   ticketExists,
 } from '../repos/tickets.ts'
 import { getTriggerDataAndReceivedAt, getTriggerRecord } from '../repos/triggers.ts'
+import { countTicketTodos, listLiveTicketsWithOpenTodos, listTicketTodos } from '../repos/todos.ts'
 import {
   conversationItemById,
   conversationItemByIdForOwner,
@@ -85,6 +89,12 @@ export interface ClientApiQueries {
     user: { login: string; admin: boolean },
     opts: { planId?: number; ticketId?: string },
   ): string[]
+  listTicketTodos(ticketId: string): TicketTodoItem[]
+  countTicketTodos(ticketId: string): { open: number; total: number }
+  findOpenTodosForRepoRoot(
+    repoRoot: string,
+    explicitTicketId?: string,
+  ): { openCount: number; ticketId?: string } | null
 }
 
 export function createClientApiQueries(
@@ -285,6 +295,90 @@ export function createClientApiQueries(
         }
       }
       return [...roots]
+    },
+
+    listTicketTodos(ticketId: string): TicketTodoItem[] {
+      return listTicketTodos(db, ticketId)
+    },
+
+    countTicketTodos(ticketId: string): { open: number; total: number } {
+      return countTicketTodos(db, ticketId)
+    },
+
+    findOpenTodosForRepoRoot(
+      repoRoot: string,
+      explicitTicketId?: string,
+    ): { openCount: number; ticketId?: string } | null {
+      const normalizeDir = (p: string): string => {
+        const trimmed = p.trim()
+        if (!trimmed) return ''
+        try {
+          return realpathSync(resolve(trimmed))
+        } catch {
+          return resolve(trimmed)
+        }
+      }
+      const targetRoot = normalizeDir(repoRoot)
+      if (!targetRoot) return null
+      const liveRows = listLiveTicketsWithOpenTodos(db)
+      const explicitId = explicitTicketId?.trim()
+
+      if (explicitId) {
+        const row = liveRows.find((r) => r.ticketId === explicitId)
+        if (!row) return null
+        const ticketDirs = new Set<string>()
+        for (const d of row.workspaceDirs) {
+          const norm = normalizeDir(d)
+          if (norm) ticketDirs.add(norm)
+        }
+        const projects = getProjects()
+        if (row.placementRaw) {
+          try {
+            const p = JSON.parse(row.placementRaw) as TicketPlacement & { workspaceDir?: string }
+            if (typeof p.workspaceDir === 'string' && p.workspaceDir.trim()) {
+              const norm = normalizeDir(p.workspaceDir)
+              if (norm) ticketDirs.add(norm)
+            }
+            const proj = findProjectByRef(projects, { id: p.projectId, name: p.project })
+            const projWs = proj ? projectWorkspaceOf(proj) : undefined
+            if (projWs?.kind === 'local' && projWs.path) {
+              const norm = normalizeDir(projWs.path)
+              if (norm) ticketDirs.add(norm)
+            }
+          } catch {
+            // Ignore malformed placement JSON.
+          }
+        }
+        return ticketDirs.has(targetRoot)
+          ? { openCount: row.openCount, ticketId: row.ticketId }
+          : null
+      }
+
+      let totalOpen = 0
+      let firstTicketId: string | undefined
+      for (const row of liveRows) {
+        const candidateDirs = new Set<string>()
+        for (const d of row.workspaceDirs) {
+          const norm = normalizeDir(d)
+          if (norm) candidateDirs.add(norm)
+        }
+        if (row.placementRaw) {
+          try {
+            const p = JSON.parse(row.placementRaw) as TicketPlacement & { workspaceDir?: string }
+            if (typeof p.workspaceDir === 'string' && p.workspaceDir.trim()) {
+              const norm = normalizeDir(p.workspaceDir)
+              if (norm) candidateDirs.add(norm)
+            }
+          } catch {
+            // Ignore malformed placement JSON.
+          }
+        }
+        if (candidateDirs.has(targetRoot)) {
+          totalOpen += row.openCount
+          firstTicketId ??= row.ticketId
+        }
+      }
+      return totalOpen > 0 ? { openCount: totalOpen, ticketId: firstTicketId } : null
     },
   }
 }

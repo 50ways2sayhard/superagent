@@ -17,6 +17,7 @@ import '../../state/ticket_detail_bloc.dart';
 import 'task_diagnostics_tab.dart';
 import 'ticket_session_progress.dart';
 import 'worker_stream_tab.dart';
+import 'workspace_todo_checklist.dart';
 
 enum _ExecutionViewMode { live, raw, diagnostics }
 
@@ -608,8 +609,39 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
             ],
           ),
         ),
-        if (_mode == _ExecutionViewMode.live && todos.isNotEmpty)
-          _buildTodoCard(context, todos),
+        if (_mode == _ExecutionViewMode.live)
+          if (widget.detail.todos.isNotEmpty || widget.detail.todosLoaded)
+            KeyedSubtree(
+              key: const Key('shell.execution.todoCard'),
+              child: WorkspaceTodoChecklist(
+                key: ValueKey('shell.execution.todoCard.${t.id}'),
+                ticketId: t.id,
+                todos: widget.detail.todos,
+                mutating: widget.detail.todosMutating,
+                error: widget.detail.todosError,
+                initiallyExpanded: widget.detail.todos.isNotEmpty,
+                readOnly: t.phase.isArchived,
+                onCreate: (content) => context.read<TicketDetailBloc>().add(
+                  TicketTodoCreateRequested(ticketId: t.id, content: content),
+                ),
+                onUpdateContent: (id, content) =>
+                    context.read<TicketDetailBloc>().add(
+                      TicketTodoUpdateRequested(
+                        ticketId: t.id,
+                        id: id,
+                        content: content,
+                      ),
+                    ),
+                onToggle: (id) => context.read<TicketDetailBloc>().add(
+                  TicketTodoToggleRequested(ticketId: t.id, id: id),
+                ),
+                onDelete: (id) => context.read<TicketDetailBloc>().add(
+                  TicketTodoDeleteRequested(ticketId: t.id, id: id),
+                ),
+              ),
+            )
+          else if (todos.isNotEmpty)
+            _buildTodoCard(context, todos),
         Expanded(
           child: switch (_mode) {
             _ExecutionViewMode.raw => WorkerStreamTab(

@@ -9,6 +9,14 @@ import { findProjectByRef } from '../../hub/shared/projects.ts'
 import type { PreviewInteractAction } from '../../protocol/preview.ts'
 import { fail, type ClientApiDeps, type RouteDef } from './types.ts'
 
+export async function resolvePreviewWorkspaceRoot(
+  d: ClientApiDeps,
+  user: { login: string; admin: boolean },
+  b: Record<string, unknown> | undefined,
+): Promise<{ ok: true; root: string } | { ok: false; status: number; error: string }> {
+  return resolveWorkspaceRoot(d, user, b)
+}
+
 async function resolveWorkspaceRoot(
   d: ClientApiDeps,
   user: { login: string; admin: boolean },
@@ -191,6 +199,19 @@ export const previewRoutes: Record<string, RouteDef> = {
       const server = typeof b?.server === 'string' && b.server.trim() ? b.server.trim() : undefined
       return d.preview.getLogs(resolved.root, { server, afterSeq, limit })
     },
+  },
+  'preview/logs/subscribe': {
+    // WebSocket connections intercept this op in clientWs to push live `preview.log`
+    // events; over plain HTTP return `subscribed: false` so clients fall back to polling.
+    run: async (d, user, b) => {
+      if (!d.preview) return fail(501, 'preview_unavailable')
+      const resolved = await resolveWorkspaceRoot(d, user, b)
+      if (!resolved.ok) return fail(resolved.status, resolved.error)
+      return { workspaceRoot: resolved.root, subscribed: false }
+    },
+  },
+  'preview/logs/unsubscribe': {
+    run: async () => ({ unsubscribed: true }),
   },
   'preview/verify': {
     admin: true,

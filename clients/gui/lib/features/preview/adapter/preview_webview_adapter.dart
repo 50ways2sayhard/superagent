@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/models/preview_models.dart';
 import 'preview_webview_adapter_stub.dart'
     if (dart.library.js_interop) 'preview_webview_adapter_web.dart'
     if (dart.library.io) 'preview_webview_adapter_native.dart'
@@ -22,6 +23,7 @@ Widget buildPreviewWebView({
   required String? url,
   required int reloadSeq,
   String? screenshotDataUrl,
+  PreviewMountMode mountMode = PreviewMountMode.fallback,
   bool isRunning = false,
   void Function(PreviewWebViewController controller)? onControllerCreated,
   void Function(String url)? onUrlChanged,
@@ -30,6 +32,7 @@ Widget buildPreviewWebView({
   url: url,
   reloadSeq: reloadSeq,
   screenshotDataUrl: screenshotDataUrl,
+  mountMode: mountMode,
   isRunning: isRunning,
   onControllerCreated: onControllerCreated,
   onUrlChanged: onUrlChanged,

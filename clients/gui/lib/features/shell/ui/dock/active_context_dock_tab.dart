@@ -17,11 +17,9 @@ class ActiveContextDockTab extends StatelessWidget {
     final slice = context.select(
       (TicketDetailBloc b) => (
         selectedTicketId: b.state.ticket?.id,
-        contextSnapshot: b.state.contextSnapshot,
+        contextSnapshotSlice: b.state.contextSnapshotSlice,
         contextTarget: b.state.contextTarget,
-        loadingContext: b.state.loadingContext,
         compactingContext: b.state.compactingContext,
-        contextError: b.state.contextError,
       ),
     );
     final selectedTicket = slice.selectedTicketId == null
@@ -35,11 +33,9 @@ class ActiveContextDockTab extends StatelessWidget {
       key: const Key('shell.rightDock.activeContext'),
       child: ContextSnapshotView(
         selectedTicket: selectedTicket,
-        contextSnapshot: slice.contextSnapshot,
+        contextSnapshotSlice: slice.contextSnapshotSlice,
         contextTarget: slice.contextTarget,
-        loadingContext: slice.loadingContext,
         compactingContext: slice.compactingContext,
-        contextError: slice.contextError,
         isAdmin: isAdmin,
       ),
     );

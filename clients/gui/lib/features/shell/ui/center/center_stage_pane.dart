@@ -69,6 +69,9 @@ class _CenterStagePaneState extends State<CenterStagePane> {
   final WorkbenchComposerController _ownedComposerController =
       WorkbenchComposerController();
 
+  final ValueNotifier<int> _dismissActivePlansPopoverSignal =
+      ValueNotifier<int>(0);
+
   WorkbenchComposerController get _composerController =>
       widget.composerController ?? _ownedComposerController;
 
@@ -155,6 +158,7 @@ class _CenterStagePaneState extends State<CenterStagePane> {
   void dispose() {
     _scrollCoordinator.dispose();
     _headerHairlineVisible.dispose();
+    _dismissActivePlansPopoverSignal.dispose();
     if (widget.composerController == null) {
       _ownedComposerController.dispose();
     }
@@ -587,6 +591,8 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                               return _centeredReadingColumn(
                                 ActivePlansComposerStrip(
                                   plans: plans,
+                                  dismissPopoverSignal:
+                                      _dismissActivePlansPopoverSignal,
                                   onCitePlan: _citePlanInMainSession,
                                   onOpenPlan: (planId) {
                                     context.read<PlansBloc>().add(
@@ -683,6 +689,9 @@ class _CenterStagePaneState extends State<CenterStagePane> {
                                     context,
                                     isMounted: () => mounted,
                                   );
+                                },
+                                onOverlayOpened: () {
+                                  _dismissActivePlansPopoverSignal.value++;
                                 },
                               );
                             },

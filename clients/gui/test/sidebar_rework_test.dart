@@ -361,7 +361,7 @@ void main() {
   );
 
   testWidgets(
-    'Right dock keeps center >= 560px: auto-folds & restores at 1024px, preserves user fold, overlays when wide, and auto-folds on narrow resize',
+    'Right dock keeps center >= 400px: auto-folds & restores at 1024px, preserves user fold, overlays when wide, and auto-folds on narrow resize',
     (tester) async {
       final ctx = await _pumpConnectedShell(
         tester,
@@ -377,14 +377,14 @@ void main() {
       );
       expect(
         tester.getRect(find.byKey(const Key('shell.centerStage'))).width,
-        greaterThanOrEqualTo(560.0),
+        greaterThanOrEqualTo(400.0),
       );
       expect(find.byKey(const Key('shell.mediumInspectorScrim')), findsNothing);
 
       ctx.layoutCubit.toggleRightInspector(sizeClass: WindowSizeClass.expanded);
       await tester.pumpAndSettle();
 
-      // At 1024px: opening Right Dock auto-folds sidebar to 68px rail, center >= 560px.
+      // At 1024px: opening wide Right Dock (512px) auto-folds sidebar to 68px rail, center >= 400px.
       tester.view.physicalSize = const Size(1024, 900);
       await tester.pumpAndSettle();
       expect(
@@ -392,6 +392,7 @@ void main() {
         closeTo(240.0, 0.5),
       );
 
+      ctx.layoutCubit.setRightInspectorWide(true);
       ctx.layoutCubit.openInspector();
       await tester.pump();
       await tester.pump();
@@ -402,12 +403,13 @@ void main() {
       );
       expect(
         tester.getRect(find.byKey(const Key('shell.centerStage'))).width,
-        greaterThanOrEqualTo(560.0),
+        greaterThanOrEqualTo(400.0),
       );
       expect(find.byKey(const Key('shell.mediumInspectorScrim')), findsNothing);
 
-      // Wide dock at 1024px overlays over dimmed scrim instead of squeezing center below 560px.
-      ctx.layoutCubit.setRightInspectorWide(true);
+      // Widening dock past 554px at 1024px overlays over dimmed scrim instead of squeezing center below 400px.
+      ctx.layoutCubit.setRightInspectorWide(false);
+      ctx.layoutCubit.setRightInspectorWidth(600.0);
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('shell.mediumInspectorScrim')),
@@ -415,7 +417,7 @@ void main() {
       );
       expect(
         tester.getRect(find.byKey(const Key('shell.centerStage'))).width,
-        greaterThanOrEqualTo(560.0),
+        greaterThanOrEqualTo(400.0),
       );
 
       // Closing overlay via Escape restores the product-folded sidebar back to 240px.
@@ -430,7 +432,9 @@ void main() {
       );
 
       // If user folded sidebar manually first, closing dock keeps it folded!
-      ctx.layoutCubit.setRightInspectorWide(false);
+      ctx.layoutCubit.setRightInspectorWidth(
+        ShellLayoutState.defaultRightInspectorWidth,
+      );
       await tester.tap(find.byKey(const Key('shell.toggleLeftSidebarButton')));
       await tester.pump();
       await tester.pump();
@@ -547,7 +551,7 @@ void main() {
         1,
       );
 
-      // Opening Scheduled Tasks from the compact drawer leaves no bottom tab falsely selected.
+      // Opening Scheduled Tasks from the compact drawer highlights the 定时任务 bottom tab (index 2).
       await tester.tap(menuBtn);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shell.nav.cron')));
@@ -560,7 +564,7 @@ void main() {
               find.byKey(const Key('shell.bottomNavigationBar')),
             )
             .index,
-        -1,
+        2,
       );
     },
   );
@@ -1362,8 +1366,7 @@ void main() {
       await sendCtrlDigit(LogicalKeyboardKey.digit1);
       expect(ctx.layoutCubit.state.section, NavSection.workbench);
 
-      // Resize to compact mobile and verify cron, decisions, and observability
-      // are accessible in the drawer while bottom navigation keeps 4 tabs (index -1).
+      // Resize to compact mobile and verify cron maps to index 2 and observability maps to 更多 (index 4).
       tester.view.physicalSize = const Size(390, 844);
       await tester.pumpAndSettle();
 
@@ -1380,7 +1383,7 @@ void main() {
                 find.byKey(const Key('shell.bottomNavigationBar')),
               )
               .index,
-          -1,
+          2,
         );
 
         // Reopen drawer: cron tile carries selected semantics, then jump to observability.
@@ -1400,7 +1403,7 @@ void main() {
                 find.byKey(const Key('shell.bottomNavigationBar')),
               )
               .index,
-          -1,
+          4,
         );
       } finally {
         semanticsHandle.dispose();
