@@ -618,6 +618,7 @@ class WorkbenchComposerScope extends InheritedWidget {
 /// and send action.
 typedef WorkbenchComposerSubmit = bool Function({
   required String text,
+  String? draftText,
   required List<ImageAttachmentView> images,
   required ComposerReplyTarget? replyTarget,
 });
@@ -1335,6 +1336,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       roles: widget.gov.roles,
       plans: widget.plans.plans,
       skills: widget.gov.skills,
+      allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
     setState(() {
       _activeMention = null;
@@ -1380,6 +1382,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         roles: widget.gov.roles,
         plans: widget.plans.plans,
         skills: widget.gov.skills,
+        allowedBuiltinCommands: _allowedBuiltinSlashCommands,
       );
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1875,14 +1878,21 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     if (openTicketId != null && openTicketId.isNotEmpty) {
       return openTicketId;
     }
-    final target = widget.controller.replyTarget;
-    if (target != null && !target.isFork) {
-      final replyTicketId = target.ticketId?.trim();
-      if (replyTicketId != null && replyTicketId.isNotEmpty) {
-        return replyTicketId;
-      }
-    }
     return null;
+  }
+
+  String _disallowedBuiltinNotice(BuiltinSlashCommandId command) {
+    switch (command) {
+      case BuiltinSlashCommandId.plan:
+        return '当前会话不支持 /plan，请在主会话中使用 /plan';
+      case BuiltinSlashCommandId.compact:
+        if (widget.onSubmitOverride != null) {
+          return '当前会话不支持 /compact，请在主会话中使用 /compact';
+        }
+        return '仅管理员可使用 /compact 压缩主会话上下文';
+      case BuiltinSlashCommandId.rewind:
+        return '当前没有打开的工单详情，请在工单详情中使用 /rewind';
+    }
   }
 
   Future<void> _runCompactSlashCommand({
@@ -1977,7 +1987,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     if (ticketId == null) {
       setState(() {
         _slashNotice = (
-          message: '当前没有选中的活跃工单，请在工单详情中或引用工单消息后再使用 /rewind',
+          message: '当前没有打开的工单详情，请在工单详情中使用 /rewind',
           isError: true,
         );
       });
@@ -2208,6 +2218,22 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         );
         return;
       }
+    } else {
+      final disallowedBuiltin = parseLeadingSlashInvocation(
+        text,
+        skills: const [],
+        allowedBuiltinCommands: allBuiltinSlashCommands,
+      )?.builtinCommand;
+      if (disallowedBuiltin != null) {
+        setState(() {
+          _slashNotice = (
+            message: _disallowedBuiltinNotice(disallowedBuiltin),
+            isError: true,
+          );
+        });
+        _restoreComposerFocus();
+        return;
+      }
     }
     _dispatchComposedMessage(
       dispatchText: text,
@@ -2231,6 +2257,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     if (override != null) {
       final handled = override(
         text: dispatchText,
+        draftText: historyText,
         images: images,
         replyTarget: target,
       );

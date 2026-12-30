@@ -9,12 +9,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/models/composer_reply_target.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/widgets/live_status_region.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
+import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
+import 'package:superagent_gui/features/plans/ui/plan_conversation_tab.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/center/project_mention.dart';
 import 'package:superagent_gui/features/shell/ui/center/composer_mentions.dart';
@@ -1472,6 +1475,7 @@ void main() {
                       onSubmitOverride: useTicketSurface
                           ? ({
                               required text,
+                              draftText,
                               required images,
                               required replyTarget,
                             }) => true
@@ -1784,7 +1788,590 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+
+    testWidgets(
+      '/rewind ignores replyTarget when openTicketId is null or a different ticket and does not hang dialog',
+      (tester) async {
+        const otherTicket = TicketSummary(
+          id: 'T-other',
+          shortName: 'T-other',
+          title: 'Other Ticket',
+          phase: TicketPhase.idle,
+        );
+        const replyTicket = TicketSummary(
+          id: 'T-reply',
+          shortName: 'T-reply',
+          title: 'Replied Ticket',
+          phase: TicketPhase.idle,
+        );
+        final fake =
+            _SlashComposerTransport(
+                user: const HubUser(login: 'alice', admin: true),
+              )
+              ..currentTickets = [otherTicket, replyTicket]
+              ..checkpointsByTicket['T-other'] =
+                  const TicketCheckpointsSnapshot(
+                    ticketId: 'T-other',
+                    isGitWorkspace: true,
+                    hasUncommittedChanges: false,
+                    checkpoints: [
+                      TicketCheckpointView(
+                        id: 'cp-other-1',
+                        ticketId: 'T-other',
+                        kind: 'pre_turn',
+                        ref: 'refs/superagent/checkpoints/T-other/cp-other-1',
+                        createdAt: 100,
+                      ),
+                    ],
+                  );
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final sessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final composerController = WorkbenchComposerController();
+        addTearDown(() {
+          composerController.dispose();
+          sessionBloc.close();
+          detailBloc.close();
+          boardCubit.close();
+          govBloc.close();
+          connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: govBloc),
+              BlocProvider.value(value: boardCubit),
+              BlocProvider.value(value: detailBloc),
+              BlocProvider.value(value: sessionBloc),
+            ],
+            child: BlocBuilder<ConnectionBloc, HubConnectionState>(
+              builder: (context, connState) {
+                return wrap(
+                  WorkbenchComposer(
+                    controller: composerController,
+                    conn: connState,
+                    gov: const GovernanceState(),
+                    board: TicketBoardState(
+                      tickets: [otherTicket, replyTicket],
+                    ),
+                    detail: const TicketDetailState(),
+                    session: const MainSessionState(),
+                    onJumpToMessage: (_) {},
+                    onMessageSent: () {},
+                  ),
+                  dark: false,
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Even with a replyTarget pointing to T-reply (while openTicketId is
+        // null), Main Session must not advertise /rewind or hang a rewind dialog.
+        composerController.selectReplyTarget(
+          const ComposerReplyTarget(
+            conversationId: 77,
+            author: 'coder',
+            preview: 'Finished step',
+            ticketId: 'T-reply',
+            defaultFork: false,
+            isFork: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.enterText(composerField, '/');
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.rewind')),
+          findsNothing,
+        );
+
+        // Directly typing /rewind + Enter must show an inline notice rather
+        // than opening a stuck dialog or posting literal "/rewind" to the LLM.
+        await tester.enterText(composerField, '/rewind');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.slashNotice')),
+          findsOneWidget,
+        );
+        expect(find.text('正在加载检查点…'), findsNothing);
+        expect(fake.dispatchedTexts, isEmpty);
+        expect(fake.rewindAttempts, 0);
+
+        // Now open T-other in TicketDetailBloc while Main Session still replies
+        // to T-reply: /rewind in Main Session must still be rejected without
+        // touching T-other's checkpoints.
+        detailBloc.add(const TicketPanelOpened('T-other'));
+        await tester.pumpAndSettle();
+        await tester.enterText(composerField, '/rewind cp-reply-1');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.slashNotice')),
+          findsOneWidget,
+        );
+        expect(fake.dispatchedTexts, isEmpty);
+        expect(fake.rewindAttempts, 0);
+        expect(detailBloc.state.openTicketId, 'T-other');
+      },
+    );
+
+    testWidgets(
+      'PlanConversationTab replying to a step-ticket bubble does not expose or run /rewind',
+      (tester) async {
+        const stepTicket = TicketSummary(
+          id: 'T-step-1',
+          shortName: 'T-step-1',
+          title: 'Step Ticket',
+          phase: TicketPhase.idle,
+        );
+        final fake = _SlashComposerTransport(
+          user: const HubUser(login: 'alice', admin: true),
+        )..currentTickets = [stepTicket];
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final plansBloc = PlansBloc(connection: connBloc);
+        final composerController = WorkbenchComposerController();
+        addTearDown(() {
+          composerController.dispose();
+          plansBloc.close();
+          detailBloc.close();
+          boardCubit.close();
+          govBloc.close();
+          connBloc.close();
+        });
+
+        const plan = PlanDetailView(
+          id: 42,
+          slug: 'auth-plan',
+          title: 'Auth Plan',
+          status: PlanStatus.drafting,
+          project: 'app',
+          stepCount: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        );
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: govBloc),
+              BlocProvider.value(value: boardCubit),
+              BlocProvider.value(value: detailBloc),
+              BlocProvider.value(value: plansBloc),
+            ],
+            child: WorkbenchComposerScope(
+              controller: composerController,
+              child: wrap(
+                const PlanConversationTab(
+                  plan: plan,
+                  items: [],
+                  loading: false,
+                  sending: false,
+                  gov: GovernanceState(),
+                ),
+                dark: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Simulate replying to a step-ticket bubble inside PlanConversationTab.
+        composerController.switchSession('plan:${plan.id}');
+        composerController.selectReplyTarget(
+          const ComposerReplyTarget(
+            conversationId: 88,
+            author: 'coder',
+            preview: 'Step output',
+            ticketId: 'T-step-1',
+            defaultFork: false,
+            isFork: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.enterText(composerField, '/');
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.mentionOption.slash.rewind')),
+          findsNothing,
+        );
+
+        await tester.enterText(composerField, '/rewind');
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.composerSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.slashNotice')),
+          findsOneWidget,
+        );
+        expect(find.text('正在加载检查点…'), findsNothing);
+        expect(fake.rewindAttempts, 0);
+      },
+    );
+
+    testWidgets(
+      '_selectComposerMention and _removeContextMention respect allowedBuiltinCommands for shadowed local skills',
+      (tester) async {
+        const skills = [
+          LocalSkillSummaryView(
+            name: 'compact',
+            version: '1.0.0',
+            description: 'Custom local compact helper',
+            files: ['SKILL.md'],
+          ),
+        ];
+        const projects = [
+          ProjectView(
+            id: 'p-app',
+            name: 'app',
+            kind: 'local',
+            path: '/tmp/app',
+          ),
+        ];
+        final fake = _SlashComposerTransport(
+          initialSkills: skills,
+          user: const HubUser(login: 'bob', admin: false),
+        );
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final sessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final composerController = WorkbenchComposerController();
+        addTearDown(() {
+          composerController.dispose();
+          sessionBloc.close();
+          detailBloc.close();
+          boardCubit.close();
+          govBloc.close();
+          connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: govBloc),
+              BlocProvider.value(value: boardCubit),
+              BlocProvider.value(value: detailBloc),
+              BlocProvider.value(value: sessionBloc),
+            ],
+            child: BlocBuilder<ConnectionBloc, HubConnectionState>(
+              builder: (context, connState) {
+                return wrap(
+                  WorkbenchComposer(
+                    controller: composerController,
+                    conn: connState,
+                    gov: const GovernanceState(
+                      projects: projects,
+                      skills: skills,
+                    ),
+                    board: const TicketBoardState(),
+                    detail: const TicketDetailState(),
+                    session: const MainSessionState(),
+                    onJumpToMessage: (_) {},
+                    onMessageSent: () {},
+                  ),
+                  dark: false,
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-bob',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Non-admin user selects local skill `/compact` from popup: must render
+        // the skill chip, NOT the built-in `/compact` chip.
+        final composerField = find.byKey(const Key('shell.composerField'));
+        await tester.enterText(composerField, '/com');
+        await tester.pumpAndSettle();
+        final skillOption = find.byKey(
+          const Key('shell.composer.mentionOption.skill.compact'),
+        );
+        expect(skillOption, findsOneWidget);
+        await tester.tap(skillOption);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.chip.skill.compact')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.chip.slash.compact')),
+          findsNothing,
+        );
+
+        // Append `@app` and remove its chip via `_removeContextMention`:
+        // `/compact` must remain a skill chip, not flip into a built-in chip.
+        await tester.enterText(composerField, '/compact @app check');
+        await tester.pumpAndSettle();
+        final removeAppChip = find.descendant(
+          of: find.byKey(const Key('shell.composer.chip.project.app')),
+          matching: find.byType(GestureDetector),
+        );
+        await tester.tap(removeAppChip.first);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.composer.chip.skill.compact')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.composer.chip.slash.compact')),
+          findsNothing,
+        );
+      },
+    );
+
+    testWidgets(
+      'directly typing disallowed built-in commands shows inline notice and never sends literal slash text to LLM',
+      (tester) async {
+        final fake = _SlashComposerTransport(
+          user: const HubUser(login: 'bob', admin: false),
+        );
+        final connBloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final govBloc = GovernanceBloc(connection: connBloc);
+        final boardCubit = TicketBoardCubit(connection: connBloc);
+        final detailBloc = TicketDetailBloc(
+          connection: connBloc,
+          board: boardCubit,
+        );
+        final sessionBloc = MainSessionBloc(
+          connection: connBloc,
+          board: boardCubit,
+          detail: detailBloc,
+        );
+        final composerController = WorkbenchComposerController();
+        var overrideCalls = 0;
+        var useOverrideSurface = false;
+        late StateSetter rebuildHost;
+        addTearDown(() {
+          composerController.dispose();
+          sessionBloc.close();
+          detailBloc.close();
+          boardCubit.close();
+          govBloc.close();
+          connBloc.close();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: connBloc),
+              BlocProvider.value(value: govBloc),
+              BlocProvider.value(value: boardCubit),
+              BlocProvider.value(value: detailBloc),
+              BlocProvider.value(value: sessionBloc),
+            ],
+            child: StatefulBuilder(
+              builder: (context, setState) {
+                rebuildHost = setState;
+                return BlocBuilder<ConnectionBloc, HubConnectionState>(
+                  builder: (context, connState) {
+                    return wrap(
+                      WorkbenchComposer(
+                        controller: composerController,
+                        conn: connState,
+                        gov: const GovernanceState(),
+                        board: const TicketBoardState(),
+                        detail: const TicketDetailState(),
+                        session: const MainSessionState(),
+                        onSubmitOverride: useOverrideSurface
+                            ? ({
+                                required text,
+                                draftText,
+                                required images,
+                                required replyTarget,
+                              }) {
+                                overrideCalls++;
+                                return true;
+                              }
+                            : null,
+                        onJumpToMessage: (_) {},
+                        onMessageSent: () {},
+                      ),
+                      dark: false,
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        connBloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-bob',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final composerField = find.byKey(const Key('shell.composerField'));
+        final sendButton = find.byKey(const Key('shell.composerSendButton'));
+
+        // 1. Non-admin Main Session typing `/compact`: intercepted, draft kept.
+        await tester.enterText(composerField, '/compact focus auth');
+        await tester.pumpAndSettle();
+        await tester.tap(sendButton);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.slashNotice')),
+          findsOneWidget,
+        );
+        expect(composerController.textController.text, '/compact focus auth');
+        expect(fake.dispatchedTexts, isEmpty);
+        expect(fake.compactInstructions, isEmpty);
+
+        // 2. Main Session without open ticket typing `/rewind`: intercepted.
+        await tester.enterText(composerField, '/rewind cp-1');
+        await tester.pumpAndSettle();
+        await tester.tap(sendButton);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.slashNotice')),
+          findsOneWidget,
+        );
+        expect(composerController.textController.text, '/rewind cp-1');
+        expect(fake.dispatchedTexts, isEmpty);
+        expect(fake.rewindAttempts, 0);
+
+        // 3. Restricted surface (`onSubmitOverride != null`) typing `/plan`:
+        // intercepted without invoking `onSubmitOverride`.
+        rebuildHost(() => useOverrideSurface = true);
+        await tester.pumpAndSettle();
+        await tester.enterText(composerField, '/plan refactor auth');
+        await tester.pumpAndSettle();
+        await tester.tap(sendButton);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.composer.slashNotice')),
+          findsOneWidget,
+        );
+        expect(composerController.textController.text, '/plan refactor auth');
+        expect(overrideCalls, 0);
+        expect(fake.dispatchedTexts, isEmpty);
+      },
+    );
+
+    test('PlanMessageSubmitted preserves raw draftText in FailedComposerDraft when skill-expanded send fails', () async {
+      final fake = _FailingPlanMessageTransport();
+      final connBloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      final plansBloc = PlansBloc(connection: connBloc);
+      addTearDown(() {
+        plansBloc.close();
+        connBloc.close();
+      });
+
+      connBloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await connBloc.stream.firstWhere((s) => s.isConnected);
+
+      plansBloc.add(
+        const PlanMessageSubmitted(
+          planId: 7,
+          planSlug: 'auth-plan',
+          text: 'audit middleware\n\n---\n[Skill: code-review]\nLong SKILL.md body...',
+          draftText: '/code-review audit middleware',
+        ),
+      );
+      final failedState = await plansBloc.stream.firstWhere(
+        (s) => s.failedDraftFor(7) != null,
+      );
+      expect(
+        failedState.failedDraftFor(7)?.text,
+        '/code-review audit middleware',
+      );
+    });
   });
+}
+
+class _FailingPlanMessageTransport extends FakeTransport {
+  @override
+  Future<({int messageId, int planId, String sessionId})> sendPlanMessage({
+    required Object planRef,
+    required String text,
+    String? requestId,
+    int? replyToId,
+    List<ImageAttachmentView> images = const [],
+  }) async {
+    throw const SuperAgentApiException(500, 'plan send failed');
+  }
 }
 
 class _SlashComposerTransport extends FakeTransport {
