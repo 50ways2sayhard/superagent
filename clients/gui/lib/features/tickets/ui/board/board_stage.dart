@@ -1071,44 +1071,49 @@ class _BoardStageState extends State<BoardStage> {
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    SegmentedPillControl<String>(
-                      items: const [
-                        SegmentedPillItem<String>(
-                          value: 'kanban',
-                          label: '看板',
-                          key: Key('shell.board.view.kanban'),
-                        ),
-                        SegmentedPillItem<String>(
-                          value: 'list',
-                          label: '列表',
-                          key: Key('shell.board.view.list'),
-                        ),
-                        SegmentedPillItem<String>(
-                          value: 'plans',
-                          label: '计划',
-                          key: Key('shell.board.view.plans'),
-                        ),
-                        SegmentedPillItem<String>(
-                          value: 'deps',
-                          label: '依赖拓扑',
-                          key: Key('shell.board.view.deps'),
-                        ),
-                        SegmentedPillItem<String>(
-                          value: 'artifacts',
-                          label: '产物库',
-                          key: Key('shell.board.view.artifacts'),
-                        ),
-                      ],
-                      selected: viewMode,
-                      onSelected: (mode) {
-                        if (mode != 'kanban' &&
-                            board.selectedTicketIds.isNotEmpty) {
-                          context
-                              .read<TicketBoardCubit>()
-                              .clearTicketSelection();
-                        }
-                        context.read<ShellLayoutCubit>().setBoardViewMode(mode);
-                      },
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SegmentedPillControl<String>(
+                        items: const [
+                          SegmentedPillItem<String>(
+                            value: 'kanban',
+                            label: '看板',
+                            key: Key('shell.board.view.kanban'),
+                          ),
+                          SegmentedPillItem<String>(
+                            value: 'list',
+                            label: '列表',
+                            key: Key('shell.board.view.list'),
+                          ),
+                          SegmentedPillItem<String>(
+                            value: 'plans',
+                            label: '计划',
+                            key: Key('shell.board.view.plans'),
+                          ),
+                          SegmentedPillItem<String>(
+                            value: 'deps',
+                            label: '依赖拓扑',
+                            key: Key('shell.board.view.deps'),
+                          ),
+                          SegmentedPillItem<String>(
+                            value: 'artifacts',
+                            label: '产物库',
+                            key: Key('shell.board.view.artifacts'),
+                          ),
+                        ],
+                        selected: viewMode,
+                        onSelected: (mode) {
+                          if (mode != 'kanban' &&
+                              board.selectedTicketIds.isNotEmpty) {
+                            context
+                                .read<TicketBoardCubit>()
+                                .clearTicketSelection();
+                          }
+                          context.read<ShellLayoutCubit>().setBoardViewMode(
+                            mode,
+                          );
+                        },
+                      ),
                     ),
                     Wrap(
                       spacing: 8,
@@ -2438,149 +2443,194 @@ class _BoardListViewState extends State<_BoardListView> {
             selected: t.id == selectedTicketId,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              child: Row(
-                children: [
-                  if (hasRole)
-                    RoleAvatar(
-                      roleName: t.role!,
-                      avatar: gov.avatarForRole(t.role),
-                      size: 20,
-                    )
-                  else
-                    _FallbackCardIcon(tokens: tokens),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          t.displayTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.sm.copyWith(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final isCompact = constraints.maxWidth < 520;
+                  return Row(
+                    children: [
+                      if (hasRole)
+                        RoleAvatar(
+                          roleName: t.role!,
+                          avatar: gov.avatarForRole(t.role),
+                          size: 20,
+                        )
+                      else
+                        _FallbackCardIcon(tokens: tokens),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
+                            Text(
+                              t.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.typography.body.sm.copyWith(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: isCompact ? 8 : 12,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Icon(
-                                  FLucideIcons.gitBranch,
-                                  size: 12,
-                                  color: tokens.textTertiary,
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      FLucideIcons.gitBranch,
+                                      size: 12,
+                                      color: tokens.textTertiary,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
+                                        slug,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: monoMuted,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 5),
-                                Text(slug, style: monoMuted),
+                                if (scope != null)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        FLucideIcons.folderGit2,
+                                        size: 12,
+                                        color: tokens.textTertiary,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Flexible(
+                                        child: Text(
+                                          scope,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: monoMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                if (t.worker != null)
+                                  TicketWorkerChip(
+                                    key: Key('shell.board.list.worker.${t.id}'),
+                                    worker: t.worker!,
+                                  ),
+                                if (prRef != null && prLink != null)
+                                  _BoardPrRefActions(
+                                    keyPrefix: 'shell.board.list.pr.${t.id}',
+                                    prRef: prRef,
+                                    url: prLink.url,
+                                    projectScope: t.project ?? scope,
+                                    compact: true,
+                                    monoMeta: monoMuted,
+                                    monoMuted: monoMuted,
+                                  ),
+                                if (t.dependsOn.isNotEmpty)
+                                  Text(
+                                    '依赖 ${t.dependsOn.length}',
+                                    style: monoMuted,
+                                  ),
+                                if (t.blocks.isNotEmpty)
+                                  Text(
+                                    '阻塞 ${t.blocks.length}',
+                                    style: monoMuted,
+                                  ),
+                                if (showTokens && t.usageSummary != null)
+                                  Text(
+                                    formatTicketUsagePill(t.usageSummary!),
+                                    key: Key('shell.board.tokens.${t.id}'),
+                                    style: monoMuted,
+                                  ),
+                                if (isCompact && elapsed != null)
+                                  Text(
+                                    elapsed,
+                                    key: Key(
+                                      'shell.board.list.elapsed.${t.id}',
+                                    ),
+                                    style: monoMuted.copyWith(
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
                               ],
                             ),
-                            if (scope != null)
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    FLucideIcons.folderGit2,
-                                    size: 12,
-                                    color: tokens.textTertiary,
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(scope, style: monoMuted),
-                                ],
+                          ],
+                        ),
+                      ),
+                      SizedBox(width: isCompact ? 8 : 12),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (status.spinning) ...[
+                            _CompactWorkingSpinner(color: status.color),
+                            const SizedBox(width: 6),
+                          ] else ...[
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: status.color,
+                                borderRadius: BorderRadius.circular(2),
                               ),
-                            if (t.worker != null)
-                              TicketWorkerChip(
-                                key: Key('shell.board.list.worker.${t.id}'),
-                                worker: t.worker!,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: isCompact ? 88 : 160,
+                            ),
+                            child: Text(
+                              status.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: status.color,
                               ),
-                            if (prRef != null && prLink != null)
-                              _BoardPrRefActions(
-                                keyPrefix: 'shell.board.list.pr.${t.id}',
-                                prRef: prRef,
-                                url: prLink.url,
-                                projectScope: t.project ?? scope,
-                                compact: true,
-                                monoMeta: monoMuted,
-                                monoMuted: monoMuted,
-                              ),
-                            if (t.dependsOn.isNotEmpty)
-                              Text(
-                                '依赖 ${t.dependsOn.length}',
-                                style: monoMuted,
-                              ),
-                            if (t.blocks.isNotEmpty)
-                              Text('阻塞 ${t.blocks.length}', style: monoMuted),
-                            if (showTokens && t.usageSummary != null)
-                              Text(
-                                formatTicketUsagePill(t.usageSummary!),
-                                key: Key('shell.board.tokens.${t.id}'),
-                                style: monoMuted,
-                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (!isCompact && elapsed != null) ...[
+                        const SizedBox(width: 12),
+                        Text(
+                          elapsed,
+                          key: Key('shell.board.list.elapsed.${t.id}'),
+                          style: monoMuted.copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                      if (t.isBacklog) ...[
+                        SizedBox(width: isCompact ? 6 : 10),
+                        CompactActionCluster(
+                          collapseBelowWidth: 320,
+                          availableWidth: constraints.maxWidth,
+                          overflowButtonKey: Key(
+                            'shell.board.list.more.${t.id}',
+                          ),
+                          secondaryActions: [
+                            CompactActionItem(
+                              key: Key('shell.board.start.${t.id}'),
+                              label: '立即开始',
+                              icon: FLucideIcons.play,
+                              variant: FButtonVariant.outline,
+                              onPress: () => widget.onStartBacklog(t),
+                            ),
                           ],
                         ),
                       ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (status.spinning) ...[
-                        _CompactWorkingSpinner(color: status.color),
-                        const SizedBox(width: 6),
-                      ] else ...[
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: status.color,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 160),
-                        child: Text(
-                          status.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: status.color,
-                          ),
-                        ),
-                      ),
                     ],
-                  ),
-                  if (elapsed != null) ...[
-                    const SizedBox(width: 12),
-                    Text(
-                      elapsed,
-                      style: monoMuted.copyWith(
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                  if (t.isBacklog) ...[
-                    const SizedBox(width: 10),
-                    FButton(
-                      key: Key('shell.board.start.${t.id}'),
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => widget.onStartBacklog(t),
-                      child: const Text('立即开始'),
-                    ),
-                  ],
-                ],
+                  );
+                },
               ),
             ),
           ),

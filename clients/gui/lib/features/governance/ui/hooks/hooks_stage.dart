@@ -6,6 +6,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/collapsible_command_preview.dart';
 import '../../../../core/widgets/layout_primitives.dart';
@@ -216,53 +217,81 @@ class _HooksStageState extends State<HooksStage> {
           ),
           const SizedBox(height: 12),
         ],
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.softCard,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              ),
-              child: Text(
-                countLabel,
-                key: const Key('shell.hooks.countPill'),
-                style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textPrimary,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final effectiveWidth = constraints.hasBoundedWidth
+                ? constraints.maxWidth
+                : MediaQuery.sizeOf(context).width;
+            final compactToolbar = effectiveWidth < 520;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.softCard,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusLg,
+                    ),
+                  ),
+                  child: Text(
+                    countLabel,
+                    key: const Key('shell.hooks.countPill'),
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: tokens.textPrimary,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StructuredSearchBar(
-                query: _searchQuery,
-                schema: kHookSearchSchema,
-                facets: buildHookSearchFacets(hooks, runs),
-                fieldKey: const Key('shell.hooks.search'),
-                clearButtonKey: const Key('shell.hooks.search.clear'),
-                filterToggleKey: const Key('shell.hooks.filterToggle'),
-                suggestionsKey: const Key('shell.hooks.suggestions'),
-                activeFiltersKey: const Key('shell.hooks.activeFilters'),
-                suggestionKeyPrefix: 'shell.hooks.suggestion',
-                chipKeyPrefix: 'shell.hooks.chip',
-                hint: '搜索$hookTabLabel或执行记录，或输入 scope: status: plan:…',
-                onQueryChanged: (q) => setState(() => _searchQuery = q),
-              ),
-            ),
-            const SizedBox(width: 8),
-            FButton(
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              prefix: const Icon(FLucideIcons.refreshCw, size: 13),
-              onPress: () => context.read<GovernanceBloc>().add(
-                const GovernanceHookRunsRequested(),
-              ),
-              child: const Text('刷新运行记录'),
-            ),
-          ],
+                SizedBox(width: compactToolbar ? 8 : 12),
+                Expanded(
+                  child: StructuredSearchBar(
+                    query: _searchQuery,
+                    schema: kHookSearchSchema,
+                    facets: buildHookSearchFacets(hooks, runs),
+                    fieldKey: const Key('shell.hooks.search'),
+                    clearButtonKey: const Key('shell.hooks.search.clear'),
+                    filterToggleKey: const Key('shell.hooks.filterToggle'),
+                    suggestionsKey: const Key('shell.hooks.suggestions'),
+                    activeFiltersKey: const Key('shell.hooks.activeFilters'),
+                    suggestionKeyPrefix: 'shell.hooks.suggestion',
+                    chipKeyPrefix: 'shell.hooks.chip',
+                    hint: compactToolbar
+                        ? '搜索$hookTabLabel…'
+                        : '搜索$hookTabLabel或执行记录，或输入 scope: status: plan:…',
+                    onQueryChanged: (q) => setState(() => _searchQuery = q),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (compactToolbar)
+                  AppIconButton(
+                    key: const Key('shell.hooks.refreshRuns'),
+                    semanticLabel: '刷新运行记录',
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    onPress: () => context.read<GovernanceBloc>().add(
+                      const GovernanceHookRunsRequested(),
+                    ),
+                    child: const Icon(FLucideIcons.refreshCw, size: 14),
+                  )
+                else
+                  FButton(
+                    key: const Key('shell.hooks.refreshRuns'),
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    prefix: const Icon(FLucideIcons.refreshCw, size: 13),
+                    onPress: () => context.read<GovernanceBloc>().add(
+                      const GovernanceHookRunsRequested(),
+                    ),
+                    child: const Text('刷新运行记录'),
+                  ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 14),
         if (widget.gov.saveError != null &&
@@ -333,106 +362,107 @@ class _HooksStageState extends State<HooksStage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Wrap(
-                                      spacing: 6,
-                                      runSpacing: 4,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Text(
-                                          hook.name,
-                                          style: theme.typography.body.sm
-                                              .copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                        ),
-                                        FBadge(
-                                          variant: FBadgeVariant.secondary,
-                                          child: Text(
-                                            hook.scope == 'global'
-                                                ? '全局'
-                                                : '@${hook.project ?? hook.projectId ?? '?'}',
-                                          ),
-                                        ),
-                                        if (!hook.enabled)
-                                          FBadge(
-                                            variant: FBadgeVariant.outline,
-                                            child: const Text('已停用'),
-                                          ),
-                                        for (final ev in hook.on)
-                                          FBadge(
-                                            variant: FBadgeVariant.outline,
-                                            child: Text(hookEventLabel(ev)),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (isAdmin) ...[
-                                    FButton(
-                                      key: Key(
-                                        'shell.hooks.card.${hook.id}.test',
+                              CompactActionCluster(
+                                collapseBelowWidth: 480,
+                                overflowButtonKey: Key(
+                                  'shell.hooks.card.${hook.id}.moreMenu',
+                                ),
+                                leading: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      hook.name,
+                                      style: theme.typography.body.sm.copyWith(
+                                        fontWeight: FontWeight.w600,
                                       ),
-                                      variant: FButtonVariant.ghost,
-                                      size: FButtonSizeVariant.xs,
-                                      mainAxisSize: MainAxisSize.min,
-                                      onPress: widget.gov.testingHookId != null
-                                          ? null
-                                          : () {
-                                              setState(
-                                                () => _testedHookId = hook.id,
-                                              );
-                                              context
-                                                  .read<GovernanceBloc>()
-                                                  .add(
-                                                    GovernanceHookTested(
-                                                      id: hook.id,
-                                                    ),
-                                                  );
-                                            },
+                                    ),
+                                    FBadge(
+                                      variant: FBadgeVariant.secondary,
                                       child: Text(
-                                        widget.gov.testingHookId == hook.id
+                                        hook.scope == 'global'
+                                            ? '全局'
+                                            : '@${hook.project ?? hook.projectId ?? '?'}',
+                                      ),
+                                    ),
+                                    if (!hook.enabled)
+                                      FBadge(
+                                        variant: FBadgeVariant.outline,
+                                        child: const Text('已停用'),
+                                      ),
+                                    for (final ev in hook.on)
+                                      FBadge(
+                                        variant: FBadgeVariant.outline,
+                                        child: Text(hookEventLabel(ev)),
+                                      ),
+                                  ],
+                                ),
+                                primaryAction: isAdmin
+                                    ? CompactActionItem(
+                                        key: Key(
+                                          'shell.hooks.card.${hook.id}.test',
+                                        ),
+                                        label:
+                                            widget.gov.testingHookId == hook.id
                                             ? '测试中…'
                                             : '测试',
-                                      ),
-                                    ),
-                                    FButton(
-                                      variant: FButtonVariant.ghost,
-                                      size: FButtonSizeVariant.xs,
-                                      mainAxisSize: MainAxisSize.min,
-                                      onPress: () =>
-                                          context.read<GovernanceBloc>().add(
-                                            GovernanceHookSaved(
-                                              hook: hook.copyWith(
-                                                enabled: !hook.enabled,
-                                              ),
-                                            ),
+                                        onPress:
+                                            widget.gov.testingHookId != null
+                                            ? null
+                                            : () {
+                                                setState(
+                                                  () => _testedHookId = hook.id,
+                                                );
+                                                context
+                                                    .read<GovernanceBloc>()
+                                                    .add(
+                                                      GovernanceHookTested(
+                                                        id: hook.id,
+                                                      ),
+                                                    );
+                                              },
+                                      )
+                                    : null,
+                                secondaryActions: isAdmin
+                                    ? [
+                                        CompactActionItem(
+                                          key: Key(
+                                            'shell.hooks.card.${hook.id}.toggle',
                                           ),
-                                      child: Text(hook.enabled ? '停用' : '启用'),
-                                    ),
-                                    FButton(
-                                      variant: FButtonVariant.ghost,
-                                      size: FButtonSizeVariant.xs,
-                                      mainAxisSize: MainAxisSize.min,
-                                      onPress: () => _openEditor(hook),
-                                      child: const Text('编辑'),
-                                    ),
-                                    FButton(
-                                      variant: FButtonVariant.ghost,
-                                      size: FButtonSizeVariant.xs,
-                                      mainAxisSize: MainAxisSize.min,
-                                      onPress: () => _confirmDelete(hook),
-                                      child: Text(
-                                        '删除',
-                                        style: TextStyle(
-                                          color: theme.colors.destructive,
+                                          label: hook.enabled ? '停用' : '启用',
+                                          icon: hook.enabled
+                                              ? FLucideIcons.circlePause
+                                              : FLucideIcons.circlePlay,
+                                          onPress: () => context
+                                              .read<GovernanceBloc>()
+                                              .add(
+                                                GovernanceHookSaved(
+                                                  hook: hook.copyWith(
+                                                    enabled: !hook.enabled,
+                                                  ),
+                                                ),
+                                              ),
                                         ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
+                                        CompactActionItem(
+                                          key: Key(
+                                            'shell.hooks.card.${hook.id}.edit',
+                                          ),
+                                          label: '编辑',
+                                          icon: FLucideIcons.pencil,
+                                          onPress: () => _openEditor(hook),
+                                        ),
+                                        CompactActionItem(
+                                          key: Key(
+                                            'shell.hooks.card.${hook.id}.delete',
+                                          ),
+                                          label: '删除',
+                                          icon: FLucideIcons.trash2,
+                                          destructive: true,
+                                          onPress: () => _confirmDelete(hook),
+                                        ),
+                                      ]
+                                    : const [],
                               ),
                               const SizedBox(height: 8),
                               CollapsibleCommandPreview(
@@ -515,78 +545,98 @@ class _HooksStageState extends State<HooksStage> {
           )
         else
           for (final run in filteredRuns)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Container(
-                key: Key('shell.hooks.run.${run.id}'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.panel,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: tokens.borderSubtle),
-                ),
-                child: Row(
+            _buildHookRunRow(
+              context,
+              run: run,
+              isAdmin: isAdmin,
+              theme: theme,
+              tokens: tokens,
+            ),
+      ],
+    );
+  }
+
+  Widget _buildHookRunRow(
+    BuildContext context, {
+    required HookRunView run,
+    required bool isAdmin,
+    required FThemeData theme,
+    required AppVisualTokens tokens,
+  }) {
+    final runActions = <CompactActionItem>[
+      if (run.logPath != null)
+        CompactActionItem(
+          key: Key('shell.hooks.run.${run.id}.log'),
+          label: '日志',
+          icon: FLucideIcons.fileText,
+          onPress: () => _showLog(run),
+        ),
+      if (run.canRetry && isAdmin)
+        CompactActionItem(
+          key: Key('shell.hooks.run.${run.id}.retry'),
+          label: '重试',
+          icon: FLucideIcons.rotateCcw,
+          onPress: () => context.read<GovernanceBloc>().add(
+            GovernanceHookRunRetried(run.id),
+          ),
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        key: Key('shell.hooks.run.${run.id}'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: tokens.borderSubtle),
+        ),
+        child: CompactActionCluster(
+          collapseBelowWidth: 420,
+          overflowButtonKey: Key('shell.hooks.run.${run.id}.moreMenu'),
+          leading: Row(
+            children: [
+              FBadge(
+                variant: run.status == 'failed' || run.status == 'timed_out'
+                    ? FBadgeVariant.destructive
+                    : run.status == 'succeeded'
+                    ? FBadgeVariant.secondary
+                    : FBadgeVariant.outline,
+                child: Text(run.statusLabel),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FBadge(
-                      variant:
-                          run.status == 'failed' || run.status == 'timed_out'
-                          ? FBadgeVariant.destructive
-                          : run.status == 'succeeded'
-                          ? FBadgeVariant.secondary
-                          : FBadgeVariant.outline,
-                      child: Text(run.statusLabel),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
-                            style: theme.typography.body.xs.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (run.durationMs != null || run.error != null)
-                            Text(
-                              [
-                                if (run.durationMs != null)
-                                  '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
-                                if (run.error != null) run.error!,
-                              ].join(' · '),
-                              style: theme.typography.body.xs.copyWith(
-                                color: theme.colors.mutedForeground,
-                              ),
-                            ),
-                        ],
+                    Text(
+                      '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    if (run.logPath != null)
-                      FButton(
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: () => _showLog(run),
-                        child: const Text('日志'),
-                      ),
-                    if (run.canRetry && isAdmin)
-                      FButton(
-                        variant: FButtonVariant.ghost,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        onPress: () => context.read<GovernanceBloc>().add(
-                          GovernanceHookRunRetried(run.id),
+                    if (run.durationMs != null || run.error != null)
+                      Text(
+                        [
+                          if (run.durationMs != null)
+                            '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
+                          if (run.error != null) run.error!,
+                        ].join(' · '),
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
                         ),
-                        child: const Text('重试'),
                       ),
                   ],
                 ),
               ),
-            ),
-      ],
+            ],
+          ),
+          primaryAction: runActions.isNotEmpty ? runActions.first : null,
+          secondaryActions: runActions.length > 1
+              ? runActions.sublist(1)
+              : const [],
+        ),
+      ),
     );
   }
 }
