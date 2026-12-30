@@ -1,7 +1,7 @@
 // Protocol-level prose question guard for Router, Role, and PlanSession:
 // detects plain-text discrete choice lists or direct human decision prompts so
 // agents use the structured `ask_user_question` tool instead of asking in prose.
-import type { EntryRecord } from '@earendil-works/pi-durable'
+import { LiveDoc, type EntryRecord, type GenerationHooks } from '@earendil-works/pi-durable'
 import { SUFFICIENT_CONTEXT_FOR_BACKREF_CHARS } from '../../../protocol/questions.ts'
 
 export const PROSE_QUESTION_GUARD_MARKER = '[sa-guard:prose-question]'
@@ -256,4 +256,80 @@ export function detectDanglingQuestionContextReference(input: {
 
 export function formatMissingContextRejection(matched: string): string {
   return `Your question references "${matched}", which points to text the person cannot see (assistant prose, tool outputs, worker reports, and messages in other channels are NOT attached to question cards). Re-call \`ask_user_question\` with the full decision background, findings, and proposed plan written in \`context\` (Markdown) so the card is self-contained.`
+}
+
+export type ProseQuestionGuardEventKind =
+  | 'guard.prose_question_nudged'
+  | 'guard.prose_question_bypassed'
+
+export interface ProseQuestionGuardDecision<TContext = undefined> {
+  message: string
+  context?: TContext
+}
+
+export interface ProseQuestionOnYieldOptions<TContext = undefined> {
+  terminalToolNames: ReadonlySet<string>
+  shouldSkip?: () => boolean
+  shouldSkipBeforeScan?: (hit: ProseQuestionHit) => boolean
+  resolve?: (args: {
+    hit: ProseQuestionHit
+    entries: readonly EntryRecord[]
+  }) => ProseQuestionGuardDecision<TContext> | undefined
+  nudgeMessage?: string
+  onEvent?: (
+    kind: ProseQuestionGuardEventKind,
+    info: { reason: ProseQuestionHit['reason']; context: TContext },
+  ) => void
+  onAllow?: () => void
+}
+
+export function createProseQuestionOnYield<TContext = undefined>(
+  opts: ProseQuestionOnYieldOptions<TContext>,
+): GenerationHooks['onYield'] {
+  return async (answer, api, context) => {
+    if (opts.shouldSkip?.()) return undefined
+    const text = extractAssistantPlainText(answer)
+    const hit = detectProseHumanQuestion(text)
+    if (!hit) {
+      opts.onAllow?.()
+      return undefined
+    }
+    if (opts.shouldSkipBeforeScan?.(hit)) {
+      opts.onAllow?.()
+      return undefined
+    }
+    const live = await api.snapshot(LiveDoc, api.conversationId, context)
+    const first = live?.run?.first
+    const page = await api.entries(
+      { ...(first !== undefined ? { minEntryId: first } : {}), order: 'descending' },
+      50,
+      undefined,
+      context,
+    )
+    const { alreadyNudged, calledTerminalTool } = hasGuardNudgeOrToolInEntries(
+      page.items,
+      opts.terminalToolNames,
+    )
+    if (calledTerminalTool) {
+      opts.onAllow?.()
+      return undefined
+    }
+    const decision = opts.resolve
+      ? opts.resolve({ hit, entries: page.items })
+      : opts.nudgeMessage !== undefined
+        ? { message: opts.nudgeMessage }
+        : undefined
+    if (!decision) {
+      opts.onAllow?.()
+      return undefined
+    }
+    const eventInfo = { reason: hit.reason, context: decision.context as TContext }
+    if (alreadyNudged) {
+      opts.onAllow?.()
+      opts.onEvent?.('guard.prose_question_bypassed', eventInfo)
+      return undefined
+    }
+    opts.onEvent?.('guard.prose_question_nudged', eventInfo)
+    return { continue: `${PROSE_QUESTION_GUARD_MARKER}\n${decision.message}` }
+  }
 }
