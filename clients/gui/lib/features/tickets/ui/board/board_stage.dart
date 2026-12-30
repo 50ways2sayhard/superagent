@@ -2446,7 +2446,6 @@ class _BoardListViewState extends State<_BoardListView> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final isCompact = constraints.maxWidth < 520;
-                  final collapseStartAction = constraints.maxWidth < 320;
                   return Row(
                     children: [
                       if (hasRole)
@@ -2612,32 +2611,22 @@ class _BoardListViewState extends State<_BoardListView> {
                       ],
                       if (t.isBacklog) ...[
                         SizedBox(width: isCompact ? 6 : 10),
-                        if (collapseStartAction)
-                          CompactActionCluster(
-                            collapseBelowWidth: 320,
-                            availableWidth: constraints.maxWidth,
-                            overflowButtonKey: Key(
-                              'shell.board.list.more.${t.id}',
-                            ),
-                            secondaryActions: [
-                              CompactActionItem(
-                                key: Key('shell.board.start.${t.id}'),
-                                label: '立即开始',
-                                icon: FLucideIcons.play,
-                                variant: FButtonVariant.outline,
-                                onPress: () => widget.onStartBacklog(t),
-                              ),
-                            ],
-                          )
-                        else
-                          FButton(
-                            key: Key('shell.board.start.${t.id}'),
-                            variant: FButtonVariant.outline,
-                            size: FButtonSizeVariant.xs,
-                            mainAxisSize: MainAxisSize.min,
-                            onPress: () => widget.onStartBacklog(t),
-                            child: const Text('立即开始'),
+                        CompactActionCluster(
+                          collapseBelowWidth: 320,
+                          availableWidth: constraints.maxWidth,
+                          overflowButtonKey: Key(
+                            'shell.board.list.more.${t.id}',
                           ),
+                          secondaryActions: [
+                            CompactActionItem(
+                              key: Key('shell.board.start.${t.id}'),
+                              label: '立即开始',
+                              icon: FLucideIcons.play,
+                              variant: FButtonVariant.outline,
+                              onPress: () => widget.onStartBacklog(t),
+                            ),
+                          ],
+                        ),
                       ],
                     ],
                   );

@@ -466,7 +466,7 @@ class CompactActionCluster extends StatelessWidget {
       onPress: item.onPress,
       child: Text(
         item.label,
-        style: item.destructive
+        style: item.destructive && item.enabled
             ? TextStyle(color: theme.colors.destructive)
             : null,
       ),

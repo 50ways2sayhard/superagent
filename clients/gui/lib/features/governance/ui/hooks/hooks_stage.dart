@@ -219,7 +219,10 @@ class _HooksStageState extends State<HooksStage> {
         ],
         LayoutBuilder(
           builder: (context, constraints) {
-            final compactToolbar = constraints.maxWidth < 520;
+            final effectiveWidth = constraints.hasBoundedWidth
+                ? constraints.maxWidth
+                : MediaQuery.sizeOf(context).width;
+            final compactToolbar = effectiveWidth < 520;
             return Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -267,8 +270,8 @@ class _HooksStageState extends State<HooksStage> {
                   AppIconButton(
                     key: const Key('shell.hooks.refreshRuns'),
                     semanticLabel: '刷新运行记录',
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.sm,
+                    variant: FButtonVariant.ghost,
+                    size: FButtonSizeVariant.xs,
                     onPress: () => context.read<GovernanceBloc>().add(
                       const GovernanceHookRunsRequested(),
                     ),
@@ -542,93 +545,98 @@ class _HooksStageState extends State<HooksStage> {
           )
         else
           for (final run in filteredRuns)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Container(
-                key: Key('shell.hooks.run.${run.id}'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.panel,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: tokens.borderSubtle),
-                ),
-                child: () {
-                  final runActions = <CompactActionItem>[
-                    if (run.logPath != null)
-                      CompactActionItem(
-                        key: Key('shell.hooks.run.${run.id}.log'),
-                        label: '日志',
-                        icon: FLucideIcons.fileText,
-                        onPress: () => _showLog(run),
-                      ),
-                    if (run.canRetry && isAdmin)
-                      CompactActionItem(
-                        key: Key('shell.hooks.run.${run.id}.retry'),
-                        label: '重试',
-                        icon: FLucideIcons.rotateCcw,
-                        onPress: () => context.read<GovernanceBloc>().add(
-                          GovernanceHookRunRetried(run.id),
-                        ),
-                      ),
-                  ];
-                  return CompactActionCluster(
-                    collapseBelowWidth: 420,
-                    overflowButtonKey: Key(
-                      'shell.hooks.run.${run.id}.moreMenu',
-                    ),
-                    leading: Row(
-                      children: [
-                        FBadge(
-                          variant:
-                              run.status == 'failed' ||
-                                  run.status == 'timed_out'
-                              ? FBadgeVariant.destructive
-                              : run.status == 'succeeded'
-                              ? FBadgeVariant.secondary
-                              : FBadgeVariant.outline,
-                          child: Text(run.statusLabel),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
-                                style: theme.typography.body.xs.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              if (run.durationMs != null || run.error != null)
-                                Text(
-                                  [
-                                    if (run.durationMs != null)
-                                      '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
-                                    if (run.error != null) run.error!,
-                                  ].join(' · '),
-                                  style: theme.typography.body.xs.copyWith(
-                                    color: theme.colors.mutedForeground,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    primaryAction: runActions.isNotEmpty
-                        ? runActions.first
-                        : null,
-                    secondaryActions: runActions.length > 1
-                        ? runActions.sublist(1)
-                        : const [],
-                  );
-                }(),
-              ),
+            _buildHookRunRow(
+              context,
+              run: run,
+              isAdmin: isAdmin,
+              theme: theme,
+              tokens: tokens,
             ),
       ],
+    );
+  }
+
+  Widget _buildHookRunRow(
+    BuildContext context, {
+    required HookRunView run,
+    required bool isAdmin,
+    required FThemeData theme,
+    required AppVisualTokens tokens,
+  }) {
+    final runActions = <CompactActionItem>[
+      if (run.logPath != null)
+        CompactActionItem(
+          key: Key('shell.hooks.run.${run.id}.log'),
+          label: '日志',
+          icon: FLucideIcons.fileText,
+          onPress: () => _showLog(run),
+        ),
+      if (run.canRetry && isAdmin)
+        CompactActionItem(
+          key: Key('shell.hooks.run.${run.id}.retry'),
+          label: '重试',
+          icon: FLucideIcons.rotateCcw,
+          onPress: () => context.read<GovernanceBloc>().add(
+            GovernanceHookRunRetried(run.id),
+          ),
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        key: Key('shell.hooks.run.${run.id}'),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: tokens.borderSubtle),
+        ),
+        child: CompactActionCluster(
+          collapseBelowWidth: 420,
+          overflowButtonKey: Key('shell.hooks.run.${run.id}.moreMenu'),
+          leading: Row(
+            children: [
+              FBadge(
+                variant: run.status == 'failed' || run.status == 'timed_out'
+                    ? FBadgeVariant.destructive
+                    : run.status == 'succeeded'
+                    ? FBadgeVariant.secondary
+                    : FBadgeVariant.outline,
+                child: Text(run.statusLabel),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${run.hookName} · ${hookEventLabel(run.event)}${run.planSlug != null ? ' · @plan:${run.planSlug}' : ''}',
+                      style: theme.typography.body.xs.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (run.durationMs != null || run.error != null)
+                      Text(
+                        [
+                          if (run.durationMs != null)
+                            '${(run.durationMs! / 1000).toStringAsFixed(1)}s',
+                          if (run.error != null) run.error!,
+                        ].join(' · '),
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          primaryAction: runActions.isNotEmpty ? runActions.first : null,
+          secondaryActions: runActions.length > 1
+              ? runActions.sublist(1)
+              : const [],
+        ),
+      ),
     );
   }
 }

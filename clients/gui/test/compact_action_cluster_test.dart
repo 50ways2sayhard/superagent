@@ -125,9 +125,26 @@ void main() {
         final iconBtn = tester.widget<AppIconButton>(triggerFinder);
         expect(iconBtn.semanticLabel, '更多操作');
 
-        // Open popover menu and inspect enabled/disabled/destructive items.
+        // Open popover menu and inspect enabled/disabled/destructive items & group divider.
         await tester.tap(triggerFinder);
         await tester.pumpAndSettle();
+
+        final popoverMenu = tester.widget<FPopoverMenu>(
+          find.byType(FPopoverMenu),
+        );
+        expect(popoverMenu.divider, FItemDivider.full);
+        final itemGroups = tester
+            .widgetList<FItemGroup>(find.byType(FItemGroup))
+            .toList();
+        // Outer merged FItemGroup carries the full divider between the 2 inner groups.
+        expect(
+          itemGroups.where((g) => g.divider == FItemDivider.full),
+          hasLength(1),
+        );
+        expect(
+          itemGroups.where((g) => g.divider == FItemDivider.none),
+          hasLength(2),
+        );
 
         expect(find.byKey(const Key('test.cluster.toggle')), findsOneWidget);
         expect(find.byKey(const Key('test.cluster.disabled')), findsOneWidget);
@@ -156,6 +173,86 @@ void main() {
         await tester.pumpAndSettle();
         expect(deleteTaps, 2);
         expect(disabledTaps, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'supports primaryAction == null and preserves disabled styling on destructive inline buttons',
+      (tester) async {
+        var actionTaps = 0;
+
+        Widget buildCluster(double width) {
+          return _wrapTestApp(
+            Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: CompactActionCluster(
+                  collapseBelowWidth: 360,
+                  overflowButtonKey: const Key('test.noPrimary.more'),
+                  leading: const Text('drawer-item'),
+                  secondaryActions: [
+                    CompactActionItem(
+                      key: const Key('test.noPrimary.edit'),
+                      label: '编辑',
+                      icon: FLucideIcons.pencil,
+                      onPress: () => actionTaps++,
+                    ),
+                    const CompactActionItem(
+                      key: Key('test.noPrimary.disabledDelete'),
+                      label: '禁用删除',
+                      icon: FLucideIcons.trash2,
+                      destructive: true,
+                      onPress: null,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        // Wide layout: secondary actions render inline; disabled destructive button
+        // must not force destructive TextStyle color over FButton's disabled foreground.
+        await tester.pumpWidget(buildCluster(480));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('test.noPrimary.more')), findsNothing);
+        expect(find.byKey(const Key('test.noPrimary.edit')), findsOneWidget);
+        expect(
+          find.byKey(const Key('test.noPrimary.disabledDelete')),
+          findsOneWidget,
+        );
+        final disabledDeleteText = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('test.noPrimary.disabledDelete')),
+            matching: find.text('禁用删除'),
+          ),
+        );
+        expect(disabledDeleteText.style, isNull);
+
+        // Narrow layout with primaryAction == null: only ellipsis trigger is inline.
+        await tester.pumpWidget(buildCluster(260));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('test.noPrimary.more')), findsOneWidget);
+        expect(find.byKey(const Key('test.noPrimary.edit')), findsNothing);
+        expect(
+          find.byKey(const Key('test.noPrimary.disabledDelete')),
+          findsNothing,
+        );
+
+        await tester.tap(find.byKey(const Key('test.noPrimary.more')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('test.noPrimary.edit')), findsOneWidget);
+        expect(
+          find.byKey(const Key('test.noPrimary.disabledDelete')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('test.noPrimary.edit')));
+        await tester.pumpAndSettle();
+        expect(actionTaps, 1);
         expect(tester.takeException(), isNull);
       },
     );
@@ -495,12 +592,12 @@ void main() {
           initialTickets: [
             TicketSummary(
               id: 'T-201',
-              shortName: 'compact-list-row',
+              shortName: 'very-long-compact-list-row-branch-slug-that-should-truncate-cleanly',
               title: '修复移动端工单列表横向溢出并保持标题清晰可读',
               phase: TicketPhase.idle,
               statusReason: 'backlog',
               role: 'coder',
-              project: 'superagent',
+              project: 'superagent-monorepo-workspace-with-an-unusually-long-scope-name',
               createdAt: now - 300000,
               updatedAt: now - 120000,
             ),
@@ -579,13 +676,59 @@ void main() {
           findsOneWidget,
         );
 
-        // Elapsed timer is rendered inside the subtitle metadata row (below title).
+        // Elapsed timer is rendered inside the subtitle metadata Wrap (below title).
         final titleRect = tester.getRect(find.text('修复移动端工单列表横向溢出并保持标题清晰可读'));
-        final elapsedRect = tester.getRect(
-          find.byKey(const Key('shell.board.list.elapsed.T-201')),
+        final elapsedFinder = find.byKey(
+          const Key('shell.board.list.elapsed.T-201'),
         );
+        final elapsedRect = tester.getRect(elapsedFinder);
         expect(titleRect.width, greaterThanOrEqualTo(100));
         expect(elapsedRect.top, greaterThanOrEqualTo(titleRect.bottom));
+        expect(
+          find.ancestor(of: elapsedFinder, matching: find.byType(Wrap)),
+          findsOneWidget,
+        );
+
+        // Wide (>= 520px): elapsed timer returns inline beside status (outside subtitle Wrap),
+        // 立即开始 is inline, and long slug/scope still truncate without overflow.
+        tester.view.physicalSize = const Size(900, 844);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final listMore = find.byKey(const Key('shell.board.list.more.T-201'));
+        expect(listMore, findsNothing);
+        expect(
+          find.byKey(const Key('shell.board.start.T-201')),
+          findsOneWidget,
+        );
+        final wideTitleRect = tester.getRect(
+          find.text('修复移动端工单列表横向溢出并保持标题清晰可读'),
+        );
+        final wideElapsedRect = tester.getRect(elapsedFinder);
+        expect(wideElapsedRect.left, greaterThan(wideTitleRect.right));
+        expect(
+          find.ancestor(of: elapsedFinder, matching: find.byType(Wrap)),
+          findsNothing,
+        );
+
+        // Ultra-narrow (< 320px): backlog 立即开始 collapses into ellipsis popover and can be tapped.
+        tester.view.physicalSize = const Size(290, 844);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        expect(listMore, findsOneWidget);
+        expect(find.byKey(const Key('shell.board.start.T-201')), findsNothing);
+
+        fake.calls.clear();
+        await tester.tap(listMore);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.board.start.T-201')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('shell.board.start.T-201')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('tickets/start:T-201'));
       },
     );
   });
@@ -699,7 +842,7 @@ void main() {
         expect(find.text('Diff'), findsNothing);
         expect(find.text('移除'), findsNothing);
 
-        // Open hook ellipsis menu -> check destructive 删除 and tap 禁用.
+        // Open hook ellipsis menu -> check destructive 删除, tap 禁用, then tap 删除.
         await tester.tap(hookMore);
         await tester.pumpAndSettle();
         final hookDeleteItem = tester.widget<FItem>(
@@ -713,7 +856,45 @@ void main() {
         await tester.pumpAndSettle();
         expect(fake.calls, contains('plans/hooks/save:21:custom-clean'));
 
-        // Open target workspace ellipsis menu at 320px -> verify Diff + destructive 移除.
+        await tester.tap(hookMore);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('plans.hooks.item.custom-clean.delete')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+
+        // Open hook run ellipsis menu at 240px -> tap 日志 and 重试.
+        await tester.tap(runMore);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('plans.hooks.run.hr_drawer_1.log')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('plans.hooks.run.hr_drawer_1.retry')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('plans.hooks.run.hr_drawer_1.log')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(FDialog), findsOneWidget);
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+
+        fake.calls.clear();
+        await tester.tap(runMore);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('plans.hooks.run.hr_drawer_1.retry')),
+        );
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('hooks/retry:hr_drawer_1'));
+
+        // Open target workspace ellipsis menu at 320px -> verify Diff + destructive 移除 and tap both.
         await tester.pumpWidget(buildDrawer(320));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
@@ -727,6 +908,14 @@ void main() {
           find.byKey(const Key('plans.targets.ext-repo.remove')),
         );
         expect(targetRemoveItem.variant, FItemVariant.destructive);
+        await tester.tap(
+          find.byKey(const Key('plans.targets.ext-repo.openDiff')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(targetMore);
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('plans.targets.ext-repo.remove')),
         );
