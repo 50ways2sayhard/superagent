@@ -13,11 +13,15 @@ import { openInspector } from '../hub/inspect/index.ts'
 import { appendDoctorRuntimeChecks } from '../hub/inspect/doctor.ts'
 import type { ProfileInfo } from '../protocol/assignment.ts'
 import {
-  DEBUG_ARCHIVE_FILES,
-  DEBUG_STATE_SECTIONS,
-  type DebugArchiveFileName,
-  type DebugStateSection,
-} from '../hub/inspect/debug.ts'
+  parseDebugArchiveParams,
+  parseDebugAssignmentParams,
+  parseDebugBundleParams,
+  parseDebugJournalParams,
+  parseDebugQueuesParams,
+  parseDebugStateParams,
+  parseDebugTicketParams,
+  parseDebugTriggersParams,
+} from '../hub/inspect/debug-params.ts'
 
 export interface OfflineDebugOptions {
   dir?: string
@@ -29,18 +33,6 @@ export interface OfflineDebugClient {
   dbPath: string
   call(op: string, body?: Record<string, unknown>): Promise<any>
   close(): void
-}
-
-function parseOptionalInt(raw: unknown): number | undefined {
-  if (raw === undefined || raw === null || raw === '') return undefined
-  const n = Number(raw)
-  return Number.isFinite(n) ? Math.floor(n) : undefined
-}
-
-function requireNonEmpty(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined
-  const t = raw.trim()
-  return t || undefined
 }
 
 export function resolveOfflineDbPath(opts: OfflineDebugOptions = {}): string {
@@ -159,150 +151,51 @@ export function createOfflineDebugClient(opts: OfflineDebugOptions = {}): Offlin
             hasProviderCredentials,
           })
         }
-        case 'debug/journal':
-          return inspect.debugJournal({
-            ...(requireNonEmpty(body.kind) ? { kind: requireNonEmpty(body.kind) } : {}),
-            ...(requireNonEmpty(body.kindPrefix)
-              ? { kindPrefix: requireNonEmpty(body.kindPrefix) }
-              : {}),
-            ...(requireNonEmpty(body.ticketId) ? { ticketId: requireNonEmpty(body.ticketId) } : {}),
-            ...(requireNonEmpty(body.triggerId)
-              ? { triggerId: requireNonEmpty(body.triggerId) }
-              : {}),
-            ...(requireNonEmpty(body.assignmentId)
-              ? { assignmentId: requireNonEmpty(body.assignmentId) }
-              : {}),
-            ...(parseOptionalInt(body.sinceMs ?? body.since) !== undefined
-              ? { sinceMs: parseOptionalInt(body.sinceMs ?? body.since) }
-              : {}),
-            ...(parseOptionalInt(body.untilMs ?? body.until) !== undefined
-              ? { untilMs: parseOptionalInt(body.untilMs ?? body.until) }
-              : {}),
-            ...(parseOptionalInt(body.afterSeq ?? body.after) !== undefined
-              ? { afterSeq: parseOptionalInt(body.afterSeq ?? body.after) }
-              : {}),
-            ...(parseOptionalInt(body.limit) !== undefined
-              ? { limit: parseOptionalInt(body.limit) }
-              : {}),
-          })
-        case 'debug/triggers':
-          return inspect.debugTriggers({
-            ...(requireNonEmpty(body.disposition)
-              ? { disposition: requireNonEmpty(body.disposition) }
-              : {}),
-            ...(requireNonEmpty(body.source) ? { source: requireNonEmpty(body.source) } : {}),
-            ...(requireNonEmpty(body.threadId) ? { threadId: requireNonEmpty(body.threadId) } : {}),
-            ...(parseOptionalInt(body.sinceMs ?? body.since) !== undefined
-              ? { sinceMs: parseOptionalInt(body.sinceMs ?? body.since) }
-              : {}),
-            ...(parseOptionalInt(body.untilMs ?? body.until) !== undefined
-              ? { untilMs: parseOptionalInt(body.untilMs ?? body.until) }
-              : {}),
-            ...(parseOptionalInt(body.limit) !== undefined
-              ? { limit: parseOptionalInt(body.limit) }
-              : {}),
-          })
+        case 'debug/journal': {
+          const parsed = parseDebugJournalParams(body)
+          if (!parsed.ok) throw new Error(parsed.error)
+          return inspect.debugJournal(parsed.value)
+        }
+        case 'debug/triggers': {
+          const parsed = parseDebugTriggersParams(body)
+          if (!parsed.ok) throw new Error(parsed.error)
+          return inspect.debugTriggers(parsed.value)
+        }
         case 'debug/queues': {
-          const queue = (requireNonEmpty(body.queue) ?? 'all') as 'effect' | 'outbox' | 'all'
-          const state = (requireNonEmpty(body.state) ?? 'all') as
-            | 'pending'
-            | 'retrying'
-            | 'dead'
-            | 'all'
-          if (queue !== 'effect' && queue !== 'outbox' && queue !== 'all') {
-            throw new Error('queue must be one of: effect, outbox, all')
-          }
-          if (state !== 'pending' && state !== 'retrying' && state !== 'dead' && state !== 'all') {
-            throw new Error('state must be one of: pending, retrying, dead, all')
-          }
-          return inspect.debugQueues({
-            queue,
-            state,
-            ...(requireNonEmpty(body.kind) ? { kind: requireNonEmpty(body.kind) } : {}),
-            ...(requireNonEmpty(body.ticketId) ? { ticketId: requireNonEmpty(body.ticketId) } : {}),
-            ...(parseOptionalInt(body.limit) !== undefined
-              ? { limit: parseOptionalInt(body.limit) }
-              : {}),
-          })
+          const parsed = parseDebugQueuesParams(body)
+          if (!parsed.ok) throw new Error(parsed.error)
+          return inspect.debugQueues(parsed.value)
         }
         case 'debug/ticket': {
-          const ticketId = requireNonEmpty(body.ticketId ?? body.id)
-          if (!ticketId) throw new Error('ticketId is required')
-          const view = inspect.debugTicket(ticketId, {
-            ...(parseOptionalInt(body.activityLimit) !== undefined
-              ? { activityLimit: parseOptionalInt(body.activityLimit) }
-              : {}),
-            ...(parseOptionalInt(body.reportLimit) !== undefined
-              ? { reportLimit: parseOptionalInt(body.reportLimit) }
-              : {}),
-            ...(parseOptionalInt(body.inputLimit) !== undefined
-              ? { inputLimit: parseOptionalInt(body.inputLimit) }
-              : {}),
-          })
-          if (!view) throw new Error(`no such ticket ${ticketId}`)
+          const parsed = parseDebugTicketParams(body)
+          if (!parsed.ok) throw new Error(parsed.error)
+          const view = inspect.debugTicket(parsed.value.ticketId, parsed.value.opts)
+          if (!view) throw new Error(`no such ticket ${parsed.value.ticketId}`)
           return view
         }
         case 'debug/assignment': {
-          const assignmentId = requireNonEmpty(body.assignmentId ?? body.id)
-          if (!assignmentId) throw new Error('assignmentId is required')
-          const view = inspect.debugAssignment(assignmentId)
-          if (!view) throw new Error(`no such assignment ${assignmentId}`)
+          const parsed = parseDebugAssignmentParams(body)
+          if (!parsed.ok) throw new Error(parsed.error)
+          const view = inspect.debugAssignment(parsed.value.assignmentId)
+          if (!view) throw new Error(`no such assignment ${parsed.value.assignmentId}`)
           return view
         }
         case 'debug/archive': {
-          const assignmentId = requireNonEmpty(body.assignmentId ?? body.id)
-          if (!assignmentId) throw new Error('assignmentId is required')
-          const file = (requireNonEmpty(body.file) ?? 'stderr.log') as DebugArchiveFileName
-          if (!DEBUG_ARCHIVE_FILES.includes(file)) {
-            throw new Error(`file must be one of: ${DEBUG_ARCHIVE_FILES.join(', ')}`)
-          }
-          const res = await inspect.debugArchive(assignmentId, {
-            file,
-            ...(parseOptionalInt(body.tailLines ?? body.tail) !== undefined
-              ? { tailLines: parseOptionalInt(body.tailLines ?? body.tail) }
-              : {}),
-            ...(parseOptionalInt(body.offset) !== undefined
-              ? { offset: parseOptionalInt(body.offset) }
-              : {}),
-            ...(parseOptionalInt(body.limitBytes) !== undefined
-              ? { limitBytes: parseOptionalInt(body.limitBytes) }
-              : {}),
-          })
+          const parsed = parseDebugArchiveParams(body)
+          if (!parsed.ok) throw new Error(parsed.error)
+          const res = await inspect.debugArchive(parsed.value.assignmentId, parsed.value.opts)
           if (!res.ok) throw new Error(res.error)
           return res
         }
         case 'debug/state': {
-          const section = requireNonEmpty(body.section) as DebugStateSection | undefined
-          if (!section || !DEBUG_STATE_SECTIONS.includes(section)) {
-            throw new Error(`section must be one of: ${DEBUG_STATE_SECTIONS.join(', ')}`)
-          }
-          return inspect.debugState({
-            section,
-            ...(requireNonEmpty(body.status) ? { status: requireNonEmpty(body.status) } : {}),
-            ...(parseOptionalInt(body.limit) !== undefined
-              ? { limit: parseOptionalInt(body.limit) }
-              : {}),
-          })
+          const parsed = parseDebugStateParams(body)
+          if (!parsed.ok) throw new Error(parsed.error)
+          return inspect.debugState(parsed.value)
         }
         case 'debug/bundle': {
-          const rawScope = requireNonEmpty(body.scope)
-          const ref = requireNonEmpty(body.ref ?? body.ticketId)
-          const scope = (rawScope ?? (ref ? 'ticket' : 'hub')) as 'hub' | 'ticket' | 'plan'
-          const format = (requireNonEmpty(body.format) ?? 'json') as 'json' | 'markdown'
-          if (scope !== 'hub' && scope !== 'ticket' && scope !== 'plan') {
-            throw new Error('scope must be one of: hub, ticket, plan')
-          }
-          if (format !== 'json' && format !== 'markdown') {
-            throw new Error('format must be one of: json, markdown')
-          }
-          return await inspect.debugBundle({
-            scope,
-            ...(ref ? { ref } : {}),
-            ...(parseOptionalInt(body.sinceMs ?? body.since) !== undefined
-              ? { sinceMs: parseOptionalInt(body.sinceMs ?? body.since) }
-              : {}),
-            format,
-          })
+          const parsed = parseDebugBundleParams(body)
+          if (!parsed.ok) throw new Error(parsed.error)
+          return await inspect.debugBundle(parsed.value)
         }
         default:
           throw new Error(`offline debug mode does not support operation "${op}"`)

@@ -2,7 +2,14 @@
 // and Plan Session image forwarding (`createPlanSession` / `forwardToPlan` / `start_draft`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { orchestratorExtension } from '../../src/adapters/sessions/main/tools.ts'
 import { planCardInput } from '../../src/adapters/sessions/plan/plan-pi.ts'
@@ -498,6 +505,51 @@ test('resolvePluginEventImages isolates per-image write failure, cleans staging,
     )
     assert.equal(existsSync(out[0].path), true)
   }
+  const rootEntries = readdirSync(root).filter((name) => name.endsWith('.png'))
+  assert.deepEqual(rootEntries, [], 'no PNG files may be written outside attachmentsDir')
+})
+
+test('saveImageAttachments enforces rootDir confinement and rejects dot-segment baseName', async () => {
+  const root = tempDir('sa-save-img-confine-')
+  const attachmentsDir = join(root, 'attachments')
+  const parsed = parseImagesInput([{ data: PNG_1PX_BASE64, mimeType: 'image/png' }])
+
+  for (const escapedDir of [
+    attachmentsDir,
+    join(attachmentsDir, '.'),
+    join(attachmentsDir, '..'),
+    join(attachmentsDir, '..', 'outside'),
+  ]) {
+    await assert.rejects(
+      saveImageAttachments(parsed, escapedDir, 'req-1', attachmentsDir),
+      /escapes attachments root/,
+      `expected ${escapedDir} to be rejected`,
+    )
+  }
+
+  assert.equal(
+    readdirSync(root).filter((name) => name.endsWith('.png')).length,
+    0,
+    'rejected writes must not create files in parent directory',
+  )
+  assert.equal(existsSync(join(root, 'outside')), false)
+
+  // Dot-segment baseName falls back to a UUID filename inside a valid subdirectory.
+  for (const badBase of ['.', '..']) {
+    const validDir = join(attachmentsDir, `safe-${badBase.length}`)
+    const saved = await saveImageAttachments(parsed, validDir, badBase, attachmentsDir)
+    assert.equal(saved.length, 1)
+    assert.ok(saved[0].path && saved[0].path.startsWith(validDir + '/'))
+    assert.equal(existsSync(join(validDir, `${badBase}-0.png`)), false)
+    assert.equal(existsSync(saved[0].path), true)
+  }
+
+  // Legitimate dot-containing requestId subdirectory and baseName remain valid.
+  const dottedDir = join(attachmentsDir, 'req.v1')
+  const savedDotted = await saveImageAttachments(parsed, dottedDir, 'req.v1', attachmentsDir)
+  assert.equal(savedDotted.length, 1)
+  assert.equal(savedDotted[0].path, join(dottedDir, 'req.v1-0.png'))
+  assert.equal(existsSync(savedDotted[0].path), true)
 })
 
 test('PluginDriverManager close() drains in-flight onChannelEvent and skips queued events', async () => {

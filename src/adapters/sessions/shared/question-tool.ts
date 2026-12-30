@@ -8,6 +8,11 @@ import {
   MAX_QUESTIONS_PER_CARD,
   MIN_REQUIRED_QUESTION_CONTEXT_CHARS,
 } from '../../../protocol/questions.ts'
+import {
+  detectDanglingQuestionContextReference,
+  formatMissingContextRejection,
+} from './prose-question-guard.ts'
+import { jsonOut } from './tool-output.ts'
 
 export const QUESTION_CONTEXT_DESCRIPTION =
   'Markdown background shown directly to the person above the questions. The person CANNOT see your assistant prose, tool outputs, worker reports, or messages in other channels — include every fact, finding, proposed plan/change, trade-off, and risk needed to decide here. Never say "上面的方案" / "the plan above" unless written inside this field.'
@@ -87,3 +92,46 @@ export const ASK_USER_QUESTION_GUIDANCE = [
   `  5. Self-contained context: the person CANNOT see your assistant prose, tool outputs, worker reports, or messages in other channels. Put all decision background, concrete proposed plan/changes, trade-offs, and risks in \`context\` (Markdown) — NEVER write dangling references like "上面的方案" / "上述修改" / "the plan above" without putting the full content in \`context\`. Include \`relatedTicketIds\` when summarizing child tickets so the user can jump directly to them.`,
   `  - When you truly must ask (at most ${MAX_QUESTIONS_PER_CARD} questions), pass \`whyBlocked\`, never put \`A ·\` / \`1.\` / \`①\` prefixes in \`options[].label\`, and end your turn immediately WITHOUT repeating the questions via \`notify\` or \`reply\`.`,
 ].join('\n')
+
+export interface AskUserQuestionValidationInput {
+  title?: string
+  context?: string
+  questions?: ReadonlyArray<{ prompt?: string }>
+}
+
+export interface ValidateAskUserQuestionOptions {
+  requireContext?: boolean
+  skipDanglingCheck?: boolean
+  onDanglingBlocked?: () => void
+  onMissingContextEvent?: (
+    kind: 'guard.question_missing_context',
+    reason: 'dangling_reference',
+  ) => void
+}
+
+export function validateAskUserQuestion(
+  input: AskUserQuestionValidationInput,
+  opts: ValidateAskUserQuestionOptions = {},
+): ReturnType<typeof jsonOut> | undefined {
+  if (
+    opts.requireContext &&
+    (input.context ?? '').trim().length < MIN_REQUIRED_QUESTION_CONTEXT_CHARS
+  ) {
+    return jsonOut({
+      ok: false,
+      error: `context must contain at least ${MIN_REQUIRED_QUESTION_CONTEXT_CHARS} non-whitespace characters explaining the background/proposal so the person can answer directly.`,
+    })
+  }
+  if (!opts.skipDanglingCheck) {
+    const dangling = detectDanglingQuestionContextReference(input)
+    if (dangling) {
+      opts.onDanglingBlocked?.()
+      opts.onMissingContextEvent?.('guard.question_missing_context', 'dangling_reference')
+      return jsonOut({
+        ok: false,
+        error: formatMissingContextRejection(dangling.matched),
+      })
+    }
+  }
+  return undefined
+}

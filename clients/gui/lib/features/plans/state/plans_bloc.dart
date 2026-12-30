@@ -29,8 +29,6 @@ class PlansState extends Equatable {
   final String? lastSaveAction;
   final String? lastSaveTargetId;
   final String? saveError;
-  final String
-  statusFilter; // all | pending_review | in_progress | completed | archived
   final String searchQuery;
   final PlanExportResult? lastExport;
   final List<ConversationItemView> planConversation;
@@ -61,7 +59,6 @@ class PlansState extends Equatable {
     this.lastSaveAction,
     this.lastSaveTargetId,
     this.saveError,
-    this.statusFilter = 'all',
     this.searchQuery = '',
     this.lastExport,
     this.planConversation = const [],
@@ -134,7 +131,6 @@ class PlansState extends Equatable {
       return matchesPlanSearchQuery(
         parsed,
         p,
-        legacyStatusFilter: statusFilter,
         pendingQuestions: pendingHumanQuestionCounts[p.id] ?? 0,
         nowMs: nowMs,
       );
@@ -218,7 +214,6 @@ class PlansState extends Equatable {
     bool clearLastSaveTargetId = false,
     String? saveError,
     bool clearSaveError = false,
-    String? statusFilter,
     String? searchQuery,
     PlanExportResult? lastExport,
     bool clearLastExport = false,
@@ -259,7 +254,6 @@ class PlansState extends Equatable {
           ? null
           : (lastSaveTargetId ?? this.lastSaveTargetId),
       saveError: clearSaveError ? null : (saveError ?? this.saveError),
-      statusFilter: statusFilter ?? this.statusFilter,
       searchQuery: searchQuery ?? this.searchQuery,
       lastExport: clearLastExport ? null : (lastExport ?? this.lastExport),
       planConversation: clearConversation
@@ -301,7 +295,6 @@ class PlansState extends Equatable {
     lastSaveAction,
     lastSaveTargetId,
     saveError,
-    statusFilter,
     searchQuery,
     lastExport,
     planConversation,
@@ -349,11 +342,10 @@ class PlanSaveErrorCleared extends PlansEvent {
 }
 
 class PlanFilterChanged extends PlansEvent {
-  final String? statusFilter;
   final String? searchQuery;
-  const PlanFilterChanged({this.statusFilter, this.searchQuery});
+  const PlanFilterChanged({this.searchQuery});
   @override
-  List<Object?> get props => [statusFilter, searchQuery];
+  List<Object?> get props => [searchQuery];
 }
 
 class PlanCreated extends PlansEvent {
@@ -1066,12 +1058,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
   }
 
   void _onFilterChanged(PlanFilterChanged event, Emitter<PlansState> emit) {
-    emit(
-      state.copyWith(
-        statusFilter: event.statusFilter ?? state.statusFilter,
-        searchQuery: event.searchQuery ?? state.searchQuery,
-      ),
-    );
+    emit(state.copyWith(searchQuery: event.searchQuery ?? state.searchQuery));
   }
 
   void _onSaveErrorCleared(

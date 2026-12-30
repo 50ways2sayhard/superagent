@@ -9,7 +9,7 @@
 // - Legacy DB `session_id` backfill, silent/failed fallback notifications, and `plans/activity`
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -838,6 +838,35 @@ test('plans/message keeps pasted images on the plan channel item, including imag
       cards[2].kind === 'human_message' ? cards[2].images?.[0].path : undefined,
       storedFromMain,
     )
+
+    // Dot-segment requestIds are rejected with 400 and never write outside attachmentsDir.
+    const hubDir = dirname(dbPath)
+    for (const badId of ['.', '..']) {
+      const badRes = await api('plans/message', token, {
+        planId,
+        text: 'bad dot requestId',
+        requestId: badId,
+        images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+      })
+      assert.equal(badRes.status, 400, `expected 400 for requestId=${JSON.stringify(badId)}`)
+      assert.equal(badRes.data.error, 'bad request id')
+      assert.equal(existsSync(join(hubDir, `${badId}-0.png`)), false)
+    }
+    assert.deepEqual(
+      readdirSync(hubDir).filter((name) => name.endsWith('.png')),
+      [],
+      'no image files may be written to the hub data directory',
+    )
+
+    // Legitimate dotted requestId remains accepted and confined inside attachmentsDir.
+    const dottedRes = await api('plans/message', token, {
+      planId,
+      text: 'dotted requestId',
+      requestId: 'plan.v1',
+      images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+    })
+    assert.equal(dottedRes.status, 200)
+    assert.equal(existsSync(join(hubDir, 'attachments', 'plan.v1', 'plan.v1-0.png')), true)
   } finally {
     srv.close()
     await hub.close()

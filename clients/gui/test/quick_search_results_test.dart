@@ -611,7 +611,7 @@ void main() {
       );
       overlayCtx.read<TicketDetailBloc>().add(const TicketPanelOpened('T-0'));
       overlayCtx.read<PlansBloc>().add(
-        const PlanFilterChanged(statusFilter: 'executing'),
+        const PlanFilterChanged(searchQuery: 'status:executing'),
       );
       await tester.pumpAndSettle();
       expect(

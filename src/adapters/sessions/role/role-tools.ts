@@ -15,7 +15,6 @@ import {
   defineTool,
   GenerationTask,
   hook,
-  LiveDoc,
   section,
   ToolTask,
 } from '@earendil-works/pi-durable'
@@ -50,17 +49,12 @@ import {
   ASK_USER_QUESTION_DESCRIPTION,
   ASK_USER_QUESTION_GUIDANCE,
   contextualAskUserQuestionFields,
+  validateAskUserQuestion,
 } from '../shared/question-tool.ts'
 import {
-  detectDanglingQuestionContextReference,
-  detectProseHumanQuestion,
-  extractAssistantPlainText,
-  formatMissingContextRejection,
-  hasGuardNudgeOrToolInEntries,
-  PROSE_QUESTION_GUARD_MARKER,
+  createProseQuestionOnYield,
   PROSE_QUESTION_GUARD_MESSAGES,
 } from '../shared/prose-question-guard.ts'
-import { MIN_REQUIRED_QUESTION_CONTEXT_CHARS } from '../../../protocol/questions.ts'
 import { buildBudgetedSkillCatalog, type SkillCatalogEntryInput } from '../../../protocol/skills.ts'
 
 export interface BoundSkillInput extends SkillCatalogEntryInput {
@@ -444,40 +438,17 @@ export function roleExtension(
     parameters: obj(contextualAskUserQuestionFields),
     replay: 'safe',
     execute: async (args) => {
-      if (args.context.trim().length < MIN_REQUIRED_QUESTION_CONTEXT_CHARS) {
-        return {
-          output: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                ok: false,
-                error: `context must contain at least ${MIN_REQUIRED_QUESTION_CONTEXT_CHARS} non-whitespace characters explaining the background/proposal so the person can answer directly.`,
-              }),
-            },
-          ],
-        }
-      }
-      if (!danglingContextBlockedThisTurn) {
-        const dangling = detectDanglingQuestionContextReference(args)
-        if (dangling) {
+      const rejected = validateAskUserQuestion(args, {
+        requireContext: true,
+        skipDanglingCheck: danglingContextBlockedThisTurn,
+        onDanglingBlocked: () => {
           danglingContextBlockedThisTurn = true
-          engine.recordGuardEvent?.('guard.question_missing_context', {
-            ticketId,
-            reason: 'dangling_reference',
-          })
-          return {
-            output: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  ok: false,
-                  error: formatMissingContextRejection(dangling.matched),
-                }),
-              },
-            ],
-          }
-        }
-      }
+        },
+        onMissingContextEvent: (kind, reason) => {
+          engine.recordGuardEvent?.(kind, { ticketId, reason })
+        },
+      })
+      if (rejected) return rejected
       const res = engine.askUserQuestion
         ? engine.askUserQuestion(ticketId, getRole().name, args)
         : { ok: false as const, error: 'ask_user_question unavailable' }
@@ -944,40 +915,23 @@ export function roleExtension(
               meta: { actor: 'role', role: role.name },
             })
         },
-        onYield: async (answer, api, context) => {
-          if (opts?.isReviewer) return undefined
-          const text = extractAssistantPlainText(answer)
-          const hit = detectProseHumanQuestion(text)
-          if (!hit) return undefined
-          const live = await api.snapshot(LiveDoc, api.conversationId, context)
-          const first = live?.run?.first
-          const page = await api.entries(
-            { ...(first !== undefined ? { minEntryId: first } : {}), order: 'descending' },
-            50,
-            undefined,
-            context,
-          )
-          const { alreadyNudged, calledTerminalTool } = hasGuardNudgeOrToolInEntries(
-            page.items,
-            ROLE_TERMINAL_TOOLS,
-          )
-          if (calledTerminalTool) return undefined
-          const status = engine.canAskStructuredQuestion?.(ticketId)
-          if (status?.hasPending) return undefined
-          if (status && !status.isPlanStep && !status.allowed) return undefined
-          if (alreadyNudged) {
-            engine.recordGuardEvent?.('guard.prose_question_bypassed', {
-              ticketId,
-              reason: hit.reason,
-            })
-            return undefined
-          }
-          const msg = status?.isPlanStep
-            ? PROSE_QUESTION_GUARD_MESSAGES.rolePlanStep
-            : PROSE_QUESTION_GUARD_MESSAGES.role
-          engine.recordGuardEvent?.('guard.prose_question_nudged', { ticketId, reason: hit.reason })
-          return { continue: `${PROSE_QUESTION_GUARD_MARKER}\n${msg}` }
-        },
+        onYield: createProseQuestionOnYield({
+          terminalToolNames: ROLE_TERMINAL_TOOLS,
+          shouldSkip: () => Boolean(opts?.isReviewer),
+          resolve: () => {
+            const status = engine.canAskStructuredQuestion?.(ticketId)
+            if (status?.hasPending) return undefined
+            if (status && !status.isPlanStep && !status.allowed) return undefined
+            return {
+              message: status?.isPlanStep
+                ? PROSE_QUESTION_GUARD_MESSAGES.rolePlanStep
+                : PROSE_QUESTION_GUARD_MESSAGES.role,
+            }
+          },
+          onEvent: (kind, { reason }) => {
+            engine.recordGuardEvent?.(kind, { ticketId, reason })
+          },
+        }),
         afterRun: () => {
           danglingContextBlockedThisTurn = false
         },
