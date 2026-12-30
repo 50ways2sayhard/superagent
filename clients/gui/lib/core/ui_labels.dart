@@ -511,3 +511,62 @@ String formatTimestampShort(int epochMs, {bool dateOnly = false}) {
   }
   return '${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}:${two(dt.second)}';
 }
+
+/// Canonical Simplified Chinese labels for the Preview tab and dev server chrome.
+const String previewAutoVerifyLabel = '自动验证';
+const String previewVerifiedLabel = '已验证';
+const String previewVerifyFailedLabel = '验证失败';
+const String previewManagedServicesLabel = '托管服务';
+const String previewDevServersLabel = '开发服务';
+const String previewServerLogsLabel = '服务日志';
+const String previewEditLaunchJsonLabel = '编辑 launch.json';
+
+/// Formats the dev server trigger badge with the running server count.
+String formatPreviewDevServersCount(int runningCount) =>
+    '$previewDevServersLabel ($runningCount)';
+
+/// Formats the preview server log line count badge.
+String formatPreviewLogLineCount(int count) => '$count 行';
+
+/// Formats the conversation minimap turn counter in Simplified Chinese.
+String formatConversationTurnCounter(int turnNumber, int totalTurns) =>
+    '第 $turnNumber / $totalTurns 轮';
+
+/// Formats the source label in an inline question card footer, falling back to
+/// [mainSessionLabel] without exposing `@router`.
+String formatQuestionSourceLabel({
+  String? role,
+  String? planSlug,
+  String? ticketId,
+}) {
+  final trimmedRole = role?.trim() ?? '';
+  if (trimmedRole.isNotEmpty) return '@$trimmedRole';
+  final trimmedPlan = planSlug?.trim() ?? '';
+  if (trimmedPlan.isNotEmpty) return '@plan:$trimmedPlan';
+  final trimmedTicket = ticketId?.trim() ?? '';
+  if (trimmedTicket.isNotEmpty) return '@$trimmedTicket';
+  return mainSessionLabel;
+}
+
+/// Plain Chinese placeholder hint for the optional preference identifier input
+/// on inline question cards.
+const String questionPreferenceKeyHint = '可选偏好标识（留空自动归类，如推送策略、验证设备）';
+
+/// Composer routing copy reusing [mainSessionLabel] instead of legacy `总控`.
+String composerDefaultOrMainSessionRouteLabel(String fallbackRole) =>
+    '默认由 $fallbackRole 或$mainSessionLabel分派';
+
+const String composerAutoMainSessionRouteLabel = '将由$mainSessionLabel自动分派';
+
+/// Composer reply mode toggle copy for spawning a new task from a quoted turn.
+const String composerForkReplyLabel = '新建任务';
+const String composerForkReplyTooltip = '点击切换为引用发起新任务';
+
+/// Human-readable Simplified Chinese label for GitHub PR merge method values
+/// (`squash`, `merge`, `rebase`) while preserving API method tokens.
+String prMergeMethodLabel(String method) => switch (method.trim()) {
+  'squash' => '压缩合并',
+  'merge' => '常规合并',
+  'rebase' => '变基合并',
+  _ => method,
+};
