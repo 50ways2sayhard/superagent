@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -10,6 +11,7 @@ import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/search_result_status.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 
 typedef DirectoryListLoader = Future<DirectoryListingView> Function({
@@ -26,16 +28,24 @@ Future<String?> showDirectoryPickerDialog({
   return showFDialog<String>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogContext, _, animation) => FDialog(
-      animation: animation,
-      constraints: responsiveDialogConstraints(
-        dialogContext,
-        minWidth: 340,
-        maxWidth: 620,
-      ),
-      builder: (_, _) => _FsPickerDialogBody(
-        listDirectories: listDirectories,
-        initialPath: initialPath,
+    builder: (dialogContext, _, animation) => Semantics(
+      role: SemanticsRole.dialog,
+      container: true,
+      explicitChildNodes: true,
+      scopesRoute: true,
+      namesRoute: true,
+      label: '选择项目目录',
+      child: FDialog(
+        animation: animation,
+        constraints: responsiveDialogConstraints(
+          dialogContext,
+          minWidth: 340,
+          maxWidth: 620,
+        ),
+        builder: (_, _) => _FsPickerDialogBody(
+          listDirectories: listDirectories,
+          initialPath: initialPath,
+        ),
       ),
     ),
   );
@@ -235,10 +245,13 @@ class _FsPickerDialogBodyState extends State<_FsPickerDialogBody> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '选择项目目录',
-                          style: theme.typography.body.md.copyWith(
-                            fontWeight: FontWeight.w600,
+                        SemanticHeading(
+                          level: 2,
+                          child: Text(
+                            '选择项目目录',
+                            style: theme.typography.body.md.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                         Text(

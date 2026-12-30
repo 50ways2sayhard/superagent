@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/shortcut_keycap.dart';
 
 /// Opens the keyboard shortcuts cheat sheet dialog (`Cmd/Ctrl+/`).
@@ -159,11 +161,14 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      '快捷键速查',
-                      style: theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                    child: SemanticHeading(
+                      level: 2,
+                      child: Text(
+                        '快捷键速查',
+                        style: theme.typography.body.md.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textPrimary,
+                        ),
                       ),
                     ),
                   ),
@@ -188,12 +193,15 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
                     children: [
                       for (var s = 0; s < sections.length; s++) ...[
                         if (s > 0) const SizedBox(height: 14),
-                        Text(
-                          sections[s].title,
-                          style: theme.typography.body.xs.copyWith(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textSecondary,
+                        SemanticHeading(
+                          level: 3,
+                          child: Text(
+                            sections[s].title,
+                            style: theme.typography.body.xs.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textSecondary,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -241,13 +249,21 @@ class _KeyboardShortcutsDialogState extends State<KeyboardShortcutsDialog> {
       ),
     );
 
-    return FDialog(
-      style: widget.style,
-      animation: widget.animation,
-      constraints: dialogConstraints,
-      builder: (ctx, _) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-        child: body,
+    return Semantics(
+      role: SemanticsRole.dialog,
+      container: true,
+      explicitChildNodes: true,
+      scopesRoute: true,
+      namesRoute: true,
+      label: '快捷键速查',
+      child: FDialog(
+        style: widget.style,
+        animation: widget.animation,
+        constraints: dialogConstraints,
+        builder: (ctx, _) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: body,
+        ),
       ),
     );
   }

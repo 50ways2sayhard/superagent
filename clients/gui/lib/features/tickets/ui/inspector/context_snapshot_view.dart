@@ -13,6 +13,7 @@ import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/ticket_detail_bloc.dart';
 
 /// Reusable context snapshot viewer showing Token utilization, Prompt Cache
@@ -118,12 +119,15 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                 },
               )
             else
-              Text(
-                '主会话上下文',
-                key: Key('$prefix.contextTarget.main'),
-                style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: theme.colors.mutedForeground,
+              SemanticHeading(
+                level: 2,
+                child: Text(
+                  '主会话上下文',
+                  key: Key('$prefix.contextTarget.main'),
+                  style: theme.typography.body.xs.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: theme.colors.mutedForeground,
+                  ),
                 ),
               ),
             Row(

@@ -16,6 +16,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/persistent_scroll_controller.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
@@ -1104,15 +1105,18 @@ class _SidebarGroupHeader extends StatelessWidget {
             opacity: labelOpacity,
             child: ExcludeSemantics(
               excluding: labelOpacity < 0.05,
-              child: Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  color: tokens.textTertiary,
+              child: SemanticHeading(
+                level: 2,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.textTertiary,
+                  ),
                 ),
               ),
             ),

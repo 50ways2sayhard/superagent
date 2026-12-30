@@ -492,6 +492,7 @@ void main() {
           onOpen: (ctx) =>
               () => showGovernanceEditorDialog(
                 ctx,
+                title: 'Governance Form',
                 dialogKey: const Key('test.govDialog'),
                 builder: (_, _, _, onCancel, _) => Column(
                   mainAxisSize: MainAxisSize.min,

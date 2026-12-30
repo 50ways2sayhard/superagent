@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,7 @@ import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
 import 'plan_accept_hooks_dialog.dart';
 
@@ -37,20 +39,28 @@ Future<void> confirmAndCancelPlan(
   final result = await showFDialog<_PlanCancelResult>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => FDialog(
-      style: style,
-      animation: animation,
-      constraints: responsiveDialogConstraints(
-        dialogCtx,
-        minWidth: 360,
-        maxWidth: 520,
-        maxHeight: 640,
-      ),
-      builder: (_, _) => _PlanCancelDialogBody(
-        plan: plan,
-        liveTicketCount: liveTicketCount,
-        activeHooks: activeHooks,
-        canApproveHooks: isAdmin,
+    builder: (dialogCtx, style, animation) => Semantics(
+      role: SemanticsRole.dialog,
+      container: true,
+      explicitChildNodes: true,
+      scopesRoute: true,
+      namesRoute: true,
+      label: '取消计划「${plan.title}」？',
+      child: FDialog(
+        style: style,
+        animation: animation,
+        constraints: responsiveDialogConstraints(
+          dialogCtx,
+          minWidth: 360,
+          maxWidth: 520,
+          maxHeight: 640,
+        ),
+        builder: (_, _) => _PlanCancelDialogBody(
+          plan: plan,
+          liveTicketCount: liveTicketCount,
+          activeHooks: activeHooks,
+          canApproveHooks: isAdmin,
+        ),
       ),
     ),
   );
@@ -137,10 +147,13 @@ class _PlanCancelDialogBodyState extends State<_PlanCancelDialogBody> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    '取消计划「${widget.plan.title}」？',
-                    style: theme.typography.body.md.copyWith(
-                      fontWeight: FontWeight.w700,
+                  child: SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      '取消计划「${widget.plan.title}」？',
+                      style: theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),

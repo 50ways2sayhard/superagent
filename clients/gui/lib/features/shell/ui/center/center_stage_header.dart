@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -23,6 +24,7 @@ import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import '../../../conversation/ui/activity_widgets.dart';
 import 'project_scope_selector.dart';
@@ -219,608 +221,635 @@ class CenterStageHeader extends StatelessWidget {
         ? '打开导航菜单'
         : '打开导航菜单，${drawerCueParts.join('，')}';
 
-    return Container(
-      key: const Key('shell.centerStageHeader'),
-      constraints: const BoxConstraints(
-        minHeight: AppVisualTokens.headerHeight,
-      ),
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        border: hairlineVisible
-            ? Border(bottom: BorderSide(color: tokens.hairline))
-            : null,
-      ),
-      child: MacOsWindowDragArea(
-        child: Padding(
-          padding: EdgeInsetsDirectional.fromSTEB(
-            (isCompact ? 8 : 16) + trafficLightsInset,
-            4,
-            isCompact ? 8 : 12,
-            4,
-          ),
-          child: LayoutBuilder(
-            builder: (context, headerConstraints) {
-              final compactNarrowPill =
-                  isCompact && headerConstraints.maxWidth < 380;
-              return Row(
-                children: [
-                  if (isCompact)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 4),
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          _HeaderIconButton(
-                            key: const Key('shell.openMobileDrawerButton'),
-                            focusNode: mobileDrawerButtonFocusNode,
-                            icon: FLucideIcons.menu,
-                            size: 18,
-                            hitSize: 44,
-                            semanticLabel: drawerSemanticLabel,
-                            tooltip: drawerTooltip,
-                            expanded: layout.mobileDrawerOpen,
-                            active: layout.mobileDrawerOpen,
-                            onTap:
-                                onOpenMobileDrawer ??
-                                () => context
-                                    .read<ShellLayoutCubit>()
-                                    .toggleMobileDrawer(),
-                          ),
-                          if (hasDrawerCue)
-                            PositionedDirectional(
-                              end: 4,
-                              top: 4,
-                              child: IgnorePointer(
-                                child: StatusDot(
-                                  dotKey: const Key(
-                                    'shell.header.sidebarHiddenAttentionBadge',
+    return Semantics(
+      role: SemanticsRole.region,
+      container: true,
+      explicitChildNodes: true,
+      label: '顶部栏',
+      child: Container(
+        key: const Key('shell.centerStageHeader'),
+        constraints: const BoxConstraints(
+          minHeight: AppVisualTokens.headerHeight,
+        ),
+        decoration: BoxDecoration(
+          color: tokens.canvas,
+          border: hairlineVisible
+              ? Border(bottom: BorderSide(color: tokens.hairline))
+              : null,
+        ),
+        child: MacOsWindowDragArea(
+          child: Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              (isCompact ? 8 : 16) + trafficLightsInset,
+              4,
+              isCompact ? 8 : 12,
+              4,
+            ),
+            child: LayoutBuilder(
+              builder: (context, headerConstraints) {
+                final compactNarrowPill =
+                    isCompact && headerConstraints.maxWidth < 380;
+                return Row(
+                  children: [
+                    if (isCompact)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 4),
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            _HeaderIconButton(
+                              key: const Key('shell.openMobileDrawerButton'),
+                              focusNode: mobileDrawerButtonFocusNode,
+                              icon: FLucideIcons.menu,
+                              size: 18,
+                              hitSize: 44,
+                              semanticLabel: drawerSemanticLabel,
+                              tooltip: drawerTooltip,
+                              expanded: layout.mobileDrawerOpen,
+                              active: layout.mobileDrawerOpen,
+                              onTap:
+                                  onOpenMobileDrawer ??
+                                  () => context
+                                      .read<ShellLayoutCubit>()
+                                      .toggleMobileDrawer(),
+                            ),
+                            if (hasDrawerCue)
+                              PositionedDirectional(
+                                end: 4,
+                                top: 4,
+                                child: IgnorePointer(
+                                  child: StatusDot(
+                                    dotKey: const Key(
+                                      'shell.header.sidebarHiddenAttentionBadge',
+                                    ),
+                                    tone: hasUrgentDrawerCue
+                                        ? StatusTone.attention
+                                        : StatusTone.muted,
+                                    size: 8,
                                   ),
-                                  tone: hasUrgentDrawerCue
-                                      ? StatusTone.attention
-                                      : StatusTone.muted,
-                                  size: 8,
                                 ),
                               ),
+                          ],
+                        ),
+                      )
+                    else if (layout.section.isSettings)
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 10),
+                        child: AppTooltip(
+                          message: '返回对话工作台 (⌘1)',
+                          child: FButton(
+                            key: const Key('shell.nav.workbench'),
+                            variant: FButtonVariant.ghost,
+                            size: FButtonSizeVariant.xs,
+                            mainAxisSize: MainAxisSize.min,
+                            prefix: const Icon(
+                              FLucideIcons.arrowLeft,
+                              size: 14,
                             ),
-                        ],
-                      ),
-                    )
-                  else if (layout.section.isSettings)
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 10),
-                      child: AppTooltip(
-                        message: '返回对话工作台 (⌘1)',
-                        child: FButton(
-                          key: const Key('shell.nav.workbench'),
-                          variant: FButtonVariant.ghost,
-                          size: FButtonSizeVariant.xs,
-                          mainAxisSize: MainAxisSize.min,
-                          prefix: const Icon(FLucideIcons.arrowLeft, size: 14),
-                          onPress: () async {
-                            final proceed =
-                                await confirmDiscardBeforeGovernanceNavigation(
-                                  context,
-                                );
-                            if (!proceed || !context.mounted) return;
-                            context.read<ShellLayoutCubit>().selectSection(
-                              NavSection.workbench,
-                            );
-                          },
-                          child: const Text('返回对话'),
+                            onPress: () async {
+                              final proceed =
+                                  await confirmDiscardBeforeGovernanceNavigation(
+                                    context,
+                                  );
+                              if (!proceed || !context.mounted) return;
+                              context.read<ShellLayoutCubit>().selectSection(
+                                NavSection.workbench,
+                              );
+                            },
+                            child: const Text('返回对话'),
+                          ),
                         ),
                       ),
-                    ),
-                  if (!layout.section.isSettings) ...[
-                    ProjectScopeSelector(
-                      projects: gov.projects,
-                      selectedScope: activeProjectScope,
-                      nonArchivedTickets: nonArchivedTickets,
-                      attentionSummary: attentionSummary,
-                      totalNeedsPersonFallback: needsPersonCount,
-                      hiddenOtherProjectAttention: hiddenOtherProjectCount,
-                      compact: isCompact,
-                      onSelectScope: (scope) => context
-                          .read<TicketBoardCubit>()
-                          .projectScopeChanged(scope),
-                      onOpenProjectsSettings: () async {
-                        final proceed =
-                            await confirmDiscardBeforeGovernanceNavigation(
-                              context,
-                            );
-                        if (!proceed || !context.mounted) return;
-                        context.read<ShellLayoutCubit>().openSettings(
-                          NavSection.projects,
-                        );
-                      },
-                    ),
-                    SizedBox(width: isCompact ? 6 : 10),
-                  ],
-                  Expanded(
-                    child: activePlan != null
-                        ? Row(
-                            children: [
-                              if (isCompact)
-                                AppIconButton(
-                                  key: const Key('plans.detail.backButton'),
-                                  semanticLabel: '返回计划列表',
-                                  variant: FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
-                                  onPress: () => context.read<PlansBloc>().add(
-                                    const PlanCleared(),
-                                  ),
-                                  child: const Icon(
-                                    FLucideIcons.arrowLeft,
-                                    size: 16,
-                                  ),
-                                )
-                              else ...[
-                                FocusableInteractiveControl(
-                                  key: const Key('plans.detail.backButton'),
-                                  semanticLabel: '返回计划列表',
-                                  borderRadius: BorderRadius.circular(
-                                    AppVisualTokens.radiusXs,
-                                  ),
-                                  onTap: () => context.read<PlansBloc>().add(
-                                    const PlanCleared(),
-                                  ),
-                                  builder: (context, hovered, focused) =>
-                                      DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: hovered
-                                              ? tokens.hover
-                                              : Colors.transparent,
-                                          borderRadius: BorderRadius.circular(
-                                            AppVisualTokens.radiusXs,
+                    if (!layout.section.isSettings) ...[
+                      ProjectScopeSelector(
+                        projects: gov.projects,
+                        selectedScope: activeProjectScope,
+                        nonArchivedTickets: nonArchivedTickets,
+                        attentionSummary: attentionSummary,
+                        totalNeedsPersonFallback: needsPersonCount,
+                        hiddenOtherProjectAttention: hiddenOtherProjectCount,
+                        compact: isCompact,
+                        onSelectScope: (scope) => context
+                            .read<TicketBoardCubit>()
+                            .projectScopeChanged(scope),
+                        onOpenProjectsSettings: () async {
+                          final proceed =
+                              await confirmDiscardBeforeGovernanceNavigation(
+                                context,
+                              );
+                          if (!proceed || !context.mounted) return;
+                          context.read<ShellLayoutCubit>().openSettings(
+                            NavSection.projects,
+                          );
+                        },
+                      ),
+                      SizedBox(width: isCompact ? 6 : 10),
+                    ],
+                    Expanded(
+                      child: activePlan != null
+                          ? Row(
+                              children: [
+                                if (isCompact)
+                                  AppIconButton(
+                                    key: const Key('plans.detail.backButton'),
+                                    semanticLabel: '返回计划列表',
+                                    variant: FButtonVariant.ghost,
+                                    size: FButtonSizeVariant.xs,
+                                    onPress: () => context
+                                        .read<PlansBloc>()
+                                        .add(const PlanCleared()),
+                                    child: const Icon(
+                                      FLucideIcons.arrowLeft,
+                                      size: 16,
+                                    ),
+                                  )
+                                else ...[
+                                  FocusableInteractiveControl(
+                                    key: const Key('plans.detail.backButton'),
+                                    semanticLabel: '返回计划列表',
+                                    borderRadius: BorderRadius.circular(
+                                      AppVisualTokens.radiusXs,
+                                    ),
+                                    onTap: () => context.read<PlansBloc>().add(
+                                      const PlanCleared(),
+                                    ),
+                                    builder: (context, hovered, focused) =>
+                                        DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: hovered
+                                                ? tokens.hover
+                                                : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(
+                                              AppVisualTokens.radiusXs,
+                                            ),
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 4,
+                                            ),
+                                            child: Text(
+                                              '计划',
+                                              style: theme.typography.body.sm
+                                                  .copyWith(
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w500,
+                                                    color: tokens.textTertiary,
+                                                  ),
+                                            ),
                                           ),
                                         ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 4,
-                                          ),
-                                          child: Text(
-                                            '计划',
-                                            style: theme.typography.body.sm
-                                                .copyWith(
-                                                  fontSize: 13.5,
-                                                  fontWeight: FontWeight.w500,
-                                                  color: tokens.textTertiary,
-                                                ),
-                                          ),
-                                        ),
+                                  ),
+                                  Text(
+                                    '/',
+                                    style: theme.typography.body.sm.copyWith(
+                                      fontSize: 14,
+                                      color: tokens.borderFocus,
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(width: 7),
+                                Flexible(
+                                  child: () {
+                                    final titleText = SemanticHeading(
+                                      level: 1,
+                                      child: Text(
+                                        activePlan.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.typography.body.md
+                                            .copyWith(
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: tokens.textPrimary,
+                                            ),
                                       ),
+                                    );
+                                    if (!activePlan.sessionActive) {
+                                      return titleText;
+                                    }
+                                    return Shimmer(
+                                      key: const Key(
+                                        'plans.detail.titleShimmer',
+                                      ),
+                                      colors: [
+                                        tokens.textTertiary,
+                                        tokens.textPrimary,
+                                        tokens.textTertiary,
+                                      ],
+                                      child: titleText,
+                                    );
+                                  }(),
                                 ),
-                                Text(
-                                  '/',
-                                  style: theme.typography.body.sm.copyWith(
-                                    fontSize: 14,
-                                    color: tokens.borderFocus,
+                                const SizedBox(width: 8),
+                                StatusBadge(
+                                  tone: planSummaryStatusTone(activePlan),
+                                  label: activePlan.status.label,
+                                  live: activePlan.sessionActive,
+                                  iconOverride: planSummaryStatusIcon(
+                                    activePlan,
                                   ),
                                 ),
                               ],
-                              const SizedBox(width: 7),
-                              Flexible(
-                                child: () {
-                                  final titleText = Text(
-                                    activePlan.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.typography.body.md.copyWith(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: tokens.textPrimary,
-                                    ),
-                                  );
-                                  if (!activePlan.sessionActive) {
-                                    return titleText;
-                                  }
-                                  return Shimmer(
-                                    key: const Key('plans.detail.titleShimmer'),
-                                    colors: [
-                                      tokens.textTertiary,
-                                      tokens.textPrimary,
-                                      tokens.textTertiary,
-                                    ],
-                                    child: titleText,
-                                  );
-                                }(),
-                              ),
-                              const SizedBox(width: 8),
-                              StatusBadge(
-                                tone: planSummaryStatusTone(activePlan),
-                                label: activePlan.status.label,
-                                live: activePlan.sessionActive,
-                                iconOverride: planSummaryStatusIcon(activePlan),
-                              ),
-                            ],
-                          )
-                        : LayoutBuilder(
-                            builder: (context, middleConstraints) {
-                              final middleWidth = middleConstraints.maxWidth;
-                              final showFilterToggle =
-                                  layout.section == NavSection.workbench &&
-                                  sizeClass != WindowSizeClass.compact &&
-                                  middleWidth >= 210;
-                              final showQuietToggle =
-                                  showFilterToggle &&
-                                  !layout.mainSessionNeedsAttentionOnly &&
-                                  middleWidth >= 285;
-                              final showHiddenFilterInOverflow =
-                                  layout.section == NavSection.workbench &&
-                                  sizeClass != WindowSizeClass.compact &&
-                                  !showFilterToggle;
-                              final showHiddenQuietInOverflow =
-                                  layout.section == NavSection.workbench &&
-                                  sizeClass != WindowSizeClass.compact &&
-                                  !layout.mainSessionNeedsAttentionOnly &&
-                                  !showQuietToggle;
-                              final showContextualOverflow =
-                                  (showHiddenFilterInOverflow ||
-                                      showHiddenQuietInOverflow) &&
-                                  middleWidth >= 28;
-                              final hasActiveHiddenFilter =
-                                  showHiddenFilterInOverflow &&
-                                  layout.mainSessionNeedsAttentionOnly;
-                              final hasActiveHiddenQuiet =
-                                  showHiddenQuietInOverflow &&
-                                  layout.mainSessionQuietMode;
-                              final hasActiveHiddenToggle =
-                                  hasActiveHiddenFilter || hasActiveHiddenQuiet;
-                              return Row(
-                                children: [
-                                  if (layout.section == NavSection.work) ...[
-                                    Icon(
-                                      FLucideIcons.layoutGrid,
-                                      size: 15,
-                                      color: tokens.textTertiary,
-                                    ),
-                                    const SizedBox(width: 8),
-                                  ],
-                                  Flexible(
-                                    child: Text(
-                                      headerTitle,
-                                      style: theme.typography.body.md.copyWith(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w600,
-                                        color: tokens.textPrimary,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  if (layout.section == NavSection.work) ...[
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '${board.filteredTickets.length}',
-                                      style: theme.typography.body.sm.copyWith(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w500,
+                            )
+                          : LayoutBuilder(
+                              builder: (context, middleConstraints) {
+                                final middleWidth = middleConstraints.maxWidth;
+                                final showFilterToggle =
+                                    layout.section == NavSection.workbench &&
+                                    sizeClass != WindowSizeClass.compact &&
+                                    middleWidth >= 210;
+                                final showQuietToggle =
+                                    showFilterToggle &&
+                                    !layout.mainSessionNeedsAttentionOnly &&
+                                    middleWidth >= 285;
+                                final showHiddenFilterInOverflow =
+                                    layout.section == NavSection.workbench &&
+                                    sizeClass != WindowSizeClass.compact &&
+                                    !showFilterToggle;
+                                final showHiddenQuietInOverflow =
+                                    layout.section == NavSection.workbench &&
+                                    sizeClass != WindowSizeClass.compact &&
+                                    !layout.mainSessionNeedsAttentionOnly &&
+                                    !showQuietToggle;
+                                final showContextualOverflow =
+                                    (showHiddenFilterInOverflow ||
+                                        showHiddenQuietInOverflow) &&
+                                    middleWidth >= 28;
+                                final hasActiveHiddenFilter =
+                                    showHiddenFilterInOverflow &&
+                                    layout.mainSessionNeedsAttentionOnly;
+                                final hasActiveHiddenQuiet =
+                                    showHiddenQuietInOverflow &&
+                                    layout.mainSessionQuietMode;
+                                final hasActiveHiddenToggle =
+                                    hasActiveHiddenFilter ||
+                                    hasActiveHiddenQuiet;
+                                return Row(
+                                  children: [
+                                    if (layout.section == NavSection.work) ...[
+                                      Icon(
+                                        FLucideIcons.layoutGrid,
+                                        size: 15,
                                         color: tokens.textTertiary,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
+                                      ),
+                                      const SizedBox(width: 8),
+                                    ],
+                                    Flexible(
+                                      child: SemanticHeading(
+                                        level: 1,
+                                        child: Text(
+                                          headerTitle,
+                                          style: theme.typography.body.md
+                                              .copyWith(
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w600,
+                                                color: tokens.textPrimary,
+                                              ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
                                     ),
-                                  ],
-                                  if (layout.section == NavSection.workbench &&
-                                      activeProjectScope != null &&
-                                      activeProjectScope.isNotEmpty &&
-                                      hiddenOtherProjectCount > 0) ...[
-                                    const SizedBox(width: 8),
-                                    Flexible(
-                                      child: AppTooltip(
-                                        message:
-                                            '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
-                                        child: CompactInteractiveChip(
-                                          key: const Key(
-                                            'shell.header.hiddenProjectAttentionBadge',
-                                          ),
-                                          onTap: () => context
-                                              .read<TicketBoardCubit>()
-                                              .projectScopeChanged(null),
-                                          borderRadius: BorderRadius.circular(
-                                            999,
-                                          ),
-                                          semanticLabel:
+                                    if (layout.section == NavSection.work) ...[
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '${board.filteredTickets.length}',
+                                        style: theme.typography.body.sm
+                                            .copyWith(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w500,
+                                              color: tokens.textTertiary,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                      ),
+                                    ],
+                                    if (layout.section ==
+                                            NavSection.workbench &&
+                                        activeProjectScope != null &&
+                                        activeProjectScope.isNotEmpty &&
+                                        hiddenOtherProjectCount > 0) ...[
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: AppTooltip(
+                                          message:
                                               '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 7,
-                                              vertical: 2,
+                                          child: CompactInteractiveChip(
+                                            key: const Key(
+                                              'shell.header.hiddenProjectAttentionBadge',
                                             ),
-                                            decoration: BoxDecoration(
-                                              color: tokens.dangerSurface,
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
+                                            onTap: () => context
+                                                .read<TicketBoardCubit>()
+                                                .projectScopeChanged(null),
+                                            borderRadius: BorderRadius.circular(
+                                              999,
                                             ),
-                                            child: Text(
-                                              '其他项目 !$hiddenOtherProjectCount',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: tokens.dangerText,
+                                            semanticLabel:
+                                                '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 7,
+                                                    vertical: 2,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: tokens.dangerSurface,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                '其他项目 !$hiddenOtherProjectCount',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: tokens.dangerText,
+                                                ),
                                               ),
                                             ),
                                           ),
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                  if (showFilterToggle) ...[
-                                    const SizedBox(width: 10),
-                                    _MainSessionFilterToggle(
-                                      needsAttentionOnly:
-                                          layout.mainSessionNeedsAttentionOnly,
-                                      onChanged: (onlyAttention) => context
-                                          .read<ShellLayoutCubit>()
-                                          .setMainSessionNeedsAttentionOnly(
-                                            onlyAttention,
-                                          ),
-                                    ),
-                                    if (showQuietToggle) ...[
-                                      const SizedBox(width: 6),
-                                      _MainSessionQuietToggle(
-                                        quietMode: layout.mainSessionQuietMode,
-                                        onTap: () => context
+                                    ],
+                                    if (showFilterToggle) ...[
+                                      const SizedBox(width: 10),
+                                      _MainSessionFilterToggle(
+                                        needsAttentionOnly: layout
+                                            .mainSessionNeedsAttentionOnly,
+                                        onChanged: (onlyAttention) => context
                                             .read<ShellLayoutCubit>()
-                                            .toggleMainSessionQuietMode(),
+                                            .setMainSessionNeedsAttentionOnly(
+                                              onlyAttention,
+                                            ),
+                                      ),
+                                      if (showQuietToggle) ...[
+                                        const SizedBox(width: 6),
+                                        _MainSessionQuietToggle(
+                                          quietMode:
+                                              layout.mainSessionQuietMode,
+                                          onTap: () => context
+                                              .read<ShellLayoutCubit>()
+                                              .toggleMainSessionQuietMode(),
+                                        ),
+                                      ],
+                                    ],
+                                    if (showContextualOverflow) ...[
+                                      if (middleWidth >= 34)
+                                        const SizedBox(width: 6),
+                                      FPopoverMenu(
+                                        menuAnchor: Alignment.topRight,
+                                        childAnchor: Alignment.bottomRight,
+                                        spacing: const FPortalSpacing(6),
+                                        menuBuilder: (context, controller, _) => [
+                                          FItemGroup(
+                                            children: _buildSessionToggleItems(
+                                              actionContext,
+                                              tokens,
+                                              onHide: controller.hide,
+                                              includeFilter:
+                                                  showHiddenFilterInOverflow,
+                                              includeQuiet:
+                                                  showHiddenQuietInOverflow,
+                                            ),
+                                          ),
+                                        ],
+                                        builder: (context, controller, _) =>
+                                            _OverflowTriggerButton(
+                                              buttonKey: const Key(
+                                                'shell.header.sessionOverflowMenu',
+                                              ),
+                                              tooltip: '更多会话选项',
+                                              semanticLabel:
+                                                  hasActiveHiddenFilter
+                                                  ? '更多会话选项，已开启仅看待我处理'
+                                                  : hasActiveHiddenQuiet
+                                                  ? '更多会话选项，已开启安静模式'
+                                                  : '更多会话选项',
+                                              iconSize: 16,
+                                              hitSize: 28,
+                                              showActiveDot:
+                                                  hasActiveHiddenToggle,
+                                              attentionActive:
+                                                  hasActiveHiddenFilter,
+                                              onTap: controller.toggle,
+                                            ),
                                       ),
                                     ],
                                   ],
-                                  if (showContextualOverflow) ...[
-                                    if (middleWidth >= 34)
-                                      const SizedBox(width: 6),
-                                    FPopoverMenu(
-                                      menuAnchor: Alignment.topRight,
-                                      childAnchor: Alignment.bottomRight,
-                                      spacing: const FPortalSpacing(6),
-                                      menuBuilder: (context, controller, _) => [
-                                        FItemGroup(
-                                          children: _buildSessionToggleItems(
-                                            actionContext,
-                                            tokens,
-                                            onHide: controller.hide,
-                                            includeFilter:
-                                                showHiddenFilterInOverflow,
-                                            includeQuiet:
-                                                showHiddenQuietInOverflow,
-                                          ),
-                                        ),
-                                      ],
-                                      builder: (context, controller, _) =>
-                                          _OverflowTriggerButton(
-                                            buttonKey: const Key(
-                                              'shell.header.sessionOverflowMenu',
-                                            ),
-                                            tooltip: '更多会话选项',
-                                            semanticLabel: hasActiveHiddenFilter
-                                                ? '更多会话选项，已开启仅看待我处理'
-                                                : hasActiveHiddenQuiet
-                                                ? '更多会话选项，已开启安静模式'
-                                                : '更多会话选项',
-                                            iconSize: 16,
-                                            hitSize: 28,
-                                            showActiveDot:
-                                                hasActiveHiddenToggle,
-                                            attentionActive:
-                                                hasActiveHiddenFilter,
-                                            onTap: controller.toggle,
-                                          ),
-                                    ),
-                                  ],
-                                ],
-                              );
-                            },
-                          ),
-                  ),
-                  SizedBox(width: isCompact ? 4 : 8),
-                  if (activePlan != null) ...[
-                    PlanHeaderActions(
-                      plan: activePlan,
-                      gov: gov,
-                      mutating: plans.mutating,
-                      onCitePlanInMainSession: onCitePlanInMainSession,
-                    ),
-                    if (sizeClass != WindowSizeClass.compact)
-                      Container(
-                        width: 1,
-                        height: 16,
-                        margin: const EdgeInsets.symmetric(horizontal: 6),
-                        color: tokens.hairline,
-                      ),
-                  ],
-                  if (layout.section == NavSection.workbench &&
-                      needsPersonCount > 0) ...[
-                    _SoftDangerPill(
-                      key: const Key('shell.header.needsPersonPill'),
-                      semanticLabel: compactNarrowPill
-                          ? '待你决定 ($needsPersonCount)'
-                          : null,
-                      onTap: () {
-                        context.read<PlansBloc?>()?.add(const PlanCleared());
-                        context.read<TicketDetailBloc?>()?.add(
-                          const TicketPanelClosed(),
-                        );
-                        context.read<ShellLayoutCubit>().openWork(
-                          mode: 'kanban',
-                        );
-                      },
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(FLucideIcons.bellRing, size: 12),
-                          const SizedBox(width: 5),
-                          Text(
-                            compactNarrowPill
-                                ? '$needsPersonCount'
-                                : '待你决定 ($needsPersonCount)',
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(width: isCompact ? 2 : 6),
-                  ],
-                  if (onOpenQuickSearch != null) ...[
-                    _HeaderIconButton(
-                      key: const Key('shell.header.quickSearchButton'),
-                      icon: FLucideIcons.search,
-                      size: isCompact ? 18 : 16,
-                      hitSize: isCompact ? 44 : 28,
-                      semanticLabel: searchSemanticLabel,
-                      tooltip: searchTooltip,
-                      onTap: onOpenQuickSearch!,
-                    ),
-                    if (!isCompact) const SizedBox(width: 4),
-                  ],
-                  if (sizeClass != WindowSizeClass.compact)
-                    _HeaderIconButton(
-                      key: const Key('shell.toggleRightInspectorButton'),
-                      icon: FLucideIcons.panelRight,
-                      size: 16,
-                      semanticLabel: inspectorOpen ? '收起右侧面板' : '打开右侧面板',
-                      active: inspectorOpen,
-                      onTap: () => context
-                          .read<ShellLayoutCubit>()
-                          .toggleRightInspector(sizeClass: sizeClass),
-                    ),
-                  if (sizeClass == WindowSizeClass.compact)
-                    FPopoverMenu(
-                      menuAnchor: Alignment.bottomRight,
-                      childAnchor: Alignment.topRight,
-                      spacing: const FPortalSpacing(6),
-                      menuBuilder: (context, controller, _) {
-                        Future<void> handleAction(String action) async {
-                          final layoutCubit = actionContext
-                              .read<ShellLayoutCubit>();
-                          final connBloc = actionContext.read<ConnectionBloc>();
-                          switch (action) {
-                            case 'inspect':
-                              layoutCubit.openInspector(sizeClass: sizeClass);
-                              actionContext
-                                  .read<RightDockCubit?>()
-                                  ?.selectContext();
-                            case 'pause':
-                              final confirmed = await showConfirmActionDialog(
-                                actionContext,
-                                title: '暂停 Hub 派发与评估？',
-                                description:
-                                    '暂停后，新的任务将不会自动开始评估或派发给执行器，直到管理员点击「恢复运行」。',
-                                confirmLabel: '确认暂停',
-                                destructive: true,
-                              );
-                              if (confirmed) {
-                                connBloc.add(const ConnectionPauseToggled());
-                              }
-                            case 'resume':
-                              connBloc.add(const ConnectionPauseToggled());
-                            case 'theme':
-                              final brightness =
-                                  MediaQuery.maybePlatformBrightnessOf(
-                                    actionContext,
-                                  ) ??
-                                  WidgetsBinding
-                                      .instance
-                                      .platformDispatcher
-                                      .platformBrightness;
-                              layoutCubit.toggleThemeMode(
-                                platformBrightness: brightness,
-                              );
-                            case 'disconnect':
-                              final confirmed = await showConfirmActionDialog(
-                                actionContext,
-                                title: '断开连接并退出登录？',
-                                description:
-                                    '退出后将清除本机保存的访问凭证，需要重新输入 Token 才能连接当前 Hub。',
-                                confirmLabel: '断开连接',
-                                destructive: true,
-                              );
-                              if (confirmed) {
-                                connBloc.add(const ConnectionDisconnected());
-                              }
-                          }
-                        }
-
-                        FItem item(
-                          String action,
-                          String label, {
-                          Key? key,
-                          IconData? icon,
-                          bool destructive = false,
-                        }) => FItem(
-                          key: key,
-                          variant: destructive
-                              ? FItemVariant.destructive
-                              : FItemVariant.primary,
-                          prefix: icon == null ? null : Icon(icon, size: 15),
-                          title: Text(label),
-                          onPress: () {
-                            controller.hide();
-                            handleAction(action);
-                          },
-                        );
-
-                        return [
-                          if (layout.section == NavSection.workbench)
-                            FItemGroup(
-                              children: _buildSessionToggleItems(
-                                actionContext,
-                                tokens,
-                                onHide: controller.hide,
-                                includeFilter: true,
-                                includeQuiet: true,
-                              ),
+                                );
+                              },
                             ),
-                          FItemGroup(
-                            children: [
-                              item(
-                                'inspect',
-                                '工具面板',
-                                icon: FLucideIcons.panelRight,
-                              ),
-                              if (conn.user?.admin == true)
-                                item(
-                                  conn.isPaused ? 'resume' : 'pause',
-                                  conn.isPaused ? '恢复运行 Hub' : '暂停 Hub',
-                                  icon: conn.isPaused
-                                      ? FLucideIcons.play
-                                      : FLucideIcons.pause,
-                                  destructive: !conn.isPaused,
-                                ),
-                              item(
-                                'theme',
-                                '切换深浅色主题',
-                                icon: FLucideIcons.sunMoon,
-                              ),
-                              item(
-                                'disconnect',
-                                '断开连接',
-                                icon: FLucideIcons.logOut,
-                                destructive: true,
-                              ),
-                            ],
-                          ),
-                        ];
-                      },
-                      builder: (context, controller, _) =>
-                          _OverflowTriggerButton(
-                            buttonKey: const Key('shell.compactOverflowMenu'),
-                            tooltip: '更多操作',
-                            semanticLabel: compactHasActiveFilter
-                                ? '更多操作，已开启仅看待我处理'
-                                : compactHasActiveQuiet
-                                ? '更多操作，已开启安静模式'
-                                : '更多操作',
-                            iconSize: 18,
-                            hitSize: 44,
-                            showActiveDot: compactHasActiveToggle,
-                            attentionActive: compactHasActiveFilter,
-                            onTap: controller.toggle,
-                          ),
                     ),
-                ],
-              );
-            },
+                    SizedBox(width: isCompact ? 4 : 8),
+                    if (activePlan != null) ...[
+                      PlanHeaderActions(
+                        plan: activePlan,
+                        gov: gov,
+                        mutating: plans.mutating,
+                        onCitePlanInMainSession: onCitePlanInMainSession,
+                      ),
+                      if (sizeClass != WindowSizeClass.compact)
+                        Container(
+                          width: 1,
+                          height: 16,
+                          margin: const EdgeInsets.symmetric(horizontal: 6),
+                          color: tokens.hairline,
+                        ),
+                    ],
+                    if (layout.section == NavSection.workbench &&
+                        needsPersonCount > 0) ...[
+                      _SoftDangerPill(
+                        key: const Key('shell.header.needsPersonPill'),
+                        semanticLabel: compactNarrowPill
+                            ? '待你决定 ($needsPersonCount)'
+                            : null,
+                        onTap: () {
+                          context.read<PlansBloc?>()?.add(const PlanCleared());
+                          context.read<TicketDetailBloc?>()?.add(
+                            const TicketPanelClosed(),
+                          );
+                          context.read<ShellLayoutCubit>().openWork(
+                            mode: 'kanban',
+                          );
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(FLucideIcons.bellRing, size: 12),
+                            const SizedBox(width: 5),
+                            Text(
+                              compactNarrowPill
+                                  ? '$needsPersonCount'
+                                  : '待你决定 ($needsPersonCount)',
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(width: isCompact ? 2 : 6),
+                    ],
+                    if (onOpenQuickSearch != null) ...[
+                      _HeaderIconButton(
+                        key: const Key('shell.header.quickSearchButton'),
+                        icon: FLucideIcons.search,
+                        size: isCompact ? 18 : 16,
+                        hitSize: isCompact ? 44 : 28,
+                        semanticLabel: searchSemanticLabel,
+                        tooltip: searchTooltip,
+                        onTap: onOpenQuickSearch!,
+                      ),
+                      if (!isCompact) const SizedBox(width: 4),
+                    ],
+                    if (sizeClass != WindowSizeClass.compact)
+                      _HeaderIconButton(
+                        key: const Key('shell.toggleRightInspectorButton'),
+                        icon: FLucideIcons.panelRight,
+                        size: 16,
+                        semanticLabel: inspectorOpen ? '收起右侧面板' : '打开右侧面板',
+                        active: inspectorOpen,
+                        onTap: () => context
+                            .read<ShellLayoutCubit>()
+                            .toggleRightInspector(sizeClass: sizeClass),
+                      ),
+                    if (sizeClass == WindowSizeClass.compact)
+                      FPopoverMenu(
+                        menuAnchor: Alignment.bottomRight,
+                        childAnchor: Alignment.topRight,
+                        spacing: const FPortalSpacing(6),
+                        menuBuilder: (context, controller, _) {
+                          Future<void> handleAction(String action) async {
+                            final layoutCubit = actionContext
+                                .read<ShellLayoutCubit>();
+                            final connBloc = actionContext
+                                .read<ConnectionBloc>();
+                            switch (action) {
+                              case 'inspect':
+                                layoutCubit.openInspector(sizeClass: sizeClass);
+                                actionContext
+                                    .read<RightDockCubit?>()
+                                    ?.selectContext();
+                              case 'pause':
+                                final confirmed = await showConfirmActionDialog(
+                                  actionContext,
+                                  title: '暂停 Hub 派发与评估？',
+                                  description:
+                                      '暂停后，新的任务将不会自动开始评估或派发给执行器，直到管理员点击「恢复运行」。',
+                                  confirmLabel: '确认暂停',
+                                  destructive: true,
+                                );
+                                if (confirmed) {
+                                  connBloc.add(const ConnectionPauseToggled());
+                                }
+                              case 'resume':
+                                connBloc.add(const ConnectionPauseToggled());
+                              case 'theme':
+                                final brightness =
+                                    MediaQuery.maybePlatformBrightnessOf(
+                                      actionContext,
+                                    ) ??
+                                    WidgetsBinding
+                                        .instance
+                                        .platformDispatcher
+                                        .platformBrightness;
+                                layoutCubit.toggleThemeMode(
+                                  platformBrightness: brightness,
+                                );
+                              case 'disconnect':
+                                final confirmed = await showConfirmActionDialog(
+                                  actionContext,
+                                  title: '断开连接并退出登录？',
+                                  description: '退出后将清除本机保存的访问凭证，需要重新输入 Token 才能连接当前 Hub。',
+                                  confirmLabel: '断开连接',
+                                  destructive: true,
+                                );
+                                if (confirmed) {
+                                  connBloc.add(const ConnectionDisconnected());
+                                }
+                            }
+                          }
+
+                          FItem item(
+                            String action,
+                            String label, {
+                            Key? key,
+                            IconData? icon,
+                            bool destructive = false,
+                          }) => FItem(
+                            key: key,
+                            variant: destructive
+                                ? FItemVariant.destructive
+                                : FItemVariant.primary,
+                            prefix: icon == null ? null : Icon(icon, size: 15),
+                            title: Text(label),
+                            onPress: () {
+                              controller.hide();
+                              handleAction(action);
+                            },
+                          );
+
+                          return [
+                            if (layout.section == NavSection.workbench)
+                              FItemGroup(
+                                children: _buildSessionToggleItems(
+                                  actionContext,
+                                  tokens,
+                                  onHide: controller.hide,
+                                  includeFilter: true,
+                                  includeQuiet: true,
+                                ),
+                              ),
+                            FItemGroup(
+                              children: [
+                                item(
+                                  'inspect',
+                                  '工具面板',
+                                  icon: FLucideIcons.panelRight,
+                                ),
+                                if (conn.user?.admin == true)
+                                  item(
+                                    conn.isPaused ? 'resume' : 'pause',
+                                    conn.isPaused ? '恢复运行 Hub' : '暂停 Hub',
+                                    icon: conn.isPaused
+                                        ? FLucideIcons.play
+                                        : FLucideIcons.pause,
+                                    destructive: !conn.isPaused,
+                                  ),
+                                item(
+                                  'theme',
+                                  '切换深浅色主题',
+                                  icon: FLucideIcons.sunMoon,
+                                ),
+                                item(
+                                  'disconnect',
+                                  '断开连接',
+                                  icon: FLucideIcons.logOut,
+                                  destructive: true,
+                                ),
+                              ],
+                            ),
+                          ];
+                        },
+                        builder: (context, controller, _) =>
+                            _OverflowTriggerButton(
+                              buttonKey: const Key('shell.compactOverflowMenu'),
+                              tooltip: '更多操作',
+                              semanticLabel: compactHasActiveFilter
+                                  ? '更多操作，已开启仅看待我处理'
+                                  : compactHasActiveQuiet
+                                  ? '更多操作，已开启安静模式'
+                                  : '更多操作',
+                              iconSize: 18,
+                              hitSize: 44,
+                              showActiveDot: compactHasActiveToggle,
+                              attentionActive: compactHasActiveFilter,
+                              onTap: controller.toggle,
+                            ),
+                      ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),

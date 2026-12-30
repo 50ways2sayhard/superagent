@@ -1,8 +1,11 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../state/governance_bloc.dart';
 import 'governance_unsaved_guard.dart';
@@ -23,6 +26,9 @@ typedef MarkAwaitingGovernanceSave = bool Function({
 Future<void> showGovernanceEditorDialog(
   BuildContext context, {
   required Key dialogKey,
+  required String title,
+  Key? closeButtonKey,
+  bool showDefaultHeader = true,
   double minWidth = 460,
   double maxWidth = 640,
   bool scrollable = true,
@@ -57,6 +63,9 @@ Future<void> showGovernanceEditorDialog(
         ),
         builder: (_, _) => _GovernanceEditorDialogShell(
           dialogKey: dialogKey,
+          title: title,
+          closeButtonKey: closeButtonKey,
+          showDefaultHeader: showDefaultHeader,
           scrollable: scrollable,
           builder: builder,
         ),
@@ -67,6 +76,9 @@ Future<void> showGovernanceEditorDialog(
 
 class _GovernanceEditorDialogShell extends StatefulWidget {
   final Key dialogKey;
+  final String title;
+  final Key? closeButtonKey;
+  final bool showDefaultHeader;
   final bool scrollable;
   final Widget Function(
     BuildContext dialogContext,
@@ -79,6 +91,9 @@ class _GovernanceEditorDialogShell extends StatefulWidget {
 
   const _GovernanceEditorDialogShell({
     required this.dialogKey,
+    required this.title,
+    this.closeButtonKey,
+    required this.showDefaultHeader,
     required this.scrollable,
     required this.builder,
   });
@@ -234,55 +249,88 @@ class _GovernanceEditorDialogShellState
               saveError: _scopedSaveError,
               clearSaveError: _scopedSaveError == null,
             );
+            final body = widget.builder(
+              ctx,
+              conn,
+              effectiveGov,
+              _close,
+              _markAwaitingSave,
+            );
+            final decoratedBody = widget.showDefaultHeader
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SemanticHeading(
+                              level: 2,
+                              child: Text(
+                                widget.title,
+                                style: ctx.theme.typography.body.md.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                          AppIconButton(
+                            key: widget.closeButtonKey,
+                            semanticLabel: '关闭编辑器',
+                            variant: FButtonVariant.ghost,
+                            size: FButtonSizeVariant.xs,
+                            onPress: isBusy ? null : _close,
+                            child: const Icon(FLucideIcons.x, size: 15),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      body,
+                    ],
+                  )
+                : body;
             final child = widget.scrollable
                 ? SingleChildScrollView(
                     key: widget.dialogKey,
                     padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-                    child: widget.builder(
-                      ctx,
-                      conn,
-                      effectiveGov,
-                      _close,
-                      _markAwaitingSave,
-                    ),
+                    child: decoratedBody,
                   )
-                : KeyedSubtree(
-                    key: widget.dialogKey,
-                    child: widget.builder(
-                      ctx,
-                      conn,
-                      effectiveGov,
-                      _close,
-                      _markAwaitingSave,
+                : KeyedSubtree(key: widget.dialogKey, child: decoratedBody);
+            return Semantics(
+              role: SemanticsRole.dialog,
+              container: true,
+              explicitChildNodes: true,
+              scopesRoute: true,
+              namesRoute: true,
+              label: widget.title,
+              child: GovernanceEditorGuardScope(
+                registry: _dirtyRegistry,
+                child: Actions(
+                  actions: <Type, Action<Intent>>{
+                    DismissIntent: CallbackAction<DismissIntent>(
+                      onInvoke: (_) {
+                        _requestClose();
+                        return null;
+                      },
                     ),
-                  );
-            return GovernanceEditorGuardScope(
-              registry: _dirtyRegistry,
-              child: Actions(
-                actions: <Type, Action<Intent>>{
-                  DismissIntent: CallbackAction<DismissIntent>(
-                    onInvoke: (_) {
-                      _requestClose();
-                      return null;
-                    },
-                  ),
-                },
-                child: FocusScope(
-                  autofocus: true,
-                  child: PopScope(
-                    canPop: false,
-                    onPopInvokedWithResult: (didPop, _) {
-                      if (didPop) {
-                        ctx.read<GovernanceBloc>().add(
-                          const GovernanceSaveErrorCleared(),
-                        );
-                        return;
-                      }
-                      _requestClose();
-                    },
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: maxHeight),
-                      child: child,
+                  },
+                  child: FocusScope(
+                    autofocus: true,
+                    child: PopScope(
+                      canPop: false,
+                      onPopInvokedWithResult: (didPop, _) {
+                        if (didPop) {
+                          ctx.read<GovernanceBloc>().add(
+                            const GovernanceSaveErrorCleared(),
+                          );
+                          return;
+                        }
+                        _requestClose();
+                      },
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: maxHeight),
+                        child: child,
+                      ),
                     ),
                   ),
                 ),

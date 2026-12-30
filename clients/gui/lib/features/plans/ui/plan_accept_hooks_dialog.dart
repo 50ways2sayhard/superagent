@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -7,6 +8,7 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/collapsible_command_preview.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/semantic_heading.dart';
 import '../state/plans_bloc.dart';
 
 /// Computes `skipHookIds` and `approvedPlanHookIds` from user checkbox state
@@ -184,69 +186,80 @@ Future<void> confirmAndAcceptPlan(
 
   final confirmed = await showFDialog<bool>(
     context: context,
-    builder: (dialogCtx, style, animation) => FDialog(
-      style: style,
-      animation: animation,
-      constraints: responsiveDialogConstraints(
-        dialogCtx,
-        minWidth: 360,
-        maxWidth: 520,
-        maxHeight: 640,
-      ),
-      builder: (innerCtx, _) => StatefulBuilder(
-        builder: (ctx, setState) {
-          final theme = ctx.theme;
-          return Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '验收通过「${plan.title}」',
-                  style: theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: PlanHookPreviewChecklist(
-                      hooks: activeHooks,
-                      checked: checked,
-                      keyPrefix: 'plans.accept.hook',
-                      canApproveHooks: isAdmin,
-                      introText:
-                          '验收完成后将按顺序执行以下$hookTabLabel（可取消勾选跳过本次执行；Agent 提议的自定义命令默认不勾选，需管理员确认后执行）：',
-                      onChanged: (id, value) =>
-                          setState(() => checked[id] = value),
+    builder: (dialogCtx, style, animation) => Semantics(
+      role: SemanticsRole.dialog,
+      container: true,
+      explicitChildNodes: true,
+      scopesRoute: true,
+      namesRoute: true,
+      label: '验收通过「${plan.title}」',
+      child: FDialog(
+        style: style,
+        animation: animation,
+        constraints: responsiveDialogConstraints(
+          dialogCtx,
+          minWidth: 360,
+          maxWidth: 520,
+          maxHeight: 640,
+        ),
+        builder: (innerCtx, _) => StatefulBuilder(
+          builder: (ctx, setState) {
+            final theme = ctx.theme;
+            return Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      '验收通过「${plan.title}」',
+                      style: theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(false),
-                      child: const Text('取消'),
+                  const SizedBox(height: 8),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: PlanHookPreviewChecklist(
+                        hooks: activeHooks,
+                        checked: checked,
+                        keyPrefix: 'plans.accept.hook',
+                        canApproveHooks: isAdmin,
+                        introText:
+                            '验收完成后将按顺序执行以下$hookTabLabel（可取消勾选跳过本次执行；Agent 提议的自定义命令默认不勾选，需管理员确认后执行）：',
+                        onChanged: (id, value) =>
+                            setState(() => checked[id] = value),
+                      ),
                     ),
-                    const SizedBox(width: 8),
-                    FButton(
-                      key: const Key('plans.accept.confirm'),
-                      variant: FButtonVariant.primary,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(true),
-                      child: const Text('确认验收'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      FButton(
+                        variant: FButtonVariant.outline,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () => Navigator.of(dialogCtx).pop(false),
+                        child: const Text('取消'),
+                      ),
+                      const SizedBox(width: 8),
+                      FButton(
+                        key: const Key('plans.accept.confirm'),
+                        variant: FButtonVariant.primary,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () => Navigator.of(dialogCtx).pop(true),
+                        child: const Text('确认验收'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     ),
   );

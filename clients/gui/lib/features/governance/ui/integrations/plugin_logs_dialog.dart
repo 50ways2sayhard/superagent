@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -7,6 +8,7 @@ import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
 
 Future<void> showPluginLogsDialog(
@@ -19,15 +21,23 @@ Future<void> showPluginLogsDialog(
     barrierDismissible: true,
     builder: (dialogCtx, style, animation) => BlocProvider.value(
       value: govBloc,
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 460,
-          maxWidth: 680,
+      child: Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        explicitChildNodes: true,
+        scopesRoute: true,
+        namesRoute: true,
+        label: '安装日志 · $pluginId',
+        child: FDialog(
+          style: style,
+          animation: animation,
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 460,
+            maxWidth: 680,
+          ),
+          builder: (_, _) => _PluginLogsDialogBody(pluginId: pluginId),
         ),
-        builder: (_, _) => _PluginLogsDialogBody(pluginId: pluginId),
       ),
     ),
   );
@@ -107,11 +117,14 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    '安装日志 · ${widget.pluginId}',
-                    style: theme.typography.body.md.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textPrimary,
+                  child: SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      '安装日志 · ${widget.pluginId}',
+                      style: theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textPrimary,
+                      ),
                     ),
                   ),
                 ),

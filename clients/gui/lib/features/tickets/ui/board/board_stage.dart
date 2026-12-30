@@ -28,6 +28,7 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/board_shortcut_isolation_scope.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
@@ -1550,15 +1551,18 @@ class _BoardColumn extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    title,
-                    style: theme.typography.body.sm.copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: accentColor,
-                      letterSpacing: -0.1,
+                  child: SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      title,
+                      style: theme.typography.body.sm.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: accentColor,
+                        letterSpacing: -0.1,
+                      ),
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 Text(
@@ -2204,12 +2208,15 @@ class _SnoozedAttentionSection extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    '已暂缓',
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textSecondary,
+                  child: SemanticHeading(
+                    level: 2,
+                    child: Text(
+                      '已暂缓',
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textSecondary,
+                      ),
                     ),
                   ),
                 ),

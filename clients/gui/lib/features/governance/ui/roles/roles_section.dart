@@ -56,6 +56,8 @@ class _RolesSectionState extends State<RolesSection> {
     return showGovernanceEditorDialog(
       context,
       dialogKey: const Key('shell.roles.editorDialog'),
+      title: role == null ? '新建角色' : '编辑角色：${role.name}',
+      closeButtonKey: const Key('shell.roles.closeEditorButton'),
       maxWidth: 660,
       builder: (dialogCtx, _, gov, onCancel, markAwaitingSave) =>
           RoleEditorCard(

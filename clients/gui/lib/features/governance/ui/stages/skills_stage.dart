@@ -14,6 +14,7 @@ import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
 import '../../../../core/widgets/search_result_status.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 
 /// Visual browser for machine-local Skills (`workers.yaml` `skills.local`, E8).
@@ -215,10 +216,13 @@ class _SkillsStageState extends State<SkillsStage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              '已加载技能 (${skills.length})',
-              style: theme.typography.body.sm.copyWith(
-                fontWeight: FontWeight.w600,
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                '已加载技能 (${skills.length})',
+                style: theme.typography.body.sm.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             const SizedBox(height: 8),

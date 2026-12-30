@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../state/ticket_detail_bloc.dart';
 
@@ -435,24 +437,32 @@ Future<void> showArtifactDetailDialog(
   await showFDialog<void>(
     context: context,
     barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => FDialog(
-      style: style,
-      animation: animation,
-      constraints: responsiveDialogConstraints(
-        dialogCtx,
-        minWidth: 480,
-        maxWidth: 680,
-      ),
-      builder: (_, _) => _ArtifactDetailDialogBody(
-        deliverable: deliverable,
-        planId: planId,
-        detailBloc: detailBloc,
-        toast: toast,
-        onOpenFilePath: onOpenFilePath,
-        onOpenPrPanel: resolvedOpenPrPanel,
-        onLaunchUrl: onLaunchUrl,
-        onJumpToSource: onJumpToSource,
-        onJumpToPlan: onJumpToPlan,
+    builder: (dialogCtx, style, animation) => Semantics(
+      role: SemanticsRole.dialog,
+      container: true,
+      explicitChildNodes: true,
+      scopesRoute: true,
+      namesRoute: true,
+      label: deliverable.title ?? '产物 #${deliverable.reportId}',
+      child: FDialog(
+        style: style,
+        animation: animation,
+        constraints: responsiveDialogConstraints(
+          dialogCtx,
+          minWidth: 480,
+          maxWidth: 680,
+        ),
+        builder: (_, _) => _ArtifactDetailDialogBody(
+          deliverable: deliverable,
+          planId: planId,
+          detailBloc: detailBloc,
+          toast: toast,
+          onOpenFilePath: onOpenFilePath,
+          onOpenPrPanel: resolvedOpenPrPanel,
+          onLaunchUrl: onLaunchUrl,
+          onJumpToSource: onJumpToSource,
+          onJumpToPlan: onJumpToPlan,
+        ),
       ),
     ),
   );
@@ -623,10 +633,13 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          d.title ?? '产物 #${d.reportId}',
-                          style: theme.typography.body.md.copyWith(
-                            fontWeight: FontWeight.w600,
+                        SemanticHeading(
+                          level: 2,
+                          child: Text(
+                            d.title ?? '产物 #${d.reportId}',
+                            style: theme.typography.body.md.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 6),

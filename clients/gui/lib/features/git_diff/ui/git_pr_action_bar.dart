@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +11,7 @@ import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/live_status_region.dart';
+import '../../../core/widgets/semantic_heading.dart';
 
 /// Contextual PR & Checks action bar rendered inside `GitDiffTab` below the
 /// main toolbar, matching the approved Stitch review panel layout.
@@ -949,112 +951,123 @@ Future<MergePrInput?> showMergePrConfirmDialog(
       builder: (ctx, setDialogState) {
         final tokens = ctx.visualTokens;
         final theme = ctx.theme;
-        return FDialog(
-          style: style,
-          animation: animation,
-          constraints: responsiveDialogConstraints(
-            dialogCtx,
-            minWidth: 360,
-            maxWidth: 440,
-            maxHeight: 620,
-          ),
-          builder: (_, _) => SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '确认合并 PR #${pr.number}？',
-                  style: theme.typography.body.md.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  pr.title,
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textPrimary,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                if (pr.hasFailingChecks || pr.hasPendingChecks) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: tokens.statusWarningSurface,
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusXs,
-                      ),
-                      border: Border.all(color: tokens.statusWarningBorder),
-                    ),
+        return Semantics(
+          role: SemanticsRole.dialog,
+          container: true,
+          explicitChildNodes: true,
+          scopesRoute: true,
+          namesRoute: true,
+          label: '确认合并 PR #${pr.number}？',
+          child: FDialog(
+            style: style,
+            animation: animation,
+            constraints: responsiveDialogConstraints(
+              dialogCtx,
+              minWidth: 360,
+              maxWidth: 440,
+              maxHeight: 620,
+            ),
+            builder: (_, _) => SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SemanticHeading(
+                    level: 2,
                     child: Text(
-                      pr.hasFailingChecks
-                          ? '注意：当前有 ${pr.checksFailed} 项 CI 检查失败。'
-                          : '提示：当前有 ${pr.checksPending} 项 CI 检查仍在运行中。',
-                      style: theme.typography.body.xs.copyWith(
-                        fontSize: 11,
-                        color: tokens.statusWarning,
+                      '确认合并 PR #${pr.number}？',
+                      style: theme.typography.body.md.copyWith(
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                ],
-                const SizedBox(height: 12),
-                Text(
-                  '合并方式',
-                  style: theme.typography.body.xs.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: tokens.textSecondary,
+                  const SizedBox(height: 6),
+                  Text(
+                    pr.title,
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.textPrimary,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final m in const ['squash', 'merge', 'rebase'])
+                  if (pr.hasFailingChecks || pr.hasPendingChecks) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: tokens.statusWarningSurface,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
+                        border: Border.all(color: tokens.statusWarningBorder),
+                      ),
+                      child: Text(
+                        pr.hasFailingChecks
+                            ? '注意：当前有 ${pr.checksFailed} 项 CI 检查失败。'
+                            : '提示：当前有 ${pr.checksPending} 项 CI 检查仍在运行中。',
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11,
+                          color: tokens.statusWarning,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Text(
+                    '合并方式',
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: tokens.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final m in const ['squash', 'merge', 'rebase'])
+                        FButton(
+                          variant: method == m
+                              ? FButtonVariant.primary
+                              : FButtonVariant.outline,
+                          size: FButtonSizeVariant.xs,
+                          mainAxisSize: MainAxisSize.min,
+                          onPress: () => setDialogState(() => method = m),
+                          child: Text(m),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  FCheckbox(
+                    value: deleteBranch,
+                    onChange: (v) => setDialogState(() => deleteBranch = v),
+                    label: Text('合并后删除源分支', style: theme.typography.body.xs),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
                       FButton(
-                        variant: method == m
-                            ? FButtonVariant.primary
-                            : FButtonVariant.outline,
+                        variant: FButtonVariant.outline,
                         size: FButtonSizeVariant.xs,
                         mainAxisSize: MainAxisSize.min,
-                        onPress: () => setDialogState(() => method = m),
-                        child: Text(m),
+                        onPress: () => Navigator.of(dialogCtx).pop(),
+                        child: const Text('取消'),
                       ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                FCheckbox(
-                  value: deleteBranch,
-                  onChange: (v) => setDialogState(() => deleteBranch = v),
-                  label: Text('合并后删除源分支', style: theme.typography.body.xs),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(),
-                      child: const Text('取消'),
-                    ),
-                    FButton(
-                      key: const Key('shell.gitDiff.confirmMergePrButton'),
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx)
-                          .pop((method: method, deleteBranch: deleteBranch)),
-                      child: const Text('确认合并'),
-                    ),
-                  ],
-                ),
-              ],
+                      FButton(
+                        key: const Key('shell.gitDiff.confirmMergePrButton'),
+                        size: FButtonSizeVariant.xs,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: () => Navigator.of(dialogCtx)
+                            .pop((method: method, deleteBranch: deleteBranch)),
+                        child: const Text('确认合并'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         );

@@ -8,6 +8,7 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/app_tooltip.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../shared/governance_unsaved_guard.dart';
 import '../shared/plan_selector_field.dart';
@@ -491,15 +492,18 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      widget.isCreating || existingJob == null
-                          ? '新建定时任务'
-                          : '编辑定时任务 · ${existingJob.job}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                    SemanticHeading(
+                      level: 2,
+                      child: Text(
+                        widget.isCreating || existingJob == null
+                            ? '新建定时任务'
+                            : '编辑定时任务 · ${existingJob.job}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.typography.body.md.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textPrimary,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 3),

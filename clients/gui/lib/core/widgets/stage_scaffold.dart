@@ -35,6 +35,7 @@ class StageHeader extends StatelessWidget {
   final StageHeaderAction? primaryAction;
   final Widget? overflowMenu;
   final TextStyle? titleStyle;
+  final int headingLevel;
 
   const StageHeader({
     super.key,
@@ -47,6 +48,7 @@ class StageHeader extends StatelessWidget {
     this.primaryAction,
     this.overflowMenu,
     this.titleStyle,
+    this.headingLevel = 2,
   });
 
   @override
@@ -84,7 +86,14 @@ class StageHeader extends StatelessWidget {
             spacing: 12,
             runSpacing: 8,
             children: [
-              Text(displayTitle, key: titleKey, style: effectiveTitleStyle),
+              SemanticHeading(
+                level: headingLevel,
+                child: Text(
+                  displayTitle,
+                  key: titleKey,
+                  style: effectiveTitleStyle,
+                ),
+              ),
               if (hasActions)
                 Wrap(
                   spacing: 6,
@@ -139,6 +148,11 @@ class StageScrollBody extends StatelessWidget {
   final ScrollController controller;
   final List<Widget> children;
   final double maxWidth;
+  final String? sectionTitle;
+  final Key? sectionTitleKey;
+  final String? sectionSubtitle;
+  final TextStyle? sectionTitleStyle;
+  final int sectionHeadingLevel;
 
   const StageScrollBody({
     super.key,
@@ -146,10 +160,23 @@ class StageScrollBody extends StatelessWidget {
     required this.controller,
     required this.children,
     this.maxWidth = 760.0,
+    this.sectionTitle,
+    this.sectionTitleKey,
+    this.sectionSubtitle,
+    this.sectionTitleStyle,
+    this.sectionHeadingLevel = 2,
   });
 
   @override
   Widget build(BuildContext context) {
+    final trimmedSectionTitle = sectionTitle?.trim();
+    final hasSectionTitle =
+        trimmedSectionTitle != null && trimmedSectionTitle.isNotEmpty;
+    final trimmedSectionSubtitle = sectionSubtitle?.trim();
+    final hasSectionSubtitle =
+        trimmedSectionSubtitle != null && trimmedSectionSubtitle.isNotEmpty;
+    final theme = context.theme;
+    final tokens = context.visualTokens;
     return ListView(
       key: scrollKey,
       controller: controller,
@@ -162,7 +189,34 @@ class StageScrollBody extends StatelessWidget {
             child: SelectionArea(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: children,
+                children: [
+                  if (hasSectionTitle) ...[
+                    SemanticHeading(
+                      level: sectionHeadingLevel,
+                      child: Text(
+                        trimmedSectionTitle,
+                        key: sectionTitleKey,
+                        style:
+                            sectionTitleStyle ??
+                            theme.typography.body.lg.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
+                      ),
+                    ),
+                    if (hasSectionSubtitle) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        trimmedSectionSubtitle,
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                  ],
+                  ...children,
+                ],
               ),
             ),
           ),

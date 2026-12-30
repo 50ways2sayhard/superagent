@@ -13,6 +13,7 @@ import '../shared/governance_unsaved_guard.dart';
 import 'mcp_form_helpers.dart';
 import 'mcp_form_sections.dart';
 import 'watches_summary_card.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 
 /// Builds a compact single-line summary of an MCP server's command or endpoint URL.
@@ -586,11 +587,14 @@ class _McpDetailViewState extends State<McpDetailView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      item.name,
-                      style: theme.typography.body.md.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textPrimary,
+                    SemanticHeading(
+                      level: 2,
+                      child: Text(
+                        item.name,
+                        style: theme.typography.body.md.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textPrimary,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 2),

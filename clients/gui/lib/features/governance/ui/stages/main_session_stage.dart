@@ -13,6 +13,7 @@ import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/live_status_region.dart';
+import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../roles/role_card.dart';
 import '../shared/main_session_activation_form.dart';
@@ -289,11 +290,14 @@ class _MainSessionSectionState extends State<MainSessionSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            '主会话模型',
-            key: const Key('shell.mainSession.section'),
-            style: theme.typography.body.sm.copyWith(
-              fontWeight: FontWeight.w600,
+          SemanticHeading(
+            level: 2,
+            child: Text(
+              '主会话模型',
+              key: const Key('shell.mainSession.section'),
+              style: theme.typography.body.sm.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           const SizedBox(height: 6),
