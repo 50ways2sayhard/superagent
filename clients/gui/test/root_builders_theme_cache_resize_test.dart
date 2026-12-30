@@ -32,6 +32,8 @@ class _SpyUiPreferencesStorage implements UiPreferencesStorage {
   bool? _quietMode;
   String? _monoFontFamily;
   double? _monoFontSize;
+  bool? _osNotificationsEnabled;
+  bool? _dockBadgeEnabled;
 
   @override
   String? loadThemePreference() => _theme;
@@ -130,6 +132,22 @@ class _SpyUiPreferencesStorage implements UiPreferencesStorage {
   @override
   Future<void> saveMonoFontSize(double size) async {
     _monoFontSize = size;
+  }
+
+  @override
+  bool? loadOsNotificationsEnabled() => _osNotificationsEnabled;
+
+  @override
+  Future<void> saveOsNotificationsEnabled(bool enabled) async {
+    _osNotificationsEnabled = enabled;
+  }
+
+  @override
+  bool? loadDockBadgeEnabled() => _dockBadgeEnabled;
+
+  @override
+  Future<void> saveDockBadgeEnabled(bool enabled) async {
+    _dockBadgeEnabled = enabled;
   }
 }
 
