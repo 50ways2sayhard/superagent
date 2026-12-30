@@ -10,7 +10,7 @@
     "prepare": "node scripts/setup-githooks.mjs",
     "test": "node --test --test-timeout=10000 --test-reporter=spec 'test/**/*.test.ts'",
     "typecheck": "tsc",
-    "lint": "oxlint src clients/cli plugins scripts test",
+    "lint": "oxlint --deny-warnings src clients/cli plugins scripts test",
     "format:ts": "oxfmt src clients/cli plugins scripts test",
     "format:ts:check": "oxfmt --check src clients/cli plugins scripts test",
     "gui:format": "node scripts/run-dart.mjs format lib test",

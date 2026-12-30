@@ -86,7 +86,7 @@ npm run format:check                          # 严格检查双端代码格式�
 npm run format:ts                             # 仅格式化 JS/TS（oxfmt src clients/cli plugins scripts test）
 npm run format:ts:check                       # 仅检查 JS/TS 格式（oxfmt --check src clients/cli plugins scripts test）
 npm run typecheck                             # tsc --noEmit 严格类型检查
-npm run lint                                  # oxlint 静态检查（覆盖 src / clients/cli / plugins / scripts / test，含 import/no-cycle）
+npm run lint                                  # oxlint --deny-warnings 静态检查（覆盖 src / clients/cli / plugins / scripts / test，含 import/no-cycle，warning 同样失败）
 npm test                                      # 全量测试（node --test，含黄金 JSON 契约、package-lock.json 与 clients/gui/pubspec.lock 一致性及 https://pub.dev 源校验、.fvmrc 与 CI/Release 工作流 Flutter SDK 联动校验）
 npm install --package-lock-only               # 修改 package.json 依赖后同步更新 package-lock.json
 npm run verify                                # 双端全量校验（format:check + typecheck + lint + test + gui:analyze + gui:test；自动按 FLUTTER_BIN → fvm → ~/fvm/versions/3.47.9/bin/flutter → flutter 解析，干净检出时自动补跑 pub get --enforce-lockfile）

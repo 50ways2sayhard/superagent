@@ -466,7 +466,9 @@ test('Runner clones git project branch once, reuses workspace on follow-up, and 
   })
   await runner.idle()
   assert.equal(agent.starts[1].dir, clonedDir)
-  assert.equal((events.at(-1)?.payload.outcome as { reason: string }).reason, 'turn_end')
+  const followUpOutcome = events.at(-1)?.payload.outcome as { reason: string } | undefined
+  assert.ok(followUpOutcome)
+  assert.equal(followUpOutcome.reason, 'turn_end')
 
   // Missing local directory fails cleanly with an error outcome.
   const missingDir = join(root, 'does-not-exist')
