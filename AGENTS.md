@@ -116,10 +116,14 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 
 ### CI 自动化门禁（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）
 
-对 `master` 的每次 `pull_request` 和 `push` 都会并行运行以下两个检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
+对 `master` 的每次 `pull_request` 和 `push` 都会并行运行后端与拆分的 GUI 检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
 
 - **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`
-- **`gui-verify`**（`ubuntu-latest`，Flutter `3.47.9` / Dart `^3.13.7`，工作目录 `clients/gui`）：`flutter pub get --enforce-lockfile` → `dart format --output=none --set-exit-if-changed lib test` → `flutter analyze --no-pub` → `flutter test --no-pub` → `flutter build web --release --no-pub`（并校验 `build/web/index.html` 与 `build/web/main.dart.js`；本地复现可运行 `npm run gui:build:web` 或 `cd clients/gui && flutter build web --release --no-pub`）
+- **GUI 并行作业**（`ubuntu-latest`，工作目录 `clients/gui`，共享复合 Action [`.github/actions/setup-flutter/action.yml`](.github/actions/setup-flutter/action.yml) 完成 Flutter `3.47.9` / Dart `^3.13.7` 安装、`~/.pub-cache` 缓存与 `flutter pub get --enforce-lockfile`）：
+  - **`gui-static`**：`dart format --output=none --set-exit-if-changed lib test` → `flutter analyze --no-pub`（本地复现：`npm run gui:format:check` 与 `npm run gui:analyze`）
+  - **`gui-test (1/2)` / `gui-test (2/2)`**（`fail-fast: false`，按 `find test -type f -name '*_test.dart' | sort` 索引取模确定性分片，空分片直接失败）：`flutter test --no-pub <shard_tests>`（本地复现：`npm run gui:test`）
+  - **`gui-web-build`**：`flutter build web --release --no-pub` 并校验 `build/web/index.html` 与 `build/web/main.dart.js`（本地复现：`npm run gui:build:web` 或 `cd clients/gui && flutter build web --release --no-pub`）
+- **`gui-verify`**（轻量聚合门禁，`needs: [gui-static, gui-test, gui-web-build]`，`if: always()`）：仅当上述全部 GUI 作业（含所有分片）均为 `success` 时通过，否则失败，保持对外统一状态检查名称。
 
 ### 发布流水线与本地 Release 校验（[`.github/workflows/release.yml`](.github/workflows/release.yml)）
 

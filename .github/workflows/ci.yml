@@ -46,10 +46,10 @@ jobs:
       - name: Test
         run: npm test
 
-  gui-verify:
-    name: gui-verify
+  gui-static:
+    name: gui-static
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: clients/gui
@@ -57,23 +57,8 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
-        with:
-          flutter-version: "3.47.9"
-          channel: stable
-          cache: true
-
-      - name: Cache pub dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.pub-cache
-          key: ${{ runner.os }}-pub-${{ hashFiles('clients/gui/pubspec.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-pub-
-
-      - name: Install Flutter dependencies
-        run: flutter pub get --enforce-lockfile
+      - name: Set up Flutter and dependencies
+        uses: ./.github/actions/setup-flutter
 
       - name: Format Flutter GUI
         run: dart format --output=none --set-exit-if-changed lib test
@@ -81,8 +66,66 @@ jobs:
       - name: Analyze Flutter GUI
         run: flutter analyze --no-pub
 
-      - name: Test Flutter GUI
-        run: flutter test --no-pub
+  gui-test:
+    name: gui-test (${{ matrix.shard }}/${{ matrix.total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+        total: [2]
+    defaults:
+      run:
+        working-directory: clients/gui
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Flutter and dependencies
+        uses: ./.github/actions/setup-flutter
+
+      - name: Test Flutter GUI (shard ${{ matrix.shard }}/${{ matrix.total }})
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ matrix.total }}
+        run: |
+          set -euo pipefail
+          mapfile -t all_tests < <(LC_ALL=C find test -type f -name '*_test.dart' | LC_ALL=C sort)
+          if [ "${#all_tests[@]}" -eq 0 ]; then
+            echo "No *_test.dart files found under clients/gui/test" >&2
+            exit 1
+          fi
+
+          shard_tests=()
+          for i in "${!all_tests[@]}"; do
+            if [ $(( (i % SHARD_TOTAL) + 1 )) -eq "$SHARD_INDEX" ]; then
+              shard_tests+=("${all_tests[$i]}")
+            fi
+          done
+
+          if [ "${#shard_tests[@]}" -eq 0 ]; then
+            echo "Shard ${SHARD_INDEX}/${SHARD_TOTAL} received zero test files (total discovered: ${#all_tests[@]})" >&2
+            exit 1
+          fi
+
+          echo "Running ${#shard_tests[@]} of ${#all_tests[@]} test files on shard ${SHARD_INDEX}/${SHARD_TOTAL}:"
+          printf '  %s\n' "${shard_tests[@]}"
+          flutter test --no-pub "${shard_tests[@]}"
+
+  gui-web-build:
+    name: gui-web-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: clients/gui
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Flutter and dependencies
+        uses: ./.github/actions/setup-flutter
 
       - name: Build Flutter web
         run: |
@@ -90,3 +133,25 @@ jobs:
           flutter build web --release --no-pub
           test -f build/web/index.html
           test -f build/web/main.dart.js
+
+  gui-verify:
+    name: gui-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [gui-static, gui-test, gui-web-build]
+    if: always()
+    steps:
+      - name: Verify GUI jobs succeeded
+        env:
+          GUI_STATIC_RESULT: ${{ needs.gui-static.result }}
+          GUI_TEST_RESULT: ${{ needs.gui-test.result }}
+          GUI_WEB_BUILD_RESULT: ${{ needs.gui-web-build.result }}
+        run: |
+          set -euo pipefail
+          echo "gui-static: ${GUI_STATIC_RESULT}"
+          echo "gui-test: ${GUI_TEST_RESULT}"
+          echo "gui-web-build: ${GUI_WEB_BUILD_RESULT}"
+          if [ "${GUI_STATIC_RESULT}" != "success" ] || [ "${GUI_TEST_RESULT}" != "success" ] || [ "${GUI_WEB_BUILD_RESULT}" != "success" ]; then
+            echo "One or more GUI verification jobs did not succeed." >&2
+            exit 1
+          fi
