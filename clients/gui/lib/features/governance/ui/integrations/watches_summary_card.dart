@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/watch_cancel_controls.dart';
 import '../../state/governance_bloc.dart';
 
 /// Shared summary card showing active external watches and scheduled wakeups.
@@ -12,12 +13,18 @@ class WatchesSummaryCard extends StatelessWidget {
   final List<ExternalWatchView> watches;
   final List<ScheduledWakeupView> wakeups;
   final bool isAdmin;
+  final Set<String>? cancellingWatchKeys;
+  final ValueChanged<String>? onCancelWatch;
+  final ValueChanged<String>? onCancelWakeup;
 
   const WatchesSummaryCard({
     super.key,
     required this.watches,
     this.wakeups = const [],
-    required this.isAdmin,
+    this.isAdmin = false,
+    this.cancellingWatchKeys,
+    this.onCancelWatch,
+    this.onCancelWakeup,
   });
 
   @override
@@ -27,6 +34,16 @@ class WatchesSummaryCard extends StatelessWidget {
     if (watches.isEmpty && wakeups.isEmpty) {
       return const SizedBox.shrink();
     }
+    final hasGovBloc = context.read<GovernanceBloc?>() != null;
+    final effectiveCancellingKeys =
+        cancellingWatchKeys ??
+        (hasGovBloc
+            ? context.select<GovernanceBloc, Set<String>>(
+                (b) => b.state.cancellingWatchKeys,
+              )
+            : const <String>{});
+    final cancelWatch = onCancelWatch;
+    final cancelWakeup = onCancelWakeup;
     final heading = watches.isNotEmpty && wakeups.isNotEmpty
         ? '活跃监听与定时复查（${watches.length + wakeups.length}）'
         : wakeups.isNotEmpty
@@ -73,15 +90,23 @@ class WatchesSummaryCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (isAdmin)
-                  FButton(
+                if (w.canCancel)
+                  WatchCancelButton(
+                    buttonKey: Key('shell.integrations.watch.cancel.${w.id}'),
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => context.read<GovernanceBloc>().add(
-                      GovernanceWatchCancelled(id: w.id, kind: 'watch'),
-                    ),
-                    child: const Text('取消'),
+                    canCancel: w.canCancel,
+                    isCancelling: effectiveCancellingKeys.contains(w.cancelKey),
+                    kind: 'watch',
+                    itemName: w.label,
+                    ownerLabel: formatWatchOwnerTarget(w.ownerKind, w.ownerId),
+                    onConfirmed: cancelWatch != null
+                        ? () => cancelWatch(w.id)
+                        : hasGovBloc
+                        ? () => context.read<GovernanceBloc>().add(
+                            GovernanceWatchCancelled(id: w.id, kind: 'watch'),
+                          )
+                        : null,
                   ),
               ],
             ),
@@ -100,15 +125,28 @@ class WatchesSummaryCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (isAdmin)
-                  FButton(
+                if (wu.canCancel)
+                  WatchCancelButton(
+                    buttonKey: Key('shell.integrations.wakeup.cancel.${wu.id}'),
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => context.read<GovernanceBloc>().add(
-                      GovernanceWatchCancelled(id: wu.id, kind: 'wakeup'),
+                    canCancel: wu.canCancel,
+                    isCancelling: effectiveCancellingKeys.contains(
+                      wu.cancelKey,
                     ),
-                    child: const Text('取消'),
+                    kind: 'wakeup',
+                    itemName: wu.wakeKey,
+                    ownerLabel: formatWatchOwnerTarget(
+                      wu.ownerKind,
+                      wu.ownerId,
+                    ),
+                    onConfirmed: cancelWakeup != null
+                        ? () => cancelWakeup(wu.id)
+                        : hasGovBloc
+                        ? () => context.read<GovernanceBloc>().add(
+                            GovernanceWatchCancelled(id: wu.id, kind: 'wakeup'),
+                          )
+                        : null,
                   ),
               ],
             ),

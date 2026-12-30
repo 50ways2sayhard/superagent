@@ -328,6 +328,7 @@ class PlanMetadataStrip extends StatelessWidget {
               stripKey: Key('plans.detail.watches.${plan.id}'),
               watches: activeWatches,
               wakeups: pendingWakeups,
+              cancellingWatchKeys: gov.cancellingWatchKeys,
               cancelWatchKeyPrefix: 'plans.detail.cancelWatch',
               cancelWakeupKeyPrefix: 'plans.detail.cancelWakeup',
               onCancelWatch: (id) => context.read<GovernanceBloc>().add(

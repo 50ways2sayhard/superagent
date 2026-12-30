@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
+import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
@@ -991,10 +992,12 @@ class _GraphZoomBar extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _ZoomChipButton(
+              AppIconButton.compact(
                 key: const Key('plans.detail.stepsGraph.zoomOut'),
-                enabled: canZoomOut,
-                onTap: onZoomOut,
+                semanticLabel: '缩小',
+                onPress: canZoomOut ? onZoomOut : null,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 child: Icon(
                   FLucideIcons.minus,
                   size: 11.5,
@@ -1020,10 +1023,12 @@ class _GraphZoomBar extends StatelessWidget {
                 ),
               ),
               Container(width: 1, height: 14, color: tokens.hairline),
-              _ZoomChipButton(
+              AppIconButton.compact(
                 key: const Key('plans.detail.stepsGraph.zoomIn'),
-                enabled: canZoomIn,
-                onTap: onZoomIn,
+                semanticLabel: '放大',
+                onPress: canZoomIn ? onZoomIn : null,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
                 child: Icon(
                   FLucideIcons.plus,
                   size: 11.5,

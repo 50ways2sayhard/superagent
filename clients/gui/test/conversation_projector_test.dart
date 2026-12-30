@@ -1,11 +1,25 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/conversation/state/conversation_timeline_projector.dart';
 import 'package:superagent_gui/features/conversation/state/service_notice.dart';
 import 'package:superagent_gui/features/conversation/ui/chat_scroll_coordinator.dart';
+import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
+import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/right_panel_task_detail.dart';
+
+import 'support/fake_transport.dart';
 
 void main() {
   group('isHubServiceNotice & isAckOrServiceNotice', () {
@@ -247,6 +261,378 @@ void main() {
         final planItem = items[1];
         expect(planItem.effectiveOrigin, ConversationOrigin.forwarded);
         expect(planItem.planCard, planCard);
+      },
+    );
+
+    test('deduplicates exact, prefix, and 24+ char substring matches while keeping short non-prefix notes and empty-message notes', () {
+      const body =
+          '## Summary\n\n'
+          'Alpha prefix text followed by a unique middle segment '
+          '0123456789abcdefghijklmno and trailing tail.';
+      // Normalized body:
+      // 'SummaryAlphaprefixtextfollowedbyauniquemiddlesegment0123456789abcdefghijklmnoandtrailingtail.'
+      final items = projectTaskDetailItems(
+        ticket: ticket,
+        inputs: const [],
+        messages: const [TicketMessage(id: 20, body: body, at: 500)],
+        conversationItems: const [
+          // Exact match (with markdown, extra spaces, and trailing ellipsis)
+          ConversationItemView(
+            id: 101,
+            speaker: 'role',
+            author: 'reviewer',
+            role: 'reviewer',
+            ticketId: 'T-10',
+            text:
+                '**Summary** Alpha prefix text followed by a unique middle '
+                'segment 0123456789abcdefghijklmno and trailing tail.…',
+            at: 501,
+          ),
+          // Short prefix match (< 24 chars) via startsWith
+          ConversationItemView(
+            id: 102,
+            speaker: 'role',
+            author: 'reviewer',
+            role: 'reviewer',
+            ticketId: 'T-10',
+            text: '## Summary Alpha...',
+            at: 502,
+          ),
+          // 24-character substring match in the middle of body (contains)
+          ConversationItemView(
+            id: 103,
+            speaker: 'role',
+            author: 'reviewer',
+            role: 'reviewer',
+            ticketId: 'T-10',
+            text: '0123456789abcdefghijklmn',
+            at: 503,
+          ),
+          // 23-character interior substring (< 24 chars, not a prefix) -> MUST BE KEPT
+          ConversationItemView(
+            id: 104,
+            speaker: 'role',
+            author: 'reviewer',
+            role: 'reviewer',
+            ticketId: 'T-10',
+            text: '0123456789abcdefghijklm',
+            at: 504,
+          ),
+          // Unmatched long note (>= 24 chars) -> MUST BE KEPT
+          ConversationItemView(
+            id: 105,
+            speaker: 'role',
+            author: 'reviewer',
+            role: 'reviewer',
+            ticketId: 'T-10',
+            text: 'Completely distinct follow-up observation for this task.',
+            at: 505,
+          ),
+          // Markdown/whitespace-only note normalizes to empty -> bypasses dedup
+          ConversationItemView(
+            id: 106,
+            speaker: 'role',
+            author: 'reviewer',
+            role: 'reviewer',
+            ticketId: 'T-10',
+            text: '*** ...',
+            at: 506,
+          ),
+        ],
+      );
+
+      expect(items.map((e) => e.id).toList(), [-2000020, 104, 105, 106]);
+    });
+
+    test(
+      'matches 24-char substrings at every strided block offset (0..15)',
+      () {
+        const rawBody =
+            'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+        final notes = <ConversationItemView>[
+          for (var offset = 0; offset < 16; offset++)
+            ConversationItemView(
+              id: 200 + offset,
+              speaker: 'role',
+              author: 'reviewer',
+              role: 'reviewer',
+              ticketId: 'T-10',
+              text: rawBody.substring(offset, offset + 24),
+              at: 600 + offset,
+            ),
+          // Substring at the very end of body
+          ConversationItemView(
+            id: 250,
+            speaker: 'role',
+            author: 'reviewer',
+            role: 'reviewer',
+            ticketId: 'T-10',
+            text: rawBody.substring(rawBody.length - 24),
+            at: 650,
+          ),
+        ];
+
+        final items = projectTaskDetailItems(
+          ticket: ticket,
+          inputs: const [],
+          messages: const [TicketMessage(id: 30, body: rawBody, at: 500)],
+          conversationItems: notes,
+        );
+
+        expect(items, hasLength(1));
+        expect(items.single.text, rawBody);
+      },
+    );
+
+    test('skips deduplication when visibleMessages is empty', () {
+      final items = projectTaskDetailItems(
+        ticket: ticket,
+        inputs: const [],
+        messages: const [
+          TicketMessage(id: 1, body: 'On it — tracking as T-10.', at: 100),
+        ],
+        conversationItems: const [
+          ConversationItemView(
+            id: 301,
+            speaker: 'role',
+            author: 'reviewer',
+            role: 'reviewer',
+            ticketId: 'T-10',
+            text: 'Preliminary note before any non-service ticket message.',
+            at: 200,
+          ),
+        ],
+      );
+
+      expect(items, hasLength(1));
+      expect(items.single.id, 301);
+    });
+  });
+
+  group('RightPanelTaskDetail memoization & ConnectionBloc isolation', () {
+    testWidgets(
+      'skips recomputation on unchanged parent rebuilds, turn toggles, and ConnectionBloc health checks',
+      (tester) async {
+        final fake = FakeTransport();
+        const ticket = TicketSummary(
+          id: 'T-memo',
+          shortName: 't-memo',
+          title: 'Memoized detail',
+          role: 'reviewer',
+          phase: TicketPhase.ended,
+        );
+        fake.currentTickets = [ticket];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final plansBloc = PlansBloc(connection: conn);
+        final detailBloc = TicketDetailBloc(connection: conn, board: board);
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detailBloc,
+        );
+        final layoutCubit = ShellLayoutCubit();
+
+        addTearDown(() async {
+          debugOnRebuildDirtyWidget = null;
+          await layoutCubit.close();
+          await mainSession.close();
+          await detailBloc.close();
+          await plansBloc.close();
+          await board.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        await board.refresh();
+
+        final initialMessages = const <TicketMessage>[
+          TicketMessage(id: 1, body: 'Initial review complete.', at: 2000),
+        ];
+        final initialActivities = const <TicketActivity>[
+          TicketActivity(
+            id: 1,
+            assignmentId: 'A-1',
+            kind: 'tool',
+            text: 'Bash',
+            meta: ActivityMeta(
+              callId: 'c-1',
+              tool: 'Bash',
+              target: 'flutter test',
+              status: 'done',
+            ),
+            at: 1500,
+          ),
+        ];
+        final initialDetail = TicketDetailState(
+          ticket: ticket,
+          messages: initialMessages,
+          activity: initialActivities,
+        );
+        const initialSession = MainSessionState();
+        const initialGov = GovernanceState();
+
+        var projectCalls = 0;
+        var splitCalls = 0;
+        var rightPanelRebuilds = 0;
+
+        late StateSetter triggerParentRebuild;
+        var detail = initialDetail;
+        var parentTick = 0;
+
+        tester.view.physicalSize = const Size(1000, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<ConnectionBloc>.value(value: conn),
+              BlocProvider<TicketBoardCubit>.value(value: board),
+              BlocProvider<PlansBloc>.value(value: plansBloc),
+              BlocProvider<TicketDetailBloc>.value(value: detailBloc),
+              BlocProvider<MainSessionBloc>.value(value: mainSession),
+              BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.light().copyWith(
+                extensions: [AppVisualTokens.light],
+              ),
+              home: FTheme(
+                data: systemCjkLightDesktopTheme,
+                child: Scaffold(
+                  body: StatefulBuilder(
+                    builder: (context, setState) {
+                      triggerParentRebuild = setState;
+                      return Column(
+                        children: [
+                          Text('parent-tick-$parentTick'),
+                          Expanded(
+                            child: RightPanelTaskDetail(
+                              ticket: ticket,
+                              detail: detail,
+                              session: initialSession,
+                              gov: initialGov,
+                              onProjectItemsComputed: () => projectCalls++,
+                              onTurnsSplitComputed: () => splitCalls++,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Initial mount computes projection once (reused from initState in build)
+        // and splits turns once.
+        expect(projectCalls, 1);
+        expect(splitCalls, 1);
+
+        debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+          if (e.widget is RightPanelTaskDetail) rightPanelRebuilds++;
+        };
+
+        // 1. Unchanged parent rebuilds skip both projection and turn splitting.
+        triggerParentRebuild(() => parentTick++);
+        await tester.pump();
+        triggerParentRebuild(() => parentTick++);
+        await tester.pump();
+        expect(projectCalls, 1);
+        expect(splitCalls, 1);
+
+        // 2. Toggling a turn summary skips both projection and turn splitting.
+        final turnSummaryFinder = find.byKey(
+          const Key('shell.rightPanel.turnSummary.-2000001'),
+        );
+        expect(turnSummaryFinder, findsOneWidget);
+        await tester.tap(turnSummaryFinder);
+        await tester.pump();
+        await tester.tap(turnSummaryFinder);
+        await tester.pump();
+        expect(projectCalls, 1);
+        expect(splitCalls, 1);
+
+        // 3. ConnectionBloc health-check ticks updating hubStatus do NOT
+        // rebuild RightPanelTaskDetail or recompute projection/turns.
+        rightPanelRebuilds = 0;
+        fake.currentStatus = const HubStatus(
+          code: 0,
+          items: [
+            HubStatusItem(
+              kind: 'hub_paused',
+              by: 'alice',
+              reason: 'maintenance',
+            ),
+          ],
+        );
+        conn.add(const ConnectionHealthCheckTicked());
+        await conn.stream.firstWhere((s) => s.hubStatus?.isPaused == true);
+        await tester.pump();
+        expect(
+          rightPanelRebuilds,
+          0,
+          reason: 'Health-check hubStatus updates must not rebuild RightPanelTaskDetail',
+        );
+        expect(projectCalls, 1);
+        expect(splitCalls, 1);
+
+        // 4. Activity-only update recomputes turn splitting once without
+        // recomputing projectTaskDetailItems.
+        triggerParentRebuild(() {
+          detail = detail.copyWith(
+            activity: [
+              ...initialActivities,
+              const TicketActivity(
+                id: 2,
+                assignmentId: 'A-1',
+                kind: 'tool',
+                text: 'Read',
+                meta: ActivityMeta(
+                  callId: 'c-2',
+                  tool: 'Read',
+                  target: 'lib/main.dart',
+                  status: 'done',
+                ),
+                at: 1600,
+              ),
+            ],
+          );
+        });
+        await tester.pump();
+        expect(projectCalls, 1);
+        expect(splitCalls, 2);
+
+        // 5. Message update recomputes projection once (not twice across
+        // didUpdateWidget + build) and recomputes turn splitting once.
+        triggerParentRebuild(() {
+          detail = detail.copyWith(
+            messages: [
+              ...initialMessages,
+              const TicketMessage(id: 2, body: 'Second reply.', at: 3000),
+            ],
+          );
+        });
+        await tester.pump();
+        expect(projectCalls, 2);
+        expect(splitCalls, 3);
       },
     );
   });

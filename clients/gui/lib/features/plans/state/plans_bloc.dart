@@ -640,6 +640,7 @@ class PlanMessageSubmitted extends PlansEvent {
   final int planId;
   final String planSlug;
   final String text;
+  final String? draftText;
   final String? project;
   final List<ImageAttachmentView> images;
   final ComposerReplyTarget? replyTarget;
@@ -648,6 +649,7 @@ class PlanMessageSubmitted extends PlansEvent {
     required this.planId,
     required this.planSlug,
     required this.text,
+    this.draftText,
     this.project,
     this.images = const [],
     this.replyTarget,
@@ -658,6 +660,7 @@ class PlanMessageSubmitted extends PlansEvent {
     planId,
     planSlug,
     text,
+    draftText,
     project,
     images,
     replyTarget,
@@ -1648,12 +1651,13 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
       add(PlanActivityRequested(event.planId));
       add(PlanSelected(event.planId));
     } catch (e) {
+      final failedText = (event.draftText ?? event.text).trim();
       final nextSeq = ++_failedDraftSeq;
       final nextDrafts =
           Map<int, FailedComposerDraft>.from(state.failedDraftsByPlanId)
             ..[event.planId] = FailedComposerDraft(
               nonce: nextSeq,
-              text: trimmed,
+              text: failedText,
               images: List<ImageAttachmentView>.unmodifiable(event.images),
               replyTarget: event.replyTarget,
             );

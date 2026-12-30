@@ -6,14 +6,15 @@ import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/form_error_banner.dart';
-import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/guarded_authoring_dialog.dart';
 import '../state/insights_bloc.dart';
 
-/// Opens the create/edit form for one layered memory in a modal dialog.
+/// Opens the create/edit form for one layered memory in a guarded modal dialog.
 ///
 /// The dialog closes itself when [InsightsState.saveSuccessNonce] advances
-/// after a save, and stays open (keeping every field) on validation or server
-/// errors so the user never loses a draft.
+/// after a save, stays open (keeping every field) on validation or server
+/// errors, blocks dismissal while saving, and prompts before discarding dirty
+/// edits.
 Future<void> showMemoryEditorDialog(
   BuildContext context, {
   MemoryEntryView? memory,
@@ -24,37 +25,36 @@ Future<void> showMemoryEditorDialog(
   final insightsBloc = context.read<InsightsBloc>();
   insightsBloc.add(const InsightsMemorySaveErrorCleared());
 
-  await showFDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    builder: (dialogCtx, style, animation) => BlocProvider.value(
-      value: insightsBloc,
-      child: FDialog(
-        style: style,
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogCtx,
-          minWidth: 460,
-          maxWidth: 620,
-        ),
-        builder: (_, _) => _MemoryEditorDialogShell(
-          memory: memory,
-          projects: projects,
-          roles: roles,
-          profiles: profiles,
-        ),
-      ),
+  await showGuardedAuthoringDialog<void>(
+    context,
+    minWidth: 460,
+    maxWidth: 620,
+    contentMaxHeight: 760,
+    padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
+    dialogKey: const Key('shell.memories.editorDialog'),
+    title: memory != null ? '编辑记忆 #${memory.id}' : '新建记忆',
+    isBusy: () => insightsBloc.state.isSaving,
+    dialogWrapper: (_, child) =>
+        BlocProvider.value(value: insightsBloc, child: child),
+    builder: (_, guard) => _MemoryEditorDialogShell(
+      guard: guard,
+      memory: memory,
+      projects: projects,
+      roles: roles,
+      profiles: profiles,
     ),
   );
 }
 
 class _MemoryEditorDialogShell extends StatefulWidget {
+  final GuardedDialogController guard;
   final MemoryEntryView? memory;
   final List<ProjectView> projects;
   final List<RoleView> roles;
   final List<FleetProfileView> profiles;
 
   const _MemoryEditorDialogShell({
+    required this.guard,
     required this.memory,
     required this.projects,
     required this.roles,
@@ -75,48 +75,48 @@ class _MemoryEditorDialogShellState extends State<_MemoryEditorDialogShell> {
       _awaitingSave = true;
       _saveStartNonce = context.read<InsightsBloc>().state.saveSuccessNonce;
     });
+    widget.guard.setBusy(true);
   }
 
   @override
   Widget build(BuildContext context) {
-    final maxHeight = responsiveDialogMaxHeight(
-      context,
-      maxHeight: 760,
-      viewportFraction: 0.88,
-    );
-
     return BlocListener<InsightsBloc, InsightsState>(
       listener: (ctx, insights) {
-        if (!_awaitingSave) return;
+        if (!_awaitingSave) {
+          widget.guard.setBusy(insights.isSaving);
+          return;
+        }
         if (insights.saveSuccessNonce != _saveStartNonce) {
           _awaitingSave = false;
           _saveStartNonce = null;
+          widget.guard.setBusy(false);
           Navigator.of(ctx).pop();
         } else if (!insights.isSaving && insights.memorySaveError != null) {
           setState(() {
             _awaitingSave = false;
             _saveStartNonce = null;
           });
+          widget.guard.setBusy(false);
+        } else {
+          widget.guard.setBusy(insights.isSaving || _awaitingSave);
         }
       },
       child: BlocBuilder<InsightsBloc, InsightsState>(
-        builder: (ctx, insights) => ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: SingleChildScrollView(
-            key: const Key('shell.memories.editorDialog'),
-            padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-            child: _MemoryEditorForm(
-              memory: widget.memory,
-              projects: widget.projects,
-              roles: widget.roles,
-              profiles: widget.profiles,
-              insights: insights,
-              onCancel: () => Navigator.of(ctx).pop(),
-              onSubmit: (event) {
-                _markAwaitingSave();
-                ctx.read<InsightsBloc>().add(event);
-              },
-            ),
+        builder: (ctx, insights) => SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 12),
+          child: _MemoryEditorForm(
+            memory: widget.memory,
+            projects: widget.projects,
+            roles: widget.roles,
+            profiles: widget.profiles,
+            insights: insights,
+            isBusy: insights.isSaving || _awaitingSave,
+            onDirtyChanged: widget.guard.setDirty,
+            onCancel: widget.guard.requestClose,
+            onSubmit: (event) {
+              _markAwaitingSave();
+              ctx.read<InsightsBloc>().add(event);
+            },
           ),
         ),
       ),
@@ -130,6 +130,8 @@ class _MemoryEditorForm extends StatefulWidget {
   final List<RoleView> roles;
   final List<FleetProfileView> profiles;
   final InsightsState insights;
+  final bool isBusy;
+  final ValueChanged<bool> onDirtyChanged;
   final VoidCallback onCancel;
   final ValueChanged<InsightsMemorySaved> onSubmit;
 
@@ -139,6 +141,8 @@ class _MemoryEditorForm extends StatefulWidget {
     required this.roles,
     required this.profiles,
     required this.insights,
+    required this.isBusy,
+    required this.onDirtyChanged,
     required this.onCancel,
     required this.onSubmit,
   });
@@ -176,7 +180,27 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
   late String _scopeKind;
   late String _horizon;
   late String _trust;
+  late final String _initialScopeKind;
+  late final String _initialHorizon;
+  late final String _initialTrust;
+  late final String _initialScopeId;
+  late final String _initialKey;
+  late final String _initialAbstract;
+  late final String _initialContent;
   String? _formError;
+
+  bool get _isDirty =>
+      _scopeKind != _initialScopeKind ||
+      _horizon != _initialHorizon ||
+      _trust != _initialTrust ||
+      _scopeIdCtrl.text != _initialScopeId ||
+      _keyCtrl.text != _initialKey ||
+      _abstractCtrl.text != _initialAbstract ||
+      _contentCtrl.text != _initialContent;
+
+  void _notifyDirty() {
+    widget.onDirtyChanged(_isDirty);
+  }
 
   @override
   void initState() {
@@ -193,6 +217,13 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
       _abstractCtrl.text = m.abstractText;
       _contentCtrl.text = m.content ?? '';
     }
+    _initialScopeKind = _scopeKind;
+    _initialHorizon = _horizon;
+    _initialTrust = _trust;
+    _initialScopeId = _scopeIdCtrl.text;
+    _initialKey = _keyCtrl.text;
+    _initialAbstract = _abstractCtrl.text;
+    _initialContent = _contentCtrl.text;
     _scopeIdCtrl.addListener(_onFieldChanged);
     _keyCtrl.addListener(_onFieldChanged);
     _abstractCtrl.addListener(_onFieldChanged);
@@ -200,7 +231,9 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
   }
 
   void _onFieldChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    _notifyDirty();
   }
 
   @override
@@ -346,11 +379,6 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          isEditing ? '编辑记忆 #${widget.memory!.id}' : '新建记忆',
-          style: theme.typography.body.md.copyWith(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 4),
-        Text(
           memoryScopePriorityHint,
           style: theme.typography.body.xs.copyWith(
             color: theme.colors.mutedForeground,
@@ -367,15 +395,18 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
                   : FButtonVariant.outline,
               size: FButtonSizeVariant.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() {
-                _scopeKind = opt.kind;
-                if (opt.kind == 'plan') {
-                  _horizon = 'short';
-                } else if (_horizon == 'short' && !isEditing) {
-                  _horizon = 'long';
-                }
-                if (opt.kind == 'global') _scopeIdCtrl.clear();
-              }),
+              onPress: () {
+                setState(() {
+                  _scopeKind = opt.kind;
+                  if (opt.kind == 'plan') {
+                    _horizon = 'short';
+                  } else if (_horizon == 'short' && !isEditing) {
+                    _horizon = 'long';
+                  }
+                  if (opt.kind == 'global') _scopeIdCtrl.clear();
+                });
+                _notifyDirty();
+              },
               child: Text(opt.label),
             ),
         ]),
@@ -426,7 +457,10 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
             mainAxisSize: MainAxisSize.min,
             onPress: _scopeKind == 'plan'
                 ? null
-                : () => setState(() => _horizon = 'long'),
+                : () {
+                    setState(() => _horizon = 'long');
+                    _notifyDirty();
+                  },
             child: const Text('长期'),
           ),
           FButton(
@@ -436,7 +470,10 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
                 : FButtonVariant.outline,
             size: FButtonSizeVariant.xs,
             mainAxisSize: MainAxisSize.min,
-            onPress: () => setState(() => _horizon = 'short'),
+            onPress: () {
+              setState(() => _horizon = 'short');
+              _notifyDirty();
+            },
             child: const Text('短期'),
           ),
           if (_scopeKind == 'plan')
@@ -460,7 +497,10 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
                   : FButtonVariant.outline,
               size: FButtonSizeVariant.xs,
               mainAxisSize: MainAxisSize.min,
-              onPress: () => setState(() => _trust = opt.trust),
+              onPress: () {
+                setState(() => _trust = opt.trust);
+                _notifyDirty();
+              },
               child: Text(opt.label),
             ),
           Padding(
@@ -589,7 +629,7 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
               variant: FButtonVariant.outline,
               size: FButtonSizeVariant.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isSaving ? null : widget.onCancel,
+              onPress: widget.isBusy ? null : widget.onCancel,
               child: const Text('取消'),
             ),
             const SizedBox(width: 8),
@@ -597,9 +637,9 @@ class _MemoryEditorFormState extends State<_MemoryEditorForm> {
               key: const Key('shell.memories.saveButton'),
               size: FButtonSizeVariant.sm,
               mainAxisSize: MainAxisSize.min,
-              onPress: insights.isSaving ? null : _submit,
+              onPress: widget.isBusy ? null : _submit,
               child: Text(
-                insights.isSaving ? '保存中…' : (isEditing ? '保存修改' : '保存记忆'),
+                widget.isBusy ? '保存中…' : (isEditing ? '保存修改' : '保存记忆'),
               ),
             ),
           ],

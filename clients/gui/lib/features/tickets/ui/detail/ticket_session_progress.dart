@@ -469,20 +469,19 @@ class _TicketSessionStepRowState extends State<TicketSessionStepRow> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (hasDetail)
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: Material(
-              type: MaterialType.transparency,
-              borderRadius: BorderRadius.circular(6),
-              child: InkWell(
-                key: Key('shell.execution.stepToggle.${act.id}'),
+          FocusableInteractiveControl(
+            key: Key('shell.execution.stepToggle.${act.id}'),
+            borderRadius: BorderRadius.circular(6),
+            expanded: expanded,
+            onTap: () => setState(() => _expanded = !expanded),
+            builder: (context, hovered, _) => AnimatedContainer(
+              duration: FocusableInteractiveControl.transitionDuration(context),
+              decoration: BoxDecoration(
+                color: hovered ? tokens.hover : Colors.transparent,
                 borderRadius: BorderRadius.circular(6),
-                onTap: () => setState(() => _expanded = !expanded),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: liveRow,
-                ),
               ),
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: liveRow,
             ),
           )
         else

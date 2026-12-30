@@ -80,6 +80,7 @@ abstract interface class TicketRepository {
   Future<SessionContextView> fetchContext({String target = 'main'});
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -264,11 +265,13 @@ class TransportTicketRepository implements TicketRepository {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
   }) => _transport.deliverables(
     ticketId: ticketId,
+    planId: planId,
     limit: limit,
     includeBody: includeBody,
     reportId: reportId,

@@ -32,14 +32,26 @@ class ComposerContextChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final activeSlash = mentions.slashCommand != null
+        ? builtinSlashCommandByName(mentions.slashCommand!)
+        : null;
     final chips = <Widget>[
-      if (mentions.isPlanMode)
+      if (activeSlash != null)
         _ContextChip(
-          key: const Key('shell.composer.chip.slash.plan'),
-          icon: FLucideIcons.listChecks,
-          label: '计划模式（只读规划）',
-          tooltip: '先由角色只读调研并输出计划，确认后再执行（点击移除）',
-          onRemove: () => onRemove(ComposerMentionKind.slashCommand, 'plan'),
+          key: Key('shell.composer.chip.slash.${activeSlash.name}'),
+          icon: _slashCommandIcon(activeSlash.id),
+          label: activeSlash.chipLabel,
+          tooltip: activeSlash.chipTooltip,
+          onRemove: () =>
+              onRemove(ComposerMentionKind.slashCommand, activeSlash.name),
+        ),
+      for (final s in mentions.skills)
+        _ContextChip(
+          key: Key('shell.composer.chip.skill.$s'),
+          icon: FLucideIcons.zap,
+          label: '技能: $s',
+          tooltip: '调用本地技能 /$s（点击移除）',
+          onRemove: () => onRemove(ComposerMentionKind.skill, s),
         ),
       for (final pl in mentions.plans)
         _ContextChip(
@@ -86,6 +98,14 @@ class ComposerContextChips extends StatelessWidget {
       ),
     );
   }
+}
+
+IconData _slashCommandIcon(BuiltinSlashCommandId id) {
+  return switch (id) {
+    BuiltinSlashCommandId.plan => FLucideIcons.listChecks,
+    BuiltinSlashCommandId.compact => FLucideIcons.minimize2,
+    BuiltinSlashCommandId.rewind => FLucideIcons.undo2,
+  };
 }
 
 bool _isImageFilePath(String rawPath) {
@@ -172,6 +192,7 @@ class ComposerMentionPopup extends StatelessWidget {
     required this.query,
     required this.selectedIndex,
     required this.searchingFiles,
+    this.isSlashMode = false,
     this.fileSearchError,
     this.onRetryFileSearch,
     required this.scrollController,
@@ -185,6 +206,7 @@ class ComposerMentionPopup extends StatelessWidget {
   final String query;
   final int selectedIndex;
   final bool searchingFiles;
+  final bool isSlashMode;
   final String? fileSearchError;
   final VoidCallback? onRetryFileSearch;
   final ScrollController scrollController;
@@ -203,9 +225,13 @@ class ComposerMentionPopup extends StatelessWidget {
     final selectedIdx = candidates.isEmpty
         ? -1
         : selectedIndex.clamp(0, candidates.length - 1);
-    final fileMode = isFileMentionQuery(query);
+    final fileMode = !isSlashMode && isFileMentionQuery(query);
     final browseMode = fileMode && (query.contains('/') || query.contains('~'));
-    final headerText = fileMode
+    final headerText = isSlashMode
+        ? (query.trim() == '/' || query.trim().isEmpty
+              ? '斜杠命令与本地技能'
+              : '匹配命令与技能：$query')
+        : fileMode
         ? (browseMode
               ? '浏览目录与文件：@$query'
               : query.trim().toLowerCase() == 'file' ||
@@ -262,29 +288,50 @@ class ComposerMentionPopup extends StatelessWidget {
       ),
     );
 
-    Widget buildCandidateList() => Flexible(
-      child: SingleChildScrollView(
-        key: const Key('shell.composer.mentionScroll'),
-        controller: scrollController,
-        padding: const EdgeInsets.all(4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var idx = 0; idx < candidates.length; idx++)
-              KeyedSubtree(
-                key: itemKeyFor('${candidates[idx].keySuffix}:$idx'),
-                child: _MentionRow(
-                  gov: gov,
-                  item: candidates[idx],
-                  selected: idx == selectedIdx,
-                  onSelect: onSelect,
-                ),
-              ),
-          ],
+    Widget buildCandidateList() {
+      final rows = <Widget>[];
+      ComposerMentionKind? lastSlashGroup;
+      for (var idx = 0; idx < candidates.length; idx++) {
+        final item = candidates[idx];
+        if (isSlashMode &&
+            (item.kind == ComposerMentionKind.slashCommand ||
+                item.kind == ComposerMentionKind.skill) &&
+            item.kind != lastSlashGroup) {
+          rows.add(
+            CompletionPopupSectionHeader(
+              label: item.kind == ComposerMentionKind.slashCommand
+                  ? '内置命令'
+                  : '本地技能',
+              showTopDivider: lastSlashGroup != null,
+            ),
+          );
+          lastSlashGroup = item.kind;
+        }
+        rows.add(
+          KeyedSubtree(
+            key: itemKeyFor('${item.keySuffix}:$idx'),
+            child: _MentionRow(
+              gov: gov,
+              item: item,
+              selected: idx == selectedIdx,
+              onSelect: onSelect,
+            ),
+          ),
+        );
+      }
+      return Flexible(
+        child: SingleChildScrollView(
+          key: const Key('shell.composer.mentionScroll'),
+          controller: scrollController,
+          padding: const EdgeInsets.all(4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: rows,
+          ),
         ),
-      ),
-    );
+      );
+    }
 
     return TextFieldTapRegion(
       child: CompletionPopupSurface(
@@ -298,7 +345,11 @@ class ComposerMentionPopup extends StatelessWidget {
             builder: (ctx, constraints) => Row(
               children: [
                 Icon(
-                  fileMode ? FLucideIcons.fileText : FLucideIcons.atSign,
+                  isSlashMode
+                      ? FLucideIcons.terminal
+                      : fileMode
+                      ? FLucideIcons.fileText
+                      : FLucideIcons.atSign,
                   size: 13,
                   color: theme.colors.primary,
                 ),
@@ -358,7 +409,9 @@ class ComposerMentionPopup extends StatelessWidget {
                   vertical: 10,
                 ),
                 child: SearchResultStatus(
-                  message: fileMode
+                  message: isSlashMode
+                      ? '未找到匹配的命令或技能，可继续输入或按 Esc 关闭'
+                      : fileMode
                       ? '未找到匹配文件，可继续输入路径或按 Esc 关闭'
                       : '未找到匹配上下文，按 Esc 关闭',
                   style: theme.typography.body.xs.copyWith(
@@ -457,16 +510,34 @@ class _MentionRow extends StatelessWidget {
           child: Text(pl.status.label),
         );
       case ComposerMentionKind.slashCommand:
+        final cmd = item.slashCommand ?? builtinSlashCommands.first;
         leading = Icon(
-          FLucideIcons.listChecks,
+          _slashCommandIcon(cmd.id),
           size: 14,
-          color: selected ? theme.colors.primary : theme.colors.foreground,
+          color: selected ? theme.colors.primary : theme.colors.mutedForeground,
         );
-        title = '/plan';
-        subtitle = '先让角色只读调研并输出可执行计划，确认后再执行';
+        title = cmd.token;
+        subtitle = cmd.description;
         trailing = FBadge(
           variant: FBadgeVariant.outline,
-          child: const Text('计划模式'),
+          child: const Text('内置'),
+        );
+      case ComposerMentionKind.skill:
+        final s = item.skill!;
+        leading = Icon(
+          FLucideIcons.zap,
+          size: 14,
+          color: selected ? theme.colors.primary : theme.colors.mutedForeground,
+        );
+        title = '/${s.name}';
+        subtitle = s.description?.trim().isNotEmpty == true
+            ? s.description!.trim()
+            : (s.files.isNotEmpty ? '${s.files.length} 个文件' : '本地技能');
+        trailing = FBadge(
+          variant: s.bind == 'always'
+              ? FBadgeVariant.secondary
+              : FBadgeVariant.outline,
+          child: Text(s.bind == 'always' ? '技能 · 始终' : '技能 · 匹配'),
         );
       case ComposerMentionKind.file:
         final f = item.file!;
@@ -530,6 +601,17 @@ class _MentionRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.typography.body.sm.copyWith(
                     fontWeight: FontWeight.w500,
+                    fontFamily:
+                        (item.kind == ComposerMentionKind.slashCommand ||
+                            item.kind == ComposerMentionKind.skill)
+                        ? 'monospace'
+                        : null,
+                    color:
+                        selected &&
+                            (item.kind == ComposerMentionKind.slashCommand ||
+                                item.kind == ComposerMentionKind.skill)
+                        ? theme.colors.primary
+                        : null,
                   ),
                 ),
                 if (subtitle.isNotEmpty)

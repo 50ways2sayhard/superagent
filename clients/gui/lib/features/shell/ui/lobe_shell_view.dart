@@ -187,15 +187,20 @@ class _LobeShellViewState extends State<LobeShellView> {
     );
   }
 
-  bool _sendReviewBatch(String message) {
+  bool _sendReviewBatch(
+    BuildContext toastContext,
+    String message, {
+    DiffPromptKind kind = DiffPromptKind.reviewBatch,
+  }) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return false;
-    final ticket = context.read<TicketDetailBloc?>()?.state.ticket;
-    final mainSession = context.read<MainSessionBloc?>();
-    final plansBloc = context.read<PlansBloc?>();
+    final isCiFix = kind == DiffPromptKind.ciFixRequest;
+    final ticket = toastContext.read<TicketDetailBloc?>()?.state.ticket;
+    final mainSession = toastContext.read<MainSessionBloc?>();
+    final plansBloc = toastContext.read<PlansBloc?>();
     final plansState = plansBloc?.state;
-    final layoutCubit = context.read<ShellLayoutCubit?>();
-    final activeTab = context.read<RightDockCubit?>()?.state.activeTab;
+    final layoutCubit = toastContext.read<ShellLayoutCubit?>();
+    final activeTab = toastContext.read<RightDockCubit?>()?.state.activeTab;
     final diffPlanId = activeTab?.kind == RightPanelTabKind.diff
         ? activeTab?.diffPlanId
         : null;
@@ -222,8 +227,10 @@ class _LobeShellViewState extends State<LobeShellView> {
               project: target.planProject,
             ),
           );
-          ActionToastScope.maybeOf(context)
-              ?.showInfo('已发送评审意见到计划「${target.planTitle ?? target.planSlug}」');
+          final planLabel = target.planTitle ?? target.planSlug;
+          ActionToastScope.maybeOf(toastContext)?.showInfo(
+            isCiFix ? '已发送 CI 修复请求到计划「$planLabel」' : '已发送评审意见到计划「$planLabel」',
+          );
           return true;
         }
       case DiffReviewTargetKind.ticket:
@@ -234,8 +241,10 @@ class _LobeShellViewState extends State<LobeShellView> {
               text: trimmed,
             ),
           );
-          ActionToastScope.maybeOf(context)
-              ?.showInfo('已发送评审意见到任务 ${target.ticketLabel ?? target.ticketId}');
+          final ticketLabel = target.ticketLabel ?? target.ticketId;
+          ActionToastScope.maybeOf(toastContext)?.showInfo(
+            isCiFix ? '已发送 CI 修复请求到任务 $ticketLabel' : '已发送评审意见到任务 $ticketLabel',
+          );
           return true;
         }
       case DiffReviewTargetKind.workbench:
@@ -246,7 +255,8 @@ class _LobeShellViewState extends State<LobeShellView> {
       layoutCubit.selectSection(NavSection.workbench);
     }
     _composerController.insertPlainBlockAtCaret(trimmed);
-    ActionToastScope.maybeOf(context)?.showInfo('已将评审意见插入工作台输入框');
+    ActionToastScope.maybeOf(toastContext)
+        ?.showInfo(isCiFix ? '已将 CI 修复请求插入工作台输入框' : '已将评审意见插入工作台输入框');
     return true;
   }
 
@@ -806,7 +816,10 @@ class _LobeShellViewState extends State<LobeShellView> {
                     sizeClass: sizeClass,
                     onInsertFileMention: _insertFileMention,
                     onQuoteFromFile: _quoteFromFile,
-                    onSendReviewBatch: _sendReviewBatch,
+                    onSendReviewBatch: (
+                      message, {
+                      kind = DiffPromptKind.reviewBatch,
+                    }) => _sendReviewBatch(context, message, kind: kind),
                     onTerminalFocusChanged: (focused) {
                       if (_terminalFocused != focused && mounted) {
                         setState(() => _terminalFocused = focused);
@@ -884,7 +897,10 @@ class _LobeShellViewState extends State<LobeShellView> {
                           sizeClass: sizeClass,
                           onInsertFileMention: _insertFileMention,
                           onQuoteFromFile: _quoteFromFile,
-                          onSendReviewBatch: _sendReviewBatch,
+                          onSendReviewBatch: (
+                            message, {
+                            kind = DiffPromptKind.reviewBatch,
+                          }) => _sendReviewBatch(context, message, kind: kind),
                           onTerminalFocusChanged: (focused) {
                             if (_terminalFocused != focused && mounted) {
                               setState(() => _terminalFocused = focused);
@@ -1057,7 +1073,8 @@ class _LobeShellViewState extends State<LobeShellView> {
             sizeClass: WindowSizeClass.compact,
             onInsertFileMention: _insertFileMention,
             onQuoteFromFile: _quoteFromFile,
-            onSendReviewBatch: _sendReviewBatch,
+            onSendReviewBatch: (message, {kind = DiffPromptKind.reviewBatch}) =>
+                _sendReviewBatch(context, message, kind: kind),
             onTerminalFocusChanged: (focused) {
               if (_terminalFocused != focused && mounted) {
                 setState(() => _terminalFocused = focused);

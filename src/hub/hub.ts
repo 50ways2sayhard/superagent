@@ -29,6 +29,7 @@ import type {
   SessionTarget,
 } from '../domain/integration.ts'
 import type { Source, SourceEvent } from '../domain/source.ts'
+import type { ChannelAddress } from '../domain/trigger.ts'
 import {
   cancelActiveWatchesForIntegration,
   cancelActiveWatchesForOwner,
@@ -115,7 +116,14 @@ import {
   findLatestTriggerByPrefix,
 } from './repos/triggers.ts'
 import { getQuestionInitiator } from './repos/questions.ts'
-import { notePhase, type Ctx, type HubChangeEvent } from './engine/context.ts'
+import {
+  enqueueReply,
+  notePhase,
+  ticketChannel,
+  type Ctx,
+  type HubChangeEvent,
+} from './engine/context.ts'
+import { formatProposalPlainText } from './control/plain-text.ts'
 import { journal } from './store/journal.ts'
 import { receive, type Disposition } from './engine/intake.ts'
 import { failEval, runEval, runTitle } from './engine/eval.ts'
@@ -706,6 +714,11 @@ export interface Hub extends Inspector {
     cfg: IntegrationConfig,
     opts?: IntegrationSaveOptions,
   ): Promise<RedactedIntegrationView>
+  saveIntegrationsBatch(
+    by: string,
+    cfgs: readonly IntegrationConfig[],
+    opts?: IntegrationSaveOptions,
+  ): Promise<RedactedIntegrationView[]>
   deleteIntegration(
     by: string,
     id: string,
@@ -730,13 +743,13 @@ export interface Hub extends Inspector {
     integrationId?: string
     by?: { login: string; admin: boolean; scope?: UserScope }
   }): {
-    watches: ExternalWatchRecord[]
-    wakeups: ScheduledWakeupRecord[]
+    watches: Array<ExternalWatchRecord & { canCancel: boolean }>
+    wakeups: Array<ScheduledWakeupRecord & { canCancel: boolean }>
   }
   cancelWatch(
     kind: 'watch' | 'wakeup',
     id: string,
-    by: { login: string; admin: boolean },
+    by: { login: string; admin: boolean; scope?: UserScope },
   ): { ok: true; cancelled: boolean } | { ok: false; status: number; error: string }
   notifySession(input: {
     target: SessionTarget
@@ -769,7 +782,10 @@ export interface Hub extends Inspector {
     includeArchived?: boolean
     initiator?: string
   }): PlanSummaryView[]
-  getPlan(planRef: number | string): PlanDetailView | null
+  getPlan(
+    planRef: number | string,
+    opts?: { includeArtifactBodies?: boolean },
+  ): PlanDetailView | null
   getPlanOwner(planRef: number | string): { id: number; initiator: string } | null
   createPlan(
     input: CreatePlanInput,
@@ -1462,6 +1478,19 @@ export function openHub(opts: HubOptions): Hub {
           },
           ctx.notifyChange,
         )
+        if (input.sourceTicketId) {
+          let channel: ChannelAddress | undefined
+          try {
+            channel = ticketChannel(ctx, input.sourceTicketId)
+          } catch {
+            // Ticket may not exist in synthetic setups; skip channel notification.
+          }
+          if (channel && channel.source !== 'gui') {
+            enqueueReply(ctx, input.sourceTicketId, channel, formatProposalPlainText(cardPayload), {
+              skipConversation: true,
+            })
+          }
+        }
         return { proposalId: rec.id, status: 'pending' as const }
       },
     },
@@ -3165,6 +3194,36 @@ export function openHub(opts: HubOptions): Hub {
     return saved
   }
 
+  const saveIntegrationsBatch = async (
+    by: string,
+    cfgs: readonly IntegrationConfig[],
+    saveOpts?: IntegrationSaveOptions,
+  ) => {
+    if (!c.integrations) throw new Error('integrations are not enabled on this hub')
+    if (cfgs.length === 0) return []
+    const savedList = c.integrations.saveBatch
+      ? await c.integrations.saveBatch(by, cfgs, saveOpts)
+      : await (async () => {
+          const out: RedactedIntegrationView[] = []
+          for (const cfg of cfgs) {
+            out.push(await c.integrations!.save(by, cfg, saveOpts))
+          }
+          return out
+        })()
+    tx(c.db, () => {
+      for (const saved of savedList) {
+        journal(
+          c,
+          'integration.saved',
+          { ref: saved.id },
+          { by, kind: saved.kind, enabled: saved.enabled },
+        )
+      }
+    })
+    // Note: c.integrations.saveBatch already emits a single subscribeChanged -> notifyChange({ kind: 'integrations' }).
+    return savedList
+  }
+
   const deleteIntegration = async (by: string, id: string, delOpts?: { force?: boolean }) => {
     if (!c.integrations)
       return { ok: false as const, status: 501, error: 'integrations are not enabled on this hub' }
@@ -3217,48 +3276,6 @@ export function openHub(opts: HubOptions): Hub {
     scope?: UserScope
   }): boolean => Boolean(by && (by.admin || by.scope === 'readonly_debug'))
 
-  const listWatchesFn = (wOpts?: {
-    planId?: number
-    integrationId?: string
-    by?: { login: string; admin: boolean; scope?: UserScope }
-  }) => {
-    const scopedLogin =
-      wOpts?.by && !isGlobalDebugCaller(wOpts.by) ? wOpts.by.login.trim() : undefined
-    if (typeof wOpts?.planId === 'number') {
-      if (scopedLogin !== undefined) {
-        const initiator = getPlanById(c.db, wOpts.planId)?.initiator?.trim()
-        if (!scopedLogin || !initiator || initiator !== scopedLogin) {
-          return { watches: [], wakeups: [] }
-        }
-      }
-      return {
-        watches: listExternalWatches(c.db, {
-          ownerKind: 'plan',
-          ownerId: String(wOpts.planId),
-          ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
-          status: 'active',
-        }),
-        wakeups: listScheduledWakeups(c.db, {
-          ownerKind: 'plan',
-          ownerId: String(wOpts.planId),
-          ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
-          status: 'pending',
-        }),
-      }
-    }
-    return {
-      watches: listExternalWatches(c.db, {
-        ...(wOpts?.integrationId ? { integrationId: wOpts.integrationId } : {}),
-        ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
-        status: 'active',
-      }),
-      wakeups: listScheduledWakeups(c.db, {
-        ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
-        status: 'pending',
-      }),
-    }
-  }
-
   const isOwnerOfWatchOrWakeupResource = (
     ownerKind: 'plan' | 'ticket',
     ownerId: string,
@@ -3274,29 +3291,95 @@ export function openHub(opts: HubOptions): Hub {
     return Boolean(owner && owner === login)
   }
 
+  const canCancelWatchOrWakeup = (
+    item:
+      | { kind: 'watch'; watch: ExternalWatchRecord }
+      | { kind: 'wakeup'; wakeup: ScheduledWakeupRecord },
+    by?: { login: string; admin: boolean; scope?: UserScope },
+  ): boolean => {
+    if (!by) return false
+    if (by.scope === 'readonly_debug') return false
+    if (by.admin) return true
+    if (item.kind === 'watch') {
+      const w = item.watch
+      if (w.target.kind === 'main') return false
+      if (w.ownerKind === 'plan' || w.ownerKind === 'ticket') {
+        return isOwnerOfWatchOrWakeupResource(w.ownerKind, w.ownerId, by.login)
+      }
+      if (w.ownerKind === 'user') {
+        return w.ownerId === by.login
+      }
+      return false
+    }
+    const wu = item.wakeup
+    if (wu.ownerKind === 'plan' || wu.ownerKind === 'ticket') {
+      return isOwnerOfWatchOrWakeupResource(wu.ownerKind, wu.ownerId, by.login)
+    }
+    return false
+  }
+
+  const listWatchesFn = (wOpts?: {
+    planId?: number
+    integrationId?: string
+    by?: { login: string; admin: boolean; scope?: UserScope }
+  }) => {
+    const scopedLogin =
+      wOpts?.by && !isGlobalDebugCaller(wOpts.by) ? wOpts.by.login.trim() : undefined
+    const annotate = (watches: ExternalWatchRecord[], wakeups: ScheduledWakeupRecord[]) => ({
+      watches: watches.map((w) => ({
+        ...w,
+        canCancel: canCancelWatchOrWakeup({ kind: 'watch', watch: w }, wOpts?.by),
+      })),
+      wakeups: wakeups.map((wu) => ({
+        ...wu,
+        canCancel: canCancelWatchOrWakeup({ kind: 'wakeup', wakeup: wu }, wOpts?.by),
+      })),
+    })
+    if (typeof wOpts?.planId === 'number') {
+      if (scopedLogin !== undefined) {
+        const initiator = getPlanById(c.db, wOpts.planId)?.initiator?.trim()
+        if (!scopedLogin || !initiator || initiator !== scopedLogin) {
+          return { watches: [], wakeups: [] }
+        }
+      }
+      return annotate(
+        listExternalWatches(c.db, {
+          ownerKind: 'plan',
+          ownerId: String(wOpts.planId),
+          ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
+          status: 'active',
+        }),
+        listScheduledWakeups(c.db, {
+          ownerKind: 'plan',
+          ownerId: String(wOpts.planId),
+          ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
+          status: 'pending',
+        }),
+      )
+    }
+    return annotate(
+      listExternalWatches(c.db, {
+        ...(wOpts?.integrationId ? { integrationId: wOpts.integrationId } : {}),
+        ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
+        status: 'active',
+      }),
+      listScheduledWakeups(c.db, {
+        ...(scopedLogin !== undefined ? { ownerLogin: scopedLogin } : {}),
+        status: 'pending',
+      }),
+    )
+  }
+
   const cancelWatchFn = (
     kind: 'watch' | 'wakeup',
     id: string,
-    by: { login: string; admin: boolean },
+    by: { login: string; admin: boolean; scope?: UserScope },
   ) => {
     if (kind === 'watch') {
       const existing = getExternalWatchById(c.db, id)
       if (!existing) return { ok: false as const, status: 404, error: `watch not found: ${id}` }
-      if (!by.admin) {
-        if (existing.target.kind === 'main') {
-          return { ok: false as const, status: 403, error: 'forbidden' }
-        }
-        if (existing.ownerKind === 'plan' || existing.ownerKind === 'ticket') {
-          if (!isOwnerOfWatchOrWakeupResource(existing.ownerKind, existing.ownerId, by.login)) {
-            return { ok: false as const, status: 403, error: 'forbidden' }
-          }
-        } else if (existing.ownerKind === 'user') {
-          if (existing.ownerId !== by.login) {
-            return { ok: false as const, status: 403, error: 'forbidden' }
-          }
-        } else {
-          return { ok: false as const, status: 403, error: 'forbidden' }
-        }
+      if (!canCancelWatchOrWakeup({ kind: 'watch', watch: existing }, by)) {
+        return { ok: false as const, status: 403, error: 'forbidden' }
       }
       const cancelled = tx(c.db, () => cancelExternalWatchById(c.db, id))
       notifyChange({
@@ -3309,13 +3392,8 @@ export function openHub(opts: HubOptions): Hub {
     const existing = getScheduledWakeupById(c.db, id)
     if (!existing)
       return { ok: false as const, status: 404, error: `pending wakeup not found: ${id}` }
-    if (!by.admin) {
-      if (
-        (existing.ownerKind !== 'plan' && existing.ownerKind !== 'ticket') ||
-        !isOwnerOfWatchOrWakeupResource(existing.ownerKind, existing.ownerId, by.login)
-      ) {
-        return { ok: false as const, status: 403, error: 'forbidden' }
-      }
+    if (!canCancelWatchOrWakeup({ kind: 'wakeup', wakeup: existing }, by)) {
+      return { ok: false as const, status: 403, error: 'forbidden' }
     }
     if (existing.status !== 'pending')
       return { ok: false as const, status: 404, error: `pending wakeup not found: ${id}` }
@@ -4053,6 +4131,7 @@ export function openHub(opts: HubOptions): Hub {
     handleIntegrationAuthCallback,
     logoutIntegrationAuth,
     saveIntegration,
+    saveIntegrationsBatch,
     deleteIntegration,
     testIntegration,
     syncIntegrations,
@@ -4072,7 +4151,8 @@ export function openHub(opts: HubOptions): Hub {
       includeArchived?: boolean
       initiator?: string
     }) => listPlans(c, pOpts),
-    getPlan: (planRef: number | string) => getPlanDetail(c, planRef),
+    getPlan: (planRef: number | string, opts?: { includeArtifactBodies?: boolean }) =>
+      getPlanDetail(c, planRef, opts),
     getPlanOwner: (planRef: number | string) => {
       if (typeof planRef === 'number' && Number.isInteger(planRef) && planRef > 0) {
         return getPlanOwner(c.db, planRef) ?? null
@@ -4284,6 +4364,7 @@ export function openHub(opts: HubOptions): Hub {
     handleIntegrationAuthCallback,
     logoutIntegrationAuth,
     saveIntegration,
+    saveIntegrationsBatch,
     deleteIntegration,
     testIntegration,
     syncIntegrations,

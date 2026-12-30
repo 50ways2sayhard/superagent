@@ -321,6 +321,7 @@ void main() {
               about: 'CI #5 still compiling',
               wakeAt: 1798547000000,
               status: 'pending',
+              canCancel: true,
             ),
           ]
           ..currentWatches = [
@@ -333,6 +334,7 @@ void main() {
               label: 'Pipeline 754',
               triggerMode: 'once',
               status: 'active',
+              canCancel: true,
             ),
           ];
 
@@ -431,15 +433,21 @@ void main() {
         // Primary creation CTA is hidden on Tab 2.
         expect(find.byKey(const Key('shell.cron.newButton')), findsNothing);
 
-        // Cancel wakeup and watch -> confirmed toasts emitted.
+        // Cancel wakeup and watch -> confirmation dialog -> confirmed toasts emitted.
         await tester.tap(
           find.byKey(const Key('shell.cron.wakeup.cancel.wu-20')),
         );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.cron.wakeup.wu-20')), findsNothing);
         expect(find.text('已取消定时复查'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('shell.cron.watch.cancel.w-20')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('shell.cron.watch.w-20')), findsNothing);
         expect(
@@ -635,6 +643,7 @@ void main() {
                 integrationId: 'gh',
                 mode: 'mcp_poll',
                 label: 'PR #42',
+                canCancel: true,
               ),
             ],
             wakeups: [
@@ -645,6 +654,7 @@ void main() {
                 wakeKey: 'ci-check',
                 about: 'Check CI',
                 wakeAt: wakeAt,
+                canCancel: true,
               ),
             ],
             cancelWatchKeyPrefix: 'test.cancelWatch',
@@ -660,7 +670,15 @@ void main() {
       expect(find.text('复查: ci-check · 21 分钟后'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('test.cancelWatch.w-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byKey(const Key('test.cancelWakeup.wu-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
       await tester.pumpAndSettle();
       expect(cancelledWatch, 'w-1');
       expect(cancelledWakeup, 'wu-1');
@@ -720,6 +738,7 @@ void main() {
               mode: 'webhook',
               label: 'MR #1 pipeline',
               status: 'active',
+              canCancel: true,
             ),
           ]
           ..currentWakeups = [
@@ -733,6 +752,7 @@ void main() {
                   .add(const Duration(minutes: 10))
                   .millisecondsSinceEpoch,
               status: 'pending',
+              canCancel: true,
             ),
           ];
 
@@ -812,16 +832,20 @@ void main() {
         await tester.tap(
           find.byKey(const Key('tickets.inspector.cancelWatch.w-t1')),
         );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
         expect(fake.calls, contains('watches/cancel:watch:w-t1'));
         expect(find.text('监听: MR #1 pipeline'), findsNothing);
 
         await tester.tap(
           find.byKey(const Key('tickets.inspector.cancelWakeup.wu-t1')),
         );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
         expect(fake.calls, contains('watches/cancel:wakeup:wu-t1'));
         expect(
           find.byKey(const Key('tickets.inspector.watches.T-1')),

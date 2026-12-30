@@ -17,6 +17,19 @@ import type { SourceEvent } from '../../src/domain/source.ts'
 import { openHub } from '../../src/hub/hub.ts'
 import { createClientApi } from '../../src/api/http.ts'
 import { inspector } from '../../src/hub/inspect/index.ts'
+import {
+  deliverables,
+  mergeDeliverablesByPr,
+  type DeliverableFilter,
+  type DeliverableView,
+} from '../../src/hub/inspect/views.ts'
+import {
+  canPushDeliverableQueryPreFilter,
+  insertReport,
+  listDeliverableReportRows,
+} from '../../src/hub/repos/assignments.ts'
+import { setState } from '../../src/hub/repos/kv.ts'
+import { insertPlan, upsertPlanArtifact } from '../../src/hub/repos/plans.ts'
 import type {
   Candidate,
   MainSession,
@@ -2116,4 +2129,895 @@ test('Layer 3: verified workspace report.files, PlanDetailView.stepReports dedup
   assert.equal(detailItems[0].reportId, withBodyItem.reportId)
   assert.ok(typeof detailItems[0].body === 'string' && detailItems[0].body.length > 0)
   assert.equal(detailItems[0].hasBody, true)
+})
+
+test('SQLite pre-filter with candidate hydration matches unfiltered-then-filtered parity across query, kind, includeBody: false, superseding, PR inheritance, cross-ticket PR merge, hub_state titles, project names, and curated artifacts', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  let now = 1_760_000_000_000
+  const projects: ProjectConfig[] = [
+    { id: 'proj-apollo', name: 'Apollo Frontend', kind: 'local', path: '/tmp/apollo' },
+    { id: 'proj-zeus', name: 'Zeus Backend', kind: 'local', path: '/tmp/zeus' },
+  ]
+
+  const addTicket = (
+    id: string,
+    shortName: string,
+    placement: Record<string, unknown>,
+    opts?: { longLived?: boolean; planId?: number; ticketTitle?: string },
+  ) => {
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, plan_id, created_at)
+       VALUES (?, ?, '{}', '[]', ?, ?, ?, ?)`,
+    ).run(
+      id,
+      shortName,
+      JSON.stringify(opts?.longLived ? { longLived: true } : {}),
+      JSON.stringify(placement),
+      opts?.planId ?? null,
+      (now += 10),
+    )
+    if (opts?.ticketTitle) {
+      setState(db, `ticket_title:${id}`, opts.ticketTitle)
+    }
+  }
+
+  const addAssign = (id: string, ticketId: string, role = 'work') => {
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, ?, 'done', '', ?)`,
+    ).run(id, ticketId, role, (now += 10))
+  }
+
+  // 1. Non-long-lived ticket where newer report supersedes older matching report.
+  addTicket('T-SUPER', 't-super', { initiator: 'alice', role: 'coder', projectId: 'proj-zeus' })
+  addAssign('A-SUPER-1', 'T-SUPER', 'coder')
+  addAssign('A-SUPER-2', 'T-SUPER', 'coder')
+  insertReport(db, {
+    ticketId: 'T-SUPER',
+    assignmentId: 'A-SUPER-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'old',
+      deliverable: {
+        kind: 'report',
+        title: 'Superseded Legacy Needle',
+        body: 'old-superseded-token',
+      },
+    },
+    at: (now += 100),
+  })
+  insertReport(db, {
+    ticketId: 'T-SUPER',
+    assignmentId: 'A-SUPER-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'new',
+      deliverable: { kind: 'document', title: 'Current Final Doc', body: 'fresh-final-body' },
+    },
+    at: (now += 100),
+  })
+
+  // 2. Non-long-lived ticket where newer report inherits PR from earlier report (kind becomes 'pr').
+  addTicket('T-INHERIT', 't-inherit', { initiator: 'alice', role: 'coder' })
+  addAssign('A-INH-1', 'T-INHERIT', 'coder')
+  addAssign('A-INH-2', 'T-INHERIT', 'coder')
+  insertReport(db, {
+    ticketId: 'T-INHERIT',
+    assignmentId: 'A-INH-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'opened pr',
+      pr: 'https://github.com/org/repo/pull/501',
+    },
+    at: (now += 100),
+  })
+  insertReport(db, {
+    ticketId: 'T-INHERIT',
+    assignmentId: 'A-INH-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'finalized',
+      deliverable: { title: 'Inherited PR Final Summary', body: 'all review checks passed' },
+    },
+    at: (now += 100),
+  })
+
+  // 3. Cross-ticket PR merge: older sibling carries unique file/link, newer sibling carries title.
+  const sharedPr = 'https://github.com/org/repo/pull/502'
+  addTicket('T-PR-OLD', 't-pr-old', { initiator: 'alice', role: 'coder', projectId: 'proj-zeus' })
+  addAssign('A-PR-OLD', 'T-PR-OLD', 'coder')
+  insertReport(db, {
+    ticketId: 'T-PR-OLD',
+    assignmentId: 'A-PR-OLD',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'old sibling',
+      pr: sharedPr,
+      files: ['src/sibling-only-502.ts'],
+      deliverable: { links: ['https://example.com/sibling-502'] },
+    },
+    at: (now += 100),
+  })
+  addTicket('T-PR-NEW', 't-pr-new', { initiator: 'alice', role: 'coder', projectId: 'proj-apollo' })
+  addAssign('A-PR-NEW', 'T-PR-NEW', 'coder')
+  insertReport(db, {
+    ticketId: 'T-PR-NEW',
+    assignmentId: 'A-PR-NEW',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'new sibling',
+      pr: `${sharedPr}/files`,
+      deliverable: { title: 'Merged PR 502 Headline', body: 'merged pr headline body' },
+    },
+    at: (now += 100),
+  })
+
+  // 4. hub_state ticket_title + c.projects display name + JSON-escaped chars + Unicode case folding.
+  addTicket(
+    'T-META',
+    't-meta',
+    { initiator: 'alice', role: 'planner', projectId: 'proj-apollo' },
+    { ticketTitle: 'Quarterly Security Audit' },
+  )
+  addAssign('A-META', 'T-META', 'planner')
+  insertReport(db, {
+    ticketId: 'T-META',
+    assignmentId: 'A-META',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: {
+        kind: 'document',
+        title: 'Über Architecture Spec',
+        body: 'Inspect path "C:\\Users\\Alice\\spec.md" carefully.',
+      },
+    },
+    at: (now += 100),
+  })
+
+  // 5. File-only and link-only deliverables.
+  addTicket('T-FILE', 't-file', { initiator: 'alice', role: 'coder' })
+  addAssign('A-FILE', 'T-FILE', 'coder')
+  insertReport(db, {
+    ticketId: 'T-FILE',
+    assignmentId: 'A-FILE',
+    origin: 'role',
+    status: 'ready',
+    data: { status: 'ready', summary: 'files', files: ['docs/artifact-only.md'] },
+    at: (now += 100),
+  })
+
+  addTicket('T-LINK', 't-link', { initiator: 'alice', role: 'coder' })
+  addAssign('A-LINK', 'T-LINK', 'coder')
+  insertReport(db, {
+    ticketId: 'T-LINK',
+    assignmentId: 'A-LINK',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'links',
+      deliverable: { links: ['https://example.com/only-link'] },
+    },
+    at: (now += 100),
+  })
+
+  addTicket('T-DIFF', 't-diff', { initiator: 'alice', role: 'coder' })
+  addAssign('A-DIFF', 'T-DIFF', 'coder')
+  insertReport(db, {
+    ticketId: 'T-DIFF',
+    assignmentId: 'A-DIFF',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'diff ready',
+      diffTargets: [{ repoPath: '/tmp/repo-a', sourceRef: 'feat/diff', targetRef: 'master' }],
+      deliverable: { kind: 'handoff', title: 'Branch Diff Review', body: 'Inspect branch diff' },
+    },
+    at: (now += 100),
+  })
+
+  // 6. Long-lived ticket with two distinct bodies and empty titles (tests includeBody: false dedup).
+  addTicket('T-LL-BODY', 't-ll-body', { initiator: 'alice', role: 'coder' }, { longLived: true })
+  addAssign('A-LL-1', 'T-LL-BODY', 'coder')
+  addAssign('A-LL-2', 'T-LL-BODY', 'coder')
+  insertReport(db, {
+    ticketId: 'T-LL-BODY',
+    assignmentId: 'A-LL-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: { kind: 'report', body: 'Distinct long-lived body one' },
+    },
+    at: (now += 100),
+  })
+  insertReport(db, {
+    ticketId: 'T-LL-BODY',
+    assignmentId: 'A-LL-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'ok',
+      deliverable: { kind: 'report', body: 'Distinct long-lived body two' },
+    },
+    at: (now += 100),
+  })
+
+  // 7. Curated plan artifact enriched by a ticket report.
+  const planId = insertPlan(db, {
+    sessionId: 'PS-APOLLO',
+    slug: 'apollo-rollout',
+    title: 'Apollo Rollout Plan',
+    summary: 'rollout',
+    bodyMarkdown: '# Rollout',
+    status: 2,
+    projectId: null,
+    projectName: null,
+    authorRole: 'planner',
+    orchestratorRoleId: null,
+    orchestratorRole: 'planner',
+    planningTicketId: null,
+    initiator: 'alice',
+    syncToProjectFile: false,
+    createdAt: (now += 10),
+    updatedAt: now,
+  })
+  addTicket(
+    'T-CUR-SRC',
+    't-cur-src',
+    { initiator: 'alice', role: 'planner', projectId: 'proj-apollo' },
+    { planId },
+  )
+  addAssign('A-CUR-SRC', 'T-CUR-SRC', 'planner')
+  const curSrcReportId = insertReport(db, {
+    ticketId: 'T-CUR-SRC',
+    assignmentId: 'A-CUR-SRC',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'curated source',
+      files: ['reports/curated-enrichment.csv'],
+      deliverable: {
+        kind: 'report',
+        title: 'Raw Source Report',
+        body: 'raw body',
+        links: ['https://example.com/curated-enrichment'],
+      },
+    },
+    at: (now += 100),
+  })
+  upsertPlanArtifact(db, {
+    planId,
+    key: 'exec-summary',
+    kind: 'document',
+    title: 'Executive Rollout Summary',
+    body: 'Curated summary for stakeholders',
+    sourceTicketId: 'T-CUR-SRC',
+    sourceReportId: curSrcReportId,
+    role: 'planner',
+    at: (now += 100),
+  })
+
+  const ctx = { db, now: () => now + 1000, projects }
+  const allFull = deliverables(ctx)
+
+  const unfilteredThenFiltered = (f: DeliverableFilter): DeliverableView[] => {
+    const kinds =
+      f.kind !== undefined ? new Set(Array.isArray(f.kind) ? f.kind : [f.kind]) : undefined
+    const query = f.query?.trim().toLowerCase()
+    const filtered = allFull
+      .filter((d) => {
+        if (d.kind === 'handoff') return false
+        if (kinds && kinds.size > 0 && (!d.kind || !kinds.has(d.kind))) return false
+        if (typeof f.planId === 'number' && d.planId !== f.planId) return false
+        if (typeof f.curated === 'boolean' && Boolean(d.curated) !== f.curated) return false
+        if (query) {
+          const fields = [
+            d.title,
+            d.body,
+            d.ticketTitle,
+            d.ticketId,
+            d.project,
+            d.role,
+            d.planTitle,
+            d.planSlug,
+            d.kind,
+            d.pr,
+            d.filePath,
+            ...(d.files ?? []),
+            ...d.links,
+          ]
+          if (!fields.some((val) => val !== undefined && val.toLowerCase().includes(query))) {
+            return false
+          }
+        }
+        return true
+      })
+      .map((d) => {
+        if (f.includeBody !== false) return d
+        const { body: _omitted, ...rest } = d
+        return { ...rest, hasBody: Boolean(d.hasBody || d.body?.trim()) }
+      })
+    return typeof f.limit === 'number' ? filtered.slice(0, f.limit) : filtered
+  }
+
+  const cases: DeliverableFilter[] = [
+    { query: 'Superseded Legacy Needle' },
+    { query: 'Superseded Legacy Needle', limit: 10 },
+    { query: 'old-superseded-token', limit: 10 },
+    { query: 'pull/501' },
+    { query: 'pull/501', limit: 10 },
+    { kind: 'pr' },
+    { kind: 'pr', limit: 10 },
+    { kind: 'pr', includeBody: false, limit: 10 },
+    { query: 'sibling-only-502.ts' },
+    { query: 'sibling-only-502.ts', limit: 10 },
+    { query: 'quarterly security' },
+    { query: 'quarterly security', limit: 10 },
+    { query: 'apollo frontend' },
+    { query: 'apollo frontend', limit: 10 },
+    { query: '"C:\\Users\\Alice' },
+    { query: '"C:\\Users\\Alice', limit: 10 },
+    { query: 'über' },
+    { query: 'über', limit: 10 },
+    { kind: 'document', includeBody: false },
+    { kind: 'document', includeBody: false, limit: 10 },
+    { kind: 'report', includeBody: false },
+    { kind: 'report', includeBody: false, limit: 10 },
+    { kind: 'file', includeBody: false },
+    { kind: 'link', includeBody: false },
+    { kind: 'diff', includeBody: false },
+    { kind: 'diff', includeBody: false, limit: 10 },
+    { kind: ['file', 'link'], limit: 10 },
+    { kind: ['diff', 'link'], limit: 10 },
+    { kind: 'summary' },
+    { kind: 'summary', limit: 10 },
+    { query: 'Executive Rollout Summary' },
+    { query: 'Executive Rollout Summary', limit: 10 },
+    { query: 'curated-enrichment.csv', limit: 10 },
+    { curated: false, kind: 'pr', limit: 10 },
+    { curated: false, query: 'apollo frontend', limit: 10 },
+    { includeBody: false },
+    { includeBody: false, limit: 10 },
+  ]
+
+  for (const fc of cases) {
+    assert.deepEqual(
+      deliverables(ctx, fc),
+      unfilteredThenFiltered(fc),
+      `SQLite pre-filter parity mismatch for ${JSON.stringify(fc)}`,
+    )
+  }
+
+  // Spot-check key invariants explicitly.
+  assert.deepEqual(deliverables(ctx, { query: 'Superseded Legacy Needle', limit: 10 }), [])
+  const inheritedPr = deliverables(ctx, { kind: 'pr', limit: 10 }).find(
+    (d) => d.ticketId === 'T-INHERIT',
+  )
+  assert.ok(inheritedPr)
+  assert.equal(inheritedPr.pr, 'https://github.com/org/repo/pull/501')
+  assert.equal(inheritedPr.title, 'Inherited PR Final Summary')
+
+  const curatedSummary = deliverables(ctx, { query: 'Executive Rollout Summary', limit: 10 })
+  assert.equal(curatedSummary.length, 1)
+  assert.deepEqual(curatedSummary[0].files, ['reports/curated-enrichment.csv'])
+  assert.equal(curatedSummary[0].project, 'Apollo Frontend')
+
+  const diffItems = deliverables(ctx, { kind: 'diff', includeBody: false, limit: 10 })
+  assert.equal(diffItems.length, 1)
+  assert.equal(diffItems[0].ticketId, 'T-DIFF')
+  assert.equal(diffItems[0].kind, 'diff')
+  assert.equal(diffItems[0].hasBody, true)
+  assert.equal(diffItems[0].body, undefined)
+})
+
+test('Non-matching query over multi-hundred-report DB returns zero rows from listDeliverableReportRows and skips hub_state ticket_title lookups and JSON.parse', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const now = 1_760_100_000_000
+  const reportCount = 300
+  db.exec('BEGIN')
+  const insTicket = db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+     VALUES (?, ?, '{}', '[]', '{}', ?, ?)`,
+  )
+  const insAssign = db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES (?, ?, 'work', 'done', '', ?)`,
+  )
+  for (let i = 0; i < reportCount; i++) {
+    const tid = `T-BULK-${i}`
+    const aid = `A-BULK-${i}`
+    insTicket.run(
+      tid,
+      `bulk-${i}`,
+      JSON.stringify({ role: 'coder', project: 'proj-bulk' }),
+      now + i,
+    )
+    insAssign.run(aid, tid, now + i)
+    setState(db, `ticket_title:${tid}`, `Bulk Ticket Title ${i}`)
+    insertReport(db, {
+      ticketId: tid,
+      assignmentId: aid,
+      origin: 'role',
+      status: 'ready',
+      data: {
+        status: 'ready',
+        summary: `done ${i}`,
+        deliverable: {
+          kind: i % 2 === 0 ? 'document' : 'report',
+          title: `Bulk Deliverable ${i}`,
+          body: `Detailed report body content for item ${i}`,
+        },
+      },
+      at: now + i * 10,
+    })
+  }
+  db.exec('COMMIT')
+
+  const missingQuery = 'no-such-deliverable-match-xyz'
+  assert.deepEqual(listDeliverableReportRows(db, { query: missingQuery }), [])
+
+  let hubStateTitleLookups = 0
+  const origPrepare = db.prepare.bind(db)
+  db.prepare = ((sql: string) => {
+    if (sql.includes('FROM hub_state WHERE key IN')) {
+      hubStateTitleLookups++
+    }
+    return origPrepare(sql)
+  }) as typeof db.prepare
+
+  let jsonParseCalls = 0
+  const origJsonParse = JSON.parse
+  JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+    jsonParseCalls++
+    return origJsonParse(...args)
+  }) as typeof JSON.parse
+
+  try {
+    const ctx = { db, now: () => now + 100_000 }
+    assert.deepEqual(deliverables(ctx, { limit: 20, query: missingQuery }), [])
+    assert.deepEqual(deliverables(ctx, { query: missingQuery }), [])
+  } finally {
+    db.prepare = origPrepare
+    JSON.parse = origJsonParse
+  }
+
+  assert.equal(
+    hubStateTitleLookups,
+    0,
+    'non-matching query must not invoke getStatesByKeys for ticket titles',
+  )
+  assert.equal(jsonParseCalls, 0, 'non-matching query must not invoke JSON.parse in JS')
+})
+
+test('Conjunctive kind + query and bounded project/role + query/kind preserve single-ticket PR inheritance and cross-ticket PR merges', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  let now = 1_760_200_000_000
+  const projects: ProjectConfig[] = [
+    { id: 'proj-apollo', name: 'Apollo Frontend', kind: 'local', path: '/tmp/apollo' },
+    { id: 'proj-zeus', name: 'Zeus Backend', kind: 'local', path: '/tmp/zeus' },
+  ]
+
+  const addTicket = (id: string, shortName: string, placement: Record<string, unknown>) => {
+    db.prepare(
+      `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+       VALUES (?, ?, '{}', '[]', '{}', ?, ?)`,
+    ).run(id, shortName, JSON.stringify(placement), (now += 10))
+  }
+
+  const addAssign = (id: string, ticketId: string, role = 'work') => {
+    db.prepare(
+      `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+       VALUES (?, ?, ?, 'done', '', ?)`,
+    ).run(id, ticketId, role, (now += 10))
+  }
+
+  // Case A: Single-ticket PR inheritance where R1 has PR (no kind) and R2 has kind='document' (no PR).
+  // Matches { kind: 'document', query: 'pull/501' }.
+  addTicket('T-INH-DOC', 't-inh-doc', {
+    initiator: 'alice',
+    role: 'coder',
+    projectId: 'proj-apollo',
+  })
+  addAssign('A-INH-DOC-1', 'T-INH-DOC', 'coder')
+  addAssign('A-INH-DOC-2', 'T-INH-DOC', 'coder')
+  insertReport(db, {
+    ticketId: 'T-INH-DOC',
+    assignmentId: 'A-INH-DOC-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'opened pr',
+      pr: 'https://github.com/org/repo/pull/501',
+    },
+    at: (now += 100),
+  })
+  insertReport(db, {
+    ticketId: 'T-INH-DOC',
+    assignmentId: 'A-INH-DOC-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'finalized doc',
+      deliverable: { kind: 'document', title: 'Inherited PR Spec Doc', body: 'design spec body' },
+    },
+    at: (now += 100),
+  })
+
+  // Case B: Single-ticket PR inheritance where R1 has PR + kind='document' and R2 inherits PR (inferred kind='pr').
+  // Matches { kind: 'pr', query: 'pull/503' }.
+  addTicket('T-INH-PR', 't-inh-pr', { initiator: 'alice', role: 'coder', projectId: 'proj-apollo' })
+  addAssign('A-INH-PR-1', 'T-INH-PR', 'coder')
+  addAssign('A-INH-PR-2', 'T-INH-PR', 'coder')
+  insertReport(db, {
+    ticketId: 'T-INH-PR',
+    assignmentId: 'A-INH-PR-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'draft doc with pr',
+      pr: 'https://github.com/org/repo/pull/503',
+      deliverable: { kind: 'document', title: 'Draft Doc 503', body: 'draft' },
+    },
+    at: (now += 100),
+  })
+  insertReport(db, {
+    ticketId: 'T-INH-PR',
+    assignmentId: 'A-INH-PR-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'finalized pr',
+      deliverable: { title: 'Inherited PR 503 Final', body: 'ready to merge' },
+    },
+    at: (now += 100),
+  })
+
+  // Case C: Cross-ticket PR merge where T-PR-OLD has kind='document', different project/role, and unique file,
+  // while T-PR-NEW has kind='pr', projectId='proj-apollo', role='coder', and no file.
+  // Tests:
+  // - { kind: 'pr', query: 'sibling-only-502.ts' } (bounded & unbounded)
+  // - { project: 'proj-apollo', query: 'sibling-only-502.ts', limit: 10 }
+  // - { role: 'coder', query: 'sibling-only-502.ts', limit: 10 }
+  const sharedPr502 = 'https://github.com/org/repo/pull/502'
+  addTicket('T-PR-OLD', 't-pr-old', { initiator: 'alice', role: 'planner', projectId: 'proj-zeus' })
+  addAssign('A-PR-OLD', 'T-PR-OLD', 'planner')
+  insertReport(db, {
+    ticketId: 'T-PR-OLD',
+    assignmentId: 'A-PR-OLD',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'old sibling',
+      pr: sharedPr502,
+      files: ['src/sibling-only-502.ts'],
+      deliverable: { kind: 'document', title: 'Sibling 502 Doc', body: 'sibling notes' },
+    },
+    at: (now += 100),
+  })
+  addTicket('T-PR-NEW', 't-pr-new', { initiator: 'alice', role: 'coder', projectId: 'proj-apollo' })
+  addAssign('A-PR-NEW', 'T-PR-NEW', 'coder')
+  insertReport(db, {
+    ticketId: 'T-PR-NEW',
+    assignmentId: 'A-PR-NEW',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'new sibling',
+      pr: `${sharedPr502}/files`,
+      deliverable: { title: 'Merged PR 502 Headline', body: 'merged headline' },
+    },
+    at: (now += 100),
+  })
+
+  // Case D: Cross-ticket PR merge where newer ticket has kind='pr' and no project, while older sibling
+  // has kind='document' and projectId='proj-apollo'. Tests { project: 'proj-apollo', kind: 'pr', limit: 10 }.
+  const sharedPr504 = 'https://github.com/org/repo/pull/504'
+  addTicket('T-PR504-OLD', 't-pr504-old', {
+    initiator: 'alice',
+    role: 'planner',
+    projectId: 'proj-apollo',
+  })
+  addAssign('A-PR504-OLD', 'T-PR504-OLD', 'planner')
+  insertReport(db, {
+    ticketId: 'T-PR504-OLD',
+    assignmentId: 'A-PR504-OLD',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'older sibling with project',
+      pr: sharedPr504,
+      deliverable: { kind: 'document', title: 'PR 504 Plan Doc', body: 'plan doc' },
+    },
+    at: (now += 100),
+  })
+  addTicket('T-PR504-NEW', 't-pr504-new', { initiator: 'alice', role: 'coder' })
+  addAssign('A-PR504-NEW', 'T-PR504-NEW', 'coder')
+  insertReport(db, {
+    ticketId: 'T-PR504-NEW',
+    assignmentId: 'A-PR504-NEW',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'newer sibling without project',
+      pr: sharedPr504,
+      deliverable: { title: 'PR 504 Implementation', body: 'impl' },
+    },
+    at: (now += 100),
+  })
+
+  // Case E: Cross-ticket PR merge where newer ticket has placement.scope ('org/repo') without
+  // projectId (partial project metadata), while older sibling has kind='document' and
+  // projectId='proj-apollo'. Tests bounded/unbounded parity for:
+  // - { project: 'proj-apollo', kind: 'pr', limit: 10 }
+  // - { project: 'proj-apollo', role: 'coder', kind: 'pr', limit: 10 }
+  // - { project: 'org/repo', limit: 10 } (direct partial-project match without role filter)
+  const sharedPr603 = 'https://github.com/org/repo/pull/603'
+  addTicket('T-PR603-OLD', 't-pr603-old', {
+    initiator: 'alice',
+    role: 'planner',
+    projectId: 'proj-apollo',
+  })
+  addAssign('A-PR603-OLD', 'T-PR603-OLD', 'planner')
+  insertReport(db, {
+    ticketId: 'T-PR603-OLD',
+    assignmentId: 'A-PR603-OLD',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'older sibling with proj-apollo',
+      pr: sharedPr603,
+      deliverable: { kind: 'document', title: 'PR 603 Plan Doc', body: 'plan doc 603' },
+    },
+    at: (now += 100),
+  })
+  addTicket('T-PR603-NEW', 't-pr603-new', {
+    initiator: 'alice',
+    role: 'coder',
+    scope: 'org/repo',
+  })
+  addAssign('A-PR603-NEW', 'T-PR603-NEW', 'coder')
+  insertReport(db, {
+    ticketId: 'T-PR603-NEW',
+    assignmentId: 'A-PR603-NEW',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'newer sibling with scope only',
+      pr: sharedPr603,
+      deliverable: { title: 'PR 603 Implementation', body: 'impl 603' },
+    },
+    at: (now += 100),
+  })
+
+  const ctx = { db, now: () => now + 1000, projects }
+
+  for (const limit of [undefined, 10]) {
+    const inhDoc = deliverables(ctx, { kind: 'document', query: 'pull/501', limit })
+    assert.equal(inhDoc.length, 1, `expected inherited document PR match (limit=${limit})`)
+    assert.equal(inhDoc[0].ticketId, 'T-INH-DOC')
+    assert.equal(inhDoc[0].kind, 'document')
+    assert.equal(inhDoc[0].pr, 'https://github.com/org/repo/pull/501')
+
+    const inhPr = deliverables(ctx, { kind: 'pr', query: 'pull/503', limit })
+    assert.equal(inhPr.length, 1, `expected inherited pr kind match (limit=${limit})`)
+    assert.equal(inhPr[0].ticketId, 'T-INH-PR')
+    assert.equal(inhPr[0].kind, 'pr')
+    assert.equal(inhPr[0].pr, 'https://github.com/org/repo/pull/503')
+
+    const mergedKindQuery = deliverables(ctx, {
+      kind: 'pr',
+      query: 'sibling-only-502.ts',
+      limit,
+    })
+    assert.equal(
+      mergedKindQuery.length,
+      1,
+      `expected cross-ticket kind+query match (limit=${limit})`,
+    )
+    assert.equal(mergedKindQuery[0].ticketId, 'T-PR-NEW')
+    assert.equal(mergedKindQuery[0].kind, 'pr')
+    assert.deepEqual(mergedKindQuery[0].files, ['src/sibling-only-502.ts'])
+
+    const mergedProjectQuery = deliverables(ctx, {
+      project: 'proj-apollo',
+      query: 'sibling-only-502.ts',
+      limit,
+    })
+    assert.equal(
+      mergedProjectQuery.length,
+      1,
+      `expected cross-ticket project+query match (limit=${limit})`,
+    )
+    assert.equal(mergedProjectQuery[0].ticketId, 'T-PR-NEW')
+    assert.equal(mergedProjectQuery[0].projectId, 'proj-apollo')
+
+    const mergedRoleQuery = deliverables(ctx, {
+      role: 'coder',
+      query: 'sibling-only-502.ts',
+      limit,
+    })
+    assert.equal(
+      mergedRoleQuery.length,
+      1,
+      `expected cross-ticket role+query match (limit=${limit})`,
+    )
+    assert.equal(mergedRoleQuery[0].ticketId, 'T-PR-NEW')
+    assert.equal(mergedRoleQuery[0].role, 'coder')
+
+    const mergedProjectKind = deliverables(ctx, {
+      project: 'proj-apollo',
+      kind: 'pr',
+      limit,
+    })
+    assert.ok(
+      mergedProjectKind.some((d) => d.ticketId === 'T-PR504-NEW' && d.projectId === 'proj-apollo'),
+      `expected cross-ticket project+kind PR match (limit=${limit})`,
+    )
+    assert.ok(
+      mergedProjectKind.some(
+        (d) =>
+          d.ticketId === 'T-PR603-NEW' && d.project === 'org/repo' && d.projectId === 'proj-apollo',
+      ),
+      `expected partial-project (scope-only) cross-ticket project+kind PR match (limit=${limit})`,
+    )
+
+    const mergedProjectRoleKind = deliverables(ctx, {
+      project: 'proj-apollo',
+      role: 'coder',
+      kind: 'pr',
+      limit,
+    })
+    assert.ok(
+      mergedProjectRoleKind.some(
+        (d) =>
+          d.ticketId === 'T-PR603-NEW' &&
+          d.role === 'coder' &&
+          d.project === 'org/repo' &&
+          d.projectId === 'proj-apollo',
+      ),
+      `expected partial-project (scope-only) cross-ticket project+role+kind PR match (limit=${limit})`,
+    )
+
+    const directScopeProject = deliverables(ctx, {
+      project: 'org/repo',
+      limit,
+    })
+    assert.ok(
+      directScopeProject.some((d) => d.ticketId === 'T-PR603-NEW' && d.project === 'org/repo'),
+      `expected direct partial-project match without role filter (limit=${limit})`,
+    )
+  }
+})
+
+test('Non-ASCII / Chinese query avoids 2x full-table scan and empty/undefined bodies deduplicate identically', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  assert.equal(canPushDeliverableQueryPreFilter('架构设计'), false)
+  assert.equal(canPushDeliverableQueryPreFilter('architecture-spec'), true)
+  assert.equal(
+    canPushDeliverableQueryPreFilter(
+      'ascii',
+      Array.from({ length: 501 }, (_, i) => `proj-${i}`),
+    ),
+    false,
+  )
+
+  const now = 1_760_300_000_000
+  db.exec('BEGIN')
+  const insTicket = db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+     VALUES (?, ?, '{}', '[]', '{}', ?, ?)`,
+  )
+  const insAssign = db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES (?, ?, 'work', 'done', '', ?)`,
+  )
+  for (let i = 0; i < 60; i++) {
+    const tid = `T-ZH-${i}`
+    const aid = `A-ZH-${i}`
+    insTicket.run(tid, `zh-${i}`, JSON.stringify({ role: 'coder', project: 'proj-zh' }), now + i)
+    insAssign.run(aid, tid, now + i)
+    insertReport(db, {
+      ticketId: tid,
+      assignmentId: aid,
+      origin: 'role',
+      status: 'ready',
+      data: {
+        status: 'ready',
+        summary: `done ${i}`,
+        deliverable: {
+          kind: 'document',
+          title: i === 25 ? '核心架构设计文档' : `Routine Report ${i}`,
+          body: i === 25 ? '系统架构设计说明' : `Body ${i}`,
+        },
+      },
+      at: now + i * 10,
+    })
+  }
+  db.exec('COMMIT')
+
+  let ticketHydrationQueries = 0
+  const origPrepare = db.prepare.bind(db)
+  db.prepare = ((sql: string) => {
+    if (sql.includes('AND r.ticket_id IN (')) {
+      ticketHydrationQueries++
+    }
+    return origPrepare(sql)
+  }) as typeof db.prepare
+
+  try {
+    const ctx = { db, now: () => now + 100_000 }
+    const unbounded = deliverables(ctx, { query: '架构设计' })
+    assert.equal(unbounded.length, 1)
+    assert.equal(unbounded[0].ticketId, 'T-ZH-25')
+
+    const bounded = deliverables(ctx, { query: '架构设计', limit: 20 })
+    assert.equal(bounded.length, 1)
+    assert.equal(bounded[0].ticketId, 'T-ZH-25')
+  } finally {
+    db.prepare = origPrepare
+  }
+
+  assert.equal(
+    ticketHydrationQueries,
+    0,
+    'non-ASCII query must not trigger a second table scan via listDeliverableReportRowsForTickets',
+  )
+
+  // Empty string body and undefined body must deduplicate identically in mergeDeliverablesByPr.
+  const baseItem: DeliverableView = {
+    reportId: 101,
+    ticketId: 'T-DEDUP',
+    ticketTitle: 'Dedup Ticket',
+    assignmentId: 'A-1',
+    sourceSession: { kind: 'ticket', ticketId: 'T-DEDUP' },
+    status: 'ready',
+    kind: 'document',
+    title: 'Same Title',
+    hasBody: false,
+    links: [],
+    at: now + 200,
+  }
+  const deduped = mergeDeliverablesByPr([
+    { ...baseItem, reportId: 102, body: '' },
+    { ...baseItem, reportId: 101, body: undefined },
+  ])
+  assert.equal(deduped.length, 1)
 })

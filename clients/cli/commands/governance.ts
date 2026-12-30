@@ -92,7 +92,7 @@ export interface QuestionCard {
   createdAt?: number
 }
 
-interface ProposalCard {
+export interface ProposalCard {
   proposalId: string
   domain: string
   action: string
@@ -106,7 +106,7 @@ interface ProposalCard {
   resolvedBy?: string
 }
 
-interface ProposalReceipt {
+export interface ProposalReceipt {
   domain: string
   action: string
   target?: string

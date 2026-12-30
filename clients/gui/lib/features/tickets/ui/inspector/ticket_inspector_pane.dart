@@ -360,6 +360,7 @@ class TicketInspectorPane extends StatelessWidget {
                               ),
                               watches: ticketActiveWatches,
                               wakeups: ticketPendingWakeups,
+                              cancellingWatchKeys: gov.cancellingWatchKeys,
                               cancelWatchKeyPrefix:
                                   'tickets.inspector.cancelWatch',
                               cancelWakeupKeyPrefix:
