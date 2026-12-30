@@ -9,6 +9,7 @@ import '../../../../core/platform/system_fonts.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/layout_primitives.dart';
 import '../../../git_diff/state/diff_parser.dart';
 import '../../state/ticket_detail_bloc.dart';
 
@@ -31,7 +32,12 @@ Future<void> showCheckpointRewindDialog(
           value: bloc,
           child: FDialog(
             animation: animation,
-            constraints: const BoxConstraints(minWidth: 280, maxWidth: 840),
+            constraints: responsiveDialogConstraints(
+              dialogContext,
+              minWidth: 280,
+              maxWidth: 840,
+              maxHeight: 740,
+            ),
             builder: (_, _) => _CheckpointRewindDialogBody(
               ticket: ticket,
               initialCheckpointId: initialCheckpointId,
@@ -222,56 +228,58 @@ class _CheckpointRewindDialogBodyState
 
         return KeyedSubtree(
           key: const Key('shell.rewindDialog'),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildHeader(context, theme, tokens, activeTicket),
-              if (isWorking) ...[
-                const SizedBox(height: 10),
-                Container(
-                  key: const Key('shell.rewindDialog.workingWarning'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.dangerSurface,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusXs,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(context, theme, tokens, activeTicket),
+                if (isWorking) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    key: const Key('shell.rewindDialog.workingWarning'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
                     ),
-                    border: Border.all(color: tokens.alertBorder),
-                  ),
-                  child: Text(
-                    '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退。',
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.dangerText,
+                    decoration: BoxDecoration(
+                      color: tokens.dangerSurface,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusXs,
+                      ),
+                      border: Border.all(color: tokens.alertBorder),
+                    ),
+                    child: Text(
+                      '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退。',
+                      style: theme.typography.body.xs.copyWith(
+                        color: tokens.dangerText,
+                      ),
                     ),
                   ),
+                ],
+                const SizedBox(height: 12),
+                _buildBody(
+                  context,
+                  theme: theme,
+                  tokens: tokens,
+                  detail: detail,
+                  activeTicket: activeTicket,
+                  selected: selected,
+                  selectedDiff: selectedDiff,
+                ),
+                const SizedBox(height: 12),
+                Container(height: 1, color: tokens.hairline),
+                const SizedBox(height: 12),
+                _buildFooter(
+                  context,
+                  theme: theme,
+                  tokens: tokens,
+                  detail: detail,
+                  selected: selected,
+                  isWorking: isWorking,
                 ),
               ],
-              const SizedBox(height: 12),
-              _buildBody(
-                context,
-                theme: theme,
-                tokens: tokens,
-                detail: detail,
-                activeTicket: activeTicket,
-                selected: selected,
-                selectedDiff: selectedDiff,
-              ),
-              const SizedBox(height: 12),
-              Container(height: 1, color: tokens.hairline),
-              const SizedBox(height: 12),
-              _buildFooter(
-                context,
-                theme: theme,
-                tokens: tokens,
-                detail: detail,
-                selected: selected,
-                isWorking: isWorking,
-              ),
-            ],
+            ),
           ),
         );
       },
@@ -397,8 +405,15 @@ class _CheckpointRewindDialogBodyState
       );
     }
 
-    final viewportHeight = MediaQuery.sizeOf(context).height;
-    final bodyHeight = math.max(220.0, math.min(390.0, viewportHeight * 0.52));
+    final bodyHeight = math.max(
+      220.0,
+      responsiveDialogMaxHeight(
+        context,
+        maxHeight: 390,
+        viewportFraction: 0.52,
+        verticalMargin: 120,
+      ),
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -418,6 +433,7 @@ class _CheckpointRewindDialogBodyState
           activeTicket: activeTicket,
           selected: selected,
           diff: selectedDiff,
+          maxFileListHeight: isWide ? 112 : 56,
         );
 
         if (isWide) {
@@ -449,12 +465,13 @@ class _CheckpointRewindDialogBodyState
           );
         }
 
+        final stackedHeight = math.max(bodyHeight, 260.0);
         return SizedBox(
-          height: bodyHeight,
+          height: stackedHeight,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(height: bodyHeight * 0.32, child: leftPane),
+              SizedBox(height: stackedHeight * 0.32, child: leftPane),
               const SizedBox(height: 8),
               Container(height: 1, color: tokens.hairline),
               const SizedBox(height: 8),
@@ -565,6 +582,7 @@ class _CheckpointRewindDialogBodyState
     required TicketSummary activeTicket,
     required TicketCheckpointView? selected,
     required TicketCheckpointDiff? diff,
+    required double maxFileListHeight,
   }) {
     if (selected == null) {
       return Center(
@@ -684,7 +702,7 @@ class _CheckpointRewindDialogBodyState
         ),
         const SizedBox(height: 6),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 112),
+          constraints: BoxConstraints(maxHeight: maxFileListHeight),
           child: ListView.separated(
             key: const Key('shell.rewindDialog.diffFileList'),
             shrinkWrap: true,
@@ -1032,18 +1050,16 @@ class _CheckpointRewindDialogBodyState
     required TicketCheckpointView? selected,
     required bool isWorking,
   }) {
-    return Row(
+    final notice = Text(
+      '仅恢复工作区文件，对话记录保持不变；恢复前会自动创建安全备份。',
+      key: const Key('shell.rewindDialog.codeOnlyNotice'),
+      style: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
+    );
+    final actions = Wrap(
+      alignment: WrapAlignment.end,
+      spacing: 8,
+      runSpacing: 8,
       children: [
-        Expanded(
-          child: Text(
-            '仅恢复工作区文件，对话记录保持不变；恢复前会自动创建安全备份。',
-            key: const Key('shell.rewindDialog.codeOnlyNotice'),
-            style: theme.typography.body.xs.copyWith(
-              color: tokens.textSecondary,
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
         FButton(
           key: const Key('shell.rewindDialog.close'),
           variant: FButtonVariant.outline,
@@ -1052,8 +1068,7 @@ class _CheckpointRewindDialogBodyState
           onPress: () => Navigator.of(context).pop(),
           child: const Text('关闭'),
         ),
-        if (selected != null && detail.checkpointsIsGitWorkspace) ...[
-          const SizedBox(width: 8),
+        if (selected != null && detail.checkpointsIsGitWorkspace)
           FButton(
             key: Key('shell.rewindDialog.restore.${selected.id}'),
             variant: FButtonVariant.primary,
@@ -1069,8 +1084,25 @@ class _CheckpointRewindDialogBodyState
                   ),
             child: const Text('恢复工作区文件'),
           ),
-        ],
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 480) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [notice, const SizedBox(height: 10), actions],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: notice),
+            const SizedBox(width: 12),
+            actions,
+          ],
+        );
+      },
     );
   }
 }
