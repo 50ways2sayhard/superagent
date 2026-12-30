@@ -1,7 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -16,6 +24,7 @@ import {
 import { tempDir } from '../support/tmp.ts'
 import { githubSource } from '../../src/adapters/sources/github/index.ts'
 import { clientHub, type ClientHub } from '../support/client-hub.ts'
+import { resolveRequestId } from '../../src/api/routes/types.ts'
 import { DEFAULT_SETTINGS, type ProjectConfig, type RoleConfig } from '../../src/config/defaults.ts'
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -4095,6 +4104,46 @@ test('image attachments are validated: bad base64, wrong mime, too many, and ima
     (i) => i.speaker === 'person' && i.text === '' && i.images?.length,
   )
   assert.ok(person, 'image-only message appears as a person conversation item')
+})
+
+test('resolveRequestId and POST /api/v1/ask reject dot-segment requestIds without writing outside attachmentsDir', async (t) => {
+  assert.deepEqual(resolveRequestId('.'), { ok: false, error: 'bad request id' })
+  assert.deepEqual(resolveRequestId('..'), { ok: false, error: 'bad request id' })
+  assert.deepEqual(resolveRequestId('req.v1'), { ok: true, value: 'req.v1' })
+
+  const h = await clientHub(t)
+  const hubDir = dirname(h.dbPath)
+  const attachmentsDir = join(hubDir, 'attachments')
+
+  for (const badId of ['.', '..']) {
+    const res = await h.call('/api/v1/ask', {
+      text: 'canary image test',
+      requestId: badId,
+      images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+    })
+    assert.equal(res.status, 400, `expected 400 for requestId=${JSON.stringify(badId)}`)
+    assert.equal(res.body.error, 'bad request id')
+    assert.equal(existsSync(join(hubDir, `${badId}-0.png`)), false)
+  }
+
+  assert.deepEqual(
+    readdirSync(hubDir).filter((name) => name.endsWith('.png')),
+    [],
+    'no image files may be written to the hub data directory',
+  )
+  assert.equal(
+    existsSync(attachmentsDir),
+    false,
+    'rejected requests must not create attachmentsDir',
+  )
+
+  const valid = await h.call('/api/v1/ask', {
+    text: 'valid dotted id',
+    requestId: 'req.v1',
+    images: [{ data: PNG_1PX, mimeType: 'image/png' }],
+  })
+  assert.equal(valid.status, 200)
+  assert.equal(existsSync(join(attachmentsDir, 'req.v1', 'req.v1-0.png')), true)
 })
 
 test('Eta Phase 3 (E7): /api/v1/cron list, save, run-now, delete, and admin guard', async (t) => {

@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 
 import '../models/hub_models.dart';
 import '../theme/app_visual_tokens.dart';
+import 'accessible_interactive_viewer.dart';
 import 'focusable_interactive_control.dart';
 
 /// Formats a concise accessible label for a pasted [ImageAttachmentView] using
@@ -91,14 +92,34 @@ class _ImageThumb extends StatelessWidget {
         animation: animation,
         clipBehavior: Clip.antiAlias,
         constraints: const BoxConstraints(maxWidth: 900, maxHeight: 700),
-        builder: (_, _) => InteractiveViewer(
-          child: Image.memory(
-            image.decodeBytes(),
+        builder: (_, _) => ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 280, minHeight: 220),
+          child: AccessibleInteractiveViewer(
+            key: const Key('shell.messageImage.lightbox.viewer'),
+            autofocus: true,
+            minScale: 0.5,
+            maxScale: 5.0,
             semanticLabel: label,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => const Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('图片无法解码'),
+            onClose: () => Navigator.of(ctx).pop(),
+            closeSemanticLabel: '关闭图片预览',
+            closeKey: const Key('shell.messageImage.lightbox.close'),
+            zoomOutKey: const Key('shell.messageImage.lightbox.zoomOut'),
+            zoomResetKey: const Key('shell.messageImage.lightbox.zoomReset'),
+            zoomInKey: const Key('shell.messageImage.lightbox.zoomIn'),
+            panUpKey: const Key('shell.messageImage.lightbox.panUp'),
+            panDownKey: const Key('shell.messageImage.lightbox.panDown'),
+            panLeftKey: const Key('shell.messageImage.lightbox.panLeft'),
+            panRightKey: const Key('shell.messageImage.lightbox.panRight'),
+            child: Center(
+              child: Image.memory(
+                image.decodeBytes(),
+                semanticLabel: label,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('图片无法解码'),
+                ),
+              ),
             ),
           ),
         ),

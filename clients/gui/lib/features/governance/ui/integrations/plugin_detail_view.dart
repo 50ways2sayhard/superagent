@@ -16,7 +16,8 @@ import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../executors/executor_editor_card.dart';
-import '../shared/governance_unsaved_guard.dart';
+import '../shared/governance_detail_chrome.dart';
+import '../shared/governance_detail_lifecycle.dart';
 import '../shared/plan_selector_field.dart';
 import 'mcp_form_helpers.dart';
 import 'plugin_editor_section.dart';
@@ -122,15 +123,18 @@ class _PluginDetailViewState extends State<PluginDetailView> {
   int? _targetPlanId;
   bool _advancedOpen = false;
   bool _testedHere = false;
-  bool _reloadOnNextUpdate = false;
-  bool _confirmingDiscard = false;
-  int? _saveStartSuccessNonce;
-  int? _saveStartErrorNonce;
   String? _formError;
   late _PluginFormSnapshot _baselineSnapshot;
-  GovernanceEditorDirtyRegistry? _dirtyRegistry;
-
-  bool _checkDirty() => _isDirty;
+  final GovernanceDetailSaveTracker _saveTracker = GovernanceDetailSaveTracker(
+    expectedAction: 'integration.save',
+  );
+  late final GovernanceDetailDirtyGuard _dirtyGuard =
+      GovernanceDetailDirtyGuard(
+        isDirty: () => _isDirty,
+        leaveTitle: '放弃未保存的插件设置？',
+        leaveDescription: '当前插件有尚未保存的更改，离开后将丢失。',
+        backDescription: '当前插件有尚未保存的更改，返回列表后将丢失。',
+      );
 
   @override
   void initState() {
@@ -141,27 +145,10 @@ class _PluginDetailViewState extends State<PluginDetailView> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
-    if (!identical(_dirtyRegistry, nextRegistry)) {
-      _dirtyRegistry?.unregister(_checkDirty);
-      _dirtyRegistry = nextRegistry;
-      _dirtyRegistry?.register(
-        _checkDirty,
-        title: '放弃未保存的插件设置？',
-        description: '当前插件有尚未保存的更改，离开后将丢失。',
-      );
-    }
+    _dirtyGuard.attach(context);
   }
 
   String get _saveTargetId => widget.entry.config?.id ?? widget.entry.id;
-
-  bool get _useScopedSaveNonces =>
-      widget.saveSuccessNonce != null || widget.saveErrorNonce != null;
-
-  bool _matchesSaveMutation() {
-    return widget.lastSaveAction == 'integration.save' &&
-        widget.lastSaveTargetId == _saveTargetId;
-  }
 
   @override
   void didUpdateWidget(covariant PluginDetailView oldWidget) {
@@ -172,75 +159,34 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         (oldWidget.entry.config == null) != (widget.entry.config == null);
     if (entryChanged) {
       _testedHere = false;
-      _reloadOnNextUpdate = false;
-      _saveStartSuccessNonce = null;
-      _saveStartErrorNonce = null;
+      _saveTracker.reset();
       _formError = null;
       _loadFromEntry(widget.entry);
       return;
     }
-    if (!_reloadOnNextUpdate) return;
-
-    if (_useScopedSaveNonces) {
-      final successNonce = widget.saveSuccessNonce;
-      final successAdvanced =
-          _saveStartSuccessNonce != null &&
-          successNonce != null &&
-          successNonce > _saveStartSuccessNonce!;
-      if (successAdvanced) {
-        if (_matchesSaveMutation()) {
-          _reloadOnNextUpdate = false;
-          _saveStartSuccessNonce = null;
-          _saveStartErrorNonce = null;
-          _formError = null;
-          _loadFromEntry(widget.entry);
-        } else {
-          _saveStartSuccessNonce = successNonce;
-        }
-        return;
-      }
-
-      final errorNonce = widget.saveErrorNonce;
-      final errorAdvanced =
-          _saveStartErrorNonce != null &&
-          errorNonce != null &&
-          errorNonce > _saveStartErrorNonce!;
-      if (errorAdvanced) {
-        if (_matchesSaveMutation()) {
-          // Preserve unsaved user edits when a Hub save RPC fails (including
-          // repeated offline failures with the same error string).
-          _reloadOnNextUpdate = false;
-          _saveStartSuccessNonce = null;
-          _saveStartErrorNonce = null;
-        } else {
-          _saveStartErrorNonce = errorNonce;
-        }
-      }
-      return;
-    }
-
-    // Fallback for standalone widget tests that update entry/saveError
-    // directly without passing GovernanceBloc nonces.
-    if (oldWidget.entry.config?.settings != widget.entry.config?.settings ||
-        oldWidget.entry.config?.secretStatus !=
-            widget.entry.config?.secretStatus) {
-      _reloadOnNextUpdate = false;
-      _saveStartSuccessNonce = null;
-      _saveStartErrorNonce = null;
+    final outcome = _saveTracker.handleUpdate(
+      saveSuccessNonce: widget.saveSuccessNonce,
+      saveErrorNonce: widget.saveErrorNonce,
+      lastSaveAction: widget.lastSaveAction,
+      lastSaveTargetId: widget.lastSaveTargetId,
+      fallbackPayloadChanged:
+          oldWidget.entry.config?.settings != widget.entry.config?.settings ||
+          oldWidget.entry.config?.secretStatus !=
+              widget.entry.config?.secretStatus,
+      wasBusy: oldWidget.isBusy,
+      isBusy: widget.isBusy,
+      previousSaveError: oldWidget.saveError,
+      saveError: widget.saveError,
+    );
+    if (outcome == GovernanceSaveUpdateOutcome.reload) {
       _formError = null;
       _loadFromEntry(widget.entry);
-    } else if (!widget.isBusy &&
-        widget.saveError != null &&
-        (oldWidget.isBusy || oldWidget.saveError != widget.saveError)) {
-      _reloadOnNextUpdate = false;
-      _saveStartSuccessNonce = null;
-      _saveStartErrorNonce = null;
     }
   }
 
   @override
   void dispose() {
-    _dirtyRegistry?.unregister(_checkDirty);
+    _dirtyGuard.dispose();
     _commandCtrl.dispose();
     _argsCtrl.dispose();
     _rawConfigJsonCtrl.dispose();
@@ -365,33 +311,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
 
   bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
 
-  Future<void> _handleBack() async {
-    if (_isDirty) {
-      final registry = _dirtyRegistry;
-      bool discard;
-      if (registry != null) {
-        discard = await registry.confirmDiscardIfDirty(
-          context,
-          title: '放弃未保存的插件设置？',
-          description: '当前插件有尚未保存的更改，返回列表后将丢失。',
-        );
-      } else {
-        if (_confirmingDiscard) return;
-        _confirmingDiscard = true;
-        try {
-          discard = await confirmDiscardGovernanceChanges(
-            context,
-            title: '放弃未保存的插件设置？',
-            description: '当前插件有尚未保存的更改，返回列表后将丢失。',
-          );
-        } finally {
-          _confirmingDiscard = false;
-        }
-      }
-      if (!discard || !mounted) return;
-    }
-    widget.onBack();
-  }
+  Future<void> _handleBack() =>
+      _dirtyGuard.handleBack(context, onBack: widget.onBack);
 
   void _handleSave() {
     final entry = widget.entry;
@@ -593,9 +514,11 @@ class _PluginDetailViewState extends State<PluginDetailView> {
 
     setState(() {
       _formError = null;
-      _reloadOnNextUpdate = true;
-      _saveStartSuccessNonce = widget.saveSuccessNonce;
-      _saveStartErrorNonce = widget.saveErrorNonce;
+      _saveTracker.beginSave(
+        targetId: _saveTargetId,
+        successNonce: widget.saveSuccessNonce,
+        errorNonce: widget.saveErrorNonce,
+      );
     });
     final nextEnabled = widget.enableAfterSave
         ? true
@@ -749,201 +672,126 @@ class _PluginDetailViewState extends State<PluginDetailView> {
       controller: widget.scrollController,
       children: [
         // Top bar: Back + Overflow menu
-        Row(
-          children: [
-            FButton(
-              key: const Key('shell.plugins.detail.back'),
-              variant: FButtonVariant.ghost,
-              size: FButtonSizeVariant.xs,
-              mainAxisSize: MainAxisSize.min,
-              onPress: _handleBack,
-              prefix: const Icon(FLucideIcons.chevronLeft, size: 14),
-              child: const Text('插件'),
-            ),
-            const Spacer(),
-            if (widget.isAdmin)
-              FPopoverMenu(
-                menuAnchor: Alignment.topRight,
-                childAnchor: Alignment.bottomRight,
-                spacing: const FPortalSpacing(4),
-                divider: FItemDivider.none,
-                menuBuilder: (menuContext, controller, _) => [
-                  FItemGroup(
-                    divider: FItemDivider.none,
-                    children: [
-                      if (config != null)
-                        FItem(
-                          key: const Key('shell.plugins.detail.test'),
-                          prefix: const Icon(FLucideIcons.plug, size: 14),
-                          title: const Text('测试连接'),
-                          onPress: () {
-                            controller.hide();
-                            setState(() => _testedHere = true);
-                            widget.onTest();
-                          },
-                        ),
-                      if (widget.onSetup != null && manifest != null)
-                        FItem(
-                          key: Key('shell.plugins.setup.${manifest.id}'),
-                          prefix: const Icon(FLucideIcons.wrench, size: 14),
-                          title: const Text('修复环境'),
-                          onPress: () {
-                            controller.hide();
-                            widget.onSetup!();
-                          },
-                        ),
-                      if (widget.onUpdate != null &&
-                          manifest != null &&
-                          !entry.isLink)
-                        FItem(
-                          key: Key('shell.plugins.update.${manifest.id}'),
-                          prefix: const Icon(
-                            FLucideIcons.arrowUpCircle,
-                            size: 14,
-                          ),
-                          title: const Text('更新插件'),
-                          onPress: () {
-                            controller.hide();
-                            widget.onUpdate!();
-                          },
-                        ),
-                      if (widget.onReload != null && manifest != null)
-                        FItem(
-                          key: Key('shell.plugins.reload.${manifest.id}'),
-                          prefix: const Icon(FLucideIcons.refreshCw, size: 14),
-                          title: const Text('重新加载'),
-                          onPress: () {
-                            controller.hide();
-                            widget.onReload!();
-                          },
-                        ),
-                      if (widget.onViewLogs != null && manifest != null)
-                        FItem(
-                          key: Key('shell.plugins.logs.${manifest.id}'),
-                          prefix: const Icon(FLucideIcons.scrollText, size: 14),
-                          title: const Text('查看日志'),
-                          onPress: () {
-                            controller.hide();
-                            widget.onViewLogs!();
-                          },
-                        ),
-                      FItem(
-                        key: Key(
-                          'shell.plugins.remove.${manifest?.id ?? entry.id}',
-                        ),
-                        variant: FItemVariant.destructive,
-                        prefix: const Icon(FLucideIcons.trash2, size: 14),
-                        title: Text(manifest != null ? '卸载插件' : '删除插件'),
-                        onPress: () {
-                          controller.hide();
-                          widget.onRemove();
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-                builder: (ctx, controller, _) => AppIconButton(
-                  key: const Key('shell.plugins.detail.moreMenu'),
-                  semanticLabel: '更多操作',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
-                  onPress: controller.toggle,
-                  child: const Icon(FLucideIcons.ellipsis, size: 16),
-                ),
+        GovernanceDetailTopBar(
+          backButtonKey: const Key('shell.plugins.detail.back'),
+          backLabel: '插件',
+          onBack: _handleBack,
+          showMoreMenu: widget.isAdmin,
+          moreMenuKey: const Key('shell.plugins.detail.moreMenu'),
+          menuActions: [
+            if (config != null)
+              GovernanceDetailMenuAction(
+                key: const Key('shell.plugins.detail.test'),
+                icon: FLucideIcons.plug,
+                label: '测试连接',
+                onPress: () {
+                  setState(() => _testedHere = true);
+                  widget.onTest();
+                },
               ),
+            if (widget.onSetup != null && manifest != null)
+              GovernanceDetailMenuAction(
+                key: Key('shell.plugins.setup.${manifest.id}'),
+                icon: FLucideIcons.wrench,
+                label: '修复环境',
+                onPress: widget.onSetup,
+              ),
+            if (widget.onUpdate != null && manifest != null && !entry.isLink)
+              GovernanceDetailMenuAction(
+                key: Key('shell.plugins.update.${manifest.id}'),
+                icon: FLucideIcons.arrowUpCircle,
+                label: '更新插件',
+                onPress: widget.onUpdate,
+              ),
+            if (widget.onReload != null && manifest != null)
+              GovernanceDetailMenuAction(
+                key: Key('shell.plugins.reload.${manifest.id}'),
+                icon: FLucideIcons.refreshCw,
+                label: '重新加载',
+                onPress: widget.onReload,
+              ),
+            if (widget.onViewLogs != null && manifest != null)
+              GovernanceDetailMenuAction(
+                key: Key('shell.plugins.logs.${manifest.id}'),
+                icon: FLucideIcons.scrollText,
+                label: '查看日志',
+                onPress: widget.onViewLogs,
+              ),
+            GovernanceDetailMenuAction(
+              key: Key('shell.plugins.remove.${manifest?.id ?? entry.id}'),
+              destructive: true,
+              icon: FLucideIcons.trash2,
+              label: manifest != null ? '卸载插件' : '删除插件',
+              onPress: widget.onRemove,
+            ),
           ],
         ),
         const SizedBox(height: 12),
 
         // Hero card
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-            border: Border.all(color: tokens.borderSubtle),
+        GovernanceDetailHeroCard(
+          leading: SourceAvatarBadge(
+            source: entry.sourceHint,
+            avatar: entry.displayMeta?.avatar,
+            accentColorHex: entry.displayMeta?.accentColor,
+            size: 44,
+            useNeutralTone: !entry.isEnabled,
+            shape: BoxShape.rectangle,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SourceAvatarBadge(
-                source: entry.sourceHint,
-                avatar: entry.displayMeta?.avatar,
-                accentColorHex: entry.displayMeta?.accentColor,
-                size: 44,
-                useNeutralTone: !entry.isEnabled,
-                shape: BoxShape.rectangle,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SemanticHeading(
-                      level: 2,
-                      child: Text(
-                        entry.displayName,
-                        style: theme.typography.body.md.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: tokens.textPrimary,
-                        ),
-                      ),
-                    ),
-                    if (entry.version != null || entry.isLink) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        [
-                          if (entry.version != null) entry.version!,
-                          if (entry.isLink) '开发链接',
-                        ].join(' · '),
-                        style: theme.typography.body.xs.copyWith(
-                          color: tokens.textTertiary,
-                        ),
-                      ),
-                    ],
-                    if (entry.description != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        entry.description!,
-                        style: theme.typography.body.xs.copyWith(
-                          color: tokens.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ],
+          active: entry.isEnabled,
+          switchKey: const Key('shell.plugins.detail.toggle'),
+          switchLabel: '启用 ${entry.displayName}',
+          onSwitchChanged: widget.isAdmin && !widget.isBusy
+              ? widget.onToggleEnabled
+              : null,
+          body: [
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                entry.displayName,
+                style: theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: tokens.textPrimary,
                 ),
               ),
-              const SizedBox(width: 12),
-              Transform.scale(
-                scale: 0.72,
-                alignment: Alignment.centerRight,
-                child: FSwitch(
-                  key: const Key('shell.plugins.detail.toggle'),
-                  semanticsLabel: '启用 ${entry.displayName}',
-                  value: entry.isEnabled,
-                  onChange: widget.isAdmin && !widget.isBusy
-                      ? widget.onToggleEnabled
-                      : null,
+            ),
+            if (entry.version != null || entry.isLink) ...[
+              const SizedBox(height: 2),
+              Text(
+                [
+                  if (entry.version != null) entry.version!,
+                  if (entry.isLink) '开发链接',
+                ].join(' · '),
+                style: theme.typography.body.xs.copyWith(
+                  color: tokens.textTertiary,
                 ),
               ),
             ],
-          ),
+            if (entry.description != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                entry.description!,
+                style: theme.typography.body.xs.copyWith(
+                  color: tokens.textSecondary,
+                ),
+              ),
+            ],
+          ],
         ),
 
         // Inline save error banner directly below hero card
         if (widget.saveError != null && widget.saveError!.isNotEmpty) ...[
           const SizedBox(height: 12),
-          InlineErrorBanner(
-            key: const Key('shell.plugins.detail.saveErrorBanner'),
+          GovernanceDetailSaveErrorBanner(
+            bannerKey: const Key('shell.plugins.detail.saveErrorBanner'),
             message: widget.saveError!,
-            onRetry: !widget.isAdmin
-                ? null
-                : switch (widget.saveErrorAction) {
-                    'integration.save' => _handleSave,
-                    'integration.sync' => widget.onRecheck,
-                    _ => null,
-                  },
+            isAdmin: widget.isAdmin,
+            saveErrorAction: widget.saveErrorAction,
+            retryActions: {
+              'integration.save': _handleSave,
+              'integration.sync': widget.onRecheck,
+            },
             retryDisabled: widget.isBusy,
             retryKey: const Key('shell.plugins.detail.saveError.retry'),
             onDismiss: widget.onClearSaveError,
@@ -1099,13 +947,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
           final isExpired = hasVault && vault.expired;
           return <Widget>[
             const SizedBox(height: 12),
-            Container(
+            GovernanceDetailCard(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: tokens.elevated,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
               child: Row(
                 children: [
                   Expanded(
@@ -1162,13 +1005,8 @@ class _PluginDetailViewState extends State<PluginDetailView> {
         // Webhook callback URL card
         if (webhookUrl != null) ...[
           const SizedBox(height: 12),
-          Container(
+          GovernanceDetailCard(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: tokens.elevated,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1224,13 +1062,7 @@ class _PluginDetailViewState extends State<PluginDetailView> {
 
         // Inline settings card
         const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
+        GovernanceDetailCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1242,45 +1074,18 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (widget.enableAfterSave) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: tokens.statusWarning.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusSm,
-                    ),
-                  ),
-                  child: Text(
-                    '请先填写以下必填项，保存后将自动启用插件。',
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.statusWarning,
-                    ),
-                  ),
+              if (widget.enableAfterSave)
+                const GovernanceDetailInlineCallout(
+                  message: '请先填写以下必填项，保存后将自动启用插件。',
+                  tone: GovernanceDetailCalloutTone.warning,
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  margin: EdgeInsets.only(bottom: 12),
                 ),
-              ],
-              if (_formError != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(10),
+              if (_formError != null)
+                GovernanceDetailInlineCallout(
+                  message: _formError!,
                   margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: tokens.dangerSurface,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusSm,
-                    ),
-                  ),
-                  child: Text(
-                    _formError!,
-                    style: theme.typography.body.xs.copyWith(
-                      color: tokens.dangerText,
-                    ),
-                  ),
                 ),
-              ],
               if (basicSchema.isNotEmpty)
                 for (final f in basicSchema) _buildSchemaField(f)
               else if (manifest == null) ...[
@@ -1414,33 +1219,19 @@ class _PluginDetailViewState extends State<PluginDetailView> {
 
               if (testRes != null) ...[
                 const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: testRes.ok
-                        ? tokens.statusSuccess.withValues(alpha: 0.10)
-                        : tokens.dangerSurface,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusSm,
-                    ),
-                  ),
-                  child: Text(
-                    testRes.summary,
-                    style: theme.typography.body.xs.copyWith(
-                      color: testRes.ok
-                          ? tokens.statusSuccess
-                          : tokens.dangerText,
-                    ),
-                  ),
+                GovernanceDetailInlineCallout(
+                  message: testRes.summary,
+                  tone: testRes.ok
+                      ? GovernanceDetailCalloutTone.success
+                      : GovernanceDetailCalloutTone.danger,
                 ),
               ],
 
               if (widget.isAdmin) ...[
                 const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (config != null) ...[
+                GovernanceDetailActionBar(
+                  trailing: [
+                    if (config != null)
                       FButton(
                         variant: FButtonVariant.outline,
                         size: FButtonSizeVariant.xs,
@@ -1453,8 +1244,6 @@ class _PluginDetailViewState extends State<PluginDetailView> {
                               },
                         child: Text(isTesting ? '测试中…' : '测试连接'),
                       ),
-                      const SizedBox(width: 8),
-                    ],
                     FButton(
                       key: const Key('shell.plugins.detail.save'),
                       variant: FButtonVariant.primary,

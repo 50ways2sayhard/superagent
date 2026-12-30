@@ -552,9 +552,8 @@ void main() {
     );
 
     testWidgets(
-      'SoftFilterPill, UnderlineFilterTab, ConversationScrollToBottomButton, and TelegramReplyQuote support keyboard activation',
+      'UnderlineFilterTab, ConversationScrollToBottomButton, and TelegramReplyQuote support keyboard activation',
       (tester) async {
-        var filterCount = 0;
         var tabCount = 0;
         var scrollBottomCount = 0;
         var quoteCount = 0;
@@ -564,13 +563,6 @@ void main() {
             Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SoftFilterPill(
-                  key: const Key('prim.filter'),
-                  label: 'Active',
-                  selected: false,
-                  onTap: () => filterCount++,
-                ),
-                const SizedBox(height: 8),
                 UnderlineFilterTab(
                   key: const Key('prim.tab'),
                   label: 'Details',
@@ -594,12 +586,6 @@ void main() {
             ),
           ),
         );
-
-        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-        await tester.pump();
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pump();
-        expect(filterCount, 1);
 
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pump();

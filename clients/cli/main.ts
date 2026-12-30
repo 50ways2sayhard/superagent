@@ -12,6 +12,8 @@ import {
   formatApiError,
   resolveConfig,
 } from './client.ts'
+import { PromptInterruptedError } from './confirm.ts'
+import { print } from './format.ts'
 import { USAGE, USAGE_ALL, commandUsage, parse, peekCommand, type Opts } from './options.ts'
 import {
   archive,
@@ -123,14 +125,60 @@ function maybeWarnDeprecatedAlias(cmd: string, o: Opts): void {
   console.error(`hint: \`superagent ${cmd}\` is deprecated; use \`${replacement}\` instead.`)
 }
 
+function hasRawJsonFlag(argv: string[]): boolean {
+  const dashDash = argv.indexOf('--')
+  const flags = dashDash === -1 ? argv : argv.slice(0, dashDash)
+  return flags.includes('--json')
+}
+
+function formatJsonError(
+  e: unknown,
+  activeCmd?: string,
+  activeSubcmd?: string,
+): Record<string, unknown> {
+  if (e instanceof UsageError) {
+    const command = activeCmd ? (activeSubcmd ? `${activeCmd} ${activeSubcmd}` : activeCmd) : ''
+    return {
+      ok: false,
+      code: 'usage_error',
+      error: e.message,
+      ...(command ? { command } : {}),
+    }
+  }
+  if (e instanceof HubUnreachable) {
+    return {
+      ok: false,
+      code: 'hub_unreachable',
+      error: e.message,
+    }
+  }
+  if (e instanceof ApiError) {
+    return {
+      ok: false,
+      code: 'api_error',
+      status: e.status,
+      error: formatApiError(e),
+      ...(e.hub ? { hub: e.hub } : {}),
+      ...(e.path ? { path: e.path } : {}),
+    }
+  }
+  return {
+    ok: false,
+    code: 'error',
+    error: e instanceof Error ? e.message : String(e),
+  }
+}
+
 const rawArgv = process.argv.slice(2)
 const peeked = peekCommand(rawArgv)
 let activeCmd: string | undefined = peeked.cmd
 let activeSubcmd: string | undefined = peeked.subcmd
+let jsonMode = hasRawJsonFlag(rawArgv)
 try {
   const { values: o, positionals, cmd } = parse(rawArgv)
   activeCmd = cmd
   activeSubcmd = positionals[1]
+  jsonMode = o.json
   if (o.version) {
     const pkg = JSON.parse(
       readFileSync(resolve(import.meta.dirname, '../../package.json'), 'utf8'),
@@ -151,11 +199,20 @@ try {
     process.exitCode = await main(positionals, o)
   }
 } catch (e) {
-  if (e instanceof UsageError)
-    console.error(`${e.message}\n\n${activeCmd ? commandUsage(activeCmd, activeSubcmd) : USAGE}`)
-  else if (e instanceof ApiError) console.error(formatApiError(e))
-  else console.error(e instanceof Error ? e.message : String(e))
-  process.exitCode = e instanceof UsageError ? 64 : e instanceof HubUnreachable ? 2 : 1
+  if (e instanceof PromptInterruptedError) {
+    process.exitCode = e.exitCode
+  } else {
+    if (jsonMode) {
+      print(formatJsonError(e, activeCmd, activeSubcmd))
+    } else if (e instanceof UsageError) {
+      console.error(`${e.message}\n\n${activeCmd ? commandUsage(activeCmd, activeSubcmd) : USAGE}`)
+    } else if (e instanceof ApiError) {
+      console.error(formatApiError(e))
+    } else {
+      console.error(e instanceof Error ? e.message : String(e))
+    }
+    process.exitCode = e instanceof UsageError ? 64 : e instanceof HubUnreachable ? 2 : 1
+  }
 }
 
 async function main([cmd, ...rest]: string[], o: Opts): Promise<number> {

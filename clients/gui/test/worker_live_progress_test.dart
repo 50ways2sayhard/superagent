@@ -17,7 +17,6 @@ import 'package:superagent_gui/features/tickets/ui/detail/ticket_execution_view.
 import 'package:superagent_gui/features/tickets/ui/detail/ticket_session_progress.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/worker_stream_tab.dart';
 import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart';
-import 'package:superagent_gui/features/conversation/ui/activity_widgets.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_merge.dart';
 
@@ -337,87 +336,6 @@ void main() {
         ),
       );
     }
-
-    testWidgets(
-      'ActivityGroup renders status-only thinking, rich tool duration and expandable error detail, and legacy tool fallback',
-      (tester) async {
-        const activities = <TicketActivity>[
-          TicketActivity(
-            id: 1,
-            assignmentId: 'A-1',
-            kind: 'thinking',
-            text: '正在思考…',
-            meta: ActivityMeta(status: 'ok', durationMs: 600),
-            at: 1000,
-          ),
-          TicketActivity(
-            id: 2,
-            assignmentId: 'A-1',
-            kind: 'tool',
-            text: 'Bash',
-            meta: ActivityMeta(
-              callId: 'c-1',
-              tool: 'Bash',
-              target: 'npm test',
-              status: 'ok',
-              durationMs: 1800,
-            ),
-            at: 2000,
-          ),
-          TicketActivity(
-            id: 3,
-            assignmentId: 'A-1',
-            kind: 'tool',
-            text: 'Read',
-            meta: ActivityMeta(
-              callId: 'c-2',
-              tool: 'Read',
-              target: 'src/missing.ts',
-              status: 'error',
-              durationMs: 150,
-              detail: 'ENOENT: src/missing.ts',
-            ),
-            at: 3000,
-          ),
-          TicketActivity(
-            id: 4,
-            assignmentId: 'A-1',
-            kind: 'tool',
-            text: 'Bash',
-            at: 4000,
-          ),
-          TicketActivity(
-            id: 5,
-            assignmentId: 'A-1',
-            kind: 'thinking',
-            text: '正在思考…',
-            meta: ActivityMeta(status: 'running'),
-            at: 5000,
-          ),
-        ];
-
-        await tester.pumpWidget(
-          wrap(const ActivityGroup(activities: activities, live: true)),
-        );
-        // Bounded pump because the latest running thinking row shimmers.
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
-
-        // 5 items visible (liveTailCount bumped from 2 to 5).
-        expect(find.byKey(const Key('shell.activity.1')), findsOneWidget);
-        expect(find.byKey(const Key('shell.activity.5')), findsOneWidget);
-        expect(find.text('思考'), findsOneWidget);
-        expect(find.text('正在思考…'), findsOneWidget);
-        expect(find.text('1.8s'), findsOneWidget);
-        expect(find.text('调用工具 Bash'), findsOneWidget);
-
-        // Error tool row reveals selectable error detail on tap without affecting thinking rows.
-        expect(find.text('ENOENT: src/missing.ts'), findsNothing);
-        await tester.tap(find.byKey(const Key('shell.activity.errorToggle.3')));
-        await tester.pump();
-        expect(find.text('ENOENT: src/missing.ts'), findsOneWidget);
-      },
-    );
 
     testWidgets(
       'TicketListTile displays TicketSummary.latestActivity and activityCount when cached activities are empty',

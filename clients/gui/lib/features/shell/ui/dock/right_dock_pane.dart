@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -243,69 +244,14 @@ class _DockTabChip extends StatelessWidget {
 
   Future<void> _renameTerminal(BuildContext context) async {
     final cubit = context.read<RightDockCubit>();
-    final controller = TextEditingController(text: tab.customTitle ?? '');
-    String? saved;
-    try {
-      saved = await showFDialog<String>(
-        context: context,
-        builder: (dialogCtx, style, animation) => FDialog(
-          style: style,
-          animation: animation,
-          builder: (_, _) => Semantics(
-            role: SemanticsRole.dialog,
-            container: true,
-            explicitChildNodes: true,
-            scopesRoute: true,
-            namesRoute: true,
-            label: '重命名终端标签',
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SemanticHeading(
-                  level: 2,
-                  child: Text(
-                    '重命名终端标签',
-                    style: dialogCtx.theme.typography.body.md.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                FTextField(
-                  control: FTextFieldControl.managed(controller: controller),
-                  label: const Text('自定义名称'),
-                  hint: '留空恢复自动命名',
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    FButton(
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () => Navigator.of(dialogCtx).pop(),
-                      child: const Text('取消'),
-                    ),
-                    const SizedBox(width: 8),
-                    FButton(
-                      size: FButtonSizeVariant.xs,
-                      mainAxisSize: MainAxisSize.min,
-                      onPress: () =>
-                          Navigator.of(dialogCtx).pop(controller.text),
-                      child: const Text('保存'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+    final saved = await showFDialog<String>(
+      context: context,
+      builder: (dialogCtx, style, animation) => _RenameTerminalDialog(
+        initialTitle: tab.customTitle ?? '',
+        style: style,
+        animation: animation,
+      ),
+    );
     if (saved != null) {
       cubit.renameTab(tab.id, saved);
     }
@@ -315,9 +261,87 @@ class _DockTabChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final cubit = context.read<RightDockCubit>();
+    final isTerminal = tab.kind == RightPanelTabKind.terminal;
     final chipKey = tab.pinned
         ? const Key('shell.rightDock.tab.context')
         : Key('shell.rightDock.tab.${tab.id}');
+    Widget chip = FocusableInteractiveControl(
+      key: chipKey,
+      button: true,
+      selected: active,
+      excludeSemantics: false,
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+      onTap: () => cubit.selectTab(tab.id),
+      builder: (context, hovered, _) => Container(
+        constraints: const BoxConstraints(minHeight: 32),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        decoration: BoxDecoration(
+          color: active
+              ? context.visualTokens.active
+              : hovered
+              ? context.visualTokens.hover
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onDoubleTap: isTerminal ? () => _renameTerminal(context) : null,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _icon,
+                    size: 13,
+                    color: active
+                        ? context.visualTokens.textPrimary
+                        : context.visualTokens.textSecondary,
+                  ),
+                  const SizedBox(width: 5),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 160),
+                    child: Text(
+                      label.title,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 12,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                        color: active
+                            ? context.visualTokens.textPrimary
+                            : context.visualTokens.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (isTerminal) ...[
+              const SizedBox(width: 2),
+              _TabRenameButton(
+                tabId: tab.id,
+                onPress: () => _renameTerminal(context),
+              ),
+            ],
+            if (!tab.pinned) ...[
+              const SizedBox(width: 2),
+              _TabCloseButton(tabId: tab.id),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (isTerminal) {
+      chip = CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.f2): () =>
+              _renameTerminal(context),
+        },
+        child: chip,
+      );
+    }
     return AppTooltip(
       message: label.tooltip,
       excludeFromSemantics: true,
@@ -327,67 +351,37 @@ class _DockTabChip extends StatelessWidget {
             cubit.closeTab(tab.id);
           }
         },
-        child: GestureDetector(
-          onDoubleTap: tab.kind == RightPanelTabKind.terminal
-              ? () => _renameTerminal(context)
-              : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: FocusableInteractiveControl(
-              key: chipKey,
-              button: true,
-              selected: active,
-              excludeSemantics: false,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-              onTap: () => cubit.selectTab(tab.id),
-              builder: (context, hovered, _) => Container(
-                constraints: const BoxConstraints(minHeight: 32),
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                decoration: BoxDecoration(
-                  color: active
-                      ? context.visualTokens.active
-                      : hovered
-                      ? context.visualTokens.hover
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _icon,
-                      size: 13,
-                      color: active
-                          ? context.visualTokens.textPrimary
-                          : context.visualTokens.textSecondary,
-                    ),
-                    const SizedBox(width: 5),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 160),
-                      child: Text(
-                        label.title,
-                        style: theme.typography.body.xs.copyWith(
-                          fontSize: 12,
-                          fontWeight: active
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: active
-                              ? context.visualTokens.textPrimary
-                              : context.visualTokens.textSecondary,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (!tab.pinned) ...[
-                      const SizedBox(width: 2),
-                      _TabCloseButton(tabId: tab.id),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: chip,
+        ),
+      ),
+    );
+  }
+}
+
+class _TabRenameButton extends StatelessWidget {
+  final String tabId;
+  final VoidCallback onPress;
+
+  const _TabRenameButton({required this.tabId, required this.onPress});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    return SizedBox(
+      width: AppVisualTokens.minTargetSize,
+      height: AppVisualTokens.minTargetSize,
+      child: AppIconButton.compact(
+        key: Key('shell.rightDock.rename.$tabId'),
+        semanticLabel: '重命名终端标签',
+        tooltip: '重命名终端标签 (F2)',
+        onPress: onPress,
+        padding: const EdgeInsets.all(4),
+        child: Icon(
+          FLucideIcons.pencil,
+          size: 11,
+          color: theme.colors.mutedForeground,
         ),
       ),
     );
@@ -619,6 +613,94 @@ class _AddTabButton extends StatelessWidget {
         size: FButtonSizeVariant.xs,
         onPress: controller.toggle,
         child: const Icon(FLucideIcons.plus, size: 15),
+      ),
+    );
+  }
+}
+
+class _RenameTerminalDialog extends StatefulWidget {
+  final String initialTitle;
+  final FDialogStyle style;
+  final Animation<double> animation;
+
+  const _RenameTerminalDialog({
+    required this.initialTitle,
+    required this.style,
+    required this.animation,
+  });
+
+  @override
+  State<_RenameTerminalDialog> createState() => _RenameTerminalDialogState();
+}
+
+class _RenameTerminalDialogState extends State<_RenameTerminalDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialTitle);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FDialog(
+      style: widget.style,
+      animation: widget.animation,
+      builder: (_, _) => Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        explicitChildNodes: true,
+        scopesRoute: true,
+        namesRoute: true,
+        label: '重命名终端标签',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SemanticHeading(
+              level: 2,
+              child: Text(
+                '重命名终端标签',
+                style: context.theme.typography.body.md.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FTextField(
+              control: FTextFieldControl.managed(controller: _controller),
+              label: const Text('自定义名称'),
+              hint: '留空恢复自动命名',
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                FButton(
+                  variant: FButtonVariant.outline,
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 8),
+                FButton(
+                  size: FButtonSizeVariant.xs,
+                  mainAxisSize: MainAxisSize.min,
+                  onPress: () => Navigator.of(context).pop(_controller.text),
+                  child: const Text('保存'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

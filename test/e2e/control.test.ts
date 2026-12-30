@@ -48,8 +48,8 @@ test(
     const pid = Number(readFileSync(pidFile, 'utf8'))
     const ticket = ticketIn((await sa(['tickets'], m.env)).out)!
 
-    const refused = await sa(['close', ticket], bob)
-    const closed = await sa(['close', ticket, '--reason', 'not needed any more'], m.env)
+    const refused = await sa(['close', ticket, '--yes'], bob)
+    const closed = await sa(['close', ticket, '--yes', '--reason', 'not needed any more'], m.env)
 
     assert.equal(refused.code, 1)
     assert.match(refused.err, /only the person who asked or an admin/)

@@ -7,15 +7,6 @@ import 'focusable_interactive_control.dart';
 
 export 'min_target_box.dart';
 
-class VerticalBorder extends StatelessWidget {
-  const VerticalBorder({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(width: 1, color: context.visualTokens.hairline);
-  }
-}
-
 /// Shared compact interactive chip/link/button primitive backed by
 /// [FocusableInteractiveControl].
 ///
@@ -105,91 +96,6 @@ class CompactInteractiveChip extends StatelessWidget {
       onFocusChanged: onFocusChanged,
       builder: builder,
       child: child,
-    );
-  }
-}
-
-/// Collapsible slot for the left sidebar that animates its width between
-/// [width] and 0, so the center stage (header + content) slides smoothly
-/// instead of jumping when the sidebar is toggled. The pane stays mounted
-/// only while it is visible or collapsing — once closed it leaves the tree
-/// entirely, matching the previous unmount-on-close behavior (scroll offset
-/// is restored via PageStorage on reopen).
-class AnimatedLeftSidebarSlot extends StatefulWidget {
-  final bool open;
-  final double width;
-  final Widget child;
-
-  const AnimatedLeftSidebarSlot({
-    super.key,
-    required this.open,
-    required this.width,
-    required this.child,
-  });
-
-  @override
-  State<AnimatedLeftSidebarSlot> createState() =>
-      _AnimatedLeftSidebarSlotState();
-}
-
-class _AnimatedLeftSidebarSlotState extends State<AnimatedLeftSidebarSlot> {
-  // DESIGN.md motion specs: `surface-enter` 220ms decelerate,
-  // `surface-exit` 160ms accelerate.
-  static const _enterDuration = Duration(milliseconds: 220);
-  static const _exitDuration = Duration(milliseconds: 160);
-  static const _enterCurve = Cubic(0.2, 0, 0, 1);
-  static const _exitCurve = Cubic(0.3, 0, 1, 1);
-
-  /// Whether [widget.child] is currently kept in the tree. True while open
-  /// and through the collapse animation; cleared when the animation ends.
-  late bool _childMounted = widget.open;
-
-  @override
-  void didUpdateWidget(covariant AnimatedLeftSidebarSlot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.open && !_childMounted) {
-      _childMounted = true;
-    }
-  }
-
-  void _onAnimationEnd() {
-    if (!widget.open && _childMounted) {
-      setState(() => _childMounted = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    // With reduced motion there is no collapse animation to keep the pane
-    // mounted for — drop it from the tree as soon as it is closed.
-    final showChild = _childMounted && (widget.open || !reduceMotion);
-    final slotWidth = widget.open ? widget.width + 1 : 0.0;
-    return ClipRect(
-      child: AnimatedContainer(
-        duration: reduceMotion
-            ? Duration.zero
-            : (widget.open ? _enterDuration : _exitDuration),
-        curve: widget.open ? _enterCurve : _exitCurve,
-        width: slotWidth,
-        onEnd: _onAnimationEnd,
-        // Keep the pane (plus its trailing separator) at full width while
-        // the slot shrinks, so the clip slides it away rather than
-        // relayout squashing the content.
-        child: OverflowBox(
-          alignment: Alignment.centerLeft,
-          minWidth: widget.width + 1,
-          maxWidth: widget.width + 1,
-          child: showChild
-              ? Row(
-                  children: [
-                    SizedBox(width: widget.width, child: widget.child),
-                    VerticalBorder(),
-                  ],
-                )
-              : const SizedBox.shrink(),
-        ),
-      ),
     );
   }
 }
@@ -333,68 +239,11 @@ class _SegmentedPillOption<T> extends StatelessWidget {
   }
 }
 
-/// Soft rounded-full filter pill (DESIGN.md): `tokens.active` + w600
-/// `tokens.textPrimary` when selected, `tokens.hover` on hover, quiet
-/// `tokens.textSecondary` at rest — no outline borders.
-class SoftFilterPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final Widget? leading;
-
-  const SoftFilterPill({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    this.leading,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    final radius = BorderRadius.circular(AppVisualTokens.radiusSm);
-    return FocusableInteractiveControl(
-      onTap: onTap,
-      selected: selected,
-      semanticLabel: label,
-      borderRadius: radius,
-      builder: (context, hovered, focused) => AnimatedContainer(
-        duration: FocusableInteractiveControl.transitionDuration(context),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected
-              ? tokens.active
-              : hovered
-              ? tokens.hover
-              : tokens.hover.withValues(alpha: 0.0),
-          borderRadius: radius,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (leading != null) ...[leading!, const SizedBox(width: 4)],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? tokens.textPrimary : tokens.textSecondary,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Secondary-tier filter tab: bold text + a thin underline when selected, no
-/// fill. Use this instead of [SoftFilterPill] when the tab row sits directly
-/// below another pill-style tab strip (e.g. the dock's inner content tabs
-/// under its workspace tab strip) — stacking two identical pill rows reads
-/// as flat/confusing, so the nested row should be one notch quieter than the
-/// row above it.
+/// fill. Use this when the tab row sits directly below another pill-style tab
+/// strip (e.g. the dock's inner content tabs under its workspace tab strip) —
+/// stacking two identical pill rows reads as flat/confusing, so the nested row
+/// should be one notch quieter than the row above it.
 class UnderlineFilterTab extends StatelessWidget {
   final String label;
   final bool selected;

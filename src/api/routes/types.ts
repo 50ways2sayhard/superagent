@@ -5,18 +5,11 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { Source, SourceEvent } from '../../domain/source.ts'
-import type {
-  LocalSkillSummary,
-  ProfileInfo,
-  RuntimeProbeResult,
-  SkillFileContent,
-} from '../../protocol/assignment.ts'
+import type { ProfileInfo } from '../../protocol/assignment.ts'
 import type { HubBuildInfo } from '../../protocol/health.ts'
 import type {
   HookConfig,
   HookEvent,
-  HookRunStatus,
-  HookRunView,
   HookTestResult,
   PlanHookEntry,
   PlanTargetKind,
@@ -44,11 +37,7 @@ import type {
   RedactedIntegrationView,
   SessionTarget,
 } from '../../domain/integration.ts'
-import type { CronJob } from '../../hub/services/cron.ts'
-import type { CronJobStatusView } from '../../hub/hub.ts'
-import type { Inspector } from '../../hub/inspect/index.ts'
 import type { WhyView } from '../../hub/inspect/why.ts'
-import type { FeedbackLabel } from '../../hub/inspect/replay.ts'
 import type { SessionContextSnapshot } from '../../hub/session/context-inspect.ts'
 import type { DecisionLogEntry, DecisionLogKind } from '../../hub/services/decision-log.ts'
 import type { Disposition } from '../../hub/engine/intake.ts'
@@ -80,14 +69,11 @@ import { resolveAttachedFiles, type AttachedFile } from '../../hub/shared/files.
 import { parseImagesInput, saveImageAttachments } from '../../hub/shared/images.ts'
 import { extractFileMentions, stripSkillAppendix } from '../../hub/shared/mentions.ts'
 import type {
-  CreatePlanInput,
   PlanActivityEntry,
   PlanDetailView,
   PlanExecuteResult,
-  PlanExportResult,
   PlanStatus,
   PlanSummaryView,
-  UpdatePlanPatch,
 } from '../../hub/orchestration/plans/plans.ts'
 import { resolveProject } from '../../hub/shared/projects.ts'
 import type {
@@ -106,46 +92,37 @@ import type {
   QuestionStatus,
 } from '../../hub/orchestration/questions.ts'
 import type { SavePlanHookInput } from '../../hub/services/hooks.ts'
+import type { ReadAuthzCaller, SharedHubDeps } from '../../hub/control/hub-deps.ts'
 
-export type { HubBuildInfo }
+export type { HubBuildInfo, ReadAuthzCaller }
 
 export const MAX_WAIT_MS = 25_000
 export const ACTIVITY_TAIL = 500
 
-export interface ClientApiDeps {
+type RequiredApiSharedKey =
+  | 'setPaused'
+  | 'kick'
+  | 'closeTicket'
+  | 'reopenTicket'
+  | 'archiveTicket'
+  | 'unarchiveTicket'
+  | 'addFeedback'
+
+export interface ClientApiDeps
+  extends
+    Omit<SharedHubDeps, RequiredApiSharedKey>,
+    Required<Pick<SharedHubDeps, RequiredApiSharedKey>> {
   queries: ClientApiQueries
   now?(): number
   // Hub-host directory where pasted image attachments are stored for workers to read.
   attachmentsDir?: string
   users: Users
-  inspect: Inspector
   roles?: RoleConfig[]
   defaultRole?: string
   projects?: ProjectConfig[]
   profiles?: ProfileInfo[]
   capabilityClasses?: string[]
   mainSessionModel?: MainSessionModel | null
-  modelCatalog?: ModelCatalog
-  setRoles?(
-    by: string,
-    roles: RoleConfig[],
-    opts?: {
-      renamed?: { from: string; to: string }
-      force?: boolean
-      onClearedProjectOwners?: (names: string[]) => void
-    },
-  ): RoleConfig[]
-  setProfiles?(
-    by: string,
-    profiles: ProfileInfo[],
-    opts?: { renamed?: { from: string; to: string } },
-  ): ProfileInfo[]
-  setProjects?(
-    by: string,
-    projects: ProjectConfig[],
-    opts?: { renamed?: { from: string; to: string } },
-  ): ProjectConfig[]
-  setMainSessionModel?(by: string, model: MainSessionModel): Promise<MainSessionModel>
   activateMainSession?(
     by: string,
     input: {
@@ -163,7 +140,6 @@ export interface ClientApiDeps {
     mainSessionStatus: 'active'
     degradedReasons: string[]
   }>
-  inspectContext?(target?: string): Promise<SessionContextSnapshot | null>
   compactMainSession?(
     by: string,
     instructions?: string,
@@ -171,8 +147,6 @@ export interface ClientApiDeps {
     | { ok: true; context: SessionContextSnapshot | null }
     | { ok: false; status: number; error: string }
   >
-  getAutoArchiveDays?(): number
-  setAutoArchiveDays?(by: string, days: number): number
   getControlConfirmMode?(): ControlConfirmMode
   setControlConfirmMode?(by: string, mode: ControlConfirmMode): ControlConfirmMode
   listProposals?(opts?: {
@@ -262,10 +236,6 @@ export interface ClientApiDeps {
     by: { login: string; admin: boolean }
     reason?: string
   }): ClearSnoozeResult
-  listCronJobs?(): CronJobStatusView[]
-  saveCronJob?(by: string, job: CronJob, opts?: { renameFrom?: string }): CronJobStatusView[]
-  deleteCronJob?(by: string, jobName: string): CronJobStatusView[]
-  runCronJobNow?(by: string, jobName: string): { triggerId: string; job: string }
   listIntegrations?(): RedactedIntegrationView[]
   integrationDrivers?(): IntegrationDriverDescriptor[]
   installedPlugins?(): InstalledPluginManifest[] | Promise<InstalledPluginManifest[]>
@@ -337,21 +307,11 @@ export interface ClientApiDeps {
     input: IntegrationAuthCallbackInput,
   ): Promise<IntegrationAuthCallbackResult>
   logoutIntegrationAuth?(id: string): Promise<IntegrationAuthLogoutResult>
-  saveIntegration?(
-    by: string,
-    cfg: IntegrationConfig,
-    opts?: IntegrationSaveOptions,
-  ): Promise<RedactedIntegrationView>
   saveIntegrationsBatch?(
     by: string,
     cfgs: readonly IntegrationConfig[],
     opts?: IntegrationSaveOptions,
   ): Promise<RedactedIntegrationView[]>
-  deleteIntegration?(
-    by: string,
-    id: string,
-    opts?: { force?: boolean },
-  ): Promise<{ ok: true } | { ok: false; status: number; error: string; activeWatches?: unknown[] }>
   testIntegration?(input: {
     id?: string
     config?: IntegrationConfig
@@ -383,19 +343,6 @@ export interface ClientApiDeps {
   }):
     | { ok: true; noticeId: string; deduped?: boolean }
     | { ok: false; status: number; error: string }
-  listSkills?(): LocalSkillSummary[]
-  readSkillFile?(name: string, relPath: string): Promise<SkillFileContent | null>
-  reloadSkills?(by: string): Promise<LocalSkillSummary[]>
-  probeRuntimes?(): Promise<RuntimeProbeResult[]>
-  setTicketDeps?(
-    ticketId: string,
-    dependsOn: string[],
-    by: { login: string; admin: boolean },
-  ): { ok: true; unlocked: boolean } | { ok: false; status: number; error: string }
-  startTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-  ): { ok: true; started: boolean } | { ok: false; status: number; error: string }
   listPlans?(opts?: {
     projectId?: string
     project?: string
@@ -408,14 +355,6 @@ export interface ClientApiDeps {
     opts?: { includeArtifactBodies?: boolean },
   ): PlanDetailView | null
   getPlanOwner?(planRef: number | string): { id: number; initiator: string } | null
-  createPlan?(
-    input: CreatePlanInput,
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  updatePlan?(
-    planRef: number | string,
-    patch: UpdatePlanPatch,
-    by: { login: string; admin: boolean },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
   executePlan?(
     planRef: number | string,
     opts: {
@@ -431,48 +370,6 @@ export interface ClientApiDeps {
   ):
     | { ok: true; plan: PlanDetailView; startedTicketIds: string[] }
     | { ok: false; status: number; error: string }
-  acceptPlan?(
-    planRef: number | string,
-    opts: {
-      by: { login: string; admin: boolean }
-      skipHookIds?: string[]
-      approvedPlanHookIds?: string[]
-    },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  cancelPlan?(
-    planRef: number | string,
-    opts: {
-      stopRunningTickets?: boolean
-      reason?: string
-      by: { login: string; admin: boolean }
-      skipHookIds?: string[]
-      approvedPlanHookIds?: string[]
-    },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  hooksConfigurable?: boolean
-  listHooks?(opts?: { projectId?: string; project?: string }): HookConfig[]
-  saveHook?(by: string, hook: HookConfig, opts?: { renameFrom?: string }): HookConfig[]
-  deleteHook?(by: string, id: string): HookConfig[]
-  listHookRuns?(filter?: {
-    planId?: number
-    hookId?: string
-    projectId?: string
-    status?: HookRunStatus
-    initiator?: string
-    by?: ReadAuthzCaller
-    limit?: number
-  }): HookRunView[]
-  readHookRunLog?(
-    runId: string,
-    opts?: { tailBytes?: number; by?: ReadAuthzCaller },
-  ): Promise<
-    | { ok: true; runId: string; logPath: string; content: string; truncated: boolean }
-    | { ok: false; status: number; error: string }
-  >
-  retryHookRun?(
-    runId: string,
-    by: { login: string; admin: boolean },
-  ): { ok: true; run: HookRunView } | { ok: false; status: number; error: string }
   testHook?(
     input: { id?: string; hook?: HookConfig; event?: HookEvent },
     by: { login: string; admin: boolean },
@@ -505,25 +402,6 @@ export interface ClientApiDeps {
   ):
     | { ok: true; removed: boolean; targets: PlanTargetRecord[] }
     | { ok: false; status: number; error: string }
-  archivePlan?(
-    planRef: number | string,
-    by: { login: string; admin: boolean },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  unarchivePlan?(
-    planRef: number | string,
-    by: { login: string; admin: boolean },
-  ): { ok: true; plan: PlanDetailView } | { ok: false; status: number; error: string }
-  deletePlan?(
-    planRef: number | string,
-    opts: { by: { login: string; admin: boolean } },
-  ):
-    | { ok: true; deletedPlanId: number; slug: string }
-    | { ok: false; status: number; error: string }
-  exportPlan?(
-    planRef: number | string,
-    by: { login: string; admin: boolean },
-    opts?: { writeToProject?: boolean },
-  ): { ok: true; result: PlanExportResult } | { ok: false; status: number; error: string }
   hasPlanSessions?: boolean
   sendPlanMessage?(
     planRef: number | string,
@@ -546,13 +424,6 @@ export interface ClientApiDeps {
   ensureClientSource?(
     factory: (deliver: (thread: string, body: string) => void) => Source<any>,
   ): void
-  setPaused(by: string, pause: boolean, reason?: string): void
-  addFeedback(
-    ref: string,
-    label: FeedbackLabel,
-    by: string,
-    note?: string,
-  ): { triggerId: string; ticketId?: string } | null
   recordDecision(input: {
     kind: DecisionLogKind
     topic: string
@@ -572,44 +443,6 @@ export interface ClientApiDeps {
     },
   ): DecisionLogEntry | null
   deleteDecision?(id: number, by: string): boolean
-  retryHealthItem?(kind: 'effect' | 'outbox', id: number, by: string): boolean
-  dismissHealthItem?(kind: 'effect' | 'outbox', id: number, by: string): boolean
-  stopTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    reason?: string,
-  ): 'stopped' | 'not_found' | 'forbidden' | 'ended'
-  retryTicket?(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    opts?: { fresh?: boolean; profile?: string },
-  ):
-    | 'retried'
-    | 'not_found'
-    | 'forbidden'
-    | 'ended'
-    | 'busy'
-    | 'unknown_profile'
-    | 'incompatible_profile'
-  closeTicket(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    reason?: string,
-  ): 'closed' | 'not_found' | 'forbidden' | 'ended'
-  archiveTicket(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    reason?: string,
-  ): 'archived' | 'not_found' | 'forbidden' | 'already_archived' | 'in_progress'
-  unarchiveTicket(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-  ): 'unarchived' | 'not_found' | 'forbidden' | 'not_archived'
-  reopenTicket(
-    ticketId: string,
-    by: { login: string; admin: boolean },
-    thread: string,
-  ): 'reopened' | 'not_found' | 'forbidden' | 'open'
   listCheckpoints?(
     ticketId: string,
     by: { login: string; admin: boolean; scope?: string },
@@ -627,7 +460,6 @@ export interface ClientApiDeps {
   terminal?: TerminalManager
   scratchRoot?: string
   buildInfo?: HubBuildInfo
-  kick(): void
   subscribeChanges?(fn: (ev: HubChangeEvent) => void): () => void
   subscribeUiActions?(
     login: string,
@@ -654,12 +486,6 @@ export interface RouteDef {
 
 export const fail = (status: number, error: string, extra?: Record<string, unknown>) =>
   extra ? { status, error, ...extra } : { status, error }
-
-export interface ReadAuthzCaller {
-  login: string
-  admin: boolean
-  scope?: User['scope']
-}
 
 export function canGlobalDebug(user: ReadAuthzCaller): boolean {
   return user.admin || user.scope === 'readonly_debug'
@@ -735,7 +561,9 @@ export function resolveRequestId(
 ): { ok: true; value: string } | { ok: false; error: string } {
   if (raw === undefined || raw === null || raw === '') return { ok: true, value: randomUUID() }
   const str = String(raw)
-  if (!/^[A-Za-z0-9._-]{1,100}$/.test(str)) return { ok: false, error: 'bad request id' }
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(str) || str === '.' || str === '..') {
+    return { ok: false, error: 'bad request id' }
+  }
   return { ok: true, value: str }
 }
 
@@ -794,9 +622,18 @@ export async function planChannelImages(
   if (!images.length) return { ok: true, images }
   if (!d.attachmentsDir)
     return { ok: false, error: 'image attachments are not available on this hub' }
-  return {
-    ok: true,
-    images: await saveImageAttachments(images, join(d.attachmentsDir, requestId), requestId),
+  try {
+    return {
+      ok: true,
+      images: await saveImageAttachments(
+        images,
+        join(d.attachmentsDir, requestId),
+        requestId,
+        d.attachmentsDir,
+      ),
+    }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }
 
@@ -885,7 +722,12 @@ export async function submitClientAsk(
     }
     if (images.length) {
       if (!d.attachmentsDir) return fail(400, 'image attachments are not available on this hub')
-      images = await saveImageAttachments(images, join(d.attachmentsDir, req.value), req.value)
+      images = await saveImageAttachments(
+        images,
+        join(d.attachmentsDir, req.value),
+        req.value,
+        d.attachmentsDir,
+      )
     }
   }
   if (!String(e.text ?? '').trim() && !images.length) return fail(400, 'text is empty')

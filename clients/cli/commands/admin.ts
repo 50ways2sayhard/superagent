@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { StringDecoder } from 'node:string_decoder'
 import { Client, type TokenSource, UsageError, removeConfig, saveConfig } from '../client.ts'
+import { confirmAction } from '../confirm.ts'
 import { print } from '../format.ts'
 import type { Opts } from '../options.ts'
 
@@ -210,18 +211,14 @@ export async function whoami(api: Client, o: Opts): Promise<number> {
 }
 
 export async function pause(api: Client, o: Opts): Promise<number> {
-  if (process.stdin.isTTY && !o.yes && !o.force) {
-    const rl = createInterface({ input: process.stdin, output: process.stderr })
-    try {
-      const answer = await rl.question('Pause hub execution for all users? [y/N] ')
-      if (!/^y(es)?$/i.test(answer.trim())) {
-        console.log('cancelled')
-        return 1
-      }
-    } finally {
-      rl.close()
-    }
-  }
+  const confirmed = await confirmAction({
+    yes: o.yes,
+    json: o.json,
+    prompt: 'Pause hub execution for all users?',
+    nonInteractiveMessage:
+      'Refusing to pause hub execution without confirmation; re-run with --yes to proceed.',
+  })
+  if (!confirmed) return 1
   await api.call('pause', { reason: o.reason })
   if (o.json) return print({ paused: true, ...(o.reason ? { reason: o.reason } : {}) })
   console.log(

@@ -21,6 +21,7 @@ import {
   parseInitializeResult,
 } from '../../../src/protocol/extension.ts'
 import { Client, hasConfiguredHub, resolveConfig, UsageError } from '../client.ts'
+import { PromptInterruptedError, confirmAction } from '../confirm.ts'
 import { print } from '../format.ts'
 import type { Opts } from '../options.ts'
 import { runWatchLoop } from '../watch.ts'
@@ -101,8 +102,9 @@ function formatConfirmationLines(
   modeLabel: string,
   runPrerequisites: boolean,
   runSetup: boolean,
+  includeRerunHint = true,
 ): string[] {
-  return [
+  const lines = [
     `plugin ${preview.plugin.id}${preview.plugin.version ? ` v${preview.plugin.version}` : ''} (${modeLabel}) requires confirmation before running commands:`,
     ...(runPrerequisites
       ? preview.missingPrerequisites
@@ -114,8 +116,9 @@ function formatConfirmationLines(
           (s) => `  - [setup] ${s.label}: ${[s.command, ...(s.args ?? [])].join(' ')}`,
         )
       : []),
-    'Re-run with --yes to approve and execute.',
   ]
+  if (includeRerunHint) lines.push('Re-run with --yes to approve and execute.')
+  return lines
 }
 
 async function runConfirmedInstallOrUpdate(input: {
@@ -124,26 +127,46 @@ async function runConfirmedInstallOrUpdate(input: {
   runPrerequisites: boolean
   runSetup: boolean
   execute: (
-    confirm: (preview: Awaited<ReturnType<PluginInstaller['previewInstall']>>) => boolean,
+    confirm: (preview: Awaited<ReturnType<PluginInstaller['previewInstall']>>) => Promise<boolean>,
   ) => Promise<Awaited<ReturnType<PluginInstaller['install']>>>
 }): Promise<
   | { ok: true; res: Awaited<ReturnType<PluginInstaller['install']>> }
   | { ok: false; exitCode: number }
 > {
   let lastPreview: Awaited<ReturnType<PluginInstaller['previewInstall']>> | undefined
-  const confirm = (preview: Awaited<ReturnType<PluginInstaller['previewInstall']>>): boolean => {
+  let userDeclined = false
+  const confirm = async (
+    preview: Awaited<ReturnType<PluginInstaller['previewInstall']>>,
+  ): Promise<boolean> => {
     lastPreview = preview
     if (preview.compatibilityError) return false
     const requiresConfirm =
       !input.o.yes && ((input.runSetup && preview.setupSteps.length > 0) || input.runPrerequisites)
-    return !requiresConfirm
+    if (!requiresConfirm) return true
+    if (input.o.json || !process.stdin.isTTY) return false
+    const confirmed = await confirmAction({
+      yes: false,
+      json: false,
+      details: formatConfirmationLines(
+        preview,
+        input.modeLabel,
+        input.runPrerequisites,
+        input.runSetup,
+        false,
+      ),
+      prompt: 'Proceed and run these commands?',
+    })
+    if (!confirmed) userDeclined = true
+    return confirmed
   }
 
   try {
     const res = await input.execute(confirm)
     return { ok: true, res }
   } catch (err) {
+    if (err instanceof PromptInterruptedError) throw err
     if (err instanceof PluginConfirmationRequiredError) {
+      if (userDeclined) return { ok: false, exitCode: 1 }
       const { preview } = err
       if (preview.compatibilityError) {
         if (input.o.json) {
@@ -324,8 +347,19 @@ export async function runIntegrationAuth(
 
   return runWatchLoop({
     timeoutMs,
-    onInterrupt: () =>
-      `\nDetached from authorization of "${integrationId}". Resume with: superagent ${commandPrefix} ${integrationId} --session ${sessionId} --wait`,
+    onInterrupt: () => {
+      if (o.json) {
+        print({
+          ok: false,
+          integrationId,
+          sessionId,
+          status: 'interrupted',
+          error: 'interrupted while waiting for authorization',
+        })
+        return
+      }
+      return `\nDetached from authorization of "${integrationId}". Resume with: superagent ${commandPrefix} ${integrationId} --session ${sessionId} --wait`
+    },
     onTimeout: () => {
       if (o.json) {
         print({
@@ -442,18 +476,21 @@ export async function plugin(o: Opts, rest: string[]): Promise<number> {
         }
         const requiresConfirm = (runSetup && preview.setupSteps.length > 0) || runPrerequisites
         if (requiresConfirm) {
-          const lines = formatConfirmationLines(
-            preview,
-            `${mode} on ${target.client.c.hub}`,
-            runPrerequisites,
-            runSetup,
-          )
-          if (o.json) {
-            print({ ok: false, hub: target.client.c.hub, confirmationRequired: true, preview })
-            return 1
-          }
-          console.error(lines.join('\n'))
-          return 1
+          const confirmed = await confirmAction({
+            yes: o.yes,
+            json: o.json,
+            details: formatConfirmationLines(
+              preview,
+              `${mode} on ${target.client.c.hub}`,
+              runPrerequisites,
+              runSetup,
+              false,
+            ),
+            prompt: 'Proceed and run these commands?',
+            nonInteractiveMessage: 'Re-run with --yes to approve and execute.',
+            jsonData: { hub: target.client.c.hub, preview },
+          })
+          if (!confirmed) return 1
         }
       }
       const res = await target.client.call<CliPluginInstallRes>('plugins/install', {
@@ -519,18 +556,14 @@ export async function plugin(o: Opts, rest: string[]): Promise<number> {
       const requiresConfirm = !extOpts.yes && (runSetup || runPrerequisites)
       if (requiresConfirm) {
         const msg = `plugin "${arg}" setup on ${target.client.c.hub} will execute declared commands; re-run with --yes to proceed`
-        if (o.json) {
-          print({
-            ok: false,
-            hub: target.client.c.hub,
-            confirmationRequired: true,
-            id: arg,
-            error: msg,
-          })
-          return 1
-        }
-        console.error(msg)
-        return 1
+        const confirmed = await confirmAction({
+          yes: extOpts.yes,
+          json: o.json,
+          prompt: `Run declared setup commands for plugin "${arg}" on ${target.client.c.hub}?`,
+          nonInteractiveMessage: msg,
+          jsonData: { hub: target.client.c.hub, id: arg },
+        })
+        if (!confirmed) return 1
       }
       const res = await target.client.call<CliPluginInstallRes>('plugins/setup', {
         id: arg,
@@ -549,13 +582,28 @@ export async function plugin(o: Opts, rest: string[]): Promise<number> {
     const requiresConfirm =
       !extOpts.yes && ((runSetup && (manifest.setup?.steps.length ?? 0) > 0) || runPrerequisites)
     if (requiresConfirm) {
-      const msg = `plugin "${manifest.id}" setup in ${target.pluginsDir} will execute declared commands; re-run with --yes to proceed`
-      if (o.json) {
-        print({ ok: false, confirmationRequired: true, id: manifest.id, error: msg })
-        return 1
+      const prerequisites = runPrerequisites ? await probePrerequisites(manifest.prerequisites) : []
+      const missingPrerequisites = prerequisites.filter((p) => p.status !== 'ok' && !p.optional)
+      const preview: Pick<CliPluginPreview, 'plugin' | 'missingPrerequisites' | 'setupSteps'> = {
+        plugin: { id: manifest.id, ...(manifest.version ? { version: manifest.version } : {}) },
+        missingPrerequisites,
+        setupSteps: manifest.setup?.steps ?? [],
       }
-      console.error(msg)
-      return 1
+      const confirmed = await confirmAction({
+        yes: extOpts.yes,
+        json: o.json,
+        details: formatConfirmationLines(
+          preview,
+          `setup in ${target.pluginsDir}`,
+          runPrerequisites,
+          runSetup,
+          false,
+        ),
+        prompt: 'Proceed and run these commands?',
+        nonInteractiveMessage: 'Re-run with --yes to approve and execute.',
+        jsonData: { id: manifest.id, preview },
+      })
+      if (!confirmed) return 1
     }
     const res = await installer.runSetup({ id: manifest.id, runPrerequisites, runSetup })
     if (o.json) {
@@ -584,18 +632,14 @@ export async function plugin(o: Opts, rest: string[]): Promise<number> {
       const requiresConfirm = !extOpts.yes && (runSetup || runPrerequisites)
       if (requiresConfirm) {
         const msg = `plugin "${arg}" update on ${target.client.c.hub} may execute declared setup commands; re-run with --yes (or --skip-setup) to proceed`
-        if (o.json) {
-          print({
-            ok: false,
-            hub: target.client.c.hub,
-            confirmationRequired: true,
-            id: arg,
-            error: msg,
-          })
-          return 1
-        }
-        console.error(msg)
-        return 1
+        const confirmed = await confirmAction({
+          yes: extOpts.yes,
+          json: o.json,
+          prompt: `Update plugin "${arg}" on ${target.client.c.hub} and run declared setup commands?`,
+          nonInteractiveMessage: msg,
+          jsonData: { hub: target.client.c.hub, id: arg },
+        })
+        if (!confirmed) return 1
       }
       const res = await target.client.call<CliPluginInstallRes>('plugins/update', {
         id: arg,
@@ -644,10 +688,23 @@ export async function plugin(o: Opts, rest: string[]): Promise<number> {
   if (sub === 'remove') {
     if (!arg || extra.length > 0) {
       throw new UsageError(
-        'superagent plugin remove <id> [--local] [--dir <dir>] [--force] [--json]',
+        'superagent plugin remove <id> [--local] [--dir <dir>] [--force] [--yes] [--json]',
       )
     }
     const target = resolvePluginTarget(o)
+    const location =
+      target.kind === 'remote' ? `on ${target.client.c.hub}` : `from ${target.pluginsDir}`
+    const confirmed = await confirmAction({
+      yes: o.yes,
+      json: o.json,
+      prompt: `Remove plugin "${arg}" ${location}?`,
+      nonInteractiveMessage: `Refusing to remove plugin "${arg}" ${location} without confirmation; re-run with --yes to proceed.`,
+      jsonData: {
+        id: arg,
+        ...(target.kind === 'remote' ? { hub: target.client.c.hub } : {}),
+      },
+    })
+    if (!confirmed) return 1
     if (target.kind === 'remote') {
       const res = await target.client.call<CliPluginRemoveRes>('plugins/remove', {
         id: arg,

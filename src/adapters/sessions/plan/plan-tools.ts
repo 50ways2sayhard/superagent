@@ -6,7 +6,6 @@ import {
   defineTool,
   GenerationTask,
   hook,
-  LiveDoc,
   section,
   ToolTask,
 } from '@earendil-works/pi-durable'
@@ -26,6 +25,7 @@ import { HOOK_EVENTS, HOOK_VISIBILITIES, PLAN_TARGET_KINDS } from '../../../prot
 import { extractToolTarget, sanitizeActivityText } from '../../runner/agents/tool-summary.ts'
 import { createReadOnlyHook } from '../shared/read-only-mode.ts'
 import type { PrefixWindowFreezer } from '../shared/prefix-freeze.ts'
+import { createConversationTools } from '../shared/conversation-tools.ts'
 import { createMemoryTools } from '../shared/memory-tools.ts'
 import { createRequestMcpAccessTool } from '../shared/mcp-codemode.ts'
 import { createWatchWakeupTools } from '../shared/watch-wakeup-tools.ts'
@@ -45,20 +45,14 @@ import {
   ASK_USER_QUESTION_GUIDANCE,
   baseQuestionFields,
   contextualAskUserQuestionFields,
+  validateAskUserQuestion,
 } from '../shared/question-tool.ts'
 import {
-  detectDanglingQuestionContextReference,
+  createProseQuestionOnYield,
   detectProseHumanQuestion,
-  extractAssistantPlainText,
-  formatMissingContextRejection,
-  hasGuardNudgeOrToolInEntries,
-  PROSE_QUESTION_GUARD_MARKER,
   PROSE_QUESTION_GUARD_MESSAGES,
 } from '../shared/prose-question-guard.ts'
-import {
-  MIN_REQUIRED_QUESTION_CONTEXT_CHARS,
-  SUFFICIENT_CONTEXT_FOR_BACKREF_CHARS,
-} from '../../../protocol/questions.ts'
+import { SUFFICIENT_CONTEXT_FOR_BACKREF_CHARS } from '../../../protocol/questions.ts'
 
 export function planPromptSections(opts: {
   planId: number
@@ -173,61 +167,18 @@ export function planExtension(
     }),
   })
 
-  const conversationSearch = defineTool({
-    name: 'conversation_search',
-    description:
-      "Full-text search inside this Plan's conversation stream (plan:<id>), supporting CJK exact phrases, English/ID tokens, `|` or `OR`, `relaxed: true` OR fallback, `since`/`until`, `speaker`, and pagination.",
-    parameters: obj({
-      query: str(),
-      since: opt(str()),
-      until: opt(str()),
-      speaker: opt(oneOf(['person', 'role', 'router'] as const)),
-      limit: opt(num()),
-      offset: opt(num()),
-      relaxed: opt(bool()),
-    }),
-    replay: 'safe',
-    execute: async (args) => ({
-      output: [
-        {
-          type: 'text',
-          text: JSON.stringify(
-            engine.searchConversation
-              ? engine.searchConversation(planId, args)
-              : { ok: false, error: 'conversation_search unavailable' },
-            null,
-            2,
-          ),
-        },
-      ],
-    }),
-  })
-
-  const conversationRead = defineTool({
-    name: 'conversation_read',
-    description:
-      "Read a message inside this Plan's conversation stream (plan:<id>) by `id` with optional surrounding neighbors (`around`: 0-5) and UTF-16-safe chunking (`offset`, `maxChars`: 200-8000).",
-    parameters: obj({
-      id: num(),
-      around: opt(num()),
-      offset: opt(num()),
-      maxChars: opt(num()),
-    }),
-    replay: 'safe',
-    execute: async (args) => ({
-      output: [
-        {
-          type: 'text',
-          text: JSON.stringify(
-            engine.readConversation
-              ? engine.readConversation(planId, args)
-              : { ok: false, error: 'conversation_read unavailable' },
-            null,
-            2,
-          ),
-        },
-      ],
-    }),
+  const conversationTools = createConversationTools({
+    searchConversation: engine?.searchConversation
+      ? (args) => engine.searchConversation!(planId, args)
+      : undefined,
+    readConversation: engine?.readConversation
+      ? (args) => engine.readConversation!(planId, args)
+      : undefined,
+    descriptions: {
+      search:
+        "Full-text search inside this Plan's conversation stream (plan:<id>), supporting CJK exact phrases, English/ID tokens, `|` or `OR`, `relaxed: true` OR fallback, `since`/`until`, `speaker`, and pagination.",
+      read: "Read a message inside this Plan's conversation stream (plan:<id>) by `id` with optional surrounding neighbors (`around`: 0-5) and UTF-16-safe chunking (`offset`, `maxChars`: 200-8000).",
+    },
   })
 
   const readReport = defineTool({
@@ -579,41 +530,19 @@ export function planExtension(
     }),
     replay: 'safe',
     execute: async (args) => {
-      if (args.context.trim().length < MIN_REQUIRED_QUESTION_CONTEXT_CHARS) {
-        return {
-          output: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                ok: false,
-                error: `context must contain at least ${MIN_REQUIRED_QUESTION_CONTEXT_CHARS} non-whitespace characters explaining the background/proposal so the person can answer directly.`,
-              }),
-            },
-          ],
-        }
-      }
       const targetChannel = args.target === 'main' ? 'main' : 'plan'
-      if (!notifiedChannelsThisTurn.has(targetChannel) && !danglingContextBlockedThisTurn) {
-        const dangling = detectDanglingQuestionContextReference(args)
-        if (dangling) {
+      const rejected = validateAskUserQuestion(args, {
+        requireContext: true,
+        skipDanglingCheck:
+          notifiedChannelsThisTurn.has(targetChannel) || danglingContextBlockedThisTurn,
+        onDanglingBlocked: () => {
           danglingContextBlockedThisTurn = true
-          engine.recordGuardEvent?.('guard.question_missing_context', {
-            planId,
-            reason: 'dangling_reference',
-          })
-          return {
-            output: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  ok: false,
-                  error: formatMissingContextRejection(dangling.matched),
-                }),
-              },
-            ],
-          }
-        }
-      }
+        },
+        onMissingContextEvent: (kind, reason) => {
+          engine.recordGuardEvent?.(kind, { planId, reason })
+        },
+      })
+      if (rejected) return rejected
       const res = engine.askUserQuestion
         ? engine.askUserQuestion(planId, args)
         : { ok: false as const, error: 'ask_user_question unavailable' }
@@ -983,41 +912,17 @@ export function planExtension(
   })
 
   const proseQuestionGenerationHook = hook(GenerationTask, {
-    onYield: async (answer, api, context) => {
-      const text = extractAssistantPlainText(answer)
-      const hit = detectProseHumanQuestion(text)
-      if (!hit) {
+    onYield: createProseQuestionOnYield({
+      terminalToolNames: PLAN_TERMINAL_TOOLS,
+      shouldSkipBeforeScan: () => Boolean(engine.hasPendingQuestion?.(planId)),
+      nudgeMessage: PROSE_QUESTION_GUARD_MESSAGES.plan,
+      onAllow: () => {
         notifyBlockedForCurrentTurn = false
-        return undefined
-      }
-      if (engine.hasPendingQuestion?.(planId)) {
-        notifyBlockedForCurrentTurn = false
-        return undefined
-      }
-      const live = await api.snapshot(LiveDoc, api.conversationId, context)
-      const first = live?.run?.first
-      const page = await api.entries(
-        { ...(first !== undefined ? { minEntryId: first } : {}), order: 'descending' },
-        50,
-        undefined,
-        context,
-      )
-      const { alreadyNudged, calledTerminalTool } = hasGuardNudgeOrToolInEntries(
-        page.items,
-        PLAN_TERMINAL_TOOLS,
-      )
-      if (calledTerminalTool) {
-        notifyBlockedForCurrentTurn = false
-        return undefined
-      }
-      if (alreadyNudged) {
-        notifyBlockedForCurrentTurn = false
-        engine.recordGuardEvent?.('guard.prose_question_bypassed', { planId, reason: hit.reason })
-        return undefined
-      }
-      engine.recordGuardEvent?.('guard.prose_question_nudged', { planId, reason: hit.reason })
-      return { continue: `${PROSE_QUESTION_GUARD_MARKER}\n${PROSE_QUESTION_GUARD_MESSAGES.plan}` }
-    },
+      },
+      onEvent: (kind, { reason }) => {
+        engine.recordGuardEvent?.(kind, { planId, reason })
+      },
+    }),
     afterRun: () => {
       notifyBlockedForCurrentTurn = false
       askedQuestionThisTurn = false
@@ -1061,8 +966,7 @@ export function planExtension(
     name: `plan-orchestrator-${planId}`,
     tools: [
       planContext,
-      conversationSearch,
-      conversationRead,
+      ...conversationTools,
       readReport,
       inspectTask,
       dispatchTask,

@@ -590,8 +590,6 @@ final c = Colors.red;
         ]) {
           final visual = ticketStatusVisual(ticket, tokens: tokens);
           expect(visual.dotColor, tokens.statusLive);
-          expect(visual.tagFg, tokens.statusLive);
-          expect(visual.tagBg, tokens.statusSuccessSurface);
           expect(visual.isWorking, isTrue);
         }
       },

@@ -8,9 +8,9 @@ import 'package:forui/forui.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
 import '../../../core/models/hub_models.dart';
-import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/accessible_hover_focus_popover.dart';
+import '../../../core/widgets/accessible_interactive_viewer.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
-import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/status_indicators.dart';
 
 /// Debug-only counter incremented when [PlanStepsGraphView] recomputes layout.
@@ -173,11 +173,10 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
   static const double _minZoom = 0.45;
   static const double _maxZoom = 1.5;
 
-  final TransformationController _txController = TransformationController();
-  final ValueNotifier<double> _zoomNotifier = ValueNotifier<double>(1.0);
+  final AccessiblePopoverGroup _popoverGroup = AccessiblePopoverGroup();
   late _PlanGraphLayout _layout;
-  Size? _viewportSize;
   String? _hoveredStepKey;
+  String? _focusedStepKey;
   Offset? _backgroundPointerDownPos;
 
   @override
@@ -187,7 +186,6 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
       widget.steps,
       fillAvailableSpace: widget.fillAvailableSpace,
     );
-    _txController.addListener(_handleTransformChanged);
   }
 
   @override
@@ -203,14 +201,15 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
           !_layout.stepByKey.containsKey(_hoveredStepKey)) {
         _hoveredStepKey = null;
       }
+      if (_focusedStepKey != null &&
+          !_layout.stepByKey.containsKey(_focusedStepKey)) {
+        _focusedStepKey = null;
+      }
     }
   }
 
   @override
   void dispose() {
-    _txController.removeListener(_handleTransformChanged);
-    _txController.dispose();
-    _zoomNotifier.dispose();
     super.dispose();
   }
 
@@ -284,33 +283,14 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
     );
   }
 
-  void _handleTransformChanged() {
-    final m = _txController.value.storage;
-    final nextZoom = math
-        .sqrt(m[0] * m[0] + m[1] * m[1])
-        .clamp(_minZoom, _maxZoom);
-    if ((nextZoom - _zoomNotifier.value).abs() >= 0.005 && mounted) {
-      _zoomNotifier.value = nextZoom;
-    }
-  }
-
-  void _setZoom(double targetZoom) {
-    final clamped = targetZoom.clamp(_minZoom, _maxZoom);
-    final cur = _txController.value;
-    final dx = cur.storage[12];
-    final dy = cur.storage[13];
-    _txController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0)
-      ..setTranslationRaw(dx, dy, 0.0);
-  }
-
-  void _resetZoom() {
-    _txController.value = Matrix4.identity();
-  }
-
-  void _fitToViewport(double canvasWidth, double canvasHeight) {
-    final viewport = _viewportSize;
-    if (viewport == null || viewport.width <= 32 || viewport.height <= 32) {
-      _resetZoom();
+  void _fitToViewport(
+    TransformationController controller,
+    Size viewport,
+    double canvasWidth,
+    double canvasHeight,
+  ) {
+    if (viewport.width <= 32 || viewport.height <= 32) {
+      controller.value = Matrix4.identity();
       return;
     }
     final scaleX = (viewport.width - 24) / canvasWidth;
@@ -318,7 +298,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
     final fitScale = math.min(scaleX, scaleY).clamp(_minZoom, 1.0);
     final dx = math.max(0.0, (viewport.width - canvasWidth * fitScale) / 2);
     final dy = math.max(0.0, (viewport.height - canvasHeight * fitScale) / 2);
-    _txController.value = Matrix4.diagonal3Values(fitScale, fitScale, 1.0)
+    controller.value = Matrix4.diagonal3Values(fitScale, fitScale, 1.0)
       ..setTranslationRaw(dx, dy, 0.0);
   }
 
@@ -339,7 +319,9 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
     final edges = layout.edges;
 
     final hoveredKey = _hoveredStepKey;
-    final activeKey = hoveredKey ?? widget.selectedStepKey;
+    final focusedKey = _focusedStepKey;
+    final inspectedKey = hoveredKey ?? focusedKey;
+    final activeKey = inspectedKey ?? widget.selectedStepKey;
     // Hoist to a non-nullable local before `buildGraphStack`'s loop: Dart
     // 3.13.7 AOT LICM otherwise hoists chained dereferences into the loop
     // preheader ahead of a `!= null` guard, storing garbage in a GC stack slot.
@@ -430,7 +412,7 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
                   context,
                   stepByKey[entry.key]!,
                   isSelected: widget.selectedStepKey == entry.key,
-                  isHovered: hoveredKey == entry.key,
+                  isHovered: inspectedKey == entry.key,
                   isAdjacent:
                       activeNeighbors.isNotEmpty &&
                       activeNeighbors.contains(entry.key),
@@ -447,28 +429,37 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
       graphBody = Expanded(
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: LayoutBuilder(
-            builder: (ctx, viewportConstraints) {
-              final vw = viewportConstraints.maxWidth.isFinite
-                  ? viewportConstraints.maxWidth
+          child: AccessibleInteractiveViewer(
+            key: const Key('plans.detail.stepsGraph.viewer'),
+            constrained: false,
+            minScale: _minZoom,
+            maxScale: _maxZoom,
+            zoomStep: 0.15,
+            boundaryMargin: const EdgeInsets.all(120),
+            semanticLabel: '步骤依赖关系图画布',
+            zoomOutKey: const Key('plans.detail.stepsGraph.zoomOut'),
+            zoomResetKey: const Key('plans.detail.stepsGraph.zoomReset'),
+            zoomInKey: const Key('plans.detail.stepsGraph.zoomIn'),
+            zoomFitKey: const Key('plans.detail.stepsGraph.zoomFit'),
+            panUpKey: const Key('plans.detail.stepsGraph.panUp'),
+            panDownKey: const Key('plans.detail.stepsGraph.panDown'),
+            panLeftKey: const Key('plans.detail.stepsGraph.panLeft'),
+            panRightKey: const Key('plans.detail.stepsGraph.panRight'),
+            onFitToViewport: (controller, viewport) =>
+                _fitToViewport(controller, viewport, canvasWidth, canvasHeight),
+            childBuilder: (ctx, viewportSize) {
+              final vw = viewportSize.width > 0
+                  ? viewportSize.width
                   : canvasWidth;
-              final vh = viewportConstraints.maxHeight.isFinite
-                  ? viewportConstraints.maxHeight
+              final vh = viewportSize.height > 0
+                  ? viewportSize.height
                   : canvasHeight;
-              _viewportSize = Size(vw, vh);
               final contentWidth = math.max(canvasWidth + 48, vw);
               final contentHeight = math.max(canvasHeight + 48, vh);
-              return InteractiveViewer(
-                transformationController: _txController,
-                constrained: false,
-                minScale: _minZoom,
-                maxScale: _maxZoom,
-                boundaryMargin: const EdgeInsets.all(120),
-                child: buildGraphStack(
-                  width: contentWidth,
-                  height: contentHeight,
-                  showGrid: true,
-                ),
+              return buildGraphStack(
+                width: contentWidth,
+                height: contentHeight,
+                showGrid: true,
               );
             },
           ),
@@ -538,23 +529,8 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
                 ),
               ),
               const SizedBox(width: 8),
-              if (widget.fillAvailableSpace) ...[
-                ValueListenableBuilder<double>(
-                  valueListenable: _zoomNotifier,
-                  builder: (context, zoom, _) => _GraphZoomBar(
-                    zoomPercent: (zoom * 100).round(),
-                    canZoomOut: zoom > _minZoom + 0.01,
-                    canZoomIn: zoom < _maxZoom - 0.01,
-                    onZoomOut: () => _setZoom(_zoomNotifier.value - 0.15),
-                    onReset: _resetZoom,
-                    onZoomIn: () => _setZoom(_zoomNotifier.value + 0.15),
-                    onFit: () => _fitToViewport(canvasWidth, canvasHeight),
-                  ),
-                ),
-                const SizedBox(width: 10),
-              ],
               Text(
-                selectable ? '点击节点查看详情' : '悬浮节点查看详情',
+                selectable ? '点击节点查看详情' : '悬浮或聚焦节点查看详情',
                 style: theme.typography.body.xs.copyWith(
                   color: theme.colors.mutedForeground,
                 ),
@@ -597,7 +573,9 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
         : tokens.elevated;
 
     return FocusableInteractiveControl(
-      enabled: selectable,
+      enabled: true,
+      focusableWhenReadOnly: true,
+      button: selectable,
       disabledMouseCursor: SystemMouseCursors.basic,
       borderRadius: BorderRadius.circular(8),
       selected: isSelected,
@@ -608,28 +586,42 @@ class _PlanStepsGraphViewState extends State<PlanStepsGraphView> {
           setState(() => _hoveredStepKey = null);
         }
       },
-      onTap: selectable ? () => widget.onSelectStep?.call(step.stepKey) : null,
-      child: FTooltip(
+      onFocusChanged: (focused) {
+        if (focused) {
+          setState(() => _focusedStepKey = step.stepKey);
+        } else if (_focusedStepKey == step.stepKey) {
+          setState(() => _focusedStepKey = null);
+        }
+      },
+      onTap: selectable
+          ? () {
+              _popoverGroup.hideAll();
+              widget.onSelectStep?.call(step.stepKey);
+            }
+          : null,
+      builder: (context, hovered, focused) => AccessibleHoverFocusPopover(
         key: Key('plans.detail.stepTooltip.${step.stepKey}'),
-        tipAnchor: Alignment.topCenter,
-        childAnchor: Alignment.bottomCenter,
-        spacing: const FPortalSpacing(10),
-        arrow: null,
-        style: .delta(
-          hoverEnterDuration: const Duration(milliseconds: 120),
-          padding: const .value(EdgeInsets.all(12)),
-          decoration: .value(
-            BoxDecoration(
+        group: _popoverGroup,
+        triggerHovered: hovered,
+        triggerFocused: focused,
+        placement: AccessiblePopoverPlacement.bottom,
+        spacing: 10,
+        estimatedWidth: 360,
+        estimatedHeight: 160,
+        overlayBuilder: (ctx) => Material(
+          color: Colors.transparent,
+          child: Container(
+            key: Key('plans.detail.stepTooltipOverlay.${step.stepKey}'),
+            constraints: const BoxConstraints(maxWidth: 360),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
               color: tokens.elevated,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: tokens.borderSubtle),
               boxShadow: tokens.popoverShadow,
             ),
+            child: Text.rich(_buildTooltipMessage(theme, step)),
           ),
-        ),
-        tipBuilder: (context, _) => ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Text.rich(_buildTooltipMessage(theme, step)),
         ),
         child: AnimatedContainer(
           key: Key('plans.detail.stepNode.${step.stepKey}'),
@@ -955,159 +947,4 @@ class _DotGridPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DotGridPainter oldDelegate) =>
       oldDelegate.dotColor != dotColor;
-}
-
-class _GraphZoomBar extends StatelessWidget {
-  final int zoomPercent;
-  final bool canZoomOut;
-  final bool canZoomIn;
-  final VoidCallback onZoomOut;
-  final VoidCallback onReset;
-  final VoidCallback onZoomIn;
-  final VoidCallback onFit;
-
-  const _GraphZoomBar({
-    required this.zoomPercent,
-    required this.canZoomOut,
-    required this.canZoomIn,
-    required this.onZoomOut,
-    required this.onReset,
-    required this.onZoomIn,
-    required this.onFit,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppIconButton.compact(
-                key: const Key('plans.detail.stepsGraph.zoomOut'),
-                semanticLabel: '缩小',
-                onPress: canZoomOut ? onZoomOut : null,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                child: Icon(
-                  FLucideIcons.minus,
-                  size: 11.5,
-                  color: canZoomOut
-                      ? tokens.textSecondary
-                      : tokens.textTertiary,
-                ),
-              ),
-              Container(width: 1, height: 14, color: tokens.hairline),
-              _ZoomChipButton(
-                key: const Key('plans.detail.stepsGraph.zoomReset'),
-                enabled: true,
-                horizontalPadding: 7,
-                onTap: onReset,
-                child: Text(
-                  '$zoomPercent%',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: tokens.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              Container(width: 1, height: 14, color: tokens.hairline),
-              AppIconButton.compact(
-                key: const Key('plans.detail.stepsGraph.zoomIn'),
-                semanticLabel: '放大',
-                onPress: canZoomIn ? onZoomIn : null,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-                child: Icon(
-                  FLucideIcons.plus,
-                  size: 11.5,
-                  color: canZoomIn ? tokens.textSecondary : tokens.textTertiary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 6),
-        Container(
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: _ZoomChipButton(
-            key: const Key('plans.detail.stepsGraph.zoomFit'),
-            enabled: true,
-            horizontalPadding: 8,
-            onTap: onFit,
-            child: Text(
-              '适应',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: tokens.textSecondary,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ZoomChipButton extends StatefulWidget {
-  final bool enabled;
-  final double horizontalPadding;
-  final VoidCallback onTap;
-  final Widget child;
-
-  const _ZoomChipButton({
-    super.key,
-    required this.enabled,
-    this.horizontalPadding = 6,
-    required this.onTap,
-    required this.child,
-  });
-
-  @override
-  State<_ZoomChipButton> createState() => _ZoomChipButtonState();
-}
-
-class _ZoomChipButtonState extends State<_ZoomChipButton> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    return FocusableInteractiveControl(
-      enabled: widget.enabled,
-      disabledMouseCursor: SystemMouseCursors.basic,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-      onHoverChanged: (hovered) => setState(() => _hovered = hovered),
-      onTap: widget.enabled ? widget.onTap : null,
-      child: MinTargetBox(
-        child: Container(
-          constraints: const BoxConstraints(
-            minWidth: AppVisualTokens.minTargetSize,
-            minHeight: AppVisualTokens.minTargetSize,
-          ),
-          padding: EdgeInsets.symmetric(horizontal: widget.horizontalPadding),
-          color: widget.enabled && _hovered ? tokens.hover : Colors.transparent,
-          alignment: Alignment.center,
-          child: widget.child,
-        ),
-      ),
-    );
-  }
 }

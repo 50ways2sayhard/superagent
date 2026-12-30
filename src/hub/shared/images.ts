@@ -4,7 +4,8 @@
 // through `context.json` like `@file` attachments (see `files.ts`).
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
+import { isPathInside } from './path-guard.ts'
 
 export interface ImageAttachment {
   /** Base64 of the original image bytes — carried in triggers and conversation messages. */
@@ -119,21 +120,33 @@ export function parseImagesInput(raw: unknown): ImageAttachment[] {
   return images
 }
 
+function assertAttachmentDirInsideRoot(dir: string, rootDir: string): string {
+  const resolvedDir = resolve(dir)
+  const resolvedRoot = resolve(rootDir)
+  if (resolvedDir === resolvedRoot || !isPathInside(resolvedDir, resolvedRoot)) {
+    throw new Error('attachment directory escapes attachments root')
+  }
+  return resolvedDir
+}
+
 // Persist the decoded bytes once; the returned attachments carry the absolute `path` workers read.
 export async function saveImageAttachments(
   images: ImageAttachment[],
   dir: string,
   baseName: string,
+  rootDir?: string,
 ): Promise<ImageAttachment[]> {
+  const targetDir =
+    rootDir !== undefined ? assertAttachmentDirInsideRoot(dir, rootDir) : resolve(dir)
   if (!images.length) return images
-  await mkdir(dir, { recursive: true })
+  await mkdir(targetDir, { recursive: true })
   const safeBase =
     /^[A-Za-z0-9._-]{1,100}$/.test(baseName) && baseName !== '.' && baseName !== '..'
       ? baseName
       : randomUUID()
   return Promise.all(
     images.map(async (img, i) => {
-      const file = join(dir, `${safeBase}-${i}.${imageExtension(img.mimeType)}`)
+      const file = join(targetDir, `${safeBase}-${i}.${imageExtension(img.mimeType)}`)
       const buf = decodedBuffers.get(img) ?? Buffer.from(img.data, 'base64')
       await writeFile(file, buf)
       decodedBuffers.delete(img)
@@ -245,8 +258,11 @@ export async function resolvePluginEventImages(
         .slice(0, 80)
       const safeId =
         !rawSafeId || rawSafeId === '.' || rawSafeId === '..' ? randomUUID() : rawSafeId
-      const destDir = join(opts.attachmentsDir, safeId)
       try {
+        const destDir = assertAttachmentDirInsideRoot(
+          join(opts.attachmentsDir, safeId),
+          opts.attachmentsDir,
+        )
         await mkdir(destDir, { recursive: true })
         const settled = await Promise.all(
           accepted.map(async (item, i): Promise<ImageAttachment | undefined> => {
