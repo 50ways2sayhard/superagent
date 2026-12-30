@@ -329,6 +329,45 @@ class TicketDetailState extends Equatable {
     TicketActionOutcome? lastActionOutcome,
     bool clearLastActionOutcome = false,
   }) {
+    AsyncDataSlice<SessionContextView?>? nextContextSlice =
+        contextSnapshotSlice;
+    if (nextContextSlice == null) {
+      if (clearContextSnapshot ||
+          contextSnapshot != null ||
+          loadingContext != null ||
+          contextError != null ||
+          clearContextError) {
+        var slice = clearContextSnapshot
+            ? AsyncDataSlice<SessionContextView?>(
+                data: null,
+                isLoading: this.contextSnapshotSlice.isLoading,
+                hasLoaded: false,
+                error: null,
+              )
+            : this.contextSnapshotSlice;
+        if (contextSnapshot != null) {
+          slice = slice.loaded(contextSnapshot);
+        }
+        if (loadingContext == true) {
+          slice = slice.loading();
+        } else if (loadingContext == false && slice.isLoading) {
+          slice = AsyncDataSlice<SessionContextView?>(
+            data: slice.data,
+            isLoading: false,
+            hasLoaded: slice.hasLoaded,
+            error: slice.error,
+          );
+        }
+        if (clearContextError) {
+          slice = slice.clearError();
+        } else if (contextError != null) {
+          slice = slice.failed(contextError);
+        }
+        nextContextSlice = slice;
+      } else {
+        nextContextSlice = _explicitContextSnapshotSlice;
+      }
+    }
     return TicketDetailState(
       openTicketId: openTicketId,
       ticket: clearTicket ? null : (ticket ?? this.ticket),
@@ -340,32 +379,14 @@ class TicketDetailState extends Equatable {
       runDetails: runDetails ?? this.runDetails,
       loadingRunIds: loadingRunIds ?? this.loadingRunIds,
       runStreams: runStreams ?? this.runStreams,
-      contextSnapshotSlice:
-          contextSnapshotSlice ??
-          (clearContextSnapshot
-              ? AsyncDataSlice<SessionContextView?>(
-                  data: null,
-                  isLoading:
-                      loadingContext ?? this.contextSnapshotSlice.isLoading,
-                  hasLoaded: false,
-                  error: clearContextError ? null : contextError,
-                )
-              : (contextSnapshot != null ||
-                    loadingContext != null ||
-                    contextError != null ||
-                    clearContextError)
-              ? AsyncDataSlice<SessionContextView?>(
-                  data: contextSnapshot ?? this.contextSnapshotSlice.data,
-                  isLoading:
-                      loadingContext ?? this.contextSnapshotSlice.isLoading,
-                  hasLoaded:
-                      contextSnapshot != null ||
-                      this.contextSnapshotSlice.hasLoaded,
-                  error: clearContextError
-                      ? null
-                      : (contextError ?? this.contextSnapshotSlice.error),
-                )
-              : this.contextSnapshotSlice),
+      contextSnapshotSlice: nextContextSlice,
+      contextSnapshot: clearContextSnapshot
+          ? null
+          : (contextSnapshot ?? _contextSnapshotFallback),
+      loadingContext: loadingContext ?? _loadingContextFallback,
+      contextError: clearContextError
+          ? null
+          : (contextError ?? _contextErrorFallback),
       contextTarget: contextTarget ?? this.contextTarget,
       compactingContext: compactingContext ?? this.compactingContext,
       deliverables: deliverables ?? this.deliverables,
@@ -2840,10 +2861,19 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     final mode = event.target == 'main' ? 'main' : 'ticket';
     final apiTarget = mode == 'main' ? 'main' : (state.openTicketId ?? 'main');
+    final cachedTarget = state.contextSnapshotSlice.data?.target;
+    final switchingTarget =
+        state.contextTarget != mode ||
+        (cachedTarget != null && cachedTarget != apiTarget);
     emit(
       state.copyWith(
         contextTarget: mode,
-        contextSnapshotSlice: state.contextSnapshotSlice.loading(),
+        contextSnapshotSlice: switchingTarget
+            ? const AsyncDataSlice<SessionContextView?>(
+                data: null,
+                isLoading: true,
+              )
+            : state.contextSnapshotSlice.loading(),
       ),
     );
     try {

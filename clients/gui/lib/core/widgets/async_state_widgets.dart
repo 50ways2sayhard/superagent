@@ -609,6 +609,7 @@ class AsyncListSection extends StatelessWidget {
   final bool isLoading;
   final bool isEmpty;
   final String? error;
+  final bool _hasError;
   final VoidCallback? onRetry;
   final String errorTitle;
   final String? staleErrorTitle;
@@ -636,6 +637,7 @@ class AsyncListSection extends StatelessWidget {
     this.skeletonItemCount = 3,
     this.denseSkeleton = false,
   }) : error = null,
+       _hasError = false,
        onRetry = null,
        errorTitle = '加载失败',
        staleErrorTitle = null,
@@ -670,12 +672,12 @@ class AsyncListSection extends StatelessWidget {
     this.skeletonItemCount = 3,
     this.denseSkeleton = false,
   }) : isLoading = slice.isLoading,
-       error = slice.error;
+       error = slice.error,
+       _hasError = slice.hasError;
 
   @override
   Widget build(BuildContext context) {
-    final trimmedError = error?.trim();
-    final hasError = trimmedError != null && trimmedError.isNotEmpty;
+    final trimmedError = _hasError ? error!.trim() : null;
 
     if (isLoading && isEmpty) {
       if (loadingBuilder != null) {
@@ -688,7 +690,7 @@ class AsyncListSection extends StatelessWidget {
       );
     }
     if (isEmpty) {
-      if (hasError) {
+      if (trimmedError != null) {
         return AsyncErrorCard(
           key: errorCardKey,
           title: errorTitle,
@@ -703,7 +705,7 @@ class AsyncListSection extends StatelessWidget {
       return emptyBuilder(context);
     }
     final content = contentBuilder(context);
-    if (!hasError) {
+    if (trimmedError == null) {
       return content;
     }
     final staleMessage = staleErrorHint.trim().isNotEmpty

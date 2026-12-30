@@ -127,7 +127,6 @@ class InsightsState extends Equatable {
   UsageSummaryView get usage => usageSlice.data;
   bool get isUsageLoading => usageSlice.isLoading;
   bool get hasUsageLoaded => usageSlice.hasLoaded;
-  String? get usageError => usageSlice.error;
 
   int get pendingPromotionCount =>
       memories.where((m) => m.hasPendingPromotion).length;
@@ -211,6 +210,36 @@ class InsightsState extends Equatable {
     String? memorySaveError,
     bool clearMemorySaveError = false,
   }) {
+    AsyncDataSlice<UsageSummaryView>? nextUsageSlice = usageSlice;
+    if (nextUsageSlice == null) {
+      if (usage != null || isUsageLoading != null || hasUsageLoaded != null) {
+        var slice = this.usageSlice;
+        if (usage != null) {
+          slice = slice.loaded(usage);
+        }
+        if (isUsageLoading == true) {
+          slice = slice.loading();
+        } else if (isUsageLoading == false && slice.isLoading) {
+          slice = AsyncDataSlice<UsageSummaryView>(
+            data: slice.data,
+            isLoading: false,
+            hasLoaded: slice.hasLoaded,
+            error: slice.error,
+          );
+        }
+        if (hasUsageLoaded != null && hasUsageLoaded != slice.hasLoaded) {
+          slice = AsyncDataSlice<UsageSummaryView>(
+            data: slice.data,
+            isLoading: slice.isLoading,
+            hasLoaded: hasUsageLoaded,
+            error: slice.error,
+          );
+        }
+        nextUsageSlice = slice;
+      } else {
+        nextUsageSlice = _explicitUsageSlice;
+      }
+    }
     return InsightsState(
       decisionLog: decisionLog ?? this.decisionLog,
       memories: memories ?? this.memories,
@@ -224,16 +253,10 @@ class InsightsState extends Equatable {
           ? null
           : (memorySearchResults ?? this.memorySearchResults),
       isSearchingMemories: isSearchingMemories ?? this.isSearchingMemories,
-      usageSlice:
-          usageSlice ??
-          (usage != null || isUsageLoading != null || hasUsageLoaded != null
-              ? AsyncDataSlice<UsageSummaryView>(
-                  data: usage ?? this.usageSlice.data,
-                  isLoading: isUsageLoading ?? this.usageSlice.isLoading,
-                  hasLoaded: hasUsageLoaded ?? this.usageSlice.hasLoaded,
-                  error: this.usageSlice.error,
-                )
-              : this.usageSlice),
+      usageSlice: nextUsageSlice,
+      usage: usage ?? _usageFallback,
+      isUsageLoading: isUsageLoading ?? _isUsageLoadingFallback,
+      hasUsageLoaded: hasUsageLoaded ?? _hasUsageLoadedFallback,
       debugDoctor: clearDebugDoctor ? null : (debugDoctor ?? this.debugDoctor),
       debugQueues: clearDebugQueues ? null : (debugQueues ?? this.debugQueues),
       debugJournal: clearDebugJournal
@@ -735,7 +758,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
       return (data: await client.usage(), error: null);
     } on SuperAgentApiException catch (e) {
       if (e.status == 404 || e.status == 501) {
-        return (data: const UsageSummaryView(), error: null);
+        return (data: null, error: null);
       }
       return (data: null, error: formatHubError(e, fallbackPrefix: '加载用量统计失败'));
     } catch (e) {

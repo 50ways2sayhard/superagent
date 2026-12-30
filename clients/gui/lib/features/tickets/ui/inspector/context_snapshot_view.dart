@@ -222,33 +222,36 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
                     ),
                   ),
                 ),
-                contentBuilder: (context, snap) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildTokenBarCard(context, snap!),
-                    const SizedBox(height: 14),
-                    _buildContextZoneCard(
-                      context,
-                      zoneKey: Key('$prefix.contextZone.stable'),
-                      zoneId: 'stable',
-                      title: 'Stable · 缓存前缀',
-                      subtitle: '高度稳定，最大化 Prompt Cache 命中',
-                      accentColor: tokens.statusSuccess,
-                      zone: snap.stable,
-                    ),
-                    const SizedBox(height: 14),
-                    _buildContextZoneCard(
-                      context,
-                      zoneKey: Key('$prefix.contextZone.adaptive'),
-                      zoneId: 'adaptive',
-                      title: 'Adaptive · 动态尾部',
-                      subtitle: '按回合变化，置于前缀之后',
-                      accentColor: tokens.statusInfo,
-                      zone: snap.adaptive,
-                    ),
-                  ],
-                ),
+                contentBuilder: (context, snap) {
+                  if (snap == null) return const SizedBox.shrink();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildTokenBarCard(context, snap),
+                      const SizedBox(height: 14),
+                      _buildContextZoneCard(
+                        context,
+                        zoneKey: Key('$prefix.contextZone.stable'),
+                        zoneId: 'stable',
+                        title: 'Stable · 缓存前缀',
+                        subtitle: '高度稳定，最大化 Prompt Cache 命中',
+                        accentColor: tokens.statusSuccess,
+                        zone: snap.stable,
+                      ),
+                      const SizedBox(height: 14),
+                      _buildContextZoneCard(
+                        context,
+                        zoneKey: Key('$prefix.contextZone.adaptive'),
+                        zoneId: 'adaptive',
+                        title: 'Adaptive · 动态尾部',
+                        subtitle: '按回合变化，置于前缀之后',
+                        accentColor: tokens.statusInfo,
+                        zone: snap.adaptive,
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),

@@ -8,6 +8,7 @@ import 'package:superagent_gui/core/state/async_data_slice.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/core/widgets/async_state_widgets.dart';
+import 'package:superagent_gui/data/repositories/hub_repositories.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/governance/ui/hooks/hooks_stage.dart';
@@ -20,10 +21,22 @@ import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/inspector/context_snapshot_view.dart';
 
+import 'support/fake_repositories.dart';
 import 'support/fake_transport.dart';
 
 class _ControlledSliceTransport extends FakeTransport {
+  Future<
+    ({
+      List<RoleView> roles,
+      String? defaultRole,
+      List<FleetProfileView> profiles,
+      ModelCatalogView? models,
+    })
+  >
+  Function()?
+  onRoles;
   Future<({List<HookConfigView> hooks, bool configurable})> Function()? onHooks;
+  Future<List<HookRunView>> Function()? onHookRuns;
   Future<
     ({
       List<IntegrationView> integrations,
@@ -34,9 +47,26 @@ class _ControlledSliceTransport extends FakeTransport {
   >
   Function()?
   onIntegrations;
+  Future<({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})>
+  Function()?
+  onWatches;
   Future<({List<CronJobView> jobs, bool configurable})> Function()? onCronJobs;
   Future<UsageSummaryView> Function()? onUsage;
   Future<SessionContextView> Function(String target)? onFetchContext;
+
+  @override
+  Future<
+    ({
+      List<RoleView> roles,
+      String? defaultRole,
+      List<FleetProfileView> profiles,
+      ModelCatalogView? models,
+    })
+  >
+  roles() async {
+    if (onRoles != null) return onRoles!();
+    return super.roles();
+  }
 
   @override
   Future<({List<HookConfigView> hooks, bool configurable})> hooks({
@@ -45,6 +75,24 @@ class _ControlledSliceTransport extends FakeTransport {
   }) async {
     if (onHooks != null) return onHooks!();
     return super.hooks(projectId: projectId, project: project);
+  }
+
+  @override
+  Future<List<HookRunView>> hookRuns({
+    int? planId,
+    String? hookId,
+    String? projectId,
+    String? status,
+    int? limit,
+  }) async {
+    if (onHookRuns != null) return onHookRuns!();
+    return super.hookRuns(
+      planId: planId,
+      hookId: hookId,
+      projectId: projectId,
+      status: status,
+      limit: limit,
+    );
   }
 
   @override
@@ -59,6 +107,13 @@ class _ControlledSliceTransport extends FakeTransport {
   integrations() async {
     if (onIntegrations != null) return onIntegrations!();
     return super.integrations();
+  }
+
+  @override
+  Future<({List<ExternalWatchView> watches, List<ScheduledWakeupView> wakeups})>
+  watches({int? planId, String? integrationId}) async {
+    if (onWatches != null) return onWatches!();
+    return super.watches(planId: planId, integrationId: integrationId);
   }
 
   @override
@@ -86,16 +141,16 @@ Future<S> _until<S>(BlocBase<S> bloc, bool Function(S state) predicate) {
 }
 
 Widget _wrapThemed({required Widget child, bool dark = false}) {
+  final fTheme = dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme;
   return MaterialApp(
-    theme: ThemeData(
-      brightness: dark ? Brightness.dark : Brightness.light,
+    theme: fTheme.toApproximateMaterialTheme().copyWith(
       extensions: [dark ? AppVisualTokens.dark : AppVisualTokens.light],
     ),
     builder: (context, content) => FTheme(
-      data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
+      data: fTheme,
       child: ActionToastHost(child: content!),
     ),
-    home: Scaffold(body: child),
+    home: FScaffold(childPad: false, child: child),
   );
 }
 
@@ -269,6 +324,58 @@ void main() {
       expect(a, equals(b));
       expect(a, isNot(equals(c)));
     });
+
+    test('backward-compat copyWith on GovernanceState, InsightsState, and TicketDetailState matches AsyncDataSlice transitions', () {
+      // GovernanceState: copyWith(isLoading: true) -> copyWith(isLoading: false)
+      // must not freeze isLoading: true on fallback-backed slices.
+      const govInit = GovernanceState(hooks: [_sampleHook], isLoading: true);
+      expect(govInit.hooksSlice.isLoading, isTrue);
+      final govDone = govInit.copyWith(isLoading: false);
+      expect(govDone.hooksSlice.isLoading, isFalse);
+      expect(govDone.cronJobsSlice.isLoading, isFalse);
+      expect(govDone.integrationsSlice.isLoading, isFalse);
+      expect(govDone.hooks, [_sampleHook]);
+
+      // InsightsState: copyWith(usage: fresh) clears error and sets hasLoaded: true;
+      // copyWith(isUsageLoading: true) clears error like AsyncDataSlice.loading().
+      final insightsFailed = const InsightsState().copyWith(
+        usageSlice: const AsyncDataSlice<UsageSummaryView>(
+          data: UsageSummaryView(),
+        ).failed('503 timeout'),
+      );
+      expect(insightsFailed.usageSlice.hasError, isTrue);
+
+      final insightsLoading = insightsFailed.copyWith(isUsageLoading: true);
+      expect(insightsLoading.usageSlice.isLoading, isTrue);
+      expect(insightsLoading.usageSlice.hasError, isFalse);
+
+      final insightsLoaded = insightsFailed.copyWith(usage: _sampleUsage);
+      expect(insightsLoaded.usage, _sampleUsage);
+      expect(insightsLoaded.usageSlice.hasLoaded, isTrue);
+      expect(insightsLoaded.usageSlice.isLoading, isFalse);
+      expect(insightsLoaded.usageSlice.hasError, isFalse);
+
+      // TicketDetailState: copyWith(loadingContext: true) clears error;
+      // copyWith(contextSnapshot: snap) clears error and sets hasLoaded: true.
+      final detailFailed = const TicketDetailState().copyWith(
+        contextSnapshotSlice: const AsyncDataSlice<SessionContextView?>(
+          data: null,
+        ).failed('context error'),
+      );
+      expect(detailFailed.contextSnapshotSlice.hasError, isTrue);
+
+      final detailLoading = detailFailed.copyWith(loadingContext: true);
+      expect(detailLoading.contextSnapshotSlice.isLoading, isTrue);
+      expect(detailLoading.contextSnapshotSlice.hasError, isFalse);
+
+      final detailLoaded = detailFailed.copyWith(
+        contextSnapshot: _sampleContext,
+      );
+      expect(detailLoaded.contextSnapshot, _sampleContext);
+      expect(detailLoaded.contextSnapshotSlice.hasLoaded, isTrue);
+      expect(detailLoaded.contextSnapshotSlice.isLoading, isFalse);
+      expect(detailLoaded.contextSnapshotSlice.hasError, isFalse);
+    });
   });
 
   group('GovernanceBloc & Governance stages AsyncDataSlice', () {
@@ -354,6 +461,106 @@ void main() {
         expect(state.hooks, isEmpty);
       },
     );
+
+    test('isolates non-slice peer errors in _loadKinds and surfaces hookRuns/watches reload errors', () async {
+      var failRoles = false;
+      var failHookRuns = false;
+      var failWatches = false;
+      final transport = _ControlledSliceTransport()
+        ..onRoles = () async {
+          if (failRoles) {
+            throw const SuperAgentApiException(500, 'roles db offline');
+          }
+          return (
+            roles: const <RoleView>[],
+            defaultRole: null,
+            profiles: const <FleetProfileView>[],
+            models: null,
+          );
+        }
+        ..onHooks = () async {
+          return (hooks: const [_sampleHook], configurable: true);
+        }
+        ..onHookRuns = () async {
+          if (failHookRuns) {
+            throw const SuperAgentApiException(502, 'hook_runs timeout');
+          }
+          return const <HookRunView>[];
+        }
+        ..onIntegrations = () async {
+          return (
+            integrations: const [_sampleMcp, _samplePlugin],
+            drivers: const <IntegrationDriverView>[],
+            plugins: const <InstalledPluginView>[],
+            configurable: true,
+          );
+        }
+        ..onWatches = () async {
+          if (failWatches) {
+            throw const SuperAgentApiException(503, 'watches unavailable');
+          }
+          return (
+            watches: const <ExternalWatchView>[],
+            wakeups: const <ScheduledWakeupView>[],
+          );
+        };
+
+      final repos = HubRepositories.fromTransport(transport);
+      final port = FakeConnectionSessionPort(repositories: repos);
+      final gov = GovernanceBloc(
+        connection: port,
+        remoteChangeDebounce: Duration.zero,
+      );
+      addTearDown(() async {
+        await gov.close();
+        await port.dispose();
+      });
+
+      port.connect(syncGeneration: 1);
+      await _until(gov, (s) => s.hasLoaded && !s.isLoading);
+      port.reportedErrors.clear();
+
+      // 1. _loadKinds with a failing non-slice peer (`roles`) alongside `hooks`
+      //    must NOT abort Future.wait or poison `hooksSlice`.
+      failRoles = true;
+      port.emitRemoteChange(const HubChangeEvent(kind: 'roles'));
+      port.emitRemoteChange(const HubChangeEvent(kind: 'hooks'));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(gov.state.hooksSlice.hasError, isFalse);
+      expect(gov.state.hooksSlice.hasLoaded, isTrue);
+      expect(gov.state.hooks, [_sampleHook]);
+      expect(
+        port.reportedErrors.any((e) => e.contains('roles db offline')),
+        isTrue,
+      );
+      failRoles = false;
+      port.reportedErrors.clear();
+
+      // 2. _onHooksReloadRequested surfaces hookRuns failures instead of swallowing them.
+      failHookRuns = true;
+      gov.add(const GovernanceHooksReloadRequested());
+      await _until(gov, (s) => !s.hooksSlice.isLoading);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(gov.state.hooksSlice.hasError, isFalse);
+      expect(
+        port.reportedErrors.any((e) => e.contains('hook_runs timeout')),
+        isTrue,
+      );
+      failHookRuns = false;
+      port.reportedErrors.clear();
+
+      // 3. _onIntegrationsReloadRequested surfaces watches failures instead of swallowing them.
+      failWatches = true;
+      gov.add(const GovernanceIntegrationsReloadRequested());
+      await _until(gov, (s) => !s.integrationsSlice.isLoading);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(gov.state.integrationsSlice.hasError, isFalse);
+      expect(
+        port.reportedErrors.any((e) => e.contains('watches unavailable')),
+        isTrue,
+      );
+    });
 
     testWidgets(
       'HooksStage renders AsyncErrorCard on initial failure, stale warning on refresh failure, and recovers on retry',
@@ -578,6 +785,83 @@ void main() {
     );
 
     testWidgets(
+      'PluginsStage renders initial AsyncErrorCard when integrations load fails and recovers on retry',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        var failIntegrations = true;
+        final transport = _ControlledSliceTransport()
+          ..onIntegrations = () async {
+            if (failIntegrations) {
+              throw const SuperAgentApiException(
+                502,
+                'plugins registry unreachable',
+              );
+            }
+            return (
+              integrations: const [_samplePlugin],
+              drivers: const <IntegrationDriverView>[],
+              plugins: const <InstalledPluginView>[],
+              configurable: true,
+            );
+          };
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final scroll = ScrollController();
+        addTearDown(() async {
+          scroll.dispose();
+          await gov.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://localhost:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await _until(gov, (s) => s.hasLoaded && !s.isLoading);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: gov),
+            ],
+            child: _wrapThemed(
+              child: BlocBuilder<GovernanceBloc, GovernanceState>(
+                builder: (context, state) => PluginsStage(
+                  conn: conn.state,
+                  gov: state,
+                  scrollController: scroll,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('shell.plugins.loadError')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('shell.plugins.empty')), findsNothing);
+
+        failIntegrations = false;
+        await tester.tap(find.byKey(const Key('shell.plugins.retry')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('shell.plugins.loadError')), findsNothing);
+        expect(find.text('Feishu 机器人'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'CronStage renders AsyncErrorCard on initial failure, stale warning on refresh failure, and recovers on retry',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 900);
@@ -664,6 +948,63 @@ void main() {
   });
 
   group('InsightsBloc & ObservabilityStage Overview usageSlice', () {
+    test('404/501 usage degrades gracefully on initial load and preserves cached usage on refresh', () async {
+      var mode = '404';
+      final transport = _ControlledSliceTransport()
+        ..onUsage = () async {
+          if (mode == '404') {
+            throw const SuperAgentApiException(404, 'not found');
+          }
+          if (mode == '501') {
+            throw const SuperAgentApiException(501, 'not implemented');
+          }
+          return _sampleUsage;
+        };
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final insights = InsightsBloc(connection: conn);
+      addTearDown(() async {
+        await insights.close();
+        await conn.close();
+      });
+
+      insights.add(
+        const InsightsObservabilityTabActivated(ObservabilitySubTab.overview),
+      );
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://localhost:7788',
+          token: 'tok-alice',
+        ),
+      );
+      final initial = await _until(
+        insights,
+        (s) => s.usageSlice.hasLoaded && !s.usageSlice.isLoading,
+      );
+      expect(initial.usageSlice.hasError, isFalse);
+      expect(initial.usage.runs, 0);
+
+      // Load real usage data into cache.
+      mode = 'ok';
+      insights.add(const InsightsUsageReloadRequested());
+      final cached = await _until(
+        insights,
+        (s) => s.usage.runs == _sampleUsage.runs && !s.usageSlice.isLoading,
+      );
+      expect(cached.usage.inputTokens, _sampleUsage.inputTokens);
+
+      // Refresh hitting 501 must preserve cached usage instead of wiping it to zeros.
+      mode = '501';
+      insights.add(const InsightsUsageReloadRequested());
+      await _until(insights, (s) => s.usageSlice.isLoading);
+      final after501 = await _until(insights, (s) => !s.usageSlice.isLoading);
+      expect(after501.usageSlice.hasError, isFalse);
+      expect(after501.usageSlice.hasLoaded, isTrue);
+      expect(after501.usage.runs, _sampleUsage.runs);
+      expect(after501.usage.inputTokens, _sampleUsage.inputTokens);
+    });
     testWidgets(
       'initial usage failure renders AsyncErrorCard instead of zeroed KPIs; stale refresh failure keeps KPIs + warning banner and recovers on retry',
       (tester) async {
@@ -919,6 +1260,111 @@ void main() {
         expect(
           find.byKey(const Key('shell.inspector.contextTokenBar')),
           findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'switching contextTarget to a failing target clears previous target snapshot instead of showing wrong cached data',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        final transport = _ControlledSliceTransport()
+          ..onFetchContext = (target) async {
+            if (target == 'main') return _sampleContext;
+            throw const SuperAgentApiException(500, 'ticket context failed');
+          };
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        addTearDown(() async {
+          await detail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://localhost:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await _until(conn, (s) => s.phase == HubConnectionPhase.connected);
+
+        const sampleTicket = TicketSummary(
+          id: 'T-99',
+          shortName: 't-99',
+          title: 'Context target switch ticket',
+          role: 'engineer',
+          phase: TicketPhase.working,
+        );
+
+        // Open a ticket and load 'main' context successfully first.
+        detail.add(const TicketPanelOpened('T-99'));
+        await _until(detail, (s) => s.openTicketId == 'T-99');
+
+        detail.add(const TicketContextRequested(target: 'main'));
+        await _until(
+          detail,
+          (s) => s.contextSnapshotSlice.hasLoaded && !s.loadingContext,
+        );
+        expect(detail.state.contextSnapshot?.target, 'main');
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: detail),
+            ],
+            child: _wrapThemed(
+              child: BlocBuilder<TicketDetailBloc, TicketDetailState>(
+                builder: (context, state) => ContextSnapshotView(
+                  selectedTicket: sampleTicket,
+                  contextSnapshotSlice: state.contextSnapshotSlice,
+                  contextTarget: state.contextTarget,
+                  compactingContext: state.compactingContext,
+                  isAdmin: true,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.inspector.contextTokenBar')),
+          findsOneWidget,
+        );
+
+        // Switch via segmented pill to 'ticket' (T-99) which fails ->
+        // must NOT keep main's snapshot under a stale-data warning banner.
+        await tester.tap(
+          find.byKey(const Key('shell.inspector.contextTarget.ticket')),
+        );
+        final failed = await _until(
+          detail,
+          (s) => s.contextSnapshotSlice.hasError && !s.loadingContext,
+        );
+        await tester.pumpAndSettle();
+
+        expect(failed.contextTarget, 'ticket');
+        expect(failed.contextSnapshot, isNull);
+        expect(failed.contextSnapshotSlice.hasLoaded, isFalse);
+        expect(
+          find.byKey(const Key('shell.inspector.contextErrorBanner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.inspector.contextStaleError')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.inspector.contextTokenBar')),
+          findsNothing,
         );
       },
     );

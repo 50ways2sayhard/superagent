@@ -30,15 +30,6 @@ class AsyncDataSlice<T> extends Equatable {
   /// Whether this slice currently holds a non-empty error message.
   bool get hasError => error != null && error!.trim().isNotEmpty;
 
-  /// Whether the first load is in progress and no load has succeeded yet.
-  bool get isInitialLoading => isLoading && !hasLoaded;
-
-  /// Whether a background refresh is in progress over already-loaded data.
-  bool get isRefreshing => isLoading && hasLoaded;
-
-  /// Whether a refresh failed while previously loaded data is still cached.
-  bool get hasStaleError => hasError && hasLoaded;
-
   /// Transitions to a loading state, clearing any prior [error] while
   /// preserving [data] and [hasLoaded].
   AsyncDataSlice<T> loading() => AsyncDataSlice<T>(
