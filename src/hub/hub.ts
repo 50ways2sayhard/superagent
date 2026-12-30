@@ -219,6 +219,7 @@ import {
   type ProposalConfirmResult,
 } from './control/proposals.ts'
 import { createUiActionBroker } from './control/ui-actions.ts'
+import type { SharedHubDeps } from './control/hub-deps.ts'
 import {
   buildContextSnapshot,
   computeCacheStats,
@@ -3587,30 +3588,21 @@ export function openHub(opts: HubOptions): Hub {
     by: { login: string; admin: boolean },
   ) => testHookService(c, input, by.login)
 
-  const control = createControlEngine(c, {
+  const sharedDeps = {
     inspect,
-    getMainSessionModel,
-    get modelCatalog() {
-      return modelCatalog
-    },
     inspectContext,
     getAutoArchiveDays,
     listCronJobs: cronJobs,
     listSkills,
     readSkillFile,
     probeRuntimes: c.executor.probeRuntimes ? probeRuntimes : undefined,
-    uiActions,
-    proposals,
     setProjects,
     setRoles,
     setProfiles: c.executor.updateProfiles || opts.onProfilesChanged ? setProfiles : undefined,
-    get setMainSessionModel() {
-      return c.mainSession.setModel ? setMainSessionModel : undefined
-    },
     setAutoArchiveDays,
     setPaused: pause,
     reloadSkills: c.executor.reloadSkills ? reloadSkills : undefined,
-    kick: () => kick(),
+    kick,
     saveCronJob,
     deleteCronJob,
     runCronJobNow,
@@ -3621,8 +3613,8 @@ export function openHub(opts: HubOptions): Hub {
     listHookRuns: listHookRunsFn,
     readHookRunLog: readHookRunLogFn,
     retryHookRun: retryHookRunFn,
-    saveIntegration: (by, cfg, saveOpts) => saveIntegration(by, cfg, saveOpts),
-    deleteIntegration: async (by, id) => (await deleteIntegration(by, id, { force: true })).ok,
+    saveIntegration,
+    deleteIntegration,
     stopTicket: stop,
     retryTicket: retry,
     closeTicket: close,
@@ -3679,6 +3671,19 @@ export function openHub(opts: HubOptions): Hub {
     ) => exportPlanToProjectFile(c, planRef, by, pOpts),
     retryHealthItem,
     dismissHealthItem,
+  } satisfies Omit<SharedHubDeps, 'modelCatalog' | 'setMainSessionModel'>
+
+  const control = createControlEngine(c, {
+    ...sharedDeps,
+    getMainSessionModel,
+    get modelCatalog() {
+      return modelCatalog
+    },
+    get setMainSessionModel() {
+      return c.mainSession.setModel ? setMainSessionModel : undefined
+    },
+    uiActions,
+    proposals,
   })
 
   const getControlConfirmMode = (): ControlConfirmMode => proposals.getConfirmMode()
@@ -4019,6 +4024,7 @@ export function openHub(opts: HubOptions): Hub {
   const queries = createClientApiQueries(db, () => c.projects, now)
 
   const clientDeps = {
+    ...sharedDeps,
     get buildInfo() {
       return buildInfo
     },
@@ -4026,7 +4032,6 @@ export function openHub(opts: HubOptions): Hub {
     queries,
     now,
     users,
-    inspect,
     ensureClientSource(
       factory: (deliverFn: (thread: string, body: string) => void) => Source<any>,
     ) {
@@ -4051,19 +4056,13 @@ export function openHub(opts: HubOptions): Hub {
     get modelCatalog() {
       return modelCatalog
     },
-    setRoles,
-    setProfiles: c.executor.updateProfiles || opts.onProfilesChanged ? setProfiles : undefined,
-    setProjects,
     get setMainSessionModel() {
       return c.mainSession.setModel ? setMainSessionModel : undefined
     },
     activateMainSession: opts.onActivateMainSession ? activateMainSession : undefined,
-    inspectContext,
     get compactMainSession() {
       return c.mainSession.compact ? compactMainSession : undefined
     },
-    getAutoArchiveDays,
-    setAutoArchiveDays,
     getControlConfirmMode,
     setControlConfirmMode,
     listProposals: (pOpts?: { status?: ControlProposalStatus; actor?: string; limit?: number }) =>
@@ -4113,10 +4112,6 @@ export function openHub(opts: HubOptions): Hub {
       by: { login: string; admin: boolean }
       reason?: string
     }) => clearSnooze(c, args),
-    listCronJobs: cronJobs,
-    saveCronJob,
-    deleteCronJob,
-    runCronJobNow,
     listIntegrations,
     integrationDrivers,
     installedPlugins,
@@ -4132,20 +4127,12 @@ export function openHub(opts: HubOptions): Hub {
     completeIntegrationAuth,
     handleIntegrationAuthCallback,
     logoutIntegrationAuth,
-    saveIntegration,
     saveIntegrationsBatch,
-    deleteIntegration,
     testIntegration,
     syncIntegrations,
     listWatches: listWatchesFn,
     cancelWatch: cancelWatchFn,
     notifySession: notifySessionFn,
-    listSkills,
-    readSkillFile,
-    reloadSkills: c.executor.reloadSkills ? reloadSkills : undefined,
-    probeRuntimes: c.executor.probeRuntimes ? probeRuntimes : undefined,
-    setTicketDeps,
-    startTicket,
     listPlans: (pOpts?: {
       projectId?: string
       project?: string
@@ -4167,12 +4154,6 @@ export function openHub(opts: HubOptions): Hub {
       const planId = resolvePlanId(c.db, planRef)
       return planId ? (getPlanOwner(c.db, planId) ?? null) : null
     },
-    createPlan: (input: CreatePlanInput) => createPlan(c, input),
-    updatePlan: (
-      planRef: number | string,
-      patch: UpdatePlanPatch,
-      by: { login: string; admin: boolean },
-    ) => updatePlan(c, planRef, patch, by),
     executePlan: (
       planRef: number | string,
       pOpts: {
@@ -4194,81 +4175,24 @@ export function openHub(opts: HubOptions): Hub {
       if (res.ok && res.startedTicketIds.length > 0) kick()
       return res
     },
-    acceptPlan: (
-      planRef: number | string,
-      pOpts: {
-        by: { login: string; admin: boolean }
-        skipHookIds?: string[]
-        approvedPlanHookIds?: string[]
-      },
-    ) => {
-      const res = acceptPlan(c, planRef, pOpts)
-      if (res.ok) kick()
-      return res
-    },
-    cancelPlan: (
-      planRef: number | string,
-      pOpts: {
-        stopRunningTickets?: boolean
-        reason?: string
-        by: { login: string; admin: boolean }
-        skipHookIds?: string[]
-        approvedPlanHookIds?: string[]
-      },
-    ) => {
-      const res = cancelPlan(c, planRef, pOpts)
-      if (res.ok) kick()
-      return res
-    },
-    hooksConfigurable: Boolean(opts.onHooksChanged || c.hookRunner),
-    listHooks: listHooksFn,
-    saveHook: saveHookFn,
-    deleteHook: deleteHookFn,
-    listHookRuns: listHookRunsFn,
-    readHookRunLog: readHookRunLogFn,
-    retryHookRun: retryHookRunFn,
     testHook: testHookFn,
     savePlanHook: savePlanHookFn,
     deletePlanHook: deletePlanHookFn,
     registerPlanTarget: registerPlanTargetFn,
     removePlanTarget: removePlanTargetFn,
     setPlanHookVars: setPlanHookVarsFn,
-    archivePlan: (planRef: number | string, by: { login: string; admin: boolean }) =>
-      archivePlan(c, planRef, by),
-    unarchivePlan: (planRef: number | string, by: { login: string; admin: boolean }) =>
-      unarchivePlan(c, planRef, by),
-    deletePlan: (planRef: number | string, pOpts: { by: { login: string; admin: boolean } }) =>
-      deletePlan(c, planRef, pOpts),
-    exportPlan: (
-      planRef: number | string,
-      by: { login: string; admin: boolean },
-      pOpts?: { writeToProject?: boolean },
-    ) => exportPlanToProjectFile(c, planRef, by, pOpts),
     get hasPlanSessions() {
       return Boolean(c.planSessions)
     },
     sendPlanMessage,
     planActivity,
     receive: (e: SourceEvent) => receive(c, e),
-    stopTicket: stop,
-    retryTicket: retry,
-    closeTicket: close,
-    archiveTicket: archive,
-    unarchiveTicket: unarchive,
     listCheckpoints,
     diffCheckpoint,
     rewindTicket,
-    setPaused: pause,
-    addFeedback: (ref: string, label: FeedbackLabel, by: string, note?: string) =>
-      addFeedback(c, ref, label, by, note),
     recordDecision: recordDecisionFn,
     updateDecision: updateDecisionFn,
     deleteDecision: deleteDecisionFn,
-    retryHealthItem,
-    dismissHealthItem,
-    reopenTicket: (ticketId: string, by: { login: string; admin: boolean }, thread: string) =>
-      reopenTicket(c, ticketId, by, thread),
-    kick,
     subscribeChanges,
     subscribeUiActions: uiActions.subscribe,
     auditDebugQuery(by: string, op: string, filters?: Record<string, unknown>) {
