@@ -660,46 +660,49 @@ class _RenameTerminalDialogState extends State<_RenameTerminalDialog> {
         scopesRoute: true,
         namesRoute: true,
         label: '重命名终端标签',
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SemanticHeading(
-              level: 2,
-              child: Text(
-                '重命名终端标签',
-                style: context.theme.typography.body.md.copyWith(
-                  fontWeight: FontWeight.w600,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SemanticHeading(
+                level: 2,
+                child: Text(
+                  '重命名终端标签',
+                  style: context.theme.typography.body.md.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
-            FTextField(
-              control: FTextFieldControl.managed(controller: _controller),
-              label: const Text('自定义名称'),
-              hint: '留空恢复自动命名',
-            ),
-            const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                FButton(
-                  variant: FButtonVariant.outline,
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(),
-                  child: const Text('取消'),
-                ),
-                const SizedBox(width: 8),
-                FButton(
-                  size: FButtonSizeVariant.xs,
-                  mainAxisSize: MainAxisSize.min,
-                  onPress: () => Navigator.of(context).pop(_controller.text),
-                  child: const Text('保存'),
-                ),
-              ],
-            ),
-          ],
+              const SizedBox(height: 10),
+              FTextField(
+                control: FTextFieldControl.managed(controller: _controller),
+                label: const Text('自定义名称'),
+                hint: '留空恢复自动命名',
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  FButton(
+                    variant: FButtonVariant.outline,
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => Navigator.of(context).pop(),
+                    child: const Text('取消'),
+                  ),
+                  const SizedBox(width: 8),
+                  FButton(
+                    size: FButtonSizeVariant.xs,
+                    mainAxisSize: MainAxisSize.min,
+                    onPress: () => Navigator.of(context).pop(_controller.text),
+                    child: const Text('保存'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

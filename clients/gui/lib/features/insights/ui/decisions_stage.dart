@@ -1104,6 +1104,7 @@ class _PromoteMemoryDialogBodyState extends State<_PromoteMemoryDialogBody> {
     return KeyedSubtree(
       key: Key('shell.memories.promoteDialog.${widget.memory.id}'),
       child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

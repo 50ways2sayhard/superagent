@@ -36,7 +36,6 @@ import 'chrome/banners.dart';
 import 'dialogs/keyboard_shortcuts_dialog.dart';
 import 'dialogs/quick_search_overlay.dart';
 import '../../../core/widgets/action_feedback.dart';
-import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/modal_overlay_shell.dart';
 import '../../../core/platform/shortcut_platform.dart';
 import 'dock/right_dock_pane.dart';
@@ -1863,6 +1862,13 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
   Widget build(BuildContext context) {
     final active = _hovered || _dragging || _focused;
     final tokens = context.visualTokens;
+    final indicatorColor = _focused
+        ? tokens.borderFocus
+        : _dragging
+        ? Color.lerp(tokens.borderSubtle, tokens.borderFocus, 0.35)!
+        : _hovered
+        ? tokens.borderSubtle
+        : Colors.transparent;
     final step = _PaneResizeHandle._kArrowStep;
     final shiftStep = _PaneResizeHandle._kShiftArrowStep;
     final canNarrow = widget.currentWidth > widget.minWidth + 0.5;
@@ -1976,7 +1982,7 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
             ),
           },
           child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
+            behavior: HitTestBehavior.opaque,
             onTap: controller.toggle,
             onHorizontalDragStart: (_) {
               controller.hide();
@@ -1989,13 +1995,17 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
             },
             onHorizontalDragEnd: (_) => _finishDrag(),
             onHorizontalDragCancel: _finishDrag,
-            child: MinTargetBox(
+            // The enclosing Positioned already fixes the 24px pointer target
+            // width; loosen constraints via Center so the visual hairline does
+            // not stretch to the full 24px hit strip.
+            child: Center(
               child: AnimatedContainer(
+                key: Key('${widget.menuKeyPrefix}.indicator'),
                 duration: const Duration(milliseconds: 120),
                 width: _focused ? 3 : (active ? 2 : 0),
                 height: double.infinity,
                 decoration: BoxDecoration(
-                  color: active ? tokens.borderFocus : Colors.transparent,
+                  color: indicatorColor,
                   borderRadius: _focused
                       ? BorderRadius.circular(1.5)
                       : BorderRadius.zero,

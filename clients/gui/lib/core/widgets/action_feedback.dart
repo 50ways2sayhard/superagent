@@ -77,6 +77,7 @@ class _ConfirmActionDialogBody extends StatelessWidget {
       child: KeyedSubtree(
         key: const Key('shell.confirmDialog'),
         child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
