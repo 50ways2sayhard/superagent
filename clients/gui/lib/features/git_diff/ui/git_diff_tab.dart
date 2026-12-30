@@ -29,6 +29,7 @@ import '../../plans/state/plans_bloc.dart';
 import '../../shell/state/right_dock_cubit.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../shell/ui/dialogs/directory_picker_dialog.dart';
+import '../../tickets/state/ticket_board_cubit.dart';
 import '../../tickets/state/ticket_detail_bloc.dart';
 import '../state/diff_parser.dart';
 import '../state/git_diff_cubit.dart';
@@ -593,6 +594,55 @@ class _GitDiffTabState extends State<GitDiffTab> {
     );
   }
 
+  String? _resolveActiveTicketId(GitDiffState state) {
+    final targetTicketId = (state.ticketId ?? widget.tab.diffTicketId)?.trim();
+    if (targetTicketId != null && targetTicketId.isNotEmpty) {
+      return targetTicketId;
+    }
+    try {
+      final openId = context
+          .read<TicketDetailBloc>()
+          .state
+          .openTicketId
+          ?.trim();
+      if (openId != null && openId.isNotEmpty) return openId;
+    } catch (_) {
+      // Isolated widget tests may not mount TicketDetailBloc.
+    }
+    return null;
+  }
+
+  int _resolveOpenTodoCount(BuildContext context, String? ticketId) {
+    if (ticketId == null || ticketId.isEmpty) return 0;
+    TicketDetailState? detailState;
+    try {
+      detailState = context.watch<TicketDetailBloc>().state;
+    } catch (_) {
+      detailState = null;
+    }
+    if (detailState != null &&
+        detailState.openTicketId == ticketId &&
+        detailState.todosLoaded) {
+      return detailState.openTodoCount;
+    }
+    TicketBoardState? boardState;
+    try {
+      boardState = context.watch<TicketBoardCubit>().state;
+    } catch (_) {
+      boardState = null;
+    }
+    return boardState?.byId(ticketId)?.openTodoCount ?? 0;
+  }
+
+  void _handleOpenTodos(String ticketId) {
+    try {
+      context.read<TicketDetailBloc>().add(TicketPanelOpened(ticketId));
+    } catch (_) {}
+    try {
+      context.read<RightDockCubit>().openTicketTab(ticketId, activate: true);
+    } catch (_) {}
+  }
+
   Future<void> _handleMergePr(GitDiffState state) async {
     final pr = state.prStatus?.pr;
     if (pr == null) return;
@@ -602,6 +652,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
       prNumber: pr.number,
       method: input.method,
       deleteBranch: input.deleteBranch,
+      ticketId: _resolveActiveTicketId(state),
     );
   }
 
@@ -1070,42 +1121,62 @@ class _GitDiffTabState extends State<GitDiffTab> {
                           _buildCompareBar(context, state, activeEntry),
                         if (state.status?.isGitRepo == true &&
                             activeEntry != null)
-                          GitPrActionBar(
-                            status: state.status!,
-                            prStatus: state.prStatus,
-                            prLoading: state.prLoading,
-                            prError: state.prError,
-                            mutationBusy: state.mutationBusy,
-                            mutationError: state.mutationError,
-                            mutationNotice: state.mutationNotice,
-                            canMutate: isAdmin,
-                            isDetachedHead: state.isDetachedHead,
-                            isCrossBranchReadOnly:
-                                activeEntry.isCrossBranchReadOnly,
-                            compareSpecLabel: activeEntry.diffContextLabel,
-                            externalPrUrl: activeEntry.target.prUrl,
-                            workingTreeDirty:
-                                state.status?.workingTreeDirty == true,
-                            onCommitOrPush: () =>
-                                unawaited(_handleCommitOrPush(state)),
-                            onCreatePr: () => unawaited(_handleCreatePr(state)),
-                            onOpenPr: () {
-                              final url = state.prStatus?.pr?.url;
-                              if (url != null && url.isNotEmpty) {
-                                unawaited(_openExternalUrl(url));
-                              }
+                          Builder(
+                            builder: (ctx) {
+                              final activeTicketId = _resolveActiveTicketId(
+                                state,
+                              );
+                              final openTodoCount = _resolveOpenTodoCount(
+                                ctx,
+                                activeTicketId,
+                              );
+                              return GitPrActionBar(
+                                status: state.status!,
+                                prStatus: state.prStatus,
+                                prLoading: state.prLoading,
+                                prError: state.prError,
+                                mutationBusy: state.mutationBusy,
+                                mutationError: state.mutationError,
+                                mutationNotice: state.mutationNotice,
+                                canMutate: isAdmin,
+                                isDetachedHead: state.isDetachedHead,
+                                isCrossBranchReadOnly:
+                                    activeEntry.isCrossBranchReadOnly,
+                                compareSpecLabel: activeEntry.diffContextLabel,
+                                externalPrUrl: activeEntry.target.prUrl,
+                                workingTreeDirty:
+                                    state.status?.workingTreeDirty == true,
+                                openTodoCount: openTodoCount,
+                                onCommitOrPush: () =>
+                                    unawaited(_handleCommitOrPush(state)),
+                                onCreatePr: () =>
+                                    unawaited(_handleCreatePr(state)),
+                                onOpenPr: () {
+                                  final url = state.prStatus?.pr?.url;
+                                  if (url != null && url.isNotEmpty) {
+                                    unawaited(_openExternalUrl(url));
+                                  }
+                                },
+                                onOpenExternalPr:
+                                    activeEntry.target.prUrl != null &&
+                                        activeEntry.target.prUrl!.isNotEmpty
+                                    ? () => unawaited(
+                                        _openExternalUrl(
+                                          activeEntry.target.prUrl!,
+                                        ),
+                                      )
+                                    : null,
+                                onOpenTodos: activeTicketId != null
+                                    ? () => _handleOpenTodos(activeTicketId)
+                                    : null,
+                                onFixChecks: () =>
+                                    unawaited(_handleFixChecks(state)),
+                                onMergePr: () =>
+                                    unawaited(_handleMergePr(state)),
+                                onDismissFeedback:
+                                    _cubit.dismissMutationFeedback,
+                              );
                             },
-                            onOpenExternalPr:
-                                activeEntry.target.prUrl != null &&
-                                    activeEntry.target.prUrl!.isNotEmpty
-                                ? () => unawaited(
-                                    _openExternalUrl(activeEntry.target.prUrl!),
-                                  )
-                                : null,
-                            onFixChecks: () =>
-                                unawaited(_handleFixChecks(state)),
-                            onMergePr: () => unawaited(_handleMergePr(state)),
-                            onDismissFeedback: _cubit.dismissMutationFeedback,
                           ),
                         Expanded(
                           child: _buildBody(

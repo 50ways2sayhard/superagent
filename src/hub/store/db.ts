@@ -202,6 +202,19 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 CREATE INDEX IF NOT EXISTS activity_ticket ON activity (ticket_id, id);
 CREATE INDEX IF NOT EXISTS activity_assignment ON activity (assignment_id, id);
+CREATE TABLE IF NOT EXISTS ticket_todo (
+  id TEXT PRIMARY KEY,
+  ticket_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  source TEXT NOT NULL DEFAULT 'user',
+  active_form TEXT,
+  user_checked INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ticket_todo_ticket ON ticket_todo (ticket_id, sort_order, created_at, id);
 CREATE TABLE IF NOT EXISTS effect (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,

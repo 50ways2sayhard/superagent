@@ -1665,12 +1665,14 @@ class GitDiffCubit extends Cubit<GitDiffState> {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   }) => _runMutation((fs, root) async {
     final res = await fs.prMerge(
       path: root,
       prNumber: prNumber,
       method: method,
       deleteBranch: deleteBranch,
+      ticketId: ticketId,
     );
     return res.message.isNotEmpty ? res.message : '已合并 PR';
   }, fallbackErrorPrefix: () => '合并 PR 失败');

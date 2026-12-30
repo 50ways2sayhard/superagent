@@ -64,6 +64,8 @@ import {
   type ProfileInfo,
   type RuntimeProbeResult,
   type SkillFileContent,
+  type TicketTodoItem,
+  type TicketTodoStatus,
 } from '../protocol/assignment.ts'
 import type {
   HookConfig,
@@ -92,6 +94,15 @@ import {
   listAssignmentsForTicket,
 } from './repos/assignments.ts'
 import { insertCliMessage } from './repos/conversations.ts'
+import {
+  countTicketTodos,
+  createTicketTodo as createTicketTodoRecord,
+  deleteTicketTodo as deleteTicketTodoRecord,
+  listTicketTodos as listTicketTodoRecords,
+  MAX_TICKET_TODOS,
+  toggleTicketTodo as toggleTicketTodoRecord,
+  updateTicketTodo as updateTicketTodoRecord,
+} from './repos/todos.ts'
 import {
   dismissDeadEffect,
   dismissDeadOutbox,
@@ -785,6 +796,70 @@ export interface Hub extends Inspector {
     ticketId: string,
     by: { login: string; admin: boolean },
   ): { ok: true; started: boolean } | { ok: false; status: number; error: string }
+  listTicketTodos(
+    ticketId: string,
+    by: { login: string; admin: boolean; scope?: UserScope },
+  ):
+    | { ok: true; ticketId: string; todos: TicketTodoItem[]; openCount: number; totalCount: number }
+    | { ok: false; status: number; error: string; code?: string }
+  createTicketTodo(
+    ticketId: string,
+    input: { content: string; status?: TicketTodoStatus },
+    by: { login: string; admin: boolean },
+  ):
+    | {
+        ok: true
+        ticketId: string
+        todo: TicketTodoItem
+        todos: TicketTodoItem[]
+        openCount: number
+        totalCount: number
+      }
+    | { ok: false; status: number; error: string; code?: string }
+  updateTicketTodo(
+    ticketId: string,
+    todoId: string,
+    patch: { content?: string; status?: TicketTodoStatus },
+    by: { login: string; admin: boolean },
+  ):
+    | {
+        ok: true
+        ticketId: string
+        todo: TicketTodoItem
+        todos: TicketTodoItem[]
+        openCount: number
+        totalCount: number
+      }
+    | { ok: false; status: number; error: string; code?: string }
+  toggleTicketTodo(
+    ticketId: string,
+    todoId: string,
+    completed: boolean | undefined,
+    by: { login: string; admin: boolean },
+  ):
+    | {
+        ok: true
+        ticketId: string
+        todo: TicketTodoItem
+        todos: TicketTodoItem[]
+        openCount: number
+        totalCount: number
+      }
+    | { ok: false; status: number; error: string; code?: string }
+  deleteTicketTodo(
+    ticketId: string,
+    todoId: string,
+    by: { login: string; admin: boolean },
+  ):
+    | {
+        ok: true
+        ticketId: string
+        deleted: boolean
+        todos: TicketTodoItem[]
+        openCount: number
+        totalCount: number
+      }
+    | { ok: false; status: number; error: string; code?: string }
   listPlans(opts?: {
     projectId?: string
     project?: string
@@ -3487,6 +3562,185 @@ export function openHub(opts: HubOptions): Hub {
     return res
   }
 
+  const authorizeTicketTodoAccess = (
+    ticketId: string,
+    by: { login: string; admin: boolean; scope?: UserScope },
+    opts?: { readOnly?: boolean },
+  ): { ok: true } | { ok: false; status: number; error: string } => {
+    if (!queries.ticketExists(ticketId)) {
+      return { ok: false, status: 404, error: 'no such ticket' }
+    }
+    if (by.admin || (opts?.readOnly && by.scope === 'readonly_debug')) {
+      return { ok: true }
+    }
+    const initiator = queries.listTicketInitiatorsByIds([ticketId]).get(ticketId)
+    if (initiator && initiator !== by.login) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'only the person who asked or an admin can access ticket todos',
+      }
+    }
+    return { ok: true }
+  }
+
+  const listTicketTodosFn = (
+    ticketId: string,
+    by: { login: string; admin: boolean; scope?: UserScope },
+  ) => {
+    const auth = authorizeTicketTodoAccess(ticketId, by, { readOnly: true })
+    if (!auth.ok) return auth
+    const todos = listTicketTodoRecords(db, ticketId)
+    const counts = countTicketTodos(db, ticketId)
+    return { ok: true as const, ticketId, todos, openCount: counts.open, totalCount: counts.total }
+  }
+
+  const createTicketTodoFn = (
+    ticketId: string,
+    input: { content: string; status?: TicketTodoStatus },
+    by: { login: string; admin: boolean },
+  ) => {
+    const auth = authorizeTicketTodoAccess(ticketId, by)
+    if (!auth.ok) return auth
+    const out = tx(db, () => {
+      const created = createTicketTodoRecord(db, {
+        ticketId,
+        content: input.content,
+        status: input.status,
+        source: 'user',
+        now: now(),
+      })
+      if (!created.ok) return created
+      const todos = listTicketTodoRecords(db, ticketId)
+      const counts = countTicketTodos(db, ticketId)
+      return { ok: true as const, todo: created.todo, todos, counts }
+    })
+    if (!out.ok) {
+      if (out.code === 'TODO_LIMIT_EXCEEDED') {
+        return {
+          ok: false as const,
+          status: 400,
+          code: 'TODO_LIMIT_EXCEEDED',
+          error: `workspace checklist is capped at ${MAX_TICKET_TODOS} items`,
+        }
+      }
+      return { ok: false as const, status: 400, error: 'content is required' }
+    }
+    notifyChange({ kind: 'ticket.todos', ticketId })
+    notifyChange({ kind: 'ticket', ticketId })
+    return {
+      ok: true as const,
+      ticketId,
+      todo: out.todo,
+      todos: out.todos,
+      openCount: out.counts.open,
+      totalCount: out.counts.total,
+    }
+  }
+
+  const updateTicketTodoFn = (
+    ticketId: string,
+    todoId: string,
+    patch: { content?: string; status?: TicketTodoStatus },
+    by: { login: string; admin: boolean },
+  ) => {
+    const auth = authorizeTicketTodoAccess(ticketId, by)
+    if (!auth.ok) return auth
+    const out = tx(db, () => {
+      const updated = updateTicketTodoRecord(db, {
+        ticketId,
+        todoId,
+        ...(patch.content !== undefined ? { content: patch.content } : {}),
+        ...(patch.status !== undefined ? { status: patch.status, userToggled: true } : {}),
+        now: now(),
+      })
+      if (!updated.ok) return updated
+      const todos = listTicketTodoRecords(db, ticketId)
+      const counts = countTicketTodos(db, ticketId)
+      return { ok: true as const, todo: updated.todo, todos, counts }
+    })
+    if (!out.ok) {
+      if (out.code === 'NOT_FOUND') {
+        return { ok: false as const, status: 404, error: 'no such todo item' }
+      }
+      return { ok: false as const, status: 400, error: 'content must be a non-empty string' }
+    }
+    notifyChange({ kind: 'ticket.todos', ticketId })
+    notifyChange({ kind: 'ticket', ticketId })
+    return {
+      ok: true as const,
+      ticketId,
+      todo: out.todo,
+      todos: out.todos,
+      openCount: out.counts.open,
+      totalCount: out.counts.total,
+    }
+  }
+
+  const toggleTicketTodoFn = (
+    ticketId: string,
+    todoId: string,
+    completed: boolean | undefined,
+    by: { login: string; admin: boolean },
+  ) => {
+    const auth = authorizeTicketTodoAccess(ticketId, by)
+    if (!auth.ok) return auth
+    const out = tx(db, () => {
+      const toggled = toggleTicketTodoRecord(db, {
+        ticketId,
+        todoId,
+        completed,
+        now: now(),
+      })
+      if (!toggled.ok) return toggled
+      const todos = listTicketTodoRecords(db, ticketId)
+      const counts = countTicketTodos(db, ticketId)
+      return { ok: true as const, todo: toggled.todo, todos, counts }
+    })
+    if (!out.ok) {
+      return { ok: false as const, status: 404, error: 'no such todo item' }
+    }
+    notifyChange({ kind: 'ticket.todos', ticketId })
+    notifyChange({ kind: 'ticket', ticketId })
+    return {
+      ok: true as const,
+      ticketId,
+      todo: out.todo,
+      todos: out.todos,
+      openCount: out.counts.open,
+      totalCount: out.counts.total,
+    }
+  }
+
+  const deleteTicketTodoFn = (
+    ticketId: string,
+    todoId: string,
+    by: { login: string; admin: boolean },
+  ) => {
+    const auth = authorizeTicketTodoAccess(ticketId, by)
+    if (!auth.ok) return auth
+    const out = tx(db, () => {
+      const deleted = deleteTicketTodoRecord(db, ticketId, todoId)
+      if (!deleted) return { ok: false as const }
+      const todos = listTicketTodoRecords(db, ticketId)
+      const counts = countTicketTodos(db, ticketId)
+      return { ok: true as const, todos, counts }
+    })
+    if (!out.ok) {
+      return { ok: false as const, status: 404, error: 'no such todo item' }
+    }
+    notifyChange({ kind: 'ticket.todos', ticketId })
+    notifyChange({ kind: 'ticket', ticketId })
+    return {
+      ok: true as const,
+      ticketId,
+      deleted: true,
+      todos: out.todos,
+      openCount: out.counts.open,
+      totalCount: out.counts.total,
+    }
+  }
+
   const uiActions = createUiActionBroker(now)
   const proposals = createProposalStore(c)
 
@@ -4230,6 +4484,11 @@ export function openHub(opts: HubOptions): Hub {
     listCheckpoints,
     diffCheckpoint,
     rewindTicket,
+    listTicketTodos: listTicketTodosFn,
+    createTicketTodo: createTicketTodoFn,
+    updateTicketTodo: updateTicketTodoFn,
+    toggleTicketTodo: toggleTicketTodoFn,
+    deleteTicketTodo: deleteTicketTodoFn,
     recordDecision: recordDecisionFn,
     updateDecision: updateDecisionFn,
     deleteDecision: deleteDecisionFn,
@@ -4343,6 +4602,11 @@ export function openHub(opts: HubOptions): Hub {
     probeRuntimes,
     setTicketDeps,
     startTicket,
+    listTicketTodos: listTicketTodosFn,
+    createTicketTodo: createTicketTodoFn,
+    updateTicketTodo: updateTicketTodoFn,
+    toggleTicketTodo: toggleTicketTodoFn,
+    deleteTicketTodo: deleteTicketTodoFn,
     listPlans: clientDeps.listPlans,
     getPlan: clientDeps.getPlan,
     getPlanOwner: clientDeps.getPlanOwner,

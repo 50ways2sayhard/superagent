@@ -28,6 +28,7 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/status_indicators.dart';
 import 'checkpoint_rewind_dialog.dart';
 import 'ticket_session_progress.dart';
+import 'workspace_todo_checklist.dart';
 
 /// Right-panel Task Detail view: conclusive conversation, status actions,
 /// live worker preview linking to the `执行过程` tab, and task composer.
@@ -499,6 +500,32 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
             ),
           ),
         ),
+        WorkspaceTodoChecklist(
+          key: Key('shell.rightPanel.todoChecklist.${t.id}'),
+          ticketId: t.id,
+          todos: detail.todos,
+          mutating: detail.todosMutating,
+          error: detail.todosError,
+          initiallyExpanded: detail.todos.isNotEmpty,
+          readOnly: t.phase.isArchived,
+          onCreate: (content) => context.read<TicketDetailBloc>().add(
+            TicketTodoCreateRequested(ticketId: t.id, content: content),
+          ),
+          onUpdateContent: (id, content) =>
+              context.read<TicketDetailBloc>().add(
+                TicketTodoUpdateRequested(
+                  ticketId: t.id,
+                  id: id,
+                  content: content,
+                ),
+              ),
+          onToggle: (id) => context.read<TicketDetailBloc>().add(
+            TicketTodoToggleRequested(ticketId: t.id, id: id),
+          ),
+          onDelete: (id) => context.read<TicketDetailBloc>().add(
+            TicketTodoDeleteRequested(ticketId: t.id, id: id),
+          ),
+        ),
         Expanded(
           child: ConversationPane<ConversationItemView>(
             coordinator: _scrollCoordinator,
@@ -935,19 +962,10 @@ class _LiveProgressPreviewCard extends StatelessWidget {
     required this.onOpenFull,
   });
 
-  List<TodoProgressItem> _latestTodos() {
-    for (var i = activities.length - 1; i >= 0; i--) {
-      final todos = activities[i].meta?.todos;
-      if (todos != null && todos.isNotEmpty) return todos;
-    }
-    return const [];
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final todos = _latestTodos();
     final visible = _visibleSteps(activities);
     final tail = visible.length <= _maxSteps
         ? visible
@@ -987,44 +1005,6 @@ class _LiveProgressPreviewCard extends StatelessWidget {
               ),
             ],
           ),
-          if (todos.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            () {
-              final done = todos.where((t) => t.isCompleted).length;
-              final total = todos.length;
-              return Row(
-                children: [
-                  Text(
-                    '进度 $done/$total',
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.textSecondary,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                        AppVisualTokens.radiusFull,
-                      ),
-                      child: FDeterminateProgress(
-                        value: total == 0 ? 0.0 : done / total,
-                        style: .delta(
-                          constraints: const .tightFor(height: 3.5),
-                          trackDecoration: .shapeDelta(color: tokens.hairline),
-                          fillDecoration: .shapeDelta(
-                            color: theme.colors.primary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            }(),
-          ],
           if (tail.isNotEmpty) ...[
             const SizedBox(height: 6),
             for (final (idx, act) in tail.indexed)
