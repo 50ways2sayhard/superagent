@@ -46,10 +46,10 @@ class ReviewCommentDraft extends Equatable {
     return '';
   }
 
-  ReviewCommentDraft copyWith({String? body}) {
+  ReviewCommentDraft copyWith({String? targetKey, String? body}) {
     return ReviewCommentDraft(
       id: id,
-      targetKey: targetKey,
+      targetKey: targetKey ?? this.targetKey,
       repoLabel: repoLabel,
       repoPath: repoPath,
       diffContextLabel: diffContextLabel,
@@ -196,6 +196,11 @@ String formatReviewBatchMessage(List<ReviewCommentDraft> drafts) {
 }
 
 enum DiffReviewTargetKind { plan, ticket, workbench }
+
+/// Distinguishes prompts dispatched from the Git Diff tab so shell confirmation
+/// toasts reflect whether the user submitted code review comments or requested
+/// a CI check repair.
+enum DiffPromptKind { reviewBatch, ciFixRequest }
 
 /// Resolved destination for submitting batched inline review comments from a
 /// Git Diff tab.
