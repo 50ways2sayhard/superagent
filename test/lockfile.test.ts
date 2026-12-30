@@ -33,8 +33,108 @@ interface PubspecLock {
   packages?: Record<string, PubspecLockEntry>
 }
 
+interface DependabotGroup {
+  patterns?: unknown
+  'update-types'?: unknown
+}
+
+interface DependabotUpdate {
+  'package-ecosystem'?: unknown
+  directory?: unknown
+  schedule?: { interval?: unknown } | null
+  'open-pull-requests-limit'?: unknown
+  groups?: Record<string, DependabotGroup> | null
+}
+
+interface DependabotConfig {
+  version?: unknown
+  updates?: DependabotUpdate[]
+}
+
 const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
 const PUBSPEC_DEPENDENCY_SECTIONS = ['dependencies', 'dev_dependencies'] as const
+
+function validateDependabotConfig(dependabotContent: string): void {
+  const config = parseYaml(dependabotContent) as DependabotConfig | null
+
+  assert.ok(config && typeof config === 'object', '.github/dependabot.yml must be a YAML object')
+  assert.equal(config.version, 2, '.github/dependabot.yml must specify version: 2')
+  assert.ok(Array.isArray(config.updates), '.github/dependabot.yml must define an updates list')
+
+  const requiredEntries = [
+    {
+      ecosystem: 'github-actions',
+      directory: '/',
+      requireBoundedPrLimit: false,
+      requireMinorPatchGrouping: false,
+    },
+    {
+      ecosystem: 'npm',
+      directory: '/',
+      requireBoundedPrLimit: true,
+      requireMinorPatchGrouping: true,
+    },
+    {
+      ecosystem: 'pub',
+      directory: '/clients/gui',
+      requireBoundedPrLimit: true,
+      requireMinorPatchGrouping: true,
+    },
+  ] as const
+
+  const updates: DependabotUpdate[] = config.updates
+
+  for (const required of requiredEntries) {
+    const entry: DependabotUpdate | undefined = updates.find(
+      (item) =>
+        item?.['package-ecosystem'] === required.ecosystem &&
+        item?.directory === required.directory,
+    )
+    assert.ok(
+      entry,
+      `.github/dependabot.yml must configure package-ecosystem "${required.ecosystem}" at directory "${required.directory}"`,
+    )
+    assert.equal(
+      entry.schedule?.interval,
+      'weekly',
+      `.github/dependabot.yml "${required.ecosystem}" entry must use a weekly schedule`,
+    )
+
+    if (required.requireBoundedPrLimit) {
+      const limit = entry['open-pull-requests-limit']
+      assert.ok(
+        typeof limit === 'number' && Number.isSafeInteger(limit) && limit >= 1 && limit <= 10,
+        `.github/dependabot.yml "${required.ecosystem}" entry must set a bounded open-pull-requests-limit (1-10)`,
+      )
+    }
+
+    const groups: DependabotGroup[] =
+      entry.groups && typeof entry.groups === 'object' ? Object.values(entry.groups) : []
+    assert.ok(
+      groups.length > 0,
+      `.github/dependabot.yml "${required.ecosystem}" entry must define at least one dependency group`,
+    )
+
+    const hasWildcardGroup = groups.some((group) => {
+      const patterns = Array.isArray(group?.patterns) ? group.patterns : []
+      if (!patterns.includes('*')) return false
+      if (!required.requireMinorPatchGrouping) return true
+      const updateTypes = Array.isArray(group?.['update-types']) ? group['update-types'] : []
+      return (
+        updateTypes.includes('minor') &&
+        updateTypes.includes('patch') &&
+        !updateTypes.includes('major')
+      )
+    })
+
+    assert.ok(
+      hasWildcardGroup,
+      required.requireMinorPatchGrouping
+        ? `.github/dependabot.yml "${required.ecosystem}" entry must group wildcard minor/patch updates while keeping major upgrades separate`
+        : `.github/dependabot.yml "${required.ecosystem}" entry must group wildcard updates`,
+    )
+  }
+}
 
 function validateFlutterLockfile(pubspecContent: string, lockfileContent: string): void {
   const pubspec = parseYaml(pubspecContent) as Pubspec | null
@@ -150,5 +250,81 @@ packages:
   assert.throws(
     () => validateFlutterLockfile(pubspecContent, lockfileContent),
     /missing dev_dependencies.*bloc_test.*PUB_HOSTED_URL=https:\/\/pub\.dev npm run gui:pub-get/,
+  )
+})
+
+test('.github/dependabot.yml covers github-actions, npm, and pub with weekly grouping and bounded PR limits', () => {
+  const dependabotContent = readFileSync(resolve(ROOT, '.github/dependabot.yml'), 'utf8')
+  validateDependabotConfig(dependabotContent)
+})
+
+test('validateDependabotConfig fails when an ecosystem entry is missing or unbounded', () => {
+  const missingPubConfig = `
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+`
+  assert.throws(
+    () => validateDependabotConfig(missingPubConfig),
+    /package-ecosystem "pub" at directory "\/clients\/gui"/,
+  )
+
+  const unboundedNpmConfig = `
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "pub"
+    directory: "/clients/gui"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      pub-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+`
+  assert.throws(
+    () => validateDependabotConfig(unboundedNpmConfig),
+    /"npm" entry must set a bounded open-pull-requests-limit/,
   )
 })
