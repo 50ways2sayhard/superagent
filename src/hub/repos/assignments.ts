@@ -1287,6 +1287,19 @@ function isSqlLikeAsciiSafe(value: string): boolean {
   return /^[\x20-\x7e]+$/.test(value)
 }
 
+export function canPushDeliverableQueryPreFilter(
+  query?: string,
+  queryProjectIds?: readonly string[],
+): boolean {
+  const trimmedQuery = query !== undefined ? query.trim() : ''
+  if (trimmedQuery.length === 0 || !isSqlLikeAsciiSafe(trimmedQuery)) return false
+  if (queryProjectIds && queryProjectIds.length > 0) {
+    const uniqueCount = new Set(queryProjectIds.map((id) => id.trim()).filter(Boolean)).size
+    if (uniqueCount > 500) return false
+  }
+  return true
+}
+
 function buildDeliverableKindsSqlClause(kinds: readonly string[]): string | null {
   const unique = [...new Set(kinds.filter((k) => REPORT_PRODUCIBLE_DELIVERABLE_KINDS.has(k)))]
   if (unique.length === 0) return null
@@ -1350,10 +1363,7 @@ export function listDeliverableReportRows(
   const uniqueQueryProjectIds = filter.queryProjectIds
     ? [...new Set(filter.queryProjectIds.map((id) => id.trim()).filter(Boolean))]
     : []
-  const applyQueryPreFilter =
-    trimmedQuery.length > 0 &&
-    isSqlLikeAsciiSafe(trimmedQuery) &&
-    uniqueQueryProjectIds.length <= 500
+  const applyQueryPreFilter = canPushDeliverableQueryPreFilter(trimmedQuery, uniqueQueryProjectIds)
 
   const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, hasPlanTable, applyQueryPreFilter)
   const clauses: string[] = []
@@ -1371,9 +1381,10 @@ export function listDeliverableReportRows(
     clauses.push(INITIATOR_PLACEMENT_SQL)
     params.push(trimmedInitiator)
   }
-  if (kindClause) {
-    clauses.push(kindClause)
-  }
+  // Avoid conjunctively requiring both kindClause and queryClause on the same report row:
+  // single-ticket PR inheritance and cross-ticket PR merges can match kind on one row and
+  // query on another. When query pre-filtering is active, push only the more selective
+  // queryClause (after the non-report-producible kindClause === null short-circuit above).
   if (applyQueryPreFilter) {
     const rawLike = `%${escapeLikeLiteral(trimmedQuery)}%`
     const jsonEscaped = JSON.stringify(trimmedQuery).slice(1, -1)
@@ -1398,6 +1409,8 @@ export function listDeliverableReportRows(
       params.push(...uniqueQueryProjectIds)
     }
     clauses.push(`(${queryParts.join(' OR ')})`)
+  } else if (kindClause) {
+    clauses.push(kindClause)
   }
   if (typeof filter.beforeAt === 'number' && typeof filter.beforeId === 'number') {
     clauses.push('(r.at, r.id) < (?, ?)')
@@ -1456,7 +1469,7 @@ function queryReportRowsForTickets(
   db: Db,
   statusCondition: string,
   ticketIds: string[],
-  opts?: { planId?: number; initiator?: string },
+  opts?: { planId?: number; initiator?: string; excludeReportIds?: readonly number[] },
 ): DeliverableReportRow[] {
   if (ticketIds.length === 0) return []
   const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
@@ -1474,6 +1487,13 @@ function queryReportRowsForTickets(
   if (trimmedInitiator !== undefined) {
     extraClauses.push(INITIATOR_PLACEMENT_SQL)
     extraParams.push(trimmedInitiator)
+  }
+  const uniqueExcludeReportIds = opts?.excludeReportIds
+    ? [...new Set(opts.excludeReportIds.filter((id) => Number.isInteger(id) && id > 0))]
+    : []
+  if (uniqueExcludeReportIds.length > 0 && uniqueExcludeReportIds.length <= 200) {
+    extraClauses.push(`r.id NOT IN (${uniqueExcludeReportIds.map(() => '?').join(', ')})`)
+    extraParams.push(...uniqueExcludeReportIds)
   }
   const extraWhere = extraClauses.length > 0 ? ` AND ${extraClauses.join(' AND ')}` : ''
 
@@ -1497,7 +1517,7 @@ function queryReportRowsForTickets(
 export function listDeliverableReportRowsForTickets(
   db: Db,
   ticketIds: string[],
-  opts?: { planId?: number; initiator?: string },
+  opts?: { planId?: number; initiator?: string; excludeReportIds?: readonly number[] },
 ): DeliverableReportRow[] {
   return queryReportRowsForTickets(db, DELIVERABLE_STATUS_SQL, ticketIds, opts)
 }

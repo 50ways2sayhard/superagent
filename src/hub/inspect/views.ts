@@ -22,6 +22,7 @@ import {
 import type { Candidate } from '../session/main-session.ts'
 import { findProjectByRef } from '../shared/projects.ts'
 import {
+  canPushDeliverableQueryPreFilter,
   getAssignmentStatusAndRole,
   getDeliverableReportRowById,
   getLatestAssignmentSummary,
@@ -1168,10 +1169,9 @@ function cloneDeliverableView(item: DeliverableView): DeliverableView {
 }
 
 function deliverableContentKey(item: DeliverableView): string {
-  const bodyKey =
-    item.body !== undefined
-      ? hashDeliverableBody(item.body)
-      : (deliverableBodyDigests.get(item) ?? '')
+  const bodyKey = item.body
+    ? hashDeliverableBody(item.body)
+    : (deliverableBodyDigests.get(item) ?? '')
   return `${item.ticketId}|${item.title ?? ''}|${bodyKey}|${item.links.join(',')}|${item.files?.join(',') ?? ''}`
 }
 
@@ -1982,10 +1982,13 @@ function deliverablesWithBoundedBatches(
   const pendingPrHydrationTickets = new Set<string>()
   const dirtyTicketIds = new Set<string>()
   const hasTicketPreFilter = Boolean(filter.project || filter.role)
-  const sqlQuery = filter.query
-  const sqlQueryProjectIds = resolveQueryProjectIds(c.projects, sqlQuery)
+  const rawQuery = filter.query
+  const rawQueryProjectIds = resolveQueryProjectIds(c.projects, rawQuery)
+  const hasSqlQueryPreFilter = canPushDeliverableQueryPreFilter(rawQuery, rawQueryProjectIds)
+  const sqlQuery = hasSqlQueryPreFilter ? rawQuery : undefined
+  const sqlQueryProjectIds = hasSqlQueryPreFilter ? rawQueryProjectIds : undefined
   const sqlKinds = filter.kinds && filter.kinds.size > 0 ? [...filter.kinds] : undefined
-  const hasSqlPreFilter = Boolean(sqlQuery || sqlKinds)
+  const hasSqlPreFilter = Boolean(hasSqlQueryPreFilter || sqlKinds)
   const forceIncludeTicketIds = new Set<string>()
 
   // Incremental PR merge groups (raw per-ticket DeliverableView objects stay immutable).
@@ -2524,9 +2527,28 @@ function deliverablesWithBoundedBatches(
 
     if (hasSqlPreFilter && batch.length > 0) {
       const candidateTicketIds: string[] = []
+      const candidateBatchReportIds: number[] = []
       for (const r of batch) {
         const st = ticketStates.get(r.ticketId)
-        if (!st || (!st.matchesPreFilter && !forceIncludeTicketIds.has(r.ticketId))) continue
+        if (!st) continue
+        if (!st.matchesPreFilter && !forceIncludeTicketIds.has(r.ticketId)) {
+          // When SQLite pre-filtering is combined with project/role filtering:
+          // - With a SQL query pre-filter, a non-matching project/role sibling may be the only
+          //   row returned for a shared PR whose newer sibling matches project/role.
+          // - Without a SQL query pre-filter (kind-only), mergeDeliverableInto never changes
+          //   role or an existing project, so only tickets missing project metadata under a
+          //   project-only filter can inherit a matching project from a PR sibling.
+          const canSeedCrossTicketPr =
+            hasSqlQueryPreFilter ||
+            (filter.project !== undefined &&
+              filter.role === undefined &&
+              !st.meta.project &&
+              !st.meta.projectId)
+          if (!canSeedCrossTicketPr) continue
+          forceIncludeTicketIds.add(r.ticketId)
+          dirtyTicketIds.add(r.ticketId)
+        }
+        candidateBatchReportIds.push(r.id)
         if (!hydratedTicketIds.has(r.ticketId)) {
           hydratedTicketIds.add(r.ticketId)
           pendingPrHydrationTickets.delete(r.ticketId)
@@ -2537,6 +2559,7 @@ function deliverablesWithBoundedBatches(
         const ticketRows = listDeliverableReportRowsForTickets(c.db, candidateTicketIds, {
           planId: filter.planId,
           initiator: scopedInitiator,
+          excludeReportIds: candidateBatchReportIds,
         })
         mergeRows(ticketRows)
       }
@@ -2549,7 +2572,7 @@ function deliverablesWithBoundedBatches(
       return getSortedMatches().slice(0, effectiveLimit)
     }
 
-    if (!sqlQuery && matchedItems.size >= effectiveLimit && beforeAt !== undefined) {
+    if (!rawQuery && matchedItems.size >= effectiveLimit && beforeAt !== undefined) {
       let filtered = getSortedMatches()
       if (filtered[effectiveLimit - 1].at > beforeAt) {
         while (true) {
@@ -2695,20 +2718,26 @@ function extractUnboundedPreFilteredDeliverables(
   const rows: DeliverableReportRow[] = []
   let needsSort = false
 
-  const addRows = (incoming: readonly DeliverableReportRow[]): boolean => {
+  const addRows = (
+    incoming: readonly DeliverableReportRow[],
+    markSortIfNonEmpty = true,
+  ): boolean => {
     let added = false
     for (const r of incoming) {
       if (seenReportIds.has(r.id)) continue
       seenReportIds.add(r.id)
-      if (rows.length > 0) needsSort = true
+      if (markSortIfNonEmpty && rows.length > 0) needsSort = true
       rows.push(r)
       added = true
     }
     return added
   }
 
+  addRows(candidateRows, false)
   const initialTicketIds: string[] = []
+  const candidateReportIds: number[] = []
   for (const r of candidateRows) {
+    candidateReportIds.push(r.id)
     if (!hydratedTicketIds.has(r.ticketId)) {
       hydratedTicketIds.add(r.ticketId)
       initialTicketIds.push(r.ticketId)
@@ -2719,6 +2748,7 @@ function extractUnboundedPreFilteredDeliverables(
       listDeliverableReportRowsForTickets(c.db, initialTicketIds, {
         planId: opts.planId,
         initiator: opts.initiator,
+        excludeReportIds: candidateReportIds,
       }),
     )
   }
@@ -2812,13 +2842,16 @@ function deliverablesCore(
   const omitBody = !includeBody && normalizedFilter.query === undefined
   const projectIndex = buildProjectLookupIndex(c.projects)
   const reportCache = new Map<number, CachedParsedReport>()
-  const sqlQuery = normalizedFilter.query
-  const sqlQueryProjectIds = resolveQueryProjectIds(c.projects, sqlQuery)
+  const rawQuery = normalizedFilter.query
+  const rawQueryProjectIds = resolveQueryProjectIds(c.projects, rawQuery)
+  const hasSqlQueryPreFilter = canPushDeliverableQueryPreFilter(rawQuery, rawQueryProjectIds)
+  const sqlQuery = hasSqlQueryPreFilter ? rawQuery : undefined
+  const sqlQueryProjectIds = hasSqlQueryPreFilter ? rawQueryProjectIds : undefined
   const sqlKinds =
     normalizedFilter.kinds && normalizedFilter.kinds.size > 0
       ? [...normalizedFilter.kinds]
       : undefined
-  const hasSqlPreFilter = Boolean(sqlQuery || sqlKinds)
+  const hasSqlPreFilter = Boolean(hasSqlQueryPreFilter || sqlKinds)
 
   if (filter.reportId !== undefined) {
     if (!Number.isSafeInteger(filter.reportId) || filter.reportId === 0) {
@@ -2978,7 +3011,7 @@ function deliverablesCore(
       })
       const ticketDeliverables =
         enrichmentRows.length > 0
-          ? extractDeliverablesFromRows(c, enrichmentRows, projectIndex, reportCache)
+          ? extractDeliverablesFromRows(c, enrichmentRows, projectIndex, reportCache, omitBody)
           : []
       return combineCuratedAndTicketDeliverables(rows, curatedViews, ticketDeliverables, {
         curatedHidesUntyped: false,
