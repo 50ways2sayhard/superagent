@@ -1362,7 +1362,7 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
   ) async {
     final active = _client;
     if (active == null || !state.isConnected || state.isTogglingPause) return;
-    emit(state.copyWith(isTogglingPause: true, clearError: true));
+    emit(state.copyWith(isTogglingPause: true));
     try {
       final nextPause = !state.isPaused;
       await active.setPaused(pause: nextPause, reason: event.reason);

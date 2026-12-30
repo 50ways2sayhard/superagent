@@ -1391,7 +1391,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
     Emitter<PlansState> emit,
   ) async {
     final client = _client;
-    if (client == null) return;
+    if (client == null || state.mutating) return;
     emit(state.copyWith(mutating: true));
     try {
       await client.retryHookRun(event.runId);

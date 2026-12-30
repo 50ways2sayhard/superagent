@@ -166,11 +166,62 @@ class StageSavingIndicator extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        Text(
-          label,
-          style: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
+        LiveStatusRegion(
+          label: label,
+          child: Text(
+            label,
+            style: theme.typography.body.xs.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
         ),
       ],
+    );
+  }
+}
+
+/// Compact action button that disables itself, swaps its label, and shows a
+/// decorative inline spinner while an asynchronous action is in flight.
+class InlineBusyButton extends StatelessWidget {
+  final Key? buttonKey;
+  final bool isBusy;
+  final String idleLabel;
+  final String busyLabel;
+  final VoidCallback? onPress;
+  final FButtonVariant variant;
+  final FButtonSizeVariant size;
+  final MainAxisSize mainAxisSize;
+
+  const InlineBusyButton({
+    super.key,
+    this.buttonKey,
+    required this.isBusy,
+    required this.idleLabel,
+    required this.busyLabel,
+    required this.onPress,
+    this.variant = FButtonVariant.outline,
+    this.size = FButtonSizeVariant.xs,
+    this.mainAxisSize = MainAxisSize.min,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FButton(
+      key: buttonKey,
+      variant: variant,
+      size: size,
+      mainAxisSize: mainAxisSize,
+      prefix: isBusy
+          ? const ExcludeSemantics(
+              child: SizedBox(
+                width: 12,
+                height: 12,
+                child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
+              ),
+            )
+          : null,
+      onPress: isBusy ? null : onPress,
+      child: Text(isBusy ? busyLabel : idleLabel),
     );
   }
 }

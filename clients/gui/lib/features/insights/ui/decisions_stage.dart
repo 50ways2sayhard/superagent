@@ -323,12 +323,6 @@ class _DecisionsStageState extends State<DecisionsStage> {
                         ),
                       ),
                     ),
-                    if (insights.isSaving)
-                      const StageSavingIndicator(
-                        key: Key(
-                          'shell.memories.pendingPromotions.savingIndicator',
-                        ),
-                      ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -529,7 +523,7 @@ class _DecisionsStageState extends State<DecisionsStage> {
                       variant: FButtonVariant.outline,
                       size: FButtonSizeVariant.xs,
                       mainAxisSize: MainAxisSize.min,
-                      onPress: _openMemoryEditor,
+                      onPress: insights.isSaving ? null : _openMemoryEditor,
                       child: const Text('+ 新建记忆'),
                     ),
                   )
@@ -561,7 +555,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                 variant: FButtonVariant.ghost,
                                 size: FButtonSizeVariant.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: () => _openMemoryEditor(m),
+                                onPress: insights.isSaving
+                                    ? null
+                                    : () => _openMemoryEditor(m),
                                 child: const Text('编辑'),
                               ),
                               FPopoverMenu(
@@ -586,10 +582,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                             size: 14,
                                           ),
                                           title: const Text('提炼为长期'),
-                                          onPress: () {
-                                            controller.hide();
-                                            _openPromoteDialog(m);
-                                          },
+                                          onPress: insights.isSaving
+                                              ? null
+                                              : () {
+                                                  controller.hide();
+                                                  _openPromoteDialog(m);
+                                                },
                                         ),
                                       FItem(
                                         key: Key(
@@ -601,10 +599,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                           size: 14,
                                         ),
                                         title: const Text('删除'),
-                                        onPress: () {
-                                          controller.hide();
-                                          _confirmDeleteMemory(m);
-                                        },
+                                        onPress: insights.isSaving
+                                            ? null
+                                            : () {
+                                                controller.hide();
+                                                _confirmDeleteMemory(m);
+                                              },
                                       ),
                                     ],
                                   ),
@@ -617,7 +617,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                       semanticLabel: '更多操作',
                                       variant: FButtonVariant.ghost,
                                       size: FButtonSizeVariant.xs,
-                                      onPress: controller.toggle,
+                                      onPress: insights.isSaving
+                                          ? null
+                                          : controller.toggle,
                                       child: const Icon(
                                         FLucideIcons.ellipsis,
                                         size: 15,
@@ -835,7 +837,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                 variant: FButtonVariant.ghost,
                                 size: FButtonSizeVariant.xs,
                                 mainAxisSize: MainAxisSize.min,
-                                onPress: () => _openLegacyDecisionEditor(entry),
+                                onPress: insights.isSaving
+                                    ? null
+                                    : () => _openLegacyDecisionEditor(entry),
                                 child: const Text('编辑'),
                               ),
                               FPopoverMenu(
@@ -857,10 +861,12 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                           size: 14,
                                         ),
                                         title: const Text('删除'),
-                                        onPress: () {
-                                          controller.hide();
-                                          _confirmDeleteLegacy(entry);
-                                        },
+                                        onPress: insights.isSaving
+                                            ? null
+                                            : () {
+                                                controller.hide();
+                                                _confirmDeleteLegacy(entry);
+                                              },
                                       ),
                                     ],
                                   ),
@@ -873,7 +879,9 @@ class _DecisionsStageState extends State<DecisionsStage> {
                                       semanticLabel: '更多操作',
                                       variant: FButtonVariant.ghost,
                                       size: FButtonSizeVariant.xs,
-                                      onPress: controller.toggle,
+                                      onPress: insights.isSaving
+                                          ? null
+                                          : controller.toggle,
                                       child: const Icon(
                                         FLucideIcons.ellipsis,
                                         size: 15,

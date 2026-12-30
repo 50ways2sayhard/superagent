@@ -1734,7 +1734,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     Emitter<InsightsState> emit,
   ) async {
     final active = _client;
-    if (active == null) return;
+    if (active == null || state.isSaving) return;
     emit(state.copyWith(isSaving: true, clearMemorySaveError: true));
     try {
       await active.dismissMemoryPromotion(event.id);
@@ -1749,11 +1749,19 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
           isSaving: false,
         ),
       );
-      _connection.clearError();
     } catch (e) {
       if (isClosed || !identical(_client, active)) return;
-      emit(state.copyWith(isSaving: false));
-      _connection.reportError(formatHubError(e, fallbackPrefix: '忽略提炼建议失败'));
+      final msg = formatHubError(e, fallbackPrefix: '忽略提炼建议失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          memorySaveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'memory.dismiss_promotion',
+          lastSaveTargetId: '${event.id}',
+        ),
+      );
+      _connection.reportError(msg);
     }
   }
 
@@ -1861,7 +1869,8 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     Emitter<InsightsState> emit,
   ) async {
     final active = _client;
-    if (active == null) return;
+    if (active == null || state.isSaving) return;
+    final targetId = '${event.kind}:${event.id}';
     emit(state.copyWith(isSaving: true, clearSaveError: true));
     try {
       await active.retryHealthItem(kind: event.kind, id: event.id);
@@ -1870,8 +1879,17 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
       _connection.requestHealthRefresh();
     } catch (e) {
       if (isClosed || !identical(_client, active)) return;
-      emit(state.copyWith(isSaving: false));
-      _connection.reportError(formatHubError(e, fallbackPrefix: '重试异常项失败'));
+      final msg = formatHubError(e, fallbackPrefix: '重试异常项失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'health.retry',
+          lastSaveTargetId: targetId,
+        ),
+      );
+      _connection.reportError(msg);
     }
   }
 
@@ -1879,6 +1897,7 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
     InsightsHealthItemDismissed event,
     Emitter<InsightsState> emit,
   ) async {
+    if (state.isSaving) return;
     final targetId = '${event.kind}:${event.id}';
     final active = _client;
     if (active == null) {

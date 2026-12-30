@@ -10,6 +10,7 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/live_status_region.dart';
+import '../../../../core/widgets/stage_scaffold.dart';
 
 /// Semantic severity levels for shell and workspace readiness banners.
 enum ShellBannerSeverity { danger, warning, info }
@@ -589,31 +590,17 @@ class PauseBanner extends StatelessWidget {
       overflowTrigger: overflowTrigger,
       actions: [
         if (conn.user?.admin == true)
-          FButton(
-            key: const Key('shell.resumeBannerButton'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            prefix: conn.isTogglingPause
-                ? const ExcludeSemantics(
-                    child: SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: FCircularProgress(
-                        size: FCircularProgressSizeVariant.xs,
-                      ),
-                    ),
-                  )
-                : null,
-            onPress: conn.isTogglingPause
-                ? null
-                : () {
-                    onActionTriggered?.call();
-                    context.read<ConnectionBloc>().add(
-                      const ConnectionPauseToggled(),
-                    );
-                  },
-            child: Text(conn.isTogglingPause ? '恢复中…' : '恢复运行'),
+          InlineBusyButton(
+            buttonKey: const Key('shell.resumeBannerButton'),
+            isBusy: conn.isTogglingPause,
+            idleLabel: '恢复运行',
+            busyLabel: '恢复中…',
+            onPress: () {
+              onActionTriggered?.call();
+              context.read<ConnectionBloc>().add(
+                const ConnectionPauseToggled(),
+              );
+            },
           ),
       ],
     );

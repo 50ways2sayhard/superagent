@@ -1976,7 +1976,7 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
     Emitter<GovernanceState> emit,
   ) async {
     final active = _client;
-    if (active == null) return;
+    if (active == null || state.isSaving) return;
     emit(state.copyWith(isSaving: true, clearSaveError: true));
     try {
       await active.retryHookRun(event.runId);
@@ -1987,7 +1987,16 @@ class GovernanceBloc extends Bloc<GovernanceEvent, GovernanceState> {
       _connection.emitLocalChange(const HubChangeEvent(kind: 'hook_run'));
     } catch (e) {
       if (isClosed || !identical(_client, active)) return;
-      emit(state.copyWith(isSaving: false));
+      final msg = formatHubError(e, fallbackPrefix: '重试 Hook 失败');
+      emit(
+        state.copyWith(
+          isSaving: false,
+          saveError: msg,
+          saveErrorNonce: state.saveErrorNonce + 1,
+          lastSaveAction: 'hook_run.retry',
+          lastSaveTargetId: event.runId,
+        ),
+      );
       _reportError(e, '重试 Hook 失败');
     }
   }

@@ -686,28 +686,14 @@ class _ObservabilityStageState extends State<ObservabilityStage> {
                       ),
                     if (isAdmin && item.kind == 'hub_paused') ...[
                       const SizedBox(width: 6),
-                      FButton(
-                        key: const Key('shell.health.resumeHub'),
-                        variant: FButtonVariant.outline,
-                        size: FButtonSizeVariant.xs,
-                        mainAxisSize: MainAxisSize.min,
-                        prefix: conn.isTogglingPause
-                            ? const ExcludeSemantics(
-                                child: SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: FCircularProgress(
-                                    size: FCircularProgressSizeVariant.xs,
-                                  ),
-                                ),
-                              )
-                            : null,
-                        onPress: conn.isTogglingPause
-                            ? null
-                            : () => context.read<ConnectionBloc>().add(
-                                const ConnectionPauseToggled(),
-                              ),
-                        child: Text(conn.isTogglingPause ? '恢复中…' : '恢复运行'),
+                      InlineBusyButton(
+                        buttonKey: const Key('shell.health.resumeHub'),
+                        isBusy: conn.isTogglingPause,
+                        idleLabel: '恢复运行',
+                        busyLabel: '恢复中…',
+                        onPress: () => context.read<ConnectionBloc>().add(
+                          const ConnectionPauseToggled(),
+                        ),
                       ),
                     ],
                     if (isAdmin && item.canRetryOrDismiss) ...[
