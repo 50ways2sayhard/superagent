@@ -283,6 +283,10 @@ interface ProjectFileEntry {
   ownerRole?: unknown
   owner_role?: unknown
   description?: unknown
+  githubRepo?: unknown
+  github_repo?: unknown
+  linearTeamKey?: unknown
+  linear_team_key?: unknown
 }
 
 export function loadProjectsWithMeta(path: string | undefined): {
@@ -300,6 +304,8 @@ export function loadProjectsWithMeta(path: string | undefined): {
     const gitUrl = p?.gitUrl ?? p?.git_url
     const baseBranch = p?.baseBranch ?? p?.base_branch
     const ownerRole = p?.ownerRole ?? p?.owner_role
+    const githubRepo = p?.githubRepo ?? p?.github_repo
+    const linearTeamKey = p?.linearTeamKey ?? p?.linear_team_key
     return {
       ...(rawId ? { id: rawId } : {}),
       name: typeof p?.name === 'string' ? p.name : '',
@@ -313,6 +319,8 @@ export function loadProjectsWithMeta(path: string | undefined): {
       ...(typeof baseBranch === 'string' ? { baseBranch } : {}),
       ...(typeof ownerRole === 'string' ? { ownerRole } : {}),
       ...(typeof p?.description === 'string' ? { description: p.description } : {}),
+      ...(typeof githubRepo === 'string' ? { githubRepo } : {}),
+      ...(typeof linearTeamKey === 'string' ? { linearTeamKey } : {}),
     }
   })
   try {
@@ -342,6 +350,8 @@ export function saveProjects(path: string, projects: ProjectConfig[]): void {
       ...(p.baseBranch ? { base_branch: p.baseBranch } : {}),
       ...(p.ownerRole ? { owner_role: p.ownerRole } : {}),
       ...(p.description ? { description: p.description } : {}),
+      ...(p.githubRepo ? { github_repo: p.githubRepo } : {}),
+      ...(p.linearTeamKey ? { linear_team_key: p.linearTeamKey } : {}),
     })),
   }
   writeFileSync(path, stringify(doc))

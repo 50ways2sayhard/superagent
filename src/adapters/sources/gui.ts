@@ -1,6 +1,7 @@
 // GUI Source (§8, G7): turns GUI `instruct` / `reply` actions into normal explicit Triggers.
 import type { Source } from '../../domain/source.ts'
 import type { ChannelAddress, Translation } from '../../domain/trigger.ts'
+import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { AttachedFile } from '../../hub/shared/files.ts'
 import type { ImageAttachment } from '../../hub/shared/images.ts'
 
@@ -17,6 +18,7 @@ export interface GuiEvent {
   role?: string
   dependsOn?: string[]
   startMode?: 'immediate' | 'backlog'
+  externalIssue?: ExternalIssueRef
   thread?: string
   replyToId?: number
   replyTo?: { id: number; author: string; preview: string }
@@ -64,6 +66,7 @@ export function guiSource(opts: GuiSourceOptions): Source<GuiEvent> {
             ...(e.role ? { role: e.role } : {}),
             ...(e.dependsOn?.length ? { dependsOn: e.dependsOn } : {}),
             ...(e.startMode ? { startMode: e.startMode } : {}),
+            ...(e.externalIssue ? { externalIssue: e.externalIssue } : {}),
             ...(typeof e.replyToId === 'number' ? { replyToId: e.replyToId } : {}),
             ...(e.replyTo ? { replyTo: e.replyTo } : {}),
             ...(e.fork ? { fork: true } : {}),

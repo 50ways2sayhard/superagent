@@ -1,5 +1,6 @@
 import type { ChannelAddress } from '../../domain/trigger.ts'
 import type { ContextItem, ProjectWorkspace } from '../../protocol/assignment.ts'
+import type { ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type { Db } from '../store/db.ts'
 import { forEachPositiveIntIdChunk, forEachStringIdChunk } from './sql.ts'
 
@@ -15,6 +16,8 @@ export interface TicketPlacement {
   projectId?: string
   project?: string
   workspace?: ProjectWorkspace
+  // Optional external issue link (GitHub / Linear) persisted for triage dedup & badges.
+  externalIssue?: ExternalIssueRef
   // Plan mode metadata: 'plan' tickets run in strict read-only mode to draft/revise a Plan.
   mode?: 'work' | 'plan'
   planId?: number

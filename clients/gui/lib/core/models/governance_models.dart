@@ -302,6 +302,8 @@ class ProjectView extends Equatable {
   final String? baseBranch;
   final String? ownerRole;
   final String? description;
+  final String? githubRepo;
+  final String? linearTeamKey;
 
   const ProjectView({
     this.id,
@@ -314,6 +316,8 @@ class ProjectView extends Equatable {
     this.baseBranch,
     this.ownerRole,
     this.description,
+    this.githubRepo,
+    this.linearTeamKey,
   });
 
   bool get isLocal => kind == 'local';
@@ -338,6 +342,8 @@ class ProjectView extends Equatable {
       baseBranch: opt('baseBranch', 'base_branch'),
       ownerRole: opt('ownerRole', 'owner_role'),
       description: opt('description'),
+      githubRepo: opt('githubRepo', 'github_repo'),
+      linearTeamKey: opt('linearTeamKey', 'linear_team_key'),
     );
   }
 
@@ -359,6 +365,10 @@ class ProjectView extends Equatable {
       'ownerRole': ownerRole!.trim(),
     if (description != null && description!.trim().isNotEmpty)
       'description': description!.trim(),
+    if (githubRepo != null && githubRepo!.trim().isNotEmpty)
+      'githubRepo': githubRepo!.trim(),
+    if (linearTeamKey != null && linearTeamKey!.trim().isNotEmpty)
+      'linearTeamKey': linearTeamKey!.trim(),
   };
 
   @override
@@ -373,6 +383,8 @@ class ProjectView extends Equatable {
     baseBranch,
     ownerRole,
     description,
+    githubRepo,
+    linearTeamKey,
   ];
 }
 

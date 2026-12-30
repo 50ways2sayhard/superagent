@@ -329,25 +329,36 @@ class MainSessionBloc extends Bloc<MainSessionEvent, MainSessionState> {
   WorkspaceFsRepository? get _fsRepo => _repos?.workspaceFs;
 
   /// Creates a task directly via `instruct` (used by the Board create-task
-  /// dialog) and refreshes the ticket board.
+  /// dialog and External Issues triage drawer) and refreshes the ticket board.
   Future<AskResult?> createTask({
     required String text,
     String? scope,
     String? role,
     List<String>? dependsOn,
     String? startMode,
+    ExternalIssueRef? externalIssue,
   }) async {
     final conv = _convRepo;
     final tickets = _ticketRepo;
     if (conv == null || tickets == null) return null;
-    final res = await conv.instruct(
-      text: text,
-      requestId: _nextRequestId('board-create'),
-      scope: scope,
-      role: role,
-      dependsOn: dependsOn,
-      startMode: startMode,
-    );
+    final res = externalIssue != null
+        ? await conv.createTaskFromIssue(
+            text: text,
+            requestId: _nextRequestId('board-create'),
+            externalIssue: externalIssue,
+            scope: scope,
+            role: role,
+            dependsOn: dependsOn,
+            startMode: startMode,
+          )
+        : await conv.instruct(
+            text: text,
+            requestId: _nextRequestId('board-create'),
+            scope: scope,
+            role: role,
+            dependsOn: dependsOn,
+            startMode: startMode,
+          );
     await _board.refresh(tickets);
     return res;
   }

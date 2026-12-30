@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { openHub, type HubOptions } from '../../src/hub/hub.ts'
 import { createClientApi } from '../../src/api/http.ts'
+import type { ExternalIssuesService } from '../../src/adapters/issues/service.ts'
 import { orchestratorPromptSections } from '../../src/adapters/sessions/main/tools.ts'
 import { planPromptSections } from '../../src/adapters/sessions/plan/plan-tools.ts'
 import { rolePromptSections } from '../../src/adapters/sessions/role/role-tools.ts'
@@ -16,7 +17,11 @@ export type ClientHub = Awaited<ReturnType<typeof clientHub>>
 
 export async function clientHub(
   t: TestContext,
-  opts: { agent?: AgentAdapter; overrides?: Partial<HubOptions> } = {},
+  opts: {
+    agent?: AgentAdapter
+    overrides?: Partial<HubOptions>
+    externalIssues?: ExternalIssuesService
+  } = {},
 ) {
   const agent =
     opts.agent ??
@@ -38,7 +43,10 @@ export async function clientHub(
     },
     ...opts.overrides,
   })
-  const api = createClientApi(hub.apiDeps)
+  const api = createClientApi({
+    ...hub.apiDeps,
+    ...(opts.externalIssues ? { externalIssues: opts.externalIssues } : {}),
+  })
   hub.start({ pumpMs: 20 })
   const server = createServer((req, res) => {
     if (req.url?.startsWith('/api/')) return api.clientApi(req, res)

@@ -122,6 +122,11 @@ class FakeTransport implements SuperAgentTransport {
   final Map<String, List<TraceEntryView>> ticketTraces = {};
   final Map<String, SessionContextView> contextSnapshots = {};
   List<DeliverableView> currentDeliverables = [];
+  List<ExternalIssueItem> currentExternalIssues = [];
+  List<ExternalIssueProviderStatus> currentExternalIssueProviders = const [];
+  ExternalIssueRef? lastInstructExternalIssue;
+  int externalIssuesListCalls = 0;
+  bool lastExternalIssuesRefresh = false;
   int currentAutoArchiveDays = 7;
   String currentControlConfirmMode = 'tiered';
   final List<String> confirmedProposalIds = [];
@@ -740,6 +745,161 @@ class FakeTransport implements SuperAgentTransport {
       cursor: asked.cursor,
       fileWarnings: warnings,
     );
+  }
+
+  @override
+  Future<AskResult> createTaskFromIssue({
+    required String text,
+    required String requestId,
+    required ExternalIssueRef externalIssue,
+    String? scope,
+    String? role,
+    List<String>? dependsOn,
+    String? startMode,
+  }) async {
+    lastInstructExternalIssue = externalIssue;
+    calls.add(
+      'instruct-issue:${externalIssue.provider}:${externalIssue.identifier}',
+    );
+    final res = await instruct(
+      text: text,
+      requestId: requestId,
+      scope: scope,
+      role: role,
+      dependsOn: dependsOn,
+      startMode: startMode,
+    );
+    if (res.ticketId != null) {
+      currentTickets = [
+        for (final t in currentTickets)
+          if (t.id == res.ticketId)
+            TicketSummary(
+              id: t.id,
+              shortName: t.shortName,
+              title: t.title,
+              scope: t.scope,
+              projectId: t.projectId,
+              project: t.project,
+              source: t.source,
+              role: t.role,
+              worker: t.worker,
+              phase: t.phase,
+              follows: t.follows,
+              endedReason: t.endedReason,
+              archivedBy: t.archivedBy,
+              archivedAt: t.archivedAt,
+              archivedReason: t.archivedReason,
+              statusReason: t.statusReason,
+              statusDetail: t.statusDetail,
+              canRetry: t.canRetry,
+              retryAt: t.retryAt,
+              retryAttempt: t.retryAttempt,
+              dependsOn: t.dependsOn,
+              blocks: t.blocks,
+              usageSummary: t.usageSummary,
+              latestActivity: t.latestActivity,
+              activityCount: t.activityCount,
+              planId: t.planId,
+              planStepId: t.planStepId,
+              createdAt: t.createdAt,
+              updatedAt: t.updatedAt,
+              snoozedUntil: t.snoozedUntil,
+              externalIssue: externalIssue,
+            )
+          else
+            t,
+      ];
+    }
+    return res;
+  }
+
+  @override
+  Future<ExternalIssueListResult> listExternalIssues({
+    String source = 'all',
+    String? project,
+    String? query,
+    int? limit,
+    bool refresh = false,
+  }) async {
+    externalIssuesListCalls += 1;
+    lastExternalIssuesRefresh = refresh;
+    calls.add(
+      'issues/list:$source:${query ?? ""}:${refresh ? "refresh" : "cache"}',
+    );
+    var items = currentExternalIssues.where((item) {
+      if (source != 'all' && item.provider != source) return false;
+      if (query != null && query.trim().isNotEmpty) {
+        final q = query.trim().toLowerCase();
+        final matches =
+            item.identifier.toLowerCase().contains(q) ||
+            item.title.toLowerCase().contains(q) ||
+            item.body.toLowerCase().contains(q) ||
+            item.labels.any((l) => l.toLowerCase().contains(q));
+        if (!matches) return false;
+      }
+      return true;
+    }).toList();
+    if (limit != null && items.length > limit) {
+      items = items.sublist(0, limit);
+    }
+    final enriched = items.map((item) {
+      final linked = <ExternalIssueLinkedTicket>[
+        ...item.linkedTickets,
+        for (final t in currentTickets)
+          if (t.externalIssue != null &&
+              t.externalIssue!.provider == item.provider &&
+              t.externalIssue!.identifier.toLowerCase() ==
+                  item.identifier.toLowerCase() &&
+              !item.linkedTickets.any((l) => l.ticketId == t.id))
+            ExternalIssueLinkedTicket(
+              ticketId: t.id,
+              shortName: t.shortName,
+              phase: t.phase.wire,
+              title: t.title,
+            ),
+      ];
+      return ExternalIssueItem(
+        provider: item.provider,
+        identifier: item.identifier,
+        title: item.title,
+        body: item.body,
+        url: item.url,
+        state: item.state,
+        labels: item.labels,
+        priority: item.priority,
+        teamKey: item.teamKey,
+        teamName: item.teamName,
+        repo: item.repo,
+        author: item.author,
+        assignee: item.assignee,
+        updatedAt: item.updatedAt,
+        linkedTickets: linked,
+      );
+    }).toList();
+    return ExternalIssueListResult(
+      issues: enriched,
+      providers: currentExternalIssueProviders,
+      cachedAt: 1_700_000_000_000,
+      fromCache: !refresh && externalIssuesListCalls > 1,
+    );
+  }
+
+  @override
+  Future<ExternalIssueItem> getExternalIssue({
+    required String ref,
+    String? source,
+    String? project,
+    bool refresh = false,
+  }) async {
+    calls.add('issues/detail:$ref');
+    for (final item in currentExternalIssues) {
+      if (item.identifier.toLowerCase() == ref.toLowerCase() ||
+          '${item.repo ?? ''}${item.identifier}'.toLowerCase() ==
+              ref.toLowerCase()) {
+        return item;
+      }
+    }
+    throw const SuperAgentApiException(404, 'Issue not found');
   }
 
   @override

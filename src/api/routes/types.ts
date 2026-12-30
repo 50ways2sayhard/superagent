@@ -20,7 +20,9 @@ import type { ProjectConfig, RoleConfig } from '../../config/defaults.ts'
 import type { ModelCatalog } from '../../config/models.ts'
 import type { CliEvent } from '../../adapters/sources/cli.ts'
 import type { GuiEvent } from '../../adapters/sources/gui.ts'
+import type { ExternalIssuesService } from '../../adapters/issues/service.ts'
 import type { TerminalManager } from '../../adapters/terminal/manager.ts'
+import { parseExternalIssueRef, type ExternalIssueRef } from '../../protocol/external-issues.ts'
 import type {
   InstalledPluginManifest,
   IntegrationAuthBeginResult,
@@ -113,6 +115,7 @@ export interface ClientApiDeps
     Omit<SharedHubDeps, RequiredApiSharedKey>,
     Required<Pick<SharedHubDeps, RequiredApiSharedKey>> {
   queries: ClientApiQueries
+  externalIssues?: ExternalIssuesService
   now?(): number
   // Hub-host directory where pasted image attachments are stored for workers to read.
   attachmentsDir?: string
@@ -572,7 +575,13 @@ export function parseTaskScheduleArgs(
   user: ReadAuthzCaller,
   b: any,
 ):
-  | { ok: true; role?: string; dependsOn?: string[]; startMode?: 'immediate' | 'backlog' }
+  | {
+      ok: true
+      role?: string
+      dependsOn?: string[]
+      startMode?: 'immediate' | 'backlog'
+      externalIssue?: ExternalIssueRef
+    }
   | { ok: false; error: string } {
   const role = requireNonEmpty(b?.role)
   if (role && d.roles?.length && !d.roles.some((r) => r.name === role)) {
@@ -597,11 +606,22 @@ export function parseTaskScheduleArgs(
     }
     startMode = b.startMode
   }
+  let externalIssue: ExternalIssueRef | undefined
+  if (b?.externalIssue !== undefined && b?.externalIssue !== null) {
+    externalIssue = parseExternalIssueRef(b.externalIssue)
+    if (!externalIssue) {
+      return {
+        ok: false,
+        error: 'externalIssue must have provider (github|linear), identifier, and http(s) url',
+      }
+    }
+  }
   return {
     ok: true,
     ...(role ? { role } : {}),
     ...(dependsOn?.length ? { dependsOn } : {}),
     ...(startMode ? { startMode } : {}),
+    ...(externalIssue ? { externalIssue } : {}),
   }
 }
 

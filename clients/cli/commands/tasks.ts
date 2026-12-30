@@ -15,6 +15,11 @@ import type { Opts } from '../options.ts'
 import { runWatchLoop } from '../watch.ts'
 import type { ProposalCard, ProposalReceipt, QuestionCard } from './governance.ts'
 import { tickets } from './inspect.ts'
+import {
+  buildExternalIssuePrompt,
+  resolveExternalIssueByRef,
+  toExternalIssueRef,
+} from './issue-ref.ts'
 
 const PIPED_STDIN_IDLE_MS = 100
 
@@ -235,13 +240,27 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
     if (o['main-session']) unsupported.push('--main-session')
     if (o.file?.length) unsupported.push('--file')
     if (o.role) unsupported.push('--role')
+    if (o.issue) unsupported.push('--issue')
+    if (o.backlog) unsupported.push('--backlog')
     if (unsupported.length > 0) {
       throw new UsageError(`${unsupported.join(', ')} cannot be used when messaging a plan session`)
     }
   }
   const rawTimeout = o.timeout ?? '3600'
   const timeoutSec = isPlanChannel && o.wait ? parseTimeoutSeconds(rawTimeout) : 0
-  const text = await resolvePromptText(rest, 'superagent ask <task...>')
+  let text: string
+  let externalIssue: ReturnType<typeof toExternalIssueRef> | undefined
+  const inferredScope = o.scope
+  if (o.issue) {
+    const detail = await resolveExternalIssueByRef(api, o.issue, { project: o.scope })
+    externalIssue = toExternalIssueRef(detail)
+    const positional = rest.join(' ').trim()
+    const piped = (await readPipedStdin({ hasPositional: positional.length > 0 })).trim()
+    const extra = positional && piped ? `${positional}\n\n${piped}` : positional || piped
+    text = buildExternalIssuePrompt(detail, extra)
+  } else {
+    text = await resolvePromptText(rest, 'superagent ask <task...>')
+  }
   const files = o.file?.length ? o.file : undefined
   const role = o.role?.trim() || undefined
   if (o.plan) {
@@ -270,10 +289,12 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
     const res = await api.call('instruct', {
       text,
       requestId: randomUUID(),
-      ...(o.scope ? { scope: o.scope } : {}),
+      ...(inferredScope ? { scope: inferredScope } : {}),
       ...(o.to ? { to: o.to } : {}),
       ...(files ? { files } : {}),
       ...(role ? { role } : {}),
+      ...(o.backlog ? { start: 'backlog' } : {}),
+      ...(externalIssue ? { externalIssue } : {}),
     })
     if (res.routedTo === 'plan_session') {
       if (o.wait) {
@@ -303,9 +324,11 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
     await api.call('ask', {
       text,
       requestId: randomUUID(),
-      ...(o.scope ? { scope: o.scope } : {}),
+      ...(inferredScope ? { scope: inferredScope } : {}),
       ...(files ? { files } : {}),
       ...(role ? { role } : {}),
+      ...(o.backlog ? { start: 'backlog' } : {}),
+      ...(externalIssue ? { externalIssue } : {}),
     }),
   )
 }
@@ -1043,7 +1066,7 @@ export async function rewind(api: Client, o: Opts, rest: string[]): Promise<numb
 }
 
 // After ask / reply: say what happened, and with --wait follow the ticket until it settles.
-async function submit(
+export async function submit(
   api: Client,
   o: Opts,
   r: {
