@@ -10,9 +10,9 @@ import 'package:mermaid_flutter/mermaid_flutter.dart';
 
 import '../platform/system_fonts.dart';
 import '../theme/app_visual_tokens.dart';
+import 'accessible_interactive_viewer.dart';
 import 'app_icon_button.dart';
 import 'focusable_interactive_control.dart';
-import 'layout_primitives.dart';
 
 /// Result of parsing and laying out a Mermaid diagram into a [mermaid_core.RenderScene].
 typedef MermaidRenderResult = ({
@@ -1172,86 +1172,44 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
   static const double _maxZoom = 4.0;
   static const double _zoomStep = 0.25;
 
-  final TransformationController _txController = TransformationController();
-  double _zoom = 1.0;
-  Size? _viewportSize;
-  bool _didAutoFit = false;
   bool _showSource = false;
   bool _copied = false;
   Timer? _copyRevertTimer;
 
   @override
-  void initState() {
-    super.initState();
-    _txController.addListener(_handleTransformChanged);
-  }
-
-  @override
   void dispose() {
     _copyRevertTimer?.cancel();
-    _txController.removeListener(_handleTransformChanged);
-    _txController.dispose();
     super.dispose();
   }
 
-  void _handleTransformChanged() {
-    final m = _txController.value.storage;
-    final nextZoom = math
-        .sqrt(m[0] * m[0] + m[1] * m[1])
-        .clamp(_minZoom, _maxZoom);
-    if ((nextZoom - _zoom).abs() >= 0.005 && mounted) {
-      setState(() => _zoom = nextZoom);
-    }
-  }
-
-  void _setZoom(double targetZoom) {
-    final clamped = targetZoom.clamp(_minZoom, _maxZoom);
-    final viewport = _viewportSize;
-    final current = _txController.value;
-    final currentScale = math.sqrt(
-      current.storage[0] * current.storage[0] +
-          current.storage[1] * current.storage[1],
-    );
-    if (viewport != null && currentScale > 0) {
-      final centerX = viewport.width / 2;
-      final centerY = viewport.height / 2;
-      final sceneX = (centerX - current.storage[12]) / currentScale;
-      final sceneY = (centerY - current.storage[13]) / currentScale;
-      final dx = centerX - sceneX * clamped;
-      final dy = centerY - sceneY * clamped;
-      _txController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0)
-        ..setTranslationRaw(dx, dy, 0.0);
-      return;
-    }
-    _txController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0)
-      ..setTranslationRaw(current.storage[12], current.storage[13], 0.0);
-  }
-
-  void _centerAtScale(double scale) {
-    final viewport = _viewportSize;
+  void _centerAtScale(
+    TransformationController controller,
+    Size viewport,
+    double scale,
+  ) {
     final clamped = scale.clamp(_minZoom, _maxZoom);
-    if (viewport == null || viewport.width <= 0 || viewport.height <= 0) {
-      _txController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+    if (viewport.width <= 0 || viewport.height <= 0) {
+      controller.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
       return;
     }
     final dx = (viewport.width - widget.scene.size.width * clamped) / 2;
     final dy = (viewport.height - widget.scene.size.height * clamped) / 2;
-    _txController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0)
+    controller.value = Matrix4.diagonal3Values(clamped, clamped, 1.0)
       ..setTranslationRaw(dx, dy, 0.0);
   }
 
-  void _resetZoom() => _centerAtScale(1.0);
+  void _resetZoom(TransformationController controller, Size viewport) =>
+      _centerAtScale(controller, viewport, 1.0);
 
-  void _fitToViewport() {
-    final viewport = _viewportSize;
-    if (viewport == null || viewport.width <= 32 || viewport.height <= 32) {
-      _resetZoom();
+  void _fitToViewport(TransformationController controller, Size viewport) {
+    if (viewport.width <= 32 || viewport.height <= 32) {
+      _resetZoom(controller, viewport);
       return;
     }
     final scaleX = (viewport.width - 48) / widget.scene.size.width;
     final scaleY = (viewport.height - 48) / widget.scene.size.height;
     final fitScale = math.min(scaleX, scaleY).clamp(_minZoom, 1.0);
-    _centerAtScale(fitScale);
+    _centerAtScale(controller, viewport, fitScale);
   }
 
   void _copySource() {
@@ -1300,18 +1258,6 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                       ),
                     ),
                   ),
-                  if (!_showSource) ...[
-                    _MermaidZoomBar(
-                      zoomPercent: (_zoom * 100).round(),
-                      canZoomOut: _zoom > _minZoom + 0.01,
-                      canZoomIn: _zoom < _maxZoom - 0.01,
-                      onZoomOut: () => _setZoom(_zoom - _zoomStep),
-                      onReset: _resetZoom,
-                      onZoomIn: () => _setZoom(_zoom + _zoomStep),
-                      onFit: _fitToViewport,
-                    ),
-                    const SizedBox(width: 10),
-                  ],
                   AppIconButton(
                     key: const Key('markdown.mermaid.fullscreen.toggleSource'),
                     semanticLabel: _showSource ? '查看图表' : '查看源码',
@@ -1387,206 +1333,62 @@ class _MermaidFullscreenDialogState extends State<_MermaidFullscreenDialog> {
                   )
                 : ColoredBox(
                     color: widget.diagramBg,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final vw = constraints.maxWidth.isFinite
-                            ? constraints.maxWidth
-                            : widget.scene.size.width;
-                        final vh = constraints.maxHeight.isFinite
-                            ? constraints.maxHeight
-                            : widget.scene.size.height;
-                        _viewportSize = Size(vw, vh);
-                        if (!_didAutoFit && vw > 0 && vh > 0) {
-                          _didAutoFit = true;
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted) {
-                              _fitToViewport();
-                            }
-                          });
-                        }
-                        return ClipRect(
-                          child: InteractiveViewer(
-                            transformationController: _txController,
-                            constrained: false,
-                            minScale: _minZoom,
-                            maxScale: _maxZoom,
-                            boundaryMargin: const EdgeInsets.all(200),
-                            child: RepaintBoundary(
-                              child: Semantics(
-                                image: true,
-                                label: mermaidDiagramSemanticsLabel(
-                                  widget.source,
-                                  fullscreen: true,
-                                ),
-                                child: CustomPaint(
-                                  key: const Key(
-                                    'markdown.mermaid.fullscreen.canvas',
-                                  ),
-                                  size: Size(
-                                    widget.scene.size.width,
-                                    widget.scene.size.height,
-                                  ),
-                                  painter: ScenePainter(widget.scene),
-                                ),
-                              ),
-                            ),
+                    child: AccessibleInteractiveViewer(
+                      key: const Key('markdown.mermaid.fullscreen.viewer'),
+                      constrained: false,
+                      minScale: _minZoom,
+                      maxScale: _maxZoom,
+                      zoomStep: _zoomStep,
+                      boundaryMargin: const EdgeInsets.all(200),
+                      autoFitOnFirstLayout: true,
+                      onFitToViewport: _fitToViewport,
+                      onReset: _resetZoom,
+                      semanticLabel: 'Mermaid 全屏图表视图',
+                      zoomOutKey: const Key(
+                        'markdown.mermaid.fullscreen.zoomOut',
+                      ),
+                      zoomResetKey: const Key(
+                        'markdown.mermaid.fullscreen.zoomReset',
+                      ),
+                      zoomInKey: const Key(
+                        'markdown.mermaid.fullscreen.zoomIn',
+                      ),
+                      zoomFitKey: const Key(
+                        'markdown.mermaid.fullscreen.zoomFit',
+                      ),
+                      panUpKey: const Key('markdown.mermaid.fullscreen.panUp'),
+                      panDownKey: const Key(
+                        'markdown.mermaid.fullscreen.panDown',
+                      ),
+                      panLeftKey: const Key(
+                        'markdown.mermaid.fullscreen.panLeft',
+                      ),
+                      panRightKey: const Key(
+                        'markdown.mermaid.fullscreen.panRight',
+                      ),
+                      child: RepaintBoundary(
+                        child: Semantics(
+                          image: true,
+                          label: mermaidDiagramSemanticsLabel(
+                            widget.source,
+                            fullscreen: true,
                           ),
-                        );
-                      },
+                          child: CustomPaint(
+                            key: const Key(
+                              'markdown.mermaid.fullscreen.canvas',
+                            ),
+                            size: Size(
+                              widget.scene.size.width,
+                              widget.scene.size.height,
+                            ),
+                            painter: ScenePainter(widget.scene),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _MermaidZoomBar extends StatelessWidget {
-  const _MermaidZoomBar({
-    required this.zoomPercent,
-    required this.canZoomOut,
-    required this.canZoomIn,
-    required this.onZoomOut,
-    required this.onReset,
-    required this.onZoomIn,
-    required this.onFit,
-  });
-
-  final int zoomPercent;
-  final bool canZoomOut;
-  final bool canZoomIn;
-  final VoidCallback onZoomOut;
-  final VoidCallback onReset;
-  final VoidCallback onZoomIn;
-  final VoidCallback onFit;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _MermaidZoomChipButton(
-                key: const Key('markdown.mermaid.fullscreen.zoomOut'),
-                semanticLabel: '缩小',
-                enabled: canZoomOut,
-                onTap: onZoomOut,
-                child: Icon(
-                  FLucideIcons.minus,
-                  size: 11.5,
-                  color: canZoomOut
-                      ? tokens.textSecondary
-                      : tokens.textTertiary,
-                ),
-              ),
-              Container(width: 1, height: 14, color: tokens.hairline),
-              _MermaidZoomChipButton(
-                key: const Key('markdown.mermaid.fullscreen.zoomReset'),
-                semanticLabel: '重置缩放 $zoomPercent%',
-                enabled: true,
-                horizontalPadding: 7,
-                onTap: onReset,
-                child: Text(
-                  '$zoomPercent%',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: tokens.textSecondary,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              Container(width: 1, height: 14, color: tokens.hairline),
-              _MermaidZoomChipButton(
-                key: const Key('markdown.mermaid.fullscreen.zoomIn'),
-                semanticLabel: '放大',
-                enabled: canZoomIn,
-                onTap: onZoomIn,
-                child: Icon(
-                  FLucideIcons.plus,
-                  size: 11.5,
-                  color: canZoomIn ? tokens.textSecondary : tokens.textTertiary,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 6),
-        Container(
-          decoration: BoxDecoration(
-            color: tokens.elevated,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: _MermaidZoomChipButton(
-            key: const Key('markdown.mermaid.fullscreen.zoomFit'),
-            semanticLabel: '适应',
-            enabled: true,
-            horizontalPadding: 8,
-            onTap: onFit,
-            child: Text(
-              '适应',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: tokens.textSecondary,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _MermaidZoomChipButton extends StatelessWidget {
-  const _MermaidZoomChipButton({
-    super.key,
-    required this.semanticLabel,
-    required this.enabled,
-    this.horizontalPadding = 6,
-    required this.onTap,
-    required this.child,
-  });
-
-  final String semanticLabel;
-  final bool enabled;
-  final double horizontalPadding;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.visualTokens;
-    return CompactInteractiveChip(
-      enabled: enabled,
-      onTap: enabled ? onTap : null,
-      semanticLabel: semanticLabel,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-      builder: (context, hovered, focused) => Container(
-        constraints: const BoxConstraints(
-          minWidth: AppVisualTokens.minTargetSize,
-          minHeight: AppVisualTokens.minTargetSize,
-        ),
-        padding: EdgeInsets.symmetric(
-          horizontal: horizontalPadding,
-          vertical: 4,
-        ),
-        color: enabled && hovered
-            ? tokens.hover
-            : tokens.hover.withValues(alpha: 0.0),
-        alignment: Alignment.center,
-        child: child,
       ),
     );
   }
