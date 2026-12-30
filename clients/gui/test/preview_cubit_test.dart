@@ -1,0 +1,426 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/preview/state/preview_cubit.dart';
+
+import 'support/fake_transport.dart';
+
+Future<({ConnectionBloc conn, FakeTransport transport})> _makeConnectedBloc({
+  bool admin = true,
+  WorkspacePreviewStateView? initialPreviewState,
+  List<PreviewLogEntryView> logs = const [],
+}) async {
+  final transport =
+      FakeTransport(
+          user: HubUser(login: admin ? 'admin' : 'member', admin: admin),
+        )
+        ..currentPreviewState = initialPreviewState
+        ..currentPreviewLogs = logs;
+
+  final conn = ConnectionBloc(
+    clientFactory: ({required String baseUrl, required String token}) =>
+        transport,
+  );
+  conn.add(
+    const ConnectionRequested(
+      hubUrl: 'http://127.0.0.1:4100',
+      token: 'test-token',
+    ),
+  );
+  await conn.stream.firstWhere((s) => s.isConnected);
+  return (conn: conn, transport: transport);
+}
+
+void main() {
+  group('PreviewCubit state machine & busy tracking', () {
+    test(
+      'starts unconfigured when no project or rootPath is provided',
+      () async {
+        final (:conn, :transport) = await _makeConnectedBloc();
+        addTearDown(conn.close);
+
+        final cubit = PreviewCubit(connection: conn);
+        addTearDown(cubit.close);
+
+        expect(cubit.state.status, PreviewLoadStatus.unconfigured);
+        expect(cubit.state.hasWorkspaceContext, isFalse);
+        expect(cubit.state.mountMode, PreviewMountMode.fallback);
+      },
+    );
+
+    test(
+      'transitions loading -> ready and loading -> error with retryLastFailure',
+      () async {
+        final completer = Completer<WorkspacePreviewStateView>();
+        final (:conn, :transport) = await _makeConnectedBloc();
+        addTearDown(conn.close);
+
+        transport.pendingPreviewStateCompleter = completer;
+
+        final cubit = PreviewCubit(
+          connection: conn,
+          projectName: 'web-app',
+          rootPath: '/repo/web',
+        );
+        addTearDown(cubit.close);
+
+        expect(cubit.state.status, PreviewLoadStatus.loading);
+
+        completer.completeError(
+          const SuperAgentApiException(503, 'Preview supervisor unavailable'),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(cubit.state.status, PreviewLoadStatus.error);
+        expect(cubit.state.failure, isNotNull);
+        expect(cubit.state.failure!.source, PreviewFailureSource.load);
+        expect(cubit.state.failure!.message, isNotEmpty);
+
+        // Retry after clearing error succeeds and moves to ready.
+        transport.pendingPreviewStateCompleter = null;
+        transport.currentPreviewState = const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+          servers: [
+            PreviewServerStateView(
+              name: 'web',
+              framework: 'vite',
+              command: 'npm run dev',
+              cwd: '.',
+              port: 3000,
+              url: 'http://localhost:3000',
+              status: 'running',
+              approved: true,
+            ),
+          ],
+        );
+
+        await cubit.retryLastFailure();
+        expect(cubit.state.status, PreviewLoadStatus.ready);
+        expect(cubit.state.failure, isNull);
+        expect(cubit.state.mountMode, PreviewMountMode.managedServer);
+        expect(cubit.state.currentUrl, 'http://localhost:3000');
+      },
+    );
+
+    test(
+      'tracks independent per-action busy states without clobbering',
+      () async {
+        final (:conn, :transport) = await _makeConnectedBloc(
+          initialPreviewState: const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+            servers: [
+              PreviewServerStateView(
+                name: 'web',
+                command: 'npm run dev',
+                cwd: '.',
+                port: 3000,
+                url: 'http://localhost:3000',
+                status: 'stopped',
+                approved: true,
+              ),
+              PreviewServerStateView(
+                name: 'api',
+                command: 'npm run api',
+                cwd: '.',
+                port: 4000,
+                url: 'http://localhost:4000',
+                status: 'stopped',
+                approved: true,
+              ),
+            ],
+          ),
+        );
+        addTearDown(conn.close);
+
+        final cubit = PreviewCubit(
+          connection: conn,
+          projectName: 'web-app',
+          rootPath: '/repo/web',
+        );
+        addTearDown(cubit.close);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        // Capture intermediate busy states emitted during concurrent actions.
+        final observedBusySnapshots = <Map<String, String>>[];
+        final sub = cubit.stream.listen((s) {
+          observedBusySnapshots.add(Map<String, String>.from(s.busyActions));
+        });
+        addTearDown(sub.cancel);
+
+        await Future.wait([
+          cubit.startServer('web', confirmed: true),
+          cubit.verifyNow(),
+        ]);
+
+        expect(
+          observedBusySnapshots.any(
+            (m) => m.containsKey(PreviewCubit.serverActionKey('web')),
+          ),
+          isTrue,
+        );
+        expect(
+          observedBusySnapshots.any(
+            (m) => m.containsKey(PreviewCubit.actionVerify),
+          ),
+          isTrue,
+        );
+        expect(cubit.state.busyActions, isEmpty);
+      },
+    );
+
+    test(
+      'dismissFailure clears error while keeping ready workspace intact',
+      () async {
+        final (:conn, :transport) = await _makeConnectedBloc(
+          initialPreviewState: const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+            servers: [
+              PreviewServerStateView(
+                name: 'web',
+                command: 'npm run dev',
+                cwd: '.',
+                port: 3000,
+                url: 'http://localhost:3000',
+                status: 'stopped',
+                approved: true,
+              ),
+            ],
+          ),
+        );
+        addTearDown(conn.close);
+
+        final cubit = PreviewCubit(
+          connection: conn,
+          projectName: 'web-app',
+          rootPath: '/repo/web',
+        );
+        addTearDown(cubit.close);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        transport.previewStartError = const SuperAgentApiException(
+          500,
+          'Port 3000 already in use',
+        );
+        await cubit.startServer('web', confirmed: true);
+
+        expect(cubit.state.failure, isNotNull);
+        expect(cubit.state.failure!.source, PreviewFailureSource.startServer);
+        expect(cubit.state.failure!.targetServer, 'web');
+
+        cubit.dismissFailure();
+        expect(cubit.state.failure, isNull);
+        expect(cubit.state.status, PreviewLoadStatus.ready);
+      },
+    );
+  });
+
+  group('PreviewMountMode & manual loopback', () {
+    test('mounts manual loopback URL without a running managed server and rejects non-loopback', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: false,
+          autoVerify: true,
+        ),
+      );
+      addTearDown(conn.close);
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(cubit.state.mountMode, PreviewMountMode.fallback);
+
+      // Navigating to a manually started loopback URL enters manualLoopback mode.
+      expect(cubit.navigateToUrl('http://127.0.0.1:5173/dashboard'), isTrue);
+      expect(cubit.state.mountMode, PreviewMountMode.manualLoopback);
+      expect(cubit.state.currentUrl, 'http://127.0.0.1:5173/dashboard');
+      expect(cubit.state.failure, isNull);
+
+      // Non-loopback URL is rejected with a structured failure without altering mountMode.
+      expect(cubit.navigateToUrl('https://example.com/phishing'), isFalse);
+      expect(cubit.state.mountMode, PreviewMountMode.manualLoopback);
+      expect(cubit.state.currentUrl, 'http://127.0.0.1:5173/dashboard');
+      expect(cubit.state.failure, isNotNull);
+      expect(cubit.state.failure!.source, PreviewFailureSource.navigation);
+    });
+  });
+
+  group('PreviewCubit live WebSocket log streaming & fallback', () {
+    test('subscribes over WS, coalesces/dedupes logs, caps at 500, and filters by server/stream', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'initial boot',
+            at: 1700000000000,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(
+        transport.calls.any((c) => c.startsWith('preview/logs/subscribe:')),
+        isTrue,
+      );
+      expect(cubit.state.logs.map((e) => e.seq), [1]);
+
+      // Emit duplicate seq 1 plus new seq 2 (stderr) and seq 3 (api stdout) in a burst.
+      transport.emitPreviewLog(
+        '/repo/web',
+        const PreviewLogEntryView(
+          seq: 1,
+          server: 'web',
+          stream: 'stdout',
+          line: 'duplicate seq 1',
+          at: 1700000000001,
+        ),
+      );
+      transport.emitPreviewLog(
+        '/repo/web',
+        const PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stderr',
+          line: 'Warning: deprecated API',
+          at: 1700000000002,
+        ),
+      );
+      transport.emitPreviewLog(
+        '/repo/web',
+        const PreviewLogEntryView(
+          seq: 3,
+          server: 'api',
+          stream: 'stdout',
+          line: 'API listening on :4000',
+          at: 1700000000003,
+        ),
+      );
+      // Unrelated workspace event should be ignored.
+      transport.emitPreviewLog(
+        '/repo/other',
+        const PreviewLogEntryView(
+          seq: 99,
+          server: 'other',
+          stream: 'stdout',
+          line: 'ignore me',
+          at: 1700000000004,
+        ),
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3]);
+      expect(cubit.state.lastLogSeq, 3);
+
+      // Filter by stderr only.
+      cubit.toggleLogStreamFilter('stdout');
+      expect(cubit.state.filteredLogs.map((e) => e.seq), [2]);
+
+      // Re-enable stdout and filter by server 'api'.
+      cubit.toggleLogStreamFilter('stdout');
+      cubit.setLogServerFilter('api');
+      expect(cubit.state.filteredLogs.map((e) => e.seq), [3]);
+
+      // Verify 500-entry cap on large burst.
+      cubit.setLogServerFilter(null);
+      for (int i = 4; i <= 560; i++) {
+        transport.emitPreviewLog(
+          '/repo/web',
+          PreviewLogEntryView(
+            seq: i,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line $i',
+            at: 1700000000000 + i,
+          ),
+        );
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(cubit.state.logs.length, 500);
+      expect(cubit.state.logs.first.seq, 61);
+      expect(cubit.state.logs.last.seq, 560);
+
+      // Closing logs unsubscribes on the Hub.
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(transport.calls, contains('preview/logs/unsubscribe'));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+    });
+
+    test(
+      'falls back to polling when preview log streaming is unavailable',
+      () async {
+        final (:conn, :transport) = await _makeConnectedBloc(
+          initialPreviewState: const WorkspacePreviewStateView(
+            workspaceRoot: '/repo/web',
+            configPath: '/repo/web/.superagent/launch.json',
+            hasConfig: true,
+            autoVerify: true,
+          ),
+          logs: const [
+            PreviewLogEntryView(
+              seq: 1,
+              server: 'web',
+              stream: 'stdout',
+              line: 'polled line',
+              at: 1700000000000,
+            ),
+          ],
+        );
+        addTearDown(conn.close);
+        transport.previewLogStreamingSupported = false;
+
+        final cubit = PreviewCubit(
+          connection: conn,
+          projectName: 'web-app',
+          rootPath: '/repo/web',
+        );
+        addTearDown(cubit.close);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        cubit.toggleLogsDrawer();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+
+        expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+        expect(cubit.state.logs.map((e) => e.line), ['polled line']);
+      },
+    );
+  });
+}

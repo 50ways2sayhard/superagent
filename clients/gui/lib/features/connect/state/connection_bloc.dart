@@ -289,6 +289,7 @@ class ConnectionBloc extends Bloc<ConnectionEvent, HubConnectionState>
       repositories: repositories,
       hubChanges: active.hubChanges,
       uiActions: uiActions,
+      previewLogStream: active.previewLogStream,
       routerHistoryStorage: _storage,
     );
   }

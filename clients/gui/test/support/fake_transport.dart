@@ -68,12 +68,31 @@ class FakeTransport implements SuperAgentTransport {
       StreamController<UiActionEvent>.broadcast();
   final StreamController<HubChangeEvent> hubChangesController =
       StreamController<HubChangeEvent>.broadcast();
+  final StreamController<PreviewLogStreamEvent> previewLogsController =
+      StreamController<PreviewLogStreamEvent>.broadcast();
+  bool previewLogStreamingSupported = true;
+  Object? previewStateError;
+  Object? previewStartError;
+  Object? previewDetectError;
+  Completer<WorkspacePreviewStateView>? pendingPreviewStateCompleter;
 
   @override
   Stream<UiActionEvent> get uiActions => uiActionsController.stream;
 
   @override
   Stream<HubChangeEvent> get hubChanges => hubChangesController.stream;
+
+  @override
+  Stream<PreviewLogStreamEvent> get previewLogStream =>
+      previewLogsController.stream;
+
+  void emitPreviewLog(String workspaceRoot, PreviewLogEntryView entry) {
+    if (!previewLogsController.isClosed) {
+      previewLogsController.add(
+        PreviewLogStreamEvent(workspaceRoot: workspaceRoot, entry: entry),
+      );
+    }
+  }
 
   void emitUiAction(UiActionEvent event) {
     if (!uiActionsController.isClosed) {
@@ -4921,6 +4940,12 @@ class FakeTransport implements SuperAgentTransport {
     String? path,
   }) async {
     calls.add('preview/state:${project ?? path ?? ''}');
+    if (pendingPreviewStateCompleter != null) {
+      return pendingPreviewStateCompleter!.future;
+    }
+    if (previewStateError != null) {
+      throw previewStateError!;
+    }
     return currentPreviewState ??
         WorkspacePreviewStateView(
           workspaceRoot: path ?? '/tmp/workspace',
@@ -4935,6 +4960,9 @@ class FakeTransport implements SuperAgentTransport {
     String? path,
   }) async {
     calls.add('preview/detect:${project ?? path ?? ''}');
+    if (previewDetectError != null) {
+      throw previewDetectError!;
+    }
     if (nextPreviewDetectResult != null) return nextPreviewDetectResult!;
     final root = path ?? '/tmp/workspace';
     const server = LaunchServerConfigView(
@@ -5027,6 +5055,9 @@ class FakeTransport implements SuperAgentTransport {
     bool confirmed = false,
   }) async {
     calls.add('preview/start:$server:$confirmed');
+    if (previewStartError != null) {
+      throw previewStartError!;
+    }
     final cur = await previewState(project: project, path: path);
     final updated = [
       for (final s in cur.servers)
@@ -5131,6 +5162,17 @@ class FakeTransport implements SuperAgentTransport {
       entries: filtered,
       nextSeq: nextSeq,
     );
+  }
+
+  @override
+  Future<bool> previewSubscribeLogs({String? project, String? path}) async {
+    calls.add('preview/logs/subscribe:${project ?? path ?? ''}');
+    return previewLogStreamingSupported && isWebSocketConnected;
+  }
+
+  @override
+  Future<void> previewUnsubscribeLogs() async {
+    calls.add('preview/logs/unsubscribe');
   }
 
   @override

@@ -161,6 +161,7 @@ async function terminateProcessGroup(child: ChildProcess, graceMs: number): Prom
 
 export class DevServerSupervisor implements PreviewManagerPort {
   readonly #workspaces = new Map<string, WorkspaceRuntime>()
+  readonly #logSubscribers = new Map<string, Set<(entry: PreviewLogEntry) => void>>()
   readonly #verifier: PreviewVerifierPort
   readonly #onChange?: (workspaceRoot: string) => void
   readonly #now: () => number
@@ -202,23 +203,54 @@ export class DevServerSupervisor implements PreviewManagerPort {
     rawChunk: string,
   ): void {
     const lines = rawChunk.replace(/\r\n/g, '\n').split('\n')
-    let added = false
+    const addedEntries: PreviewLogEntry[] = []
     for (const line of lines) {
       if (!line.length) continue
-      ws.logs.push({
+      const entry: PreviewLogEntry = {
         seq: ws.nextSeq++,
         ts: this.#now(),
         server,
         stream,
         line: line.slice(0, 4000),
-      })
-      added = true
+      }
+      ws.logs.push(entry)
+      addedEntries.push(entry)
     }
     if (ws.logs.length > MAX_LOG_ENTRIES_PER_WORKSPACE) {
       ws.logs.splice(0, ws.logs.length - MAX_LOG_ENTRIES_PER_WORKSPACE)
     }
-    if (added) {
+    if (addedEntries.length > 0) {
+      const subs = this.#logSubscribers.get(ws.root)
+      if (subs && subs.size > 0) {
+        for (const entry of addedEntries) {
+          for (const fn of [...subs]) {
+            try {
+              fn(entry)
+            } catch {
+              // ignore individual subscriber errors
+            }
+          }
+        }
+      }
       this.#onChange?.(ws.root)
+    }
+  }
+
+  subscribeLogs(workspaceRoot: string, fn: (entry: PreviewLogEntry) => void): () => void {
+    const root = resolve(workspaceRoot)
+    let subs = this.#logSubscribers.get(root)
+    if (!subs) {
+      subs = new Set()
+      this.#logSubscribers.set(root, subs)
+    }
+    subs.add(fn)
+    return () => {
+      const cur = this.#logSubscribers.get(root)
+      if (!cur) return
+      cur.delete(fn)
+      if (cur.size === 0) {
+        this.#logSubscribers.delete(root)
+      }
     }
   }
 
@@ -712,6 +744,7 @@ export class DevServerSupervisor implements PreviewManagerPort {
 
   async close(): Promise<void> {
     this.#closed = true
+    this.#logSubscribers.clear()
     const stops: Promise<void>[] = []
     for (const ws of this.#workspaces.values()) {
       for (const rt of ws.servers.values()) {

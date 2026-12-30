@@ -18,6 +18,7 @@ class HubConnectionSession {
   final HubRepositories? repositories;
   final Stream<HubChangeEvent>? hubChanges;
   final Stream<UiActionEvent>? uiActions;
+  final Stream<PreviewLogStreamEvent>? previewLogStream;
   final RouterHistoryStorage? routerHistoryStorage;
 
   const HubConnectionSession({
@@ -32,6 +33,7 @@ class HubConnectionSession {
     this.repositories,
     this.hubChanges,
     this.uiActions,
+    this.previewLogStream,
     this.routerHistoryStorage,
   });
 
@@ -47,7 +49,8 @@ class HubConnectionSession {
        clientSessionId = null,
        repositories = null,
        hubChanges = null,
-       uiActions = null;
+       uiActions = null,
+       previewLogStream = null;
 }
 
 /// Narrow session port implemented by [ConnectionBloc] so domain BLoCs/Cubits,
