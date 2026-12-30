@@ -5,22 +5,19 @@
 // the sandboxed `codemode` tool (`tools.mcp__<server>__<tool>(args)`).
 import { bool, obj, oneOf, opt, str } from '@earendil-works/pi-schema'
 import { CodemodeSandbox } from '@earendil-works/pi-codemode'
-import {
-  createCodemodeExtension,
-  type CodemodeNamespace,
-} from '@earendil-works/pi-durable/codemode'
+import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode'
 import {
   defineExtension,
   defineTool,
   hook,
   ToolTask,
   type Extension,
+  type ToolNamespace,
   type ToolRegistration,
 } from '@earendil-works/pi-durable'
 import {
   formatMcpCodemodeToolName,
   isMcpToolReadOnly,
-  sanitizeMcpSegment,
   type McpAccessMode,
   type McpSessionBridge,
   type McpToolInfo,
@@ -94,6 +91,7 @@ function buildToolRegistration(
   tool: McpToolInfo,
   bridge: McpSessionBridge,
   isReadOnly: () => boolean,
+  namespace: ToolNamespace,
 ): ToolRegistration {
   const registeredName = formatMcpCodemodeToolName(serverId, tool.name)
   const rawSchema =
@@ -103,6 +101,7 @@ function buildToolRegistration(
   const readOnlyTag = isMcpToolReadOnly(tool) ? '[read-only]' : '[write]'
   return defineTool({
     name: registeredName,
+    namespace,
     description: `[MCP ${serverName} · ${accessMode} · ${readOnlyTag}] ${tool.description ?? tool.name}`,
     parameters: rawSchema as never,
     // Hide from flat model tool list: only callable inside pi-durable `codemode` scripts!
@@ -155,18 +154,18 @@ export function buildMcpToolsExtension(
   onMetaUpdate?: (
     meta: Map<string, { serverId: string; accessMode: McpAccessMode; tool: McpToolInfo }>,
   ) => void,
-): { extension: Extension; namespaces: CodemodeNamespace[] } {
+): Extension {
   const tools: ToolRegistration[] = []
-  const namespaces: CodemodeNamespace[] = []
+  const namespaces: ToolNamespace[] = []
   const meta = new Map<string, { serverId: string; accessMode: McpAccessMode; tool: McpToolInfo }>()
 
   for (const set of toolSets) {
     if (!set.tools.length) continue
-    namespaces.push({
+    const namespace: ToolNamespace = {
       name: set.serverId,
-      prefix: `mcp__${sanitizeMcpSegment(set.serverId)}__`,
       description: `MCP Server "${set.serverName}" (${set.accessMode})`,
-    })
+    }
+    namespaces.push(namespace)
     for (const tool of set.tools) {
       const reg = buildToolRegistration(
         set.serverId,
@@ -175,19 +174,18 @@ export function buildMcpToolsExtension(
         tool,
         bridge,
         isReadOnly,
+        namespace,
       )
       tools.push(reg)
       meta.set(reg.name, { serverId: set.serverId, accessMode: set.accessMode, tool })
     }
   }
   onMetaUpdate?.(meta)
-  return {
-    extension: defineExtension({
-      name: MCP_TOOLS_EXTENSION_NAME,
-      tools,
-    }),
+  return defineExtension({
+    name: MCP_TOOLS_EXTENSION_NAME,
+    tools,
     namespaces,
-  }
+  })
 }
 
 function summarizeAuthorizedToolSets(toolSets: readonly AuthorizedMcpToolSet[]): string {
@@ -223,17 +221,15 @@ export function createMcpCodemodeBundle(opts: {
   }
 
   let liveSummary = summarizeAuthorizedToolSets(opts.initialToolSets ?? [])
-  const initial = buildMcpToolsExtension(
+  let toolsExtensionRef = buildMcpToolsExtension(
     opts.initialToolSets ?? [],
     opts.bridge,
     opts.isReadOnly,
     setMeta,
   )
-  const namespacesRef: CodemodeNamespace[] = [...initial.namespaces]
 
   const rawCodemodeExtension = createCodemodeExtension({
     sandbox,
-    namespaces: namespacesRef,
     inlineBudget: opts.inlineBudget ?? 2000,
     models: false,
   })
@@ -266,13 +262,12 @@ export function createMcpCodemodeBundle(opts: {
   return {
     sandbox,
     codemodeExtension,
-    toolsExtension: initial.extension,
+    toolsExtension: toolsExtensionRef,
     guardExtension,
     buildToolsExtension(toolSets) {
       liveSummary = summarizeAuthorizedToolSets(toolSets)
-      const built = buildMcpToolsExtension(toolSets, opts.bridge, opts.isReadOnly, setMeta)
-      namespacesRef.splice(0, namespacesRef.length, ...built.namespaces)
-      return built.extension
+      toolsExtensionRef = buildMcpToolsExtension(toolSets, opts.bridge, opts.isReadOnly, setMeta)
+      return toolsExtensionRef
     },
     describeLiveState() {
       return liveSummary

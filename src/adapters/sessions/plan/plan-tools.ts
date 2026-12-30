@@ -1016,7 +1016,10 @@ export function planExtension(
         return undefined
       }
       engine.recordGuardEvent?.('guard.prose_question_nudged', { planId, reason: hit.reason })
-      return { continue: `${PROSE_QUESTION_GUARD_MARKER}\n${PROSE_QUESTION_GUARD_MESSAGES.plan}` }
+      return {
+        kind: 'continue',
+        continue: `${PROSE_QUESTION_GUARD_MARKER}\n${PROSE_QUESTION_GUARD_MESSAGES.plan}`,
+      }
     },
     afterRun: () => {
       notifyBlockedForCurrentTurn = false

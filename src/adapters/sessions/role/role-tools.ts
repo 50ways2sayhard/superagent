@@ -976,7 +976,10 @@ export function roleExtension(
             ? PROSE_QUESTION_GUARD_MESSAGES.rolePlanStep
             : PROSE_QUESTION_GUARD_MESSAGES.role
           engine.recordGuardEvent?.('guard.prose_question_nudged', { ticketId, reason: hit.reason })
-          return { continue: `${PROSE_QUESTION_GUARD_MARKER}\n${msg}` }
+          return {
+            kind: 'continue',
+            continue: `${PROSE_QUESTION_GUARD_MARKER}\n${msg}`,
+          }
         },
         afterRun: () => {
           danglingContextBlockedThisTurn = false

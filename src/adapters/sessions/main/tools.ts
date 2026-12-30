@@ -964,6 +964,7 @@ export function orchestratorExtension(engine: SessionEngine, hooks: Orchestrator
             triggerId: candidateTriggerId,
           })
           return {
+            kind: 'continue',
             continue: `${PROSE_QUESTION_GUARD_MARKER}\n${PROSE_QUESTION_GUARD_MESSAGES.router}`,
           }
         },
