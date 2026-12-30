@@ -670,6 +670,7 @@ test('createProseQuestionOnYield: handles skip, scan, terminal tools, first nudg
 
     const res1 = await onYield(proseAnswer as never, mock1.api as never, {} as never)
     assert.deepEqual(res1, {
+      kind: 'continue',
       continue: `${PROSE_QUESTION_GUARD_MARKER}\nuse structured tool`,
     })
     assert.deepEqual(log, ['guard.prose_question_nudged:option_list:TR-99'])

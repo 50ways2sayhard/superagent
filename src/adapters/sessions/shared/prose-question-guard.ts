@@ -330,6 +330,9 @@ export function createProseQuestionOnYield<TContext = undefined>(
       return undefined
     }
     opts.onEvent?.('guard.prose_question_nudged', eventInfo)
-    return { continue: `${PROSE_QUESTION_GUARD_MARKER}\n${decision.message}` }
+    return {
+      kind: 'continue',
+      continue: `${PROSE_QUESTION_GUARD_MARKER}\n${decision.message}`,
+    }
   }
 }

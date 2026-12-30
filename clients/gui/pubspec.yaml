@@ -29,7 +29,7 @@ environment:
 # versions available, run `flutter pub outdated`.
 dependencies:
   ghostty_dart: ^0.1.1
-  ghostty_dart_flutter: ^0.1.3
+  ghostty_dart_flutter: ^0.1.16
   flutter:
     sdk: flutter
   flutter_localizations:
@@ -49,7 +49,7 @@ dependencies:
   url_launcher: ^6.3.3
   flutter_svg: ^2.5.1
   file_selector: ^1.0.3
-  desktop_drop: ^0.7.0
+  desktop_drop: ^0.8.4
   web: ^1.1.2
 
 dev_dependencies:
