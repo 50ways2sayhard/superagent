@@ -50,7 +50,7 @@ superagent/
 ├── clients/
 │   ├── cli/                    # `superagent` 命令行客户端
 │   └── gui/                    # Flutter 3.47.9 跨平台 GUI（详见 clients/gui/AGENTS.md）
-├── plugins/                    # 官方插件与 SDK（github / gitlab / lark-cli / webhook / sdk，纳入 oxfmt 格式化与 oxlint 静态检查）
+├── plugins/                    # 官方插件（github / gitlab / lark-cli / webhook，纳入 oxfmt 格式化与 oxlint 静态检查）
 ├── scripts/                    # 构建与钩子辅助脚本（run-dart / run-flutter / setup-githooks，纳入 oxfmt 格式化与 oxlint 静态检查）
 ├── test/                       # 后端与 E2E 测试（architecture / adapters / hub / runner / server / sources / cli / e2e / support）
 └── docs/                       # AGENT_WORKFLOW.md、DEVELOPMENT.md、GUI.md、postmortems/
