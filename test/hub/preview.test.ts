@@ -781,3 +781,130 @@ srv.listen(port, '127.0.0.1', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('WebSocket preview/logs/subscribe does not leak subscribers on disconnect or concurrent unsubscribe during path resolution', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sa-preview-ws-race-'))
+  const stubExecutor: Executor = {
+    profiles: [],
+    attach: () => {},
+    launch: () => {},
+    cancel: () => {},
+    busy: () => false,
+    idle: async () => {},
+    close: async () => {},
+  }
+  const supervisor = new DevServerSupervisor()
+  let activeSubscribers = 0
+  let totalSubscribeCalls = 0
+  const origSubscribeLogs = supervisor.subscribeLogs.bind(supervisor)
+  supervisor.subscribeLogs = (workspaceRoot, fn) => {
+    totalSubscribeCalls++
+    activeSubscribers++
+    const unsub = origSubscribeLogs(workspaceRoot, fn)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      activeSubscribers--
+      unsub()
+    }
+  }
+
+  const hub = openHub({
+    dbPath: ':memory:',
+    allowlist: ['admin'],
+    sources: [],
+    executor: stubExecutor,
+    mainSession: new ExplicitAcceptSession(),
+    projects: [{ id: 'ws-race', name: 'ws-race', kind: 'local', path: dir }],
+    preview: supervisor,
+  })
+  const adminToken = hub.users.add('admin', { admin: true })
+  const api = createClientApi(hub.apiDeps)
+  const server = createServer((req, res) => {
+    void api.clientApi(req, res)
+  })
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url?.startsWith('/api/v1/ws')) {
+      api.clientWs(req, socket, head)
+    } else {
+      socket.end('HTTP/1.1 404 Not Found\r\n\r\n')
+    }
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+  const addr = server.address()
+  const wsPort = typeof addr === 'object' && addr ? addr.port : 0
+
+  const openWs = (token: string) =>
+    new Promise<WebSocket>((resolveWs, rejectWs) => {
+      const ws = new WebSocket(
+        `ws://127.0.0.1:${wsPort}/api/v1/ws?token=${encodeURIComponent(token)}`,
+      )
+      ws.addEventListener('open', () => resolveWs(ws), { once: true })
+      ws.addEventListener('error', (err) => rejectWs(err), { once: true })
+    })
+
+  let ws1: WebSocket | undefined
+  let ws2: WebSocket | undefined
+  try {
+    // Case 1: Disconnect immediately after sending subscribe (while realpath is in flight).
+    ws1 = await openWs(adminToken)
+    ws1.send(
+      JSON.stringify({
+        id: 'race-close-1',
+        op: 'preview/logs/subscribe',
+        body: { project: 'ws-race' },
+      }),
+    )
+    ws1.close()
+    await new Promise((r) => setTimeout(r, 120))
+    assert.equal(activeSubscribers, 0)
+
+    // Case 2: Unsubscribe sent immediately after subscribe in the same tick.
+    ws2 = await openWs(adminToken)
+    const replies: Array<{ id?: string; ok?: boolean; data?: Record<string, unknown> }> = []
+    ws2.addEventListener('message', (ev) => {
+      replies.push(JSON.parse(String(ev.data)))
+    })
+    ws2.send(
+      JSON.stringify({
+        id: 'race-sub-1',
+        op: 'preview/logs/subscribe',
+        body: { project: 'ws-race' },
+      }),
+    )
+    ws2.send(
+      JSON.stringify({
+        id: 'race-unsub-1',
+        op: 'preview/logs/unsubscribe',
+        body: {},
+      }),
+    )
+    await new Promise<void>((resolveDone) => {
+      const deadline = Date.now() + 2000
+      const check = () => {
+        if (
+          replies.some((r) => r.id === 'race-sub-1') &&
+          replies.some((r) => r.id === 'race-unsub-1')
+        ) {
+          return resolveDone()
+        }
+        if (Date.now() > deadline) return resolveDone()
+        setTimeout(check, 10)
+      }
+      check()
+    })
+    assert.equal(activeSubscribers, 0)
+    const subReply = replies.find((r) => r.id === 'race-sub-1')
+    assert.equal(subReply?.ok, true)
+    assert.equal(subReply?.data?.subscribed, false)
+    assert.equal(totalSubscribeCalls, 0)
+  } finally {
+    ws1?.close()
+    ws2?.close()
+    await supervisor.close()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

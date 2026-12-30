@@ -349,7 +349,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
         );
         final verifyBusy = state.isActionBusy(PreviewCubit.actionVerify);
         final detectBusy = state.isActionBusy(PreviewCubit.actionDetect);
-        final canConfigure = !state.isUnconfigured;
+        final canConfigure = !state.isUnconfigured && state.workspace != null;
 
         return Column(
           key: const Key('preview.tab.root'),

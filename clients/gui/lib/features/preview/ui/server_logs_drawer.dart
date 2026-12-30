@@ -116,35 +116,59 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     }
   }
 
-  double _clampedHeight() {
-    final maxAllowed =
-        (widget.maxViewportHeight * ServerLogsDrawer.maxViewportFraction).clamp(
-          ServerLogsDrawer.minPaneHeight,
-          widget.maxViewportHeight > ServerLogsDrawer.minPaneHeight
-              ? widget.maxViewportHeight
-              : ServerLogsDrawer.minPaneHeight,
-        );
-    return _paneHeight.clamp(ServerLogsDrawer.minPaneHeight, maxAllowed);
+  double _chromeHeight({required bool showStackedFilters}) {
+    if (!widget.open) return 38;
+    // Top border + resize handle + header bar + optional stacked filter bar + content top border.
+    return AppVisualTokens.minTargetSize +
+        36 +
+        (showStackedFilters ? 44 : 0) +
+        2;
   }
 
-  void _adjustPaneHeight(double deltaHeight) {
-    final maxAllowed =
-        (widget.maxViewportHeight * ServerLogsDrawer.maxViewportFraction).clamp(
-          ServerLogsDrawer.minPaneHeight,
-          widget.maxViewportHeight > ServerLogsDrawer.minPaneHeight
-              ? widget.maxViewportHeight
-              : ServerLogsDrawer.minPaneHeight,
-        );
+  ({double minHeight, double maxHeight}) _heightBounds({
+    required bool showStackedFilters,
+  }) {
+    final availableForContent =
+        (widget.maxViewportHeight -
+                _chromeHeight(showStackedFilters: showStackedFilters))
+            .clamp(0.0, double.infinity);
+    final fractionMax =
+        widget.maxViewportHeight * ServerLogsDrawer.maxViewportFraction;
+    final maxAllowed = fractionMax < availableForContent
+        ? fractionMax.clamp(0.0, availableForContent)
+        : availableForContent;
+    final minAllowed = ServerLogsDrawer.minPaneHeight < maxAllowed
+        ? ServerLogsDrawer.minPaneHeight
+        : maxAllowed;
+    return (minHeight: minAllowed, maxHeight: maxAllowed);
+  }
+
+  double _clampedHeight({required bool showStackedFilters}) {
+    final bounds = _heightBounds(showStackedFilters: showStackedFilters);
+    return _paneHeight.clamp(bounds.minHeight, bounds.maxHeight);
+  }
+
+  void _adjustPaneHeight(
+    double deltaHeight, {
+    required bool showStackedFilters,
+  }) {
+    final bounds = _heightBounds(showStackedFilters: showStackedFilters);
     setState(() {
       _paneHeight = (_paneHeight + deltaHeight).clamp(
-        ServerLogsDrawer.minPaneHeight,
-        maxAllowed,
+        bounds.minHeight,
+        bounds.maxHeight,
       );
     });
   }
 
-  void _handleDragUpdate(DragUpdateDetails details) {
-    _adjustPaneHeight(-details.delta.dy);
+  void _handleDragUpdate(
+    DragUpdateDetails details, {
+    required bool showStackedFilters,
+  }) {
+    _adjustPaneHeight(
+      -details.delta.dy,
+      showStackedFilters: showStackedFilters,
+    );
   }
 
   List<String> _availableServerNames() {
@@ -396,7 +420,6 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
     final theme = context.theme;
     final filtered = widget.filteredLogs;
     final servers = _availableServerNames();
-    final contentHeight = _clampedHeight();
     final copyPayload = filtered.isEmpty ? '' : _formatCopyText(filtered);
 
     return Container(
@@ -405,288 +428,296 @@ class _ServerLogsDrawerState extends State<ServerLogsDrawer> {
         color: tokens.codeHeader,
         border: Border(top: BorderSide(color: tokens.hairline)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.open)
-            FocusableInteractiveControl(
-              key: const Key('preview.logs.resizeHandle'),
-              onTap: null,
-              button: false,
-              semanticLabel: '调整服务日志高度',
-              mouseCursor: SystemMouseCursors.resizeRow,
-              borderRadius: BorderRadius.zero,
-              onVerticalDragUpdate: _handleDragUpdate,
-              shortcuts: const <ShortcutActivator, Intent>{
-                SingleActivator(LogicalKeyboardKey.arrowUp):
-                    _ResizeLogsPaneIntent(24),
-                SingleActivator(LogicalKeyboardKey.arrowDown):
-                    _ResizeLogsPaneIntent(-24),
-                SingleActivator(LogicalKeyboardKey.arrowUp, shift: true):
-                    _ResizeLogsPaneIntent(48),
-                SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
-                    _ResizeLogsPaneIntent(-48),
-              },
-              actions: <Type, Action<Intent>>{
-                _ResizeLogsPaneIntent: CallbackAction<_ResizeLogsPaneIntent>(
-                  onInvoke: (intent) {
-                    _adjustPaneHeight(intent.deltaHeight);
-                    return null;
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final inlineFilters = widget.open && constraints.maxWidth >= 640;
+          final showStackedFilters =
+              widget.open && !inlineFilters && widget.maxViewportHeight >= 110;
+          final contentHeight = _clampedHeight(
+            showStackedFilters: showStackedFilters,
+          );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.open)
+                FocusableInteractiveControl(
+                  key: const Key('preview.logs.resizeHandle'),
+                  onTap: null,
+                  button: false,
+                  semanticLabel: '调整服务日志高度',
+                  mouseCursor: SystemMouseCursors.resizeRow,
+                  borderRadius: BorderRadius.zero,
+                  onVerticalDragUpdate: (details) => _handleDragUpdate(
+                    details,
+                    showStackedFilters: showStackedFilters,
+                  ),
+                  shortcuts: const <ShortcutActivator, Intent>{
+                    SingleActivator(LogicalKeyboardKey.arrowUp):
+                        _ResizeLogsPaneIntent(24),
+                    SingleActivator(LogicalKeyboardKey.arrowDown):
+                        _ResizeLogsPaneIntent(-24),
+                    SingleActivator(LogicalKeyboardKey.arrowUp, shift: true):
+                        _ResizeLogsPaneIntent(48),
+                    SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
+                        _ResizeLogsPaneIntent(-48),
                   },
-                ),
-              },
-              builder: (ctx, hovered, focused) => Container(
-                height: AppVisualTokens.minTargetSize,
-                decoration: BoxDecoration(
-                  color: hovered || focused ? tokens.hover : tokens.softCard,
-                  border: Border(bottom: BorderSide(color: tokens.hairline)),
-                ),
-                alignment: Alignment.center,
-                child: Container(
-                  width: 32,
-                  height: 3,
-                  decoration: BoxDecoration(
-                    color: hovered || focused
-                        ? tokens.textSecondary
-                        : tokens.borderSubtle,
-                    borderRadius: BorderRadius.circular(
-                      AppVisualTokens.radiusMicro,
+                  actions: <Type, Action<Intent>>{
+                    _ResizeLogsPaneIntent:
+                        CallbackAction<_ResizeLogsPaneIntent>(
+                          onInvoke: (intent) {
+                            _adjustPaneHeight(
+                              intent.deltaHeight,
+                              showStackedFilters: showStackedFilters,
+                            );
+                            return null;
+                          },
+                        ),
+                  },
+                  builder: (ctx, hovered, focused) => Container(
+                    height: AppVisualTokens.minTargetSize,
+                    decoration: BoxDecoration(
+                      color: hovered || focused
+                          ? tokens.hover
+                          : tokens.softCard,
+                      border: Border(
+                        bottom: BorderSide(color: tokens.hairline),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Container(
+                      width: 32,
+                      height: 3,
+                      decoration: BoxDecoration(
+                        color: hovered || focused
+                            ? tokens.textSecondary
+                            : tokens.borderSubtle,
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusMicro,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final inlineFilters = widget.open && constraints.maxWidth >= 640;
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    height: 36,
-                    child: Row(
-                      children: [
-                        FocusableInteractiveControl(
-                          key: const Key('preview.logs.toggle'),
-                          button: true,
-                          semanticLabel: widget.open ? '收起服务日志' : '展开服务日志',
-                          onTap: widget.onToggle,
-                          builder: (ctx, hovered, _) => Container(
-                            height: 36,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            color: hovered ? tokens.hover : Colors.transparent,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  FLucideIcons.terminal,
-                                  size: 13,
-                                  color: tokens.textSecondary,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  previewServerLogsLabel,
-                                  style: theme.typography.body.xs.copyWith(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: tokens.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                _buildLiveBadge(tokens, theme),
-                                if (widget.transportMode !=
-                                    PreviewLogTransportMode.idle) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 1,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: widget.runningCount > 0
-                                          ? tokens.statusSuccessSurface
-                                          : tokens.softCard,
-                                      borderRadius: BorderRadius.circular(
-                                        AppVisualTokens.radiusXs,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      formatPreviewLogLineCount(
-                                        filtered.length,
-                                      ),
-                                      style: theme.typography.body.xs.copyWith(
-                                        fontSize: 10,
-                                        color: widget.runningCount > 0
-                                            ? tokens.statusSuccess
-                                            : tokens.textTertiary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(width: 6),
-                                Icon(
-                                  widget.open
-                                      ? FLucideIcons.chevronDown
-                                      : FLucideIcons.chevronUp,
-                                  size: 13,
-                                  color: tokens.textSecondary,
-                                ),
-                              ],
+              SizedBox(
+                height: 36,
+                child: Row(
+                  children: [
+                    FocusableInteractiveControl(
+                      key: const Key('preview.logs.toggle'),
+                      button: true,
+                      semanticLabel: widget.open ? '收起服务日志' : '展开服务日志',
+                      onTap: widget.onToggle,
+                      builder: (ctx, hovered, _) => Container(
+                        height: 36,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        color: hovered ? tokens.hover : Colors.transparent,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              FLucideIcons.terminal,
+                              size: 13,
+                              color: tokens.textSecondary,
                             ),
-                          ),
-                        ),
-                        if (inlineFilters) ...[
-                          Container(
-                            width: 1,
-                            height: 14,
-                            margin: const EdgeInsets.only(right: 8),
-                            color: tokens.hairline,
-                          ),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: _buildFilterChips(
-                                tokens: tokens,
-                                theme: theme,
-                                servers: servers,
+                            const SizedBox(width: 6),
+                            Text(
+                              previewServerLogsLabel,
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: tokens.textPrimary,
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            _buildLiveBadge(tokens, theme),
+                            if (widget.transportMode !=
+                                PreviewLogTransportMode.idle) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: widget.runningCount > 0
+                                      ? tokens.statusSuccessSurface
+                                      : tokens.softCard,
+                                  borderRadius: BorderRadius.circular(
+                                    AppVisualTokens.radiusXs,
+                                  ),
+                                ),
+                                child: Text(
+                                  formatPreviewLogLineCount(filtered.length),
+                                  style: theme.typography.body.xs.copyWith(
+                                    fontSize: 10,
+                                    color: widget.runningCount > 0
+                                        ? tokens.statusSuccess
+                                        : tokens.textTertiary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 6),
+                            Icon(
+                              widget.open
+                                  ? FLucideIcons.chevronDown
+                                  : FLucideIcons.chevronUp,
+                              size: 13,
+                              color: tokens.textSecondary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (inlineFilters) ...[
+                      Container(
+                        width: 1,
+                        height: 14,
+                        margin: const EdgeInsets.only(right: 8),
+                        color: tokens.hairline,
+                      ),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: _buildFilterChips(
+                            tokens: tokens,
+                            theme: theme,
+                            servers: servers,
                           ),
-                        ] else
-                          const Spacer(),
-                        if (widget.open) ...[
-                          FocusableInteractiveControl(
-                            key: const Key('preview.logs.autoScroll'),
-                            button: true,
-                            selected: _autoScroll,
-                            semanticLabel: _autoScroll ? '关闭自动滚动' : '开启自动滚动',
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    if (widget.open) ...[
+                      FocusableInteractiveControl(
+                        key: const Key('preview.logs.autoScroll'),
+                        button: true,
+                        selected: _autoScroll,
+                        semanticLabel: _autoScroll ? '关闭自动滚动' : '开启自动滚动',
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusSm,
+                        ),
+                        onTap: _toggleAutoScroll,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _autoScroll
+                                ? tokens.canvas
+                                : Colors.transparent,
                             borderRadius: BorderRadius.circular(
                               AppVisualTokens.radiusSm,
                             ),
-                            onTap: _toggleAutoScroll,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _autoScroll
-                                    ? tokens.canvas
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusSm,
-                                ),
-                                border: Border.all(
-                                  color: _autoScroll
-                                      ? tokens.borderSubtle
-                                      : tokens.hairline,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    FLucideIcons.pin,
-                                    size: 12,
-                                    color: _autoScroll
-                                        ? tokens.textPrimary
-                                        : tokens.textTertiary,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '自动滚动',
-                                    style: theme.typography.body.xs.copyWith(
-                                      fontSize: 11,
-                                      color: _autoScroll
-                                          ? tokens.textPrimary
-                                          : tokens.textTertiary,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                            border: Border.all(
+                              color: _autoScroll
+                                  ? tokens.borderSubtle
+                                  : tokens.hairline,
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          if (filtered.isNotEmpty)
-                            CopyButton(
-                              key: const Key('preview.logs.copy'),
-                              text: copyPayload,
-                            ),
-                          if (filtered.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: AppIconButton.compact(
-                                key: const Key('preview.logs.clear'),
-                                semanticLabel: '清空日志',
-                                tooltip: '清空日志',
-                                onPress: widget.onClear,
-                                child: Icon(
-                                  FLucideIcons.trash2,
-                                  size: 12,
-                                  color: tokens.textSecondary,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                FLucideIcons.pin,
+                                size: 12,
+                                color: _autoScroll
+                                    ? tokens.textPrimary
+                                    : tokens.textTertiary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '自动滚动',
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11,
+                                  color: _autoScroll
+                                      ? tokens.textPrimary
+                                      : tokens.textTertiary,
                                 ),
                               ),
-                            )
-                          else
-                            const SizedBox(width: 8),
-                        ],
-                      ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      if (filtered.isNotEmpty)
+                        CopyButton(
+                          key: const Key('preview.logs.copy'),
+                          text: copyPayload,
+                        ),
+                      if (filtered.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: AppIconButton.compact(
+                            key: const Key('preview.logs.clear'),
+                            semanticLabel: '清空日志',
+                            tooltip: '清空日志',
+                            onPress: widget.onClear,
+                            child: Icon(
+                              FLucideIcons.trash2,
+                              size: 12,
+                              color: tokens.textSecondary,
+                            ),
+                          ),
+                        )
+                      else
+                        const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+              if (showStackedFilters)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                  decoration: BoxDecoration(
+                    border: Border(top: BorderSide(color: tokens.hairline)),
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: _buildFilterChips(
+                      tokens: tokens,
+                      theme: theme,
+                      servers: servers,
                     ),
                   ),
-                  if (widget.open && !inlineFilters)
-                    Container(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-                      decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: tokens.hairline)),
-                      ),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: _buildFilterChips(
-                          tokens: tokens,
-                          theme: theme,
-                          servers: servers,
+                ),
+              if (widget.open)
+                Container(
+                  key: const Key('preview.logs.content'),
+                  height: contentHeight,
+                  decoration: BoxDecoration(
+                    color: tokens.codeBg,
+                    border: Border(top: BorderSide(color: tokens.hairline)),
+                  ),
+                  child: filtered.isEmpty
+                      ? Center(
+                          child: Text(
+                            widget.logs.isEmpty ? '暂无服务日志输出' : '当前过滤条件下无匹配日志',
+                            style: theme.typography.body.xs.copyWith(
+                              color: tokens.textTertiary,
+                            ),
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          controller: _scrollController,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Align(
+                            alignment: Alignment.topLeft,
+                            child: SelectableText.rich(
+                              _buildRichLogsSpan(tokens),
+                              key: const Key('preview.logs.selectableText'),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-          if (widget.open)
-            Container(
-              key: const Key('preview.logs.content'),
-              height: contentHeight,
-              decoration: BoxDecoration(
-                color: tokens.codeBg,
-                border: Border(top: BorderSide(color: tokens.hairline)),
-              ),
-              child: filtered.isEmpty
-                  ? Center(
-                      child: Text(
-                        widget.logs.isEmpty ? '暂无服务日志输出' : '当前过滤条件下无匹配日志',
-                        style: theme.typography.body.xs.copyWith(
-                          color: tokens.textTertiary,
-                        ),
-                      ),
-                    )
-                  : SingleChildScrollView(
-                      controller: _scrollController,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: SelectableText.rich(
-                          _buildRichLogsSpan(tokens),
-                          key: const Key('preview.logs.selectableText'),
-                        ),
-                      ),
-                    ),
-            ),
-        ],
+                ),
+            ],
+          );
+        },
       ),
     );
   }

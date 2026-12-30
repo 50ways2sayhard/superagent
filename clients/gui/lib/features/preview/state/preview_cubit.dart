@@ -245,7 +245,7 @@ class PreviewState extends Equatable {
 class PreviewCubit extends Cubit<PreviewState> {
   static const int _maxLogs = 500;
   static const Duration _logBurstCoalesceDelay = Duration(milliseconds: 50);
-  static const Duration _logPollFallbackInterval = Duration(seconds: 2);
+  static const Duration defaultLogPollFallbackInterval = Duration(seconds: 2);
 
   static const String actionDetect = 'detect';
   static const String actionSaveConfig = 'saveConfig';
@@ -254,6 +254,7 @@ class PreviewCubit extends Cubit<PreviewState> {
   static String serverActionKey(String server) => 'server:$server';
 
   final ConnectionSessionPort _connection;
+  final Duration logPollFallbackInterval;
   late final HubSyncCoordinator _sync;
   StreamSubscription<HubConnectionSession>? _sessionSub;
   StreamSubscription<PreviewLogStreamEvent>? _previewLogsSub;
@@ -264,6 +265,7 @@ class PreviewCubit extends Cubit<PreviewState> {
   int _logTransportEpoch = 0;
   bool _wasWsConnected = false;
   bool _wsLogSubscribed = false;
+  bool _wsSubscribeDesired = false;
   bool _manualLoopbackPreferred = false;
 
   // Saved parameters for retryLastFailure().
@@ -276,6 +278,7 @@ class PreviewCubit extends Cubit<PreviewState> {
     String? projectName,
     String? rootPath,
     String? initialUrl,
+    this.logPollFallbackInterval = defaultLogPollFallbackInterval,
   }) : _connection = connection,
        super(
          _initialState(
@@ -1088,7 +1091,11 @@ class PreviewCubit extends Cubit<PreviewState> {
 
     if (session.isWebSocketConnected && logStream != null) {
       if (!_wsLogSubscribed || forceResubscribe) {
-        await _previewLogsSub?.cancel();
+        _wsSubscribeDesired = true;
+        final prevCancel = _previewLogsSub?.cancel();
+        _previewLogsSub = null;
+        await prevCancel;
+        if (isClosed || epoch != _logTransportEpoch) return;
         _previewLogsSub = logStream.listen(_enqueueStreamLog);
         bool subscribed = false;
         try {
@@ -1099,7 +1106,13 @@ class PreviewCubit extends Cubit<PreviewState> {
         } catch (_) {
           subscribed = false;
         }
-        if (isClosed || epoch != _logTransportEpoch) return;
+        if (isClosed || epoch != _logTransportEpoch) {
+          if (subscribed &&
+              (isClosed || (!_wsLogSubscribed && !_wsSubscribeDesired))) {
+            unawaited(repo.unsubscribeLogs());
+          }
+          return;
+        }
         if (subscribed) {
           _wsLogSubscribed = true;
           _stopLogPolling();
@@ -1112,8 +1125,10 @@ class PreviewCubit extends Cubit<PreviewState> {
           return;
         }
         // Fallback when older Hub does not support WS log streaming.
-        await _previewLogsSub?.cancel();
+        _wsSubscribeDesired = false;
+        final fallbackCancel = _previewLogsSub?.cancel();
         _previewLogsSub = null;
+        await fallbackCancel;
         _wsLogSubscribed = false;
       } else {
         if (state.logTransportMode != PreviewLogTransportMode.streaming) {
@@ -1129,6 +1144,7 @@ class PreviewCubit extends Cubit<PreviewState> {
     }
 
     // Polling fallback when WS is disconnected or Hub doesn't support streaming.
+    _wsSubscribeDesired = false;
     _startLogPolling();
     if (!isClosed &&
         state.logTransportMode != PreviewLogTransportMode.polling) {
@@ -1141,7 +1157,7 @@ class PreviewCubit extends Cubit<PreviewState> {
 
   void _startLogPolling() {
     _logPollTimer ??= Timer.periodic(
-      _logPollFallbackInterval,
+      logPollFallbackInterval,
       (_) => unawaited(fetchLogs()),
     );
   }
@@ -1157,17 +1173,18 @@ class PreviewCubit extends Cubit<PreviewState> {
     _logFlushTimer?.cancel();
     _logFlushTimer = null;
     _pendingStreamLogs.clear();
-    await _previewLogsSub?.cancel();
-    _previewLogsSub = null;
-    if (_wsLogSubscribed) {
-      _wsLogSubscribed = false;
-      if (notifyServer) {
-        final repo = _repo;
-        if (repo != null) {
-          unawaited(repo.unsubscribeLogs());
-        }
+    _wsSubscribeDesired = false;
+    final wasSubscribed = _wsLogSubscribed;
+    _wsLogSubscribed = false;
+    if (wasSubscribed && notifyServer) {
+      final repo = _repo;
+      if (repo != null) {
+        unawaited(repo.unsubscribeLogs());
       }
     }
+    final cancelFuture = _previewLogsSub?.cancel();
+    _previewLogsSub = null;
+    await cancelFuture;
   }
 
   @override

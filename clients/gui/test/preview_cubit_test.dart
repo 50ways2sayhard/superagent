@@ -422,5 +422,164 @@ void main() {
         expect(cubit.state.logs.map((e) => e.line), ['polled line']);
       },
     );
+
+    test('falls back to polling on WS drop and backfills via afterSeq on WS reconnect', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'line 1',
+            at: 1700000000001,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+        logPollFallbackInterval: const Duration(milliseconds: 30),
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(cubit.state.lastLogSeq, 1);
+
+      // WS drops -> falls back to polling and picks up seq 2.
+      transport.currentPreviewLogs = const [
+        PreviewLogEntryView(
+          seq: 1,
+          server: 'web',
+          stream: 'stdout',
+          line: 'line 1',
+          at: 1700000000001,
+        ),
+        PreviewLogEntryView(
+          seq: 2,
+          server: 'web',
+          stream: 'stdout',
+          line: 'line 2 polled',
+          at: 1700000000002,
+        ),
+      ];
+      transport.setWebSocketState(WebSocketConnectionState.disconnected);
+      await Future<void>.delayed(const Duration(milliseconds: 70));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.polling);
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2]);
+      expect(cubit.state.lastLogSeq, 2);
+
+      // WS reconnects -> re-subscribes and backfills with afterSeq == 2.
+      transport.currentPreviewLogs = [
+        ...transport.currentPreviewLogs,
+        const PreviewLogEntryView(
+          seq: 3,
+          server: 'web',
+          stream: 'stdout',
+          line: 'line 3 backfilled',
+          at: 1700000000003,
+        ),
+      ];
+      transport.previewLogsAfterSeqs.clear();
+      transport.setWebSocketState(WebSocketConnectionState.connected);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+      expect(transport.previewLogsAfterSeqs, contains(2));
+      expect(cubit.state.logs.map((e) => e.seq), [1, 2, 3]);
+    });
+
+    test('unsubscribes on server when drawer closes while subscribeLogs is in flight', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+      );
+      addTearDown(conn.close);
+
+      final subscribeCompleter = Completer<bool>();
+      transport.onPreviewSubscribeLogs = ({String? project, String? path}) =>
+          subscribeCompleter.future;
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // Open drawer -> subscribeLogs is in flight.
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(
+        transport.calls.any((c) => c.startsWith('preview/logs/subscribe:')),
+        isTrue,
+      );
+
+      // Close drawer before subscribeLogs resolves.
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(transport.calls, isNot(contains('preview/logs/unsubscribe')));
+
+      // Late subscribe resolution triggers cleanup unsubscribe.
+      subscribeCompleter.complete(true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(transport.calls, contains('preview/logs/unsubscribe'));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.idle);
+    });
+
+    test('rapid drawer close and reopen sends unsubscribe before the new subscribe', () async {
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+      );
+      addTearDown(conn.close);
+
+      final cubit = PreviewCubit(
+        connection: conn,
+        projectName: 'web-app',
+        rootPath: '/repo/web',
+      );
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // Open drawer and wait for initial subscription.
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+
+      transport.calls.clear();
+      // Rapidly close then reopen synchronously.
+      cubit.toggleLogsDrawer();
+      cubit.toggleLogsDrawer();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final logCalls = transport.calls
+          .where((c) => c.startsWith('preview/logs/'))
+          .toList();
+      expect(logCalls.length, greaterThanOrEqualTo(2));
+      expect(logCalls.first, 'preview/logs/unsubscribe');
+      expect(logCalls[1], startsWith('preview/logs/subscribe:'));
+      expect(cubit.state.logTransportMode, PreviewLogTransportMode.streaming);
+    });
   });
 }

@@ -3335,11 +3335,11 @@ class SuperAgentClient implements SuperAgentTransport {
   Future<bool> previewSubscribeLogs({String? project, String? path}) async {
     if (!isWebSocketConnected) return false;
     try {
-      await call(
+      final data = await _callWs(
         'preview/logs/subscribe',
         _previewWorkspaceArgs(project: project, path: path),
       );
-      return true;
+      return data['subscribed'] == true;
     } on SuperAgentApiException catch (e) {
       if (e.status == 404 || e.status == 501 || e.status == 503) {
         return false;
@@ -3354,7 +3354,7 @@ class SuperAgentClient implements SuperAgentTransport {
   Future<void> previewUnsubscribeLogs() async {
     if (!isWebSocketConnected) return;
     try {
-      await call('preview/logs/unsubscribe');
+      await _callWs('preview/logs/unsubscribe', const {});
     } catch (_) {
       // Non-fatal cleanup.
     }

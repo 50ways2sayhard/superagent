@@ -71,6 +71,9 @@ class FakeTransport implements SuperAgentTransport {
   final StreamController<PreviewLogStreamEvent> previewLogsController =
       StreamController<PreviewLogStreamEvent>.broadcast();
   bool previewLogStreamingSupported = true;
+  Future<bool> Function({String? project, String? path})?
+  onPreviewSubscribeLogs;
+  final List<int?> previewLogsAfterSeqs = [];
   Object? previewStateError;
   Object? previewStartError;
   Object? previewDetectError;
@@ -5148,6 +5151,7 @@ class FakeTransport implements SuperAgentTransport {
     int? limit,
   }) async {
     calls.add('preview/logs:${server ?? 'all'}');
+    previewLogsAfterSeqs.add(afterSeq);
     final filtered = currentPreviewLogs
         .where(
           (e) =>
@@ -5167,6 +5171,9 @@ class FakeTransport implements SuperAgentTransport {
   @override
   Future<bool> previewSubscribeLogs({String? project, String? path}) async {
     calls.add('preview/logs/subscribe:${project ?? path ?? ''}');
+    if (onPreviewSubscribeLogs != null) {
+      return onPreviewSubscribeLogs!(project: project, path: path);
+    }
     return previewLogStreamingSupported && isWebSocketConnected;
   }
 

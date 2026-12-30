@@ -414,13 +414,19 @@ void main() {
         findsOneWidget,
       );
 
-      // Dismiss hides error banner.
-      await tester.tap(find.byKey(const Key('preview.errorBanner.dismiss')));
+      // Retry initial load so workspace populates and error banner clears.
+      transport.pendingPreviewStateCompleter = null;
+      transport.currentPreviewState = const WorkspacePreviewStateView(
+        workspaceRoot: '/repo/web',
+        configPath: '/repo/web/.superagent/launch.json',
+        hasConfig: true,
+        autoVerify: true,
+      );
+      await tester.tap(find.byKey(const Key('preview.errorBanner.retry')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
 
-      // Trigger another failure via Verify Now and recover with Retry.
-      transport.pendingPreviewStateCompleter = null;
+      // Trigger another failure via Detect Servers, dismiss, then trigger again and recover with Retry.
       transport.previewDetectError = const SuperAgentApiException(
         503,
         'Temporary outage',
@@ -431,13 +437,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('preview.errorBanner')), findsOneWidget);
 
+      await tester.tap(find.byKey(const Key('preview.errorBanner.dismiss')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('preview.devServers.detect')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('preview.errorBanner')), findsOneWidget);
+
       transport.previewDetectError = null;
-      transport.currentPreviewState = const WorkspacePreviewStateView(
-        workspaceRoot: '/repo/web',
-        configPath: '/repo/web/.superagent/launch.json',
-        hasConfig: true,
-        autoVerify: true,
-      );
       await tester.tap(find.byKey(const Key('preview.errorBanner.retry')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
@@ -666,6 +676,85 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('live ws pushed log'), findsOneWidget);
       expect(find.textContaining('api stderr warning'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'ServerLogsDrawer clamps height on very short viewports without Column overflow',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(480, 160));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: true,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'short viewport log',
+            at: 1700000000000,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-short',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('preview.logs.toggle')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('preview.logs.content')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'dismissFailure with workspace == null keeps workspace-dependent config actions disabled',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc();
+      addTearDown(conn.close);
+      transport.previewStateError = Exception('hub unavailable');
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-err-dismiss',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('preview.errorBanner')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('preview.errorBanner.dismiss')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('preview.errorBanner')), findsNothing);
+      final autoVerifySwitch = tester.widget<FSwitch>(
+        find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
+      );
+      expect(autoVerifySwitch.enabled, isFalse);
     },
   );
 }

@@ -363,6 +363,8 @@ export function clientWs(d: ClientApiDeps) {
     let unsub: (() => void) | undefined
     let unsubUi: (() => void) | undefined
     let unsubPreviewLogs: (() => void) | undefined
+    let closed = false
+    let previewSubEpoch = 0
     upgradeWs(
       req,
       socket,
@@ -387,12 +389,27 @@ export function clientWs(d: ClientApiDeps) {
               error: 'preview_log_stream_unavailable',
             })
           }
+          const epoch = ++previewSubEpoch
           const resolved = await resolvePreviewWorkspaceRoot(d, user, msg?.body ?? {})
+          if (closed || epoch !== previewSubEpoch) {
+            if (!closed) {
+              peer.send({
+                id,
+                ok: true,
+                data: {
+                  workspaceRoot: resolved.ok ? resolved.root : '',
+                  subscribed: false,
+                },
+              })
+            }
+            return
+          }
           if (!resolved.ok) {
             return peer.send({ id, ok: false, status: resolved.status, error: resolved.error })
           }
           unsubPreviewLogs?.()
           unsubPreviewLogs = d.preview.subscribeLogs(resolved.root, (entry) => {
+            if (closed || epoch !== previewSubEpoch) return
             peer.send({
               event: 'preview.log',
               workspaceRoot: resolved.root,
@@ -406,6 +423,7 @@ export function clientWs(d: ClientApiDeps) {
           })
         }
         if (op === 'preview/logs/unsubscribe') {
+          previewSubEpoch++
           unsubPreviewLogs?.()
           unsubPreviewLogs = undefined
           return peer.send({ id, ok: true, data: { unsubscribed: true } })
@@ -438,9 +456,12 @@ export function clientWs(d: ClientApiDeps) {
         }
       },
       () => {
+        closed = true
+        previewSubEpoch++
         unsub?.()
         unsubUi?.()
         unsubPreviewLogs?.()
+        unsubPreviewLogs = undefined
       },
       (peer) => {
         unsub = d.subscribeChanges?.((ev) => {
