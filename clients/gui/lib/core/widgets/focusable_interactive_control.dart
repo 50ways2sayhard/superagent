@@ -233,9 +233,11 @@ class _FocusableInteractiveControlState
       ),
     );
 
+    final isReadOnlyFocusable = !canActivate && canFocusOrHover;
+
     return Semantics(
       container: true,
-      button: canActivate && widget.button,
+      button: isReadOnlyFocusable ? false : widget.button,
       focusable: canFocusOrHover ? true : null,
       focused: canFocusOrHover ? focused : null,
       selected: widget.selected,
