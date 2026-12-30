@@ -248,7 +248,29 @@ class _LobeShellViewState extends State<LobeShellView> {
   }) {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return false;
-    final isCiFix = kind == DiffPromptKind.ciFixRequest;
+    String toastMessage(String planLabel, String ticketLabel, bool workbench) {
+      return switch (kind) {
+        DiffPromptKind.ciFixRequest =>
+          workbench
+              ? '已将 CI 修复请求插入工作台输入框'
+              : (planLabel.isNotEmpty
+                    ? '已发送 CI 修复请求到计划「$planLabel」'
+                    : '已发送 CI 修复请求到任务 $ticketLabel'),
+        DiffPromptKind.aiReviewRequest =>
+          workbench
+              ? '已将 AI 代码评审请求插入工作台输入框'
+              : (planLabel.isNotEmpty
+                    ? '已发送 AI 代码评审请求到计划「$planLabel」'
+                    : '已发送 AI 代码评审请求到任务 $ticketLabel'),
+        DiffPromptKind.reviewBatch =>
+          workbench
+              ? '已将评审意见插入工作台输入框'
+              : (planLabel.isNotEmpty
+                    ? '已发送评审意见到计划「$planLabel」'
+                    : '已发送评审意见到任务 $ticketLabel'),
+      };
+    }
+
     final ticket = toastContext.read<TicketDetailBloc?>()?.state.ticket;
     final mainSession = toastContext.read<MainSessionBloc?>();
     final plansBloc = toastContext.read<PlansBloc?>();
@@ -281,10 +303,10 @@ class _LobeShellViewState extends State<LobeShellView> {
               project: target.planProject,
             ),
           );
-          final planLabel = target.planTitle ?? target.planSlug;
-          ActionToastScope.maybeOf(toastContext)?.showInfo(
-            isCiFix ? '已发送 CI 修复请求到计划「$planLabel」' : '已发送评审意见到计划「$planLabel」',
-          );
+          final planLabel =
+              target.planTitle ?? target.planSlug ?? '${target.planId}';
+          ActionToastScope.maybeOf(toastContext)
+              ?.showInfo(toastMessage(planLabel, '', false));
           return true;
         }
       case DiffReviewTargetKind.ticket:
@@ -295,10 +317,9 @@ class _LobeShellViewState extends State<LobeShellView> {
               text: trimmed,
             ),
           );
-          final ticketLabel = target.ticketLabel ?? target.ticketId;
-          ActionToastScope.maybeOf(toastContext)?.showInfo(
-            isCiFix ? '已发送 CI 修复请求到任务 $ticketLabel' : '已发送评审意见到任务 $ticketLabel',
-          );
+          final ticketLabel = target.ticketLabel ?? target.ticketId!;
+          ActionToastScope.maybeOf(toastContext)
+              ?.showInfo(toastMessage('', ticketLabel, false));
           return true;
         }
       case DiffReviewTargetKind.workbench:
@@ -310,7 +331,7 @@ class _LobeShellViewState extends State<LobeShellView> {
     }
     _composerController.insertPlainBlockAtCaret(trimmed);
     ActionToastScope.maybeOf(toastContext)
-        ?.showInfo(isCiFix ? '已将 CI 修复请求插入工作台输入框' : '已将评审意见插入工作台输入框');
+        ?.showInfo(toastMessage('', '', true));
     return true;
   }
 

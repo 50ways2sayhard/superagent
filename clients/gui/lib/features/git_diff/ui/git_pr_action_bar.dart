@@ -34,6 +34,8 @@ class GitPrActionBar extends StatelessWidget {
   final VoidCallback onCreatePr;
   final VoidCallback onOpenPr;
   final VoidCallback? onOpenExternalPr;
+  final VoidCallback? onAiReview;
+  final bool aiReviewDisabled;
   final VoidCallback onFixChecks;
   final VoidCallback onMergePr;
   final VoidCallback onDismissFeedback;
@@ -57,6 +59,8 @@ class GitPrActionBar extends StatelessWidget {
     required this.onCreatePr,
     required this.onOpenPr,
     this.onOpenExternalPr,
+    this.onAiReview,
+    this.aiReviewDisabled = false,
     required this.onFixChecks,
     required this.onMergePr,
     required this.onDismissFeedback,
@@ -245,6 +249,15 @@ class GitPrActionBar extends StatelessWidget {
                 runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (onAiReview != null)
+                    _ActionBarButton(
+                      key: const Key('shell.gitDiff.aiReviewButton'),
+                      icon: FLucideIcons.sparkles,
+                      label: 'AI 评审',
+                      primary: false,
+                      disabled: aiReviewDisabled || mutationBusy,
+                      onTap: onAiReview!,
+                    ),
                   if (hasExternalPr && onOpenExternalPr != null)
                     _ActionBarButton(
                       key: const Key('shell.gitDiff.openExternalPrButton'),
@@ -537,6 +550,7 @@ class _StatusPill extends StatelessWidget {
 }
 
 class _ActionBarButton extends StatelessWidget {
+  final IconData? icon;
   final String label;
   final bool primary;
   final bool danger;
@@ -545,6 +559,7 @@ class _ActionBarButton extends StatelessWidget {
 
   const _ActionBarButton({
     super.key,
+    this.icon,
     required this.label,
     required this.primary,
     this.danger = false,
@@ -587,13 +602,22 @@ class _ActionBarButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
           border: Border.all(color: border),
         ),
-        child: Text(
-          label,
-          style: theme.typography.body.xs.copyWith(
-            fontSize: 11.5,
-            fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
-            color: fg,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 12.5, color: fg),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 11.5,
+                fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
+                color: fg,
+              ),
+            ),
+          ],
         ),
       ),
     );

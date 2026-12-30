@@ -198,9 +198,238 @@ String formatReviewBatchMessage(List<ReviewCommentDraft> drafts) {
 enum DiffReviewTargetKind { plan, ticket, workbench }
 
 /// Distinguishes prompts dispatched from the Git Diff tab so shell confirmation
-/// toasts reflect whether the user submitted code review comments or requested
-/// a CI check repair.
-enum DiffPromptKind { reviewBatch, ciFixRequest }
+/// toasts reflect whether the user submitted code review comments, requested
+/// a CI check repair, or triggered an automated AI code review.
+enum DiffPromptKind { reviewBatch, ciFixRequest, aiReviewRequest }
+
+/// Parses optional `--fix` flag and focus notes from `/code-review` arguments.
+({bool autoFix, String focusNotes}) parseCodeReviewArguments(String rawBody) {
+  final tokens = rawBody
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((t) => t.isNotEmpty)
+      .toList();
+  var autoFix = false;
+  final notes = <String>[];
+  for (final token in tokens) {
+    if (token.toLowerCase() == '--fix') {
+      autoFix = true;
+    } else {
+      notes.add(token);
+    }
+  }
+  return (autoFix: autoFix, focusNotes: notes.join(' ').trim());
+}
+
+/// Formats a structured AI code review prompt for the active Plan, Ticket, or
+/// Workbench session.
+///
+/// Includes repository path, active diff scope (`working`, `base`, or `compare`
+/// refs), changed file paths, `REVIEW.md` instructions, read-only vs `--fix`
+/// mode, and the `superagent-code-review` JSON block contract so the GUI can
+/// render findings as a file-grouped Code review card.
+String formatAiCodeReviewPrompt({
+  String? repoPath,
+  String? repoLabel,
+  String scope = 'working',
+  String? baseRef,
+  String? sourceRef,
+  String? targetRef,
+  String? compareMode,
+  List<String> changedFiles = const [],
+  bool autoFix = false,
+  String? focusNotes,
+  String? reviewMdPath,
+  String? reviewMdContent,
+}) {
+  final trimmedRepoPath = repoPath?.trim() ?? '';
+  final trimmedRepoLabel = repoLabel?.trim() ?? '';
+  final normalizedScope =
+      (scope == 'base' || scope == 'compare' || scope == 'working')
+      ? scope
+      : 'working';
+  final trimmedBase = baseRef?.trim() ?? '';
+  final trimmedSource = sourceRef?.trim() ?? '';
+  final trimmedTarget = targetRef?.trim() ?? '';
+  final sep = compareMode == 'two-dot' ? '..' : '...';
+
+  final scopeDesc = switch (normalizedScope) {
+    'base' =>
+      trimmedBase.isNotEmpty
+          ? 'base ($trimmedBase...HEAD)'
+          : 'base (base...HEAD)',
+    'compare' =>
+      trimmedTarget.isNotEmpty
+          ? 'compare ($trimmedTarget$sep${trimmedSource.isNotEmpty ? trimmedSource : 'HEAD'})'
+          : 'compare (${trimmedSource.isNotEmpty ? trimmedSource : 'HEAD'})',
+    _ => 'working (uncommitted changes)',
+  };
+
+  final buf = StringBuffer();
+  buf.writeln(
+    autoFix
+        ? 'Please perform a thorough AI code review of the current diff and directly apply fixes for confirmed issues (`--fix` enabled).'
+        : 'Please perform a thorough, read-only AI code review of the current diff.',
+  );
+  buf.writeln();
+  if (trimmedRepoPath.isNotEmpty) {
+    buf.writeln(
+      trimmedRepoLabel.isNotEmpty
+          ? '- **Repository**: `$trimmedRepoLabel` (`$trimmedRepoPath`)'
+          : '- **Repository**: `$trimmedRepoPath`',
+    );
+  }
+  buf.writeln('- **Diff scope**: `$scopeDesc`');
+  if (trimmedBase.isNotEmpty) {
+    buf.writeln('- **Base ref**: `$trimmedBase`');
+  }
+  if (normalizedScope == 'compare') {
+    if (trimmedTarget.isNotEmpty) {
+      buf.writeln('- **Target ref**: `$trimmedTarget`');
+    }
+    if (trimmedSource.isNotEmpty) {
+      buf.writeln('- **Source ref**: `$trimmedSource`');
+    }
+  }
+
+  final cleanedFiles = [
+    for (final f in changedFiles)
+      if (f.trim().isNotEmpty) f.trim(),
+  ];
+  if (cleanedFiles.isNotEmpty) {
+    const maxListed = 50;
+    buf.writeln('- **Changed files** (${cleanedFiles.length}):');
+    for (final file in cleanedFiles.take(maxListed)) {
+      buf.writeln('  - `$file`');
+    }
+    if (cleanedFiles.length > maxListed) {
+      buf.writeln('  - … and ${cleanedFiles.length - maxListed} more files');
+    }
+  }
+
+  final trimmedNotes = focusNotes?.trim() ?? '';
+  if (trimmedNotes.isNotEmpty) {
+    buf.writeln('- **Focus notes**: $trimmedNotes');
+  }
+
+  final trimmedReviewMdPath = reviewMdPath?.trim() ?? '';
+  final trimmedReviewMdContent = reviewMdContent?.trim() ?? '';
+  if (trimmedReviewMdContent.isNotEmpty) {
+    final mdLabel = trimmedReviewMdPath.isNotEmpty
+        ? trimmedReviewMdPath
+        : 'REVIEW.md';
+    buf
+      ..writeln()
+      ..writeln('### Repository review guidelines (`$mdLabel`)')
+      ..writeln(trimmedReviewMdContent);
+  } else {
+    buf.writeln(
+      '- **Review guidelines**: If `REVIEW.md` exists in the repository root, read and follow its review rules.',
+    );
+  }
+
+  buf.writeln();
+  if (autoFix) {
+    buf.writeln(
+      'Mode: `--fix` is enabled. Apply safe, minimal fixes for confirmed findings and summarize what you changed.',
+    );
+  } else {
+    buf.writeln(
+      'Mode: **Read-only inspection**. Do NOT edit, write, or modify any files. Report findings only and wait until the user clicks "Fix this one" or "Apply all fixes".',
+    );
+  }
+
+  buf
+    ..writeln()
+    ..writeln(
+      'Return your findings grouped by file in a fenced `superagent-code-review` JSON block using this schema:',
+    )
+    ..writeln('```superagent-code-review')
+    ..writeln('{')
+    ..writeln('  "summary": "Brief overall assessment",')
+    ..writeln(
+      '  "repoPath": "${trimmedRepoPath.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}",',
+    )
+    ..writeln('  "scope": "$normalizedScope",')
+    ..writeln(
+      '  "baseRef": "${trimmedBase.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}",',
+    )
+    ..writeln('  "findings": [')
+    ..writeln('    {')
+    ..writeln('      "id": "f1",')
+    ..writeln('      "file": "relative/path/to/file.ext",')
+    ..writeln('      "line": 42,')
+    ..writeln('      "endLine": 45,')
+    ..writeln('      "severity": "important | pre_existing | nit",')
+    ..writeln('      "title": "Concise issue title",')
+    ..writeln('      "description": "Why this is a bug or risk",')
+    ..writeln('      "suggestion": "Recommended fix"')
+    ..writeln('    }')
+    ..writeln('  ]')
+    ..writeln('}')
+    ..writeln('```')
+    ..writeln(
+      'Use severity `important` for bugs/security/correctness issues introduced by this diff, `pre_existing` for pre-existing issues uncovered nearby, and `nit` for minor polish suggestions.',
+    );
+
+  return buf.toString().trimRight();
+}
+
+/// Formats a targeted follow-up repair message when the user clicks
+/// "Fix this one" or "Apply all fixes" on a Code review card.
+String formatCodeReviewFixPrompt({
+  required List<
+    ({
+      String file,
+      int? startLine,
+      int? endLine,
+      String severityLabel,
+      String title,
+      String? description,
+      String? suggestion,
+    })
+  >
+  findings,
+  String? repoPath,
+  bool applyAll = false,
+}) {
+  if (findings.isEmpty) return '';
+  final buf = StringBuffer();
+  if (applyAll && findings.length > 1) {
+    buf.writeln(
+      'Please apply fixes for all ${findings.length} code review findings below:',
+    );
+  } else {
+    buf.writeln('Please fix this code review finding:');
+  }
+  final trimmedRepo = repoPath?.trim() ?? '';
+  if (trimmedRepo.isNotEmpty) {
+    buf.writeln('- **Repository**: `$trimmedRepo`');
+  }
+  for (final f in findings) {
+    final linePart = f.startLine != null
+        ? (f.endLine != null && f.endLine != f.startLine
+              ? ':${f.startLine}-${f.endLine}'
+              : ':${f.startLine}')
+        : '';
+    buf.writeln();
+    buf.writeln('- **[${f.severityLabel}] `${f.file}$linePart`**: ${f.title}');
+    final desc = f.description?.trim() ?? '';
+    if (desc.isNotEmpty) {
+      buf.writeln('  - Details: $desc');
+    }
+    final sug = f.suggestion?.trim() ?? '';
+    if (sug.isNotEmpty) {
+      buf.writeln('  - Suggested fix: $sug');
+    }
+  }
+  buf
+    ..writeln()
+    ..writeln(
+      'Make minimal, targeted edits to resolve the listed issue(s) and verify relevant tests.',
+    );
+  return buf.toString().trimRight();
+}
 
 /// Resolved destination for submitting batched inline review comments from a
 /// Git Diff tab.

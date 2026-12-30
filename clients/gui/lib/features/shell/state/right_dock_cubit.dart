@@ -765,6 +765,9 @@ class RightDockCubit extends Cubit<RightDockState> {
     String? label,
     int? planId,
     String? ticketId,
+    String? focusFilePath,
+    int? highlightStartLine,
+    int? highlightEndLine,
   }) {
     final trimmedRoot = rootPath?.trim();
     final effectiveRoot = (trimmedRoot != null && trimmedRoot.isNotEmpty)
@@ -775,6 +778,21 @@ class RightDockCubit extends Cubit<RightDockState> {
         (trimmedProject != null && trimmedProject.isNotEmpty)
         ? trimmedProject
         : '';
+    final trimmedFocusFile = focusFilePath?.trim();
+    final effectiveFocusFile =
+        (trimmedFocusFile != null && trimmedFocusFile.isNotEmpty)
+        ? trimmedFocusFile
+        : null;
+    final effectiveHighlightStart =
+        (highlightStartLine != null && highlightStartLine > 0)
+        ? highlightStartLine
+        : null;
+    final effectiveHighlightEnd = effectiveHighlightStart != null
+        ? ((highlightEndLine != null &&
+                  highlightEndLine >= effectiveHighlightStart)
+              ? highlightEndLine
+              : effectiveHighlightStart)
+        : null;
     final effectiveTargets = <GitDiffTarget>[];
     final seenKeys = <String>{};
     if (targets != null && targets.isNotEmpty) {
@@ -802,8 +820,10 @@ class RightDockCubit extends Cubit<RightDockState> {
     final effectiveLabel = (trimmedLabel != null && trimmedLabel.isNotEmpty)
         ? trimmedLabel
         : null;
+    RightPanelTab? reusableFallback;
     for (final t in state.tabs) {
       if (t.kind != RightPanelTabKind.diff) continue;
+      reusableFallback ??= t;
       final existingSig = _diffSignature(t.diffTargets, t.rootPath);
       final sameSignature = sig.isNotEmpty && existingSig == sig;
       final sameProject =
@@ -811,17 +831,27 @@ class RightDockCubit extends Cubit<RightDockState> {
           sig.isEmpty &&
           hasProject &&
           t.projectName?.trim() == effectiveProject;
-      if (sameSignature || sameProject) {
+      final sameRootWhenFocusing =
+          effectiveFocusFile != null &&
+          hasRoot &&
+          (t.rootPath?.trim() == primaryRoot ||
+              t.diffTargets.any((dt) => dt.repoPath.trim() == primaryRoot));
+      if (sameSignature || sameProject || sameRootWhenFocusing) {
         final updated = t.copyWith(
           rootPath: hasRoot ? primaryRoot : t.rootPath,
           projectName: hasProject ? effectiveProject : t.projectName,
-          diffTargets: effectiveTargets.isNotEmpty
+          diffTargets: effectiveTargets.isNotEmpty && !sameRootWhenFocusing
               ? effectiveTargets
               : t.diffTargets,
           diffLabel: effectiveLabel,
           clearDiffLabel: effectiveLabel == null && t.diffLabel == null,
           diffPlanId: planId,
           diffTicketId: ticketId,
+          previewFilePath: effectiveFocusFile,
+          clearPreviewFilePath: effectiveFocusFile == null,
+          highlightStartLine: effectiveHighlightStart,
+          highlightEndLine: effectiveHighlightEnd,
+          clearHighlight: effectiveHighlightStart == null,
           openSeq: t.openSeq + 1,
         );
         emit(
@@ -836,6 +866,27 @@ class RightDockCubit extends Cubit<RightDockState> {
         return updated;
       }
     }
+    if (!hasRoot && !hasProject && reusableFallback != null) {
+      final t = reusableFallback;
+      final updated = t.copyWith(
+        previewFilePath: effectiveFocusFile,
+        clearPreviewFilePath: effectiveFocusFile == null,
+        highlightStartLine: effectiveHighlightStart,
+        highlightEndLine: effectiveHighlightEnd,
+        clearHighlight: effectiveHighlightStart == null,
+        openSeq: t.openSeq + 1,
+      );
+      emit(
+        state.copyWith(
+          tabs: [
+            for (final x in state.tabs)
+              if (x.id == t.id) updated else x,
+          ],
+          activeTabId: updated.id,
+        ),
+      );
+      return updated;
+    }
     if (!state.canAddDiffTab) return null;
     final ordinal = _nextDiffOrdinal++;
     final tab = RightPanelTab(
@@ -847,6 +898,10 @@ class RightDockCubit extends Cubit<RightDockState> {
       diffLabel: effectiveLabel,
       diffPlanId: planId,
       diffTicketId: ticketId,
+      previewFilePath: effectiveFocusFile,
+      highlightStartLine: effectiveHighlightStart,
+      highlightEndLine: effectiveHighlightEnd,
+      openSeq: effectiveFocusFile != null ? 1 : 0,
       ordinal: ordinal,
     );
     emit(state.copyWith(tabs: [...state.tabs, tab], activeTabId: tab.id));

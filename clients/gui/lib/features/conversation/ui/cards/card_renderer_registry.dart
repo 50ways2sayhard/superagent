@@ -5,8 +5,10 @@ import '../../../../core/models/composer_reply_target.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
+import '../../state/code_review_card_parser.dart';
 import 'control_action_receipt_strip.dart';
 import 'control_proposal_card.dart';
+import 'inline_code_review_card.dart';
 import 'inline_plan_card.dart';
 import 'inline_plan_notice_card.dart';
 import 'inline_question_card.dart';
@@ -37,7 +39,8 @@ abstract final class CardRendererRegistry {
       item.taskCards.isNotEmpty ||
       item.planNotice != null ||
       item.planCard != null ||
-      item.questionCard != null;
+      item.questionCard != null ||
+      (!item.isPerson && parseCodeReviewCard(item.text) != null);
 
   static Widget? buildPrimaryBody(
     BuildContext context,
@@ -91,6 +94,16 @@ abstract final class CardRendererRegistry {
         notice: item.planNotice!,
         superseded: ctx.planCardSuperseded,
       );
+    }
+    if (!item.isPerson) {
+      final reviewCard = parseCodeReviewCard(item.text);
+      if (reviewCard != null) {
+        return InlineCodeReviewCard(
+          messageId: item.id,
+          item: item,
+          review: reviewCard,
+        );
+      }
     }
     return null;
   }
