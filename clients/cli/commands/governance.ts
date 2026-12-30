@@ -1,16 +1,11 @@
 // Governance workflows: plan, question, and proposal resource commands.
 import { createInterface } from 'node:readline/promises'
 import { type Client, UsageError } from '../client.ts'
+import { PromptInterruptedError, confirmAction } from '../confirm.ts'
 import { formatTimestamp, line, normalizePlanRef, print } from '../format.ts'
 import type { Opts } from '../options.ts'
 
-export class PromptInterruptedError extends Error {
-  readonly exitCode = 130
-  constructor(message = 'interrupted') {
-    super(message)
-    this.name = 'PromptInterruptedError'
-  }
-}
+export { PromptInterruptedError }
 
 interface PlanSummary {
   id: number
@@ -278,13 +273,29 @@ export async function plan(api: Client, o: Opts, rest: string[]): Promise<number
   if (sub === 'cancel') {
     if (args.length !== 1) {
       throw new UsageError(
-        'superagent plan cancel <id|slug> [--reason "<why>"] [--stop-running] [--json]',
+        'superagent plan cancel <id|slug> [--reason "<why>"] [--stop-running] [--yes] [--json]',
       )
     }
+    const planId = normalizePlanRef(args[0])
+    const stopRunning = Boolean(o['stop-running'])
+    const prompt = stopRunning
+      ? `Cancel plan ${args[0]} and stop its running tickets?`
+      : `Cancel plan ${args[0]}?`
+    const confirmed = await confirmAction({
+      yes: o.yes,
+      json: o.json,
+      prompt,
+      nonInteractiveMessage: `Refusing to cancel plan ${args[0]}${stopRunning ? ' and stop running tickets' : ''} without confirmation; re-run with --yes to proceed.`,
+      jsonData: {
+        planId,
+        ...(stopRunning ? { stopRunningTickets: true } : {}),
+      },
+    })
+    if (!confirmed) return 1
     const res = await api.call<{ plan: PlanDetail }>('plans/cancel', {
-      planId: normalizePlanRef(args[0]),
+      planId,
       ...(o.reason ? { reason: o.reason } : {}),
-      ...(o['stop-running'] ? { stopRunningTickets: true } : {}),
+      ...(stopRunning ? { stopRunningTickets: true } : {}),
     })
     if (o.json) return print(res)
     console.log(

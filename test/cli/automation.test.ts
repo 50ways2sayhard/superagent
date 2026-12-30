@@ -184,7 +184,7 @@ capabilities:
   assert.equal(updated.code, 0, updated.stderr)
   assert.ok(updated.stdout.includes(baseUrl), updated.stdout)
 
-  const removed = await runCli(['plugin', 'remove', 'remote-demo'], savedEnv)
+  const removed = await runCli(['plugin', 'remove', 'remote-demo', '--yes'], savedEnv)
   assert.equal(removed.code, 0, removed.stderr)
   assert.ok(removed.stdout.includes(baseUrl), removed.stdout)
   assert.equal(existsSync(join(hubDir, 'plugins', 'remote-demo')), false)

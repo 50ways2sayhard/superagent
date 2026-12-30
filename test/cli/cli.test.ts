@@ -332,7 +332,7 @@ test(
       64,
     )
 
-    const rmRole = await sa(['roles', 'remove', 'reviewer', '--json'], adminEnv)
+    const rmRole = await sa(['roles', 'remove', 'reviewer', '--yes', '--json'], adminEnv)
     assert.equal(rmRole.code, 0, rmRole.err)
     assert.equal(JSON.parse(rmRole.out).roles.length, 0)
 
@@ -403,7 +403,7 @@ test(
 
     assert.equal((await sa(['projects', 'add'], adminEnv)).code, 64)
 
-    const rmProj = await sa(['projects', 'remove', 'demo', '--json'], adminEnv)
+    const rmProj = await sa(['projects', 'remove', 'demo', '--yes', '--json'], adminEnv)
     assert.equal(rmProj.code, 0, rmProj.err)
     assert.equal(JSON.parse(rmProj.out).projects.length, 1)
   },
@@ -455,7 +455,7 @@ test('projects add/remove validates leading-dash gitUrl/branch, dual targets, an
   assert.equal(bothTargets.code, 64)
   assert.match(bothTargets.err, /not both/)
 
-  const missingProj = await sa(['projects', 'remove', 'does-not-exist'], adminEnv)
+  const missingProj = await sa(['projects', 'remove', 'does-not-exist', '--yes'], adminEnv)
   assert.equal(missingProj.code, 1)
   assert.match(missingProj.err, /no such project/i)
 })
@@ -514,7 +514,7 @@ test(
     assert.match(dirAsPrompt.err, /prompt file is a directory/)
     assert.doesNotMatch(dirAsPrompt.err, /EISDIR/)
 
-    const missingRole = await sa(['roles', 'remove', 'does-not-exist'], adminEnv)
+    const missingRole = await sa(['roles', 'remove', 'does-not-exist', '--yes'], adminEnv)
     assert.equal(missingRole.code, 1)
     assert.match(missingRole.err, /no such role/i)
 
@@ -552,11 +552,11 @@ test(
       SA_TOKEN: 'tok',
     }
 
-    const conflict = await sa(['roles', 'remove', 'busy-role'], stubEnv)
+    const conflict = await sa(['roles', 'remove', 'busy-role', '--yes'], stubEnv)
     assert.equal(conflict.code, 1)
     assert.match(conflict.err, /referenced by active tickets/)
 
-    const forced = await sa(['roles', 'remove', 'busy-role', '--force', '--json'], stubEnv)
+    const forced = await sa(['roles', 'remove', 'busy-role', '--force', '--yes', '--json'], stubEnv)
     assert.equal(forced.code, 0, forced.err)
     const forcedBody = JSON.parse(forced.out)
     assert.equal(forcedBody.ok, true)
@@ -1395,7 +1395,16 @@ test('superagent plan list, show, execute, start-backlog, accept, and cancel wor
   assert.ok(JSON.parse(started.out).startedTicketIds.length >= 1)
 
   const cancelled = await sa(
-    ['plan', 'cancel', String(plan1Id), '--reason', 'superseded', '--stop-running', '--json'],
+    [
+      'plan',
+      'cancel',
+      String(plan1Id),
+      '--reason',
+      'superseded',
+      '--stop-running',
+      '--yes',
+      '--json',
+    ],
     env,
   )
   assert.equal(cancelled.code, 0, cancelled.err)

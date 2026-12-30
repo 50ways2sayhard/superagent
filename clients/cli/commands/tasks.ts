@@ -1,7 +1,7 @@
 // Giving the agents work and talking to them: ask, reply, messages, stop, close.
 import { randomUUID } from 'node:crypto'
-import { createInterface } from 'node:readline/promises'
 import { type Client, UsageError } from '../client.ts'
+import { confirmAction } from '../confirm.ts'
 import {
   formatTimestamp,
   line,
@@ -435,8 +435,17 @@ export async function messages(api: Client, o: Opts, rest: string[]): Promise<nu
 }
 
 export async function stop(api: Client, o: Opts, rest: string[]): Promise<number> {
-  if (rest.length !== 1) throw new UsageError('superagent ticket stop <ticket> [--reason "<why>"]')
+  if (rest.length !== 1)
+    throw new UsageError('superagent ticket stop <ticket> [--reason "<why>"] [--yes]')
   const ticketId = rest[0]
+  const confirmed = await confirmAction({
+    yes: o.yes,
+    json: o.json,
+    prompt: `Stop active work on ticket ${ticketId}?`,
+    nonInteractiveMessage: `Refusing to stop ticket ${ticketId} without confirmation; re-run with --yes to proceed.`,
+    jsonData: { ticketId },
+  })
+  if (!confirmed) return 1
   const res = await api.call('stop', { ticketId, ...(o.reason ? { reason: o.reason } : {}) })
   if (o.json) return print(res)
   console.log(`${ticketId}  stopped (ticket stays open; reply anytime to continue)`)
@@ -542,21 +551,36 @@ export async function close(api: Client, o: Opts, rest: string[]): Promise<numbe
   if (rest.length !== 1)
     throw new UsageError('superagent ticket close <ticket> [--reason "<why>"] [--yes]')
   const ticketId = rest[0]
-  if (process.stdin.isTTY && !o.yes && !o.force) {
+  if (!o.yes) {
+    let target: { id: string; phase: string } | undefined
+    let lookupError: string | undefined
     try {
       const { tickets } = await api.call('tickets', { ticketIds: [ticketId] })
-      const target = (tickets as { id: string; phase: string }[]).find((t) => t.id === ticketId)
-      if (target && (target.phase === 'working' || target.phase === 'working/queued')) {
-        const ok = await confirmPrompt(
-          `${ticketId} is currently ${target.phase}. Stop active work and close it? [y/N] `,
-        )
-        if (!ok) {
-          console.log('cancelled')
-          return 1
-        }
-      }
-    } catch {
-      // Fall through to close if ticket check fails.
+      target = (tickets as { id: string; phase: string }[]).find((t) => t.id === ticketId)
+    } catch (err) {
+      lookupError = err instanceof Error ? err.message : String(err)
+    }
+    if (lookupError !== undefined) {
+      const confirmed = await confirmAction({
+        yes: o.yes,
+        json: o.json,
+        details: [
+          `warning: could not verify whether ${ticketId} has active work (${lookupError}).`,
+        ],
+        prompt: `Close ${ticketId} anyway?`,
+        nonInteractiveMessage: `Could not verify whether ${ticketId} has active work (${lookupError}); re-run with --yes to close it anyway.`,
+        jsonData: { ticketId, lookupError },
+      })
+      if (!confirmed) return 1
+    } else if (target && (target.phase === 'working' || target.phase === 'working/queued')) {
+      const confirmed = await confirmAction({
+        yes: o.yes,
+        json: o.json,
+        prompt: `${ticketId} is currently ${target.phase}. Stop active work and close it?`,
+        nonInteractiveMessage: `${ticketId} is currently ${target.phase}; re-run with --yes to stop active work and close it.`,
+        jsonData: { ticketId, phase: target.phase },
+      })
+      if (!confirmed) return 1
     }
   }
   await api.call('close', { ticketId, reason: o.reason })
@@ -790,14 +814,15 @@ export async function rewind(api: Client, o: Opts, rest: string[]): Promise<numb
     target = resolved.checkpoint
   }
 
-  if (list.hasUncommittedChanges && process.stdin.isTTY && !o.yes && !o.force) {
-    const ok = await confirmPrompt(
-      `Workspace for ${ticketId} has uncommitted changes. Save a safety checkpoint and rewind to ${target.id} (${formatTimestamp(target.createdAt)})? This won't touch your git staging area, so re-check \`git status\` afterwards. [y/N] `,
-    )
-    if (!ok) {
-      console.log('cancelled')
-      return 1
-    }
+  if (list.hasUncommittedChanges) {
+    const confirmed = await confirmAction({
+      yes: o.yes,
+      json: o.json,
+      prompt: `Workspace for ${ticketId} has uncommitted changes. Save a safety checkpoint and rewind to ${target.id} (${formatTimestamp(target.createdAt)})? This won't touch your git staging area, so re-check \`git status\` afterwards.`,
+      nonInteractiveMessage: `Workspace for ${ticketId} has uncommitted changes; re-run with --yes to save a safety checkpoint and rewind to ${target.id}.`,
+      jsonData: { ticketId, checkpointId: target.id },
+    })
+    if (!confirmed) return 1
   }
 
   const res = await api.call<CliRewindResponse>('tickets/rewind', {
@@ -812,16 +837,6 @@ export async function rewind(api: Client, o: Opts, rest: string[]): Promise<numb
     }),
   )
   return 0
-}
-
-async function confirmPrompt(question: string): Promise<boolean> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    const answer = await rl.question(question)
-    return /^y(es)?$/i.test(answer.trim())
-  } finally {
-    rl.close()
-  }
 }
 
 // After ask / reply: say what happened, and with --wait follow the ticket until it settles.
