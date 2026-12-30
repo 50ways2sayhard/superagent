@@ -756,7 +756,7 @@ function reportFileLinks(
 
   const links: UiActionLink[] = []
   const seen = new Set<string>()
-  for (const raw of text.split(/[\s`"'()\[\]<>，。、；：（）]+/)) {
+  for (const raw of text.split(/[\s`"'()[\]<>，。、；：（）]+/)) {
     if (links.length >= MAX_REPORT_FILE_LINKS) break
     const token = raw.replace(/[.,;:!?]+$/, '')
     const absolute = token.startsWith('/')
