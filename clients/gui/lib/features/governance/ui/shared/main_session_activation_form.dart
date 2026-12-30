@@ -426,12 +426,13 @@ class _MainSessionActivationFormState extends State<MainSessionActivationForm> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (isSaving) ...[
-                        SizedBox(
-                          width: 13,
-                          height: 13,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.8,
-                            color: tokens.actionDisabledFg,
+                        const ExcludeSemantics(
+                          child: SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: FCircularProgress(
+                              size: FCircularProgressSizeVariant.xs,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),

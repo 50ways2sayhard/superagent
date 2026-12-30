@@ -8,6 +8,7 @@ import '../../../../core/ui_labels.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
@@ -1009,25 +1010,14 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                 ),
                                 border: Border.all(color: tokens.borderSubtle),
                               ),
-                              child: Row(
-                                children: [
-                                  const ExcludeSemantics(
-                                    child: SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '正在试运行$hookTabLabel…',
-                                    style: theme.typography.body.xs.copyWith(
-                                      color: tokens.textSecondary,
-                                    ),
-                                  ),
-                                ],
+                              child: AsyncLoadingIndicator(
+                                label: '正在试运行$hookTabLabel…',
+                                size: FCircularProgressSizeVariant.xs,
+                                dimension: 14,
+                                showLabel: true,
+                                labelStyle: theme.typography.body.xs.copyWith(
+                                  color: tokens.textSecondary,
+                                ),
                               ),
                             ),
                           ),

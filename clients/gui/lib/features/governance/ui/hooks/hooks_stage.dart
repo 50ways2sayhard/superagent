@@ -444,28 +444,17 @@ class _HooksStageState extends State<HooksStage> {
                               ),
                               if (activeTestingHookId == hook.id) ...[
                                 const SizedBox(height: 8),
-                                Row(
+                                AsyncLoadingIndicator(
                                   key: Key(
                                     'shell.hooks.card.${hook.id}.testing',
                                   ),
-                                  children: [
-                                    const ExcludeSemantics(
-                                      child: SizedBox(
-                                        width: 13,
-                                        height: 13,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '正在试运行$hookTabLabel…',
-                                      style: theme.typography.body.xs.copyWith(
-                                        color: tokens.textSecondary,
-                                      ),
-                                    ),
-                                  ],
+                                  label: '正在试运行$hookTabLabel…',
+                                  size: FCircularProgressSizeVariant.xs,
+                                  dimension: 13,
+                                  showLabel: true,
+                                  labelStyle: theme.typography.body.xs.copyWith(
+                                    color: tokens.textSecondary,
+                                  ),
                                 ),
                               ] else if (matchedTestResult != null &&
                                   matchedTestHookId == hook.id) ...[

@@ -718,7 +718,8 @@ void main() {
           );
 
           bloc.add(const ConnectionErrorReported('本机服务启动超时'));
-          await tester.pumpAndSettle();
+          await tester.pump();
+          await tester.pump();
 
           expect(find.byKey(const Key('connect.localPanel')), findsOneWidget);
           expect(find.byKey(const Key('connect.errorBanner')), findsOneWidget);

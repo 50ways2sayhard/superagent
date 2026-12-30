@@ -10,6 +10,7 @@ import '../../../core/platform/macos_window_chrome.dart';
 import '../../../core/ui_labels.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/async_state_widgets.dart';
 import '../../../core/widgets/layout_primitives.dart';
 import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/semantic_heading.dart';
@@ -258,10 +259,13 @@ class _ConnectViewState extends State<ConnectView> {
   ) {
     final theme = context.theme;
     final info = state.localInspection;
+    final inspecting = info == null;
     final running = info?.running == true;
     final initialized = info?.initialized == true;
-    final statusLabel = running
-        ? '运行中（${info?.hubUrl ?? AppDefaults.defaultHubUrl}）'
+    final statusLabel = inspecting
+        ? '正在检测本机服务状态…'
+        : running
+        ? '运行中（${info.hubUrl}）'
         : initialized
         ? '未运行（点击下方按钮自动启动）'
         : '尚未初始化（首次使用将自动生成本机配置）';
@@ -280,29 +284,41 @@ class _ConnectViewState extends State<ConnectView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: running
-                          ? context.visualTokens.statusSuccess
-                          : theme.colors.mutedForeground,
-                    ),
+              if (inspecting)
+                AsyncLoadingIndicator(
+                  label: statusLabel,
+                  size: FCircularProgressSizeVariant.xs,
+                  dimension: 12,
+                  showLabel: true,
+                  labelStyle: theme.typography.body.sm.copyWith(
+                    fontWeight: FontWeight.w500,
+                    color: theme.colors.mutedForeground,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      statusLabel,
-                      style: theme.typography.body.sm.copyWith(
-                        fontWeight: FontWeight.w500,
+                )
+              else
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: running
+                            ? context.visualTokens.statusSuccess
+                            : theme.colors.mutedForeground,
                       ),
                     ),
-                  ),
-                ],
-              ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        statusLabel,
+                        style: theme.typography.body.sm.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               const SizedBox(height: 6),
               Text(
                 '数据目录：${info?.dataDir ?? (state.localPreferences.dataDir.isEmpty ? '~/.superagent' : state.localPreferences.dataDir)}',
@@ -346,20 +362,35 @@ class _ConnectViewState extends State<ConnectView> {
         const SizedBox(height: 18),
         FButton(
           key: const Key('connect.localConnectButton'),
-          onPress: connecting
+          prefix: connecting
+              ? const ExcludeSemantics(
+                  child: SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: FCircularProgress(
+                      size: FCircularProgressSizeVariant.xs,
+                    ),
+                  ),
+                )
+              : null,
+          onPress: (connecting || inspecting)
               ? null
               : () {
                   final bloc = context.read<ConnectionBloc>();
-                  if (!initialized && !running && info != null) {
+                  if (!initialized && !running) {
                     bloc.add(const LocalHubInitializeAndStartRequested());
                   } else {
                     bloc.add(const LocalHubConnectRequested());
                   }
                 },
           child: Text(
-            running
+            connecting
+                ? '正在连接本机服务...'
+                : inspecting
+                ? '正在检测本机服务...'
+                : running
                 ? '连接本机服务'
-                : (!initialized && info != null ? '初始化并启动本机服务' : '启动并连接本机服务'),
+                : (!initialized ? '初始化并启动本机服务' : '启动并连接本机服务'),
           ),
         ),
       ],
@@ -404,12 +435,16 @@ class _ConnectViewState extends State<ConnectView> {
                       children: [
                         Text(
                           profile.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: theme.typography.body.sm.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         Text(
                           profile.hubUrl,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: theme.typography.body.xs.copyWith(
                             color: theme.colors.mutedForeground,
                           ),
@@ -500,6 +535,17 @@ class _ConnectViewState extends State<ConnectView> {
         const SizedBox(height: 20),
         FButton(
           key: const Key('connect.submitButton'),
+          prefix: connecting
+              ? const ExcludeSemantics(
+                  child: SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: FCircularProgress(
+                      size: FCircularProgressSizeVariant.xs,
+                    ),
+                  ),
+                )
+              : null,
           onPress: connecting ? null : _submitRemote,
           child: Text(connecting ? '正在验证身份...' : '连接进入工作台'),
         ),
@@ -509,50 +555,55 @@ class _ConnectViewState extends State<ConnectView> {
 
   Widget _buildVersionFooter(BuildContext context, HubConnectionState state) {
     final theme = context.theme;
-    // Only a version read from the Hub this page would connect to may be shown.
-    final targetUrl = normalizeHubUrl(
-      _selectedMode == HubConnectionMode.local
-          ? state.hubUrl
-          : _hubUrlController.text,
-    );
-    final hub = state.hubBuildUrl == targetUrl ? state.hubBuild : null;
-    final guiLabel = widget.guiCommit.isEmpty
-        ? '开发构建'
-        : '${_shortCommit(widget.guiCommit)}'
-              '${widget.guiDirty ? '（含未提交改动）' : ''}';
-    final hubCommit = hub?.commit;
-    final hubLabel = hub == null
-        ? '未知'
-        : hubCommit == null
-        ? '未上报'
-        : '${_shortCommit(hubCommit)}${hub.dirty ? '（含未提交改动）' : ''}';
-    final mismatch =
-        widget.guiCommit.isNotEmpty &&
-        hubCommit != null &&
-        !_sameCommit(widget.guiCommit, hubCommit);
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _hubUrlController,
+      builder: (context, hubUrlValue, _) {
+        // Only a version read from the Hub this page would connect to may be shown.
+        final targetUrl = normalizeHubUrl(
+          _selectedMode == HubConnectionMode.local
+              ? state.hubUrl
+              : hubUrlValue.text,
+        );
+        final hub = state.hubBuildUrl == targetUrl ? state.hubBuild : null;
+        final guiLabel = widget.guiCommit.isEmpty
+            ? '开发构建'
+            : '${_shortCommit(widget.guiCommit)}'
+                  '${widget.guiDirty ? '（含未提交改动）' : ''}';
+        final hubCommit = hub?.commit;
+        final hubLabel = hub == null
+            ? '未知'
+            : hubCommit == null
+            ? '未上报'
+            : '${_shortCommit(hubCommit)}${hub.dirty ? '（含未提交改动）' : ''}';
+        final mismatch =
+            widget.guiCommit.isNotEmpty &&
+            hubCommit != null &&
+            !_sameCommit(widget.guiCommit, hubCommit);
 
-    return Column(
-      key: const Key('connect.versionFooter'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          '版本：GUI $guiLabel ↔ Hub $hubLabel',
-          key: const Key('connect.versionLine'),
-          style: theme.typography.body.xs.copyWith(
-            color: theme.colors.mutedForeground,
-          ),
-        ),
-        if (mismatch) ...[
-          const SizedBox(height: 4),
-          Text(
-            'GUI 与 Hub 不是同一个提交',
-            key: const Key('connect.versionMismatch'),
-            style: theme.typography.body.xs.copyWith(
-              color: context.visualTokens.dangerText,
+        return Column(
+          key: const Key('connect.versionFooter'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '版本：GUI $guiLabel ↔ Hub $hubLabel',
+              key: const Key('connect.versionLine'),
+              style: theme.typography.body.xs.copyWith(
+                color: theme.colors.mutedForeground,
+              ),
             ),
-          ),
-        ],
-      ],
+            if (mismatch) ...[
+              const SizedBox(height: 4),
+              Text(
+                'GUI 与 Hub 不是同一个提交',
+                key: const Key('connect.versionMismatch'),
+                style: theme.typography.body.xs.copyWith(
+                  color: context.visualTokens.dangerText,
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }
