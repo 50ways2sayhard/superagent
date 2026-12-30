@@ -406,8 +406,11 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     size: FButtonSizeVariant.xs,
                     mainAxisSize: MainAxisSize.min,
                     prefix: const Icon(FLucideIcons.archive, size: 11),
-                    onPress: () =>
-                        archiveTicketWithUndo(context, ticketId: t.id),
+                    onPress: () => archiveTicketWithUndo(
+                      context,
+                      ticket: t,
+                      ticketId: t.id,
+                    ),
                     child: const Text('归档'),
                   ),
                 if (t.phase.isArchived)
