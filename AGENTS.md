@@ -108,6 +108,8 @@ npm run gui:analyze                           # 静态分析与 Lint 检查（�
 npm run gui:test                              # 全量 Flutter 单测与 Widget 测试
 npm run gui:test -- --plain-name "xxx"        # 运行匹配用例
 npm run gui:build:web                         # 构建 Flutter Web Release 产物（flutter build web --release，校验 Web 条件导入与产物）
+npm run gui:build:macos                       # 在 macOS 上构建 Flutter macOS Release 产物（flutter build macos --release）
+cd clients/gui/macos && xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO  # 在 macOS 上运行原生 RunnerTests（需先执行 flutter build macos --debug --no-pub）
 npm run gui:pub-get                           # 修改 pubspec.yaml 后显式刷新 Flutter 依赖
 PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_HOSTED_URL 时，强制以 https://pub.dev 重新生成可提交的 clients/gui/pubspec.lock
 ```
@@ -116,10 +118,13 @@ PUB_HOSTED_URL=https://pub.dev npm run gui:pub-get  # 本地配置了镜像 PUB_
 
 ### CI 自动化门禁（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）
 
-对 `master` 的每次 `pull_request` 和 `push` 都会并行运行以下两个检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
+对 `master` 的每次 `pull_request` 和 `push` 都会运行以下检查作业（PR 推送新提交时自动取消旧的在途运行，`master` 分支推送不互相取消）：
 
 - **`backend-verify`**（`ubuntu-latest`，Node.js `24`）：`npm ci` → `npm run format:ts:check` → `npm run typecheck` → `npm run lint` → `npm test`
 - **`gui-verify`**（`ubuntu-latest`，通过根目录 `working-directory: .` 步骤从 `.fvmrc` 动态读取 Flutter 版本 / Dart `^3.13.7`，默认工作目录 `clients/gui`）：`flutter pub get --enforce-lockfile` → `dart format --output=none --set-exit-if-changed lib test` → `flutter analyze --no-pub` → `flutter test --no-pub` → `flutter build web --release --no-pub`（并校验 `build/web/index.html` 与 `build/web/main.dart.js`；本地复现可运行 `npm run gui:build:web` 或 `cd clients/gui && flutter build web --release --no-pub`）
+- **`gui-macos-changes`**（`ubuntu-latest`）：在 `pull_request` 事件上检测 `clients/gui/**`、`.fvmrc`、`scripts/run-flutter.mjs`、`.github/workflows/ci.yml` 路径改动并输出 `should_run`；在 `master` 分支 `push` 上恒定输出 `should_run=true`。
+- **`gui-macos-verify`**（`macos-15`，通过根目录 `working-directory: .` 步骤从 `.fvmrc` 动态读取 Flutter 版本，默认工作目录 `clients/gui`，仅在 `should_run == 'true'` 时运行）：`flutter pub get --enforce-lockfile` → `flutter build macos --debug --no-pub` → 在 `clients/gui/macos` 下运行 `xcodebuild test -workspace Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO` 执行原生 `RunnerTests` → `flutter build macos --release --no-pub` 并对 `SuperAgent.app`、`App.framework`（Mach-O `arm64`）与 `Release.entitlements` 执行冒烟检查（本地复现可运行 `npm run gui:build:macos` 及上述 `xcodebuild test` 命令）。
+- **`gui-macos-gate`**（`ubuntu-latest`，`if: always()`，依赖 `gui-macos-changes` 与 `gui-macos-verify`）：稳定的分支保护门禁状态检查；当 `gui-macos-verify` 通过或因无 macOS 相关改动被跳过时返回 `0`，若 `gui-macos-changes` 或 `gui-macos-verify` 失败或被取消则返回非零退出码。
 
 ### 发布流水线与本地 Release 校验（[`.github/workflows/release.yml`](.github/workflows/release.yml)）
 
