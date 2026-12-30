@@ -1,11 +1,23 @@
 // Unit tests for domain-grouped shared session tool factories under src/adapters/sessions/shared/.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { ToolRegistration } from '@earendil-works/pi-durable'
+import { LiveDoc, type EntryRecord, type ToolRegistration } from '@earendil-works/pi-durable'
+import { createConversationTools } from '../../../src/adapters/sessions/shared/conversation-tools.ts'
 import { createMemoryTools } from '../../../src/adapters/sessions/shared/memory-tools.ts'
 import { createWatchWakeupTools } from '../../../src/adapters/sessions/shared/watch-wakeup-tools.ts'
 import { createNotifySessionTool } from '../../../src/adapters/sessions/shared/notify-tool.ts'
 import { createRequestMcpAccessTool } from '../../../src/adapters/sessions/shared/mcp-codemode.ts'
+import {
+  createProseQuestionOnYield,
+  formatMissingContextRejection,
+  PROSE_QUESTION_GUARD_MARKER,
+} from '../../../src/adapters/sessions/shared/prose-question-guard.ts'
+import { validateAskUserQuestion } from '../../../src/adapters/sessions/shared/question-tool.ts'
+import { jsonOut } from '../../../src/adapters/sessions/shared/tool-output.ts'
+import {
+  MIN_REQUIRED_QUESTION_CONTEXT_CHARS,
+  SUFFICIENT_CONTEXT_FOR_BACKREF_CHARS,
+} from '../../../src/protocol/questions.ts'
 
 async function runTool(
   tool: ToolRegistration,
@@ -334,4 +346,350 @@ test('createRequestMcpAccessTool: happy path and unavailable fallback', async ()
     reason: 'Need access',
   })
   assert.equal(fallback, JSON.stringify({ ok: false, error: 'request_mcp_access unavailable' }))
+})
+
+test('jsonOut: formats compact JSON by default and pretty JSON when requested', () => {
+  assert.deepEqual(jsonOut({ ok: true, id: 7 }), {
+    output: [{ type: 'text', text: '{"ok":true,"id":7}' }],
+  })
+  assert.deepEqual(jsonOut({ ok: true, id: 7 }, true), {
+    output: [{ type: 'text', text: JSON.stringify({ ok: true, id: 7 }, null, 2) }],
+  })
+})
+
+test('createConversationTools: router triggerId/scope fields, plan scoped fields, and unavailable fallbacks', async () => {
+  const calls: Array<{ fn: string; args: unknown }> = []
+
+  const routerTools = createConversationTools({
+    includeTriggerId: true,
+    includeScope: true,
+    searchConversation: (args) => {
+      calls.push({ fn: 'routerSearch', args })
+      return { ok: true, hits: [{ id: 12 }] }
+    },
+    readConversation: (args) => {
+      calls.push({ fn: 'routerRead', args })
+      return { ok: true, entry: { id: 12, text: 'hello' } }
+    },
+  })
+
+  assert.deepEqual(
+    routerTools.map((t) => t.name),
+    ['conversation_search', 'conversation_read'],
+  )
+  for (const tool of routerTools) {
+    assert.equal(tool.replay, 'safe', `${tool.name} should have replay: safe`)
+  }
+
+  const routerSearch = getTool(routerTools, 'conversation_search')
+  const routerSearchSchema = routerSearch.parameters as {
+    properties?: Record<string, unknown>
+    required?: string[]
+  }
+  assert.ok('triggerId' in (routerSearchSchema.properties ?? {}))
+  assert.ok('scope' in (routerSearchSchema.properties ?? {}))
+  assert.ok(routerSearchSchema.required?.includes('triggerId'))
+
+  const routerRead = getTool(routerTools, 'conversation_read')
+  const routerReadSchema = routerRead.parameters as {
+    properties?: Record<string, unknown>
+    required?: string[]
+  }
+  assert.ok('triggerId' in (routerReadSchema.properties ?? {}))
+  assert.ok(routerReadSchema.required?.includes('triggerId'))
+
+  const searchOut = await runTool(routerSearch, {
+    triggerId: 'TR-1',
+    query: 'migration',
+    scope: 'main',
+    relaxed: true,
+  })
+  assert.equal(searchOut, JSON.stringify({ ok: true, hits: [{ id: 12 }] }, null, 2))
+  const readOut = await runTool(routerRead, { triggerId: 'TR-1', id: 12, around: 2 })
+  assert.equal(readOut, JSON.stringify({ ok: true, entry: { id: 12, text: 'hello' } }, null, 2))
+
+  const planTools = createConversationTools({
+    searchConversation: (args) => {
+      calls.push({ fn: 'planSearch', args })
+      return { ok: true, hits: [] }
+    },
+    readConversation: (args) => {
+      calls.push({ fn: 'planRead', args })
+      return { ok: true, entry: { id: 5, text: 'plan msg' } }
+    },
+    descriptions: {
+      search: 'plan search desc',
+      read: 'plan read desc',
+    },
+  })
+
+  const planSearch = getTool(planTools, 'conversation_search')
+  const planRead = getTool(planTools, 'conversation_read')
+  assert.equal(planSearch.description, 'plan search desc')
+  assert.equal(planRead.description, 'plan read desc')
+  const planSearchProps =
+    (planSearch.parameters as { properties?: Record<string, unknown> }).properties ?? {}
+  const planReadProps =
+    (planRead.parameters as { properties?: Record<string, unknown> }).properties ?? {}
+  assert.equal('triggerId' in planSearchProps, false)
+  assert.equal('scope' in planSearchProps, false)
+  assert.equal('triggerId' in planReadProps, false)
+
+  await runTool(planSearch, { query: 'step 1', limit: 5 })
+  await runTool(planRead, { id: 5, maxChars: 1000 })
+  assert.deepEqual(calls[2], { fn: 'planSearch', args: { query: 'step 1', limit: 5 } })
+  assert.deepEqual(calls[3], { fn: 'planRead', args: { id: 5, maxChars: 1000 } })
+
+  const unavailableTools = createConversationTools({})
+  assert.equal(
+    await runTool(getTool(unavailableTools, 'conversation_search'), { query: 'x' }),
+    JSON.stringify({ ok: false, error: 'conversation_search unavailable' }, null, 2),
+  )
+  assert.equal(
+    await runTool(getTool(unavailableTools, 'conversation_read'), { id: 1 }),
+    JSON.stringify({ ok: false, error: 'conversation_read unavailable' }, null, 2),
+  )
+})
+
+test('validateAskUserQuestion: enforces required context length, dangling backrefs, and callback ordering', () => {
+  const order: string[] = []
+
+  // Short context rejected before dangling check when requireContext is true
+  const shortRes = validateAskUserQuestion(
+    {
+      context: '   short   ',
+      questions: [{ prompt: '按上面的方案继续吗？' }],
+    },
+    {
+      requireContext: true,
+      onDanglingBlocked: () => order.push('blocked'),
+      onMissingContextEvent: () => order.push('event'),
+    },
+  )
+  assert.ok(shortRes)
+  assert.equal(
+    shortRes.output[0]?.text,
+    JSON.stringify({
+      ok: false,
+      error: `context must contain at least ${MIN_REQUIRED_QUESTION_CONTEXT_CHARS} non-whitespace characters explaining the background/proposal so the person can answer directly.`,
+    }),
+  )
+  assert.deepEqual(order, [])
+
+  // Optional context passes when no dangling reference
+  assert.equal(
+    validateAskUserQuestion({
+      questions: [{ prompt: 'Which branch should we target?' }],
+    }),
+    undefined,
+  )
+
+  // Dangling back-reference triggers onDanglingBlocked before onMissingContextEvent
+  const danglingOrder: string[] = []
+  const danglingRes = validateAskUserQuestion(
+    {
+      context: 'a'.repeat(MIN_REQUIRED_QUESTION_CONTEXT_CHARS),
+      questions: [{ prompt: '按上面的方案继续吗？' }],
+    },
+    {
+      requireContext: true,
+      onDanglingBlocked: () => danglingOrder.push('blocked'),
+      onMissingContextEvent: (kind, reason) => danglingOrder.push(`${kind}:${reason}`),
+    },
+  )
+  assert.ok(danglingRes)
+  assert.equal(
+    danglingRes.output[0]?.text,
+    JSON.stringify({
+      ok: false,
+      error: formatMissingContextRejection('上面的方案'),
+    }),
+  )
+  assert.deepEqual(danglingOrder, ['blocked', 'guard.question_missing_context:dangling_reference'])
+
+  // skipDanglingCheck bypasses dangling rejection
+  assert.equal(
+    validateAskUserQuestion(
+      {
+        context: 'a'.repeat(MIN_REQUIRED_QUESTION_CONTEXT_CHARS),
+        questions: [{ prompt: '按上面的方案继续吗？' }],
+      },
+      { requireContext: true, skipDanglingCheck: true },
+    ),
+    undefined,
+  )
+
+  // Sufficient context satisfies back-reference guard
+  assert.equal(
+    validateAskUserQuestion(
+      {
+        context: 'x'.repeat(SUFFICIENT_CONTEXT_FOR_BACKREF_CHARS),
+        questions: [{ prompt: 'Proceed with the plan above?' }],
+      },
+      { requireContext: true },
+    ),
+    undefined,
+  )
+})
+
+test('createProseQuestionOnYield: handles skip, scan, terminal tools, first nudge, and second bypass', async () => {
+  const proseAnswer = {
+    role: 'assistant',
+    content: [{ type: 'text', text: 'Which option do you prefer?\nA. Fast\nB. Safe' }],
+  }
+  const normalAnswer = {
+    role: 'assistant',
+    content: [{ type: 'text', text: 'Done implementing the refactor.' }],
+  }
+
+  function makeApi(items: Array<Partial<EntryRecord>>, first = 10) {
+    let snapshotCalls = 0
+    const entryQueries: Array<{ query: unknown; limit: number }> = []
+    return {
+      get snapshotCalls() {
+        return snapshotCalls
+      },
+      entryQueries,
+      api: {
+        conversationId: 'conv-1',
+        snapshot: async (doc: unknown) => {
+          snapshotCalls++
+          assert.equal(doc, LiveDoc)
+          return { run: { first } }
+        },
+        entries: async (query: unknown, limit: number) => {
+          entryQueries.push({ query, limit })
+          return { items }
+        },
+      },
+    }
+  }
+
+  // shouldSkip short-circuits without scanning or calling onAllow
+  {
+    let allowed = 0
+    const { api, snapshotCalls } = makeApi([])
+    const onYield = createProseQuestionOnYield({
+      terminalToolNames: new Set(['ask_user_question']),
+      shouldSkip: () => true,
+      nudgeMessage: 'nudge',
+      onAllow: () => {
+        allowed++
+      },
+    })
+    assert.equal(await onYield(proseAnswer as never, api as never, {} as never), undefined)
+    assert.equal(snapshotCalls, 0)
+    assert.equal(allowed, 0)
+  }
+
+  // Non-question text calls onAllow and skips scan
+  {
+    let allowed = 0
+    const mock = makeApi([])
+    const onYield = createProseQuestionOnYield({
+      terminalToolNames: new Set(['ask_user_question']),
+      nudgeMessage: 'nudge',
+      onAllow: () => {
+        allowed++
+      },
+    })
+    assert.equal(await onYield(normalAnswer as never, mock.api as never, {} as never), undefined)
+    assert.equal(mock.snapshotCalls, 0)
+    assert.equal(allowed, 1)
+  }
+
+  // shouldSkipBeforeScan calls onAllow and skips scan
+  {
+    let allowed = 0
+    const mock = makeApi([])
+    const onYield = createProseQuestionOnYield({
+      terminalToolNames: new Set(['ask_user_question']),
+      shouldSkipBeforeScan: () => true,
+      nudgeMessage: 'nudge',
+      onAllow: () => {
+        allowed++
+      },
+    })
+    assert.equal(await onYield(proseAnswer as never, mock.api as never, {} as never), undefined)
+    assert.equal(mock.snapshotCalls, 0)
+    assert.equal(allowed, 1)
+  }
+
+  // Terminal tool already called allows yield without event
+  {
+    let allowed = 0
+    const events: string[] = []
+    const mock = makeApi([
+      {
+        kind: 'pi.tool_result',
+        model: [
+          {
+            role: 'toolResult',
+            toolCallId: 'tc-1',
+            toolName: 'ask_user_question',
+            content: [],
+            isError: false,
+            timestamp: 1,
+          },
+        ],
+      },
+    ])
+    const onYield = createProseQuestionOnYield({
+      terminalToolNames: new Set(['ask_user_question']),
+      nudgeMessage: 'nudge',
+      onAllow: () => {
+        allowed++
+      },
+      onEvent: (kind) => events.push(kind),
+    })
+    assert.equal(await onYield(proseAnswer as never, mock.api as never, {} as never), undefined)
+    assert.equal(allowed, 1)
+    assert.deepEqual(events, [])
+    assert.deepEqual(mock.entryQueries, [
+      { query: { minEntryId: 10, order: 'descending' }, limit: 50 },
+    ])
+  }
+
+  // First prose hit nudges with resolved context; second hit calls onAllow before bypass event
+  {
+    const log: string[] = []
+    const candidateEntries: Array<Partial<EntryRecord>> = [
+      { kind: 'sa.candidate', data: { triggerId: 'TR-99' } },
+    ]
+    const mock1 = makeApi(candidateEntries)
+    const onYield = createProseQuestionOnYield<string>({
+      terminalToolNames: new Set(['ask_user_question']),
+      resolve: ({ entries }) => {
+        const cand = entries.find((e) => e.kind === 'sa.candidate')
+        const tid = (cand?.data as { triggerId?: string } | undefined)?.triggerId
+        return tid ? { message: 'use structured tool', context: tid } : undefined
+      },
+      onAllow: () => log.push('allow'),
+      onEvent: (kind, info) => log.push(`${kind}:${info.reason}:${info.context}`),
+    })
+
+    const res1 = await onYield(proseAnswer as never, mock1.api as never, {} as never)
+    assert.deepEqual(res1, {
+      continue: `${PROSE_QUESTION_GUARD_MARKER}\nuse structured tool`,
+    })
+    assert.deepEqual(log, ['guard.prose_question_nudged:option_list:TR-99'])
+
+    log.length = 0
+    const mock2 = makeApi([
+      {
+        kind: 'pi.user',
+        model: [
+          {
+            role: 'user',
+            content: `${PROSE_QUESTION_GUARD_MARKER}\nuse structured tool`,
+            timestamp: 2,
+          },
+        ],
+      },
+      ...candidateEntries,
+    ])
+    const res2 = await onYield(proseAnswer as never, mock2.api as never, {} as never)
+    assert.equal(res2, undefined)
+    assert.deepEqual(log, ['allow', 'guard.prose_question_bypassed:option_list:TR-99'])
+  }
 })
