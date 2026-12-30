@@ -4,28 +4,12 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Models } from '@earendil-works/pi-ai/models'
-import type { Conversation, Harness, HarnessSettings, Registry } from '@earendil-works/pi-durable'
-import type { RoleConfig, ThinkingLevel } from '../../../config/defaults.ts'
+import type { HarnessSettings } from '@earendil-works/pi-durable'
+import type { RoleConfig } from '../../../config/defaults.ts'
 import type { RoleCard, RoleEngine, RoleSessions } from '../../../hub/orchestration/roles.ts'
 import type { LiveSessionContextMetrics } from '../../../protocol/context.ts'
-import {
-  createMcpCodemodeBundle,
-  createMcpToolsRefresher,
-  type McpCodemodeBundle,
-  type McpRefreshTarget,
-} from '../shared/mcp-codemode.ts'
-import { PrefixWindowFreezer } from '../shared/prefix-freeze.ts'
-import {
-  PI_BACKGROUND_CTX,
-  SubmissionWatcher,
-  inspectConversationContext,
-  openPiConversation,
-  syncModelConfig,
-  type PiModelTarget,
-} from '../shared/pi-host.ts'
+import { PiSessionPool, type PiModelTarget } from '../shared/pi-host.ts'
 import { roleExtension } from './role-tools.ts'
-
-const ctx = PI_BACKGROUND_CTX
 
 export function cardRequestId(card: RoleCard): string {
   switch (card.kind) {
@@ -53,31 +37,14 @@ function roleModelTarget(role: RoleConfig): PiModelTarget {
 export class PiRoleSessions implements RoleSessions {
   private dir: string
   private roles: Map<string, RoleConfig>
-  private models: Models
   private cwd: string
   private workRoot: string | undefined
   private reviewRole: string
-  private settings: HarnessSettings
   private onReport: (report: unknown) => void
   private engine: RoleEngine | undefined
-  private opened = false
-  private sessions = new Map<
-    string,
-    {
-      roleName: string
-      harness: Harness
-      root: Conversation
-      registry: Registry
-      mcpBundle?: McpCodemodeBundle
-      prefixFreezer: PrefixWindowFreezer
-      thinkingLevel?: ThinkingLevel
-    }
-  >()
-  private watcher = new SubmissionWatcher()
   private cancelledTickets = new Set<string>()
   private sessionGeneration = new Map<string, number>()
-  private unsubMcp: (() => void) | undefined
-  private readonly mcpRefresher: () => Promise<void>
+  private readonly pool: PiSessionPool<{ roleName: string }>
 
   constructor(opts: {
     dir: string
@@ -91,197 +58,123 @@ export class PiRoleSessions implements RoleSessions {
   }) {
     this.dir = opts.dir
     this.roles = new Map(opts.roles.map((r) => [r.name, r]))
-    this.models = opts.models
     this.cwd = opts.cwd
     this.workRoot = opts.workRoot
     this.reviewRole = opts.reviewRole ?? 'reviewer'
-    this.settings = opts.settings ?? {}
     this.onReport = opts.onReport ?? (() => {})
-    this.mcpRefresher = createMcpToolsRefresher({
-      getBridge: () => this.engine?.mcpBridge?.(),
-      collectTargets: () => {
-        const targets: McpRefreshTarget[] = []
-        for (const [key, entry] of this.sessions.entries()) {
-          const bundle = entry.mcpBundle
-          if (!bundle) continue
-          const role = this.roles.get(entry.roleName)
-          targets.push({
-            serverIds: role?.mcpServers ?? [],
-            isActive: () => this.sessions.get(key) === entry,
-            install: (toolSets) => {
-              entry.registry.install(bundle.buildToolsExtension(toolSets))
-            },
-          })
-        }
-        return targets
-      },
+    this.pool = new PiSessionPool({
+      dir: opts.dir,
+      models: opts.models,
+      settings: opts.settings,
+      onReport: this.onReport,
+      notOpenError: 'role sessions not open',
+      getMcpServerIds: (entry) => this.roles.get(entry.meta.roleName)?.mcpServers ?? [],
     })
   }
 
   bind(engine: RoleEngine) {
     this.engine = engine
-    this.unsubMcp?.()
-    const bridge = engine.mcpBridge?.()
-    this.unsubMcp = bridge?.subscribeChanged?.(() => {
-      void this.refreshAllMcpTools()
-    })
-  }
-
-  private refreshAllMcpTools(): Promise<void> {
-    return this.mcpRefresher()
+    this.pool.bindMcpBridge(() => engine.mcpBridge?.())
   }
 
   updateRoles(roles: RoleConfig[]) {
     this.roles = new Map(roles.map((r) => [r.name, r]))
-    for (const [key, entry] of this.sessions.entries()) {
-      const role = this.roles.get(entry.roleName)
-      if (!role) continue
-      void syncModelConfig(entry, roleModelTarget(role)).catch((error) => {
+    this.pool.syncAllModels(
+      (entry) => {
+        const role = this.roles.get(entry.meta.roleName)
+        return role ? roleModelTarget(role) : undefined
+      },
+      (entry, error) => {
         this.onReport({
           kind: 'role_session_reconfigure_error',
-          sessionKey: key,
-          role: entry.roleName,
+          sessionKey: entry.key,
+          role: entry.meta.roleName,
           error,
         })
-      })
-    }
-    void this.refreshAllMcpTools()
+      },
+    )
+    void this.pool.refreshAllMcpTools()
   }
 
   async open(): Promise<void> {
-    mkdirSync(this.dir, { recursive: true })
-    this.watcher.open()
-    this.opened = true
+    await this.pool.open()
   }
 
   private async ensureSession(roleName: string, ticketId: string) {
-    if (!this.opened) throw new Error('role sessions not open')
+    this.pool.assertOpen()
     if (!this.engine) throw new Error('role sessions not bound to an engine')
+    const engine = this.engine
     const key = `${roleName}-${ticketId}`
     const role = this.roles.get(roleName)
-    const existing = this.sessions.get(key)
-    if (existing) {
-      if (role) await syncModelConfig(existing, roleModelTarget(role))
-      return existing
-    }
 
-    if (!role) throw new Error(`unknown role ${roleName}`)
-    const isReviewer = roleName === this.reviewRole
-    const ticketMode = this.engine.ticketMode?.(ticketId) ?? 'work'
-    let sessionCwd = this.cwd
-    if ((role.collaboration === 'solo' && !isReviewer) || ticketMode === 'plan') {
-      const ws = this.engine.ticketWorkspace?.(ticketId)
-      if (ws?.localPath) {
-        sessionCwd = ws.localPath
-      } else {
-        sessionCwd = join(this.workRoot ?? join(this.dir, 'workspaces'), ws?.shortName || ticketId)
-        mkdirSync(sessionCwd, { recursive: true })
-      }
-    }
-    const prefixFreezer = new PrefixWindowFreezer()
-    const bridge = this.engine.mcpBridge?.()
-    let mcpBundle: McpCodemodeBundle | undefined
-    if (bridge) {
-      const serverIds = role.mcpServers ?? []
-      const initialToolSets = serverIds.length ? await bridge.toolsForServers(serverIds) : []
-      const eng = this.engine
-      mcpBundle = createMcpCodemodeBundle({
-        bridge,
-        isReadOnly: () => isReviewer || eng.ticketMode?.(ticketId) === 'plan',
-        initialToolSets,
-        prefixFreezer,
-      })
-    }
-    const opened = await openPiConversation({
-      dbPath: join(this.dir, key, 'session.sqlite'),
-      cwd: sessionCwd,
-      models: this.models,
-      model: roleModelTarget(role),
-      extension: roleExtension(() => this.roles.get(roleName) ?? role, ticketId, this.engine, {
-        isReviewer,
-        mode: ticketMode,
-        prefixFreezer,
-      }),
-      extraExtensions: mcpBundle
-        ? [mcpBundle.toolsExtension, mcpBundle.guardExtension, mcpBundle.codemodeExtension]
-        : undefined,
-      settings: this.settings,
-      onReport: this.onReport,
+    return this.pool.ensureSession({
+      key,
+      cachedModel: role ? roleModelTarget(role) : undefined,
+      create: (prefixFreezer) => {
+        if (!role) throw new Error(`unknown role ${roleName}`)
+        const isReviewer = roleName === this.reviewRole
+        const ticketMode = engine.ticketMode?.(ticketId) ?? 'work'
+        let sessionCwd = this.cwd
+        if ((role.collaboration === 'solo' && !isReviewer) || ticketMode === 'plan') {
+          const ws = engine.ticketWorkspace?.(ticketId)
+          if (ws?.localPath) {
+            sessionCwd = ws.localPath
+          } else {
+            sessionCwd = join(
+              this.workRoot ?? join(this.dir, 'workspaces'),
+              ws?.shortName || ticketId,
+            )
+            mkdirSync(sessionCwd, { recursive: true })
+          }
+        }
+        return {
+          meta: { roleName },
+          cwd: sessionCwd,
+          model: roleModelTarget(role),
+          extension: roleExtension(() => this.roles.get(roleName) ?? role, ticketId, engine, {
+            isReviewer,
+            mode: ticketMode,
+            prefixFreezer,
+          }),
+          mcp: {
+            serverIds: role.mcpServers ?? [],
+            isReadOnly: () => isReviewer || engine.ticketMode?.(ticketId) === 'plan',
+          },
+        }
+      },
     })
-    const entry = {
-      roleName,
-      harness: opened.harness,
-      root: opened.root,
-      registry: opened.registry,
-      ...(mcpBundle ? { mcpBundle } : {}),
-      prefixFreezer,
-      thinkingLevel: opened.thinkingLevel,
-    }
-    this.sessions.set(key, entry)
-    return entry
   }
 
   async submitCard(card: RoleCard): Promise<string> {
     this.cancelledTickets.delete(card.ticketId)
     const entry = await this.ensureSession(card.role, card.ticketId)
-    const { root } = entry
-    try {
-      await entry.prefixFreezer.syncBeforeTurn(
-        root,
-        [
-          {
-            key: 'adaptive_memories',
-            label: 'Confirmed Memories',
-            readLive: () => this.engine?.confirmedMemorySection?.(card.ticketId, card.role),
-          },
-          ...(entry.mcpBundle
-            ? [
-                {
-                  key: 'codemode',
-                  label: 'MCP Tools',
-                  compareToRawSection: false,
-                  readLive: () => entry.mcpBundle!.describeLiveState(),
-                },
-              ]
-            : []),
-        ],
-        ctx,
-      )
-    } catch {
-      // Prefix sync must never block card delivery.
-    }
-    const sub = await root.submit(
-      {
-        type: 'input',
-        content: JSON.stringify(card),
-        requestId: cardRequestId(card),
-        whenBusy: 'steer',
-        entry: { kind: `sa.${card.kind}`, data: card as never },
-      },
-      ctx,
-    )
-    const sessionKey = `${card.role}-${card.ticketId}`
+    const sessionKey = entry.key
     const gen = this.sessionGeneration.get(sessionKey) ?? 0
-    this.watcher.watch(sessionKey, sub, {
-      isCancelled: () =>
-        !this.opened ||
-        this.cancelledTickets.has(card.ticketId) ||
-        (this.sessionGeneration.get(sessionKey) ?? 0) !== gen,
-      onStart: () => this.engine?.sessionStarted?.(card.ticketId, card.role, card),
-      onFailed: (reason, detail) =>
-        this.engine?.sessionFailed?.(card.ticketId, card.role, {
-          card,
-          reason,
-          ...(detail ? { detail } : {}),
-        }),
-      onIdle: () => this.engine?.sessionEnded?.(card.ticketId, card.role, card),
-      onCallbackError: (error) =>
-        this.onReport({
-          kind: 'role_session_callback_error',
-          ticketId: card.ticketId,
-          role: card.role,
-          error,
-        }),
+    const sub = await this.pool.submitTurn(entry, {
+      content: JSON.stringify(card),
+      requestId: cardRequestId(card),
+      entry: { kind: `sa.${card.kind}`, data: card },
+      readConfirmedMemories: () => this.engine?.confirmedMemorySection?.(card.ticketId, card.role),
+      watch: {
+        isCancelled: () =>
+          this.cancelledTickets.has(card.ticketId) ||
+          (this.sessionGeneration.get(sessionKey) ?? 0) !== gen,
+        onStart: () => this.engine?.sessionStarted?.(card.ticketId, card.role, card),
+        onFailed: (reason, detail) =>
+          this.engine?.sessionFailed?.(card.ticketId, card.role, {
+            card,
+            reason,
+            ...(detail ? { detail } : {}),
+          }),
+        onIdle: () => this.engine?.sessionEnded?.(card.ticketId, card.role, card),
+        onCallbackError: (error) =>
+          this.onReport({
+            kind: 'role_session_callback_error',
+            ticketId: card.ticketId,
+            role: card.role,
+            error,
+          }),
+      },
     })
     return String(sub.id)
   }
@@ -294,27 +187,20 @@ export class PiRoleSessions implements RoleSessions {
     roleName: string,
     ticketId: string,
   ): Promise<LiveSessionContextMetrics | undefined> {
-    return inspectConversationContext(this.sessions.get(`${roleName}-${ticketId}`)?.root)
+    return this.pool.inspectContext(`${roleName}-${ticketId}`)
   }
 
   async cancel(ticketId: string): Promise<void> {
     this.cancelledTickets.add(ticketId)
     const suffix = `-${ticketId}`
-    const closing: Promise<void>[] = []
-    for (const [key, entry] of [...this.sessions.entries()]) {
-      if (!key.endsWith(suffix)) continue
-      this.sessionGeneration.set(key, (this.sessionGeneration.get(key) ?? 0) + 1)
-      this.sessions.delete(key)
-      this.watcher.clearKey(key)
-      closing.push(
-        Promise.resolve(entry.harness.close(ctx))
-          .finally(() => entry.mcpBundle?.dispose())
-          .catch((error) => {
-            this.onReport({ kind: 'role_session_cancel_error', ticketId, sessionKey: key, error })
-          }),
-      )
-    }
-    await Promise.all(closing)
+    await this.pool.evictMatching((entry) => entry.key.endsWith(suffix), {
+      onEvict: (entry) => {
+        this.sessionGeneration.set(entry.key, (this.sessionGeneration.get(entry.key) ?? 0) + 1)
+      },
+      onError: (entry, error) => {
+        this.onReport({ kind: 'role_session_cancel_error', ticketId, sessionKey: entry.key, error })
+      },
+    })
   }
 
   async reset(ticketId: string, roleName?: string): Promise<void> {
@@ -323,7 +209,7 @@ export class PiRoleSessions implements RoleSessions {
     if (roleName) {
       keys.add(`${roleName}-${ticketId}`)
     } else {
-      for (const key of this.sessions.keys()) {
+      for (const key of this.pool.keys()) {
         if (key.endsWith(suffix)) keys.add(key)
       }
       if (existsSync(this.dir)) {
@@ -332,39 +218,22 @@ export class PiRoleSessions implements RoleSessions {
         }
       }
     }
-    const closing: Promise<void>[] = []
     for (const key of keys) {
       this.sessionGeneration.set(key, (this.sessionGeneration.get(key) ?? 0) + 1)
-      this.watcher.clearKey(key)
-      const entry = this.sessions.get(key)
-      if (!entry) continue
-      this.sessions.delete(key)
-      closing.push(
-        Promise.resolve(entry.harness.close(ctx))
-          .finally(() => entry.mcpBundle?.dispose())
-          .catch((error) => {
-            this.onReport({ kind: 'role_session_reset_error', ticketId, sessionKey: key, error })
-          }),
-      )
+      this.pool.clearWatcherKey(key)
     }
-    await Promise.all(closing)
+    await this.pool.evictMatching((entry) => keys.has(entry.key), {
+      onError: (entry, error) => {
+        this.onReport({ kind: 'role_session_reset_error', ticketId, sessionKey: entry.key, error })
+      },
+    })
     for (const key of keys) {
       rmSync(join(this.dir, key), { recursive: true, force: true })
     }
   }
 
   async close(): Promise<void> {
-    this.opened = false
-    this.unsubMcp?.()
-    this.unsubMcp = undefined
-    this.watcher.close()
     this.cancelledTickets.clear()
-    await Promise.all(
-      [...this.sessions.values()].map(async (s) => {
-        await s.harness.close(ctx)
-        await s.mcpBundle?.dispose()
-      }),
-    )
-    this.sessions.clear()
+    await this.pool.close()
   }
 }
