@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
 import 'app_icon_button.dart';
+import 'async_state_widgets.dart';
 import 'focusable_interactive_control.dart';
 
 export 'min_target_box.dart';
@@ -463,13 +464,7 @@ class CompactActionCluster extends StatelessWidget {
       size: FButtonSizeVariant.xs,
       mainAxisSize: MainAxisSize.min,
       prefix: item.isBusy
-          ? const ExcludeSemantics(
-              child: SizedBox(
-                width: 12,
-                height: 12,
-                child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
-              ),
-            )
+          ? const ButtonLoadingSpinner(dimension: 12)
           : (item.showIconInline && item.icon != null
                 ? Icon(item.icon, size: 12)
                 : null),
@@ -507,13 +502,7 @@ class CompactActionCluster extends StatelessWidget {
           : FItemVariant.primary,
       enabled: item.enabled,
       prefix: item.isBusy
-          ? const ExcludeSemantics(
-              child: SizedBox(
-                width: 12,
-                height: 12,
-                child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
-              ),
-            )
+          ? const ButtonLoadingSpinner(dimension: 12)
           : (item.icon != null ? Icon(item.icon, size: 14) : null),
       title: Text(item.label),
       onPress: item.enabled

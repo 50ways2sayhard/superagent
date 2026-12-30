@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'async_state_widgets.dart';
 import 'live_status_region.dart';
 import 'search_result_status.dart';
 import 'semantic_heading.dart';
@@ -211,23 +212,16 @@ class InlineBusyButton extends StatelessWidget {
       variant: variant,
       size: size,
       mainAxisSize: mainAxisSize,
-      prefix: isBusy
-          ? const ExcludeSemantics(
-              child: SizedBox(
-                width: 12,
-                height: 12,
-                child: FCircularProgress(size: FCircularProgressSizeVariant.xs),
-              ),
-            )
-          : null,
+      prefix: isBusy ? const ButtonLoadingSpinner(dimension: 12) : null,
       onPress: isBusy ? null : onPress,
       child: Text(isBusy ? busyLabel : idleLabel),
     );
   }
 }
 
-/// Shared scrollable shell for secondary stages (`maxWidth: 920`, centered,
-/// consistent padding) so Projects, Roles/Fleet, Decisions, and Observability
+/// Shared scrollable shell for secondary stages (default `maxWidth: 760`,
+/// overridable for wider layouts such as `920` or `1080`, centered, consistent
+/// padding) so Projects, Roles/Fleet, Decisions, Skills, and Observability
 /// share one visual rhythm.
 class StageScrollBody extends StatelessWidget {
   final Key? scrollKey;

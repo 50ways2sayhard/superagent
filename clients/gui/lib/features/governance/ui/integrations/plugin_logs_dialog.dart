@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../state/governance_bloc.dart';
@@ -168,7 +169,12 @@ class _PluginLogsDialogBodyState extends State<_PluginLogsDialogBody> {
               child: _loading
                   ? const Padding(
                       padding: EdgeInsets.all(28),
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(
+                        child: AsyncLoadingIndicator(
+                          label: '正在加载安装日志…',
+                          showLabel: true,
+                        ),
+                      ),
                     )
                   : _error != null
                   ? Container(

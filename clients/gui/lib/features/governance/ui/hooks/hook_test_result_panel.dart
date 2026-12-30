@@ -3,6 +3,27 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/async_state_widgets.dart';
+
+/// Shared inline loading indicator for an active hook dry-run in both
+/// `HooksStage` cards and `HookEditorDialog`.
+AsyncLoadingIndicator buildHookTestingIndicator(
+  BuildContext context, {
+  Key? key,
+  double dimension = 13,
+}) {
+  final theme = context.theme;
+  final tokens = context.visualTokens;
+  return AsyncLoadingIndicator(
+    key: key,
+    label: '正在试运行$hookTabLabel…',
+    size: FCircularProgressSizeVariant.xs,
+    dimension: dimension,
+    showLabel: true,
+    labelStyle: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
+  );
+}
 
 /// Compact inline dry-run result panel shared by `HookEditorDialog` and
 /// `HooksStage` hook cards. Displays outcome status, exit code, duration,
