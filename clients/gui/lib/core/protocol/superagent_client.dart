@@ -230,6 +230,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   });
 
   Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
@@ -283,6 +284,26 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   Future<TicketRewindResult> rewindTicket({
     required String ticketId,
     String? checkpointId,
+  });
+  Future<TicketTodosSnapshot> ticketTodos(String ticketId);
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> createTicketTodo({
+    required String ticketId,
+    required String content,
+    String? status,
+  });
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> updateTicketTodo({
+    required String ticketId,
+    required String id,
+    String? content,
+    String? status,
+  });
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> toggleTicketTodo({
+    required String ticketId,
+    required String id,
+  });
+  Future<List<TicketTodoItem>> deleteTicketTodo({
+    required String ticketId,
+    required String id,
   });
   Future<void> addFeedback({
     required String ref,
@@ -1717,12 +1738,15 @@ class SuperAgentClient implements SuperAgentTransport {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   }) async {
     final data = await call('fs/pr-merge', {
       'path': path.trim(),
       'prNumber': ?prNumber,
       'method': method,
       'deleteBranch': deleteBranch,
+      if (ticketId != null && ticketId.trim().isNotEmpty)
+        'ticketId': ticketId.trim(),
     });
     return PrMergeResultView.fromJson(data);
   }
@@ -1876,6 +1900,97 @@ class SuperAgentClient implements SuperAgentTransport {
         'checkpointId': checkpointId.trim(),
     });
     return TicketRewindResult.fromJson(json);
+  }
+
+  @override
+  Future<TicketTodosSnapshot> ticketTodos(String ticketId) async {
+    final json = await call('tickets/todos', {'ticketId': ticketId});
+    return TicketTodosSnapshot.fromJson(json);
+  }
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> createTicketTodo({
+    required String ticketId,
+    required String content,
+    String? status,
+  }) async {
+    final json = await call('tickets/todos/create', {
+      'ticketId': ticketId,
+      'content': content,
+      if (status != null && status.trim().isNotEmpty) 'status': status.trim(),
+    });
+    final list = json['todos'] as List<dynamic>? ?? const [];
+    return (
+      item: TicketTodoItem.fromJson(
+        json['todo'] as Map<String, dynamic>? ?? const {},
+      ),
+      todos: list
+          .whereType<Map<String, dynamic>>()
+          .map(TicketTodoItem.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> updateTicketTodo({
+    required String ticketId,
+    required String id,
+    String? content,
+    String? status,
+  }) async {
+    final json = await call('tickets/todos/update', {
+      'ticketId': ticketId,
+      'id': id,
+      'content': ?content,
+      if (status != null && status.trim().isNotEmpty) 'status': status.trim(),
+    });
+    final list = json['todos'] as List<dynamic>? ?? const [];
+    return (
+      item: TicketTodoItem.fromJson(
+        json['todo'] as Map<String, dynamic>? ?? const {},
+      ),
+      todos: list
+          .whereType<Map<String, dynamic>>()
+          .map(TicketTodoItem.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> toggleTicketTodo({
+    required String ticketId,
+    required String id,
+  }) async {
+    final json = await call('tickets/todos/toggle', {
+      'ticketId': ticketId,
+      'id': id,
+    });
+    final list = json['todos'] as List<dynamic>? ?? const [];
+    return (
+      item: TicketTodoItem.fromJson(
+        json['todo'] as Map<String, dynamic>? ?? const {},
+      ),
+      todos: list
+          .whereType<Map<String, dynamic>>()
+          .map(TicketTodoItem.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  Future<List<TicketTodoItem>> deleteTicketTodo({
+    required String ticketId,
+    required String id,
+  }) async {
+    final json = await call('tickets/todos/delete', {
+      'ticketId': ticketId,
+      'id': id,
+    });
+    final list = json['todos'] as List<dynamic>? ?? const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(TicketTodoItem.fromJson)
+        .toList();
   }
 
   @override

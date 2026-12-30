@@ -1781,6 +1781,7 @@ class FakeTransport implements SuperAgentTransport {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   }) async {
     calls.add('prMerge:$path:${prNumber ?? ''}:$method');
     if (onPrMerge != null) {
@@ -2087,6 +2088,127 @@ class FakeTransport implements SuperAgentTransport {
   onCheckpointDiff;
   Exception? checkpointDiffError;
   Exception? rewindError;
+
+  final Map<String, List<TicketTodoItem>> ticketTodosByTicket = {};
+  int _nextTodoSeq = 1;
+  Object? ticketTodoError;
+
+  @override
+  Future<TicketTodosSnapshot> ticketTodos(String ticketId) async {
+    calls.add('tickets/todos:$ticketId');
+    if (ticketTodoError != null) throw ticketTodoError!;
+    return TicketTodosSnapshot(
+      ticketId: ticketId,
+      todos: List<TicketTodoItem>.from(
+        ticketTodosByTicket[ticketId] ?? const [],
+      ),
+    );
+  }
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> createTicketTodo({
+    required String ticketId,
+    required String content,
+    String? status,
+  }) async {
+    calls.add('tickets/todos/create:$ticketId');
+    if (ticketTodoError != null) throw ticketTodoError!;
+    final list = ticketTodosByTicket.putIfAbsent(ticketId, () => []);
+    if (list.length >= TicketTodoItem.maxItems) {
+      throw const SuperAgentApiException(
+        400,
+        'workspace todo limit reached (max 50 items)',
+      );
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final item = TicketTodoItem(
+      id: 'todo-${_nextTodoSeq++}',
+      ticketId: ticketId,
+      content: content.trim(),
+      status: status ?? 'pending',
+      source: 'user',
+      sortOrder: list.length,
+      createdAt: now,
+      updatedAt: now,
+    );
+    list.add(item);
+    _syncTicketTodoCounts(ticketId, list);
+    return (item: item, todos: List<TicketTodoItem>.from(list));
+  }
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> updateTicketTodo({
+    required String ticketId,
+    required String id,
+    String? content,
+    String? status,
+  }) async {
+    calls.add('tickets/todos/update:$ticketId:$id');
+    if (ticketTodoError != null) throw ticketTodoError!;
+    final list = ticketTodosByTicket.putIfAbsent(ticketId, () => []);
+    final idx = list.indexWhere((e) => e.id == id);
+    if (idx < 0) {
+      throw const SuperAgentApiException(404, 'todo not found');
+    }
+    final updated = list[idx].copyWith(
+      content: content?.trim(),
+      status: status,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    list[idx] = updated;
+    _syncTicketTodoCounts(ticketId, list);
+    return (item: updated, todos: List<TicketTodoItem>.from(list));
+  }
+
+  @override
+  Future<({TicketTodoItem item, List<TicketTodoItem> todos})> toggleTicketTodo({
+    required String ticketId,
+    required String id,
+  }) async {
+    calls.add('tickets/todos/toggle:$ticketId:$id');
+    if (ticketTodoError != null) throw ticketTodoError!;
+    final list = ticketTodosByTicket.putIfAbsent(ticketId, () => []);
+    final idx = list.indexWhere((e) => e.id == id);
+    if (idx < 0) {
+      throw const SuperAgentApiException(404, 'todo not found');
+    }
+    final cur = list[idx];
+    final nextStatus = cur.isCompleted ? 'pending' : 'completed';
+    final updated = cur.copyWith(
+      status: nextStatus,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    list[idx] = updated;
+    _syncTicketTodoCounts(ticketId, list);
+    return (item: updated, todos: List<TicketTodoItem>.from(list));
+  }
+
+  @override
+  Future<List<TicketTodoItem>> deleteTicketTodo({
+    required String ticketId,
+    required String id,
+  }) async {
+    calls.add('tickets/todos/delete:$ticketId:$id');
+    if (ticketTodoError != null) throw ticketTodoError!;
+    final list = ticketTodosByTicket.putIfAbsent(ticketId, () => []);
+    list.removeWhere((e) => e.id == id);
+    _syncTicketTodoCounts(ticketId, list);
+    return List<TicketTodoItem>.from(list);
+  }
+
+  void _syncTicketTodoCounts(String ticketId, List<TicketTodoItem> list) {
+    final openCount = list.where((e) => !e.isCompleted).length;
+    currentTickets = currentTickets
+        .map(
+          (t) => t.id == ticketId
+              ? t.copyWith(
+                  openTodoCount: openCount,
+                  totalTodoCount: list.length,
+                )
+              : t,
+        )
+        .toList();
+  }
 
   @override
   Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId) async {

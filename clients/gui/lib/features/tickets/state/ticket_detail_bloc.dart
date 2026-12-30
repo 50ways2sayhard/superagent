@@ -168,6 +168,10 @@ class TicketDetailState extends Equatable {
   final Map<String, TicketCheckpointDiff> checkpointDiffs;
   final Set<String> loadingCheckpointDiffIds;
   final Map<String, String> checkpointDiffErrors;
+  final List<TicketTodoItem> todos;
+  final bool todosLoaded;
+  final bool todosMutating;
+  final String? todosError;
   final Set<String> submittedFeedbackLabels;
   final String? lastFeedbackLabel;
 
@@ -224,6 +228,10 @@ class TicketDetailState extends Equatable {
     this.checkpointDiffs = const {},
     this.loadingCheckpointDiffIds = const {},
     this.checkpointDiffErrors = const {},
+    this.todos = const [],
+    this.todosLoaded = false,
+    this.todosMutating = false,
+    this.todosError,
     this.submittedFeedbackLabels = const {},
     this.lastFeedbackLabel,
     this.actionOutcomeNonce = 0,
@@ -266,6 +274,9 @@ class TicketDetailState extends Equatable {
             (e.kind == 'role.reported' && e.data['direct'] == true),
       )
       .toList();
+
+  int get openTodoCount => todos.where((item) => !item.isCompleted).length;
+  int get completedTodoCount => todos.where((item) => item.isCompleted).length;
 
   TicketDetailState copyWith({
     TicketSummary? ticket,
@@ -322,6 +333,11 @@ class TicketDetailState extends Equatable {
     Map<String, TicketCheckpointDiff>? checkpointDiffs,
     Set<String>? loadingCheckpointDiffIds,
     Map<String, String>? checkpointDiffErrors,
+    List<TicketTodoItem>? todos,
+    bool? todosLoaded,
+    bool? todosMutating,
+    String? todosError,
+    bool clearTodosError = false,
     Set<String>? submittedFeedbackLabels,
     String? lastFeedbackLabel,
     bool clearLastFeedback = false,
@@ -440,6 +456,10 @@ class TicketDetailState extends Equatable {
       loadingCheckpointDiffIds:
           loadingCheckpointDiffIds ?? this.loadingCheckpointDiffIds,
       checkpointDiffErrors: checkpointDiffErrors ?? this.checkpointDiffErrors,
+      todos: todos ?? this.todos,
+      todosLoaded: todosLoaded ?? this.todosLoaded,
+      todosMutating: todosMutating ?? this.todosMutating,
+      todosError: clearTodosError ? null : (todosError ?? this.todosError),
       submittedFeedbackLabels:
           submittedFeedbackLabels ?? this.submittedFeedbackLabels,
       lastFeedbackLabel: clearLastFeedback
@@ -496,6 +516,10 @@ class TicketDetailState extends Equatable {
     checkpointDiffs,
     loadingCheckpointDiffIds,
     checkpointDiffErrors,
+    todos,
+    todosLoaded,
+    todosMutating,
+    todosError,
     submittedFeedbackLabels,
     lastFeedbackLabel,
     actionOutcomeNonce,
@@ -755,6 +779,67 @@ final class TicketRewindRequested extends TicketDetailEvent {
   List<Object?> get props => [ticketId, checkpointId];
 }
 
+final class TicketTodosRefreshRequested extends TicketDetailEvent {
+  final String ticketId;
+
+  const TicketTodosRefreshRequested(this.ticketId);
+
+  @override
+  List<Object?> get props => [ticketId];
+}
+
+final class TicketTodoCreateRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String content;
+  final String? status;
+
+  const TicketTodoCreateRequested({
+    required this.ticketId,
+    required this.content,
+    this.status,
+  });
+
+  @override
+  List<Object?> get props => [ticketId, content, status];
+}
+
+final class TicketTodoUpdateRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String id;
+  final String? content;
+  final String? status;
+
+  const TicketTodoUpdateRequested({
+    required this.ticketId,
+    required this.id,
+    this.content,
+    this.status,
+  });
+
+  @override
+  List<Object?> get props => [ticketId, id, content, status];
+}
+
+final class TicketTodoToggleRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String id;
+
+  const TicketTodoToggleRequested({required this.ticketId, required this.id});
+
+  @override
+  List<Object?> get props => [ticketId, id];
+}
+
+final class TicketTodoDeleteRequested extends TicketDetailEvent {
+  final String ticketId;
+  final String id;
+
+  const TicketTodoDeleteRequested({required this.ticketId, required this.id});
+
+  @override
+  List<Object?> get props => [ticketId, id];
+}
+
 final class TicketFeedbackSubmitted extends TicketDetailEvent {
   final String ref;
   final String label;
@@ -926,6 +1011,21 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _runArchiveSeq.clear();
   }
 
+  final Map<String, int> _todosRefreshSeq = {};
+  final Map<String, int> _todosMutationSeq = {};
+
+  int _nextTodosRefreshSeq(String ticketId) {
+    final next = (_todosRefreshSeq[ticketId] ?? 0) + 1;
+    _todosRefreshSeq[ticketId] = next;
+    return next;
+  }
+
+  int _nextTodosMutationSeq(String ticketId) {
+    final next = (_todosMutationSeq[ticketId] ?? 0) + 1;
+    _todosMutationSeq[ticketId] = next;
+    return next;
+  }
+
   void _invalidateCheckpointDiffs() {
     _checkpointDiffEpoch++;
   }
@@ -1011,6 +1111,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     on<TicketCheckpointsRequested>(_onCheckpointsRequested);
     on<TicketCheckpointDiffRequested>(_onCheckpointDiffRequested);
     on<TicketRewindRequested>(_onRewindRequested);
+    on<TicketTodosRefreshRequested>(_onTodosRefreshRequested);
+    on<TicketTodoCreateRequested>(_onTodoCreateRequested);
+    on<TicketTodoUpdateRequested>(_onTodoUpdateRequested);
+    on<TicketTodoToggleRequested>(_onTodoToggleRequested);
+    on<TicketTodoDeleteRequested>(_onTodoDeleteRequested);
     on<TicketFeedbackSubmitted>(_onFeedbackSubmitted);
     on<TicketRefreshRequested>(_onRefreshRequested);
     on<TicketDetailPolled>(_onPolled);
@@ -1041,6 +1146,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           checkpointsIsGitWorkspace: nextState.checkpointsIsGitWorkspace,
           checkpointsHasUncommittedChanges:
               nextState.checkpointsHasUncommittedChanges,
+          todos: nextState.todos,
+          todosLoaded: nextState.todosLoaded,
         ),
       );
       emit(nextState);
@@ -1078,9 +1185,17 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       onReset: () => add(const _TicketDetailReset()),
       changeFilter: (event) =>
           _deliverableChangeKinds.contains(event.kind) ||
-          event.kind.startsWith('plan.artifact'),
+          event.kind.startsWith('plan.artifact') ||
+          event.kind == 'ticket.todos',
       onChange: (event, session) {
         if (isClosed) return;
+        if (event.kind == 'ticket.todos') {
+          final targetId = event.ticketId;
+          if (targetId != null && targetId == state.openTicketId) {
+            add(TicketTodosRefreshRequested(targetId));
+          }
+          return;
+        }
         add(_GlobalDeliverablesInvalidated(event.kind));
       },
       pollInterval: pollInterval,
@@ -1111,6 +1226,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       List<DeliverableView> deliverables,
       WhyExplanation? why,
       TicketCheckpointsSnapshot? checkpointsSnapshot,
+      TicketTodosSnapshot? todosSnapshot,
     })
   >
   _loadTicket(
@@ -1134,12 +1250,16 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       client
           .checkpoints(ticketId)
           .then<TicketCheckpointsSnapshot?>((v) => v, onError: (_, _) => null),
+      client
+          .todos(ticketId)
+          .then<TicketTodosSnapshot?>((v) => v, onError: (_, _) => null),
     ]);
     final conversation = results[0] as TicketConversation;
     final trace = results[1] as List<TraceEntryView>?;
     final why = results[2] as WhyExplanation?;
     final deliverables = (results[3] as List<DeliverableView>?) ?? const [];
     final checkpointsSnapshot = results[4] as TicketCheckpointsSnapshot?;
+    final todosSnapshot = results[5] as TicketTodosSnapshot?;
     return (
       msgs: conversation.messages,
       inputs: conversation.inputs,
@@ -1149,6 +1269,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       deliverables: deliverables,
       why: why,
       checkpointsSnapshot: checkpointsSnapshot,
+      todosSnapshot: todosSnapshot,
     );
   }
 
@@ -1300,6 +1421,17 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             ? state.checkpointsHasUncommittedChanges
             : existingCached?.checkpointsHasUncommittedChanges) ??
         false;
+    final nextTodos =
+        loaded.todosSnapshot?.todos ??
+        (state.openTicketId == ticketId
+            ? state.todos
+            : existingCached?.todos) ??
+        const <TicketTodoItem>[];
+    final nextTodosLoaded =
+        loaded.todosSnapshot != null ||
+        (state.openTicketId == ticketId
+            ? state.todosLoaded
+            : (existingCached?.todosLoaded ?? false));
     _cacheSnapshot(
       ticketId,
       _TicketDetailSnapshot(
@@ -1313,6 +1445,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         checkpoints: nextCheckpoints,
         checkpointsIsGitWorkspace: nextIsGitWorkspace,
         checkpointsHasUncommittedChanges: nextHasUncommitted,
+        todos: nextTodos,
+        todosLoaded: nextTodosLoaded,
       ),
     );
     if (state.openTicketId != ticketId) return;
@@ -1336,6 +1470,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         checkpoints: nextCheckpoints,
         checkpointsIsGitWorkspace: nextIsGitWorkspace,
         checkpointsHasUncommittedChanges: nextHasUncommitted,
+        todos: nextTodos,
+        todosLoaded: nextTodosLoaded,
+        clearTodosError: true,
         isLoading: false,
       ),
     );
@@ -1405,6 +1542,12 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             ? const {}
             : state.loadingCheckpointDiffIds,
         checkpointDiffErrors: switching ? const {} : state.checkpointDiffErrors,
+        todos: switching ? (cached?.todos ?? const []) : state.todos,
+        todosLoaded: switching
+            ? (cached?.todosLoaded ?? false)
+            : state.todosLoaded,
+        todosMutating: false,
+        todosError: switching ? null : state.todosError,
         isLoading:
             initialTicket == null ||
             (switching ? cached == null : state.messages.isEmpty),
@@ -2939,12 +3082,240 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     }
   }
 
+  void _applyTodosUpdate(
+    String ticketId,
+    List<TicketTodoItem> todos,
+    Emitter<TicketDetailState> emit, {
+    required bool clearMutating,
+  }) {
+    final existing = _snapshotCache[ticketId];
+    if (existing != null) {
+      _cacheSnapshot(
+        ticketId,
+        _TicketDetailSnapshot(
+          messages: existing.messages,
+          inputs: existing.inputs,
+          activity: existing.activity,
+          assignee: existing.assignee,
+          trace: existing.trace,
+          deliverables: existing.deliverables,
+          why: existing.why,
+          checkpoints: existing.checkpoints,
+          checkpointsIsGitWorkspace: existing.checkpointsIsGitWorkspace,
+          checkpointsHasUncommittedChanges:
+              existing.checkpointsHasUncommittedChanges,
+          todos: todos,
+          todosLoaded: true,
+        ),
+      );
+    }
+    final summary = _board.state.byId(ticketId);
+    if (summary != null) {
+      final openCount = todos.where((item) => !item.isCompleted).length;
+      if (summary.openTodoCount != openCount ||
+          summary.totalTodoCount != todos.length) {
+        _board.upsertTickets([
+          summary.copyWith(
+            openTodoCount: openCount,
+            totalTodoCount: todos.length,
+          ),
+        ]);
+      }
+    }
+    if (state.openTicketId == ticketId) {
+      emit(
+        state.copyWith(
+          todos: todos,
+          todosLoaded: true,
+          todosMutating: clearMutating ? false : null,
+          clearTodosError: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> _onTodosRefreshRequested(
+    TicketTodosRefreshRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final refreshSeq = _nextTodosRefreshSeq(event.ticketId);
+    final mutationSeqAtStart = _todosMutationSeq[event.ticketId] ?? 0;
+    try {
+      final snap = await active.todos(event.ticketId);
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosRefreshSeq[event.ticketId] != refreshSeq ||
+          (_todosMutationSeq[event.ticketId] ?? 0) != mutationSeqAtStart) {
+        return;
+      }
+      _applyTodosUpdate(event.ticketId, snap.todos, emit, clearMutating: false);
+    } catch (_) {
+      // Non-fatal background refresh error.
+    }
+  }
+
+  Future<void> _onTodoCreateRequested(
+    TicketTodoCreateRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    final trimmed = event.content.trim();
+    if (active == null || trimmed.isEmpty) return;
+    final mutationSeq = _nextTodosMutationSeq(event.ticketId);
+    _nextTodosRefreshSeq(event.ticketId);
+    if (state.openTicketId == event.ticketId) {
+      emit(state.copyWith(todosMutating: true, clearTodosError: true));
+    }
+    try {
+      final res = await active.createTodo(
+        ticketId: event.ticketId,
+        content: trimmed,
+        status: event.status,
+      );
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
+        return;
+      }
+      _nextTodosRefreshSeq(event.ticketId);
+      _applyTodosUpdate(event.ticketId, res.todos, emit, clearMutating: true);
+    } catch (e) {
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
+        return;
+      }
+      final msg = formatHubError(e, fallbackPrefix: '添加待办失败');
+      if (state.openTicketId == event.ticketId) {
+        emit(state.copyWith(todosMutating: false, todosError: msg));
+      }
+      _connection.reportError(msg);
+    }
+  }
+
+  Future<void> _onTodoUpdateRequested(
+    TicketTodoUpdateRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final mutationSeq = _nextTodosMutationSeq(event.ticketId);
+    _nextTodosRefreshSeq(event.ticketId);
+    if (state.openTicketId == event.ticketId) {
+      emit(state.copyWith(todosMutating: true, clearTodosError: true));
+    }
+    try {
+      final res = await active.updateTodo(
+        ticketId: event.ticketId,
+        id: event.id,
+        content: event.content,
+        status: event.status,
+      );
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
+        return;
+      }
+      _nextTodosRefreshSeq(event.ticketId);
+      _applyTodosUpdate(event.ticketId, res.todos, emit, clearMutating: true);
+    } catch (e) {
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
+        return;
+      }
+      final msg = formatHubError(e, fallbackPrefix: '更新待办失败');
+      if (state.openTicketId == event.ticketId) {
+        emit(state.copyWith(todosMutating: false, todosError: msg));
+      }
+      _connection.reportError(msg);
+    }
+  }
+
+  Future<void> _onTodoToggleRequested(
+    TicketTodoToggleRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final mutationSeq = _nextTodosMutationSeq(event.ticketId);
+    _nextTodosRefreshSeq(event.ticketId);
+    if (state.openTicketId == event.ticketId) {
+      emit(state.copyWith(todosMutating: true, clearTodosError: true));
+    }
+    try {
+      final res = await active.toggleTodo(
+        ticketId: event.ticketId,
+        id: event.id,
+      );
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
+        return;
+      }
+      _nextTodosRefreshSeq(event.ticketId);
+      _applyTodosUpdate(event.ticketId, res.todos, emit, clearMutating: true);
+    } catch (e) {
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
+        return;
+      }
+      final msg = formatHubError(e, fallbackPrefix: '切换待办状态失败');
+      if (state.openTicketId == event.ticketId) {
+        emit(state.copyWith(todosMutating: false, todosError: msg));
+      }
+      _connection.reportError(msg);
+    }
+  }
+
+  Future<void> _onTodoDeleteRequested(
+    TicketTodoDeleteRequested event,
+    Emitter<TicketDetailState> emit,
+  ) async {
+    final active = _client;
+    if (active == null) return;
+    final mutationSeq = _nextTodosMutationSeq(event.ticketId);
+    _nextTodosRefreshSeq(event.ticketId);
+    if (state.openTicketId == event.ticketId) {
+      emit(state.copyWith(todosMutating: true, clearTodosError: true));
+    }
+    try {
+      final todos = await active.deleteTodo(
+        ticketId: event.ticketId,
+        id: event.id,
+      );
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
+        return;
+      }
+      _nextTodosRefreshSeq(event.ticketId);
+      _applyTodosUpdate(event.ticketId, todos, emit, clearMutating: true);
+    } catch (e) {
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosMutationSeq[event.ticketId] != mutationSeq) {
+        return;
+      }
+      final msg = formatHubError(e, fallbackPrefix: '删除待办失败');
+      if (state.openTicketId == event.ticketId) {
+        emit(state.copyWith(todosMutating: false, todosError: msg));
+      }
+      _connection.reportError(msg);
+    }
+  }
+
   @override
   Future<void> close() async {
     _deliverableSearchDebounce?.cancel();
     _deliverableSearchDebounce = null;
     _board.setPinnedTicketId(null);
     _snapshotCache.clear();
+    _todosRefreshSeq.clear();
+    _todosMutationSeq.clear();
     _inputsCursors.clear();
     _traceCursors.clear();
     _traceLoadedTickets.clear();
@@ -2966,6 +3337,8 @@ class _TicketDetailSnapshot {
   final List<TicketCheckpointView> checkpoints;
   final bool checkpointsIsGitWorkspace;
   final bool checkpointsHasUncommittedChanges;
+  final List<TicketTodoItem> todos;
+  final bool todosLoaded;
 
   const _TicketDetailSnapshot({
     required this.messages,
@@ -2978,5 +3351,7 @@ class _TicketDetailSnapshot {
     this.checkpoints = const [],
     this.checkpointsIsGitWorkspace = true,
     this.checkpointsHasUncommittedChanges = false,
+    this.todos = const [],
+    this.todosLoaded = false,
   });
 }

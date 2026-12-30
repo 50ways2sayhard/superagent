@@ -27,6 +27,7 @@ class GitPrActionBar extends StatelessWidget {
   final String? compareSpecLabel;
   final String? externalPrUrl;
   final bool workingTreeDirty;
+  final int openTodoCount;
   final bool mutationBusy;
   final String? mutationError;
   final String? mutationNotice;
@@ -34,6 +35,7 @@ class GitPrActionBar extends StatelessWidget {
   final VoidCallback onCreatePr;
   final VoidCallback onOpenPr;
   final VoidCallback? onOpenExternalPr;
+  final VoidCallback? onOpenTodos;
   final VoidCallback? onAiReview;
   final bool aiReviewDisabled;
   final VoidCallback onFixChecks;
@@ -52,6 +54,7 @@ class GitPrActionBar extends StatelessWidget {
     this.compareSpecLabel,
     this.externalPrUrl,
     this.workingTreeDirty = false,
+    this.openTodoCount = 0,
     required this.mutationBusy,
     required this.mutationError,
     required this.mutationNotice,
@@ -59,6 +62,7 @@ class GitPrActionBar extends StatelessWidget {
     required this.onCreatePr,
     required this.onOpenPr,
     this.onOpenExternalPr,
+    this.onOpenTodos,
     this.onAiReview,
     this.aiReviewDisabled = false,
     required this.onFixChecks,
@@ -241,6 +245,35 @@ class GitPrActionBar extends StatelessWidget {
                         color: tokens.textTertiary,
                       ),
                     ),
+                  if (!isCrossBranchReadOnly && openTodoCount > 0)
+                    onOpenTodos != null
+                        ? FocusableInteractiveControl(
+                            key: const Key(
+                              'shell.gitDiff.unfinishedTodosBadge',
+                            ),
+                            semanticLabel: '查看 $openTodoCount 项未完成待办',
+                            onTap: onOpenTodos!,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusFull,
+                            ),
+                            child: _StatusPill(
+                              icon: FLucideIcons.listTodo,
+                              label: '$openTodoCount 项待办未完成',
+                              bgColor: tokens.statusWarningSurface,
+                              borderColor: tokens.statusWarningBorder,
+                              fgColor: tokens.statusWarning,
+                            ),
+                          )
+                        : _StatusPill(
+                            key: const Key(
+                              'shell.gitDiff.unfinishedTodosBadge',
+                            ),
+                            icon: FLucideIcons.listTodo,
+                            label: '$openTodoCount 项待办未完成',
+                            bgColor: tokens.statusWarningSurface,
+                            borderColor: tokens.statusWarningBorder,
+                            fgColor: tokens.statusWarning,
+                          ),
                 ],
               ),
               // Right action buttons cluster
@@ -303,13 +336,24 @@ class GitPrActionBar extends StatelessWidget {
                       onTap: onOpenPr,
                     ),
                   if (effectiveCanMutate && pr != null && pr.isOpen)
-                    _ActionBarButton(
-                      key: const Key('shell.gitDiff.mergePrButton'),
-                      label: '合并 PR',
-                      primary: true,
-                      disabled: mutationBusy || pr.hasMergeConflicts,
-                      onTap: onMergePr,
-                    ),
+                    openTodoCount > 0
+                        ? AppTooltip(
+                            message: '还有 $openTodoCount 项待办未完成，全部完成后才可合并 PR',
+                            child: _ActionBarButton(
+                              key: const Key('shell.gitDiff.mergePrButton'),
+                              label: '合并 PR',
+                              primary: true,
+                              disabled: true,
+                              onTap: onMergePr,
+                            ),
+                          )
+                        : _ActionBarButton(
+                            key: const Key('shell.gitDiff.mergePrButton'),
+                            label: '合并 PR',
+                            primary: true,
+                            disabled: mutationBusy || pr.hasMergeConflicts,
+                            onTap: onMergePr,
+                          ),
                 ],
               ),
             ],

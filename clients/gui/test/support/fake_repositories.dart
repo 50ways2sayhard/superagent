@@ -267,6 +267,7 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
     int? prNumber,
     String method = 'squash',
     bool deleteBranch = false,
+    String? ticketId,
   }) async {
     if (nextError != null) throw nextError!;
     return PrMergeResultView(

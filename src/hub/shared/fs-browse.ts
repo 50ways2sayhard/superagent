@@ -9,6 +9,7 @@ export type FsBrowseErrorCode =
   | 'SENSITIVE_FILE_BLOCKED'
   | 'CUSTOM_PATH_FORBIDDEN'
   | 'PERMISSION_DENIED'
+  | 'UNFINISHED_TODOS'
 
 export interface FsBrowseError {
   status: number

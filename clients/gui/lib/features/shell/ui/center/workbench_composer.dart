@@ -1098,6 +1098,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       return const [];
     }
     final fileMode = !mention.isSlash && isFileMentionQuery(mention.query);
+    final hasActiveTicket = widget.detail.openTicketId != null;
     return buildComposerMentionCandidates(
       query: mention.query,
       projects: widget.gov.projects,
@@ -1106,6 +1107,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       fsEntries: fileMode ? _mentionFsEntries : const [],
       plans: widget.plans.plans,
       skills: widget.gov.skills,
+      includeTodosCandidate: hasActiveTicket,
+      openTodoCount: widget.detail.openTodoCount,
       isSlashQuery: mention.isSlash,
       allowedBuiltinCommands: _allowedBuiltinSlashCommands,
     );
@@ -2446,8 +2449,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         return;
       }
     }
+    final dispatchText = injectOpenTodosIntoMessage(text, widget.detail.todos);
     _dispatchComposedMessage(
-      dispatchText: text,
+      dispatchText: dispatchText,
       historyText: text,
       images: images,
       target: target,
@@ -2968,6 +2972,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
                                       if (!_contextMentions.isEmpty)
                                         ComposerContextChips(
                                           mentions: _contextMentions,
+                                          openTodoCount:
+                                              widget.detail.openTodoCount,
                                           onRemove: _removeContextMention,
                                           padding: const EdgeInsets.fromLTRB(
                                             12,
