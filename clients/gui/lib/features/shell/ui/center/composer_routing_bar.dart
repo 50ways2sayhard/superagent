@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/ui_labels.dart';
 import 'project_mention.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/role_avatar.dart';
@@ -88,7 +89,7 @@ ComposerRoutingPrediction predictComposerResponder({
     return ComposerRoutingPrediction(
       roleName: fallback,
       projectName: projectName,
-      label: '默认由 $fallback 或总控分派',
+      label: composerDefaultOrMainSessionRouteLabel(fallback),
       isExplicitRole: false,
     );
   }
@@ -96,7 +97,7 @@ ComposerRoutingPrediction predictComposerResponder({
   return ComposerRoutingPrediction(
     roleName: null,
     projectName: projectName,
-    label: '将由总控自动分派',
+    label: composerAutoMainSessionRouteLabel,
     isExplicitRole: false,
   );
 }
@@ -149,7 +150,7 @@ class ComposerRoutingBar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
           color: tokens.hover,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -261,7 +262,7 @@ class _RouteTriggerPill extends StatelessWidget {
     final role = explicit == null
         ? null
         : roles.where((r) => r.name == explicit).firstOrNull;
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusFull);
     final label = role != null ? '分配角色：${role.name}' : '自动分配角色';
     return FocusableInteractiveControl(
       onTap: onTap,
@@ -272,7 +273,7 @@ class _RouteTriggerPill extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 30),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
-          color: hovered ? tokens.hover : tokens.hover.withValues(alpha: 0.0),
+          color: hovered ? tokens.hover : Colors.transparent,
           borderRadius: radius,
           border: explicit != null
               ? Border.all(color: tokens.borderSubtle)

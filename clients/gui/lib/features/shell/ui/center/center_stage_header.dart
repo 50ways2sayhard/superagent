@@ -543,7 +543,7 @@ class CenterStageHeader extends StatelessWidget {
                                                 .read<TicketBoardCubit>()
                                                 .projectScopeChanged(null),
                                             borderRadius: BorderRadius.circular(
-                                              999,
+                                              AppVisualTokens.radiusFull,
                                             ),
                                             semanticLabel:
                                                 '其他项目有 $hiddenOtherProjectCount 项待你决定，点击查看全部项目',
@@ -556,7 +556,10 @@ class CenterStageHeader extends StatelessWidget {
                                               decoration: BoxDecoration(
                                                 color: tokens.dangerSurface,
                                                 borderRadius:
-                                                    BorderRadius.circular(999),
+                                                    BorderRadius.circular(
+                                                      AppVisualTokens
+                                                          .radiusFull,
+                                                    ),
                                               ),
                                               child: Text(
                                                 '其他项目 !$hiddenOtherProjectCount',
@@ -885,8 +888,9 @@ class _HeaderIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
+    final isLarge = hitSize >= 36;
     final radius = BorderRadius.circular(
-      hitSize >= 36 ? 12 : AppVisualTokens.radiusXs,
+      isLarge ? AppVisualTokens.radiusCard : AppVisualTokens.radiusXs,
     );
     return AppIconButton.compact(
       focusNode: focusNode,
@@ -986,7 +990,7 @@ class _SoftDangerPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusFull);
     return FocusableInteractiveControl(
       onTap: onTap,
       semanticLabel: semanticLabel,
@@ -1031,7 +1035,7 @@ class _MainSessionFilterToggle extends StatelessWidget {
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         color: tokens.hover,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusFull),
         border: Border.all(color: tokens.hairline),
       ),
       child: Row(
@@ -1070,7 +1074,7 @@ class _FilterPillOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusFull);
     return CompactInteractiveChip(
       onTap: onTap,
       selected: active,
@@ -1109,7 +1113,7 @@ class _MainSessionQuietToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    final radius = BorderRadius.circular(999);
+    final radius = BorderRadius.circular(AppVisualTokens.radiusFull);
     return AppTooltip(
       message: quietMode ? '安静模式已开启：折叠连续后台回执，点击展开全部' : '安静模式已关闭，点击开启自动折叠',
       child: CompactInteractiveChip(

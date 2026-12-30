@@ -4104,7 +4104,7 @@ void main() {
         findsNothing,
       );
       expect(
-        find.descendant(of: planComposer, matching: find.text('将由总控自动分派')),
+        find.descendant(of: planComposer, matching: find.text('将由主会话自动分派')),
         findsNothing,
       );
 

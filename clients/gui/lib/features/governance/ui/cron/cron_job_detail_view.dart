@@ -10,6 +10,7 @@ import '../../../../core/widgets/stage_scaffold.dart';
 import '../shared/governance_detail_chrome.dart';
 import '../shared/governance_detail_lifecycle.dart';
 import '../shared/plan_selector_field.dart';
+import '../../../../core/platform/system_fonts.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
 
@@ -832,8 +833,8 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                           padding: const EdgeInsets.only(bottom: 2),
                           child: Text(
                             '${i + 1}. ${_formatDateTime(preview.runs[i])}',
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
                               color: theme.colors.mutedForeground,
                             ),
                           ),

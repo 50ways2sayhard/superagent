@@ -150,7 +150,10 @@ double _relativeLuminance(Color color) {
 }
 
 double _contrastOnTint(Color accent, Color surface) {
-  final bg = Color.alphaBlend(accent.withValues(alpha: 0.12), surface);
+  final bg = Color.alphaBlend(
+    AppVisualTokens.accentSubtleSurface(accent),
+    surface,
+  );
   final l1 = _relativeLuminance(accent);
   final l2 = _relativeLuminance(bg);
   final lighter = math.max(l1, l2);
@@ -162,7 +165,7 @@ double _contrastOnTint(Color accent, Color surface) {
 /// contrast (covering both >= 3.0:1 icons and >= 4.5:1 short text glyphs) on
 /// the 12% alpha surface across all primary surfaces for [brightness].
 Color _clampAccentForBrightness(Color raw, Brightness brightness) {
-  final opaque = raw.withValues(alpha: 1.0);
+  final opaque = AppVisualTokens.opaqueOf(raw);
   final worstSurface = brightness == Brightness.dark
       ? AppVisualTokens.dark.elevated
       : AppVisualTokens.light.card;
@@ -391,11 +394,11 @@ class SourceAvatarBadge extends StatelessWidget {
         borderRadius: shape == BoxShape.circle ? null : borderRadius,
         color: useNeutralTone
             ? theme.colors.secondary
-            : accent.withValues(alpha: 0.12),
+            : AppVisualTokens.accentSubtleSurface(accent),
         border: Border.all(
           color: useNeutralTone
               ? tokens.borderSubtle
-              : accent.withValues(alpha: 0.28),
+              : AppVisualTokens.accentSubtleBorder(accent),
         ),
       ),
       child: content,

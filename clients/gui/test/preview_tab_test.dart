@@ -160,11 +160,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Empty config banner is shown with Detect Dev Servers button.
+      // Empty config banner and localized toolbar/drawer labels are shown.
       expect(
         find.byKey(const Key('preview.emptyConfigBanner')),
         findsOneWidget,
       );
+      expect(find.text('自动验证'), findsOneWidget);
+      expect(find.text('Auto-verify'), findsNothing);
+      expect(find.text('开发服务 (0)'), findsOneWidget);
+      expect(find.textContaining('Dev Servers'), findsNothing);
+      expect(find.text('服务日志'), findsOneWidget);
+      expect(find.text('Server Logs'), findsNothing);
+      expect(find.text('0 行'), findsOneWidget);
+      expect(find.textContaining('lines'), findsNothing);
       await tester.tap(
         find.byKey(const Key('preview.emptyConfig.detectButton')),
       );
@@ -197,6 +205,9 @@ void main() {
         find.byKey(const Key('preview.devServers.popover')),
         findsOneWidget,
       );
+      expect(find.text('托管服务'), findsOneWidget);
+      expect(find.text('MANAGED SERVICES'), findsNothing);
+      expect(find.text('Edit launch.json'), findsNothing);
 
       await tester.tap(find.byKey(const Key('preview.devServers.start.web')));
       await tester.pumpAndSettle();
@@ -218,19 +229,24 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(transport.calls, contains('preview/start:web:true'));
+      expect(find.text('开发服务 (1)'), findsOneWidget);
 
-      // Verify Now updates toolbar to show Verified badge.
+      // Verify Now updates toolbar to show localized Verified badge.
       await tester.tap(find.byKey(const Key('preview.toolbar.verifyNow')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const Key('preview.toolbar.verifiedBadge')),
         findsOneWidget,
       );
+      expect(find.text('已验证'), findsOneWidget);
+      expect(find.text('Verified'), findsNothing);
 
       // Expand Server Logs drawer and confirm log line is rendered.
       await tester.tap(find.byKey(const Key('preview.logs.toggle')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('preview.logs.content')), findsOneWidget);
+      expect(find.text('1 行'), findsOneWidget);
+      expect(find.text('1 lines'), findsNothing);
       expect(find.textContaining('VITE v6 ready'), findsOneWidget);
     },
   );
@@ -311,7 +327,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final labelRect = tester.getRect(find.text('Auto-verify'));
+      final labelRect = tester.getRect(find.text('自动验证'));
       final switchRect = tester.getRect(
         find.byKey(const Key('preview.toolbar.autoVerifySwitch')),
       );

@@ -833,7 +833,6 @@ class _LobeShellViewState extends State<LobeShellView> {
     required double maxWidth,
   }) {
     final tokens = context.visualTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isRtl = Directionality.of(context) == TextDirection.rtl;
     final sizeClass = viewport.sizeClass;
     final hasOverlay = viewport.rightDockVisible && viewport.rightDockAsOverlay;
@@ -853,7 +852,7 @@ class _LobeShellViewState extends State<LobeShellView> {
       active: hasOverlay,
       debugLabel: 'shell.overlayDock',
       scrimKey: const Key('shell.mediumInspectorScrim'),
-      scrimColor: Colors.black.withValues(alpha: isDark ? 0.56 : 0.34),
+      scrimColor: tokens.scrim,
       onDismiss: closeOverlayDock,
       overlayBuilder: (context, wrapFocusTrap) => PositionedDirectional(
         top: 0,
@@ -877,7 +876,7 @@ class _LobeShellViewState extends State<LobeShellView> {
                 width: overlayWidth,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: tokens.canvas,
+                    color: tokens.panel,
                     border: BorderDirectional(
                       start: BorderSide(color: tokens.hairline),
                     ),
@@ -906,7 +905,7 @@ class _LobeShellViewState extends State<LobeShellView> {
         active: viewport.sidebarAsOverlay && !hasOverlay,
         debugLabel: 'shell.mediumSidebarOverlay',
         scrimKey: const Key('shell.mediumSidebarScrim'),
-        scrimColor: Colors.black.withValues(alpha: isDark ? 0.56 : 0.34),
+        scrimColor: tokens.scrim,
         fallbackRestoreFocusNode: _foldButtonFocusNode,
         onDismiss: () =>
             context.read<ShellLayoutCubit>().clearSidebarAutoFoldOverride(),
@@ -1297,7 +1296,6 @@ class _CompactMobileDrawerState extends State<_CompactMobileDrawer>
   @override
   Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isRtl = Directionality.of(context) == TextDirection.rtl;
     final drawerWidth = math.min(widget.maxWidth * 0.84, 360.0);
 
@@ -1309,7 +1307,11 @@ class _CompactMobileDrawerState extends State<_CompactMobileDrawer>
         final curved = _reduceMotionActive
             ? t
             : DividedSidebarSlot.foldCurve.transform(t);
-        final scrimAlpha = (isDark ? 0.56 : 0.34) * curved;
+        final scrimColor = Color.lerp(
+          Colors.transparent,
+          tokens.scrim,
+          curved,
+        )!;
         final slideDx = _reduceMotionActive
             ? 0.0
             : (isRtl ? 1.0 - curved : -(1.0 - curved));
@@ -1319,7 +1321,7 @@ class _CompactMobileDrawerState extends State<_CompactMobileDrawer>
           mountOverlayWhenInactive: _mounted,
           debugLabel: 'shell.mobileDrawer',
           scrimKey: const Key('shell.mobileDrawerScrim'),
-          scrimColor: Colors.black.withValues(alpha: scrimAlpha),
+          scrimColor: scrimColor,
           restoreFocusOnClose: widget.restoreFocusOnClose,
           fallbackRestoreFocusNode: widget.fallbackRestoreFocusNode,
           onDismiss: widget.onClose,
@@ -1336,7 +1338,7 @@ class _CompactMobileDrawerState extends State<_CompactMobileDrawer>
                   DecoratedBox(
                     key: const Key('shell.mobileDrawer'),
                     decoration: BoxDecoration(
-                      color: tokens.canvas,
+                      color: tokens.sidebar,
                       border: BorderDirectional(
                         end: BorderSide(color: tokens.hairline),
                       ),
@@ -1672,7 +1674,9 @@ class _CompactBottomNav extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.dangerBadgeBg,
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusFull,
+                        ),
                       ),
                       constraints: const BoxConstraints(minWidth: 14),
                       child: Text(
@@ -1768,7 +1772,7 @@ class _ShellDocumentTitle extends StatelessWidget {
     );
     return Title(
       title: pageTitle,
-      color: Theme.of(context).colorScheme.primary.withValues(alpha: 1.0),
+      color: context.visualTokens.actionBg,
       child: child,
     );
   }
@@ -1833,13 +1837,7 @@ class _SkipToMainLinkState extends State<_SkipToMainLink> {
                   color: theme.colors.primary,
                   borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
                   border: Border.all(color: tokens.borderFocus, width: 2),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.2),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
+                  boxShadow: tokens.floatingShadow,
                 ),
                 child: Text(
                   '跳至主内容',
@@ -2082,7 +2080,7 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
                 decoration: BoxDecoration(
                   color: indicatorColor,
                   borderRadius: _focused
-                      ? BorderRadius.circular(1.5)
+                      ? BorderRadius.circular(AppVisualTokens.radiusMicro)
                       : BorderRadius.zero,
                 ),
               ),

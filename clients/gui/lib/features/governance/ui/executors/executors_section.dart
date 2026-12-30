@@ -532,7 +532,7 @@ class _RuntimeAuthBadge extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
         border: borderColor != null ? Border.all(color: borderColor!) : null,
       ),
       child: Text(

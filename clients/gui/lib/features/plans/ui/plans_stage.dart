@@ -394,7 +394,7 @@ class _PlanListCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: tokens.hover,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       ),
       child: child,
     );
@@ -443,8 +443,10 @@ class _PlanListCard extends StatelessWidget {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: tokens.statusWarning.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(999),
+                      color: tokens.statusWarningSurface,
+                      borderRadius: BorderRadius.circular(
+                        AppVisualTokens.radiusFull,
+                      ),
                     ),
                     child: Text(
                       '待你回答',
@@ -473,7 +475,9 @@ class _PlanListCard extends StatelessWidget {
             Row(
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(2),
+                  borderRadius: BorderRadius.circular(
+                    AppVisualTokens.radiusMicro,
+                  ),
                   child: SizedBox(
                     width: 64,
                     height: 4,
@@ -491,9 +495,9 @@ class _PlanListCard extends StatelessWidget {
                   hasTasks
                       ? '任务 ${plan.completedTaskCount}/${plan.totalTaskCount}'
                       : '步骤 ${plan.stepCount}',
-                  style: theme.typography.body.xs.copyWith(
+                  style: buildMonoTextStyle(
+                    base: theme.typography.body.xs,
                     color: theme.colors.mutedForeground,
-                    fontFamily: 'monospace',
                   ),
                 ),
               ],
@@ -516,17 +520,21 @@ class _PlanListCard extends StatelessWidget {
                           ActionToastScope.maybeOf(context)
                               ?.showInfo('已复制 @plan:${plan.slug}');
                         },
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusXs,
+                        ),
                         builder: (context, hovered, _) => DecoratedBox(
                           decoration: BoxDecoration(
                             color: hovered ? tokens.hover : Colors.transparent,
-                            borderRadius: BorderRadius.circular(6),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
                           ),
                           child: chip(
                             Text(
                               '@plan:${plan.slug}',
-                              style: theme.typography.body.xs.copyWith(
-                                fontFamily: 'monospace',
+                              style: buildMonoTextStyle(
+                                base: theme.typography.body.xs,
                                 color: hovered
                                     ? tokens.textPrimary
                                     : theme.colors.mutedForeground,

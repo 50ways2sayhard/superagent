@@ -555,7 +555,9 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.dangerSurface,
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
                       ),
                       child: Text(
                         '报错 ${stats.error}',
@@ -569,9 +571,9 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                   if (elapsed != null)
                     Text(
                       formatDurationHuman(elapsed),
-                      style: theme.typography.body.xs.copyWith(
+                      style: buildMonoTextStyle(
+                        base: theme.typography.body.xs,
                         fontSize: 11,
-                        fontFamily: 'monospace',
                         color: tokens.textTertiary,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -671,7 +673,9 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusFull,
+                    ),
                     child: FDeterminateProgress(
                       value: progress,
                       style: .delta(
@@ -1004,7 +1008,7 @@ class _ModePill extends StatelessWidget {
       onTap: onTap,
       selected: active,
       semanticLabel: label,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
       builder: (context, hovered, _) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
@@ -1013,7 +1017,7 @@ class _ModePill extends StatelessWidget {
               : hovered
               ? tokens.hover
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
           border: Border.all(
             color: active ? tokens.borderFocus : tokens.hairline,
           ),

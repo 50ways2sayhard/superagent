@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/widgets/dock_toolbar.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../state/review_comment.dart';
 
@@ -174,7 +175,9 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                           _setEditing(true);
                           widget.onDraftChanged?.call(_controller.text);
                         },
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -196,7 +199,9 @@ class _InlineReviewCommentCardState extends State<InlineReviewCommentCard> {
                         ),
                         semanticLabel: '删除行内评审意见',
                         onTap: widget.onDelete,
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radius2xs,
+                        ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 6,
@@ -483,86 +488,113 @@ class StickyReviewBar extends StatelessWidget {
         ? '已暂存 $commentCount 条评审意见（$scopeSummary）· $targetLabel'
         : '已暂存 $commentCount 条评审意见（$scopeSummary）';
 
-    return Container(
-      key: const Key('shell.gitDiff.stickyReviewBar'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    final summaryDot = Container(
+      width: 7,
+      height: 7,
       decoration: BoxDecoration(
-        color: tokens.panel,
-        border: Border(top: BorderSide(color: tokens.hairline)),
+        color: tokens.textPrimary,
+        shape: BoxShape.circle,
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(
-              color: tokens.textPrimary,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              summary,
-              key: const Key('shell.gitDiff.pendingCommentsSummary'),
-              style: theme.typography.body.xs.copyWith(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: tokens.textPrimary,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          FocusableInteractiveControl(
-            key: const Key('shell.gitDiff.clearReviewButton'),
-            semanticLabel: '清空评审意见',
-            onTap: onClear,
-            borderRadius: BorderRadius.circular(4),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Text(
-                '清空',
-                style: theme.typography.body.xs.copyWith(
-                  fontSize: 11,
-                  color: tokens.textSecondary,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            shortcutLabel,
-            style: theme.typography.body.xs.copyWith(
-              fontSize: 11,
-              color: tokens.textTertiary,
-            ),
-          ),
-          const SizedBox(width: 10),
-          FocusableInteractiveControl(
-            key: const Key('shell.gitDiff.submitReviewButton'),
-            semanticLabel: '提交评审（$commentCount）',
-            onTap: onSubmit,
-            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.actionBg,
-                borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-              ),
-              child: Text(
-                '提交评审 ($commentCount)',
-                style: theme.typography.body.xs.copyWith(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.actionFg,
-                ),
-              ),
-            ),
-          ),
-        ],
+    );
+    final summaryText = Text(
+      summary,
+      key: const Key('shell.gitDiff.pendingCommentsSummary'),
+      style: theme.typography.body.xs.copyWith(
+        fontWeight: FontWeight.w500,
+        color: tokens.textPrimary,
       ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final clearButton = FocusableInteractiveControl(
+      key: const Key('shell.gitDiff.clearReviewButton'),
+      semanticLabel: '清空评审意见',
+      onTap: onClear,
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Text(
+          '清空',
+          style: theme.typography.body.xs.copyWith(color: tokens.textSecondary),
+        ),
+      ),
+    );
+    final submitButton = FocusableInteractiveControl(
+      key: const Key('shell.gitDiff.submitReviewButton'),
+      semanticLabel: '提交评审（$commentCount）',
+      onTap: onSubmit,
+      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: tokens.actionBg,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        ),
+        child: Text(
+          '提交评审 ($commentCount)',
+          style: theme.typography.body.xs.copyWith(
+            fontWeight: FontWeight.w600,
+            color: tokens.actionFg,
+          ),
+        ),
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact =
+            constraints.hasBoundedWidth &&
+            constraints.maxWidth < kDockToolbarCompactBreakpoint;
+        return Container(
+          key: const Key('shell.gitDiff.stickyReviewBar'),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            border: Border(top: BorderSide(color: tokens.hairline)),
+          ),
+          child: isCompact
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        summaryDot,
+                        const SizedBox(width: 8),
+                        Expanded(child: summaryText),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        clearButton,
+                        const SizedBox(width: 8),
+                        submitButton,
+                      ],
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    summaryDot,
+                    const SizedBox(width: 6),
+                    Expanded(child: summaryText),
+                    const SizedBox(width: 6),
+                    clearButton,
+                    const SizedBox(width: 6),
+                    Text(
+                      shortcutLabel,
+                      style: theme.typography.body.xs.copyWith(
+                        color: tokens.textTertiary,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    submitButton,
+                  ],
+                ),
+        );
+      },
     );
   }
 }

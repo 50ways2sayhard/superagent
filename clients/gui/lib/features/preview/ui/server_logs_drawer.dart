@@ -2,7 +2,9 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
+import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 
@@ -68,7 +70,7 @@ class ServerLogsDrawer extends StatelessWidget {
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          'Server Logs',
+                          previewServerLogsLabel,
                           style: theme.typography.body.xs.copyWith(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -90,7 +92,7 @@ class ServerLogsDrawer extends StatelessWidget {
                             ),
                           ),
                           child: Text(
-                            '${filtered.length} lines',
+                            formatPreviewLogLineCount(filtered.length),
                             style: theme.typography.body.xs.copyWith(
                               fontSize: 10,
                               color: runningCount > 0
@@ -157,8 +159,8 @@ class ServerLogsDrawer extends StatelessWidget {
                           padding: const EdgeInsets.only(bottom: 3),
                           child: Text.rich(
                             TextSpan(
-                              style: TextStyle(
-                                fontFamily: monoFontFamily ?? 'monospace',
+                              style: buildMonoTextStyle(
+                                fontFamilyOverride: monoFontFamily,
                                 fontSize: monoFontSize.clamp(10.0, 13.0),
                                 height: 1.4,
                                 color: isErr

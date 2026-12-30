@@ -11,6 +11,7 @@ import '../../../core/widgets/owner_watch_chips.dart';
 import '../../../core/widgets/role_avatar.dart';
 import '../../governance/state/governance_bloc.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
+import '../../../core/platform/system_fonts.dart';
 
 /// Compact expandable metadata strip displayed at the top of `PlanDetailPane`,
 /// consolidating plan identity, orchestrator/participating roles, source
@@ -96,8 +97,8 @@ class PlanMetadataStrip extends StatelessWidget {
                         children: [
                           Text(
                             '@plan:${plan.slug}',
-                            style: theme.typography.body.xs.copyWith(
-                              fontFamily: 'monospace',
+                            style: buildMonoTextStyle(
+                              base: theme.typography.body.xs,
                               fontSize: 11,
                               color: tokens.textPrimary,
                             ),
@@ -277,7 +278,9 @@ class PlanMetadataStrip extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.canvas,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(
+                          AppVisualTokens.radiusSm,
+                        ),
                         border: Border.all(color: tokens.hairline),
                       ),
                       child: Row(
@@ -349,7 +352,7 @@ class PlanMetadataStrip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       decoration: BoxDecoration(
         color: theme.colors.secondary,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(AppVisualTokens.radius2xs),
       ),
       child: Text(
         label,

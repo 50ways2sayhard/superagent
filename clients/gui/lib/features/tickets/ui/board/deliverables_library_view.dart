@@ -381,7 +381,9 @@ class _DeliverablesLibraryViewState extends State<DeliverablesLibraryView> {
                           ),
                           decoration: BoxDecoration(
                             color: tokens.statusInfoSurface,
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusFull,
+                            ),
                             border: Border.all(color: tokens.statusInfoBorder),
                           ),
                           child: Text(
