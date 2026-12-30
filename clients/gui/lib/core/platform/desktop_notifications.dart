@@ -184,7 +184,202 @@ class DesktopNotificationClick extends Equatable {
 /// [WebDesktopNotificationsPort] on Flutter Web and
 /// [MethodChannelDesktopNotificationsPort] on native platforms.
 DesktopNotificationsPort createDesktopNotificationsPort() =>
-    platform_impl.createPlatformDesktopNotificationsPort();
+    platform_impl.isWebNotificationsRuntime
+    ? WebDesktopNotificationsPort()
+    : MethodChannelDesktopNotificationsPort();
+
+/// Low-level browser Notification API handle exposed by the Web leaf adapter.
+typedef WebNotificationHandle = platform_impl.WebNotificationHandle;
+
+/// Injectable driver for [WebDesktopNotificationsPort], defaulting to the
+/// conditionally imported browser Notification API leaf functions.
+class WebNotificationsDriver {
+  final bool Function() isSupported;
+  final String? Function() getPermission;
+  final Future<String?> Function() requestPermission;
+  final void Function() focusWindow;
+  final WebNotificationHandle Function({
+    required String title,
+    required String body,
+    required String tag,
+    required void Function() onClick,
+    required void Function() onClose,
+    required void Function() onError,
+  })
+  createNotification;
+
+  const WebNotificationsDriver({
+    this.isSupported = platform_impl.isWebNotificationsSupported,
+    this.getPermission = platform_impl.getWebNotificationPermission,
+    this.requestPermission = platform_impl.requestWebNotificationPermission,
+    this.focusWindow = platform_impl.focusWebWindow,
+    this.createNotification = platform_impl.createWebNotification,
+  });
+}
+
+/// Browser Web Notification API implementation of [DesktopNotificationsPort].
+class WebDesktopNotificationsPort implements DesktopNotificationsPort {
+  final WebNotificationsDriver driver;
+  final StreamController<DesktopNotificationClick> _clicksController =
+      StreamController<DesktopNotificationClick>.broadcast();
+  final Map<String, ({int token, WebNotificationHandle handle})>
+  _activeNotifications =
+      <String, ({int token, WebNotificationHandle handle})>{};
+  int _nextToken = 0;
+  DesktopNotificationClick? _bufferedClick;
+  bool _disposed = false;
+
+  WebDesktopNotificationsPort({this.driver = const WebNotificationsDriver()});
+
+  @override
+  bool get isSupported => driver.isSupported();
+
+  @override
+  bool get supportsSystemSettings => false;
+
+  @override
+  bool get supportsDockBadge => false;
+
+  @override
+  bool get supportsAutoPermissionRequest => false;
+
+  @override
+  Stream<DesktopNotificationClick> get clicks => _clicksController.stream;
+
+  @visibleForTesting
+  int get debugActiveNotificationCount => _activeNotifications.length;
+
+  void _emitOrBufferClick(DesktopNotificationClick click) {
+    if (_disposed || _clicksController.isClosed) return;
+    if (_clicksController.hasListener) {
+      _clicksController.add(click);
+    } else {
+      _bufferedClick = click;
+    }
+  }
+
+  @override
+  Future<NotificationPermissionStatus> getPermissionStatus() async {
+    if (!isSupported) return NotificationPermissionStatus.unsupported;
+    try {
+      return NotificationPermissionStatus.fromWebPermission(
+        driver.getPermission(),
+      );
+    } catch (_) {
+      return NotificationPermissionStatus.unsupported;
+    }
+  }
+
+  @override
+  Future<NotificationPermissionStatus> requestPermission() async {
+    if (!isSupported) return NotificationPermissionStatus.unsupported;
+    try {
+      final result = await driver.requestPermission();
+      return NotificationPermissionStatus.fromWebPermission(result);
+    } catch (_) {
+      return getPermissionStatus();
+    }
+  }
+
+  @override
+  Future<bool> showNotification(DesktopNotificationPayload payload) async {
+    if (!isSupported || _disposed) return false;
+    try {
+      final status = NotificationPermissionStatus.fromWebPermission(
+        driver.getPermission(),
+      );
+      if (!status.isGranted) return false;
+
+      final existing = _activeNotifications.remove(payload.id);
+      if (existing != null) {
+        existing.handle.close();
+      }
+
+      final token = ++_nextToken;
+      WebNotificationHandle? handle;
+      handle = driver.createNotification(
+        title: payload.title,
+        body: formatWebNotificationBody(payload),
+        tag: payload.id,
+        onClick: () {
+          driver.focusWindow();
+          if (_activeNotifications[payload.id]?.token == token) {
+            _activeNotifications.remove(payload.id);
+          }
+          handle?.close();
+          final click = DesktopNotificationClick(
+            targetKey: payload.targetKey,
+            targetKind: payload.targetKind,
+            targetId: payload.targetId,
+            conversationTargetId: payload.conversationTargetId,
+          );
+          if (click.targetKey != null ||
+              click.targetKind != null ||
+              click.targetId != null ||
+              click.conversationTargetId != null) {
+            _emitOrBufferClick(click);
+          }
+        },
+        onClose: () {
+          handle?.clearHandlers();
+          if (_activeNotifications[payload.id]?.token == token) {
+            _activeNotifications.remove(payload.id);
+          }
+        },
+        onError: () {
+          handle?.clearHandlers();
+          if (_activeNotifications[payload.id]?.token == token) {
+            _activeNotifications.remove(payload.id);
+          }
+        },
+      );
+      _activeNotifications[payload.id] = (token: token, handle: handle);
+
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> setDockBadge(int count) async {}
+
+  @override
+  Future<void> removeDeliveredNotifications(List<String> ids) async {
+    if (ids.isEmpty) return;
+    for (final id in ids) {
+      final entry = _activeNotifications.remove(id);
+      entry?.handle.close();
+    }
+  }
+
+  @override
+  Future<bool> openSystemSettings() async => false;
+
+  @override
+  Future<void> checkPendingClick() async {
+    if (_disposed) return;
+    final buffered = _bufferedClick;
+    if (buffered != null &&
+        _clicksController.hasListener &&
+        !_clicksController.isClosed) {
+      _bufferedClick = null;
+      _clicksController.add(buffered);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _bufferedClick = null;
+    for (final entry in _activeNotifications.values) {
+      entry.handle.close();
+    }
+    _activeNotifications.clear();
+    unawaited(_clicksController.close());
+  }
+}
 
 /// Narrow platform port for desktop/browser notifications and dock tile badges.
 abstract interface class DesktopNotificationsPort {

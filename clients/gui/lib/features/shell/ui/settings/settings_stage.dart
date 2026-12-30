@@ -778,15 +778,27 @@ class _NotificationsSettingsStageState
     if (_sendingTest) return;
     final port = _resolvePort(context);
     final isBrowserStyle =
-        kIsWeb || (port.isSupported && !port.supportsSystemSettings);
+        kIsWeb ||
+        port is WebDesktopNotificationsPort ||
+        (port.isSupported && !port.supportsSystemSettings);
     final toast = ActionToastScope.maybeOf(context);
     setState(() => _sendingTest = true);
     try {
-      var status = await port.getPermissionStatus();
-      if (!mounted) return;
-      if (status == NotificationPermissionStatus.notDetermined) {
+      NotificationPermissionStatus status;
+      if (isBrowserStyle &&
+          _permissionStatus == NotificationPermissionStatus.notDetermined) {
+        // Call requestPermission() synchronously in the user gesture turn so
+        // browsers with strict transient user activation (e.g. Safari/WebKit)
+        // do not ignore the permission prompt.
         status = await port.requestPermission();
         if (!mounted) return;
+      } else {
+        status = await port.getPermissionStatus();
+        if (!mounted) return;
+        if (status == NotificationPermissionStatus.notDetermined) {
+          status = await port.requestPermission();
+          if (!mounted) return;
+        }
       }
       setState(() {
         _permissionStatus = status;
@@ -799,11 +811,13 @@ class _NotificationsSettingsStageState
         return;
       }
       final sent = await port.showNotification(
-        const DesktopNotificationPayload(
+        DesktopNotificationPayload(
           id: 'superagent.test',
           title: 'SuperAgent · 待你决定',
           subtitle: '测试通知',
-          body: '示例通知：桌面横幅投递正常，点击可快速回到应用。',
+          body: isBrowserStyle
+              ? '示例通知：浏览器通知投递正常，点击可快速回到当前标签页。'
+              : '示例通知：桌面横幅投递正常，点击可快速回到应用。',
           isTest: true,
         ),
       );
@@ -831,7 +845,10 @@ class _NotificationsSettingsStageState
     final isSupported = port.isSupported;
     final supportsSystemSettings = port.supportsSystemSettings;
     final supportsDockBadge = port.supportsDockBadge;
-    final isBrowserStyle = kIsWeb || (isSupported && !supportsSystemSettings);
+    final isBrowserStyle =
+        kIsWeb ||
+        port is WebDesktopNotificationsPort ||
+        (isSupported && !supportsSystemSettings);
     final fallbackActionLabel = supportsSystemSettings ? '打开系统设置' : '刷新状态';
 
     final (
@@ -876,6 +893,8 @@ class _NotificationsSettingsStageState
     final String? permissionHint = isBrowserStyle
         ? (!isSupported
               ? '需要 HTTPS 或 localhost 安全上下文且浏览器支持通知 API。'
+              : _loadingPermission
+              ? null
               : _permissionStatus == NotificationPermissionStatus.denied
               ? '通知权限已被浏览器阻止，请在浏览器地址栏的站点设置中允许通知后点击“刷新状态”。'
               : _permissionStatus.isGranted
