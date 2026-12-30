@@ -128,6 +128,7 @@ import {
 import type { SessionTarget } from '../../domain/integration.ts'
 import type { ControlEngine } from '../control/engine.ts'
 import { authorizeControlTrigger } from '../control/guard.ts'
+import { formatGovernancePlainText } from '../control/plain-text.ts'
 import type { ControlProposalStore } from '../control/proposals.ts'
 import {
   answerAgentQuestionInTx,
@@ -880,13 +881,22 @@ export function sessionEngine(
         markReplied()
         setState(c.db, `session_reply:${id}`, '1')
         const directConv = Boolean(text.trim())
-        enqueueReply(c, null, trig.channel, text, { skipConversation: directConv })
+        const uiLinks = directConv ? (uiActions?.takeLinks(trig.id) ?? []) : []
+        const att = directConv ? proposals?.takeTriggerAttachments(trig.id) : undefined
+        const proposalCards = att?.proposalCards ?? []
+        const actionReceipts = att?.actionReceipts ?? []
+        const governanceBlock =
+          trig.channel.source !== 'gui'
+            ? formatGovernancePlainText({ proposalCards, actionReceipts, uiLinks })
+            : ''
+        const outboundBody = governanceBlock
+          ? text.trim()
+            ? `${text}\n\n${governanceBlock}`
+            : governanceBlock
+          : text
+        enqueueReply(c, null, trig.channel, outboundBody, { skipConversation: directConv })
         if (directConv) {
           ensureTriggerPersonConversationInMain(c, trig)
-          const uiLinks = uiActions?.takeLinks(trig.id) ?? []
-          const att = proposals?.takeTriggerAttachments(trig.id)
-          const proposalCards = att?.proposalCards ?? []
-          const actionReceipts = att?.actionReceipts ?? []
           appendConversation(
             c.db,
             c.now,

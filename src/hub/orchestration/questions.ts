@@ -251,7 +251,7 @@ export function formatQuestionAnswersText(
 }
 
 export function formatQuestionPlainText(
-  card: Pick<QuestionCardPayload, 'title' | 'context' | 'questions'>,
+  card: Pick<QuestionCardPayload, 'questionId' | 'title' | 'context' | 'questions'>,
 ): string {
   const lines: string[] = []
   if (card.title?.trim()) lines.push(`**${card.title.trim()}**`)
@@ -262,14 +262,20 @@ export function formatQuestionPlainText(
   }
   card.questions.forEach((q, idx) => {
     const prefix = card.questions.length > 1 ? `${idx + 1}. ` : ''
-    const hint = q.multiSelect ? '（可多选）' : ''
+    const hint = q.multiSelect ? ' (multi-select)' : ''
     lines.push(`${prefix}${q.prompt}${hint}`)
     for (const o of q.options ?? []) {
-      const label = o.label ? `：${o.label}` : ''
+      const label = o.label ? `: ${o.label}` : ''
       const desc = o.description ? ` — ${o.description}` : ''
       lines.push(`  - ${o.key}${label}${desc}`)
     }
   })
+  const qid = card.questionId?.trim()
+  if (qid) {
+    if (lines.length > 0) lines.push('')
+    lines.push(`Question ID: ${qid}`)
+    lines.push(`Answer via CLI: superagent question answer ${qid}`)
+  }
   return lines.join('\n')
 }
 
