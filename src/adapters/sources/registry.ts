@@ -532,7 +532,10 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     }
   }
 
+  private suppressChangedDepth = 0
+
   private emitChanged(): void {
+    if (this.suppressChangedDepth > 0) return
     for (const fn of this.listeners) {
       try {
         fn()
@@ -553,7 +556,9 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     const renameFrom = opts?.renameFrom?.trim().toLowerCase() || undefined
     const prev = this.configs.get(renameFrom ?? rawConfig.id.trim().toLowerCase())
     const validated = validateIntegrationConfig(rawConfig)
-    const merged = mergePreservingSecrets(prev, validated, opts?.clearSecrets)
+    const merged = mergePreservingSecrets(prev, validated, opts?.clearSecrets, {
+      replaceSecrets: opts?.replaceSecrets,
+    })
     if (renameFrom && renameFrom !== merged.id && this.configs.has(merged.id)) {
       throw new Error(`integration "${merged.id}" already exists`)
     }
@@ -570,6 +575,38 @@ export class IntegrationRegistry implements IntegrationManagerPort {
     await Promise.all([this.mcp.sync(snapshot), this.plugin.sync(snapshot)])
     this.emitChanged()
     return this.toRedacted(merged)
+  }
+
+  async saveBatch(
+    by: string,
+    rawConfigs: readonly IntegrationConfig[],
+    opts?: IntegrationSaveOptions,
+  ): Promise<RedactedIntegrationView[]> {
+    if (rawConfigs.length === 0) return []
+    const nextConfigs = new Map(this.configs)
+    const mergedList: IntegrationConfig[] = []
+    for (const rawConfig of rawConfigs) {
+      const validated = validateIntegrationConfig(rawConfig)
+      const prev = nextConfigs.get(validated.id)
+      const merged = mergePreservingSecrets(prev, validated, opts?.clearSecrets, {
+        replaceSecrets: opts?.replaceSecrets,
+      })
+      nextConfigs.set(merged.id, merged)
+      mergedList.push(merged)
+    }
+    // Persist before committing in-memory state so a persistence failure leaves
+    // `this.configs` unchanged and prevents ghost entries from leaking.
+    const snapshot = [...nextConfigs.values()]
+    this.onChanged?.(snapshot, by)
+    this.configs = nextConfigs
+    this.suppressChangedDepth++
+    try {
+      await Promise.all([this.mcp.sync(snapshot), this.plugin.sync(snapshot)])
+    } finally {
+      this.suppressChangedDepth--
+    }
+    this.emitChanged()
+    return mergedList.map((cfg) => this.toRedacted(cfg))
   }
 
   async delete(by: string, rawId: string): Promise<boolean> {

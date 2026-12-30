@@ -88,38 +88,52 @@ export function parseSlashCommand(text: string): { command: 'plan'; body: string
   return { command: 'plan', body: (m[1] ?? '').trim() }
 }
 
+// Structured appendix delimiter emitted by GUI client-side SKILL.md expansion.
+const SKILL_APPENDIX_RE = /\r?\n\r?\n---\r?\n\[Skill: [^\r\n]+\](?:\r?\n|$)/
+
+// Strip appended client-expanded SKILL.md instructions (`\n\n---\n[Skill: <name>]\n...`)
+// before scanning for explicit user mentions, file attachments, or ticket titles/shortNames,
+// so example `@file`, `@project`, `@role`, or `@plan:` tokens inside SKILL.md never attach
+// files or hijack Hub routing.
+export function stripSkillAppendix(text: string): string {
+  if (!text) return ''
+  const match = SKILL_APPENDIX_RE.exec(text)
+  return match ? text.slice(0, match.index) : text
+}
+
 // Extract plans explicitly referenced via `@plan:<slug>` or `@plan:"<slug>"` in order of appearance.
 export function extractPlanMentions<T extends { slug: string }>(text: string, plans: T[]): T[] {
-  if (!text || !plans.length) return []
+  const scan = stripSkillAppendix(text)
+  if (!scan || !plans.length) return []
   const bySlug = new Map<string, T>()
   for (const p of plans) bySlug.set(p.slug.toLowerCase(), p)
   const out: T[] = []
   const seen = new Set<string>()
-  for (let i = 0; i < text.length; i++) {
-    if (!isMentionStart(text, i)) continue
-    const fileEnd = consumeFileTokenEnd(text, i)
+  for (let i = 0; i < scan.length; i++) {
+    if (!isMentionStart(scan, i)) continue
+    const fileEnd = consumeFileTokenEnd(scan, i)
     if (fileEnd !== null) {
       i = Math.max(i, fileEnd - 1)
       continue
     }
-    const rest = text.slice(i + 1)
+    const rest = scan.slice(i + 1)
     if (!rest.toLowerCase().startsWith('plan:')) continue
     const afterColon = i + 6
     let rawSlug = ''
     let end = afterColon
-    const quote = text[afterColon]
+    const quote = scan[afterColon]
     if (quote === '"' || quote === "'") {
-      const closeIdx = text.indexOf(quote, afterColon + 1)
+      const closeIdx = scan.indexOf(quote, afterColon + 1)
       if (closeIdx >= 0) {
-        rawSlug = text.slice(afterColon + 1, closeIdx).trim()
+        rawSlug = scan.slice(afterColon + 1, closeIdx).trim()
         end = closeIdx + 1
       } else {
-        rawSlug = text.slice(afterColon + 1).trim()
-        end = text.length
+        rawSlug = scan.slice(afterColon + 1).trim()
+        end = scan.length
       }
     } else {
-      while (end < text.length && !/\s/.test(text[end])) end++
-      rawSlug = stripTrailingSentencePunctuation(text.slice(afterColon, end))
+      while (end < scan.length && !/\s/.test(scan[end])) end++
+      rawSlug = stripTrailingSentencePunctuation(scan.slice(afterColon, end))
     }
     const hit = bySlug.get(rawSlug.toLowerCase())
     if (hit && !seen.has(hit.slug.toLowerCase())) {
@@ -134,19 +148,20 @@ export function extractPlanMentions<T extends { slug: string }>(text: string, pl
 // Extract roles explicitly targeted via `@role:<name>` or `@<name>` in order of appearance.
 // Longest names win first; skips `@file:...` and `@plan:...` tokens so they never trigger role mentions.
 export function extractRoleMentions(text: string, roles: RoleConfig[]): RoleConfig[] {
-  if (!text || !roles.length) return []
+  const scan = stripSkillAppendix(text)
+  if (!scan || !roles.length) return []
   const ordered = [...roles].sort((a, b) => b.name.length - a.name.length)
   const matches: { index: number; role: RoleConfig }[] = []
   const seen = new Set<string>()
 
-  for (let i = 0; i < text.length; i++) {
-    if (!isMentionStart(text, i)) continue
-    const skipEnd = consumeFileTokenEnd(text, i) ?? consumePlanTokenEnd(text, i)
+  for (let i = 0; i < scan.length; i++) {
+    if (!isMentionStart(scan, i)) continue
+    const skipEnd = consumeFileTokenEnd(scan, i) ?? consumePlanTokenEnd(scan, i)
     if (skipEnd !== null) {
       i = Math.max(i, skipEnd - 1)
       continue
     }
-    const rest = text.slice(i + 1)
+    const rest = scan.slice(i + 1)
     const restLower = rest.toLowerCase()
     const explicitPrefix = restLower.startsWith('role:')
     const candidate = explicitPrefix ? rest.slice(5) : rest
@@ -174,13 +189,14 @@ export function extractRoleMentions(text: string, roles: RoleConfig[]): RoleConf
 
 // Extract unique file paths attached via `@file:<path>`, `@file:"<path>"`, `@./<path>`, `@~/<path>`, or `@/<path>`.
 export function extractFileMentions(text: string): string[] {
-  if (!text) return []
+  const scan = stripSkillAppendix(text)
+  if (!scan) return []
   const out: string[] = []
   const seen = new Set<string>()
 
-  for (let i = 0; i < text.length; i++) {
-    if (!isMentionStart(text, i)) continue
-    const token = readFileMentionAt(text, i)
+  for (let i = 0; i < scan.length; i++) {
+    if (!isMentionStart(scan, i)) continue
+    const token = readFileMentionAt(scan, i)
     if (!token) continue
     if (token.path && !seen.has(token.path)) {
       seen.add(token.path)

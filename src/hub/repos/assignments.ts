@@ -306,7 +306,7 @@ export function getLastLaunchedProfile(
   const firstArg = 'ticketId' in filter ? filter.ticketId : filter.sessionRef
   const row = db
     .prepare(
-      `SELECT json_extract(j.data, '$.profile') AS profile FROM journal j JOIN assignment x ON x.id = j.assignment_id
+      `SELECT json_extract(j.data, '$.profile') AS profile FROM assignment x CROSS JOIN journal j ON j.assignment_id = x.id
          WHERE j.kind = 'assignment.launched' AND json_extract(j.data, '$.profile') IS NOT NULL AND ${where} ORDER BY j.seq DESC LIMIT 1`,
     )
     .get(firstArg, filter.role) as { profile: string } | undefined
@@ -1272,15 +1272,22 @@ type RawDeliverableRow = {
   plan_title: string | null
 }
 
-function reportRowsBaseSql(statusCondition: string, withPlanTable: boolean): string {
+function reportRowsBaseSql(
+  statusCondition: string,
+  withPlanTable: boolean,
+  withTicketTitleJoin = false,
+): string {
   const planSelect = withPlanTable
     ? 't.plan_id, p.slug AS plan_slug, p.title AS plan_title'
     : 'NULL AS plan_id, NULL AS plan_slug, NULL AS plan_title'
   const planJoin = withPlanTable ? '\n  LEFT JOIN plan p ON p.id = t.plan_id' : ''
+  const titleJoin = withTicketTitleJoin
+    ? "\n  LEFT JOIN hub_state hs ON hs.key = 'ticket_title:' || r.ticket_id"
+    : ''
   return `SELECT r.id, r.ticket_id, r.assignment_id, a.role AS assignment_role, r.origin, r.status, r.data, r.at, t.short_name, t.placement, t.mandate, ${planSelect}
   FROM report r
   JOIN ticket t ON t.id = r.ticket_id
-  LEFT JOIN assignment a ON a.id = r.assignment_id${planJoin}
+  LEFT JOIN assignment a ON a.id = r.assignment_id${planJoin}${titleJoin}
  WHERE ${statusCondition}
    AND COALESCE(a.role, 'work') != 'review'
    AND (r.origin IS NULL OR r.origin NOT IN ('review', 'system', 'handback'))
@@ -1312,10 +1319,71 @@ function mapDeliverableRow(r: RawDeliverableRow): DeliverableReportRow {
 const INITIATOR_PLACEMENT_SQL =
   "t.placement IS NOT NULL AND json_valid(t.placement) AND json_type(t.placement, '$.initiator') = 'text' AND trim(json_extract(t.placement, '$.initiator')) = ?"
 
+const REPORT_PRODUCIBLE_DELIVERABLE_KINDS = new Set([
+  'document',
+  'report',
+  'pr',
+  'diff',
+  'file',
+  'link',
+])
+
+function isSqlLikeAsciiSafe(value: string): boolean {
+  return /^[\x20-\x7e]+$/.test(value)
+}
+
+export function canPushDeliverableQueryPreFilter(
+  query?: string,
+  queryProjectIds?: readonly string[],
+): boolean {
+  const trimmedQuery = query !== undefined ? query.trim() : ''
+  if (trimmedQuery.length === 0 || !isSqlLikeAsciiSafe(trimmedQuery)) return false
+  if (queryProjectIds && queryProjectIds.length > 0) {
+    const uniqueCount = new Set(queryProjectIds.map((id) => id.trim()).filter(Boolean)).size
+    if (uniqueCount > 500) return false
+  }
+  return true
+}
+
+function buildDeliverableKindsSqlClause(kinds: readonly string[]): string | null {
+  const unique = [...new Set(kinds.filter((k) => REPORT_PRODUCIBLE_DELIVERABLE_KINDS.has(k)))]
+  if (unique.length === 0) return null
+  const nonTypedGuard =
+    "(json_extract(r.data, '$.deliverable.kind') IS NULL OR json_extract(r.data, '$.deliverable.kind') NOT IN ('handoff', 'document', 'report'))"
+  const parts: string[] = []
+  for (const kind of unique) {
+    if (kind === 'document') {
+      parts.push("json_extract(r.data, '$.deliverable.kind') = 'document'")
+    } else if (kind === 'report') {
+      parts.push("json_extract(r.data, '$.deliverable.kind') = 'report'")
+    } else if (kind === 'diff') {
+      parts.push(
+        "((json_extract(r.data, '$.deliverable.kind') IS NULL OR json_extract(r.data, '$.deliverable.kind') NOT IN ('document', 'report')) AND json_type(r.data, '$.diffTargets') = 'array' AND json_array_length(r.data, '$.diffTargets') > 0)",
+      )
+    } else if (kind === 'file') {
+      parts.push(
+        `(${nonTypedGuard} AND json_type(r.data, '$.files') = 'array' AND json_array_length(r.data, '$.files') > 0)`,
+      )
+    } else if (kind === 'link') {
+      parts.push(
+        `(${nonTypedGuard} AND json_type(r.data, '$.deliverable.links') = 'array' AND json_array_length(r.data, '$.deliverable.links') > 0)`,
+      )
+    } else if (kind === 'pr') {
+      parts.push(
+        `((json_extract(r.data, '$.deliverable.kind') IS NULL OR json_extract(r.data, '$.deliverable.kind') NOT IN ('document', 'report')) AND ((json_type(r.data, '$.pr') = 'text' AND trim(json_extract(r.data, '$.pr')) != '') OR (${nonTypedGuard} AND EXISTS (SELECT 1 FROM report r2 WHERE r2.ticket_id = r.ticket_id AND r2.status = 'ready' AND json_valid(r2.data) AND json_type(r2.data, '$.pr') = 'text' AND trim(json_extract(r2.data, '$.pr')) != ''))))`,
+      )
+    }
+  }
+  return `json_valid(r.data) AND (${parts.join(' OR ')})`
+}
+
 export interface DeliverableReportRowFilter {
   ticketId?: string
   planId?: number
   initiator?: string
+  query?: string
+  queryProjectIds?: readonly string[]
+  kinds?: readonly string[]
   limit?: number
   beforeAt?: number
   beforeId?: number
@@ -1332,7 +1400,17 @@ export function listDeliverableReportRows(
   const hasPlanTable = tableExists(db, 'plan')
   if (typeof filter.planId === 'number' && !hasPlanTable) return []
 
-  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, hasPlanTable)
+  const hasKindFilter = Array.isArray(filter.kinds) && filter.kinds.length > 0
+  const kindClause = hasKindFilter ? buildDeliverableKindsSqlClause(filter.kinds!) : undefined
+  if (hasKindFilter && kindClause === null) return []
+
+  const trimmedQuery = filter.query !== undefined ? filter.query.trim() : ''
+  const uniqueQueryProjectIds = filter.queryProjectIds
+    ? [...new Set(filter.queryProjectIds.map((id) => id.trim()).filter(Boolean))]
+    : []
+  const applyQueryPreFilter = canPushDeliverableQueryPreFilter(trimmedQuery, uniqueQueryProjectIds)
+
+  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, hasPlanTable, applyQueryPreFilter)
   const clauses: string[] = []
   const params: (string | number)[] = []
 
@@ -1347,6 +1425,37 @@ export function listDeliverableReportRows(
   if (trimmedInitiator !== undefined) {
     clauses.push(INITIATOR_PLACEMENT_SQL)
     params.push(trimmedInitiator)
+  }
+  // Avoid conjunctively requiring both kindClause and queryClause on the same report row:
+  // single-ticket PR inheritance and cross-ticket PR merges can match kind on one row and
+  // query on another. When query pre-filtering is active, push only the more selective
+  // queryClause (after the non-report-producible kindClause === null short-circuit above).
+  if (applyQueryPreFilter) {
+    const rawLike = `%${escapeLikeLiteral(trimmedQuery)}%`
+    const jsonEscaped = JSON.stringify(trimmedQuery).slice(1, -1)
+    const jsonLike = `%${escapeLikeLiteral(jsonEscaped)}%`
+    const queryParts: string[] = [
+      "r.data LIKE ? ESCAPE '\\'",
+      "r.ticket_id LIKE ? ESCAPE '\\'",
+      "t.short_name LIKE ? ESCAPE '\\'",
+      "t.placement LIKE ? ESCAPE '\\'",
+      "hs.value LIKE ? ESCAPE '\\'",
+    ]
+    params.push(jsonLike, rawLike, rawLike, jsonLike, rawLike)
+    if (hasPlanTable) {
+      queryParts.push("p.title LIKE ? ESCAPE '\\'", "p.slug LIKE ? ESCAPE '\\'")
+      params.push(rawLike, rawLike)
+    }
+    if (uniqueQueryProjectIds.length > 0) {
+      const placeholders = uniqueQueryProjectIds.map(() => '?').join(', ')
+      queryParts.push(
+        `(t.placement IS NOT NULL AND json_valid(t.placement) AND json_type(t.placement, '$.projectId') = 'text' AND trim(json_extract(t.placement, '$.projectId')) IN (${placeholders}))`,
+      )
+      params.push(...uniqueQueryProjectIds)
+    }
+    clauses.push(`(${queryParts.join(' OR ')})`)
+  } else if (kindClause) {
+    clauses.push(kindClause)
   }
   if (typeof filter.beforeAt === 'number' && typeof filter.beforeId === 'number') {
     clauses.push('(r.at, r.id) < (?, ?)')
@@ -1371,7 +1480,12 @@ export function listDeliverableReportRows(
 export function getDeliverableReportRowById(
   db: Db,
   reportId: number,
-  opts?: { ticketId?: string; planId?: number; initiator?: string },
+  opts?: {
+    ticketId?: string
+    planId?: number
+    initiator?: string
+    includeStepProcessReports?: boolean
+  },
 ): DeliverableReportRow | null {
   if (!Number.isInteger(reportId) || reportId <= 0) return null
   const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
@@ -1379,7 +1493,10 @@ export function getDeliverableReportRowById(
   const hasPlanTable = tableExists(db, 'plan')
   if (typeof opts?.planId === 'number' && !hasPlanTable) return null
 
-  const baseSql = reportRowsBaseSql(DELIVERABLE_STATUS_SQL, hasPlanTable)
+  const statusSql = opts?.includeStepProcessReports
+    ? STEP_PROCESS_STATUS_SQL
+    : DELIVERABLE_STATUS_SQL
+  const baseSql = reportRowsBaseSql(statusSql, hasPlanTable)
   const clauses: string[] = ['r.id = ?']
   const params: (string | number)[] = [reportId]
   if (opts?.ticketId) {
@@ -1405,7 +1522,7 @@ function queryReportRowsForTickets(
   db: Db,
   statusCondition: string,
   ticketIds: string[],
-  opts?: { planId?: number; initiator?: string },
+  opts?: { planId?: number; initiator?: string; excludeReportIds?: readonly number[] },
 ): DeliverableReportRow[] {
   if (ticketIds.length === 0) return []
   const trimmedInitiator = opts?.initiator !== undefined ? opts.initiator.trim() : undefined
@@ -1423,6 +1540,13 @@ function queryReportRowsForTickets(
   if (trimmedInitiator !== undefined) {
     extraClauses.push(INITIATOR_PLACEMENT_SQL)
     extraParams.push(trimmedInitiator)
+  }
+  const uniqueExcludeReportIds = opts?.excludeReportIds
+    ? [...new Set(opts.excludeReportIds.filter((id) => Number.isInteger(id) && id > 0))]
+    : []
+  if (uniqueExcludeReportIds.length > 0 && uniqueExcludeReportIds.length <= 200) {
+    extraClauses.push(`r.id NOT IN (${uniqueExcludeReportIds.map(() => '?').join(', ')})`)
+    extraParams.push(...uniqueExcludeReportIds)
   }
   const extraWhere = extraClauses.length > 0 ? ` AND ${extraClauses.join(' AND ')}` : ''
 
@@ -1446,7 +1570,7 @@ function queryReportRowsForTickets(
 export function listDeliverableReportRowsForTickets(
   db: Db,
   ticketIds: string[],
-  opts?: { planId?: number; initiator?: string },
+  opts?: { planId?: number; initiator?: string; excludeReportIds?: readonly number[] },
 ): DeliverableReportRow[] {
   return queryReportRowsForTickets(db, DELIVERABLE_STATUS_SQL, ticketIds, opts)
 }
@@ -1610,8 +1734,9 @@ export function listDeliverableCountReportRowsForTickets(
 export function listStepProcessReportRowsForTickets(
   db: Db,
   ticketIds: string[],
+  opts?: { planId?: number; initiator?: string },
 ): DeliverableReportRow[] {
-  return queryReportRowsForTickets(db, STEP_PROCESS_STATUS_SQL, ticketIds)
+  return queryReportRowsForTickets(db, STEP_PROCESS_STATUS_SQL, ticketIds, opts)
 }
 
 export function getReportStatusAndData(

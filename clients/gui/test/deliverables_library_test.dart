@@ -1436,6 +1436,7 @@ class _LazyBodyTestTransport extends FakeTransport {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -1451,6 +1452,7 @@ class _LazyBodyTestTransport extends FakeTransport {
     }
     return super.deliverables(
       ticketId: ticketId,
+      planId: planId,
       limit: limit,
       includeBody: includeBody,
       reportId: reportId,
@@ -1466,6 +1468,7 @@ class _ControlledDeliverablesTransport extends FakeTransport {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,

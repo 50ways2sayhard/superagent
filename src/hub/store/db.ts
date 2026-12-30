@@ -91,6 +91,7 @@ CREATE INDEX IF NOT EXISTS assignment_ticket_latest ON assignment (ticket_id DES
 CREATE INDEX IF NOT EXISTS assignment_ticket_created ON assignment (ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS assignment_ticket_status ON assignment (ticket_id, status);
 CREATE INDEX IF NOT EXISTS assignment_status_created ON assignment (status, created_at);
+CREATE INDEX IF NOT EXISTS assignment_session_ref ON assignment (session_ref) WHERE session_ref IS NOT NULL;
 CREATE TABLE IF NOT EXISTS checkpoint (
   id TEXT PRIMARY KEY,
   ticket_id TEXT NOT NULL,

@@ -945,3 +945,130 @@ class PrMergeResultView extends Equatable {
   @override
   List<Object?> get props => [ok, repoRoot, merged, message];
 }
+
+/// One GitHub repository entry returned by `/api/v1/workspace/github-repos`.
+class GithubRepoView extends Equatable {
+  final String nameWithOwner;
+  final String name;
+  final String cloneUrl;
+  final String? sshUrl;
+  final String url;
+  final String? defaultBranch;
+  final String visibility;
+  final String? updatedAt;
+  final String? description;
+
+  const GithubRepoView({
+    required this.nameWithOwner,
+    required this.name,
+    required this.cloneUrl,
+    this.sshUrl,
+    this.url = '',
+    this.defaultBranch,
+    this.visibility = 'public',
+    this.updatedAt,
+    this.description,
+  });
+
+  bool get isPrivate => visibility.toLowerCase() == 'private';
+  bool get isInternal => visibility.toLowerCase() == 'internal';
+
+  /// Clean project slug derived from [name] (or [nameWithOwner] tail).
+  String get slug {
+    final base = name.trim().isNotEmpty
+        ? name.trim()
+        : (nameWithOwner.contains('/')
+              ? nameWithOwner.substring(nameWithOwner.lastIndexOf('/') + 1)
+              : nameWithOwner.trim());
+    return base.replaceAll(RegExp(r'[\s@]+'), '-');
+  }
+
+  factory GithubRepoView.fromJson(Map<String, dynamic> json) {
+    final rawNameWithOwner = (json['nameWithOwner'] as String?)?.trim() ?? '';
+    final fallbackName = rawNameWithOwner.contains('/')
+        ? rawNameWithOwner.substring(rawNameWithOwner.lastIndexOf('/') + 1)
+        : rawNameWithOwner;
+    final rawName = (json['name'] as String?)?.trim();
+    final rawBranch = (json['defaultBranch'] as String?)?.trim();
+    final rawUpdatedAt = (json['updatedAt'] as String?)?.trim();
+    final rawDesc = (json['description'] as String?)?.trim();
+    final rawUrl = (json['url'] as String?)?.trim() ?? '';
+    final rawClone = (json['cloneUrl'] as String?)?.trim() ?? '';
+    final rawSsh = (json['sshUrl'] as String?)?.trim();
+    final resolvedClone = rawClone.isNotEmpty
+        ? rawClone
+        : (rawUrl.isNotEmpty
+              ? (rawUrl.endsWith('.git') ? rawUrl : '$rawUrl.git')
+              : '');
+    return GithubRepoView(
+      nameWithOwner: rawNameWithOwner,
+      name: rawName == null || rawName.isEmpty ? fallbackName : rawName,
+      cloneUrl: resolvedClone,
+      sshUrl: rawSsh == null || rawSsh.isEmpty ? null : rawSsh,
+      url: rawUrl,
+      defaultBranch: rawBranch == null || rawBranch.isEmpty ? null : rawBranch,
+      visibility: (json['visibility'] as String?)?.trim() ?? 'public',
+      updatedAt: rawUpdatedAt == null || rawUpdatedAt.isEmpty
+          ? null
+          : rawUpdatedAt,
+      description: rawDesc == null || rawDesc.isEmpty ? null : rawDesc,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    nameWithOwner,
+    name,
+    cloneUrl,
+    sshUrl,
+    url,
+    defaultBranch,
+    visibility,
+    updatedAt,
+    description,
+  ];
+}
+
+/// Authenticated GitHub repository listing and `gh` CLI status returned by
+/// `/api/v1/workspace/github-repos`.
+class GithubRepoListView extends Equatable {
+  final bool ghAvailable;
+  final bool ghAuthenticated;
+  final String? ghNotice;
+  final bool truncated;
+  final List<GithubRepoView> repos;
+
+  const GithubRepoListView({
+    this.ghAvailable = true,
+    this.ghAuthenticated = true,
+    this.ghNotice,
+    this.truncated = false,
+    this.repos = const [],
+  });
+
+  bool get ghReady => ghAvailable && ghAuthenticated;
+
+  factory GithubRepoListView.fromJson(Map<String, dynamic> json) {
+    final rawNotice = (json['ghNotice'] as String?)?.trim();
+    final rawRepos = json['repos'] as List<dynamic>? ?? const [];
+    return GithubRepoListView(
+      ghAvailable: json['ghAvailable'] as bool? ?? false,
+      ghAuthenticated: json['ghAuthenticated'] as bool? ?? false,
+      ghNotice: rawNotice == null || rawNotice.isEmpty ? null : rawNotice,
+      truncated: json['truncated'] as bool? ?? false,
+      repos: rawRepos
+          .whereType<Map<String, dynamic>>()
+          .map(GithubRepoView.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    ghAvailable,
+    ghAuthenticated,
+    ghNotice,
+    truncated,
+    repos,
+  ];
+}

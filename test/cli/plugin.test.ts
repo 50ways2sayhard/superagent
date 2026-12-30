@@ -14,12 +14,22 @@ import { tempDir } from '../support/tmp.ts'
 const CLI_MAIN = resolve(import.meta.dirname, '../../clients/cli/main.ts')
 const LARK_PLUGIN_DIR = resolve(import.meta.dirname, '../../plugins/lark-cli')
 
-function runCli(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+function runCli(
+  args: string[],
+  env: Record<string, string> = {},
+): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((res) => {
     execFile(
       process.execPath,
       ['--no-warnings', CLI_MAIN, ...args],
-      { timeout: 10_000 },
+      {
+        timeout: 10_000,
+        env: {
+          ...process.env,
+          SA_CLIENT_CONFIG: join(tempDir('sa-plug-cfg-'), 'client.json'),
+          ...env,
+        },
+      },
       (err, stdout, stderr) => {
         const code =
           err && typeof (err as { code?: unknown }).code === 'number'

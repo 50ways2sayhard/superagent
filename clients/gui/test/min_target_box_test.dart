@@ -325,6 +325,7 @@ void main() {
             mode: 'mcp_poll',
             label: 'PR #42',
             status: 'active',
+            canCancel: true,
           ),
         ],
         wakeups: [
@@ -336,6 +337,7 @@ void main() {
             about: 'Check CI',
             wakeAt: 1700000000000,
             status: 'pending',
+            canCancel: true,
           ),
         ],
       );

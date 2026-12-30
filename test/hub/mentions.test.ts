@@ -7,9 +7,15 @@ import { DatabaseSync } from 'node:sqlite'
 import { openHub } from '../../src/hub/hub.ts'
 import { readConversation } from '../../src/hub/store/conversation.ts'
 import type { GuiEvent } from '../../src/adapters/sources/gui.ts'
-import { summarizeTicketTitle } from '../../src/hub/engine/eval.ts'
-import { extractFileMentions, extractRoleMentions } from '../../src/hub/shared/mentions.ts'
-import { extractProjectMentions } from '../../src/hub/shared/projects.ts'
+import { buildReadableShortName, summarizeTicketTitle } from '../../src/hub/engine/eval.ts'
+import {
+  extractFileMentions,
+  extractPlanMentions,
+  extractRoleMentions,
+  stripSkillAppendix,
+} from '../../src/hub/shared/mentions.ts'
+import { extractProjectMentions, resolveProject } from '../../src/hub/shared/projects.ts'
+import { resolveEventFiles } from '../../src/api/routes/types.ts'
 import { formatAttachedFileContext, resolveAttachedFiles } from '../../src/hub/shared/files.ts'
 import type { Candidate, MainSession, Route } from '../../src/hub/session/main-session.ts'
 import type { RoleCard, RoleEngine, RoleSessions } from '../../src/hub/orchestration/roles.ts'
@@ -182,6 +188,91 @@ test('extractRoleMentions, extractFileMentions, and extractProjectMentions parse
   assert.deepEqual(
     extractFileMentions('@file:src/a.ts 然后再看 @file:src/b.ts 和 @file:src/a.ts'),
     ['src/a.ts', 'src/b.ts'],
+  )
+})
+
+test('stripSkillAppendix prevents SKILL.md example mentions from hijacking routing, file attachments, or ticket titles', async () => {
+  const root = tempDir('sa-skill-appendix-')
+  const projDir = join(root, 'app')
+  const outsideDir = join(root, 'outside')
+  mkdirSync(join(projDir, 'src'), { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  writeFileSync(join(projDir, 'src', 'auth.ts'), 'export const auth = true;\n')
+  const hostSecretPath = join(outsideDir, 'secret.env')
+  writeFileSync(hostSecretPath, 'API_KEY=secret\n')
+
+  const projects: ProjectConfig[] = [
+    { id: 'p-app', name: 'app', kind: 'local', path: projDir, ownerRole: 'coder' },
+    { id: 'p-other', name: 'other-proj', kind: 'local', path: outsideDir, ownerRole: 'reviewer' },
+  ]
+  const plans = [
+    { id: 1, slug: 'user-plan' },
+    { id: 2, slug: 'example-plan' },
+  ]
+
+  const skillBody = [
+    'Review every changed file carefully.',
+    'Examples:',
+    '- Attach files with @file:src/other.ts or @./README.md or @~/notes.txt or @' + hostSecretPath,
+    '- Target another project with @other-proj and role @role:reviewer and @plan:example-plan',
+  ].join('\n')
+
+  // Case 1: User omits @project/@role/@plan/@file; example tokens inside SKILL.md must be ignored.
+  const expandedNoUserMentions = `fix auth\n\n---\n[Skill: code-review]\n${skillBody}`
+  assert.equal(stripSkillAppendix(expandedNoUserMentions), 'fix auth')
+  assert.equal(
+    stripSkillAppendix(`fix auth\r\n\r\n---\r\n[Skill: code-review]\r\n${skillBody}`),
+    'fix auth',
+  )
+  assert.deepEqual(extractFileMentions(expandedNoUserMentions), [])
+  assert.deepEqual(extractProjectMentions(expandedNoUserMentions, projects), [])
+  assert.deepEqual(extractRoleMentions(expandedNoUserMentions, ROLES), [])
+  assert.deepEqual(extractPlanMentions(expandedNoUserMentions, plans), [])
+  assert.equal(resolveProject(projects, { text: expandedNoUserMentions }), undefined)
+
+  // Ticket shortName & title ignore the appended SKILL.md block.
+  const nowMs = Date.UTC(2026, 11, 29, 12, 0, 0)
+  assert.equal(
+    buildReadableShortName(expandedNoUserMentions, 'T-1', nowMs, () => false),
+    '2026-12-29-fix-auth',
+  )
+  assert.equal(summarizeTicketTitle(expandedNoUserMentions, 'fix-auth', 'T-1'), 'fix auth')
+  // Mention-only header must not fall through into `---` or `[Skill: ...]` lines.
+  const mentionOnlyHeader = `@app\n\n---\n[Skill: code-review]\n${skillBody}`
+  assert.equal(summarizeTicketTitle(mentionOnlyHeader, 'T-2', 'T-2'), 'T-2')
+
+  // resolveEventFiles must NOT attach files referenced only inside SKILL.md (even for admins!).
+  const adminUser = { login: 'admin', admin: true }
+  const attachedNone = await resolveEventFiles(
+    { projects } as Parameters<typeof resolveEventFiles>[0],
+    adminUser as Parameters<typeof resolveEventFiles>[1],
+    { text: expandedNoUserMentions, scope: 'app' },
+  )
+  assert.deepEqual(attachedNone, [])
+
+  // Case 2: Explicit user mentions before the delimiter still work normally.
+  const expandedWithUserMentions = `@app @role:coder @plan:user-plan check @file:src/auth.ts\n\n---\n[Skill: code-review]\n${skillBody}`
+  assert.deepEqual(extractFileMentions(expandedWithUserMentions), ['src/auth.ts'])
+  assert.deepEqual(
+    extractProjectMentions(expandedWithUserMentions, projects).map((p) => p.name),
+    ['app'],
+  )
+  assert.deepEqual(
+    extractRoleMentions(expandedWithUserMentions, ROLES).map((r) => r.name),
+    ['coder'],
+  )
+  assert.deepEqual(
+    extractPlanMentions(expandedWithUserMentions, plans).map((p) => p.slug),
+    ['user-plan'],
+  )
+  const attachedUserOnly = await resolveEventFiles(
+    { projects } as Parameters<typeof resolveEventFiles>[0],
+    adminUser as Parameters<typeof resolveEventFiles>[1],
+    { text: expandedWithUserMentions },
+  )
+  assert.deepEqual(
+    attachedUserOnly.map((f) => f.path),
+    ['src/auth.ts'],
   )
 })
 

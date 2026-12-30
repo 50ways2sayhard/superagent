@@ -335,7 +335,12 @@ void main() {
         final env = await mountComposer(
           tester,
           onSubmitOverride:
-              ({required text, required images, required replyTarget}) {
+              ({
+                required text,
+                draftText,
+                required images,
+                required replyTarget,
+              }) {
                 submitted.add(text);
                 return true;
               },

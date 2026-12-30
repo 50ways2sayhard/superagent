@@ -1,12 +1,10 @@
 // Usage and cost report, and metrics derived from `journal` (§17.5).
 import { estimateTokens } from '../../protocol/context.ts'
-import { listAssignmentSessionMap } from '../repos/assignments.ts'
 import { listUserFacingMainConversationTextsSince } from '../repos/conversations.ts'
 import { listSentOutboxBodies } from '../repos/effects.ts'
 import {
   countJournalByKinds,
   getFirstPassReviewStats,
-  listAssignmentEndedJournalRows,
   listAssignmentEndedRowsSince,
 } from '../repos/journal.ts'
 import { getState, listStateByPrefix } from '../repos/kv.ts'
@@ -83,6 +81,12 @@ interface TicketUsageAccumulator {
   bySession: Map<string, UsageBucket>
 }
 
+interface CachedTicketUsage {
+  order: number
+  rawCostUsd: number
+  usage: AggregatedTicketUsage
+}
+
 interface TicketUsageSnapshot {
   runs: number
   durationMs: number
@@ -92,9 +96,43 @@ interface TicketUsageSnapshot {
   tickets: AggregatedTicketUsage[]
 }
 
-function buildTicketUsageSnapshot(
-  byTicket: ReadonlyMap<string, TicketUsageAccumulator>,
-): TicketUsageSnapshot {
+const EMPTY_TICKET_USAGE_SNAPSHOT: TicketUsageSnapshot = {
+  runs: 0,
+  durationMs: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  costUsd: 0,
+  tickets: [],
+}
+
+function computeCachedTicketUsage(
+  ticketId: string,
+  t: TicketUsageAccumulator,
+  order: number,
+): CachedTicketUsage {
+  let inp = t.direct.input
+  let out = t.direct.output
+  let rawCostUsd = t.direct.cost
+  for (const s of t.bySession.values()) {
+    inp += s.input
+    out += s.output
+    rawCostUsd += s.cost
+  }
+  return {
+    order,
+    rawCostUsd,
+    usage: {
+      ticketId,
+      runs: t.runs,
+      durationMs: t.durationMs,
+      inputTokens: inp,
+      outputTokens: out,
+      costUsd: Math.round(rawCostUsd * 1e6) / 1e6,
+    },
+  }
+}
+
+function buildTicketUsageSnapshot(entries: Iterable<CachedTicketUsage>): TicketUsageSnapshot {
   const tickets: AggregatedTicketUsage[] = []
   let runs = 0
   let durationMs = 0
@@ -102,29 +140,14 @@ function buildTicketUsageSnapshot(
   let outputTokens = 0
   let costUsd = 0
 
-  for (const [ticketId, t] of byTicket) {
-    let inp = t.direct.input
-    let out = t.direct.output
-    let cost = t.direct.cost
-    for (const s of t.bySession.values()) {
-      inp += s.input
-      out += s.output
-      cost += s.cost
-    }
-    const roundedCost = Math.round(cost * 1e6) / 1e6
-    tickets.push({
-      ticketId,
-      runs: t.runs,
-      durationMs: t.durationMs,
-      inputTokens: inp,
-      outputTokens: out,
-      costUsd: roundedCost,
-    })
+  for (const entry of entries) {
+    const t = entry.usage
+    tickets.push(t)
     runs += t.runs
     durationMs += t.durationMs
-    inputTokens += inp
-    outputTokens += out
-    costUsd += cost
+    inputTokens += t.inputTokens
+    outputTokens += t.outputTokens
+    costUsd += entry.rawCostUsd
   }
 
   return {
@@ -173,62 +196,81 @@ function foldTicketUsageRow(
   }
 }
 
-function getUnscopedTicketUsage(db: Db): TicketUsageSnapshot {
+function refreshTicketUsageCache(db: Db): TicketUsageCache {
   let state = ticketUsageCache.get(db)
   if (!state) {
     state = {
       lastSeq: 0,
+      nextOrder: 0,
       byTicket: new Map(),
+      aggregatedByTicket: new Map(),
       snapshot: null,
     }
     ticketUsageCache.set(db, state)
   }
   const rows = listAssignmentEndedRowsSince(db, state.lastSeq)
-  let dirty = state.snapshot === null
+  let touched: Set<string> | null = null
   for (const r of rows) {
     if (r.seq > state.lastSeq) state.lastSeq = r.seq
     if (!r.ticketId) continue
     const session = r.assignmentId ? r.sessionRef : null
     foldTicketUsageRow(state.byTicket, r.ticketId, r.data, session)
-    dirty = true
+    touched ??= new Set()
+    touched.add(r.ticketId)
   }
-  if (dirty || !state.snapshot) {
-    state.snapshot = buildTicketUsageSnapshot(state.byTicket)
+  if (touched !== null) {
+    for (const ticketId of touched) {
+      const acc = state.byTicket.get(ticketId)
+      if (!acc) continue
+      const existing = state.aggregatedByTicket.get(ticketId)
+      const order = existing ? existing.order : state.nextOrder++
+      state.aggregatedByTicket.set(ticketId, computeCachedTicketUsage(ticketId, acc, order))
+    }
+    state.snapshot = null
   }
-  return state.snapshot
+  return state
 }
 
 function aggregateTicketUsage(
   c: InspectCtx,
   filterTicketIds?: string | readonly string[],
 ): TicketUsageSnapshot {
-  if (filterTicketIds === undefined) {
-    return getUnscopedTicketUsage(c.db)
-  }
   if (Array.isArray(filterTicketIds) && filterTicketIds.length === 0) {
-    return { runs: 0, durationMs: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, tickets: [] }
+    return EMPTY_TICKET_USAGE_SNAPSHOT
   }
-  const rows = listAssignmentEndedJournalRows(c.db, filterTicketIds)
-  if (rows.length === 0) {
+  const state = refreshTicketUsageCache(c.db)
+  if (filterTicketIds === undefined) {
+    state.snapshot ??= buildTicketUsageSnapshot(state.aggregatedByTicket.values())
+    return state.snapshot
+  }
+  if (typeof filterTicketIds === 'string') {
+    const entry = state.aggregatedByTicket.get(filterTicketIds)
+    if (!entry) return EMPTY_TICKET_USAGE_SNAPSHOT
+    const t = entry.usage
     return {
-      runs: 0,
-      durationMs: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      costUsd: 0,
-      tickets: [],
+      runs: t.runs,
+      durationMs: t.durationMs,
+      inputTokens: t.inputTokens,
+      outputTokens: t.outputTokens,
+      costUsd: t.costUsd,
+      tickets: [t],
     }
   }
-  const sessions = listAssignmentSessionMap(c.db, filterTicketIds)
-  const byTicket = new Map<string, TicketUsageAccumulator>()
-
-  for (const r of rows) {
-    if (!r.ticketId) continue
-    const session = r.assignmentId ? (sessions.get(r.assignmentId) ?? null) : null
-    foldTicketUsageRow(byTicket, r.ticketId, r.data, session)
+  const seen = new Set<string>()
+  const matched: CachedTicketUsage[] = []
+  for (const ticketId of filterTicketIds) {
+    if (seen.has(ticketId)) continue
+    seen.add(ticketId)
+    const entry = state.aggregatedByTicket.get(ticketId)
+    if (entry) matched.push(entry)
   }
-
-  return buildTicketUsageSnapshot(byTicket)
+  if (matched.length === 0) {
+    return EMPTY_TICKET_USAGE_SNAPSHOT
+  }
+  if (matched.length > 1) {
+    matched.sort((a, b) => a.order - b.order)
+  }
+  return buildTicketUsageSnapshot(matched)
 }
 
 // Per-ticket and total usage (§17.3, §17.5). When an agent reports `cumulative: true` (Claude Code,
@@ -311,7 +353,9 @@ interface EndedRunMetricsCache {
 
 interface TicketUsageCache {
   lastSeq: number
+  nextOrder: number
   byTicket: Map<string, TicketUsageAccumulator>
+  aggregatedByTicket: Map<string, CachedTicketUsage>
   snapshot: TicketUsageSnapshot | null
 }
 

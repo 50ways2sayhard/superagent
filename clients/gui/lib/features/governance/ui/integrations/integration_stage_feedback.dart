@@ -75,6 +75,7 @@ class IntegrationStageFeedbackTracker {
   /// Returns whether [action] belongs to an integration mutation/sync flow.
   static bool isIntegrationAction(String? action) =>
       action == 'integration.save' ||
+      action == 'integration.import' ||
       action == 'integration.delete' ||
       action == 'integration.sync';
 

@@ -2600,6 +2600,190 @@ test('Multi-batch sparse project, role, and query scans skip disqualified report
   assert.ok(queryScan.parseCountByRowId.size <= ticketCount * reportsPerTicket)
 })
 
+test('deliverables({ reportId, includeBody: true }) resolves non-ready step process reports and ready handoffs while keeping list filters and authz intact', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+  const now = 1_700_000_000_000
+  const ctx = { db, now: () => now, projects: [] }
+
+  const alicePlanId = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (slug, title, summary, body_markdown, status, version, initiator, created_at, updated_at)
+         VALUES ('alice-step-plan', 'Alice Step Plan', '', '# Doc', 1, 1, 'alice', ?, ?)`,
+      )
+      .run(now, now).lastInsertRowid,
+  )
+  const bobPlanId = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (slug, title, summary, body_markdown, status, version, initiator, created_at, updated_at)
+         VALUES ('bob-step-plan', 'Bob Step Plan', '', '# Bob Doc', 1, 1, 'bob', ?, ?)`,
+      )
+      .run(now, now).lastInsertRowid,
+  )
+
+  const insertTicket = db.prepare(
+    `INSERT INTO ticket (id, short_name, mandate, channel, follows, ended, archived, placement, plan_id, created_at)
+     VALUES (?, ?, '{}', '{}', '[]', NULL, NULL, ?, ?, ?)`,
+  )
+  const insertAssign = db.prepare(
+    `INSERT INTO assignment (id, ticket_id, status, role, prompt, context, accepted, attempt, created_at)
+     VALUES (?, ?, 'done', 'work', 'run', '[]', 1, 1, ?)`,
+  )
+  const insertReport = db.prepare(
+    `INSERT INTO report (ticket_id, assignment_id, status, data, at, origin)
+     VALUES (?, ?, ?, ?, ?, 'role')`,
+  )
+
+  insertTicket.run(
+    'T-ALICE-PROC',
+    'alice-proc',
+    JSON.stringify({ role: 'coder', initiator: 'alice' }),
+    alicePlanId,
+    now,
+  )
+  insertTicket.run(
+    'T-BOB-PROC',
+    'bob-proc',
+    JSON.stringify({ role: 'coder', initiator: 'bob' }),
+    bobPlanId,
+    now,
+  )
+
+  const statusIds: Record<string, number> = {}
+  const statuses = ['waiting', 'blocked', 'failed', 'dropped'] as const
+  for (let i = 0; i < statuses.length; i++) {
+    const st = statuses[i]
+    const aid = `A-alice-${st}`
+    insertAssign.run(aid, 'T-ALICE-PROC', now + i * 10)
+    statusIds[st] = Number(
+      insertReport.run(
+        'T-ALICE-PROC',
+        aid,
+        st,
+        JSON.stringify({
+          status: st,
+          summary: `Detailed ${st} process body`,
+          deliverable: {
+            kind: 'handoff',
+            title: `Process ${st}`,
+            body: `Full markdown body for ${st} step report`,
+          },
+        }),
+        now + i * 10 + 1,
+      ).lastInsertRowid,
+    )
+  }
+
+  // Also a ready handoff without PR (appears in stepReports, excluded from deliverables list)
+  insertAssign.run('A-alice-handoff', 'T-ALICE-PROC', now + 100)
+  const readyHandoffId = Number(
+    insertReport.run(
+      'T-ALICE-PROC',
+      'A-alice-handoff',
+      'ready',
+      JSON.stringify({
+        status: 'ready',
+        summary: 'Ready handoff summary',
+        deliverable: {
+          kind: 'handoff',
+          title: 'Ready Handoff',
+          body: 'Full markdown body for ready handoff',
+        },
+      }),
+      now + 101,
+    ).lastInsertRowid,
+  )
+
+  // Progress report must never be returned even by reportId
+  insertAssign.run('A-alice-progress', 'T-ALICE-PROC', now + 200)
+  const progressId = Number(
+    insertReport.run(
+      'T-ALICE-PROC',
+      'A-alice-progress',
+      'progress',
+      JSON.stringify({ status: 'progress', summary: 'still working' }),
+      now + 201,
+    ).lastInsertRowid,
+  )
+
+  // Bob's blocked report for cross-user authorization check
+  insertAssign.run('A-bob-blocked', 'T-BOB-PROC', now + 300)
+  const bobBlockedId = Number(
+    insertReport.run(
+      'T-BOB-PROC',
+      'A-bob-blocked',
+      'blocked',
+      JSON.stringify({
+        status: 'blocked',
+        summary: 'Bob private blocked body',
+      }),
+      now + 301,
+    ).lastInsertRowid,
+  )
+
+  // 1. Existing list query (without reportId) must remain unchanged and exclude all non-ready & handoff reports
+  assert.deepEqual(deliverables(ctx), [])
+
+  // 2. Single-report lookup by reportId resolves every non-ready status and ready handoff with full body
+  for (const st of statuses) {
+    const items = deliverables(ctx, {
+      reportId: statusIds[st],
+      includeBody: true,
+      limit: 1,
+      initiator: 'alice',
+    })
+    assert.equal(items.length, 1, `expected reportId lookup for status=${st}`)
+    assert.equal(items[0].reportId, statusIds[st])
+    assert.equal(items[0].status, st)
+    assert.equal(items[0].body, `Full markdown body for ${st} step report`)
+    assert.equal(items[0].hasBody, true)
+  }
+
+  const handoffItems = deliverables(ctx, {
+    reportId: readyHandoffId,
+    includeBody: true,
+    limit: 1,
+    initiator: 'alice',
+  })
+  assert.equal(handoffItems.length, 1)
+  assert.equal(handoffItems[0].reportId, readyHandoffId)
+  assert.equal(handoffItems[0].body, 'Full markdown body for ready handoff')
+
+  // 3. Progress report is still rejected
+  assert.deepEqual(deliverables(ctx, { reportId: progressId, includeBody: true, limit: 1 }), [])
+
+  // 4. Initiator and planId scoping cannot be bypassed
+  assert.deepEqual(
+    deliverables(ctx, {
+      reportId: statusIds.blocked,
+      includeBody: true,
+      limit: 1,
+      initiator: 'bob',
+    }),
+    [],
+  )
+  assert.deepEqual(
+    deliverables(ctx, {
+      reportId: bobBlockedId,
+      includeBody: true,
+      limit: 1,
+      initiator: 'alice',
+    }),
+    [],
+  )
+  assert.deepEqual(
+    deliverables(ctx, {
+      reportId: statusIds.blocked,
+      includeBody: true,
+      limit: 1,
+      planId: bobPlanId,
+    }),
+    [],
+  )
+})
+
 test('listDeliverableReportRows paginates identical timestamps in exact descending (at, id) order', (t) => {
   const db = openStore(':memory:')
   t.after(() => db.close())
@@ -2730,4 +2914,234 @@ test('listDeliverableReportRows cursor query seeks report_status_at index on (st
     /USING INDEX report_status_at \(status=\? AND at<\?\)/,
     `expected report_status_at index to bind both status=? and at<?, got: ${reportStep.detail}`,
   )
+})
+
+test('deliverables(reportId) does not fall back to step-process mutation for formal ready deliverables failing filters', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+  const now = 1_700_000_000_000
+
+  db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, created_at)
+     VALUES ('T-FORMAL-1', 'formal-1', '{}', '[]', '{}', ?, ?),
+            ('T-FORMAL-2', 'formal-2', '{}', '[]', '{}', ?, ?)`,
+  ).run(
+    JSON.stringify({ role: 'coder', project: 'alpha', initiator: 'alice' }),
+    now,
+    JSON.stringify({ role: 'coder', project: 'alpha', initiator: 'alice' }),
+    now + 1,
+  )
+  db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES ('A-FORMAL-1', 'T-FORMAL-1', 'coder', 'done', '', ?),
+            ('A-FORMAL-2', 'T-FORMAL-2', 'coder', 'done', '', ?)`,
+  ).run(now, now + 1)
+
+  // Formal ready deliverable with PR + deliverable.kind='handoff' -> normalized formal kind is 'pr'.
+  const prHandoffReportId = insertReport(db, {
+    ticketId: 'T-FORMAL-1',
+    assignmentId: 'A-FORMAL-1',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'Opened PR with handoff metadata',
+      pr: 'https://github.com/org/repo/pull/42',
+      deliverable: {
+        kind: 'handoff',
+        title: 'Formal PR Deliverable',
+        body: 'Formal PR markdown body',
+      },
+    },
+    at: now + 10,
+  })
+
+  // Formal ready PR-only deliverable with summary only (no deliverable.body).
+  const prSummaryOnlyReportId = insertReport(db, {
+    ticketId: 'T-FORMAL-2',
+    assignmentId: 'A-FORMAL-2',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'UNIQUE_SUMMARY_ONLY_TOKEN_98765',
+      pr: 'https://github.com/org/repo/pull/43',
+    },
+    at: now + 20,
+  })
+
+  const ctx = { db, now: () => now + 100 }
+
+  // Baseline: unfiltered lookup returns the formal deliverable with kind='pr' and body preserved.
+  const formalPr = deliverables(ctx, {
+    reportId: prHandoffReportId,
+    includeBody: true,
+    limit: 1,
+  })
+  assert.equal(formalPr.length, 1)
+  assert.equal(formalPr[0].kind, 'pr')
+  assert.equal(formalPr[0].body, 'Formal PR markdown body')
+
+  // Mismatched kind/role/project must return [] rather than mutating via step-process fallback.
+  assert.deepEqual(
+    deliverables(ctx, {
+      reportId: prHandoffReportId,
+      kind: 'handoff',
+      includeBody: true,
+      limit: 1,
+    }),
+    [],
+  )
+  assert.deepEqual(
+    deliverables(ctx, {
+      reportId: prHandoffReportId,
+      role: 'reviewer',
+      includeBody: true,
+      limit: 1,
+    }),
+    [],
+  )
+  assert.deepEqual(
+    deliverables(ctx, {
+      reportId: prHandoffReportId,
+      project: 'beta',
+      includeBody: true,
+      limit: 1,
+    }),
+    [],
+  )
+
+  // PR-only report queried by its summary text must return [] rather than promoting summary into body.
+  assert.deepEqual(
+    deliverables(ctx, {
+      reportId: prSummaryOnlyReportId,
+      query: 'UNIQUE_SUMMARY_ONLY_TOKEN_98765',
+      includeBody: true,
+      limit: 1,
+    }),
+    [],
+  )
+})
+
+test('deliverables(reportId, planId) isolates cross-plan PR collisions for curated and execution artifacts', (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+  const now = 1_700_000_000_000
+
+  const plan1Id = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (slug, title, status, body_markdown, initiator, created_at, updated_at)
+         VALUES ('plan-1', 'Plan 1', 'completed', '# Plan 1', 'alice', ?, ?)`,
+      )
+      .run(now, now).lastInsertRowid,
+  )
+  const plan2Id = Number(
+    db
+      .prepare(
+        `INSERT INTO plan (slug, title, status, body_markdown, initiator, created_at, updated_at)
+         VALUES ('plan-2', 'Plan 2', 'completed', '# Plan 2', 'alice', ?, ?)`,
+      )
+      .run(now + 1, now + 1).lastInsertRowid,
+  )
+
+  // Cross-plan curated PR collision: Plan 2 has a newer curated artifact pointing to the same PR URL.
+  const sharedCuratedPr = 'https://github.com/org/repo/pull/777'
+  const plan1Curated = upsertPlanArtifact(db, {
+    planId: plan1Id,
+    key: 'shared-pr',
+    kind: 'pr',
+    title: 'Plan 1 Curated PR',
+    body: 'Plan 1 curated body',
+    pr: sharedCuratedPr,
+    at: now + 100,
+  })
+  upsertPlanArtifact(db, {
+    planId: plan2Id,
+    key: 'shared-pr',
+    kind: 'pr',
+    title: 'Plan 2 Newer Curated PR',
+    body: 'Plan 2 curated body',
+    pr: sharedCuratedPr,
+    at: now + 200,
+  })
+  const plan1CuratedReportId = -(1_000_000 + plan1Curated.id)
+
+  // Cross-plan execution PR collision: Plan 2 has a newer execution report pointing to the same PR URL.
+  const sharedExecPr = 'https://github.com/org/repo/pull/778'
+  db.prepare(
+    `INSERT INTO ticket (id, short_name, channel, follows, mandate, placement, plan_id, created_at)
+     VALUES ('T-P1-EXEC', 'p1-exec', '{}', '[]', '{}', ?, ?, ?),
+            ('T-P2-EXEC', 'p2-exec', '{}', '[]', '{}', ?, ?, ?)`,
+  ).run(
+    JSON.stringify({ role: 'coder', initiator: 'alice' }),
+    plan1Id,
+    now + 10,
+    JSON.stringify({ role: 'coder', initiator: 'alice' }),
+    plan2Id,
+    now + 20,
+  )
+  db.prepare(
+    `INSERT INTO assignment (id, ticket_id, role, status, prompt, created_at)
+     VALUES ('A-P1-EXEC', 'T-P1-EXEC', 'coder', 'done', '', ?),
+            ('A-P2-EXEC', 'T-P2-EXEC', 'coder', 'done', '', ?)`,
+  ).run(now + 10, now + 20)
+
+  const plan1ExecReportId = insertReport(db, {
+    ticketId: 'T-P1-EXEC',
+    assignmentId: 'A-P1-EXEC',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'Plan 1 exec summary',
+      pr: sharedExecPr,
+      deliverable: {
+        kind: 'pr',
+        title: 'Plan 1 Exec PR',
+        body: 'Plan 1 exec body',
+      },
+    },
+    at: now + 100,
+  })
+  insertReport(db, {
+    ticketId: 'T-P2-EXEC',
+    assignmentId: 'A-P2-EXEC',
+    origin: 'role',
+    status: 'ready',
+    data: {
+      status: 'ready',
+      summary: 'Plan 2 exec summary',
+      pr: sharedExecPr,
+      deliverable: {
+        kind: 'pr',
+        title: 'Plan 2 Newer Exec PR',
+        body: 'Plan 2 exec body',
+      },
+    },
+    at: now + 200,
+  })
+
+  const ctx = { db, now: () => now + 500 }
+
+  // With planId scoping, Plan 1's curated and execution artifacts retain their own bodies despite Plan 2's newer PR.
+  const plan1CuratedRes = deliverables(ctx, {
+    reportId: plan1CuratedReportId,
+    planId: plan1Id,
+    includeBody: true,
+    limit: 1,
+  })
+  assert.equal(plan1CuratedRes.length, 1)
+  assert.equal(plan1CuratedRes[0].reportId, plan1CuratedReportId)
+  assert.equal(plan1CuratedRes[0].body, 'Plan 1 curated body')
+
+  const plan1ExecRes = deliverables(ctx, {
+    reportId: plan1ExecReportId,
+    planId: plan1Id,
+    includeBody: true,
+    limit: 1,
+  })
+  assert.equal(plan1ExecRes.length, 1)
+  assert.equal(plan1ExecRes[0].reportId, plan1ExecReportId)
+  assert.equal(plan1ExecRes[0].body, 'Plan 1 exec body')
 })

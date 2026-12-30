@@ -38,6 +38,12 @@ class RightPanelTaskDetail extends StatefulWidget {
   final GovernanceState gov;
   final VoidCallback? onOpenExecutionTab;
 
+  @visibleForTesting
+  final VoidCallback? onProjectItemsComputed;
+
+  @visibleForTesting
+  final VoidCallback? onTurnsSplitComputed;
+
   const RightPanelTaskDetail({
     super.key,
     required this.ticket,
@@ -45,6 +51,8 @@ class RightPanelTaskDetail extends StatefulWidget {
     required this.session,
     required this.gov,
     this.onOpenExecutionTab,
+    this.onProjectItemsComputed,
+    this.onTurnsSplitComputed,
   });
 
   @override
@@ -61,6 +69,21 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
 
   /// Timeline replies whose turn summary is expanded into a step replay.
   final Set<int> _expandedTurns = <int>{};
+
+  // Memoized projection + turn-splitting caches keyed by identity of upstream
+  // immutable BLoC lists so didUpdateWidget / build / _toggleTurn never
+  // recompute when inputs are unchanged.
+  String? _cachedItemsTicketId;
+  String? _cachedItemsTicketRole;
+  List<TicketInput>? _cachedInputs;
+  List<TicketMessage>? _cachedMessages;
+  List<ConversationItemView>? _cachedConversationItems;
+  List<ConversationItemView>? _cachedItems;
+
+  List<ConversationItemView>? _cachedTurnsItems;
+  List<TicketActivity>? _cachedTurnsActivity;
+  ({Map<int, List<TicketActivity>> byItem, List<TicketActivity> trailing})?
+  _cachedTurns;
 
   @override
   void initState() {
@@ -166,12 +189,51 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     }
   }
 
-  List<ConversationItemView> _conclusiveItems() => projectTaskDetailItems(
-    ticket: widget.ticket,
-    inputs: widget.detail.inputs,
-    messages: widget.detail.messages,
-    conversationItems: widget.session.conversationItems,
-  );
+  List<ConversationItemView> _conclusiveItems() {
+    final ticket = widget.ticket;
+    final inputs = widget.detail.inputs;
+    final messages = widget.detail.messages;
+    final conversationItems = widget.session.conversationItems;
+    final cached = _cachedItems;
+    if (cached != null &&
+        _cachedItemsTicketId == ticket.id &&
+        _cachedItemsTicketRole == ticket.role &&
+        identical(_cachedInputs, inputs) &&
+        identical(_cachedMessages, messages) &&
+        identical(_cachedConversationItems, conversationItems)) {
+      return cached;
+    }
+    widget.onProjectItemsComputed?.call();
+    final projected = projectTaskDetailItems(
+      ticket: ticket,
+      inputs: inputs,
+      messages: messages,
+      conversationItems: conversationItems,
+    );
+    _cachedItemsTicketId = ticket.id;
+    _cachedItemsTicketRole = ticket.role;
+    _cachedInputs = inputs;
+    _cachedMessages = messages;
+    _cachedConversationItems = conversationItems;
+    _cachedItems = projected;
+    return projected;
+  }
+
+  ({Map<int, List<TicketActivity>> byItem, List<TicketActivity> trailing})
+  _turnsFor(List<ConversationItemView> items, List<TicketActivity> activity) {
+    final cached = _cachedTurns;
+    if (cached != null &&
+        identical(_cachedTurnsItems, items) &&
+        identical(_cachedTurnsActivity, activity)) {
+      return cached;
+    }
+    widget.onTurnsSplitComputed?.call();
+    final turns = splitActivitiesByReply(items, activity);
+    _cachedTurnsItems = items;
+    _cachedTurnsActivity = activity;
+    _cachedTurns = turns;
+    return turns;
+  }
 
   void _toggleTurn(int itemId) => setState(() {
     if (!_expandedTurns.remove(itemId)) _expandedTurns.add(itemId);
@@ -298,7 +360,15 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     final t = widget.ticket;
     final detail = widget.detail;
     final items = _conclusiveItems();
-    final conn = context.watch<ConnectionBloc>().state;
+    final connSlice = context.select(
+      (ConnectionBloc c) =>
+          (phase: c.state.phase, user: c.state.user, hubUrl: c.state.hubUrl),
+    );
+    final conn = HubConnectionState(
+      phase: connSlice.phase,
+      user: connSlice.user,
+      hubUrl: connSlice.hubUrl,
+    );
     final boardSlice = context.select(
       (TicketBoardCubit c) => (
         tickets: c.state.tickets,
@@ -309,7 +379,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       tickets: boardSlice.tickets,
       selectedProjectScope: boardSlice.selectedProjectScope,
     );
-    final turns = splitActivitiesByReply(items, detail.activity);
+    final turns = _turnsFor(items, detail.activity);
     final checkpointsByItemId = _buildUserMessageCheckpointMap(items, detail);
 
     void openFullExecution() {
@@ -406,8 +476,11 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     size: FButtonSizeVariant.xs,
                     mainAxisSize: MainAxisSize.min,
                     prefix: const Icon(FLucideIcons.archive, size: 11),
-                    onPress: () =>
-                        archiveTicketWithUndo(context, ticketId: t.id),
+                    onPress: () => archiveTicketWithUndo(
+                      context,
+                      ticket: t,
+                      ticketId: t.id,
+                    ),
                     child: const Text('归档'),
                   ),
                 if (t.phase.isArchived)
@@ -582,11 +655,17 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
               );
             },
             onSubmitOverride:
-                ({required text, required images, required replyTarget}) {
+                ({
+                  required text,
+                  draftText,
+                  required images,
+                  required replyTarget,
+                }) {
                   context.read<MainSessionBloc>().add(
                     MainSessionReplySubmitted(
                       ticketId: t.id,
                       text: text,
+                      draftText: draftText,
                       reopen: t.phase.isInactive,
                       replyToId: replyTarget?.conversationId,
                       to: t.id,

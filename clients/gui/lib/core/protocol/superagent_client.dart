@@ -230,6 +230,8 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     bool deleteBranch = false,
   });
 
+  Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
+
   @override
   Future<TerminalSessionView> createTerminalSession({
     String? cwd,
@@ -304,6 +306,7 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   });
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -395,6 +398,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     IntegrationView integration, {
     String? renameFrom,
     List<String>? clearSecrets,
+  });
+  Future<McpJsonImportResultView> importMcpJson({
+    required String json,
+    bool dryRun = false,
+    String conflictMode = 'skip',
+    List<String>? selectedIds,
   });
   Future<List<IntegrationView>> deleteIntegration(
     String id, {
@@ -541,7 +550,10 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     String? status,
     bool includeArchived = false,
   });
-  Future<PlanDetailView> planDetail(Object planRef);
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  });
   Future<PlanDetailView> createPlan({
     required String title,
     String? slug,
@@ -1645,6 +1657,20 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
+  Future<GithubRepoListView> listGithubRepos({
+    String? query,
+    int limit = 30,
+  }) async {
+    final trimmedQuery = query?.trim();
+    final data = await call('workspace/github-repos', {
+      if (trimmedQuery != null && trimmedQuery.isNotEmpty)
+        'query': trimmedQuery,
+      'limit': limit,
+    });
+    return GithubRepoListView.fromJson(data);
+  }
+
+  @override
   Future<List<FileSearchMatchView>> searchFiles({
     String? project,
     String? path,
@@ -1873,12 +1899,14 @@ class SuperAgentClient implements SuperAgentTransport {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
   }) async {
     final data = await call('deliverables', {
       if (ticketId != null && ticketId.trim().isNotEmpty) 'ticketId': ticketId,
+      'planId': ?planId,
       'limit': ?limit,
       'includeBody': ?includeBody,
       'reportId': ?reportId,
@@ -2597,8 +2625,14 @@ class SuperAgentClient implements SuperAgentTransport {
   }
 
   @override
-  Future<PlanDetailView> planDetail(Object planRef) async {
-    final data = await call('plans/detail', _planRefBody(planRef));
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) async {
+    final data = await call('plans/detail', {
+      ..._planRefBody(planRef),
+      'includeArtifactBodies': includeArtifactBodies,
+    });
     return PlanDetailView.fromJson(
       data['plan'] as Map<String, dynamic>? ?? const {},
     );
@@ -2877,6 +2911,22 @@ class SuperAgentClient implements SuperAgentTransport {
           .map(IntegrationView.fromJson)
           .toList(),
     );
+  }
+
+  @override
+  Future<McpJsonImportResultView> importMcpJson({
+    required String json,
+    bool dryRun = false,
+    String conflictMode = 'skip',
+    List<String>? selectedIds,
+  }) async {
+    final data = await call('integrations/import-json', {
+      'json': json,
+      'dryRun': dryRun,
+      'conflictMode': conflictMode,
+      'selectedIds': ?selectedIds,
+    });
+    return McpJsonImportResultView.fromJson(data);
   }
 
   @override
