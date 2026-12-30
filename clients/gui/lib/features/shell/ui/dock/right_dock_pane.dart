@@ -249,14 +249,13 @@ class RightDockPane extends StatelessWidget {
                                   openSeq: tab.openSeq,
                                   monoFontFamily: font.monoFontFamily,
                                   monoFontSize: font.monoFontSize,
-                                  onOpenFile: (path, {projectName}) =>
-                                      ctx
-                                          .read<RightDockCubit>()
-                                          .openFilePreview(
-                                            path: path,
-                                            projectName: projectName,
-                                            rootPath: tab.rootPath,
-                                          ),
+                                  onOpenFile: (path, {projectName}) => ctx
+                                      .read<RightDockCubit>()
+                                      .openFilePreview(
+                                        path: path,
+                                        projectName: projectName,
+                                        rootPath: tab.rootPath,
+                                      ),
                                 ),
                               ),
                           },
