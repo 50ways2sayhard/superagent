@@ -1525,5 +1525,155 @@ void main() {
         expect(find.byKey(const Key('shell.board.card.T-app-1')), findsNothing);
       },
     );
+
+    testWidgets(
+      'Work list view sorts tickets by timestamp descending and collapses archived tickets at bottom',
+      (tester) async {
+        final fake = FakeTransport(
+          initialTickets: const [
+            TicketSummary(
+              id: 'T-old',
+              shortName: 'old-task',
+              title: 'Older active task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.ended,
+              endedReason: 'ready',
+              createdAt: 1000,
+              updatedAt: 2000,
+            ),
+            TicketSummary(
+              id: 'T-arc-old',
+              shortName: 'arc-old',
+              title: 'Older archived task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.archived,
+              createdAt: 500,
+              updatedAt: 1500,
+              archivedAt: 1500,
+            ),
+            TicketSummary(
+              id: 'T-mid',
+              shortName: 'mid-task',
+              title: 'Middle active task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.working,
+              createdAt: 1200,
+              updatedAt: 3000,
+            ),
+            TicketSummary(
+              id: 'T-arc-new',
+              shortName: 'arc-new',
+              title: 'Newer archived task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.archived,
+              createdAt: 3500,
+              updatedAt: 5000,
+              archivedAt: 5000,
+            ),
+            TicketSummary(
+              id: 'T-new',
+              shortName: 'new-task',
+              title: 'Newest active task',
+              project: 'app',
+              role: 'coder',
+              phase: TicketPhase.personReview,
+              createdAt: 2000,
+              updatedAt: 4000,
+            ),
+          ],
+        );
+
+        await _pumpWorkShell(tester, fake: fake);
+        await tester.tap(find.byKey(const Key('shell.nav.work')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.board.view.list')));
+        await tester.pumpAndSettle();
+
+        final yNew = tester
+            .getTopLeft(find.byKey(const Key('shell.board.list.row.T-new')))
+            .dy;
+        final yMid = tester
+            .getTopLeft(find.byKey(const Key('shell.board.list.row.T-mid')))
+            .dy;
+        final yOld = tester
+            .getTopLeft(find.byKey(const Key('shell.board.list.row.T-old')))
+            .dy;
+        final toggleFinder = find.byKey(
+          const Key('shell.board.list.archivedToggle'),
+        );
+        expect(toggleFinder, findsOneWidget);
+        final yToggle = tester.getTopLeft(toggleFinder).dy;
+
+        // Active tickets sorted descending by timestamp; archived toggle at bottom.
+        expect(yNew, lessThan(yMid));
+        expect(yMid, lessThan(yOld));
+        expect(yOld, lessThan(yToggle));
+
+        // Archived tickets are collapsed by default.
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-arc-new')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-arc-old')),
+          findsNothing,
+        );
+
+        // Expand archived section -> archived rows appear below toggle, descending.
+        await tester.tap(toggleFinder);
+        await tester.pumpAndSettle();
+
+        final yArcNew = tester
+            .getTopLeft(find.byKey(const Key('shell.board.list.row.T-arc-new')))
+            .dy;
+        final yArcOld = tester
+            .getTopLeft(find.byKey(const Key('shell.board.list.row.T-arc-old')))
+            .dy;
+        expect(yToggle, lessThan(yArcNew));
+        expect(yArcNew, lessThan(yArcOld));
+
+        // Collapse again -> archived rows hidden.
+        await tester.tap(toggleFinder);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-arc-new')),
+          findsNothing,
+        );
+
+        // Explicit status:archived search auto-expands, clearing restores collapsed.
+        await tester.enterText(
+          find.byKey(const Key('shell.board.searchField')),
+          'status:archived',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-arc-new')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-arc-old')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-new')),
+          findsNothing,
+        );
+
+        await tester.enterText(
+          find.byKey(const Key('shell.board.searchField')),
+          '',
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.board.list.row.T-arc-new')),
+          findsNothing,
+        );
+        expect(toggleFinder, findsOneWidget);
+      },
+    );
   });
 }
