@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path'
 import {
   matchRepo,
   normalizeGitHubWebhook,
+  probeGitHub,
   verifyGitHubSignature,
   // @ts-expect-error standalone zero-dep ESM plugin module without generated .d.mts
 } from '../../plugins/github/github.mjs'
@@ -164,6 +165,23 @@ test('github helper matches repos, verifies HMAC-SHA256, and normalizes webhooks
   assert.equal(prMerged.status, 200)
   assert.equal(prMerged.notices[0].eventType, 'merged')
   assert.equal(prMerged.channelEvents[0].kind, 'thread_closed')
+})
+
+test('probeGitHub requires webhookSecret or allowUnauthenticated in webhook_only mode', async () => {
+  assert.deepEqual(await probeGitHub({ authMode: 'webhook_only' }, {}), {
+    ok: false,
+    mode: 'webhook_only',
+    setupRequired: true,
+    error: 'webhookSecret is not configured',
+  })
+  assert.deepEqual(
+    await probeGitHub({ authMode: 'webhook_only' }, { webhookSecret: 'wh-secret' }),
+    { ok: true, mode: 'webhook_only' },
+  )
+  assert.deepEqual(
+    await probeGitHub({ authMode: 'webhook_only', allowUnauthenticated: true }, {}),
+    { ok: true, mode: 'webhook_only' },
+  )
 })
 
 test('github plugin supports Device Flow OAuth into Vault, ETag 304 polling, PR reply, webhook HMAC, and gh CLI mode', async (t) => {
@@ -400,8 +418,39 @@ process.stdout.write(JSON.stringify({ login: 'cli-octocat' }) + '\\n')
     'gh-missing setup_required',
   )
   await waitFor(() => mgr.getStatus('gh-cli-ok').state === 'connected', 'gh-cli-ok connected')
-  await waitFor(() => mgr.getStatus('gh-wh-closed').state === 'connected', 'gh-wh-closed connected')
+  await waitFor(
+    () => mgr.getStatus('gh-wh-closed').state === 'setup_required',
+    'gh-wh-closed setup_required',
+  )
   await waitFor(() => mgr.getStatus('gh-wh-optin').state === 'connected', 'gh-wh-optin connected')
+
+  const ghMissingStatus = mgr.getStatus('gh-missing')
+  assert.doesNotMatch(ghMissingStatus.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
+
+  const ghWhClosedStatus = mgr.getStatus('gh-wh-closed')
+  assert.deepEqual(ghWhClosedStatus.remediation?.missing, ['webhookSecret'])
+  assert.doesNotMatch(ghWhClosedStatus.detail ?? '', /[\u4e00-\u9fff]/)
+  assert.doesNotMatch(ghWhClosedStatus.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
+
+  const ghWhClosedHealth = await mgr.testConnection(ghWhClosedCfg)
+  assert.equal(ghWhClosedHealth.ok, false)
+  assert.equal(ghWhClosedHealth.details?.state, 'setup_required')
+  assert.deepEqual(
+    (ghWhClosedHealth.details?.remediation as { missing?: string[] } | undefined)?.missing,
+    ['webhookSecret'],
+  )
+  assert.match(ghWhClosedHealth.summary, /webhookSecret/i)
+  assert.doesNotMatch(ghWhClosedHealth.summary, /[\u4e00-\u9fff]/)
+
+  const ghWhOptInHealth = await mgr.testConnection(ghWhOptInCfg)
+  assert.equal(ghWhOptInHealth.ok, true)
+  assert.equal(ghWhOptInHealth.details?.state, 'ok')
+  assert.doesNotMatch(ghWhOptInHealth.summary, /[\u4e00-\u9fff]/)
+
+  const ghCliHealth = await mgr.testConnection(ghCliOkCfg)
+  assert.equal(ghCliHealth.ok, true)
+  assert.doesNotMatch(ghCliHealth.summary, /[\u4e00-\u9fff]/)
+  assert.doesNotMatch(mgr.getStatus('gh-cli-ok').detail ?? '', /[\u4e00-\u9fff]/)
 
   // Mode-gated webhookTransform: gh CLI mode without secret and webhook_only without secret/opt-in return 404
   assert.equal(mgr.getStatus('gh-cli-ok').callbackUrl, undefined)

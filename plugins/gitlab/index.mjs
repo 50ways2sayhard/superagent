@@ -51,14 +51,23 @@ function installRemediation() {
     missing: ['glab'],
     installCommand: 'brew install glab',
     docUrl: 'https://gitlab.com/gitlab-org/cli',
-    summary: '未找到本机 glab 命令，请先安装或切换鉴权方式为 token / webhook_only。',
+    summary: 'Local glab CLI not found. Install glab or switch authMode to token or webhook_only.',
+  }
+}
+
+function webhookRemediation() {
+  return {
+    missing: ['webhookSecret'],
+    summary:
+      'Configure webhookSecret (or explicitly enable allowUnauthenticated) for GitLab webhook_only mode.',
   }
 }
 
 function authRemediation() {
   return {
     loginCommand: glabLoginCommand(config),
-    summary: 'GitLab 未授权或登录态已失效，请完成登录后重新检测。',
+    summary:
+      'GitLab is not authorized or credentials have expired. Sign in and retry the health check.',
   }
 }
 
@@ -127,11 +136,15 @@ async function handleStartup() {
     typeof config.authMode === 'string' && config.authMode.trim() ? config.authMode.trim() : 'glab'
   if (authMode === 'webhook_only') {
     if (hasWebhookSecret()) {
-      updateStatus('connected', '仅被动 Webhook 模式（已开启验签）')
+      updateStatus('connected', 'Webhook-only mode (token verification enabled)')
     } else if (config.allowUnauthenticated === true) {
-      updateStatus('connected', '仅被动 Webhook 模式（已显式允许未验签请求）')
+      updateStatus('connected', 'Webhook-only mode (unauthenticated requests allowed)')
     } else {
-      updateStatus('connected', '仅被动 Webhook 模式（未配置 webhookSecret，Webhook 接收默认关闭）')
+      updateStatus(
+        'setup_required',
+        'Webhook-only mode requires webhookSecret (or allowUnauthenticated: true)',
+        webhookRemediation(),
+      )
     }
     return
   }
@@ -156,8 +169,8 @@ async function handleStartup() {
   updateStatus(
     'connected',
     probe.mode === 'glab'
-      ? `本机 glab 已登录${probe.username ? ` · @${probe.username}` : ''}`
-      : `已登录${probe.username ? ` · @${probe.username}` : ''}`,
+      ? `Local glab signed in${probe.username ? ` · @${probe.username}` : ''}`
+      : `Signed in${probe.username ? ` · @${probe.username}` : ''}`,
   )
   startPollingIfConfigured()
 }
@@ -228,10 +241,25 @@ async function handleRequest(msg) {
     const probe = await probeGitLab(config, secrets, credentials)
     if (!probe.ok) {
       if (probe.setupRequired) {
+        if (probe.mode === 'webhook_only') {
+          sendResult(id, {
+            ok: false,
+            state: 'setup_required',
+            summary:
+              'GitLab webhookSecret is not configured (webhook ingestion is disabled in webhook_only mode). Set webhookSecret or enable allowUnauthenticated.',
+            remediation: webhookRemediation(),
+            details: {
+              ...probe,
+              webhookTransform: isWebhookTransformEnabled(),
+              webhookSecretConfigured: hasWebhookSecret(),
+            },
+          })
+          return
+        }
         sendResult(id, {
           ok: false,
           state: 'setup_required',
-          summary: `GitLab CLI 未安装：${probe.error || 'glab not found'}`,
+          summary: `GitLab CLI not installed: ${probe.error || 'glab not found'}`,
           remediation: installRemediation(),
           details: probe,
         })
@@ -241,7 +269,7 @@ async function handleRequest(msg) {
         sendResult(id, {
           ok: false,
           state: 'auth_required',
-          summary: `GitLab 鉴权失败：${probe.error || 'auth required'}`,
+          summary: `GitLab authentication failed: ${probe.error || 'auth required'}`,
           remediation: authRemediation(),
           details: probe,
         })
@@ -250,7 +278,7 @@ async function handleRequest(msg) {
       sendResult(id, {
         ok: false,
         state: 'error',
-        summary: `GitLab 检查失败：${probe.error || 'unknown error'}`,
+        summary: `GitLab health check failed: ${probe.error || 'unknown error'}`,
         details: probe,
       })
       return
@@ -258,11 +286,9 @@ async function handleRequest(msg) {
     const summary =
       probe.mode === 'webhook_only'
         ? hasWebhookSecret()
-          ? 'GitLab 就绪（webhook_only · 验签已开启）'
-          : config.allowUnauthenticated === true
-            ? 'GitLab 就绪（webhook_only · 已显式允许未验签请求）'
-            : 'GitLab 未配置 webhookSecret（webhook_only 模式下默认关闭 Webhook 接收，请配置 webhookSecret 或显式开启 allowUnauthenticated）'
-        : `GitLab 就绪（${probe.mode}${probe.username ? ` · @${probe.username}` : ''}）`
+          ? 'GitLab ready (webhook_only, token verification enabled)'
+          : 'GitLab ready (webhook_only, unauthenticated requests allowed)'
+        : `GitLab ready (${probe.mode}${probe.username ? ` · @${probe.username}` : ''})`
     sendResult(id, {
       ok: true,
       state: 'ok',
@@ -317,7 +343,7 @@ async function handleRequest(msg) {
       mode: 'external_cli',
       sessionId: `glab-${Date.now()}`,
       loginCommand,
-      message: '请在终端完成 glab 登录授权后点击「重新检测连接」。',
+      message: 'Complete glab authentication in your terminal, then re-test the connection.',
     })
     return
   }
@@ -326,7 +352,8 @@ async function handleRequest(msg) {
     credentials = null
     sendResult(id, {
       ok: true,
-      message: '已清除 Vault 凭据；若使用 glab CLI 模式，请按需在终端执行 glab auth logout。',
+      message:
+        'Cleared Vault credentials. If using glab CLI mode, run glab auth logout in your terminal if needed.',
     })
     return
   }

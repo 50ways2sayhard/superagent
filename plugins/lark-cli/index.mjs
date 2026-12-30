@@ -34,12 +34,14 @@ const LARK_INSTALL_REMEDIATION = {
   missing: ['lark-cli'],
   installCommand: 'brew install larksuite/tap/lark-cli',
   docUrl: 'https://open.feishu.cn',
-  summary: '未找到本机 lark-cli 命令，请先安装或修正配置中的 binary 路径。',
+  summary:
+    'Local lark-cli binary not found. Install lark-cli or update the configured binary path.',
 }
 
 const LARK_AUTH_REMEDIATION = {
   loginCommand: 'lark-cli auth login',
-  summary: '飞书机器人未授权或登录态失效，请先完成授权后重新检测。',
+  summary:
+    'Lark bot is not authorized or credentials have expired. Complete sign-in and retry the health check.',
 }
 
 function isEnoentError(err) {
@@ -162,7 +164,7 @@ function startConsumer() {
     ) {
       backoffIndex = 0
       authRequired = false
-      updateStatus('connected', '本机 lark-cli 已连接')
+      updateStatus('connected', 'Local lark-cli connected')
       return
     }
     lastErrLine = trimmed.slice(0, 400)
@@ -271,7 +273,7 @@ async function handleRequest(msg) {
         sourceName: 'lark',
         humanChannel: true,
         display: {
-          label: '飞书',
+          label: 'Lark',
           avatar: 'lucide:send',
           accentColor: '#3370FF',
         },
@@ -315,7 +317,7 @@ async function handleRequest(msg) {
         sendResult(id, {
           ok: false,
           state: 'setup_required',
-          summary: `飞书 CLI 未安装：${res.error ?? 'lark-cli not found'}`,
+          summary: `Lark CLI not installed: ${res.error ?? 'lark-cli not found'}`,
           remediation: LARK_INSTALL_REMEDIATION,
           details: res,
         })
@@ -332,7 +334,7 @@ async function handleRequest(msg) {
       sendResult(id, {
         ok: false,
         state: res.authRequired ? 'auth_required' : 'error',
-        summary: `飞书机器人校验失败：${res.error ?? 'unknown error'}`,
+        summary: `Lark bot check failed: ${res.error ?? 'unknown error'}`,
         ...(res.authRequired ? { remediation: LARK_AUTH_REMEDIATION } : {}),
         details: res,
       })
@@ -346,7 +348,7 @@ async function handleRequest(msg) {
     sendResult(id, {
       ok: true,
       state: 'ok',
-      summary: `飞书机器人就绪${label ? `（${label}）` : ''}`,
+      summary: `Lark bot ready${label ? ` (${label})` : ''}`,
       details: res,
     })
     return
@@ -376,7 +378,8 @@ async function handleRequest(msg) {
       mode: 'external_cli',
       sessionId: `lark-cli-${Date.now()}`,
       loginCommand,
-      message: '请在终端运行以上命令完成飞书授权，完成后点击「重新检测连接」。',
+      message:
+        'Run the command above in your terminal to authorize Lark, then re-test the connection.',
     })
     return
   }
@@ -384,7 +387,7 @@ async function handleRequest(msg) {
   if (method === 'auth/logout') {
     sendResult(id, {
       ok: true,
-      message: '请在终端执行 lark-cli auth logout 清除本地 CLI 登录态。',
+      message: 'Run lark-cli auth logout in your terminal to clear the local CLI session.',
     })
     return
   }

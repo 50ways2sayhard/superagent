@@ -234,6 +234,16 @@ export async function probeGitHub(config = {}, secrets = {}, credentials = null,
   const authMode =
     typeof config.authMode === 'string' && config.authMode.trim() ? config.authMode.trim() : 'gh'
   if (authMode === 'webhook_only') {
+    const hasSecret =
+      typeof secrets?.webhookSecret === 'string' && secrets.webhookSecret.trim().length > 0
+    if (!hasSecret && config.allowUnauthenticated !== true) {
+      return {
+        ok: false,
+        mode: 'webhook_only',
+        setupRequired: true,
+        error: 'webhookSecret is not configured',
+      }
+    }
     return { ok: true, mode: 'webhook_only' }
   }
   try {
@@ -498,7 +508,9 @@ export async function pollGitHubDeviceAuth(session, config = {}, fetchImpl = fet
     }
     return {
       status: 'completed',
-      message: accountLabel ? `已登录 GitHub (@${accountLabel})` : 'GitHub 授权已完成',
+      message: accountLabel
+        ? `Signed in to GitHub (@${accountLabel})`
+        : 'GitHub authorization completed',
       credentials: {
         accessToken: String(data.access_token),
         ...(typeof data.refresh_token === 'string' && data.refresh_token
@@ -517,19 +529,26 @@ export async function pollGitHubDeviceAuth(session, config = {}, fetchImpl = fet
     return {
       status: 'pending',
       intervalSec: session.intervalSec,
-      message: '等待用户在 GitHub 确认授权',
+      message: 'Waiting for GitHub authorization confirmation',
     }
   }
   if (errCode === 'slow_down') {
     const nextInterval = (session.intervalSec || 5) + 5
     session.intervalSec = nextInterval
-    return { status: 'pending', intervalSec: nextInterval, message: '请求过快，已降低轮询频率' }
+    return {
+      status: 'pending',
+      intervalSec: nextInterval,
+      message: 'Polling too fast; backing off polling interval',
+    }
   }
   if (errCode === 'expired_token') {
-    return { status: 'expired', message: String(data?.error_description || '设备码已过期') }
+    return { status: 'expired', message: String(data?.error_description || 'Device code expired') }
   }
   if (errCode === 'access_denied') {
-    return { status: 'denied', message: String(data?.error_description || '用户已拒绝授权') }
+    return {
+      status: 'denied',
+      message: String(data?.error_description || 'Authorization denied by user'),
+    }
   }
   return {
     status: 'error',

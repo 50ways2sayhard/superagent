@@ -8,6 +8,7 @@ import {
   normalizeGitLabWebhook,
   normalizeHost,
   parseWatchedMrRef,
+  probeGitLab,
   // @ts-expect-error standalone zero-dep ESM plugin module without generated .d.mts
 } from '../../plugins/gitlab/gitlab.mjs'
 import { PluginDriverManager } from '../../src/adapters/sources/plugin/driver.ts'
@@ -196,6 +197,23 @@ test('gitlab helper normalizes hosts, MR refs, and webhooks (token check, MR mer
   assert.equal(pipeRes.notices.length, 0)
 })
 
+test('probeGitLab requires webhookSecret or allowUnauthenticated in webhook_only mode', async () => {
+  assert.deepEqual(await probeGitLab({ authMode: 'webhook_only' }, {}), {
+    ok: false,
+    mode: 'webhook_only',
+    setupRequired: true,
+    error: 'webhookSecret is not configured',
+  })
+  assert.deepEqual(
+    await probeGitLab({ authMode: 'webhook_only' }, { webhookSecret: 'wh-secret' }),
+    { ok: true, mode: 'webhook_only' },
+  )
+  assert.deepEqual(
+    await probeGitLab({ authMode: 'webhook_only', allowUnauthenticated: true }, {}),
+    { ok: true, mode: 'webhook_only' },
+  )
+})
+
 test('gitlab plugin handles missing glab, auth_required, polling transitions, MR reply, webhook, and artifactPatterns', async (t) => {
   const dir = tempDir('sa-gitlab-drv-')
   const stateFile = join(dir, 'state.json')
@@ -250,6 +268,7 @@ test('gitlab plugin handles missing glab, auth_required, polling transitions, MR
     'gl-missing setup_required',
   )
   assert.match(mgr.getStatus('gl-missing').remediation?.installCommand ?? '', /brew install glab/)
+  assert.doesNotMatch(mgr.getStatus('gl-missing').remediation?.summary ?? '', /[\u4e00-\u9fff]/)
 
   // 2) Authenticated glab -> connected + baseline silent -> poll detects merge & @mention note + reply + webhook + artifactPatterns
   const glCfg = validateIntegrationConfig({
@@ -282,6 +301,8 @@ test('gitlab plugin handles missing glab, auth_required, polling transitions, MR
   assert.equal(authBegin.ok, true)
   assert.equal(authBegin.mode, 'external_cli')
   assert.match(authBegin.loginCommand ?? '', /glab auth login --hostname git\.example\.com/)
+  assert.doesNotMatch(authBegin.message ?? '', /[\u4e00-\u9fff]/)
+  assert.doesNotMatch(mgr.getStatus('gl-live').detail ?? '', /[\u4e00-\u9fff]/)
 
   // Wait until at least two notes polls run so poll #1 is guaranteed to have
   // finished seeding the baseline before we mutate state.json (prevents load flakiness).
@@ -399,8 +420,31 @@ test('gitlab plugin handles missing glab, auth_required, polling transitions, MR
     () => mgr.getStatus('gl-unauth').state === 'auth_required',
     'gl-unauth auth_required',
   )
-  await waitFor(() => mgr.getStatus('gl-wh-closed').state === 'connected', 'gl-wh-closed connected')
+  await waitFor(
+    () => mgr.getStatus('gl-wh-closed').state === 'setup_required',
+    'gl-wh-closed setup_required',
+  )
   await waitFor(() => mgr.getStatus('gl-wh-optin').state === 'connected', 'gl-wh-optin connected')
+
+  const glWhClosedStatus = mgr.getStatus('gl-wh-closed')
+  assert.deepEqual(glWhClosedStatus.remediation?.missing, ['webhookSecret'])
+  assert.doesNotMatch(glWhClosedStatus.detail ?? '', /[\u4e00-\u9fff]/)
+  assert.doesNotMatch(glWhClosedStatus.remediation?.summary ?? '', /[\u4e00-\u9fff]/)
+
+  const glWhClosedHealth = await mgr.testConnection(glWhClosedCfg)
+  assert.equal(glWhClosedHealth.ok, false)
+  assert.equal(glWhClosedHealth.details?.state, 'setup_required')
+  assert.deepEqual(
+    (glWhClosedHealth.details?.remediation as { missing?: string[] } | undefined)?.missing,
+    ['webhookSecret'],
+  )
+  assert.match(glWhClosedHealth.summary, /webhookSecret/i)
+  assert.doesNotMatch(glWhClosedHealth.summary, /[\u4e00-\u9fff]/)
+
+  const glWhOptInHealth = await mgr.testConnection(glWhOptInCfg)
+  assert.equal(glWhOptInHealth.ok, true)
+  assert.equal(glWhOptInHealth.details?.state, 'ok')
+  assert.doesNotMatch(glWhOptInHealth.summary, /[\u4e00-\u9fff]/)
 
   assert.equal(mgr.getStatus('gl-unauth').callbackUrl, undefined)
   const glUnauthWh = await mgr.handleWebhook(glUnauthCfg, {
