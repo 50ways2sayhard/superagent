@@ -12,6 +12,7 @@ import {
   formatApiError,
   resolveConfig,
 } from './client.ts'
+import { PromptInterruptedError } from './confirm.ts'
 import { print } from './format.ts'
 import { USAGE, USAGE_ALL, commandUsage, parse, peekCommand, type Opts } from './options.ts'
 import {
@@ -198,16 +199,20 @@ try {
     process.exitCode = await main(positionals, o)
   }
 } catch (e) {
-  if (jsonMode) {
-    print(formatJsonError(e, activeCmd, activeSubcmd))
-  } else if (e instanceof UsageError) {
-    console.error(`${e.message}\n\n${activeCmd ? commandUsage(activeCmd, activeSubcmd) : USAGE}`)
-  } else if (e instanceof ApiError) {
-    console.error(formatApiError(e))
+  if (e instanceof PromptInterruptedError) {
+    process.exitCode = e.exitCode
   } else {
-    console.error(e instanceof Error ? e.message : String(e))
+    if (jsonMode) {
+      print(formatJsonError(e, activeCmd, activeSubcmd))
+    } else if (e instanceof UsageError) {
+      console.error(`${e.message}\n\n${activeCmd ? commandUsage(activeCmd, activeSubcmd) : USAGE}`)
+    } else if (e instanceof ApiError) {
+      console.error(formatApiError(e))
+    } else {
+      console.error(e instanceof Error ? e.message : String(e))
+    }
+    process.exitCode = e instanceof UsageError ? 64 : e instanceof HubUnreachable ? 2 : 1
   }
-  process.exitCode = e instanceof UsageError ? 64 : e instanceof HubUnreachable ? 2 : 1
 }
 
 async function main([cmd, ...rest]: string[], o: Opts): Promise<number> {

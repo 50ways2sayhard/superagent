@@ -5,6 +5,7 @@ import { parse } from 'yaml'
 import { expandHome } from '../../../src/config/path.ts'
 import { parseRules } from '../../../src/protocol/rules.ts'
 import { type Client, UsageError } from '../client.ts'
+import { confirmAction } from '../confirm.ts'
 import { duration, elapsed, formatCost, line, notFound, print } from '../format.ts'
 import type { Opts } from '../options.ts'
 
@@ -297,8 +298,16 @@ export async function projects(api: Client, o: Opts, rest: string[] = []): Promi
   if (sub === 'remove') {
     const target = args[0]?.trim()
     if (!target || args.length > 1) {
-      throw new UsageError('superagent projects remove <name|id> [--json]')
+      throw new UsageError('superagent projects remove <name|id> [--yes] [--json]')
     }
+    const confirmed = await confirmAction({
+      yes: o.yes,
+      json: o.json,
+      prompt: `Remove project "${target}"?`,
+      nonInteractiveMessage: `Refusing to remove project "${target}" without confirmation; re-run with --yes to proceed.`,
+      jsonData: { project: target },
+    })
+    if (!confirmed) return 1
     const res = await api.call<{ projects: unknown[] }>('projects/save', { delete: target })
     if (o.json) {
       return print({ ok: true, removed: target, projects: res.projects })
@@ -426,8 +435,18 @@ export async function roles(api: Client, o: Opts, rest: string[] = []): Promise<
   if (sub === 'remove') {
     const target = args[0]?.trim()
     if (!target || args.length > 1) {
-      throw new UsageError('superagent roles remove <name> [--force] [--json]')
+      throw new UsageError('superagent roles remove <name> [--force] [--yes] [--json]')
     }
+    const confirmed = await confirmAction({
+      yes: o.yes,
+      json: o.json,
+      prompt: o.force
+        ? `Force-remove role "${target}" (even if referenced by active tickets)?`
+        : `Remove role "${target}"?`,
+      nonInteractiveMessage: `Refusing to remove role "${target}" without confirmation; re-run with --yes to proceed.`,
+      jsonData: { role: target, ...(o.force ? { force: true } : {}) },
+    })
+    if (!confirmed) return 1
     const res = await api.call<{ roles: unknown[]; clearedProjectOwners?: string[] }>(
       'roles/save',
       {

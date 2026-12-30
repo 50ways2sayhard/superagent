@@ -403,12 +403,6 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         group: 'Lifecycle',
         description: 'Skip interactive confirmation prompt',
       },
-      force: {
-        type: 'boolean',
-        default: false,
-        group: 'Lifecycle',
-        description: 'Force close without interactive confirmation',
-      },
       fresh: {
         type: 'boolean',
         default: false,
@@ -457,13 +451,13 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       stop: {
         summary: 'Stop active work on a ticket without closing it',
         args: '<ticket>',
-        optionNames: ['reason'],
-        examples: ['superagent ticket stop T-1234abcd --reason "changing approach"'],
+        optionNames: ['reason', 'yes'],
+        examples: ['superagent ticket stop T-1234abcd --reason "changing approach" --yes'],
       },
       close: {
         summary: 'End a ticket and stop its active work',
         args: '<ticket>',
-        optionNames: ['reason', 'yes', 'force'],
+        optionNames: ['reason', 'yes'],
         examples: ['superagent ticket close T-1234abcd --reason "superseded" --yes'],
       },
       archive: {
@@ -484,7 +478,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       rewind: {
         summary: 'Restore a ticket Git workspace to a prior turn checkpoint',
         args: '<ticket> [checkpointId]',
-        optionNames: ['yes', 'force'],
+        optionNames: ['yes'],
         examples: [
           'superagent ticket rewind T-1234abcd',
           'superagent ticket rewind T-1234abcd cp_123456 --yes',
@@ -549,11 +543,6 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         short: 'y',
         default: false,
         description: 'Skip interactive confirmation prompt when uncommitted changes exist',
-      },
-      force: {
-        type: 'boolean',
-        default: false,
-        description: 'Force rewind without interactive confirmation',
       },
     },
     examples: ['superagent rewind T-1234abcd', 'superagent rewind T-1234abcd cp_123456 --yes'],
@@ -643,7 +632,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         short: 'y',
         default: false,
         group: 'Lifecycle',
-        description: 'Skip interactive confirmation prompt when deleting a plan',
+        description: 'Skip interactive confirmation prompt',
       },
       force: {
         type: 'boolean',
@@ -707,8 +696,8 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       cancel: {
         summary: 'Cancel a plan and optionally stop its running tickets',
         args: '<id|slug>',
-        optionNames: ['reason', 'stop-running'],
-        examples: ['superagent plan cancel 12 --reason "superseded" --stop-running'],
+        optionNames: ['reason', 'stop-running', 'yes'],
+        examples: ['superagent plan cancel 12 --reason "superseded" --stop-running --yes'],
       },
       archive: {
         summary: 'Archive a plan to hide it from default listings',
@@ -978,8 +967,14 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<why>',
         description: 'Optional reason recorded when stopping work',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        description: 'Skip interactive confirmation prompt',
+      },
     },
-    examples: ['superagent stop T-1234abcd --reason "changing approach"'],
+    examples: ['superagent stop T-1234abcd --reason "changing approach" --yes'],
   },
   close: {
     summary: 'End a ticket and stop its active work (alias for `ticket close`)',
@@ -997,11 +992,6 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         short: 'y',
         default: false,
         description: 'Skip interactive confirmation prompt',
-      },
-      force: {
-        type: 'boolean',
-        default: false,
-        description: 'Force close without interactive confirmation',
       },
     },
     examples: ['superagent close T-1234abcd --reason "superseded" --yes'],
@@ -1204,6 +1194,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         valueHint: '<text>',
         description: 'Short description of the project',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        description: 'Skip interactive confirmation prompt',
+      },
     },
     defaultSubcommand: 'list',
     subcommands: {
@@ -1225,8 +1221,8 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       remove: {
         summary: 'Remove a configured project by name or ID (admin)',
         args: '<name|id>',
-        optionNames: [],
-        examples: ['superagent projects remove backend'],
+        optionNames: ['yes'],
+        examples: ['superagent projects remove backend --yes'],
       },
     },
     examples: [
@@ -1282,6 +1278,12 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         default: false,
         description: 'Force removing a role even if referenced by open tickets',
       },
+      yes: {
+        type: 'boolean',
+        short: 'y',
+        default: false,
+        description: 'Skip interactive confirmation prompt',
+      },
     },
     subcommands: {
       list: {
@@ -1309,8 +1311,11 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       remove: {
         summary: 'Remove a configured role by name (admin)',
         args: '<name>',
-        optionNames: ['force'],
-        examples: ['superagent roles remove reviewer', 'superagent roles remove reviewer --force'],
+        optionNames: ['force', 'yes'],
+        examples: [
+          'superagent roles remove reviewer --yes',
+          'superagent roles remove reviewer --force --yes',
+        ],
       },
     },
     examples: [
@@ -1745,8 +1750,8 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       remove: {
         summary: 'Uninstall a plugin',
         args: '<id>',
-        optionNames: ['local', 'dir', 'force'],
-        examples: ['superagent plugin remove github'],
+        optionNames: ['local', 'dir', 'force', 'yes'],
+        examples: ['superagent plugin remove github --yes'],
       },
       reload: {
         summary: 'Hot-reload a plugin on the running Hub',
@@ -2275,11 +2280,6 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
         short: 'y',
         default: false,
         description: 'Skip interactive confirmation prompt',
-      },
-      force: {
-        type: 'boolean',
-        default: false,
-        description: 'Force pause without interactive confirmation',
       },
     },
     examples: ['superagent pause --reason "maintenance" --yes'],

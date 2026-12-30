@@ -314,7 +314,7 @@ capabilities:
     assert.equal(setupRes.code, 0, setupRes.stderr)
 
     // Remove linked plugin leaves dev source directory untouched
-    const rm = await runCli(['plugin', 'remove', 'link-plug', '--dir', hubDir, '--json'])
+    const rm = await runCli(['plugin', 'remove', 'link-plug', '--dir', hubDir, '--yes', '--json'])
     assert.equal(rm.code, 0, rm.stderr)
     assert.equal(existsSync(join(hubDir, 'plugins', 'link-plug')), false)
     assert.equal(existsSync(join(devDir, 'plugin.yaml')), true)
