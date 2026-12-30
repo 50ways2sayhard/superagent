@@ -1704,7 +1704,7 @@ test('tickets({ phase: "working", limit: 10 }) and tickets({ project: "project-0
     // activity, journal, and usage aggregations must be scoped with ticket_id IN (...)
     for (const table of ['activity', 'journal']) {
       const tableSqls = workingRun.sqls.filter((s) =>
-        new RegExp(`\\bFROM\\s+${table}\\b`, 'i').test(s),
+        new RegExp(`\\b(?:FROM|JOIN)\\s+${table}\\b`, 'i').test(s),
       )
       assert.ok(tableSqls.length > 0, `expected queries on ${table}`)
       assert.ok(
@@ -1723,7 +1723,7 @@ test('tickets({ phase: "working", limit: 10 }) and tickets({ project: "project-0
       !projectRun.sqls.some((s) => /FROM hub_state WHERE key LIKE/i.test(s)),
       `expected scoped hub_state lookup for project filter`,
     )
-    const activitySqls = projectRun.sqls.filter((s) => /\bFROM\s+activity\b/i.test(s))
+    const activitySqls = projectRun.sqls.filter((s) => /\b(?:FROM|JOIN)\s+activity\b/i.test(s))
     assert.ok(
       activitySqls.length > 0 && activitySqls.every((s) => /ticket_id\s+IN\s*\(/i.test(s)),
       `expected scoped activity query for project filter, got: ${activitySqls.join(' ; ')}`,
