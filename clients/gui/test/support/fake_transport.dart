@@ -1669,6 +1669,52 @@ class FakeTransport implements SuperAgentTransport {
     );
   }
 
+  GithubRepoListView githubReposResult = const GithubRepoListView(
+    ghAvailable: true,
+    ghAuthenticated: true,
+    repos: [],
+  );
+  Future<GithubRepoListView> Function({String? query, int limit})?
+  onListGithubRepos;
+
+  @override
+  Future<GithubRepoListView> listGithubRepos({
+    String? query,
+    int limit = 30,
+  }) async {
+    calls.add('listGithubRepos:${query ?? ''}:$limit');
+    if (onListGithubRepos != null) {
+      return onListGithubRepos!(query: query, limit: limit);
+    }
+    final q = (query ?? '').trim().toLowerCase();
+    if (q.isEmpty || !githubReposResult.ghReady) {
+      return GithubRepoListView(
+        ghAvailable: githubReposResult.ghAvailable,
+        ghAuthenticated: githubReposResult.ghAuthenticated,
+        ghNotice: githubReposResult.ghNotice,
+        truncated:
+            githubReposResult.truncated ||
+            githubReposResult.repos.length > limit,
+        repos: githubReposResult.repos.take(limit).toList(),
+      );
+    }
+    final matched = githubReposResult.repos
+        .where(
+          (r) =>
+              r.nameWithOwner.toLowerCase().contains(q) ||
+              r.name.toLowerCase().contains(q) ||
+              (r.description?.toLowerCase().contains(q) ?? false),
+        )
+        .toList();
+    return GithubRepoListView(
+      ghAvailable: githubReposResult.ghAvailable,
+      ghAuthenticated: githubReposResult.ghAuthenticated,
+      ghNotice: githubReposResult.ghNotice,
+      truncated: githubReposResult.truncated || matched.length > limit,
+      repos: matched.take(limit).toList(),
+    );
+  }
+
   @override
   Future<PrCreateResultView> prCreate({
     required String path,

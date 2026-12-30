@@ -85,6 +85,7 @@ abstract interface class WorkspaceFsRepository {
     String method = 'squash',
     bool deleteBranch = false,
   });
+  Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30});
 }
 
 class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
@@ -253,4 +254,8 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
     method: method,
     deleteBranch: deleteBranch,
   );
+
+  @override
+  Future<GithubRepoListView> listGithubRepos({String? query, int limit = 30}) =>
+      _transport.listGithubRepos(query: query, limit: limit);
 }
