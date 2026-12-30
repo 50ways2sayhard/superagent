@@ -29,8 +29,8 @@ test(
       SA_TOKEN: /--token (\S+)/.exec(added.out)![1],
     }
 
-    const refused = await sa(['pause'], bob)
-    const paused = await sa(['pause', '--reason', 'upgrading the runner'], m.env)
+    const refused = await sa(['pause', '--yes'], bob)
+    const paused = await sa(['pause', '--yes', '--reason', 'upgrading the runner'], m.env)
     const asked = await sa(['ask', 'write hello.py'], m.env)
     await new Promise((r) => setTimeout(r, 2500))
     const whilePaused = await sa(['status'], m.env)
@@ -84,7 +84,7 @@ test(
       async () => agentCalls(m).length >= 2,
       () => `both cron rules to run:\n${hub.log()}`,
     )
-    await sa(['pause'], m.env)
+    await sa(['pause', '--yes'], m.env)
 
     const u = await sa(['usage'], m.env)
     assert.equal(u.code, 0, u.err)
