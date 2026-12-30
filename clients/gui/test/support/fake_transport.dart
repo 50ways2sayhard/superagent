@@ -1437,6 +1437,66 @@ class FakeTransport implements SuperAgentTransport {
     throw const SuperAgentApiException(400, 'file not found');
   }
 
+  Future<FsFileWriteResultView> Function(
+    String path,
+    String content,
+    int expectedMtimeMs,
+    bool force,
+  )?
+  onWriteFile;
+  final List<({String path, String content, int expectedMtimeMs, bool force})>
+  writeFileCalls = [];
+
+  @override
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  }) async {
+    calls.add('writeFile:$path');
+    writeFileCalls.add((
+      path: path,
+      content: content,
+      expectedMtimeMs: expectedMtimeMs,
+      force: force,
+    ));
+    if (onWriteFile != null) {
+      return onWriteFile!(path, content, expectedMtimeMs, force);
+    }
+    final existing = filePreviews[path];
+    if (existing != null && !force && existing.mtimeMs != expectedMtimeMs) {
+      throw SuperAgentApiException(
+        409,
+        'file has been modified on disk since last read',
+        {
+          'code': 'FILE_CONFLICT',
+          'currentMtimeMs': existing.mtimeMs,
+          'currentSizeBytes': existing.sizeBytes,
+        },
+      );
+    }
+    final nextMtime = (existing?.mtimeMs ?? expectedMtimeMs) + 1000;
+    final nextSize = utf8.encode(content).length;
+    final name = existing?.name ?? path.split('/').last;
+    filePreviews[path] = FsFilePreviewView(
+      path: path,
+      name: name,
+      sizeBytes: nextSize,
+      mtimeMs: nextMtime,
+      kind: 'text',
+      encoding: 'utf8',
+      content: content,
+      truncated: false,
+    );
+    return FsFileWriteResultView(
+      path: path,
+      name: name,
+      sizeBytes: nextSize,
+      mtimeMs: nextMtime,
+    );
+  }
+
   final Map<String, GitStatusView> gitStatuses = {};
   final Map<String, GitFileDiffView> gitDiffs = {};
   final Map<String, GitRefsView> gitRefsMap = {};

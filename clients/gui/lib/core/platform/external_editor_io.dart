@@ -61,3 +61,31 @@ Future<bool> openPathInExternalEditor(String path) async {
   }
   return false;
 }
+
+Future<bool> revealPathInFileManager(String path) async {
+  final target = path.trim();
+  if (target.isEmpty || !isExternalEditorSupported) return false;
+
+  if (Platform.isMacOS) {
+    return _tryStart('open', ['-R', target]);
+  }
+  if (Platform.isWindows) {
+    return _tryStart('explorer', ['/select,$target']);
+  }
+  if (Platform.isLinux) {
+    final uri = Uri.file(target).toString();
+    final dbusOk = await _tryStart('dbus-send', [
+      '--session',
+      '--dest=org.freedesktop.FileManager1',
+      '--type=method_call',
+      '/org/freedesktop/FileManager1',
+      'org.freedesktop.FileManager1.ShowItems',
+      'array:string:$uri',
+      'string:',
+    ]);
+    if (dbusOk) return true;
+    final parent = File(target).parent.path;
+    return _tryStart('xdg-open', [parent]);
+  }
+  return false;
+}

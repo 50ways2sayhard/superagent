@@ -347,4 +347,249 @@ void main() {
     expect(cubit.state.searchError!.isPolicyBlocked, isTrue);
     expect(cubit.state.searchError!.message, contains('仅管理员可访问'));
   });
+
+  group('inline file editing', () {
+    FakeWorkspaceFsRepository buildFs() {
+      final fs = FakeWorkspaceFsRepository();
+      fs.fsListings['/repo/app'] = const FsListingView(
+        path: '/repo/app',
+        home: '/repo',
+        parent: '/repo',
+        entries: [
+          FsEntryView(
+            name: 'README.md',
+            path: '/repo/app/README.md',
+            kind: 'file',
+            sizeBytes: 12,
+          ),
+        ],
+      );
+      fs.filePreviews['/repo/app/README.md'] = const FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        sizeBytes: 12,
+        mtimeMs: 1000,
+        kind: 'text',
+        encoding: 'utf8',
+        content: '# Original\n',
+        truncated: false,
+      );
+      return fs;
+    }
+
+    test('enterEditMode, updateDraft, saveDraft updates preview metadata and clears dirty', () async {
+      final fs = buildFs();
+      final cubit = FileBrowserCubit(
+        fsRepository: fs,
+        autoSaveDebounceDuration: const Duration(milliseconds: 20),
+      );
+      addTearDown(cubit.close);
+
+      cubit.initialize(
+        initialRoot: '/repo/app',
+        isAdmin: false,
+        localProjects: const [
+          ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+        ],
+      );
+      await pumpEventQueue();
+      await cubit.loadPreview('/repo/app/README.md');
+
+      expect(cubit.state.canEdit, isTrue);
+      expect(cubit.state.isEditing, isFalse);
+      expect(cubit.state.isDirty, isFalse);
+
+      cubit.enterEditMode();
+      expect(cubit.state.isEditing, isTrue);
+      expect(cubit.state.isDirty, isFalse);
+
+      cubit.updateDraft('# Updated README\n');
+      expect(cubit.state.isDirty, isTrue);
+      expect(cubit.state.draftContent, '# Updated README\n');
+
+      final ok = await cubit.saveDraft();
+      expect(ok, isTrue);
+      expect(cubit.state.isDirty, isFalse);
+      expect(cubit.state.hasConflict, isFalse);
+      expect(cubit.state.saveError, isNull);
+      expect(cubit.state.preview?.content, '# Updated README\n');
+      expect(fs.writeFileCalls.single.content, '# Updated README\n');
+      expect(fs.writeFileCalls.single.expectedMtimeMs, 1000);
+      expect(fs.writeFileCalls.single.force, isFalse);
+    });
+
+    test('setAutoSave(true) debounces writes automatically', () async {
+      final fs = buildFs();
+      final cubit = FileBrowserCubit(
+        fsRepository: fs,
+        autoSaveDebounceDuration: const Duration(milliseconds: 20),
+      );
+      addTearDown(cubit.close);
+
+      cubit.initialize(
+        initialRoot: '/repo/app',
+        isAdmin: false,
+        localProjects: const [
+          ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+        ],
+      );
+      await pumpEventQueue();
+      await cubit.loadPreview('/repo/app/README.md');
+
+      cubit.enterEditMode();
+      cubit.setAutoSave(true);
+      cubit.updateDraft('auto-saved draft');
+      expect(cubit.state.isDirty, isTrue);
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(cubit.state.isDirty, isFalse);
+      expect(fs.writeFileCalls.last.content, 'auto-saved draft');
+    });
+
+    test('409 FILE_CONFLICT sets hasConflict and supports force overwrite or reloadFromDisk', () async {
+      final fs = buildFs();
+      final cubit = FileBrowserCubit(
+        fsRepository: fs,
+        autoSaveDebounceDuration: const Duration(milliseconds: 20),
+      );
+      addTearDown(cubit.close);
+
+      cubit.initialize(
+        initialRoot: '/repo/app',
+        isAdmin: false,
+        localProjects: const [
+          ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+        ],
+      );
+      await pumpEventQueue();
+      await cubit.loadPreview('/repo/app/README.md');
+
+      cubit.enterEditMode();
+      cubit.updateDraft('local conflicting change');
+
+      // Simulate external disk modification by updating stored mtime.
+      fs.filePreviews['/repo/app/README.md'] = const FsFilePreviewView(
+        path: '/repo/app/README.md',
+        name: 'README.md',
+        sizeBytes: 15,
+        mtimeMs: 9999,
+        kind: 'text',
+        encoding: 'utf8',
+        content: 'disk version\n',
+        truncated: false,
+      );
+
+      final firstSave = await cubit.saveDraft();
+      expect(firstSave, isFalse);
+      expect(cubit.state.hasConflict, isTrue);
+      expect(cubit.state.isDirty, isTrue);
+
+      // Force overwrite resolves conflict.
+      final forcedSave = await cubit.saveDraft(force: true);
+      expect(forcedSave, isTrue);
+      expect(cubit.state.hasConflict, isFalse);
+      expect(cubit.state.isDirty, isFalse);
+      expect(fs.writeFileCalls.last.force, isTrue);
+      expect(fs.writeFileCalls.last.content, 'local conflicting change');
+
+      // Reload from disk refreshes preview and clears conflict/draft.
+      cubit.updateDraft('discardable');
+      final reloaded = await cubit.reloadFromDisk();
+      expect(reloaded, isNotNull);
+      expect(cubit.state.hasConflict, isFalse);
+      expect(cubit.state.isDirty, isFalse);
+      expect(cubit.state.preview?.content, 'local conflicting change');
+    });
+
+    test(
+      '403 SENSITIVE_FILE_BLOCKED surfaces saveError and keeps draft',
+      () async {
+        final fs = buildFs();
+        final cubit = FileBrowserCubit(fsRepository: fs);
+        addTearDown(cubit.close);
+
+        cubit.initialize(
+          initialRoot: '/repo/app',
+          isAdmin: false,
+          localProjects: const [
+            ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+          ],
+        );
+        await pumpEventQueue();
+        await cubit.loadPreview('/repo/app/README.md');
+
+        cubit.enterEditMode();
+        cubit.updateDraft('secret change');
+        fs.nextError = const SuperAgentApiException(
+          403,
+          'writing to sensitive or credential files is blocked',
+          {'code': 'SENSITIVE_FILE_BLOCKED'},
+        );
+
+        final ok = await cubit.saveDraft();
+        expect(ok, isFalse);
+        expect(cubit.state.hasConflict, isFalse);
+        expect(cubit.state.saveError, isNotNull);
+        expect(cubit.state.saveError!.code, 'SENSITIVE_FILE_BLOCKED');
+        expect(cubit.state.saveError!.message, contains('敏感'));
+        expect(cubit.state.isDirty, isTrue);
+      },
+    );
+
+    test(
+      'canEdit is false for truncated, binary, and image previews',
+      () async {
+        final fs = buildFs();
+        fs.filePreviews['/repo/app/big.txt'] = const FsFilePreviewView(
+          path: '/repo/app/big.txt',
+          name: 'big.txt',
+          kind: 'text',
+          encoding: 'utf8',
+          sizeBytes: 600000,
+          mtimeMs: 1000,
+          truncated: true,
+          content: 'partial',
+        );
+        fs.filePreviews['/repo/app/bin.dat'] = const FsFilePreviewView(
+          path: '/repo/app/bin.dat',
+          name: 'bin.dat',
+          kind: 'binary',
+          sizeBytes: 128,
+          mtimeMs: 1000,
+          truncated: false,
+        );
+        fs.filePreviews['/repo/app/pic.png'] = const FsFilePreviewView(
+          path: '/repo/app/pic.png',
+          name: 'pic.png',
+          kind: 'image',
+          sizeBytes: 1024,
+          mtimeMs: 1000,
+          truncated: false,
+          mime: 'image/png',
+        );
+        final cubit = FileBrowserCubit(fsRepository: fs);
+        addTearDown(cubit.close);
+
+        cubit.initialize(
+          initialRoot: '/repo/app',
+          isAdmin: false,
+          localProjects: const [
+            ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+          ],
+        );
+        await pumpEventQueue();
+
+        await cubit.loadPreview('/repo/app/big.txt');
+        expect(cubit.state.canEdit, isFalse);
+        cubit.enterEditMode();
+        expect(cubit.state.isEditing, isFalse);
+
+        await cubit.loadPreview('/repo/app/bin.dat');
+        expect(cubit.state.canEdit, isFalse);
+
+        await cubit.loadPreview('/repo/app/pic.png');
+        expect(cubit.state.canEdit, isFalse);
+      },
+    );
+  });
 }

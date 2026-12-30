@@ -17,6 +17,12 @@ abstract interface class WorkspaceFsRepository {
     int limit = 20,
   });
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes});
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  });
   Future<GitRefsView> gitRefs({
     required String path,
     String? query,
@@ -121,6 +127,19 @@ class TransportWorkspaceFsRepository implements WorkspaceFsRepository {
   @override
   Future<FsFilePreviewView> readFile({required String path, int? maxBytes}) =>
       _transport.readFile(path: path, maxBytes: maxBytes);
+
+  @override
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  }) => _transport.writeFile(
+    path: path,
+    content: content,
+    expectedMtimeMs: expectedMtimeMs,
+    force: force,
+  );
 
   @override
   Future<GitRefsView> gitRefs({

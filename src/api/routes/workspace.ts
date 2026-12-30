@@ -16,6 +16,7 @@ import {
   searchFiles,
   stageGitFiles,
   unstageGitFiles,
+  writeFileContent,
 } from '../fs-browse.ts'
 import { fail, type ClientApiDeps, type RouteDef } from './types.ts'
 
@@ -112,6 +113,26 @@ export const workspaceRoutes: Record<string, RouteDef> = {
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
         : out
+    },
+  },
+  'fs/write': {
+    run: async (d, user, b) => {
+      const out = await writeFileContent({
+        path: typeof b?.path === 'string' ? b.path : undefined,
+        content: b?.content,
+        expectedMtimeMs: typeof b?.expectedMtimeMs === 'number' ? b.expectedMtimeMs : undefined,
+        force: b?.force === true,
+        projects: d.projects ?? [],
+        allowHostPaths: user.admin,
+      })
+      if ('error' in out) {
+        const extra: Record<string, unknown> = {}
+        if (out.code) extra.code = out.code
+        if (out.currentMtimeMs !== undefined) extra.currentMtimeMs = out.currentMtimeMs
+        if (out.currentSizeBytes !== undefined) extra.currentSizeBytes = out.currentSizeBytes
+        return fail(out.status, out.error, Object.keys(extra).length ? extra : undefined)
+      }
+      return out
     },
   },
   'fs/search': {

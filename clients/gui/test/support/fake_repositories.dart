@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -18,6 +19,15 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
 
   final List<({String? path, bool showHidden})> listFsEntriesCalls = [];
   final List<({String path, int? maxBytes})> readFileCalls = [];
+  final List<({String path, String content, int expectedMtimeMs, bool force})>
+  writeFileCalls = [];
+  Future<FsFileWriteResultView> Function(
+    String path,
+    String content,
+    int expectedMtimeMs,
+    bool force,
+  )?
+  onWriteFile;
   final List<({String? project, String? path, String? query, int limit})>
   searchFilesCalls = [];
 
@@ -90,6 +100,56 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
       throw const SuperAgentApiException(404, 'file not found');
     }
     return found;
+  }
+
+  @override
+  Future<FsFileWriteResultView> writeFile({
+    required String path,
+    required String content,
+    required int expectedMtimeMs,
+    bool force = false,
+  }) async {
+    writeFileCalls.add((
+      path: path,
+      content: content,
+      expectedMtimeMs: expectedMtimeMs,
+      force: force,
+    ));
+    if (nextError != null) throw nextError!;
+    if (onWriteFile != null) {
+      return onWriteFile!(path, content, expectedMtimeMs, force);
+    }
+    final existing = filePreviews[path];
+    if (existing != null && !force && existing.mtimeMs != expectedMtimeMs) {
+      throw SuperAgentApiException(
+        409,
+        'file has been modified on disk since last read',
+        {
+          'code': 'FILE_CONFLICT',
+          'currentMtimeMs': existing.mtimeMs,
+          'currentSizeBytes': existing.sizeBytes,
+        },
+      );
+    }
+    final nextMtime = (existing?.mtimeMs ?? expectedMtimeMs) + 1000;
+    final nextSize = utf8.encode(content).length;
+    final name = existing?.name ?? path.split('/').last;
+    filePreviews[path] = FsFilePreviewView(
+      path: path,
+      name: name,
+      sizeBytes: nextSize,
+      mtimeMs: nextMtime,
+      kind: 'text',
+      encoding: 'utf8',
+      content: content,
+      truncated: false,
+    );
+    return FsFileWriteResultView(
+      path: path,
+      name: name,
+      sizeBytes: nextSize,
+      mtimeMs: nextMtime,
+    );
   }
 
   final Map<String, GitStatusView> gitStatuses = {};
