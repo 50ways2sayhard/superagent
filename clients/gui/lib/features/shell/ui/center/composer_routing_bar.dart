@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/ui_labels.dart';
 import 'project_mention.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/role_avatar.dart';
@@ -88,7 +89,7 @@ ComposerRoutingPrediction predictComposerResponder({
     return ComposerRoutingPrediction(
       roleName: fallback,
       projectName: projectName,
-      label: '默认由 $fallback 或总控分派',
+      label: composerDefaultOrMainSessionRouteLabel(fallback),
       isExplicitRole: false,
     );
   }
@@ -96,7 +97,7 @@ ComposerRoutingPrediction predictComposerResponder({
   return ComposerRoutingPrediction(
     roleName: null,
     projectName: projectName,
-    label: '将由总控自动分派',
+    label: composerAutoMainSessionRouteLabel,
     isExplicitRole: false,
   );
 }
