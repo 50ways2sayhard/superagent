@@ -24,6 +24,7 @@ import 'min_target_box.dart';
 class FocusableInteractiveControl extends StatefulWidget {
   final VoidCallback? onTap;
   final bool enabled;
+  final bool focusableWhenReadOnly;
   final FocusNode? focusNode;
   final bool autofocus;
   final bool enforceMinTargetSize;
@@ -54,6 +55,7 @@ class FocusableInteractiveControl extends StatefulWidget {
     super.key,
     required this.onTap,
     this.enabled = true,
+    this.focusableWhenReadOnly = false,
     this.focusNode,
     this.autofocus = false,
     this.enforceMinTargetSize = true,
@@ -123,12 +125,15 @@ class _FocusableInteractiveControlState
   bool _hovered = false;
   bool _focused = false;
 
-  bool get _isInteractive => widget.enabled && widget.onTap != null;
+  bool get _canActivate => widget.enabled && widget.onTap != null;
+
+  bool get _canFocusOrHover =>
+      widget.enabled && (widget.onTap != null || widget.focusableWhenReadOnly);
 
   @override
   void didUpdateWidget(covariant FocusableInteractiveControl oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_isInteractive) {
+    if (!_canFocusOrHover) {
       if (_hovered) {
         _hovered = false;
         widget.onHoverChanged?.call(false);
@@ -141,30 +146,31 @@ class _FocusableInteractiveControlState
   }
 
   void _handleHoverHighlight(bool value) {
-    final next = _isInteractive && value;
+    final next = _canFocusOrHover && value;
     if (_hovered == next || !mounted) return;
     setState(() => _hovered = next);
     widget.onHoverChanged?.call(next);
   }
 
   void _handleFocusHighlight(bool value) {
-    final next = _isInteractive && value;
+    final next = _canFocusOrHover && value;
     if (_focused == next || !mounted) return;
     setState(() => _focused = next);
     widget.onFocusChanged?.call(next);
   }
 
   void _handleActivate() {
-    if (_isInteractive) {
+    if (_canActivate) {
       widget.onTap?.call();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final interactive = _isInteractive;
-    final hovered = interactive && _hovered;
-    final focused = interactive && _focused;
+    final canActivate = _canActivate;
+    final canFocusOrHover = _canFocusOrHover;
+    final hovered = canFocusOrHover && _hovered;
+    final focused = canFocusOrHover && _focused;
 
     Widget content =
         widget.builder?.call(context, hovered, focused) ?? widget.child!;
@@ -192,14 +198,14 @@ class _FocusableInteractiveControlState
     }
 
     final detector = FocusableActionDetector(
-      enabled: interactive,
+      enabled: canFocusOrHover,
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
-      mouseCursor: interactive
+      mouseCursor: canActivate
           ? (widget.mouseCursor ?? SystemMouseCursors.click)
-          : widget.disabledMouseCursor,
+          : (widget.mouseCursor ?? widget.disabledMouseCursor),
       onShowFocusHighlight: _handleFocusHighlight,
-      actions: interactive
+      actions: canActivate
           ? <Type, Action<Intent>>{
               ActivateIntent: CallbackAction<ActivateIntent>(
                 onInvoke: (_) {
@@ -217,11 +223,11 @@ class _FocusableInteractiveControlState
           : const <Type, Action<Intent>>{},
       child: MouseRegion(
         opaque: false,
-        onEnter: interactive ? (_) => _handleHoverHighlight(true) : null,
-        onExit: interactive ? (_) => _handleHoverHighlight(false) : null,
+        onEnter: canFocusOrHover ? (_) => _handleHoverHighlight(true) : null,
+        onExit: canFocusOrHover ? (_) => _handleHoverHighlight(false) : null,
         child: GestureDetector(
           behavior: widget.behavior,
-          onTap: interactive ? widget.onTap : null,
+          onTap: canActivate ? widget.onTap : null,
           child: content,
         ),
       ),
@@ -229,14 +235,16 @@ class _FocusableInteractiveControlState
 
     return Semantics(
       container: true,
-      button: widget.button,
+      button: canActivate && widget.button,
+      focusable: canFocusOrHover ? true : null,
+      focused: canFocusOrHover ? focused : null,
       selected: widget.selected,
       checked: widget.checked,
       expanded: widget.expanded,
       label: widget.semanticLabel,
       hint: widget.semanticHint,
-      enabled: interactive,
-      onTap: interactive ? widget.onTap : null,
+      enabled: canActivate ? true : (canFocusOrHover ? null : false),
+      onTap: canActivate ? widget.onTap : null,
       excludeSemantics:
           widget.excludeSemantics ?? (widget.semanticLabel != null),
       explicitChildNodes: widget.explicitChildNodes,
