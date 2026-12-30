@@ -411,15 +411,16 @@ test('watch loops recover from transient 503 and HubUnreachable without corrupti
   }).done
   assert.equal(convRes.code, 4, convRes.err)
   assert.match(convRes.err, /reconnecting/i)
-  assert.match(convRes.err, /resume with: superagent conversation --follow/)
   const convLines = convRes.out
     .trim()
     .split('\n')
-    .map((l) => JSON.parse(l) as { id: number; text: string })
+    .map((l) => JSON.parse(l) as { id?: number; text?: string; ok?: boolean; status?: string })
   assert.deepEqual(
-    convLines.map((i) => i.id),
+    convLines.slice(0, 2).map((i) => i.id),
     [10, 11],
   )
+  assert.equal(convLines[2]?.ok, false)
+  assert.equal(convLines[2]?.status, 'timeout')
   assert.equal(convAfter[0], 0)
   assert.equal(convAfter[1], 10)
   assert.equal(convAfter[2], 10)
@@ -518,4 +519,259 @@ test('runWatchLoop removes signal listeners in finally and does not retry 4xx Ap
   assert.equal(fourXxAttempts, 1)
   assert.equal(process.listenerCount('SIGINT'), sigintBefore)
   assert.equal(process.listenerCount('SIGTERM'), sigtermBefore)
+})
+
+test('ask, ticket reply, and ticket reopen with --wait --json accumulate and deduplicate messages across multiple polls', async (t) => {
+  const cases: Array<{ name: string; args: string[]; initialPath: string }> = [
+    { name: 'ask', args: ['ask', 'do multi-step work', '--wait', '--json'], initialPath: 'ask' },
+    {
+      name: 'ticket reply',
+      args: ['ticket', 'reply', 'T-100', 'continue', '--wait', '--json'],
+      initialPath: 'reply',
+    },
+    {
+      name: 'ticket reopen',
+      args: ['ticket', 'reopen', 'T-100', 'one more thing', '--wait', '--json'],
+      initialPath: 'reopen',
+    },
+  ]
+
+  for (const c of cases) {
+    let pollCount = 0
+    const seenAfter: number[] = []
+    const stub = await startStubHub(t, (path, body, _req, res) => {
+      res.setHeader('content-type', 'application/json')
+      if (path === c.initialPath) {
+        res.end(
+          JSON.stringify({
+            disposition: 'admitted',
+            triggerId: 'TR-100',
+            ticketId: 'T-100',
+            cursor: 0,
+          }),
+        )
+        return
+      }
+      if (path === 'updates') {
+        pollCount++
+        seenAfter.push(body.after)
+        if (pollCount === 1) {
+          res.end(
+            JSON.stringify({
+              ticketId: 'T-100',
+              phase: 'working',
+              settled: false,
+              cursor: 1,
+              messages: [{ id: 1, body: 'step 1', at: 1000 }],
+            }),
+          )
+          return
+        }
+        if (pollCount === 2) {
+          // Include a duplicate of id=1 plus a new message id=2 to verify deduplication.
+          res.end(
+            JSON.stringify({
+              ticketId: 'T-100',
+              phase: 'working',
+              settled: false,
+              cursor: 2,
+              messages: [
+                { id: 1, body: 'step 1', at: 1000 },
+                { id: 2, body: 'step 2', at: 2000 },
+              ],
+            }),
+          )
+          return
+        }
+        res.end(
+          JSON.stringify({
+            ticketId: 'T-100',
+            phase: 'ended',
+            settled: true,
+            cursor: 3,
+            messages: [{ id: 3, body: 'final answer', at: 3000 }],
+          }),
+        )
+        return
+      }
+      res.statusCode = 404
+      res.end(JSON.stringify({ error: `unexpected path ${path}` }))
+    })
+
+    const res = await spawnCli(c.args, { SA_HUB: stub.url, SA_TOKEN: 'tok' }).done
+    assert.equal(res.code, 0, `${c.name}: ${res.err}`)
+    const parsed = JSON.parse(res.out) as {
+      ticketId: string
+      phase: string
+      settled: boolean
+      messages: { id: number; body: string }[]
+    }
+    assert.equal(parsed.ticketId, 'T-100')
+    assert.equal(parsed.phase, 'ended')
+    assert.equal(parsed.settled, true)
+    assert.deepEqual(
+      parsed.messages.map((m) => ({ id: m.id, body: m.body })),
+      [
+        { id: 1, body: 'step 1' },
+        { id: 2, body: 'step 2' },
+        { id: 3, body: 'final answer' },
+      ],
+      `${c.name}: expected all accumulated messages in order`,
+    )
+    assert.deepEqual(seenAfter, [0, 1, 2])
+  }
+})
+
+test('watch commands in --json mode emit structured JSON on timeout (exit 4) and SIGINT (exit 130)', async (t) => {
+  // 1. Timeout cases: ask --wait --json, ticket messages --follow --json, conversation --follow --json
+  const timeoutCases: Array<{ name: string; args: string[]; expectedStatus: string }> = [
+    {
+      name: 'ask --wait --json timeout',
+      args: ['ask', 'slow task', '--wait', '--timeout', '0.25s', '--json'],
+      expectedStatus: 'timeout',
+    },
+    {
+      name: 'ticket messages --follow --json timeout',
+      args: ['ticket', 'messages', 'T-9', '--follow', '--timeout', '0.25s', '--json'],
+      expectedStatus: 'timeout',
+    },
+    {
+      name: 'conversation --follow --json timeout',
+      args: ['conversation', '--follow', '--timeout', '0.25s', '--json'],
+      expectedStatus: 'timeout',
+    },
+  ]
+
+  for (const c of timeoutCases) {
+    let askPoll = 0
+    const stub = await startStubHub(t, async (path, body, _req, res) => {
+      res.setHeader('content-type', 'application/json')
+      if (path === 'ask') {
+        res.end(
+          JSON.stringify({
+            disposition: 'admitted',
+            triggerId: 'TR-9',
+            ticketId: 'T-9',
+            cursor: 0,
+          }),
+        )
+        return
+      }
+      if (path === 'messages') {
+        res.end(JSON.stringify({ messages: [] }))
+        return
+      }
+      if (path === 'updates') {
+        askPoll++
+        if (askPoll === 1 && c.args[0] === 'ask') {
+          res.end(
+            JSON.stringify({
+              ticketId: 'T-9',
+              phase: 'working',
+              settled: false,
+              cursor: 1,
+              messages: [{ id: 1, body: 'partial progress', at: 1000 }],
+            }),
+          )
+          return
+        }
+        await new Promise((r) => setTimeout(r, Math.min(150, Number(body.waitMs ?? 0))))
+        res.end(
+          JSON.stringify({
+            ticketId: 'T-9',
+            phase: 'working',
+            settled: false,
+            cursor: body.after ?? 0,
+            messages: [],
+          }),
+        )
+        return
+      }
+      if (path === 'conversation') {
+        await new Promise((r) => setTimeout(r, Math.min(150, Number(body.waitMs ?? 0))))
+        res.end(JSON.stringify({ cursor: body.after ?? 0, items: [] }))
+        return
+      }
+      res.statusCode = 404
+      res.end(JSON.stringify({ error: `unexpected path ${path}` }))
+    })
+
+    const res = await spawnCli(c.args, { SA_HUB: stub.url, SA_TOKEN: 'tok' }).done
+    assert.equal(res.code, 4, `${c.name}: expected exit 4, got ${res.code} (err: ${res.err})`)
+    const payload = JSON.parse(res.out.trim()) as {
+      ok: boolean
+      status: string
+      error: string
+      messages?: { id: number; body: string }[]
+    }
+    assert.equal(payload.ok, false)
+    assert.equal(payload.status, c.expectedStatus)
+    assert.match(payload.error, /timed out/i)
+    if (c.args[0] === 'ask') {
+      assert.deepEqual(
+        payload.messages?.map((m) => m.id),
+        [1],
+      )
+    }
+  }
+
+  // 2. SIGINT cases in --json mode
+  const sigintCases: Array<{ name: string; args: string[]; triggerPath: string }> = [
+    {
+      name: 'ask --wait --json SIGINT',
+      args: ['ask', 'long task', '--wait', '--json'],
+      triggerPath: 'updates',
+    },
+    {
+      name: 'ticket messages --follow --json SIGINT',
+      args: ['ticket', 'messages', 'T-9', '--follow', '--json'],
+      triggerPath: 'updates',
+    },
+    {
+      name: 'conversation --follow --json SIGINT',
+      args: ['conversation', '--follow', '--json'],
+      triggerPath: 'conversation',
+    },
+  ]
+
+  for (const c of sigintCases) {
+    let signalReady!: () => void
+    const inFlight = new Promise<void>((r) => {
+      signalReady = r
+    })
+    const stub = await startStubHub(t, (path, _body, _req, res) => {
+      res.setHeader('content-type', 'application/json')
+      if (path === 'ask') {
+        res.end(
+          JSON.stringify({
+            disposition: 'admitted',
+            triggerId: 'TR-9',
+            ticketId: 'T-9',
+            cursor: 0,
+          }),
+        )
+        return
+      }
+      if (path === 'messages') {
+        res.end(JSON.stringify({ messages: [] }))
+        return
+      }
+      if (path === c.triggerPath) {
+        signalReady()
+        return
+      }
+      res.statusCode = 404
+      res.end(JSON.stringify({ error: `unexpected path ${path}` }))
+    })
+
+    const { child, done } = spawnCli(c.args, { SA_HUB: stub.url, SA_TOKEN: 'tok' })
+    await inFlight
+    child.kill('SIGINT')
+    const res = await done
+    assert.equal(res.code, 130, `${c.name}: expected exit 130, got ${res.code} (err: ${res.err})`)
+    const payload = JSON.parse(res.out.trim()) as { ok: boolean; status: string; error: string }
+    assert.equal(payload.ok, false)
+    assert.equal(payload.status, 'interrupted')
+    assert.match(payload.error, /interrupted/i)
+  }
 })

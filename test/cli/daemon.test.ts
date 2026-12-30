@@ -195,7 +195,10 @@ test('daemon start fails fast on port conflict or broken hub.yaml', async (t) =>
     '--json',
   ])
   assert.notEqual(conflict.code, 0)
-  assert.match(conflict.err, /already in use by another service/i)
+  const conflictBody = JSON.parse(conflict.out) as { ok: boolean; code: string; error: string }
+  assert.equal(conflictBody.ok, false)
+  assert.equal(conflictBody.code, 'error')
+  assert.match(conflictBody.error, /already in use by another service/i)
 
   // 2. Invalid hub.yaml causes immediate exit with log excerpt.
   const dir2 = tempDir('sa-daemon-bad-')
@@ -203,7 +206,10 @@ test('daemon start fails fast on port conflict or broken hub.yaml', async (t) =>
   writeFileSync(join(dir2, 'hub.yaml'), `port: ${port2}\nmode: remote\n`)
   const bad = await sa(['daemon', 'start', '--dir', dir2, '--json'])
   assert.notEqual(bad.code, 0)
-  assert.match(bad.err, /mode was removed in v0\.6/i)
+  const badBody = JSON.parse(bad.out) as { ok: boolean; code: string; error: string }
+  assert.equal(badBody.ok, false)
+  assert.equal(badBody.code, 'error')
+  assert.match(badBody.error, /mode was removed in v0\.6/i)
 })
 
 test(
@@ -238,8 +244,11 @@ test(
       env,
     )
     assert.notEqual(mismatch.code, 0)
-    assert.match(mismatch.err, /port mismatch|not responding on port/i)
-    assert.match(mismatch.err, new RegExp(`--port ${portB}`))
+    const mismatchBody = JSON.parse(mismatch.out) as { ok: boolean; code: string; error: string }
+    assert.equal(mismatchBody.ok, false)
+    assert.equal(mismatchBody.code, 'error')
+    assert.match(mismatchBody.error, /port mismatch|not responding on port/i)
+    assert.match(mismatchBody.error, new RegExp(`--port ${portB}`))
   },
 )
 
@@ -315,7 +324,10 @@ test('stopManaged and daemon stop refuse to kill an unrelated process from a sta
 
   const stopRes = await sa(['daemon', 'stop', '--dir', dir, '--json'])
   assert.notEqual(stopRes.code, 0)
-  assert.match(stopRes.err, /refusing to stop pid/i)
+  const stopBody = JSON.parse(stopRes.out) as { ok: boolean; code: string; error: string }
+  assert.equal(stopBody.ok, false)
+  assert.equal(stopBody.code, 'error')
+  assert.match(stopBody.error, /refusing to stop pid/i)
 
   // Unrelated process must still be alive.
   assert.equal(pidAlive(unrelated.pid), true)
@@ -378,7 +390,14 @@ test(
       env,
     )
     assert.notEqual(restartOther.code, 0)
-    assert.match(restartOther.err, /already in use by another service/i)
+    const restartOtherBody = JSON.parse(restartOther.out) as {
+      ok: boolean
+      code: string
+      error: string
+    }
+    assert.equal(restartOtherBody.ok, false)
+    assert.equal(restartOtherBody.code, 'error')
+    assert.match(restartOtherBody.error, /already in use by another service/i)
     assert.equal(pidAlive(managedPid), true)
     const managedHealth2 = await probeHealth(managedPort)
     assert.equal(managedHealth2.ok, true)

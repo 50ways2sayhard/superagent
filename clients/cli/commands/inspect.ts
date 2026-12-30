@@ -471,7 +471,7 @@ export async function why(api: Client, o: Opts, rest: string[]): Promise<number>
   if (rest.length !== 1) throw new UsageError('superagent why <trigger | ticket | link>')
   const a = rest[0]
   const w = await api.call('why', { ref: a })
-  if (w.outcome === 'unknown') return notFound(a)
+  if (w.outcome === 'unknown') return notFound(a, o.json)
   if (o.json) return print(w)
   console.log(
     line([w.triggerId ?? a, w.outcome], {
@@ -489,7 +489,7 @@ export async function trace(api: Client, o: Opts, rest: string[]): Promise<numbe
   if (rest.length !== 1) throw new UsageError('superagent trace <ticket | trigger | link>')
   const a = rest[0]
   const t = await api.call('trace', { ref: a })
-  if (t.entries.length === 0) return notFound(a)
+  if (t.entries.length === 0) return notFound(a, o.json)
   if (o.json) return print(t)
   console.log(t.ticketId ?? t.triggerId ?? a)
   const start = t.entries[0].at

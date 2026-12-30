@@ -356,9 +356,34 @@ export async function conversation(api: Client, o: Opts): Promise<number> {
   let cursor = 0
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
-    onInterrupt: () =>
-      '\nDetached from conversation. Follow again with: superagent conversation --follow',
-    onTimeout: () => `timed out after ${rawTimeout}; resume with: superagent conversation --follow`,
+    onInterrupt: () => {
+      if (o.json) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            status: 'interrupted',
+            cursor,
+            error: 'interrupted while following conversation',
+          }),
+        )
+        return
+      }
+      return '\nDetached from conversation. Follow again with: superagent conversation --follow'
+    },
+    onTimeout: () => {
+      if (o.json) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            status: 'timeout',
+            cursor,
+            error: `timed out after ${rawTimeout} while following conversation`,
+          }),
+        )
+        return
+      }
+      return `timed out after ${rawTimeout}; resume with: superagent conversation --follow`
+    },
     step: async (ctx) => {
       const r = await api.call(
         'conversation',
@@ -494,10 +519,38 @@ async function watchTicketUpdates(
   let lastPhase = params.initialPhase
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
-    onInterrupt: () =>
-      `\nDetached from ${ticketId}. Follow again with: superagent ticket messages ${ticketId} --follow`,
-    onTimeout: () =>
-      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent ticket messages ${ticketId} --follow`,
+    onInterrupt: () => {
+      if (o.json) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            status: 'interrupted',
+            ticketId,
+            ...(lastPhase ? { phase: lastPhase } : {}),
+            cursor,
+            error: `interrupted while following ${ticketId}`,
+          }),
+        )
+        return
+      }
+      return `\nDetached from ${ticketId}. Follow again with: superagent ticket messages ${ticketId} --follow`
+    },
+    onTimeout: () => {
+      if (o.json) {
+        console.log(
+          JSON.stringify({
+            ok: false,
+            status: 'timeout',
+            ticketId,
+            ...(lastPhase ? { phase: lastPhase } : {}),
+            cursor,
+            error: `timed out after ${rawTimeout} while following ${ticketId}`,
+          }),
+        )
+        return
+      }
+      return `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; resume with: superagent ticket messages ${ticketId} --follow`
+    },
     step: async (ctx) => {
       const u = await api.call(
         'updates',
@@ -542,21 +595,38 @@ export async function close(api: Client, o: Opts, rest: string[]): Promise<numbe
   if (rest.length !== 1)
     throw new UsageError('superagent ticket close <ticket> [--reason "<why>"] [--yes]')
   const ticketId = rest[0]
-  if (process.stdin.isTTY && !o.yes && !o.force) {
+  if ((process.stdin.isTTY || o.json) && !o.yes && !o.force) {
+    let requiresConfirm = false
+    let targetPhase = ''
     try {
       const { tickets } = await api.call('tickets', { ticketIds: [ticketId] })
       const target = (tickets as { id: string; phase: string }[]).find((t) => t.id === ticketId)
       if (target && (target.phase === 'working' || target.phase === 'working/queued')) {
-        const ok = await confirmPrompt(
-          `${ticketId} is currently ${target.phase}. Stop active work and close it? [y/N] `,
-        )
-        if (!ok) {
-          console.log('cancelled')
-          return 1
-        }
+        requiresConfirm = true
+        targetPhase = target.phase
       }
     } catch {
       // Fall through to close if ticket check fails.
+    }
+    if (requiresConfirm) {
+      if (o.json) {
+        print({
+          ok: false,
+          code: 'confirmation_required',
+          confirmationRequired: true,
+          ticketId,
+          phase: targetPhase,
+          error: `${ticketId} is currently ${targetPhase}; re-run with --yes to stop active work and close it`,
+        })
+        return 1
+      }
+      const ok = await confirmPrompt(
+        `${ticketId} is currently ${targetPhase}. Stop active work and close it? [y/N] `,
+      )
+      if (!ok) {
+        console.log('cancelled')
+        return 1
+      }
     }
   }
   await api.call('close', { ticketId, reason: o.reason })
@@ -790,13 +860,26 @@ export async function rewind(api: Client, o: Opts, rest: string[]): Promise<numb
     target = resolved.checkpoint
   }
 
-  if (list.hasUncommittedChanges && process.stdin.isTTY && !o.yes && !o.force) {
-    const ok = await confirmPrompt(
-      `Workspace for ${ticketId} has uncommitted changes. Save a safety checkpoint and rewind to ${target.id} (${formatTimestamp(target.createdAt)})? This won't touch your git staging area, so re-check \`git status\` afterwards. [y/N] `,
-    )
-    if (!ok) {
-      console.log('cancelled')
+  if (list.hasUncommittedChanges && !o.yes && !o.force) {
+    if (o.json) {
+      print({
+        ok: false,
+        code: 'confirmation_required',
+        confirmationRequired: true,
+        ticketId,
+        checkpointId: target.id,
+        error: `workspace for ${ticketId} has uncommitted changes; re-run with --yes to save a safety checkpoint and rewind`,
+      })
       return 1
+    }
+    if (process.stdin.isTTY) {
+      const ok = await confirmPrompt(
+        `Workspace for ${ticketId} has uncommitted changes. Save a safety checkpoint and rewind to ${target.id} (${formatTimestamp(target.createdAt)})? This won't touch your git staging area, so re-check \`git status\` afterwards. [y/N] `,
+      )
+      if (!ok) {
+        console.log('cancelled')
+        return 1
+      }
     }
   }
 
@@ -871,14 +954,42 @@ async function submit(
   let assignee = ''
   let lastTicketId = r.ticketId
   let lastPhase: string | undefined
+  const accumulatedMessages: { id?: number; [key: string]: unknown }[] = []
+  const seenMessageIds = new Set<number>()
   return runWatchLoop({
     timeoutMs: timeoutSec * 1000,
     onInterrupt: () => {
       const id = lastTicketId ?? ref
+      if (o.json) {
+        print({
+          ok: false,
+          status: 'interrupted',
+          ...(lastTicketId ? { ticketId: lastTicketId } : { ref }),
+          ...(lastPhase ? { phase: lastPhase } : {}),
+          cursor,
+          messages: accumulatedMessages,
+          error: `interrupted while waiting for ${id}`,
+        })
+        return
+      }
       return `\nDetached — ${id} is still running. Follow with 'superagent ticket messages ${id} --follow' or stop with 'superagent ticket stop ${id}'.`
     },
-    onTimeout: () =>
-      `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; follow it with: superagent ticket messages ${lastTicketId ?? ref} --follow`,
+    onTimeout: () => {
+      const id = lastTicketId ?? ref
+      if (o.json) {
+        print({
+          ok: false,
+          status: 'timeout',
+          ...(lastTicketId ? { ticketId: lastTicketId } : { ref }),
+          ...(lastPhase ? { phase: lastPhase } : {}),
+          cursor,
+          messages: accumulatedMessages,
+          error: `timed out after ${rawTimeout} while waiting for ${id}`,
+        })
+        return
+      }
+      return `still ${lastPhase ?? 'waiting'} after ${rawTimeout}; follow it with: superagent ticket messages ${id} --follow`
+    },
     step: async (ctx) => {
       const u = await api.call(
         'updates',
@@ -907,18 +1018,29 @@ async function submit(
         }
       }
       if (typeof u.activityCursor === 'number') activityCursor = u.activityCursor
-      if (!o.json) {
+      if (o.json) {
+        if (Array.isArray(u.messages)) {
+          for (const m of u.messages as { id?: number; [key: string]: unknown }[]) {
+            if (typeof m.id === 'number') {
+              if (seenMessageIds.has(m.id)) continue
+              seenMessageIds.add(m.id)
+            }
+            accumulatedMessages.push(m)
+          }
+        }
+      } else {
         for (const m of u.messages) printMessage(u.ticketId ?? 'router', m)
       }
       cursor = u.cursor
       if (u.settled) {
+        const settledJsonPayload = o.json ? { ...u, messages: accumulatedMessages } : undefined
         if (!u.ticketId) {
           if (u.outcome === 'handled_direct') {
-            if (o.json) print(u)
+            if (o.json) print(settledJsonPayload)
             return { done: true, exitCode: 0 }
           }
           if (o.json) {
-            print(u)
+            print(settledJsonPayload)
             return { done: true, exitCode: 1 }
           }
           console.error(
@@ -931,7 +1053,7 @@ async function submit(
           return { done: true, exitCode: 1 }
         }
         if (o.json) {
-          print(u)
+          print(settledJsonPayload)
         } else {
           console.log(`${u.ticketId}  ${u.phase}`)
           if (u.phase === 'person/waiting') {
