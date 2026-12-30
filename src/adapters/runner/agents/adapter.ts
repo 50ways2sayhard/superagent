@@ -22,6 +22,8 @@ export interface AssignmentContext {
   // Verified host directories outside `dir` for attached `@file` references.
   extraDirs?: string[]
   resumeRef?: string
+  // Fork a new session from `resumeRef` (e.g. Claude Code `--resume <ref> --fork-session`).
+  forkSession?: boolean
   // review: the agent reads the work and must not change it; adapters take away write tools.
   role?: AssignmentRole
   // Enforce read-only mode (plan research, reviews, etc.); adapters disable write/edit tools.

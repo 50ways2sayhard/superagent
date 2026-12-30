@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -89,13 +91,18 @@ class _PreviewTabView extends StatefulWidget {
 }
 
 class _PreviewTabViewState extends State<_PreviewTabView> {
+  static const double _narrowToolbarBreakpoint = 420;
+
   late final TextEditingController _urlController;
+  late final ScrollController _horizontalScrollController;
   PreviewWebViewController? _webViewController;
+  bool _controlsOpen = false;
 
   @override
   void initState() {
     super.initState();
     _urlController = TextEditingController(text: widget.initialUrl ?? '');
+    _horizontalScrollController = ScrollController();
   }
 
   @override
@@ -115,6 +122,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
   @override
   void dispose() {
     _urlController.dispose();
+    _horizontalScrollController.dispose();
     super.dispose();
   }
 
@@ -166,6 +174,500 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       if (!mounted || !confirmed) return;
     }
     await cubit.startServer(server.name, confirmed: confirmed);
+  }
+
+  String _viewportHeaderLabel(PreviewViewportPreset preset) {
+    final width = preset.maxWidth?.toInt();
+    return width == null ? preset.label : '${preset.label} · ${width}px (1:1)';
+  }
+
+  List<Widget> _buildNavButtons(PreviewCubit cubit, PreviewState state) {
+    return [
+      AppIconButton.compact(
+        key: const Key('preview.toolbar.back'),
+        semanticLabel: '后退',
+        tooltip: '后退',
+        onPress: state.canGoBack
+            ? () {
+                cubit.goBack();
+                _webViewController?.goBack();
+              }
+            : null,
+        child: const Icon(FLucideIcons.arrowLeft, size: 13),
+      ),
+      AppIconButton.compact(
+        key: const Key('preview.toolbar.forward'),
+        semanticLabel: '前进',
+        tooltip: '前进',
+        onPress: state.canGoForward
+            ? () {
+                cubit.goForward();
+                _webViewController?.goForward();
+              }
+            : null,
+        child: const Icon(FLucideIcons.arrowRight, size: 13),
+      ),
+      AppIconButton.compact(
+        key: const Key('preview.toolbar.reload'),
+        semanticLabel: '刷新预览',
+        tooltip: '刷新预览',
+        onPress: () {
+          cubit.reload();
+          _webViewController?.reload();
+        },
+        child: const Icon(FLucideIcons.rotateCw, size: 13),
+      ),
+    ];
+  }
+
+  Widget _buildUrlField(PreviewCubit cubit, {required bool compact}) {
+    return Expanded(
+      child: Semantics(
+        label: '预览地址',
+        textField: true,
+        child: FTextField(
+          key: const Key('preview.toolbar.urlField'),
+          size: compact ? FTextFieldSizeVariant.sm : FTextFieldSizeVariant.md,
+          control: FTextFieldControl.managed(controller: _urlController),
+          hint: 'http://localhost:3000',
+          onSubmit: (value) => cubit.navigateToUrl(value),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildManualLoopbackBadge(AppVisualTokens tokens, FThemeData theme) {
+    return Container(
+      key: const Key('preview.toolbar.manualLoopbackBadge'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: tokens.softCard,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Text(
+        '手动回环',
+        style: theme.typography.body.xs.copyWith(
+          fontSize: 10,
+          fontWeight: FontWeight.w500,
+          color: tokens.textSecondary,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildViewportPresets(
+    PreviewCubit cubit,
+    PreviewState state,
+    AppVisualTokens tokens,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: tokens.softCard,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+        border: Border.all(color: tokens.hairline),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final preset in PreviewViewportPreset.values)
+            FocusableInteractiveControl(
+              key: Key('preview.viewport.${preset.name}'),
+              button: true,
+              selected: state.viewport == preset,
+              semanticLabel: '${preset.label}视口',
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              onTap: () => cubit.setViewport(preset),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: BoxDecoration(
+                  color: state.viewport == preset
+                      ? tokens.elevated
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                ),
+                child: Icon(
+                  switch (preset) {
+                    PreviewViewportPreset.desktop => FLucideIcons.monitor,
+                    PreviewViewportPreset.tablet => FLucideIcons.tablet,
+                    PreviewViewportPreset.mobile => FLucideIcons.smartphone,
+                  },
+                  size: 13,
+                  color: state.viewport == preset
+                      ? tokens.textPrimary
+                      : tokens.textSecondary,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAutoVerifyGroup(
+    PreviewCubit cubit,
+    PreviewState state,
+    AppVisualTokens tokens,
+    FThemeData theme, {
+    required bool isAdmin,
+    required bool canConfigure,
+    required bool autoVerifyBusy,
+  }) {
+    final ver = state.verification;
+    final canToggleAutoVerify = isAdmin && canConfigure && !autoVerifyBusy;
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 32,
+              height: 24,
+              child: FittedBox(
+                fit: BoxFit.contain,
+                alignment: Alignment.centerLeft,
+                child: FSwitch(
+                  key: const Key('preview.toolbar.autoVerifySwitch'),
+                  semanticsLabel: previewAutoVerifyLabel,
+                  value: state.autoVerify,
+                  enabled: canToggleAutoVerify,
+                  onChange: (value) => cubit.setAutoVerify(value),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            FocusableInteractiveControl(
+              enabled: canToggleAutoVerify,
+              button: true,
+              semanticLabel: previewAutoVerifyLabel,
+              checked: state.autoVerify,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              onTap: canToggleAutoVerify
+                  ? () => cubit.setAutoVerify(!state.autoVerify)
+                  : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: Text(
+                  previewAutoVerifyLabel,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 11.5,
+                    color: tokens.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (ver.isVerified)
+          Container(
+            key: const Key('preview.toolbar.verifiedBadge'),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: tokens.statusSuccessSurface,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              border: Border.all(color: tokens.statusSuccessBorder),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  FLucideIcons.circleCheck,
+                  size: 12,
+                  color: tokens.statusSuccess,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  previewVerifiedLabel,
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.statusSuccess,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (ver.isFailed)
+          Container(
+            key: const Key('preview.toolbar.failedBadge'),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: tokens.dangerSurface,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusLg),
+              border: Border.all(color: tokens.alertBorder),
+            ),
+            child: Text(
+              previewVerifyFailedLabel,
+              style: theme.typography.body.xs.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: tokens.dangerText,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildVerifyNowButton(
+    PreviewCubit cubit, {
+    required bool canConfigure,
+    required bool verifyBusy,
+  }) {
+    return AppIconButton.compact(
+      key: const Key('preview.toolbar.verifyNow'),
+      semanticLabel: verifyBusy ? '正在截图验证' : '立即验证当前页面',
+      tooltip: verifyBusy ? '正在截图验证…' : '立即截图验证',
+      onPress: (!canConfigure || verifyBusy) ? null : () => cubit.verifyNow(),
+      child: verifyBusy
+          ? const SizedBox(width: 12, height: 12, child: FCircularProgress())
+          : const Icon(FLucideIcons.camera, size: 13),
+    );
+  }
+
+  Widget _buildDevServersPopover(
+    PreviewCubit cubit,
+    PreviewState state, {
+    required bool isAdmin,
+    required bool canConfigure,
+    double? availableWidth,
+  }) {
+    return DevServersPopover(
+      servers: state.servers,
+      runningCount: state.runningServerCount,
+      hasConfig: state.workspace?.hasConfig ?? false,
+      isAdmin: isAdmin,
+      canConfigure: canConfigure,
+      busyActions: state.busyActions,
+      availableWidth: availableWidth,
+      onSelectServer: cubit.selectServer,
+      onStartServer: _handleStartServer,
+      onStopServer: (s) => cubit.stopServer(s.name),
+      onRestartServer: (s) => cubit.restartServer(s.name),
+      onDetectServers: _handleDetectServers,
+      onEditLaunchJson:
+          (state.workspace?.configPath.isNotEmpty ?? false) &&
+              widget.onOpenFile != null
+          ? () => widget.onOpenFile!(
+              state.workspace!.configPath,
+              projectName: state.projectName,
+            )
+          : null,
+      onCreateLaunchJson: isAdmin && canConfigure
+          ? _handleCreateLaunchJson
+          : null,
+    );
+  }
+
+  Widget _buildControlsToggleButton(
+    PreviewVerificationStateView ver,
+    AppVisualTokens tokens,
+  ) {
+    final statusSuffix = ver.isVerified
+        ? '（已验证）'
+        : ver.isFailed
+        ? '（验证失败）'
+        : '';
+    return AppIconButton.compact(
+      key: const Key('preview.toolbar.controlsToggle'),
+      semanticLabel: '${_controlsOpen ? '收起预览控制面板' : '展开预览控制面板'}$statusSuffix',
+      tooltip: '控制面板',
+      selected: _controlsOpen,
+      expanded: _controlsOpen,
+      onPress: () => setState(() => _controlsOpen = !_controlsOpen),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(
+            FLucideIcons.slidersHorizontal,
+            size: 13,
+            color: _controlsOpen ? tokens.textPrimary : tokens.textSecondary,
+          ),
+          if (ver.isVerified || ver.isFailed)
+            Positioned(
+              top: -2,
+              right: -2,
+              child: Container(
+                key: const Key('preview.toolbar.controlsStatusDot'),
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: ver.isVerified
+                      ? tokens.statusSuccess
+                      : tokens.dangerText,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolbarSection(
+    PreviewCubit cubit,
+    PreviewState state,
+    AppVisualTokens tokens,
+    FThemeData theme, {
+    required bool isNarrow,
+    required bool isAdmin,
+    required bool canConfigure,
+    required bool autoVerifyBusy,
+    required bool verifyBusy,
+    required double availableWidth,
+  }) {
+    final ver = state.verification;
+    final isManualLoopback = state.mountMode == PreviewMountMode.manualLoopback;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const Key('preview.toolbar'),
+          padding: EdgeInsets.symmetric(
+            horizontal: isNarrow ? 8 : 10,
+            vertical: isNarrow ? 3 : 6,
+          ),
+          decoration: BoxDecoration(
+            color: tokens.canvas,
+            border: Border(bottom: BorderSide(color: tokens.hairline)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  ..._buildNavButtons(cubit, state),
+                  SizedBox(width: isNarrow ? 4 : 6),
+                  _buildUrlField(cubit, compact: isNarrow),
+                  if (!isNarrow && isManualLoopback) ...[
+                    const SizedBox(width: 6),
+                    _buildManualLoopbackBadge(tokens, theme),
+                  ],
+                  SizedBox(width: isNarrow ? 4 : 6),
+                  if (isNarrow)
+                    _buildControlsToggleButton(ver, tokens)
+                  else
+                    _buildViewportPresets(cubit, state, tokens),
+                ],
+              ),
+              if (!isNarrow) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _buildAutoVerifyGroup(
+                      cubit,
+                      state,
+                      tokens,
+                      theme,
+                      isAdmin: isAdmin,
+                      canConfigure: canConfigure,
+                      autoVerifyBusy: autoVerifyBusy,
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isAdmin) ...[
+                          _buildVerifyNowButton(
+                            cubit,
+                            canConfigure: canConfigure,
+                            verifyBusy: verifyBusy,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        _buildDevServersPopover(
+                          cubit,
+                          state,
+                          isAdmin: isAdmin,
+                          canConfigure: canConfigure,
+                          availableWidth: availableWidth,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (isNarrow && _controlsOpen)
+          Container(
+            key: const Key('preview.controlsDrawer'),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: tokens.softCard,
+              border: Border(bottom: BorderSide(color: tokens.hairline)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _buildViewportPresets(cubit, state, tokens),
+                    _buildDevServersPopover(
+                      cubit,
+                      state,
+                      isAdmin: isAdmin,
+                      canConfigure: canConfigure,
+                      availableWidth: availableWidth,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _buildAutoVerifyGroup(
+                      cubit,
+                      state,
+                      tokens,
+                      theme,
+                      isAdmin: isAdmin,
+                      canConfigure: canConfigure,
+                      autoVerifyBusy: autoVerifyBusy,
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isManualLoopback) ...[
+                          _buildManualLoopbackBadge(tokens, theme),
+                          if (isAdmin) const SizedBox(width: 6),
+                        ],
+                        if (isAdmin)
+                          _buildVerifyNowButton(
+                            cubit,
+                            canConfigure: canConfigure,
+                            verifyBusy: verifyBusy,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
   }
 
   Widget _buildErrorBanner(
@@ -280,6 +782,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     PreviewCubit cubit,
   ) {
     final tokens = context.visualTokens;
+    final theme = context.theme;
     final ver = state.verification;
 
     if (state.isLoading && state.workspace == null) {
@@ -312,17 +815,100 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       return webView;
     }
 
-    return Container(
-      width: state.viewport.maxWidth,
-      margin: const EdgeInsets.symmetric(vertical: 12),
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-        border: Border.all(color: tokens.borderSubtle),
-        boxShadow: tokens.cardShadow,
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: webView,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const Key('preview.viewport.header'),
+          height: 28,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            border: Border(bottom: BorderSide(color: tokens.hairline)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _viewportHeaderLabel(state.viewport),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.textSecondary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    previewPanLabel,
+                    style: theme.typography.body.xs.copyWith(
+                      fontSize: 11,
+                      color: tokens.textTertiary,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    FLucideIcons.arrowLeftRight,
+                    size: 12,
+                    color: tokens.textTertiary,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (ctx, canvasConstraints) {
+              final cardWidth = state.viewport.maxWidth!;
+              final cardHeight = math.max(
+                0.0,
+                canvasConstraints.maxHeight - 24,
+              );
+              final minContentWidth = math.max(
+                0.0,
+                canvasConstraints.maxWidth - 24,
+              );
+              return Scrollbar(
+                controller: _horizontalScrollController,
+                thumbVisibility: true,
+                child: SingleChildScrollView(
+                  key: const Key('preview.viewport.horizontalScroll'),
+                  controller: _horizontalScrollController,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.all(12),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: minContentWidth),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Container(
+                        key: const Key('preview.viewport.card'),
+                        width: cardWidth,
+                        height: cardHeight,
+                        decoration: BoxDecoration(
+                          color: tokens.canvas,
+                          borderRadius: BorderRadius.circular(
+                            AppVisualTokens.radiusMd,
+                          ),
+                          border: Border.all(color: tokens.borderSubtle),
+                          boxShadow: tokens.cardShadow,
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: webView,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -343,7 +929,6 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       },
       builder: (context, state) {
         final cubit = context.read<PreviewCubit>();
-        final ver = state.verification;
         final autoVerifyBusy = state.isActionBusy(
           PreviewCubit.actionAutoVerify,
         );
@@ -355,327 +940,24 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
           key: const Key('preview.tab.root'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Slim browser & control toolbar
-            Container(
-              key: const Key('preview.toolbar'),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: tokens.canvas,
-                border: Border(bottom: BorderSide(color: tokens.hairline)),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      AppIconButton.compact(
-                        key: const Key('preview.toolbar.back'),
-                        semanticLabel: '后退',
-                        tooltip: '后退',
-                        onPress: state.canGoBack
-                            ? () {
-                                cubit.goBack();
-                                _webViewController?.goBack();
-                              }
-                            : null,
-                        child: const Icon(FLucideIcons.arrowLeft, size: 13),
-                      ),
-                      AppIconButton.compact(
-                        key: const Key('preview.toolbar.forward'),
-                        semanticLabel: '前进',
-                        tooltip: '前进',
-                        onPress: state.canGoForward
-                            ? () {
-                                cubit.goForward();
-                                _webViewController?.goForward();
-                              }
-                            : null,
-                        child: const Icon(FLucideIcons.arrowRight, size: 13),
-                      ),
-                      AppIconButton.compact(
-                        key: const Key('preview.toolbar.reload'),
-                        semanticLabel: '刷新预览',
-                        tooltip: '刷新预览',
-                        onPress: () {
-                          cubit.reload();
-                          _webViewController?.reload();
-                        },
-                        child: const Icon(FLucideIcons.rotateCw, size: 13),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Semantics(
-                          label: '预览地址',
-                          textField: true,
-                          child: FTextField(
-                            key: const Key('preview.toolbar.urlField'),
-                            control: FTextFieldControl.managed(
-                              controller: _urlController,
-                            ),
-                            hint: 'http://localhost:3000',
-                            onSubmit: (value) => cubit.navigateToUrl(value),
-                          ),
-                        ),
-                      ),
-                      if (state.mountMode ==
-                          PreviewMountMode.manualLoopback) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          key: const Key('preview.toolbar.manualLoopbackBadge'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.softCard,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusXs,
-                            ),
-                            border: Border.all(color: tokens.borderSubtle),
-                          ),
-                          child: Text(
-                            '手动回环',
-                            style: theme.typography.body.xs.copyWith(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w500,
-                              color: tokens.textSecondary,
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 6),
-                      // Viewport presets
-                      Container(
-                        padding: const EdgeInsets.all(2),
-                        decoration: BoxDecoration(
-                          color: tokens.softCard,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusSm,
-                          ),
-                          border: Border.all(color: tokens.hairline),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final preset in PreviewViewportPreset.values)
-                              FocusableInteractiveControl(
-                                key: Key('preview.viewport.${preset.name}'),
-                                button: true,
-                                selected: state.viewport == preset,
-                                semanticLabel: '${preset.label}视口',
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusXs,
-                                ),
-                                onTap: () => cubit.setViewport(preset),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: state.viewport == preset
-                                        ? tokens.elevated
-                                        : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(
-                                      AppVisualTokens.radiusXs,
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    switch (preset) {
-                                      PreviewViewportPreset.desktop =>
-                                        FLucideIcons.monitor,
-                                      PreviewViewportPreset.tablet =>
-                                        FLucideIcons.tablet,
-                                      PreviewViewportPreset.mobile =>
-                                        FLucideIcons.smartphone,
-                                    },
-                                    size: 13,
-                                    color: state.viewport == preset
-                                        ? tokens.textPrimary
-                                        : tokens.textSecondary,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      // Auto-verify toggle
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 32,
-                            height: 24,
-                            child: FittedBox(
-                              fit: BoxFit.contain,
-                              alignment: Alignment.centerLeft,
-                              child: FSwitch(
-                                key: const Key(
-                                  'preview.toolbar.autoVerifySwitch',
-                                ),
-                                semanticsLabel: previewAutoVerifyLabel,
-                                value: state.autoVerify,
-                                enabled:
-                                    isAdmin && canConfigure && !autoVerifyBusy,
-                                onChange: (value) => cubit.setAutoVerify(value),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          FocusableInteractiveControl(
-                            button: true,
-                            enabled: isAdmin && canConfigure && !autoVerifyBusy,
-                            semanticLabel: previewAutoVerifyLabel,
-                            checked: state.autoVerify,
-                            borderRadius: BorderRadius.circular(
-                              AppVisualTokens.radiusXs,
-                            ),
-                            onTap: isAdmin && canConfigure && !autoVerifyBusy
-                                ? () => cubit.setAutoVerify(!state.autoVerify)
-                                : null,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 2,
-                                vertical: 2,
-                              ),
-                              child: Text(
-                                previewAutoVerifyLabel,
-                                maxLines: 1,
-                                softWrap: false,
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11.5,
-                                  color: tokens.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (ver.isVerified) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              key: const Key('preview.toolbar.verifiedBadge'),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.statusSuccessSurface,
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusLg,
-                                ),
-                                border: Border.all(
-                                  color: tokens.statusSuccessBorder,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    FLucideIcons.circleCheck,
-                                    size: 12,
-                                    color: tokens.statusSuccess,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    previewVerifiedLabel,
-                                    style: theme.typography.body.xs.copyWith(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: tokens.statusSuccess,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ] else if (ver.isFailed) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              key: const Key('preview.toolbar.failedBadge'),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.dangerSurface,
-                                borderRadius: BorderRadius.circular(
-                                  AppVisualTokens.radiusLg,
-                                ),
-                                border: Border.all(color: tokens.alertBorder),
-                              ),
-                              child: Text(
-                                previewVerifyFailedLabel,
-                                style: theme.typography.body.xs.copyWith(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: tokens.dangerText,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isAdmin) ...[
-                            AppIconButton.compact(
-                              key: const Key('preview.toolbar.verifyNow'),
-                              semanticLabel: verifyBusy ? '正在截图验证' : '立即验证当前页面',
-                              tooltip: verifyBusy ? '正在截图验证…' : '立即截图验证',
-                              onPress: (!canConfigure || verifyBusy)
-                                  ? null
-                                  : () => cubit.verifyNow(),
-                              child: verifyBusy
-                                  ? const SizedBox(
-                                      width: 12,
-                                      height: 12,
-                                      child: FCircularProgress(),
-                                    )
-                                  : const Icon(FLucideIcons.camera, size: 13),
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          DevServersPopover(
-                            servers: state.servers,
-                            runningCount: state.runningServerCount,
-                            hasConfig: state.workspace?.hasConfig ?? false,
-                            isAdmin: isAdmin,
-                            canConfigure: canConfigure,
-                            busyActions: state.busyActions,
-                            onSelectServer: cubit.selectServer,
-                            onStartServer: _handleStartServer,
-                            onStopServer: (s) => cubit.stopServer(s.name),
-                            onRestartServer: (s) => cubit.restartServer(s.name),
-                            onDetectServers: _handleDetectServers,
-                            onEditLaunchJson:
-                                (state.workspace?.configPath.isNotEmpty ??
-                                        false) &&
-                                    widget.onOpenFile != null
-                                ? () => widget.onOpenFile!(
-                                    state.workspace!.configPath,
-                                    projectName: state.projectName,
-                                  )
-                                : null,
-                            onCreateLaunchJson: isAdmin && canConfigure
-                                ? _handleCreateLaunchJson
-                                : null,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            // Slim browser & control toolbar (single-row + collapsible drawer below 420px)
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final isNarrow =
+                    constraints.maxWidth < _narrowToolbarBreakpoint;
+                return _buildToolbarSection(
+                  cubit,
+                  state,
+                  tokens,
+                  theme,
+                  isNarrow: isNarrow,
+                  isAdmin: isAdmin,
+                  canConfigure: canConfigure,
+                  autoVerifyBusy: autoVerifyBusy,
+                  verifyBusy: verifyBusy,
+                  availableWidth: constraints.maxWidth,
+                );
+              },
             ),
 
             // Recoverable error callout banner
@@ -737,7 +1019,6 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                     Expanded(
                       child: Container(
                         color: tokens.panel,
-                        alignment: Alignment.topCenter,
                         child: _buildViewportBody(context, state, cubit),
                       ),
                     ),

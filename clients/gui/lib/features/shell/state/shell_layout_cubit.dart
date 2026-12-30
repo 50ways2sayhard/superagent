@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show Brightness;
 
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/platform/system_fonts.dart';
@@ -29,9 +30,12 @@ enum NavSection {
   plugins('插件', '已安装的扩展插件');
 
   final String label;
-  final String subtitle;
+  final String _subtitle;
 
-  const NavSection(this.label, this.subtitle);
+  const NavSection(this.label, this._subtitle);
+
+  String get subtitle =>
+      this == notifications && kIsWeb ? '浏览器通知与提醒设置' : _subtitle;
 
   bool get isSettings =>
       this == projects ||

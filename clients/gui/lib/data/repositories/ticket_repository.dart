@@ -70,6 +70,12 @@ abstract interface class TicketRepository {
     required String ticketId,
     String? checkpointId,
   });
+  Future<TicketBranchResult> branchTicket({
+    required String ticketId,
+    String? checkpointId,
+    String? name,
+    String? prompt,
+  });
   Future<TicketTodosSnapshot> todos(String ticketId);
   Future<({TicketTodoItem item, List<TicketTodoItem> todos})> createTodo({
     required String ticketId,
@@ -278,6 +284,19 @@ class TransportTicketRepository implements TicketRepository {
     required String ticketId,
     String? checkpointId,
   }) => _transport.rewindTicket(ticketId: ticketId, checkpointId: checkpointId);
+
+  @override
+  Future<TicketBranchResult> branchTicket({
+    required String ticketId,
+    String? checkpointId,
+    String? name,
+    String? prompt,
+  }) => _transport.branchTicket(
+    ticketId: ticketId,
+    checkpointId: checkpointId,
+    name: name,
+    prompt: prompt,
+  );
 
   @override
   Future<TicketTodosSnapshot> todos(String ticketId) =>

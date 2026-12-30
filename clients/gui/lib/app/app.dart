@@ -138,8 +138,7 @@ class _SuperAgentGuiAppState extends State<SuperAgentGuiApp> {
   DesktopNotificationsPort _resolveDesktopNotifications() {
     final injected = widget.desktopNotifications;
     if (injected != null) return injected;
-    return _ownedDesktopNotifications ??=
-        MethodChannelDesktopNotificationsPort();
+    return _ownedDesktopNotifications ??= createDesktopNotificationsPort();
   }
 
   TerminalSessionRegistry _resolveTerminalRegistry() {

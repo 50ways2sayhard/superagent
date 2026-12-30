@@ -24,6 +24,7 @@ import '../../../plans/state/plans_bloc.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
 import '../../../tickets/ui/detail/checkpoint_rewind_dialog.dart';
+import '../../../tickets/ui/shared/ticket_actions.dart';
 import '../../state/right_dock_cubit.dart';
 import 'project_mention.dart';
 import '../../../../core/models/composer_reply_target.dart';
@@ -811,6 +812,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       if (isMainSession && widget.conn.user?.admin == true)
         BuiltinSlashCommandId.compact,
       if (_activeRewindTicketId() != null) BuiltinSlashCommandId.rewind,
+      if (_activeRewindTicketId() != null) BuiltinSlashCommandId.branch,
       BuiltinSlashCommandId.codeReview,
     };
   }
@@ -1918,6 +1920,8 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         return '仅管理员可使用 /compact 压缩主会话上下文';
       case BuiltinSlashCommandId.rewind:
         return '当前没有打开的工单详情，请在工单详情中使用 /rewind';
+      case BuiltinSlashCommandId.branch:
+        return '当前没有打开的工单详情，请在工单详情中使用 /branch';
       case BuiltinSlashCommandId.codeReview:
         return '当前会话暂不支持 /code-review';
     }
@@ -2120,6 +2124,83 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
         _slashNotice = (
           message: formatHubError(e, fallbackPrefix: '回退检查点失败'),
+          isError: true,
+        );
+      });
+      _restoreComposerFocus();
+    }
+  }
+
+  Future<void> _runBranchSlashCommand({
+    required String rawText,
+    required String body,
+  }) async {
+    final ticketId = _activeRewindTicketId();
+    if (ticketId == null) {
+      setState(() {
+        _slashNotice = (
+          message: '当前没有打开的工单详情，请在工单详情中使用 /branch',
+          isError: true,
+        );
+      });
+      _restoreComposerFocus();
+      return;
+    }
+    final submitSessionId = widget.controller.currentSessionId;
+    final detailBloc = _tryRead<TicketDetailBloc>();
+    if (!widget.conn.isConnected || detailBloc == null) {
+      setState(() {
+        _slashNotice = (message: '尚未连接到 Hub，无法创建分支工单', isError: true);
+      });
+      _restoreComposerFocus();
+      return;
+    }
+    final branchName = body.trim().isEmpty ? null : body.trim();
+    final epoch = ++_slashActionEpoch;
+    setState(() {
+      _runningSlashActionSessionId = submitSessionId;
+      _slashNotice = null;
+    });
+    try {
+      final result = await detailBloc.branchTicketNow(
+        ticketId: ticketId,
+        name: branchName,
+      );
+      if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
+      widget.controller.recordSentPrompt(rawText);
+      _textController.clear();
+      setState(() {
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
+        _hasNonEmptyText = false;
+        _activeMention = null;
+        _mentionSelectedIndex = 0;
+        _mentionDismissed = false;
+        _pasteError = null;
+        _slashNotice = (
+          message: '已创建分支工单 ${result.ticket.id}（父工单：$ticketId）',
+          isError: false,
+        );
+      });
+      openTicketInRightPanel(context, result.ticket.id);
+      _restoreComposerFocus();
+    } catch (e) {
+      if (!mounted) return;
+      if (widget.controller.currentSessionId != submitSessionId) {
+        if (epoch == _slashActionEpoch) {
+          setState(() => _runningSlashActionSessionId = null);
+        }
+        return;
+      }
+      setState(() {
+        if (epoch == _slashActionEpoch) _runningSlashActionSessionId = null;
+        _slashNotice = (
+          message: formatHubError(e, fallbackPrefix: '创建分支工单失败'),
           isError: true,
         );
       });
@@ -2406,6 +2487,12 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
       if (parsedSlash.builtinCommand == BuiltinSlashCommandId.rewind) {
         unawaited(
           _runRewindSlashCommand(rawText: text, body: parsedSlash.body),
+        );
+        return;
+      }
+      if (parsedSlash.builtinCommand == BuiltinSlashCommandId.branch) {
+        unawaited(
+          _runBranchSlashCommand(rawText: text, body: parsedSlash.body),
         );
         return;
       }

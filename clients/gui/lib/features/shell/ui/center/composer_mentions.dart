@@ -118,6 +118,7 @@ IconData _slashCommandIcon(BuiltinSlashCommandId id) {
     BuiltinSlashCommandId.plan => FLucideIcons.listChecks,
     BuiltinSlashCommandId.compact => FLucideIcons.minimize2,
     BuiltinSlashCommandId.rewind => FLucideIcons.undo2,
+    BuiltinSlashCommandId.branch => FLucideIcons.gitBranch,
     BuiltinSlashCommandId.codeReview => FLucideIcons.sparkles,
   };
 }

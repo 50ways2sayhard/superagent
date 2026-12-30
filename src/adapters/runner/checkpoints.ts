@@ -846,28 +846,30 @@ async function pruneEmptyParentDirs(
   }
 }
 
-export async function rewindGitCheckpoint(args: {
+export async function restoreTreeToWorkspace(args: {
   workspaceDir: string
-  ref: string
+  treeIsh: string
 }): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!isValidCheckpointRef(args.ref)) {
-    return { ok: false, error: `invalid checkpoint ref: ${args.ref}` }
+  const isRef = isValidCheckpointRef(args.treeIsh)
+  const isSha = GIT_SHA_RE.test(args.treeIsh)
+  if (!isRef && !isSha) {
+    return { ok: false, error: `invalid tree-ish: ${args.treeIsh}` }
   }
   const repoRoot = await resolveGitRepoRoot(args.workspaceDir)
   if (!repoRoot) {
     return { ok: false, error: `workspace is not a Git repository: ${args.workspaceDir}` }
   }
   try {
-    await runGit(repoRoot, ['rev-parse', '--verify', `${args.ref}^{tree}`])
+    await runGit(repoRoot, ['rev-parse', '--verify', `${args.treeIsh}^{tree}`])
   } catch {
-    return { ok: false, error: `checkpoint ref not found: ${args.ref}` }
+    return { ok: false, error: `checkpoint ref or tree not found: ${args.treeIsh}` }
   }
 
   try {
     await withTempIndex(async (currentIndex) => {
       await withTempIndex(async (targetIndex) => {
         await populateWorkingTreeIndex(repoRoot, currentIndex)
-        await runGit(repoRoot, ['read-tree', args.ref], { GIT_INDEX_FILE: targetIndex })
+        await runGit(repoRoot, ['read-tree', args.treeIsh], { GIT_INDEX_FILE: targetIndex })
 
         const currentFiles = await listIndexFiles(repoRoot, currentIndex)
         const targetFiles = new Set(await listIndexFiles(repoRoot, targetIndex))
@@ -895,6 +897,16 @@ export async function rewindGitCheckpoint(args: {
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
+}
+
+export async function rewindGitCheckpoint(args: {
+  workspaceDir: string
+  ref: string
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isValidCheckpointRef(args.ref)) {
+    return { ok: false, error: `invalid checkpoint ref: ${args.ref}` }
+  }
+  return restoreTreeToWorkspace({ workspaceDir: args.workspaceDir, treeIsh: args.ref })
 }
 
 export async function deleteGitCheckpointRefs(args: {

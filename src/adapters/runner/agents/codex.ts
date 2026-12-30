@@ -181,7 +181,7 @@ export class CodexAdapter extends CliAgent {
     // Read-only review/plan contexts always get `read-only` regardless of profile sandboxPolicy.
     // Legacy profiles without sandboxPolicy fall back to `danger-full-access`.
     const sandbox = readOnly ? 'read-only' : (this.sandboxPolicy ?? 'danger-full-access')
-    if (mode === 'new')
+    if (mode === 'new' || mode === 'fork')
       return ['exec', ...common, '-C', ctx.dir, '-s', sandbox, '--', withInstructions(prompt)]
     // `exec resume` takes neither -C nor -s: the process cwd is the workspace, the sandbox comes
     // from config (key name not verified against the source).

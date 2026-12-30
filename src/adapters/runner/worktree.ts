@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { ProjectWorkspace } from '../../protocol/assignment.ts'
 import { cleanEnv } from './agents/cli-agent.ts'
+import { computeWorkingTreeSha, restoreTreeToWorkspace } from './checkpoints.ts'
 import { expandHome } from './runtime.ts'
 
 const execFileAsync = promisify(execFile)
@@ -808,5 +809,96 @@ export async function cleanupTicketWorktree(opts: {
     } else {
       await removeTree(candidate)
     }
+  }
+}
+
+export async function prepareBranchedWorkspace(opts: {
+  workRoot: string
+  parentShortName: string
+  parentWorkspaceDir?: string
+  childShortName: string
+  workspace: ProjectWorkspace
+  checkpointRef?: string
+}): Promise<{ ok: true; workspaceDir: string; isolated: boolean } | { ok: false; error: string }> {
+  const {
+    workRoot,
+    parentShortName,
+    parentWorkspaceDir,
+    childShortName,
+    workspace,
+    checkpointRef,
+  } = opts
+
+  const childWorkspace: ProjectWorkspace =
+    workspace.kind === 'local' ? { ...workspace, isolation: 'worktree' } : workspace
+  let createdWorktree = false
+
+  try {
+    // Always isolate branched child tickets in their own git worktree when the workspace is a git repo.
+    const prepared =
+      childWorkspace.kind === 'local'
+        ? await prepareLocalWorkspace({
+            workRoot,
+            shortName: childShortName,
+            workspace: childWorkspace,
+          })
+        : await prepareGitWorkspace({
+            workRoot,
+            shortName: childShortName,
+            workspace: childWorkspace,
+          })
+
+    if (!prepared.isolated) {
+      return { ok: true, workspaceDir: prepared.dir, isolated: false }
+    }
+    createdWorktree = prepared.created
+
+    let treeIsh = checkpointRef
+    if (!treeIsh) {
+      let sourceDir = parentWorkspaceDir
+      if (!sourceDir) {
+        const parentWt = worktreeDirFor(workRoot, workspace.name, parentShortName)
+        if (await isGitWorktreeDir(parentWt)) {
+          sourceDir = parentWt
+        } else if (workspace.kind === 'local') {
+          sourceDir = expandHome(workspace.path)
+        }
+      }
+      if (sourceDir && (await pathExists(sourceDir))) {
+        // Note: computeWorkingTreeSha uses a temporary GIT_INDEX_FILE and `git write-tree`
+        // (creating a tree object in .git/objects) without modifying parent working-tree
+        // files, staging index, or refs.
+        const snapshotTree = await computeWorkingTreeSha(sourceDir)
+        if (snapshotTree) treeIsh = snapshotTree
+      }
+    }
+
+    if (treeIsh) {
+      const restored = await restoreTreeToWorkspace({
+        workspaceDir: prepared.dir,
+        treeIsh,
+      })
+      if (!restored.ok) {
+        if (createdWorktree) {
+          await cleanupTicketWorktree({
+            workRoot,
+            shortName: childShortName,
+            workspace: childWorkspace,
+          }).catch(() => {})
+        }
+        return { ok: false, error: restored.error }
+      }
+    }
+
+    return { ok: true, workspaceDir: prepared.dir, isolated: true }
+  } catch (e) {
+    if (createdWorktree) {
+      await cleanupTicketWorktree({
+        workRoot,
+        shortName: childShortName,
+        workspace: childWorkspace,
+      }).catch(() => {})
+    }
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }
