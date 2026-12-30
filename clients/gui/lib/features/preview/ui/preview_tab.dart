@@ -155,12 +155,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
 
   String _viewportHeaderLabel(PreviewViewportPreset preset) {
     final width = preset.maxWidth?.toInt();
-    final name = switch (preset) {
-      PreviewViewportPreset.desktop => 'Desktop',
-      PreviewViewportPreset.tablet => 'Tablet',
-      PreviewViewportPreset.mobile => 'Mobile',
-    };
-    return width == null ? name : '$name · ${width}px (1:1)';
+    return width == null ? preset.label : '${preset.label} · ${width}px (1:1)';
   }
 
   List<Widget> _buildNavButtons(PreviewCubit cubit, PreviewState state) {
@@ -458,11 +453,12 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     );
   }
 
-  Widget _buildNarrowToolbarAndDrawer(
+  Widget _buildToolbarSection(
     PreviewCubit cubit,
     PreviewState state,
     AppVisualTokens tokens,
     FThemeData theme, {
+    required bool isNarrow,
     required bool isAdmin,
     required double availableWidth,
   }) {
@@ -473,23 +469,68 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
       children: [
         Container(
           key: const Key('preview.toolbar'),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          padding: EdgeInsets.symmetric(
+            horizontal: isNarrow ? 8 : 10,
+            vertical: isNarrow ? 3 : 6,
+          ),
           decoration: BoxDecoration(
             color: tokens.canvas,
             border: Border(bottom: BorderSide(color: tokens.hairline)),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ..._buildNavButtons(cubit, state),
-              const SizedBox(width: 4),
-              _buildUrlField(cubit, compact: true),
-              const SizedBox(width: 4),
-              _buildControlsToggleButton(ver, tokens),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  ..._buildNavButtons(cubit, state),
+                  SizedBox(width: isNarrow ? 4 : 6),
+                  _buildUrlField(cubit, compact: isNarrow),
+                  SizedBox(width: isNarrow ? 4 : 6),
+                  if (isNarrow)
+                    _buildControlsToggleButton(ver, tokens)
+                  else
+                    _buildViewportPresets(cubit, state, tokens),
+                ],
+              ),
+              if (!isNarrow) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _buildAutoVerifyGroup(
+                      cubit,
+                      state,
+                      tokens,
+                      theme,
+                      isAdmin: isAdmin,
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isAdmin) ...[
+                          _buildVerifyNowButton(cubit, state),
+                          const SizedBox(width: 6),
+                        ],
+                        _buildDevServersPopover(
+                          cubit,
+                          state,
+                          isAdmin: isAdmin,
+                          availableWidth: availableWidth,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
-        if (_controlsOpen)
+        if (isNarrow && _controlsOpen)
           Container(
             key: const Key('preview.controlsDrawer'),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -540,71 +581,6 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
     );
   }
 
-  Widget _buildWideToolbar(
-    PreviewCubit cubit,
-    PreviewState state,
-    AppVisualTokens tokens,
-    FThemeData theme, {
-    required bool isAdmin,
-    required double availableWidth,
-  }) {
-    return Container(
-      key: const Key('preview.toolbar'),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        border: Border(bottom: BorderSide(color: tokens.hairline)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              ..._buildNavButtons(cubit, state),
-              const SizedBox(width: 6),
-              _buildUrlField(cubit, compact: false),
-              const SizedBox(width: 6),
-              _buildViewportPresets(cubit, state, tokens),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              _buildAutoVerifyGroup(
-                cubit,
-                state,
-                tokens,
-                theme,
-                isAdmin: isAdmin,
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isAdmin) ...[
-                    _buildVerifyNowButton(cubit, state),
-                    const SizedBox(width: 6),
-                  ],
-                  _buildDevServersPopover(
-                    cubit,
-                    state,
-                    isAdmin: isAdmin,
-                    availableWidth: availableWidth,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final isAdmin = context.select(
@@ -635,21 +611,12 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
               builder: (context, constraints) {
                 final isNarrow =
                     constraints.maxWidth < _narrowToolbarBreakpoint;
-                if (isNarrow) {
-                  return _buildNarrowToolbarAndDrawer(
-                    cubit,
-                    state,
-                    tokens,
-                    theme,
-                    isAdmin: isAdmin,
-                    availableWidth: constraints.maxWidth,
-                  );
-                }
-                return _buildWideToolbar(
+                return _buildToolbarSection(
                   cubit,
                   state,
                   tokens,
                   theme,
+                  isNarrow: isNarrow,
                   isAdmin: isAdmin,
                   availableWidth: constraints.maxWidth,
                 );
@@ -767,7 +734,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text(
-                                      'Pan',
+                                      previewPanLabel,
                                       style: theme.typography.body.xs.copyWith(
                                         fontSize: 11,
                                         color: tokens.textTertiary,

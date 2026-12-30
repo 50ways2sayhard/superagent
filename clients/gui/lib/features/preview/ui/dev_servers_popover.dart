@@ -83,7 +83,7 @@ class DevServersPopover extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
                 child: Row(
                   children: [
-                    Flexible(
+                    Expanded(
                       child: Text(
                         previewManagedServicesLabel,
                         maxLines: 1,
@@ -96,8 +96,8 @@ class DevServersPopover extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const Spacer(),
-                    if (hasConfig && onEditLaunchJson != null)
+                    if (hasConfig && onEditLaunchJson != null) ...[
+                      const SizedBox(width: 8),
                       FocusableInteractiveControl(
                         key: const Key('preview.devServers.editLaunchJson'),
                         button: true,
@@ -124,6 +124,7 @@ class DevServersPopover extends StatelessWidget {
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),

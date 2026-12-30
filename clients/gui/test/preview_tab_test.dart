@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -40,13 +43,23 @@ Future<({ConnectionBloc conn, FakeTransport transport})> _makeConnectedBloc({
   return (conn: conn, transport: transport);
 }
 
+double _contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final lighter = math.max(la, lb);
+  final darker = math.min(la, lb);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 Widget _wrapWithTheme({
   required ConnectionBloc conn,
   RightDockCubit? dockCubit,
   ShellLayoutCubit? layoutCubit,
+  bool dark = false,
   required Widget child,
 }) {
-  final fTheme = systemCjkLightDesktopTheme;
+  final fTheme = dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme;
+  final tokens = dark ? AppVisualTokens.dark : AppVisualTokens.light;
   return MultiBlocProvider(
     providers: [
       BlocProvider<ConnectionBloc>.value(value: conn),
@@ -57,8 +70,9 @@ Widget _wrapWithTheme({
     ],
     child: MaterialApp(
       theme: ThemeData(
+        brightness: dark ? Brightness.dark : Brightness.light,
         useMaterial3: true,
-        extensions: const [AppVisualTokens.light],
+        extensions: [tokens],
       ),
       builder: (context, widget) => FTheme(data: fTheme, child: widget!),
       home: Scaffold(body: child),
@@ -445,12 +459,74 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
+
+        // Toggling Controls again collapses the inline drawer.
+        await tester.tap(
+          find.byKey(const Key('preview.toolbar.controlsToggle')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('preview.controlsDrawer')), findsNothing);
+        expect(tester.takeException(), isNull);
       }
     },
   );
 
   testWidgets(
-    'PreviewTab renders failed status dot on Controls toggle when verification fails',
+    'PreviewTab renders verified and failed status dots with sufficient contrast in light and dark themes',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      for (final dark in [false, true]) {
+        final tokens = dark ? AppVisualTokens.dark : AppVisualTokens.light;
+        for (final status in ['verified', 'failed']) {
+          final (:conn, :transport) = await _makeConnectedBloc(
+            initialPreviewState: WorkspacePreviewStateView(
+              workspaceRoot: '/repo/web',
+              configPath: '/repo/web/.superagent/launch.json',
+              hasConfig: true,
+              autoVerify: true,
+              verification: PreviewVerificationStateView(status: status),
+            ),
+          );
+          addTearDown(conn.close);
+
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              conn: conn,
+              dark: dark,
+              child: PreviewTab(
+                key: ValueKey('preview-dot-$dark-$status'),
+                tabId: 'preview-dot-$dark-$status',
+                rootPath: '/repo/web',
+                projectName: 'web-app',
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final dotFinder = find.byKey(
+            const Key('preview.toolbar.controlsStatusDot'),
+          );
+          expect(dotFinder, findsOneWidget);
+          final dotBox = tester.widget<Container>(dotFinder);
+          final decoration = dotBox.decoration! as BoxDecoration;
+          final expectedColor = status == 'verified'
+              ? tokens.statusSuccess
+              : tokens.dangerText;
+          expect(decoration.color, expectedColor);
+          expect(
+            _contrastRatio(decoration.color!, tokens.canvas),
+            greaterThanOrEqualTo(3.0),
+          );
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'PreviewTab keeps URL FTextField mounted and preserves focus across the 420px breakpoint',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -461,7 +537,6 @@ void main() {
           configPath: '/repo/web/.superagent/launch.json',
           hasConfig: true,
           autoVerify: true,
-          verification: PreviewVerificationStateView(status: 'failed'),
         ),
       );
       addTearDown(conn.close);
@@ -470,21 +545,52 @@ void main() {
         _wrapWithTheme(
           conn: conn,
           child: const PreviewTab(
-            tabId: 'preview-failed-dot',
+            tabId: 'preview-focus-breakpoint',
             rootPath: '/repo/web',
             projectName: 'web-app',
+            initialUrl: 'http://localhost:3000',
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      final dotFinder = find.byKey(
-        const Key('preview.toolbar.controlsStatusDot'),
+      final urlFieldFinder = find.byKey(const Key('preview.toolbar.urlField'));
+      await tester.tap(urlFieldFinder);
+      await tester.pump();
+
+      final editableBefore = tester.state<EditableTextState>(
+        find.descendant(
+          of: urlFieldFinder,
+          matching: find.byType(EditableText),
+        ),
       );
-      expect(dotFinder, findsOneWidget);
-      final dotBox = tester.widget<Container>(dotFinder);
-      final decoration = dotBox.decoration! as BoxDecoration;
-      expect(decoration.color, AppVisualTokens.light.dangerText);
+      expect(editableBefore.widget.focusNode.hasFocus, isTrue);
+
+      // Cross breakpoint from narrow (360px) to wide (500px).
+      await tester.binding.setSurfaceSize(const Size(500, 800));
+      await tester.pumpAndSettle();
+
+      final editableWide = tester.state<EditableTextState>(
+        find.descendant(
+          of: urlFieldFinder,
+          matching: find.byType(EditableText),
+        ),
+      );
+      expect(editableWide, same(editableBefore));
+      expect(editableWide.widget.focusNode.hasFocus, isTrue);
+
+      // Cross breakpoint back to narrow (360px).
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      await tester.pumpAndSettle();
+
+      final editableNarrow = tester.state<EditableTextState>(
+        find.descendant(
+          of: urlFieldFinder,
+          matching: find.byType(EditableText),
+        ),
+      );
+      expect(editableNarrow, same(editableBefore));
+      expect(editableNarrow.widget.focusNode.hasFocus, isTrue);
       expect(tester.takeException(), isNull);
     },
   );
@@ -527,7 +633,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('preview.viewport.header')), findsOneWidget);
-      expect(find.text('Tablet · 768px (1:1)'), findsOneWidget);
+      expect(find.text('平板 · 768px (1:1)'), findsOneWidget);
+      expect(find.text('横向滚动'), findsOneWidget);
+      expect(find.text('Tablet · 768px (1:1)'), findsNothing);
+      expect(find.text('Pan'), findsNothing);
       expect(
         tester.getSize(find.byKey(const Key('preview.viewport.card'))).width,
         768.0,
@@ -553,7 +662,8 @@ void main() {
       await tester.tap(find.byKey(const Key('preview.viewport.mobile')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Mobile · 390px (1:1)'), findsOneWidget);
+      expect(find.text('手机 · 390px (1:1)'), findsOneWidget);
+      expect(find.text('Mobile · 390px (1:1)'), findsNothing);
       expect(
         tester.getSize(find.byKey(const Key('preview.viewport.card'))).width,
         390.0,
@@ -593,10 +703,11 @@ void main() {
       await tester.pumpWidget(
         _wrapWithTheme(
           conn: conn,
-          child: const PreviewTab(
+          child: PreviewTab(
             tabId: 'preview-popover-280',
             rootPath: '/repo/web',
             projectName: 'web-app',
+            onOpenFile: (path, {projectName}) {},
           ),
         ),
       );
@@ -613,6 +724,14 @@ void main() {
       expect(popoverRect.width, lessThanOrEqualTo(256.0));
       expect(popoverRect.left, greaterThanOrEqualTo(0.0));
       expect(popoverRect.right, lessThanOrEqualTo(280.0));
+      expect(
+        find.byKey(const Key('preview.devServers.editLaunchJson')),
+        findsOneWidget,
+      );
+      final titleParagraph = tester.renderObject<RenderParagraph>(
+        find.text('托管服务'),
+      );
+      expect(titleParagraph.didExceedMaxLines, isFalse);
       expect(tester.takeException(), isNull);
     },
   );
@@ -639,15 +758,15 @@ void main() {
         ),
       );
 
-      // 1. Detect servers confirmation dialog
+      // 1. Detect servers confirmation dialog (including a long framework badge)
       const detectedServers = [
         LaunchServerConfigView(
-          name: 'web',
+          name: 'frontend-application-server',
           command: 'npm run dev',
           cwd: '.',
           port: 3000,
           url: 'http://localhost:3000',
-          framework: 'vite',
+          framework: 'very-long-custom-fullstack-framework-name',
         ),
         LaunchServerConfigView(
           name: 'api',
@@ -682,7 +801,10 @@ void main() {
       expect(detectDialogRect.width, lessThanOrEqualTo(280.0));
       expect(tester.takeException(), isNull);
 
-      Navigator.of(hostCtx).pop(false);
+      final detectCancel = find.byKey(const Key('preview.detectDialog.cancel'));
+      await tester.ensureVisible(detectCancel);
+      await tester.pumpAndSettle();
+      await tester.tap(detectCancel);
       await tester.pumpAndSettle();
       expect(await detectFuture, isFalse);
 
@@ -714,7 +836,12 @@ void main() {
       expect(startDialogRect.width, lessThanOrEqualTo(280.0));
       expect(tester.takeException(), isNull);
 
-      Navigator.of(hostCtx).pop(true);
+      final startConfirm = find.byKey(
+        const Key('preview.startConfirmDialog.confirm'),
+      );
+      await tester.ensureVisible(startConfirm);
+      await tester.pumpAndSettle();
+      await tester.tap(startConfirm);
       await tester.pumpAndSettle();
       expect(await startFuture, isTrue);
     },

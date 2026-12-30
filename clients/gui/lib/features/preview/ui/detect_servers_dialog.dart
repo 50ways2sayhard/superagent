@@ -102,6 +102,7 @@ Future<bool> showDetectServersConfirmDialog(
                                       Flexible(
                                         child: Text(
                                           s.name,
+                                          maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: theme.typography.body.xs
                                               .copyWith(
@@ -121,24 +122,29 @@ Future<bool> showDetectServersConfirmDialog(
                                       if (s.framework != null &&
                                           s.framework!.isNotEmpty) ...[
                                         const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 1,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: tokens.statusInfoSurface,
-                                            borderRadius: BorderRadius.circular(
-                                              AppVisualTokens.radiusXs,
+                                        Flexible(
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 1,
                                             ),
-                                          ),
-                                          child: Text(
-                                            s.framework!,
-                                            style: theme.typography.body.xs
-                                                .copyWith(
-                                                  fontSize: 10,
-                                                  color: tokens.statusInfo,
-                                                ),
+                                            decoration: BoxDecoration(
+                                              color: tokens.statusInfoSurface,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    AppVisualTokens.radiusXs,
+                                                  ),
+                                            ),
+                                            child: Text(
+                                              s.framework!,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.typography.body.xs
+                                                  .copyWith(
+                                                    fontSize: 10,
+                                                    color: tokens.statusInfo,
+                                                  ),
+                                            ),
                                           ),
                                         ),
                                       ],
