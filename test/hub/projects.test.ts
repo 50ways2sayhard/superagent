@@ -575,4 +575,32 @@ test('validateProjects assigns stable prj_ ids, enforces uniqueness/format, and 
       validateProjects([{ name: 'bad-base', kind: 'local', path: '/tmp/x', baseBranch: '--evil' }]),
     /baseBranch must not start with -/,
   )
+
+  // previewCommand and previewUrl validation
+  const withPreview = validateProjects([
+    {
+      name: 'web-app',
+      kind: 'local',
+      path: '/tmp/web-app',
+      previewCommand: '  npm run dev  ',
+      previewUrl: '  http://localhost:3000/checkout  ',
+    },
+  ])
+  assert.equal(withPreview[0].previewCommand, 'npm run dev')
+  assert.equal(withPreview[0].previewUrl, 'http://localhost:3000/checkout')
+
+  assert.throws(
+    () =>
+      validateProjects([
+        { name: 'bad-preview', kind: 'local', path: '/tmp/x', previewUrl: 'not-a-url' },
+      ]),
+    /previewUrl must be a valid http\(s\) URL/,
+  )
+  assert.throws(
+    () =>
+      validateProjects([
+        { name: 'bad-scheme', kind: 'local', path: '/tmp/x', previewUrl: 'file:///etc/passwd' },
+      ]),
+    /previewUrl must use http or https/,
+  )
 })

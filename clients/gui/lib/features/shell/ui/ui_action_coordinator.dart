@@ -230,6 +230,35 @@ class UiActionCoordinator {
         }
         return;
 
+      case 'open_preview':
+        final rawUrl = (payload['url'] as String?)?.trim() ?? '';
+        final project = (payload['project'] as String?)?.trim();
+        final rootPath = _projectRootFor(context, projectName: project);
+        var targetUrl = rawUrl;
+        if (targetUrl.isEmpty && project != null && project.isNotEmpty) {
+          final gov = context.read<GovernanceBloc?>()?.state;
+          if (gov != null) {
+            for (final p in gov.projects) {
+              if (p.name == project && (p.previewUrl?.isNotEmpty ?? false)) {
+                targetUrl = p.previewUrl!.trim();
+                break;
+              }
+            }
+          }
+        }
+        if (targetUrl.isEmpty) return;
+        layoutCubit?.openInspector(sizeClass: sizeClass);
+        dockCubit?.openPreviewTab(
+          url: targetUrl,
+          projectName: (project != null && project.isNotEmpty) ? project : null,
+          rootPath: rootPath,
+        );
+        final label = action.label?.trim();
+        if (label != null && label.isNotEmpty) {
+          ActionToastScope.maybeOf(context)?.showInfo('已在右侧打开 $label');
+        }
+        return;
+
       case 'open_ticket':
         final ticketId = (payload['ticketId'] as String?)?.trim() ?? '';
         if (ticketId.isEmpty) return;

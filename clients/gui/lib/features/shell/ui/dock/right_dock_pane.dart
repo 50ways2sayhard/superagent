@@ -22,6 +22,7 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../file_browser/ui/file_browser_tab.dart';
 import '../../../git_diff/state/review_comment.dart';
 import '../../../git_diff/ui/git_diff_tab.dart';
+import '../../../preview/ui/preview_tab.dart';
 import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
 import 'active_context_dock_tab.dart';
@@ -212,6 +213,48 @@ class RightDockPane extends StatelessWidget {
                             onFocusChanged: onTerminalFocusChanged,
                           ),
                         ),
+                      RightPanelTabKind.preview => Builder(
+                        builder: (ctx) {
+                          final gov = ctx.watch<GovernanceBloc>().state;
+                          final isAdmin = ctx.select(
+                            (ConnectionBloc b) => b.state.user?.admin == true,
+                          );
+                          final canStartServer =
+                              kTerminalNativeSupported && isAdmin;
+                          final unavailableReason = !kTerminalNativeSupported
+                              ? '当前 Web 端暂不支持内置终端启动服务'
+                              : !isAdmin
+                              ? '仅管理员可在终端启动服务'
+                              : null;
+                          return PreviewTab(
+                            key: ValueKey('preview-${tab.id}'),
+                            tabId: tab.id,
+                            initialUrl: tab.previewUrl,
+                            openSeq: tab.openSeq,
+                            projectName: tab.projectName,
+                            rootPath: tab.rootPath,
+                            projects: gov.projects,
+                            canStartDevServer: canStartServer,
+                            devServerUnavailableReason: unavailableReason,
+                            onStartDevServer: canStartServer
+                                ? ({
+                                    String? cwd,
+                                    String? projectName,
+                                    required String command,
+                                  }) {
+                                    ctx.read<RightDockCubit>().openTerminalTab(
+                                      cwd: cwd,
+                                      projectName: projectName,
+                                      runCommand: command,
+                                    );
+                                  }
+                                : null,
+                            onUrlChanged: (url) => ctx
+                                .read<RightDockCubit?>()
+                                ?.updateTab(tab.id, previewUrl: url),
+                          );
+                        },
+                      ),
                     },
                   ),
               ],
@@ -240,6 +283,7 @@ class _DockTabChip extends StatelessWidget {
     RightPanelTabKind.files => FLucideIcons.folderTree,
     RightPanelTabKind.diff => FLucideIcons.fileDiff,
     RightPanelTabKind.terminal => FLucideIcons.terminal,
+    RightPanelTabKind.preview => FLucideIcons.globe,
   };
 
   Future<void> _renameTerminal(BuildContext context) async {
@@ -598,6 +642,54 @@ class _AddTabButton extends StatelessWidget {
                         actionContext.read<RightDockCubit>().openTerminalTab(
                           cwd: resolved.path,
                           projectName: resolved.projectName,
+                        );
+                      }
+                    : null,
+              ),
+              FItem(
+                key: const Key('shell.rightDock.add.preview'),
+                enabled: dock.canAddPreviewTab,
+                prefix: const Icon(FLucideIcons.globe, size: 15),
+                title: const Text('预览'),
+                subtitle: !dock.canAddPreviewTab
+                    ? Text(
+                        dock.previewTabCount >= RightDockState.maxPreviewTabs
+                            ? '已达预览上限 (${RightDockState.maxPreviewTabs})'
+                            : '已达标签上限 (${RightDockState.maxDynamicTabs})',
+                      )
+                    : null,
+                onPress: dock.canAddPreviewTab
+                    ? () {
+                        controller.hide();
+                        final projects = actionContext
+                            .read<GovernanceBloc>()
+                            .state
+                            .projects;
+                        final resolved = resolveDefaultDockContext(
+                          selectedTicket: actionContext
+                              .read<TicketDetailBloc>()
+                              .state
+                              .ticket,
+                          selectedProjectScope: actionContext
+                              .read<TicketBoardCubit>()
+                              .state
+                              .selectedProjectScope,
+                          projects: projects,
+                        );
+                        String? previewUrl;
+                        if (resolved.projectName != null) {
+                          for (final p in projects) {
+                            if (p.name == resolved.projectName &&
+                                (p.previewUrl?.isNotEmpty ?? false)) {
+                              previewUrl = p.previewUrl;
+                              break;
+                            }
+                          }
+                        }
+                        actionContext.read<RightDockCubit>().openPreviewTab(
+                          url: previewUrl,
+                          projectName: resolved.projectName,
+                          rootPath: resolved.path,
                         );
                       }
                     : null,

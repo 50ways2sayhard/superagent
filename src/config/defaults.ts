@@ -77,6 +77,8 @@ export interface ProjectConfig {
   baseBranch?: string
   ownerRole?: string
   description?: string
+  previewCommand?: string
+  previewUrl?: string
 }
 
 export interface Settings {

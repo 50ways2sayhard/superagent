@@ -271,6 +271,8 @@ function serializeProjects(projects: ProjectConfig[]) {
       ...(p.baseBranch ? { baseBranch: p.baseBranch } : {}),
       ...(p.ownerRole ? { ownerRole: p.ownerRole } : {}),
       ...(p.description ? { description: p.description } : {}),
+      ...(p.previewCommand ? { previewCommand: p.previewCommand } : {}),
+      ...(p.previewUrl ? { previewUrl: p.previewUrl } : {}),
     })),
   }
 }
@@ -297,6 +299,14 @@ function parseProjectInput(raw: any): ProjectConfig {
     typeof raw?.description === 'string' && raw.description.trim()
       ? raw.description.trim()
       : undefined
+  const previewCommandRaw = raw?.previewCommand ?? raw?.preview_command
+  const previewCommand =
+    typeof previewCommandRaw === 'string' && previewCommandRaw.trim()
+      ? previewCommandRaw.trim()
+      : undefined
+  const previewUrlRaw = raw?.previewUrl ?? raw?.preview_url
+  const previewUrl =
+    typeof previewUrlRaw === 'string' && previewUrlRaw.trim() ? previewUrlRaw.trim() : undefined
   const path = typeof raw?.path === 'string' ? raw.path.trim() : ''
   return {
     ...(id ? { id } : {}),
@@ -309,6 +319,8 @@ function parseProjectInput(raw: any): ProjectConfig {
     ...(baseBranch ? { baseBranch } : {}),
     ...(ownerRole ? { ownerRole } : {}),
     ...(description ? { description } : {}),
+    ...(previewCommand ? { previewCommand } : {}),
+    ...(previewUrl ? { previewUrl } : {}),
   }
 }
 

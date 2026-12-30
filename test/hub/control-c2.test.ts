@@ -755,3 +755,142 @@ test('C2 sa_ui open_diff: multi-repo scoped WS delivery, admin external git repo
   assert.equal(payloadBob.planId, bobPlanId)
   assert.equal(payloadBob.targets[0].repoPath, realMonoSub)
 })
+
+test('C2 sa_ui open_preview: loopback guardrail, project previewUrl fallback, scoped WS push, and uiLink chip', async (t) => {
+  const { projDir, scratchRoot } = makeWorkspaceFixture()
+  const session = new ToolCallingSession()
+  const { hub, aliceToken } = makeHub({ projDir, scratchRoot, session })
+  const api = createClientApi(hub.apiDeps)
+  const server = createServer(api.clientApi)
+  server.on('upgrade', api.clientWs)
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const port = (server.address() as AddressInfo).port
+  const openSockets: WebSocket[] = []
+  t.after(async () => {
+    for (const ws of openSockets) ws.close()
+    server.closeAllConnections?.()
+    await new Promise<void>((r) => server.close(() => r()))
+    await hub.close()
+  })
+
+  // Save previewCommand and previewUrl via /api/v1/projects/save
+  const saveProjRes = await fetch(`http://127.0.0.1:${port}/api/v1/projects/save`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${aliceToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      projects: [
+        {
+          name: 'app',
+          kind: 'local',
+          path: projDir,
+          previewCommand: 'npm run dev',
+          previewUrl: 'http://localhost:3000/checkout',
+        },
+      ],
+    }),
+  })
+  assert.equal(saveProjRes.status, 200)
+  const savedProjBody = (await saveProjRes.json()) as {
+    projects: { name: string; previewCommand?: string; previewUrl?: string }[]
+  }
+  assert.equal(savedProjBody.projects[0].previewCommand, 'npm run dev')
+  assert.equal(savedProjBody.projects[0].previewUrl, 'http://localhost:3000/checkout')
+
+  const winA: { kind: string; label?: string; payload: Record<string, unknown> }[] = []
+  const winB: { kind: string; label?: string; payload: Record<string, unknown> }[] = []
+  const connectSession = async (
+    sid: string,
+    bucket: { kind: string; label?: string; payload: Record<string, unknown> }[],
+  ) => {
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${port}/api/v1/ws?token=${encodeURIComponent(aliceToken)}&clientSessionId=${encodeURIComponent(sid)}`,
+    )
+    openSockets.push(ws)
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve(), { once: true })
+      ws.addEventListener('error', (err) => reject(err), { once: true })
+    })
+    ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(String(ev.data)) as {
+        event?: string
+        kind?: string
+        label?: string
+        payload?: Record<string, unknown>
+      }
+      if (msg.event === 'ui.action' && msg.kind && msg.payload) {
+        bucket.push({ kind: msg.kind, label: msg.label, payload: msg.payload })
+      }
+    })
+  }
+  await connectSession('preview-win-A', winA)
+  await connectSession('preview-win-B', winB)
+
+  let externalErr: Record<string, unknown> | undefined
+  let ipv6Res: Record<string, unknown> | undefined
+  let projectFallbackRes: Record<string, unknown> | undefined
+
+  session.onRoute = async (cand, engine) => {
+    const control = engine.control!
+    externalErr = await control.ui(cand.triggerId, {
+      action: 'open_preview',
+      url: 'https://example.com/phish',
+    })
+    ipv6Res = await control.ui(cand.triggerId, {
+      action: 'open_preview',
+      url: 'http://[::1]:5173/',
+    })
+    projectFallbackRes = await control.ui(cand.triggerId, {
+      action: 'open_preview',
+      project: 'app',
+    })
+    engine.reply(cand.threadId, 'Preview is ready.')
+    return [{ triggerId: cand.triggerId, decision: 'direct', note: 'control_direct' }]
+  }
+
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1/instruct`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${aliceToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      text: 'open preview',
+      requestId: 'req-preview-1',
+      clientSessionId: 'preview-win-A',
+    }),
+  })
+  await res.text()
+  await hub.drain()
+  await new Promise((r) => setTimeout(r, 50))
+
+  assert.equal(externalErr?.ok, false)
+  assert.match(String(externalErr?.error), /loopback/)
+  assert.equal(ipv6Res?.ok, true)
+  assert.equal(ipv6Res?.delivered, 1)
+  assert.equal(projectFallbackRes?.ok, true)
+  assert.equal(projectFallbackRes?.delivered, 1)
+  assert.equal(projectFallbackRes?.url, 'http://localhost:3000/checkout')
+  assert.equal(projectFallbackRes?.project, 'app')
+
+  assert.equal(winA.length, 2)
+  assert.equal(winB.length, 0)
+  assert.equal(winA[1].kind, 'open_preview')
+  assert.equal(winA[1].label, 'Open Preview · localhost:3000')
+  assert.equal(winA[1].payload.url, 'http://localhost:3000/checkout')
+
+  const convRes = await fetch(`http://127.0.0.1:${port}/api/v1/conversation`, {
+    headers: { authorization: `Bearer ${aliceToken}` },
+  })
+  const convBody = (await convRes.json()) as {
+    items?: {
+      speaker?: string
+      text?: string
+      uiLinks?: { kind: string; label: string; payload: Record<string, unknown> }[]
+    }[]
+  }
+  const replyMsg = (convBody.items ?? []).find(
+    (m) => m.speaker === 'router' && m.text?.includes('Preview is ready.'),
+  )
+  assert.ok(
+    replyMsg?.uiLinks?.some(
+      (l) => l.kind === 'open_preview' && l.payload.url === 'http://localhost:3000/checkout',
+    ),
+  )
+})

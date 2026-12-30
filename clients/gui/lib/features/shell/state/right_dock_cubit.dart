@@ -4,13 +4,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/models/hub_models.dart';
 import '../../../data/sync/connection_session_port.dart';
 import '../../../data/sync/hub_sync_coordinator.dart';
+import '../../preview/state/preview_url_guard.dart';
 
 /// Kinds of tabs the Right Dock can host.
 enum RightPanelTabKind {
   context('当前上下文'),
   files('文件浏览器'),
   diff('Git Diff'),
-  terminal('终端');
+  terminal('终端'),
+  preview('预览');
 
   final String label;
 
@@ -30,6 +32,7 @@ class RightPanelTab extends Equatable {
   final int? diffPlanId;
   final String? diffTicketId;
   final String? previewFilePath;
+  final String? previewUrl;
   final int? highlightStartLine;
   final int? highlightEndLine;
   final int openSeq;
@@ -51,6 +54,7 @@ class RightPanelTab extends Equatable {
     this.diffPlanId,
     this.diffTicketId,
     this.previewFilePath,
+    this.previewUrl,
     this.highlightStartLine,
     this.highlightEndLine,
     this.openSeq = 0,
@@ -80,6 +84,8 @@ class RightPanelTab extends Equatable {
     bool clearDiffTicketId = false,
     String? previewFilePath,
     bool clearPreviewFilePath = false,
+    String? previewUrl,
+    bool clearPreviewUrl = false,
     int? highlightStartLine,
     int? highlightEndLine,
     bool clearHighlight = false,
@@ -109,6 +115,7 @@ class RightPanelTab extends Equatable {
       previewFilePath: clearPreviewFilePath
           ? null
           : (previewFilePath ?? this.previewFilePath),
+      previewUrl: clearPreviewUrl ? null : (previewUrl ?? this.previewUrl),
       highlightStartLine: clearHighlight
           ? null
           : (highlightStartLine ?? this.highlightStartLine),
@@ -139,6 +146,7 @@ class RightPanelTab extends Equatable {
     diffPlanId,
     diffTicketId,
     previewFilePath,
+    previewUrl,
     highlightStartLine,
     highlightEndLine,
     openSeq,
@@ -154,6 +162,7 @@ class RightPanelTab extends Equatable {
 class RightDockState extends Equatable {
   static const int maxDynamicTabs = 8;
   static const int maxTerminalTabs = 4;
+  static const int maxPreviewTabs = 2;
 
   /// Invariant: `tabs.first` is always the pinned Active Context tab.
   final List<RightPanelTab> tabs;
@@ -170,12 +179,18 @@ class RightDockState extends Equatable {
   int get terminalTabCount =>
       tabs.where((t) => t.kind == RightPanelTabKind.terminal).length;
 
+  int get previewTabCount =>
+      tabs.where((t) => t.kind == RightPanelTabKind.preview).length;
+
   bool get canAddFilesTab => dynamicTabCount < maxDynamicTabs;
 
   bool get canAddDiffTab => dynamicTabCount < maxDynamicTabs;
 
   bool get canAddTerminalTab =>
       dynamicTabCount < maxDynamicTabs && terminalTabCount < maxTerminalTabs;
+
+  bool get canAddPreviewTab =>
+      dynamicTabCount < maxDynamicTabs && previewTabCount < maxPreviewTabs;
 
   RightPanelTab get activeTab =>
       tabs.firstWhere((t) => t.id == activeTabId, orElse: () => tabs.first);
@@ -447,6 +462,28 @@ Map<String, ({String title, String tooltip})> resolveRightPanelTabLabels(
     );
   }
 
+  // --- preview tabs ---
+  final previewTabs = tabs
+      .where((t) => t.kind == RightPanelTabKind.preview)
+      .toList();
+  final previewBases = <String, String>{};
+  for (final tab in previewTabs) {
+    final hostLabel = formatPreviewHostLabel(tab.previewUrl);
+    previewBases[tab.id] = hostLabel == '预览' ? '预览' : '预览 · $hostLabel';
+  }
+  for (final tab in previewTabs) {
+    final base = previewBases[tab.id]!;
+    final conflict = previewTabs.any(
+      (other) => other.id != tab.id && previewBases[other.id] == base,
+    );
+    final title = conflict ? '$base #${tab.ordinal}' : base;
+    final url = tab.previewUrl?.trim();
+    result[tab.id] = (
+      title: title,
+      tooltip: url != null && url.isNotEmpty ? '预览 · $url' : '预览（本地 Web 应用）',
+    );
+  }
+
   // --- active context ---
   for (final tab in tabs) {
     if (tab.kind == RightPanelTabKind.context) {
@@ -467,6 +504,7 @@ class RightDockCubit extends Cubit<RightDockState> {
   int _nextTerminalOrdinal = 1;
   int _nextFilesOrdinal = 1;
   int _nextDiffOrdinal = 1;
+  int _nextPreviewOrdinal = 1;
 
   RightDockCubit({
     required ConnectionSessionPort connection,
@@ -800,6 +838,79 @@ class RightDockCubit extends Cubit<RightDockState> {
     return tab;
   }
 
+  RightPanelTab? openPreviewTab({
+    String? url,
+    String? projectName,
+    String? rootPath,
+  }) {
+    final trimmedUrl = url?.trim();
+    final effectiveUrl = (trimmedUrl != null && trimmedUrl.isNotEmpty)
+        ? trimmedUrl
+        : null;
+    if (effectiveUrl != null) {
+      for (final t in state.tabs) {
+        if (t.kind == RightPanelTabKind.preview &&
+            t.previewUrl?.trim() == effectiveUrl) {
+          final updated = t.copyWith(
+            previewUrl: effectiveUrl,
+            projectName: projectName ?? t.projectName,
+            rootPath: rootPath ?? t.rootPath,
+            openSeq: t.openSeq + 1,
+          );
+          emit(
+            state.copyWith(
+              tabs: [
+                for (final x in state.tabs)
+                  if (x.id == t.id) updated else x,
+              ],
+              activeTabId: updated.id,
+            ),
+          );
+          return updated;
+        }
+      }
+    }
+    if (!state.canAddPreviewTab) {
+      if (effectiveUrl != null) {
+        final fallback = state.tabs.lastWhere(
+          (t) => t.kind == RightPanelTabKind.preview,
+          orElse: () => state.tabs.first,
+        );
+        if (fallback.kind == RightPanelTabKind.preview) {
+          final updated = fallback.copyWith(
+            previewUrl: effectiveUrl,
+            projectName: projectName ?? fallback.projectName,
+            rootPath: rootPath ?? fallback.rootPath,
+            openSeq: fallback.openSeq + 1,
+          );
+          emit(
+            state.copyWith(
+              tabs: [
+                for (final x in state.tabs)
+                  if (x.id == fallback.id) updated else x,
+              ],
+              activeTabId: updated.id,
+            ),
+          );
+          return updated;
+        }
+      }
+      return null;
+    }
+    final ordinal = _nextPreviewOrdinal++;
+    final tab = RightPanelTab(
+      id: 'preview-${_nextSerial++}',
+      kind: RightPanelTabKind.preview,
+      previewUrl: effectiveUrl,
+      projectName: projectName,
+      rootPath: rootPath,
+      openSeq: effectiveUrl != null ? 1 : 0,
+      ordinal: ordinal,
+    );
+    emit(state.copyWith(tabs: [...state.tabs, tab], activeTabId: tab.id));
+    return tab;
+  }
+
   void closeTab(String id) {
     final tab = state.tabById(id);
     if (tab == null || tab.pinned) return;
@@ -825,6 +936,8 @@ class RightDockCubit extends Cubit<RightDockState> {
     String? projectName,
     String? previewFilePath,
     bool clearPreviewFilePath = false,
+    String? previewUrl,
+    bool clearPreviewUrl = false,
     String? oscTitle,
     bool clearOscTitle = false,
     String? terminalSessionId,
@@ -836,6 +949,8 @@ class RightDockCubit extends Cubit<RightDockState> {
       projectName: projectName,
       previewFilePath: previewFilePath,
       clearPreviewFilePath: clearPreviewFilePath,
+      previewUrl: previewUrl,
+      clearPreviewUrl: clearPreviewUrl,
       oscTitle: oscTitle,
       clearOscTitle: clearOscTitle,
       terminalSessionId: terminalSessionId,

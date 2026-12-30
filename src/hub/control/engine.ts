@@ -188,6 +188,8 @@ export interface ControlEngine {
       baseBranch?: string
       ownerRole?: string
       description?: string
+      previewCommand?: string
+      previewUrl?: string
     },
   ): Record<string, unknown>
   roles(
@@ -399,12 +401,14 @@ export interface ControlEngine {
         | 'open_directory'
         | 'open_diff'
         | 'open_terminal'
+        | 'open_preview'
         | 'open_ticket'
         | 'open_plan'
         | 'navigate'
         | 'update_prefs'
       path?: string
       project?: string
+      url?: string
       startLine?: number
       endLine?: number
       cwd?: string
@@ -2229,6 +2233,14 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             args.description !== undefined
               ? args.description.trim() || undefined
               : existing?.description
+          const previewCommand =
+            args.previewCommand !== undefined
+              ? args.previewCommand.trim() || undefined
+              : existing?.previewCommand
+          const previewUrl =
+            args.previewUrl !== undefined
+              ? args.previewUrl.trim() || undefined
+              : existing?.previewUrl
           const branch =
             args.branch !== undefined ? args.branch.trim() || undefined : existing?.branch
           const isolation = args.isolation !== undefined ? args.isolation : existing?.isolation
@@ -2247,6 +2259,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ...(baseBranch ? { baseBranch } : {}),
             ...(ownerRole ? { ownerRole } : {}),
             ...(description ? { description } : {}),
+            ...(previewCommand ? { previewCommand } : {}),
+            ...(previewUrl ? { previewUrl } : {}),
           }
           const idx = existing
             ? c.projects.findIndex((p) =>
@@ -2467,6 +2481,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             ...(p.branch ? { branch: p.branch } : {}),
             ...(p.ownerRole ? { ownerRole: p.ownerRole } : {}),
             ...(p.description ? { description: p.description } : {}),
+            ...(p.previewCommand ? { previewCommand: p.previewCommand } : {}),
+            ...(p.previewUrl ? { previewUrl: p.previewUrl } : {}),
             activeTicketCount,
             activePlanCount,
           }
@@ -2501,6 +2517,8 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
           ...(proj.branch ? { branch: proj.branch } : {}),
           ...(proj.ownerRole ? { ownerRole: proj.ownerRole } : {}),
           ...(proj.description ? { description: proj.description } : {}),
+          ...(proj.previewCommand ? { previewCommand: proj.previewCommand } : {}),
+          ...(proj.previewUrl ? { previewUrl: proj.previewUrl } : {}),
           activeTicketCount: matchingTickets.filter(isTicketActive).length,
           recentTickets: matchingTickets.slice(0, 10).map((t) => summarizeTicket(t)),
           plans: matchingPlans.slice(0, 10).map((pl) => ({
@@ -5198,6 +5216,64 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         }
         const { delivered, actionId } = emit('open_terminal', label, payload, true)
         return { ok: true, delivered, ...(actionId ? { actionId } : {}), ...payload }
+      }
+
+      if (args.action === 'open_preview') {
+        const projectHint = stripAt(args.project)
+        const matchedProject = projectHint
+          ? findProjectByRef(c.projects, { id: projectHint, name: projectHint })
+          : undefined
+        const rawUrl = args.url?.trim() || matchedProject?.previewUrl?.trim() || ''
+        if (!rawUrl) {
+          return {
+            ok: false,
+            error: 'url (or project with previewUrl) is required for open_preview',
+          }
+        }
+        let parsed: URL
+        try {
+          parsed = new URL(rawUrl)
+        } catch {
+          return { ok: false, error: `invalid preview url: ${rawUrl}` }
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return { ok: false, error: 'preview url must use http or https' }
+        }
+        const host = parsed.hostname.toLowerCase()
+        const isLoopback =
+          host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1'
+        if (!isLoopback) {
+          return {
+            ok: false,
+            error: 'embedded preview only allows loopback origins (localhost, 127.0.0.1, [::1])',
+          }
+        }
+        const normalizedUrl = parsed.toString()
+        const project =
+          matchedProject?.name ??
+          projectHint ??
+          c.projects.find((p) => p.previewUrl?.trim() === rawUrl)?.name
+        const label = args.label?.trim() || `Open Preview · ${parsed.host}`
+        const payload: Record<string, unknown> = {
+          url: normalizedUrl,
+          ...(project ? { project } : {}),
+        }
+        const { delivered, actionId } = emit('open_preview', label, payload, true)
+        const cliFallback =
+          auth.caller.source === 'cli' || (delivered === 0 && !auth.caller.clientSessionId)
+            ? {
+                mode: 'cli_fallback',
+                url: normalizedUrl,
+                hint: `GUI 未连接，可在浏览器打开：${normalizedUrl}`,
+              }
+            : undefined
+        return {
+          ok: true,
+          delivered,
+          ...(actionId ? { actionId } : {}),
+          ...payload,
+          ...(cliFallback ? { cliFallback } : {}),
+        }
       }
 
       if (args.action === 'open_ticket') {

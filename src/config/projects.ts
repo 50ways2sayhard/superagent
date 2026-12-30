@@ -89,6 +89,25 @@ export function validateProjects(
       typeof raw.description === 'string' && raw.description.trim()
         ? raw.description.trim()
         : undefined
+    const previewCommand =
+      typeof raw.previewCommand === 'string' && raw.previewCommand.trim()
+        ? raw.previewCommand.trim()
+        : undefined
+    const previewUrl =
+      typeof raw.previewUrl === 'string' && raw.previewUrl.trim()
+        ? raw.previewUrl.trim()
+        : undefined
+    if (previewUrl) {
+      let parsed: URL
+      try {
+        parsed = new URL(previewUrl)
+      } catch {
+        throw new Error(`project ${name}: previewUrl must be a valid http(s) URL`)
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error(`project ${name}: previewUrl must use http or https`)
+      }
+    }
 
     if (kind === 'local') {
       if (!path) throw new Error(`project ${name}: local project needs path`)
@@ -111,6 +130,8 @@ export function validateProjects(
       ...(baseBranch ? { baseBranch } : {}),
       ...(ownerRole ? { ownerRole } : {}),
       ...(description ? { description } : {}),
+      ...(previewCommand ? { previewCommand } : {}),
+      ...(previewUrl ? { previewUrl } : {}),
     }
   })
 }

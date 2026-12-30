@@ -302,6 +302,8 @@ class ProjectView extends Equatable {
   final String? baseBranch;
   final String? ownerRole;
   final String? description;
+  final String? previewCommand;
+  final String? previewUrl;
 
   const ProjectView({
     this.id,
@@ -314,6 +316,8 @@ class ProjectView extends Equatable {
     this.baseBranch,
     this.ownerRole,
     this.description,
+    this.previewCommand,
+    this.previewUrl,
   });
 
   bool get isLocal => kind == 'local';
@@ -338,6 +342,8 @@ class ProjectView extends Equatable {
       baseBranch: opt('baseBranch', 'base_branch'),
       ownerRole: opt('ownerRole', 'owner_role'),
       description: opt('description'),
+      previewCommand: opt('previewCommand', 'preview_command'),
+      previewUrl: opt('previewUrl', 'preview_url'),
     );
   }
 
@@ -359,6 +365,10 @@ class ProjectView extends Equatable {
       'ownerRole': ownerRole!.trim(),
     if (description != null && description!.trim().isNotEmpty)
       'description': description!.trim(),
+    if (previewCommand != null && previewCommand!.trim().isNotEmpty)
+      'previewCommand': previewCommand!.trim(),
+    if (previewUrl != null && previewUrl!.trim().isNotEmpty)
+      'previewUrl': previewUrl!.trim(),
   };
 
   @override
@@ -373,6 +383,8 @@ class ProjectView extends Equatable {
     baseBranch,
     ownerRole,
     description,
+    previewCommand,
+    previewUrl,
   ];
 }
 

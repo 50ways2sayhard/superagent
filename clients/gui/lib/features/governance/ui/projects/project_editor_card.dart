@@ -30,6 +30,7 @@ String? validateProjectForm({
   required String branch,
   required Iterable<String> existingProjectNames,
   String? editingOriginalName,
+  String previewUrl = '',
 }) {
   final cleanName = name.trim();
   if (cleanName.isEmpty) {
@@ -56,6 +57,16 @@ String? validateProjectForm({
     }
     if (cleanGitUrl.startsWith('-') || cleanBranch.startsWith('-')) {
       return '仓库地址或分支名称不能以 - 开头';
+    }
+  }
+  final cleanPreviewUrl = previewUrl.trim();
+  if (cleanPreviewUrl.isNotEmpty) {
+    final parsed = Uri.tryParse(cleanPreviewUrl);
+    final scheme = parsed?.scheme.toLowerCase();
+    if (parsed == null ||
+        (scheme != 'http' && scheme != 'https') ||
+        parsed.host.trim().isEmpty) {
+      return '预览地址必须为有效的 http(s):// URL';
     }
   }
   return null;
@@ -90,6 +101,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   final _gitUrlController = TextEditingController();
   final _branchController = TextEditingController();
   final _descriptionController = TextEditingController();
+  final _previewCommandController = TextEditingController();
+  final _previewUrlController = TextEditingController();
   final _githubSearchController = TextEditingController();
 
   String _kind = 'local';
@@ -136,6 +149,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       _gitUrlController.text = project.gitUrl ?? '';
       _branchController.text = project.branch ?? '';
       _descriptionController.text = project.description ?? '';
+      _previewCommandController.text = project.previewCommand ?? '';
+      _previewUrlController.text = project.previewUrl ?? '';
       _nameManuallyEdited = true;
     }
   }
@@ -164,6 +179,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           _gitUrlController.text.trim().isNotEmpty ||
           _branchController.text.trim().isNotEmpty ||
           _descriptionController.text.trim().isNotEmpty ||
+          _previewCommandController.text.trim().isNotEmpty ||
+          _previewUrlController.text.trim().isNotEmpty ||
           _ownerRole.isNotEmpty;
     }
     return _kind != p.kind ||
@@ -174,7 +191,9 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
         _gitUrlController.text.trim() != (p.gitUrl ?? '') ||
         _branchController.text.trim() != (p.branch ?? '') ||
         _ownerRole.trim() != (p.ownerRole ?? '') ||
-        _descriptionController.text.trim() != (p.description ?? '');
+        _descriptionController.text.trim() != (p.description ?? '') ||
+        _previewCommandController.text.trim() != (p.previewCommand ?? '') ||
+        _previewUrlController.text.trim() != (p.previewUrl ?? '');
   }
 
   Future<void> _handleCancel() async {
@@ -214,6 +233,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     _gitUrlController.dispose();
     _branchController.dispose();
     _descriptionController.dispose();
+    _previewCommandController.dispose();
+    _previewUrlController.dispose();
     _githubSearchController.dispose();
     super.dispose();
   }
@@ -370,6 +391,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       branch: _branchController.text,
       existingProjectNames: widget.gov.projects.map((p) => p.name),
       editingOriginalName: _editingOriginalName,
+      previewUrl: _previewUrlController.text,
     );
     if (error != null) {
       setState(() => _formError = error);
@@ -381,6 +403,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     final gitUrl = _gitUrlController.text.trim();
     final branch = _branchController.text.trim();
     final description = _descriptionController.text.trim();
+    final previewCommand = _previewCommandController.text.trim();
+    final previewUrl = _previewUrlController.text.trim();
 
     final project = ProjectView(
       id: widget.initialProject?.id,
@@ -393,6 +417,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
       baseBranch: widget.initialProject?.baseBranch,
       ownerRole: _ownerRole.trim().isNotEmpty ? _ownerRole.trim() : null,
       description: description.isNotEmpty ? description : null,
+      previewCommand: previewCommand.isNotEmpty ? previewCommand : null,
+      previewUrl: previewUrl.isNotEmpty ? previewUrl : null,
     );
     setState(() => _formError = null);
     widget.onSave(project, _editingOriginalName);
@@ -784,6 +810,51 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           label: const Text('项目说明（可选）'),
           hint: '说明项目背景、技术栈或关键词，方便自然对话自动匹配…',
           maxLines: 2,
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final previewCmdField = FTextField(
+              key: const Key('shell.projects.previewCommandField'),
+              control: FTextFieldControl.managed(
+                controller: _previewCommandController,
+                onChange: (_) {
+                  if (_formError != null) setState(() => _formError = null);
+                },
+              ),
+              label: const Text('预览启动命令（可选）'),
+              hint: '例如：npm run dev',
+            );
+            final previewUrlField = FTextField(
+              key: const Key('shell.projects.previewUrlField'),
+              control: FTextFieldControl.managed(
+                controller: _previewUrlController,
+                onChange: (_) {
+                  if (_formError != null) setState(() => _formError = null);
+                },
+              ),
+              label: const Text('预览地址（可选）'),
+              hint: '例如：http://localhost:3000',
+            );
+            if (constraints.maxWidth >= 540) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: previewCmdField),
+                  const SizedBox(width: 10),
+                  Expanded(child: previewUrlField),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                previewCmdField,
+                const SizedBox(height: 10),
+                previewUrlField,
+              ],
+            );
+          },
         ),
         if (_formError != null || widget.gov.saveError != null) ...[
           const SizedBox(height: 10),

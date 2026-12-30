@@ -22,6 +22,7 @@ class UiActionChipBar extends StatelessWidget {
     'open_directory' => FLucideIcons.folderOpen,
     'open_diff' => FLucideIcons.fileDiff,
     'open_terminal' => FLucideIcons.terminal,
+    'open_preview' => FLucideIcons.globe,
     'open_ticket' => FLucideIcons.ticket,
     'open_plan' => FLucideIcons.listChecks,
     'navigate' => FLucideIcons.compass,

@@ -532,7 +532,7 @@ export function createControlTools(engine: SessionEngine) {
   const saUi = defineTool({
     name: 'sa_ui',
     description:
-      'Dispatch a scoped GUI workspace action to the originating client session (`open_file` with optional startLine/endLine highlight, `open_directory`, `open_diff` for single or multi-repo `targets` with explicit `repoPath`/`sourceRef`/`targetRef`/`compareMode`, `open_terminal` admin-only without running commands, `open_ticket`, `open_plan`, `navigate` including `section: "hooks"`, or `update_prefs`).',
+      'Dispatch a scoped GUI workspace action to the originating client session (`open_file` with optional startLine/endLine highlight, `open_directory`, `open_diff` for single or multi-repo `targets` with explicit `repoPath`/`sourceRef`/`targetRef`/`compareMode`, `open_terminal` admin-only without running commands, `open_preview` for loopback localhost URLs, `open_ticket`, `open_plan`, `navigate` including `section: "hooks"`, or `update_prefs`).',
     parameters: obj({
       triggerId: str(),
       action: oneOf([
@@ -540,6 +540,7 @@ export function createControlTools(engine: SessionEngine) {
         'open_directory',
         'open_diff',
         'open_terminal',
+        'open_preview',
         'open_ticket',
         'open_plan',
         'navigate',
@@ -547,6 +548,7 @@ export function createControlTools(engine: SessionEngine) {
       ] as const),
       path: opt(str()),
       project: opt(str()),
+      url: opt(str()),
       startLine: opt(num()),
       endLine: opt(num()),
       cwd: opt(str()),
@@ -592,6 +594,7 @@ export function createControlTools(engine: SessionEngine) {
           action: args.action,
           ...(args.path ? { path: args.path } : {}),
           ...(args.project ? { project: args.project } : {}),
+          ...(args.url ? { url: args.url } : {}),
           ...(args.startLine !== undefined ? { startLine: args.startLine } : {}),
           ...(args.endLine !== undefined ? { endLine: args.endLine } : {}),
           ...(args.cwd ? { cwd: args.cwd } : {}),

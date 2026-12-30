@@ -283,6 +283,10 @@ interface ProjectFileEntry {
   ownerRole?: unknown
   owner_role?: unknown
   description?: unknown
+  previewCommand?: unknown
+  preview_command?: unknown
+  previewUrl?: unknown
+  preview_url?: unknown
 }
 
 export function loadProjectsWithMeta(path: string | undefined): {
@@ -300,6 +304,8 @@ export function loadProjectsWithMeta(path: string | undefined): {
     const gitUrl = p?.gitUrl ?? p?.git_url
     const baseBranch = p?.baseBranch ?? p?.base_branch
     const ownerRole = p?.ownerRole ?? p?.owner_role
+    const previewCommand = p?.previewCommand ?? p?.preview_command
+    const previewUrl = p?.previewUrl ?? p?.preview_url
     return {
       ...(rawId ? { id: rawId } : {}),
       name: typeof p?.name === 'string' ? p.name : '',
@@ -313,6 +319,8 @@ export function loadProjectsWithMeta(path: string | undefined): {
       ...(typeof baseBranch === 'string' ? { baseBranch } : {}),
       ...(typeof ownerRole === 'string' ? { ownerRole } : {}),
       ...(typeof p?.description === 'string' ? { description: p.description } : {}),
+      ...(typeof previewCommand === 'string' ? { previewCommand } : {}),
+      ...(typeof previewUrl === 'string' ? { previewUrl } : {}),
     }
   })
   try {
@@ -342,6 +350,8 @@ export function saveProjects(path: string, projects: ProjectConfig[]): void {
       ...(p.baseBranch ? { base_branch: p.baseBranch } : {}),
       ...(p.ownerRole ? { owner_role: p.ownerRole } : {}),
       ...(p.description ? { description: p.description } : {}),
+      ...(p.previewCommand ? { preview_command: p.previewCommand } : {}),
+      ...(p.previewUrl ? { preview_url: p.previewUrl } : {}),
     })),
   }
   writeFileSync(path, stringify(doc))
