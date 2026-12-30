@@ -1,8 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
 import { openStore, type Db } from '../../src/hub/store/db.ts'
+import { getLastLaunchedProfile } from '../../src/hub/repos/assignments.ts'
+import { getLatestCumulativeSessionCostUsd } from '../../src/hub/repos/journal.ts'
 import { tempDir } from '../support/tmp.ts'
 
 const REQUIRED_INDEXES = [
@@ -10,6 +13,7 @@ const REQUIRED_INDEXES = [
   'assignment_ticket_latest',
   'assignment_ticket_status',
   'assignment_status_created',
+  'assignment_session_ref',
   'report_assignment',
   'report_ticket',
   'report_status_at',
@@ -749,4 +753,327 @@ test('ticket list preload queries use targeted indexes without temp B-trees and 
       db2.close()
     }
   }
+})
+
+test('resumed session lookups drive joins from assignment via assignment_session_ref or ticket_id index followed by journal_assignment', () => {
+  const sessionQueries = [
+    {
+      name: 'getLatestCumulativeSessionCostUsd',
+      sql: `SELECT j.data
+              FROM assignment a
+              CROSS JOIN journal j ON j.assignment_id = a.id
+             WHERE j.kind = 'assignment.ended'
+               AND a.session_ref = ?
+               AND json_extract(j.data, '$.usage.cumulative') = 1
+               AND json_extract(j.data, '$.usage.costUsd') IS NOT NULL
+             ORDER BY j.seq DESC
+             LIMIT 1`,
+      params: ['sess-1'],
+      expectedOuterIndex: 'assignment_session_ref',
+      dropInvalidatesSessionPlan: true,
+    },
+    {
+      name: 'getLastLaunchedProfile(sessionRef)',
+      sql: `SELECT json_extract(j.data, '$.profile') AS profile
+              FROM assignment x
+              CROSS JOIN journal j ON j.assignment_id = x.id
+             WHERE j.kind = 'assignment.launched'
+               AND json_extract(j.data, '$.profile') IS NOT NULL
+               AND x.session_ref = ? AND x.role = ?
+             ORDER BY j.seq DESC
+             LIMIT 1`,
+      params: ['sess-1', 'work'],
+      expectedOuterIndex: 'assignment_session_ref',
+      dropInvalidatesSessionPlan: true,
+    },
+    {
+      name: 'getLastLaunchedProfile(ticketId)',
+      sql: `SELECT json_extract(j.data, '$.profile') AS profile
+              FROM assignment x
+              CROSS JOIN journal j ON j.assignment_id = x.id
+             WHERE j.kind = 'assignment.launched'
+               AND json_extract(j.data, '$.profile') IS NOT NULL
+               AND x.ticket_id = ? AND x.role = ?
+             ORDER BY j.seq DESC
+             LIMIT 1`,
+      params: ['T-1', 'work'],
+      expectedOuterIndex: 'assignment_ticket_',
+      dropInvalidatesSessionPlan: false,
+    },
+  ]
+
+  const db = openStore(':memory:')
+  try {
+    seedSampleData(db)
+    for (const q of sessionQueries) {
+      const details = explainDetails(db, q.sql, q.params)
+      const outerIdx = details.findIndex(
+        (d) => d.includes('SEARCH ') && d.includes(q.expectedOuterIndex),
+      )
+      const innerIdx = details.findIndex((d) =>
+        d.includes('SEARCH j USING INDEX journal_assignment (assignment_id=?)'),
+      )
+      assert.ok(
+        outerIdx >= 0,
+        `expected "${q.name}" to search assignment using ${q.expectedOuterIndex}, got: ${details.join(' | ')}`,
+      )
+      assert.ok(
+        innerIdx > outerIdx,
+        `expected "${q.name}" to probe journal_assignment after assignment search, got: ${details.join(' | ')}`,
+      )
+      assert.equal(
+        details.some((d) => d.includes('journal_kind')),
+        false,
+        `expected "${q.name}" not to scan journal_kind, got: ${details.join(' | ')}`,
+      )
+    }
+
+    // Dropping assignment_session_ref must invalidate both sessionRef query plans.
+    db.exec('DROP INDEX assignment_session_ref')
+    for (const q of sessionQueries) {
+      if (!q.dropInvalidatesSessionPlan) continue
+      const details = explainDetails(db, q.sql, q.params)
+      assert.equal(
+        details.some((d) => d.includes('assignment_session_ref')),
+        false,
+        `dropped index assignment_session_ref should not appear in "${q.name}" plan`,
+      )
+      assert.equal(
+        hasUnindexedFullScan(details),
+        true,
+        `expected "${q.name}" without assignment_session_ref to revert to unindexed SCAN on assignment, got: ${details.join(' | ')}`,
+      )
+    }
+  } finally {
+    db.close()
+  }
+})
+
+function seedSessionHistory(db: Db, count: number): void {
+  const baseAt = 1_700_000_000_000
+  db.exec('BEGIN')
+  const insAssign = db.prepare(
+    'INSERT INTO assignment (id, ticket_id, status, role, prompt, context, session_ref, accepted, attempt, failure, ended_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  )
+  const insJournal = db.prepare(
+    'INSERT INTO journal (at, kind, trigger_id, ticket_id, assignment_id, ref, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  )
+  for (let i = 1; i <= count; i++) {
+    const tid = `T-hist-${i}`
+    const aId = `A-hist-${i}`
+    const sessionRef = i % 10 === 0 ? null : `sess-${i}`
+    insAssign.run(
+      aId,
+      tid,
+      'ended',
+      'work',
+      'work',
+      '[]',
+      sessionRef,
+      1,
+      1,
+      null,
+      'completed',
+      baseAt + i,
+    )
+    insJournal.run(
+      baseAt + i,
+      'assignment.launched',
+      null,
+      tid,
+      aId,
+      null,
+      JSON.stringify({ profile: `profile-${i % 4}` }),
+    )
+    insJournal.run(
+      baseAt + i + 1,
+      'assignment.ended',
+      null,
+      tid,
+      aId,
+      null,
+      JSON.stringify({ usage: { cumulative: true, costUsd: i * 0.01 } }),
+    )
+  }
+  // Add a second resumed turn for the oldest session (sess-1), plus a non-cumulative ended event
+  // and a review-role launch on the same session to verify tie-breaking and role filtering.
+  insAssign.run(
+    'A-hist-1-turn2',
+    'T-hist-1',
+    'ended',
+    'work',
+    'follow-up',
+    '[]',
+    'sess-1',
+    1,
+    2,
+    null,
+    'completed',
+    baseAt + count + 10,
+  )
+  insJournal.run(
+    baseAt + count + 10,
+    'assignment.launched',
+    null,
+    'T-hist-1',
+    'A-hist-1-turn2',
+    null,
+    JSON.stringify({ profile: 'profile-resumed' }),
+  )
+  insJournal.run(
+    baseAt + count + 11,
+    'assignment.ended',
+    null,
+    'T-hist-1',
+    'A-hist-1-turn2',
+    null,
+    JSON.stringify({ usage: { cumulative: true, costUsd: 1.25 } }),
+  )
+  insJournal.run(
+    baseAt + count + 12,
+    'assignment.ended',
+    null,
+    'T-hist-1',
+    'A-hist-1-turn2',
+    null,
+    JSON.stringify({ usage: { cumulative: false, costUsd: 9.99 } }),
+  )
+  insAssign.run(
+    'A-hist-1-review',
+    'T-hist-1',
+    'ended',
+    'review',
+    'review',
+    '[]',
+    'sess-1',
+    1,
+    1,
+    null,
+    'completed',
+    baseAt + count + 13,
+  )
+  insJournal.run(
+    baseAt + count + 13,
+    'assignment.launched',
+    null,
+    'T-hist-1',
+    'A-hist-1-review',
+    null,
+    JSON.stringify({ profile: 'profile-reviewer' }),
+  )
+  db.exec('COMMIT')
+}
+
+test('resumed session lookups preserve exact results and keep latency flat as history grows', () => {
+  const legacyCostSql = `SELECT j.data
+                           FROM journal j
+                           JOIN assignment a ON a.id = j.assignment_id
+                          WHERE j.kind = 'assignment.ended'
+                            AND a.session_ref = ?
+                            AND json_extract(j.data, '$.usage.cumulative') = 1
+                            AND json_extract(j.data, '$.usage.costUsd') IS NOT NULL
+                          ORDER BY j.seq DESC
+                          LIMIT 1`
+  const legacyProfileSql = `SELECT json_extract(j.data, '$.profile') AS profile
+                              FROM journal j
+                              JOIN assignment x ON x.id = j.assignment_id
+                             WHERE j.kind = 'assignment.launched'
+                               AND json_extract(j.data, '$.profile') IS NOT NULL
+                               AND x.session_ref = ? AND x.role = ?
+                             ORDER BY j.seq DESC
+                             LIMIT 1`
+
+  const measureAtScale = (count: number) => {
+    const db = openStore(':memory:')
+    try {
+      seedSessionHistory(db, count)
+      const latestSession = `sess-${count - 1}`
+      const oldestSession = 'sess-1'
+      const missingSession = 'sess-does-not-exist'
+
+      // Verify exact functional results for latest, oldest (multi-turn), missing, and ticketId lookups.
+      assert.equal(getLatestCumulativeSessionCostUsd(db, oldestSession), 1.25)
+      assert.equal(getLatestCumulativeSessionCostUsd(db, latestSession), (count - 1) * 0.01)
+      assert.equal(getLatestCumulativeSessionCostUsd(db, missingSession), undefined)
+
+      assert.equal(
+        getLastLaunchedProfile(db, { sessionRef: oldestSession, role: 'work' }),
+        'profile-resumed',
+      )
+      assert.equal(
+        getLastLaunchedProfile(db, { sessionRef: oldestSession, role: 'review' }),
+        'profile-reviewer',
+      )
+      assert.equal(
+        getLastLaunchedProfile(db, { sessionRef: latestSession, role: 'work' }),
+        `profile-${(count - 1) % 4}`,
+      )
+      assert.equal(
+        getLastLaunchedProfile(db, { sessionRef: missingSession, role: 'work' }),
+        undefined,
+      )
+      assert.equal(
+        getLastLaunchedProfile(db, { ticketId: 'T-hist-1', role: 'work' }),
+        'profile-resumed',
+      )
+      assert.equal(
+        getLastLaunchedProfile(db, { ticketId: 'T-hist-1', role: 'review' }),
+        'profile-reviewer',
+      )
+
+      // Confirm parity with legacy journal-driven query on oldest, latest, and missing sessions.
+      const legacyCostStmt = db.prepare(legacyCostSql)
+      const legacyProfileStmt = db.prepare(legacyProfileSql)
+      for (const sRef of [oldestSession, latestSession, missingSession]) {
+        const legacyCostRow = legacyCostStmt.get(sRef) as { data: string } | undefined
+        const expectedCost = legacyCostRow
+          ? (JSON.parse(legacyCostRow.data) as { usage: { costUsd: number } }).usage.costUsd
+          : undefined
+        assert.equal(getLatestCumulativeSessionCostUsd(db, sRef), expectedCost)
+
+        const legacyProfileRow = legacyProfileStmt.get(sRef, 'work') as
+          | { profile: string }
+          | undefined
+        assert.equal(
+          getLastLaunchedProfile(db, { sessionRef: sRef, role: 'work' }),
+          legacyProfileRow?.profile,
+        )
+      }
+
+      // Measure combined lookup latency for an old session (worst case for journal_kind scans).
+      const targetSession = 'sess-2'
+      const iterations = 20
+      const startOpt = performance.now()
+      for (let i = 0; i < iterations; i++) {
+        getLastLaunchedProfile(db, { sessionRef: targetSession, role: 'work' })
+        getLatestCumulativeSessionCostUsd(db, targetSession)
+      }
+      const optMs = (performance.now() - startOpt) / iterations
+
+      const startLegacy = performance.now()
+      for (let i = 0; i < iterations; i++) {
+        legacyProfileStmt.get(targetSession, 'work')
+        legacyCostStmt.get(targetSession)
+      }
+      const legacyMs = (performance.now() - startLegacy) / iterations
+
+      return { optMs, legacyMs }
+    } finally {
+      db.close()
+    }
+  }
+
+  const small = measureAtScale(300)
+  const large = measureAtScale(3000)
+
+  // At 3,000 assignments, the indexed assignment-driven joins must be substantially faster than
+  // the legacy journal_kind scan and stay well under 2 ms per combined lookup.
+  assert.ok(
+    large.optMs < large.legacyMs,
+    `expected indexed CROSS JOIN (${large.optMs.toFixed(3)}ms) to be faster than legacy journal scan (${large.legacyMs.toFixed(3)}ms) at N=3000`,
+  )
+  assert.ok(
+    large.optMs < 2,
+    `expected combined indexed lookup at N=3000 to stay flat (<2ms), got ${large.optMs.toFixed(3)}ms (N=300 was ${small.optMs.toFixed(3)}ms)`,
+  )
 })

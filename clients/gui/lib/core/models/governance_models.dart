@@ -2300,6 +2300,204 @@ class IntegrationDriverView extends Equatable {
   ];
 }
 
+class McpJsonImportEntryView extends Equatable {
+  final String sourceKey;
+  final String id;
+  final String name;
+  final String? transport; // 'stdio' | 'http' | null
+  final String? normalizedFrom; // 'sse' | null
+  final String endpoint;
+  final List<String> envKeys;
+  final List<String> headerKeys;
+  final bool conflict;
+  final String? existingKind;
+  final String action; // 'create' | 'overwrite' | 'skip' | 'error'
+  final String
+  status; // 'preview' | 'imported' | 'overwritten' | 'skipped' | 'error'
+  final List<String> notices;
+  final String? error;
+
+  const McpJsonImportEntryView({
+    required this.sourceKey,
+    required this.id,
+    required this.name,
+    this.transport,
+    this.normalizedFrom,
+    this.endpoint = '',
+    this.envKeys = const [],
+    this.headerKeys = const [],
+    this.conflict = false,
+    this.existingKind,
+    required this.action,
+    required this.status,
+    this.notices = const [],
+    this.error,
+  });
+
+  bool get isValid => action != 'error';
+  bool get isFromSse => normalizedFrom == 'sse';
+
+  factory McpJsonImportEntryView.fromJson(Map<String, dynamic> json) {
+    return McpJsonImportEntryView(
+      sourceKey: (json['sourceKey'] as String? ?? '').trim(),
+      id: (json['id'] as String? ?? '').trim(),
+      name: (json['name'] as String? ?? '').trim(),
+      transport: (json['transport'] as String?)?.trim(),
+      normalizedFrom: (json['normalizedFrom'] as String?)?.trim(),
+      endpoint: (json['endpoint'] as String? ?? '').trim(),
+      envKeys: (json['envKeys'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      headerKeys: (json['headerKeys'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      conflict: json['conflict'] as bool? ?? false,
+      existingKind: (json['existingKind'] as String?)?.trim(),
+      action: (json['action'] as String? ?? 'error').trim(),
+      status: (json['status'] as String? ?? 'preview').trim(),
+      notices: (json['notices'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      error: (json['error'] as String?)?.trim(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    sourceKey,
+    id,
+    name,
+    transport,
+    normalizedFrom,
+    endpoint,
+    envKeys,
+    headerKeys,
+    conflict,
+    existingKind,
+    action,
+    status,
+    notices,
+    error,
+  ];
+}
+
+class McpJsonImportSummaryView extends Equatable {
+  final int total;
+  final int valid;
+  final int invalid;
+  final int conflicts;
+  final int toCreate;
+  final int toOverwrite;
+  final int toSkip;
+  final int imported;
+  final int overwritten;
+  final int skipped;
+  final int failed;
+
+  const McpJsonImportSummaryView({
+    this.total = 0,
+    this.valid = 0,
+    this.invalid = 0,
+    this.conflicts = 0,
+    this.toCreate = 0,
+    this.toOverwrite = 0,
+    this.toSkip = 0,
+    this.imported = 0,
+    this.overwritten = 0,
+    this.skipped = 0,
+    this.failed = 0,
+  });
+
+  int get actionableCount => toCreate + toOverwrite;
+  int get savedCount => imported + overwritten;
+
+  factory McpJsonImportSummaryView.fromJson(Map<String, dynamic> json) {
+    return McpJsonImportSummaryView(
+      total: (json['total'] as num?)?.toInt() ?? 0,
+      valid: (json['valid'] as num?)?.toInt() ?? 0,
+      invalid: (json['invalid'] as num?)?.toInt() ?? 0,
+      conflicts: (json['conflicts'] as num?)?.toInt() ?? 0,
+      toCreate: (json['toCreate'] as num?)?.toInt() ?? 0,
+      toOverwrite: (json['toOverwrite'] as num?)?.toInt() ?? 0,
+      toSkip: (json['toSkip'] as num?)?.toInt() ?? 0,
+      imported: (json['imported'] as num?)?.toInt() ?? 0,
+      overwritten: (json['overwritten'] as num?)?.toInt() ?? 0,
+      skipped: (json['skipped'] as num?)?.toInt() ?? 0,
+      failed: (json['failed'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    total,
+    valid,
+    invalid,
+    conflicts,
+    toCreate,
+    toOverwrite,
+    toSkip,
+    imported,
+    overwritten,
+    skipped,
+    failed,
+  ];
+}
+
+class McpJsonImportResultView extends Equatable {
+  final bool ok;
+  final bool dryRun;
+  final String conflictMode;
+  final bool valid;
+  final McpJsonImportSummaryView summary;
+  final List<McpJsonImportEntryView> entries;
+  final List<IntegrationView>? integrations;
+
+  const McpJsonImportResultView({
+    required this.ok,
+    required this.dryRun,
+    required this.conflictMode,
+    required this.valid,
+    required this.summary,
+    this.entries = const [],
+    this.integrations,
+  });
+
+  factory McpJsonImportResultView.fromJson(Map<String, dynamic> json) {
+    final rawEntries = json['entries'] as List<dynamic>? ?? const [];
+    final rawIntegrations = json['integrations'] as List<dynamic>?;
+    return McpJsonImportResultView(
+      ok: json['ok'] as bool? ?? false,
+      dryRun: json['dryRun'] as bool? ?? false,
+      conflictMode: (json['conflictMode'] as String? ?? 'skip').trim(),
+      valid: json['valid'] as bool? ?? false,
+      summary: json['summary'] is Map<String, dynamic>
+          ? McpJsonImportSummaryView.fromJson(
+              json['summary'] as Map<String, dynamic>,
+            )
+          : const McpJsonImportSummaryView(),
+      entries: rawEntries
+          .whereType<Map<String, dynamic>>()
+          .map(McpJsonImportEntryView.fromJson)
+          .toList(),
+      integrations: rawIntegrations
+          ?.whereType<Map<String, dynamic>>()
+          .map(IntegrationView.fromJson)
+          .toList(),
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    ok,
+    dryRun,
+    conflictMode,
+    valid,
+    summary,
+    entries,
+    integrations,
+  ];
+}
+
 class IntegrationTestResultView extends Equatable {
   final bool ok;
   final String summary;
@@ -2331,6 +2529,10 @@ class IntegrationTestResultView extends Equatable {
   List<Object?> get props => [ok, summary, tools, webhookUrl];
 }
 
+/// Stable per-item key used by `GovernanceState.cancellingWatchKeys`.
+String watchCancelKey({required String kind, required String id}) =>
+    '${kind == 'wakeup' ? 'wakeup' : 'watch'}:$id';
+
 class ExternalWatchView extends Equatable {
   final String id;
   final String ownerKind;
@@ -2343,6 +2545,7 @@ class ExternalWatchView extends Equatable {
   final int intervalSec;
   final String? lastError;
   final int? lastPolledAt;
+  final bool canCancel;
 
   const ExternalWatchView({
     required this.id,
@@ -2356,7 +2559,10 @@ class ExternalWatchView extends Equatable {
     this.intervalSec = 60,
     this.lastError,
     this.lastPolledAt,
+    this.canCancel = false,
   });
+
+  String get cancelKey => watchCancelKey(kind: 'watch', id: id);
 
   factory ExternalWatchView.fromJson(Map<String, dynamic> json) {
     final rawErr = (json['lastError'] as String?)?.trim();
@@ -2372,6 +2578,7 @@ class ExternalWatchView extends Equatable {
       intervalSec: (json['intervalSec'] as num?)?.toInt() ?? 60,
       lastError: rawErr == null || rawErr.isEmpty ? null : rawErr,
       lastPolledAt: (json['lastPolledAt'] as num?)?.toInt(),
+      canCancel: json['canCancel'] == true,
     );
   }
 
@@ -2388,6 +2595,7 @@ class ExternalWatchView extends Equatable {
     intervalSec,
     lastError,
     lastPolledAt,
+    canCancel,
   ];
 }
 
@@ -2400,6 +2608,7 @@ class ScheduledWakeupView extends Equatable {
   final int wakeAt;
   final String status;
   final int autoChainCount;
+  final bool canCancel;
 
   const ScheduledWakeupView({
     required this.id,
@@ -2410,7 +2619,10 @@ class ScheduledWakeupView extends Equatable {
     required this.wakeAt,
     this.status = 'pending',
     this.autoChainCount = 0,
+    this.canCancel = false,
   });
+
+  String get cancelKey => watchCancelKey(kind: 'wakeup', id: id);
 
   factory ScheduledWakeupView.fromJson(Map<String, dynamic> json) {
     return ScheduledWakeupView(
@@ -2422,6 +2634,7 @@ class ScheduledWakeupView extends Equatable {
       wakeAt: (json['wakeAt'] as num?)?.toInt() ?? 0,
       status: (json['status'] as String? ?? 'pending').trim(),
       autoChainCount: (json['autoChainCount'] as num?)?.toInt() ?? 0,
+      canCancel: json['canCancel'] == true,
     );
   }
 
@@ -2435,5 +2648,6 @@ class ScheduledWakeupView extends Equatable {
     wakeAt,
     status,
     autoChainCount,
+    canCancel,
   ];
 }

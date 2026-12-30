@@ -720,6 +720,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
         onArchiveTicket: entry.showArchiveButton && entry.bubbleTicketId != null
             ? () => archiveTicketWithUndo(
                 context,
+                ticket: entry.matchedTicket,
                 ticketId: entry.bubbleTicketId!,
               )
             : null,

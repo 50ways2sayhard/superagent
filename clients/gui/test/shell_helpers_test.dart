@@ -5838,6 +5838,7 @@ third_line
 
       await tester.pumpWidget(
         MaterialApp(
+          theme: ThemeData(extensions: const [AppVisualTokens.light]),
           home: FTheme(
             data: FTheme.neutral.light.desktop,
             child: const Scaffold(
@@ -5851,7 +5852,286 @@ third_line
         find.textContaining('待审批：请在主会话确认卡片中审批变更提案（确认后工单将自动结束）'),
         findsOneWidget,
       );
+      final openProposalBtn = tester.widget<FButton>(
+        find.byKey(const Key('shell.attentionOpenProposalButton')),
+      );
+      final closeBtn = tester.widget<FButton>(
+        find.byKey(const Key('shell.attentionApproveButton')),
+      );
+      final archiveBtn = tester.widget<FButton>(
+        find.byKey(const Key('shell.attentionArchiveButton')),
+      );
+      expect(openProposalBtn.variant, FButtonVariant.primary);
+      expect(closeBtn.variant, FButtonVariant.outline);
+      expect(archiveBtn.variant, FButtonVariant.outline);
+      expect(find.text('前往主会话审批'), findsOneWidget);
+      expect(find.text('直接结束'), findsOneWidget);
+      expect(find.text('归档'), findsOneWidget);
+      expect(find.text('验收通过并结束'), findsNothing);
+
+      // Tapping without MainSessionBloc/ShellLayoutCubit providers stays safe.
+      await tester.tap(
+        find.byKey(const Key('shell.attentionOpenProposalButton')),
+      );
+      await tester.pumpAndSettle();
     });
+
+    testWidgets(
+      'AttentionDecisionBar jumps to matching pending proposal message and falls back to workbench when unloaded',
+      (tester) async {
+        const pendingApproval = TicketSummary(
+          id: 'T-hb-2',
+          shortName: 'hb-2',
+          phase: TicketPhase.personReview,
+          statusReason: 'pending_approval',
+        );
+        final fakeWithProposal = FakeTransport(
+          initialConversation: const [
+            ConversationItemView(
+              id: 41,
+              speaker: 'router',
+              author: 'router',
+              text: 'older approved proposal',
+              at: 1000,
+              proposalCard: ControlProposalCardMeta(
+                proposalId: 'Prop-old',
+                domain: 'projects',
+                action: 'update',
+                riskLevel: 'L2',
+                status: 'approved',
+                summary: 'Old approved change',
+                sourceTicketId: 'T-hb-2',
+              ),
+            ),
+            ConversationItemView(
+              id: 42,
+              speaker: 'router',
+              author: 'router',
+              text: 'active pending proposal',
+              at: 2000,
+              proposalCard: ControlProposalCardMeta(
+                proposalId: 'Prop-active',
+                domain: 'projects',
+                action: 'update',
+                riskLevel: 'L2',
+                status: 'pending',
+                summary: 'Update gateway rate limit',
+                sourceTicketId: 'T-hb-2',
+              ),
+            ),
+          ],
+        );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) =>
+              fakeWithProposal,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detail,
+        );
+        final layoutCubit = ShellLayoutCubit();
+        addTearDown(() {
+          mainSession.close();
+          detail.close();
+          board.close();
+          layoutCubit.close();
+          conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 30));
+        expect(mainSession.state.conversationItems.length, 2);
+
+        layoutCubit.openWork();
+        expect(layoutCubit.state.section, NavSection.work);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: mainSession),
+              BlocProvider.value(value: layoutCubit),
+            ],
+            child: MaterialApp(
+              theme: ThemeData(extensions: const [AppVisualTokens.light]),
+              home: FTheme(
+                data: FTheme.neutral.light.desktop,
+                child: const Scaffold(
+                  body: AttentionDecisionBar(ticket: pendingApproval),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.attentionOpenProposalButton')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(layoutCubit.state.section, NavSection.workbench);
+        expect(layoutCubit.state.pendingMainSessionJump?.targetId, 'conv:42');
+
+        // When no pending proposal matches the ticket, fall back to workbench.
+        const unmatchedTicket = TicketSummary(
+          id: 'T-hb-unloaded',
+          shortName: 'hb-unloaded',
+          phase: TicketPhase.personReview,
+          statusReason: 'pending_approval',
+        );
+        layoutCubit.openWork();
+        expect(layoutCubit.state.section, NavSection.work);
+        expect(layoutCubit.state.pendingMainSessionJump, isNull);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: mainSession),
+              BlocProvider.value(value: layoutCubit),
+            ],
+            child: MaterialApp(
+              theme: ThemeData(extensions: const [AppVisualTokens.light]),
+              home: FTheme(
+                data: FTheme.neutral.light.desktop,
+                child: const Scaffold(
+                  body: AttentionDecisionBar(ticket: unmatchedTicket),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(
+          find.byKey(const Key('shell.attentionOpenProposalButton')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(layoutCubit.state.section, NavSection.workbench);
+        expect(layoutCubit.state.pendingMainSessionJump, isNull);
+      },
+    );
+
+    testWidgets(
+      'AttentionDecisionBar preserves primary approve button for normal personReview tickets',
+      (tester) async {
+        const normalReview = TicketSummary(
+          id: 'T-hb-3',
+          shortName: 'hb-3',
+          phase: TicketPhase.personReview,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(extensions: const [AppVisualTokens.light]),
+            home: FTheme(
+              data: FTheme.neutral.light.desktop,
+              child: const Scaffold(
+                body: AttentionDecisionBar(ticket: normalReview),
+              ),
+            ),
+          ),
+        );
+
+        expect(
+          find.byKey(const Key('shell.attentionOpenProposalButton')),
+          findsNothing,
+        );
+        final approveBtn = tester.widget<FButton>(
+          find.byKey(const Key('shell.attentionApproveButton')),
+        );
+        expect(approveBtn.variant, FButtonVariant.primary);
+        expect(find.text('验收通过并结束'), findsOneWidget);
+        expect(find.text('归档'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AttentionDecisionBar requires confirmation before dispatching close or archive on pending-approval tickets',
+      (tester) async {
+        const pendingApproval = TicketSummary(
+          id: 'T-hb-guard',
+          shortName: 'hb-guard',
+          phase: TicketPhase.personReview,
+          statusReason: 'pending_approval',
+        );
+        final fake = FakeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        addTearDown(() {
+          detail.close();
+          board.close();
+          conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 30));
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: board),
+              BlocProvider.value(value: detail),
+            ],
+            child: MaterialApp(
+              theme: ThemeData(extensions: const [AppVisualTokens.light]),
+              home: FTheme(
+                data: FTheme.neutral.light.desktop,
+                child: const Scaffold(
+                  body: AttentionDecisionBar(ticket: pendingApproval),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Close button requires confirmation.
+        await tester.tap(find.byKey(const Key('shell.attentionApproveButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, isNot(contains('close:T-hb-guard')));
+
+        await tester.tap(find.byKey(const Key('shell.attentionApproveButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('close:T-hb-guard'));
+
+        // Archive button requires confirmation.
+        await tester.tap(find.byKey(const Key('shell.attentionArchiveButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, isNot(contains('archive:T-hb-guard')));
+
+        await tester.tap(find.byKey(const Key('shell.attentionArchiveButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
+        expect(fake.calls, contains('archive:T-hb-guard'));
+      },
+    );
   });
 
   group('Board UI formatting & card anatomy', () {

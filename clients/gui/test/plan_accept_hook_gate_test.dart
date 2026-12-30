@@ -75,7 +75,10 @@ class _AcceptGateTransport extends FakeTransport {
   acceptedCalls = [];
 
   @override
-  Future<PlanDetailView> planDetail(Object planRef) async {
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) async {
     planDetailCallCount++;
     if (planDetailError != null) {
       throw planDetailError!;
@@ -83,7 +86,10 @@ class _AcceptGateTransport extends FakeTransport {
     if (planDetailCompleter != null) {
       return planDetailCompleter!.future;
     }
-    return super.planDetail(planRef);
+    return super.planDetail(
+      planRef,
+      includeArtifactBodies: includeArtifactBodies,
+    );
   }
 
   @override

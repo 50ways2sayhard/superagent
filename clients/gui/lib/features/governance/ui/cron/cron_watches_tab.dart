@@ -12,6 +12,7 @@ import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/search_result_status.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
+import '../../../../core/widgets/watch_cancel_controls.dart';
 import '../../../plans/state/plans_bloc.dart';
 import '../../../shell/state/shell_layout_cubit.dart';
 import '../../../tickets/ui/shared/ticket_actions.dart';
@@ -24,6 +25,7 @@ import '../shared/plan_selector_field.dart';
 class CronWatchesTab extends StatefulWidget {
   final List<ScheduledWakeupView> wakeups;
   final List<ExternalWatchView> watches;
+  final Set<String> cancellingWatchKeys;
   final VoidCallback onRefresh;
   final ValueChanged<String> onCancelWakeup;
   final ValueChanged<String> onCancelWatch;
@@ -33,6 +35,7 @@ class CronWatchesTab extends StatefulWidget {
     super.key,
     required this.wakeups,
     required this.watches,
+    this.cancellingWatchKeys = const {},
     required this.onRefresh,
     required this.onCancelWakeup,
     required this.onCancelWatch,
@@ -264,6 +267,9 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
                         filteredWakeups[i].ownerKind,
                         filteredWakeups[i].ownerId,
                       ),
+                      isCancelling: widget.cancellingWatchKeys.contains(
+                        filteredWakeups[i].cancelKey,
+                      ),
                       onOpenOwner:
                           _canOpenOwner(
                             filteredWakeups[i].ownerKind,
@@ -312,6 +318,9 @@ class _CronWatchesTabState extends State<CronWatchesTab> {
                         filteredWatches[i].ownerKind,
                         filteredWatches[i].ownerId,
                       ),
+                      isCancelling: widget.cancellingWatchKeys.contains(
+                        filteredWatches[i].cancelKey,
+                      ),
                       onOpenOwner:
                           _canOpenOwner(
                             filteredWatches[i].ownerKind,
@@ -341,6 +350,7 @@ class _WakeupRow extends StatelessWidget {
   final ScheduledWakeupView wakeup;
   final String scheduleLabel;
   final String ownerLabel;
+  final bool isCancelling;
   final VoidCallback? onOpenOwner;
   final VoidCallback onCancel;
 
@@ -348,6 +358,7 @@ class _WakeupRow extends StatelessWidget {
     required this.wakeup,
     required this.scheduleLabel,
     required this.ownerLabel,
+    required this.isCancelling,
     required this.onOpenOwner,
     required this.onCancel,
   });
@@ -441,15 +452,18 @@ class _WakeupRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          FButton(
-            key: Key('shell.cron.wakeup.cancel.${wakeup.id}'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            onPress: onCancel,
-            child: const Text('取消'),
-          ),
+          if (wakeup.canCancel) ...[
+            const SizedBox(width: 12),
+            WatchCancelButton(
+              buttonKey: Key('shell.cron.wakeup.cancel.${wakeup.id}'),
+              canCancel: wakeup.canCancel,
+              isCancelling: isCancelling,
+              kind: 'wakeup',
+              itemName: wakeup.wakeKey,
+              ownerLabel: ownerLabel,
+              onConfirmed: onCancel,
+            ),
+          ],
         ],
       ),
     );
@@ -459,12 +473,14 @@ class _WakeupRow extends StatelessWidget {
 class _WatchRow extends StatelessWidget {
   final ExternalWatchView watch;
   final String ownerLabel;
+  final bool isCancelling;
   final VoidCallback? onOpenOwner;
   final VoidCallback onCancel;
 
   const _WatchRow({
     required this.watch,
     required this.ownerLabel,
+    required this.isCancelling,
     required this.onOpenOwner,
     required this.onCancel,
   });
@@ -569,15 +585,18 @@ class _WatchRow extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          FButton(
-            key: Key('shell.cron.watch.cancel.${watch.id}'),
-            variant: FButtonVariant.outline,
-            size: FButtonSizeVariant.xs,
-            mainAxisSize: MainAxisSize.min,
-            onPress: onCancel,
-            child: const Text('取消'),
-          ),
+          if (watch.canCancel) ...[
+            const SizedBox(width: 12),
+            WatchCancelButton(
+              buttonKey: Key('shell.cron.watch.cancel.${watch.id}'),
+              canCancel: watch.canCancel,
+              isCancelling: isCancelling,
+              kind: 'watch',
+              itemName: watch.label,
+              ownerLabel: ownerLabel,
+              onConfirmed: onCancel,
+            ),
+          ],
         ],
       ),
     );

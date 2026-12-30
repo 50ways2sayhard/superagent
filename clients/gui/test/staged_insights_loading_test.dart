@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
 import 'package:superagent_gui/features/insights/ui/decisions_stage.dart';
+import 'package:superagent_gui/features/insights/ui/memory_editor_dialog.dart';
 import 'package:superagent_gui/features/insights/ui/observability_stage.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
@@ -479,6 +481,203 @@ void main() {
 
         await tester.tap(find.byKey(const Key('shell.memories.cancelButton')));
         await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'memory editor shows retry on detail error, stays clean after hydration, and marks dirty only on content edits',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        var failNextDetail = true;
+        const hydratedBody = 'Hydrated exception details for UDID-99';
+        final transport = FakeTransport()
+          ..currentMemories = [
+            const MemoryEntryView(
+              id: 201,
+              horizon: 'long',
+              scopeKind: 'global',
+              trust: 'confirmed',
+              key: 'verify.device',
+              abstractText: 'Use physical device',
+              content: hydratedBody,
+            ),
+          ]
+          ..onMemoryDetailRequest = (id) async {
+            if (failNextDetail) {
+              failNextDetail = false;
+              throw const SuperAgentApiException(503, 'detail unavailable');
+            }
+          };
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => transport,
+        );
+        final insights = InsightsBloc(
+          connection: conn,
+          searchDebounce: Duration.zero,
+        );
+        addTearDown(() async {
+          await insights.close();
+          await conn.close();
+        });
+
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://localhost:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await _until(insights, (s) => s.hasLoaded && !s.isLoading);
+
+        const slimMemory = MemoryEntryView(
+          id: 201,
+          horizon: 'long',
+          scopeKind: 'global',
+          trust: 'confirmed',
+          key: 'verify.device',
+          abstractText: 'Use physical device',
+          hasContent: true,
+        );
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider.value(value: conn),
+              BlocProvider.value(value: insights),
+            ],
+            child: MaterialApp(
+              theme: ThemeData.light().copyWith(
+                extensions: const [AppVisualTokens.light],
+              ),
+              builder: (context, child) =>
+                  FTheme(data: systemCjkLightDesktopTheme, child: child!),
+              home: Scaffold(
+                body: Builder(
+                  builder: (ctx) => Center(
+                    child: FButton(
+                      key: const Key('open.slimMemoryEditor'),
+                      onPress: () => showMemoryEditorDialog(
+                        ctx,
+                        memory: slimMemory,
+                        projects: const [],
+                        roles: const [],
+                        profiles: const [],
+                      ),
+                      child: const Text('编辑'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1) Open editor -> first detail fetch fails: error + retry shown, save & content disabled, not dirty
+        await tester.tap(find.byKey(const Key('open.slimMemoryEditor')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.memories.detailError')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('shell.memories.retryDetailButton')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<FButton>(
+                find.byKey(const Key('shell.memories.saveButton')),
+              )
+              .onPress,
+          isNull,
+        );
+        expect(
+          tester
+              .widget<FTextField>(
+                find.byKey(const Key('shell.memories.contentField')),
+              )
+              .enabled,
+          isFalse,
+        );
+        expect(
+          find.byKey(const Key('shell.guardedDialog.unsavedBadge')),
+          findsNothing,
+        );
+
+        // 2) Tap retry -> hydration succeeds, content populated & enabled, save enabled, STILL clean (not dirty)
+        await tester.tap(
+          find.byKey(const Key('shell.memories.retryDetailButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.memories.detailError')),
+          findsNothing,
+        );
+        expect(find.text(hydratedBody), findsOneWidget);
+        expect(
+          tester
+              .widget<FTextField>(
+                find.byKey(const Key('shell.memories.contentField')),
+              )
+              .enabled,
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<FButton>(
+                find.byKey(const Key('shell.memories.saveButton')),
+              )
+              .onPress,
+          isNotNull,
+        );
+        expect(
+          find.byKey(const Key('shell.guardedDialog.unsavedBadge')),
+          findsNothing,
+        );
+
+        // 3) Edit hydrated content -> marks dialog dirty and prompts before discard
+        await tester.enterText(
+          find.byKey(const Key('shell.memories.contentField')),
+          '$hydratedBody (edited)',
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.guardedDialog.unsavedBadge')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('shell.memories.cancelButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.memories.editorDialog')),
+          findsOneWidget,
+        );
+
+        // 4) Revert content back to hydrated body -> clears dirty and closes without confirm dialog
+        await tester.enterText(
+          find.byKey(const Key('shell.memories.contentField')),
+          hydratedBody,
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const Key('shell.guardedDialog.unsavedBadge')),
+          findsNothing,
+        );
+
+        await tester.tap(find.byKey(const Key('shell.memories.cancelButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
+        expect(
+          find.byKey(const Key('shell.memories.editorDialog')),
+          findsNothing,
+        );
       },
     );
   });

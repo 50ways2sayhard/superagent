@@ -78,7 +78,7 @@ import type {
 } from '../../hub/services/snooze.ts'
 import { resolveAttachedFiles, type AttachedFile } from '../../hub/shared/files.ts'
 import { parseImagesInput, saveImageAttachments } from '../../hub/shared/images.ts'
-import { extractFileMentions } from '../../hub/shared/mentions.ts'
+import { extractFileMentions, stripSkillAppendix } from '../../hub/shared/mentions.ts'
 import type {
   CreatePlanInput,
   PlanActivityEntry,
@@ -342,6 +342,11 @@ export interface ClientApiDeps {
     cfg: IntegrationConfig,
     opts?: IntegrationSaveOptions,
   ): Promise<RedactedIntegrationView>
+  saveIntegrationsBatch?(
+    by: string,
+    cfgs: readonly IntegrationConfig[],
+    opts?: IntegrationSaveOptions,
+  ): Promise<RedactedIntegrationView[]>
   deleteIntegration?(
     by: string,
     id: string,
@@ -365,7 +370,7 @@ export interface ClientApiDeps {
   cancelWatch?(
     kind: 'watch' | 'wakeup',
     id: string,
-    by: { login: string; admin: boolean },
+    by: ReadAuthzCaller,
   ): { ok: true; cancelled: boolean } | { ok: false; status: number; error: string }
   notifySession?(input: {
     target: SessionTarget
@@ -398,7 +403,10 @@ export interface ClientApiDeps {
     includeArchived?: boolean
     initiator?: string
   }): PlanSummaryView[]
-  getPlan?(planRef: number | string): PlanDetailView | null
+  getPlan?(
+    planRef: number | string,
+    opts?: { includeArtifactBodies?: boolean },
+  ): PlanDetailView | null
   getPlanOwner?(planRef: number | string): { id: number; initiator: string } | null
   createPlan?(
     input: CreatePlanInput,
@@ -815,7 +823,7 @@ export function guiReplyMeta(
     ? d.queries.conversationItemById(id)
     : d.queries.conversationItemByIdForOwner(id, user.login)
   if (!target) return user.admin ? { replyToId: id } : {}
-  const clean = target.text.replace(/\s+/g, ' ').trim()
+  const clean = stripSkillAppendix(target.text).replace(/\s+/g, ' ').trim()
   const preview = clean.length > 200 ? `${clean.slice(0, 199)}…` : clean
   return {
     replyToId: id,

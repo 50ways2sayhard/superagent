@@ -47,9 +47,15 @@ class _ControlledTransport extends FakeTransport {
   onSaveHubSettings;
 
   @override
-  Future<PlanDetailView> planDetail(Object planRef) async {
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) async {
     if (onPlanDetail != null) return onPlanDetail!(planRef);
-    return super.planDetail(planRef);
+    return super.planDetail(
+      planRef,
+      includeArtifactBodies: includeArtifactBodies,
+    );
   }
 
   @override

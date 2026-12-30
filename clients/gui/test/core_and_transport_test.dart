@@ -2424,5 +2424,140 @@ void main() {
       expect(executorProviderKindLabel('any'), '任意服务');
       expect(executorProviderKindLabel('future_kind'), 'future_kind');
     });
+
+    test('SuperAgentClient.planDetail sends includeArtifactBodies: false by default and parses summary artifacts', () async {
+      final seenBodies = <Map<String, dynamic>>[];
+      final mockHttp = MockClient((request) async {
+        expect(request.url.path, '/api/v1/plans/detail');
+        seenBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response(
+          jsonEncode({
+            'plan': {
+              'id': 7,
+              'slug': 'summary-mode-plan',
+              'title': 'Summary Mode Plan',
+              'summary': 'Short summary',
+              'bodyMarkdown': '# Full Plan Doc',
+              'completionSummary': '# Completion Summary',
+              'status': 'completed',
+              'statusCode': 3,
+              'version': 1,
+              'createdAt': 1000,
+              'updatedAt': 2000,
+              'artifacts': [
+                {
+                  'reportId': -7,
+                  'ticketId': 'plan:summary-mode-plan',
+                  'assignmentId': 'plan:7:v1',
+                  'status': 'completed',
+                  'kind': 'plan_doc',
+                  'title': '计划文档 · Summary Mode Plan (v1)',
+                  'hasBody': true,
+                  'links': [],
+                  'at': 2000,
+                },
+                {
+                  'reportId': 42,
+                  'ticketId': 'T-42',
+                  'assignmentId': 'A-42',
+                  'status': 'ready',
+                  'kind': 'report',
+                  'title': 'Execution Report',
+                  'hasBody': true,
+                  'links': [],
+                  'at': 2001,
+                },
+              ],
+              'stepReports': [
+                {
+                  'reportId': 43,
+                  'ticketId': 'T-42',
+                  'assignmentId': 'A-41',
+                  'status': 'blocked',
+                  'kind': 'handoff',
+                  'title': 'Blocked Step Report',
+                  'hasBody': true,
+                  'links': [],
+                  'at': 1999,
+                },
+              ],
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = SuperAgentClient(
+        baseUrl: 'http://127.0.0.1:9999',
+        token: 'tok',
+        httpClient: mockHttp,
+      );
+
+      final detail = await client.planDetail(7);
+      expect(seenBodies.length, 1);
+      expect(seenBodies[0]['planId'], 7);
+      expect(seenBodies[0]['includeArtifactBodies'], isFalse);
+      expect(detail.artifacts.length, 2);
+      expect(detail.artifacts[0].body, isNull);
+      expect(detail.artifacts[0].hasBody, isTrue);
+      expect(detail.artifacts[1].body, isNull);
+      expect(detail.artifacts[1].hasBody, isTrue);
+      expect(detail.stepReports.length, 1);
+      expect(detail.stepReports[0].body, isNull);
+      expect(detail.stepReports[0].hasBody, isTrue);
+
+      await client.planDetail('summary-mode-plan', includeArtifactBodies: true);
+      expect(seenBodies.length, 2);
+      expect(seenBodies[1]['slug'], 'summary-mode-plan');
+      expect(seenBodies[1]['includeArtifactBodies'], isTrue);
+    });
+
+    test('deliverables forwards optional planId alongside reportId and includeBody', () async {
+      final seenBodies = <Map<String, dynamic>>[];
+      final mockHttp = MockClient((req) async {
+        expect(req.url.path, '/api/v1/deliverables');
+        seenBodies.add(jsonDecode(req.body) as Map<String, dynamic>);
+        return http.Response(
+          jsonEncode({
+            'deliverables': [
+              {
+                'reportId': -1000005,
+                'ticketId': 'plan:p1',
+                'assignmentId': 'plan_artifact:5',
+                'status': 'ready',
+                'kind': 'pr',
+                'title': 'Plan 1 Curated PR',
+                'body': 'Plan 1 curated body',
+                'hasBody': true,
+                'curated': true,
+                'planId': 7,
+                'links': [],
+                'at': 2000,
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = SuperAgentClient(
+        baseUrl: 'http://127.0.0.1:9999',
+        token: 'tok',
+        httpClient: mockHttp,
+      );
+
+      final items = await client.deliverables(
+        reportId: -1000005,
+        planId: 7,
+        includeBody: true,
+        limit: 1,
+      );
+      expect(seenBodies.length, 1);
+      expect(seenBodies[0]['reportId'], -1000005);
+      expect(seenBodies[0]['planId'], 7);
+      expect(seenBodies[0]['includeBody'], isTrue);
+      expect(seenBodies[0]['limit'], 1);
+      expect(items.single.body, 'Plan 1 curated body');
+    });
   });
 }

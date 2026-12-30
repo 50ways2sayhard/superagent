@@ -5,8 +5,7 @@ import '../models/hub_models.dart';
 import '../theme/app_visual_tokens.dart';
 import '../ui_labels.dart';
 import 'app_tooltip.dart';
-import 'focusable_interactive_control.dart';
-import 'layout_primitives.dart';
+import 'watch_cancel_controls.dart';
 
 /// Shared compact chip strip displaying active [ExternalWatchView] and pending
 /// [ScheduledWakeupView] entries owned by a Plan or Ticket.
@@ -14,6 +13,7 @@ class OwnerWatchChips extends StatelessWidget {
   final Key? stripKey;
   final List<ExternalWatchView> watches;
   final List<ScheduledWakeupView> wakeups;
+  final Set<String> cancellingWatchKeys;
   final String cancelWatchKeyPrefix;
   final String cancelWakeupKeyPrefix;
   final ValueChanged<String>? onCancelWatch;
@@ -25,6 +25,7 @@ class OwnerWatchChips extends StatelessWidget {
     this.stripKey,
     this.watches = const [],
     this.wakeups = const [],
+    this.cancellingWatchKeys = const {},
     required this.cancelWatchKeyPrefix,
     required this.cancelWakeupKeyPrefix,
     this.onCancelWatch,
@@ -59,6 +60,11 @@ class OwnerWatchChips extends StatelessWidget {
               if (w.lastError != null && w.lastError!.isNotEmpty)
                 '最近异常：${w.lastError}',
             ].join('\n'),
+            kind: 'watch',
+            itemName: w.label,
+            ownerLabel: formatWatchOwnerTarget(w.ownerKind, w.ownerId),
+            canCancel: w.canCancel && cancelWatch != null,
+            isCancelling: cancellingWatchKeys.contains(w.cancelKey),
             cancelKey: Key('$cancelWatchKeyPrefix.${w.id}'),
             cancelSemanticLabel: '取消监听 ${w.label}',
             onCancel: cancelWatch == null ? null : () => cancelWatch(w.id),
@@ -78,6 +84,11 @@ class OwnerWatchChips extends StatelessWidget {
               icon: FLucideIcons.clock,
               label: label,
               tooltip: tooltip,
+              kind: 'wakeup',
+              itemName: wu.wakeKey,
+              ownerLabel: formatWatchOwnerTarget(wu.ownerKind, wu.ownerId),
+              canCancel: wu.canCancel && cancelWakeup != null,
+              isCancelling: cancellingWatchKeys.contains(wu.cancelKey),
               cancelKey: Key('$cancelWakeupKeyPrefix.${wu.id}'),
               cancelSemanticLabel: '取消复查 ${wu.wakeKey}',
               onCancel: cancelWakeup == null ? null : () => cancelWakeup(wu.id),
@@ -92,6 +103,11 @@ class _OwnerWatchChip extends StatelessWidget {
   final IconData icon;
   final String label;
   final String tooltip;
+  final String kind;
+  final String itemName;
+  final String ownerLabel;
+  final bool canCancel;
+  final bool isCancelling;
   final Key cancelKey;
   final String cancelSemanticLabel;
   final VoidCallback? onCancel;
@@ -100,6 +116,11 @@ class _OwnerWatchChip extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.tooltip,
+    required this.kind,
+    required this.itemName,
+    required this.ownerLabel,
+    required this.canCancel,
+    required this.isCancelling,
     required this.cancelKey,
     required this.cancelSemanticLabel,
     this.onCancel,
@@ -109,7 +130,7 @@ class _OwnerWatchChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final hasCancel = onCancel != null;
+    final hasCancel = canCancel && onCancel != null;
     return Container(
       padding: EdgeInsets.only(left: 7, right: hasCancel ? 2 : 7),
       decoration: BoxDecoration(
@@ -139,18 +160,15 @@ class _OwnerWatchChip extends StatelessWidget {
           ),
           if (hasCancel) ...[
             const SizedBox(width: 2),
-            FocusableInteractiveControl(
-              key: cancelKey,
-              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+            WatchCancelChipButton(
+              cancelKey: cancelKey,
+              canCancel: canCancel,
+              isCancelling: isCancelling,
+              kind: kind,
+              itemName: itemName,
+              ownerLabel: ownerLabel,
               semanticLabel: cancelSemanticLabel,
-              onTap: onCancel,
-              child: MinTargetBox(
-                child: Icon(
-                  FLucideIcons.x,
-                  size: 12,
-                  color: tokens.textTertiary,
-                ),
-              ),
+              onConfirmed: onCancel,
             ),
           ],
         ],
