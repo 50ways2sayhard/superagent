@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
+import '../../../../core/ui_labels.dart';
 import '../../../../core/platform/directory_picker.dart';
 import '../../../../core/platform/image_picker.dart';
 import '../../../../core/platform/pasteboard_images.dart';
@@ -3293,7 +3294,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
           ] else if (target.ticketId != null) ...[
             const SizedBox(width: 8),
             AppTooltip(
-              message: target.isFork ? '点击切换为在原工单继续' : '点击切换为引用发起新任务 (Fork)',
+              message: target.isFork ? '点击切换为在原工单继续' : composerForkReplyTooltip,
               child: FButton(
                 key: const Key('shell.composerReplyModeToggle'),
                 variant: target.isFork
@@ -3312,7 +3313,7 @@ class _ComposerReplyHeaderState extends State<_ComposerReplyHeader> {
                 onPress: widget.onToggleReplyMode,
                 child: Text(
                   target.isFork
-                      ? '新建任务 (Fork)'
+                      ? composerForkReplyLabel
                       : widget.targetTicketInactive
                       ? '重开并继续'
                       : '同工单继续',

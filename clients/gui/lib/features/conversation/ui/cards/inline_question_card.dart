@@ -893,13 +893,11 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
   Widget _buildPendingFooter(BuildContext context, QuestionCardMeta card) {
     final tokens = context.visualTokens;
     final quoteScope = QuoteIntentScope.maybeOf(context);
-    final handleLabel = (card.role != null && card.role!.trim().isNotEmpty)
-        ? card.role!.trim()
-        : (card.planSlug != null && card.planSlug!.trim().isNotEmpty)
-        ? 'plan:${card.planSlug!.trim()}'
-        : (card.ticketId != null && card.ticketId!.trim().isNotEmpty)
-        ? card.ticketId!.trim()
-        : 'router';
+    final sourceLabel = formatQuestionSourceLabel(
+      role: card.role,
+      planSlug: card.planSlug,
+      ticketId: card.ticketId,
+    );
 
     return Padding(
       padding: const EdgeInsets.only(top: 14),
@@ -914,7 +912,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
           const SizedBox(width: 5),
           Expanded(
             child: Text(
-              '@$handleLabel',
+              sourceLabel,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -1403,7 +1401,7 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
                     controller: _rememberKeyCtrl,
                   ),
                   enabled: !_submitting,
-                  hint: '可选 key（留空自动归类，如 git.push_policy / verify.device）',
+                  hint: questionPreferenceKeyHint,
                 ),
               ),
             ),

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/fs_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/guarded_authoring_dialog.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -1035,7 +1036,7 @@ Future<MergePrInput?> showMergePrConfirmDialog(
                           size: FButtonSizeVariant.xs,
                           mainAxisSize: MainAxisSize.min,
                           onPress: () => setDialogState(() => method = m),
-                          child: Text(m),
+                          child: Text(prMergeMethodLabel(m)),
                         ),
                     ],
                   ),
