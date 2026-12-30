@@ -20,6 +20,7 @@ class PlansState extends Equatable {
   final PlanDetailView? detail;
   final bool loading;
   final bool hasLoaded;
+  final String? loadError;
   final bool loadingDetail;
   final String? detailError;
   final bool mutating;
@@ -51,6 +52,7 @@ class PlansState extends Equatable {
     this.detail,
     this.loading = false,
     this.hasLoaded = false,
+    this.loadError,
     this.loadingDetail = false,
     this.detailError,
     this.mutating = false,
@@ -202,6 +204,8 @@ class PlansState extends Equatable {
     bool clearDetail = false,
     bool? loading,
     bool? hasLoaded,
+    String? loadError,
+    bool clearLoadError = false,
     bool? loadingDetail,
     String? detailError,
     bool clearDetailError = false,
@@ -242,6 +246,7 @@ class PlansState extends Equatable {
       detail: clearDetail ? null : (detail ?? this.detail),
       loading: loading ?? this.loading,
       hasLoaded: hasLoaded ?? this.hasLoaded,
+      loadError: clearLoadError ? null : (loadError ?? this.loadError),
       loadingDetail: loadingDetail ?? this.loadingDetail,
       detailError: clearDetailError ? null : (detailError ?? this.detailError),
       mutating: mutating ?? this.mutating,
@@ -287,6 +292,7 @@ class PlansState extends Equatable {
     detail,
     loading,
     hasLoaded,
+    loadError,
     loadingDetail,
     detailError,
     mutating,
@@ -922,7 +928,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
           break;
         }
         final seq = _resetSeq;
-        emit(state.copyWith(loading: true));
+        emit(state.copyWith(loading: true, clearLoadError: true));
         final questionsFuture = _fetchPendingHumanQuestions(activeClient);
         try {
           final list = await activeClient.plans(
@@ -948,6 +954,7 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
                 plans: list,
                 loading: false,
                 hasLoaded: true,
+                clearLoadError: true,
                 deletedPlanIds: nextDeleted,
                 pendingHumanQuestionCounts: pendingCounts,
               ),
@@ -959,13 +966,15 @@ class PlansBloc extends Bloc<PlansEvent, PlansState> {
             break;
           }
           if (seq == _resetSeq) {
-            emit(state.copyWith(loading: false));
             // Older hubs without plans endpoint degrade gracefully on 404/501.
             if (e is SuperAgentApiException &&
                 (e.status == 404 || e.status == 501)) {
+              emit(state.copyWith(loading: false, clearLoadError: true));
               break;
             }
-            _reportError(e, '加载计划列表失败');
+            final formatted = formatHubError(e, fallbackPrefix: '加载计划列表失败');
+            emit(state.copyWith(loading: false, loadError: formatted));
+            connection.reportError(formatted);
           }
         }
         final nextIncludeArchived = _queuedPlansIncludeArchived;

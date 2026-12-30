@@ -341,342 +341,376 @@ class _DecisionsStageState extends State<DecisionsStage> {
             padding: EdgeInsets.symmetric(vertical: 24),
             child: Center(child: AsyncLoadingIndicator(label: '正在加载记忆与定论…')),
           )
-        else if (visibleMemories.isEmpty && visibleLegacy.isEmpty)
-          parsedQuery.hasActiveFilters
-              ? StageEmptyCard(
-                  icon: FLucideIcons.brain,
-                  title: '没有匹配的记忆记录',
-                  description: '当前筛选条件下未找到匹配的记忆或定论，可清除筛选条件后重试。',
-                  liveStatus: true,
-                  action: FButton(
-                    key: const Key('shell.memories.clearFilters'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: () => setState(() => _searchQuery = ''),
-                    child: const Text('清除筛选'),
-                  ),
-                )
-              : StageEmptyCard.roleAware(
-                  icon: FLucideIcons.brain,
-                  title: '当前暂无记忆或定论',
-                  isAdmin: isAdmin,
-                  adminDescription:
-                      '可将跨任务规范、验证设备偏好或工作流约定记录于此；计划执行中的阶段性共识也会在结项时供你提炼留存。',
-                  readOnlyDescription: '暂未记录记忆或定论；请联系管理员添加跨任务规范或提炼阶段性共识。',
-                  adminAction: FButton(
-                    key: const Key('shell.memories.emptyCreateButton'),
-                    variant: FButtonVariant.outline,
-                    size: FButtonSizeVariant.xs,
-                    mainAxisSize: MainAxisSize.min,
-                    onPress: _openMemoryEditor,
-                    child: const Text('+ 新建记忆'),
-                  ),
-                )
+        else if (insights.loadError != null &&
+            insights.memories.isEmpty &&
+            insights.decisionLog.isEmpty)
+          AsyncErrorCard(
+            key: const Key('shell.memories.loadError'),
+            title: '加载记忆与定论失败',
+            message: insights.loadError!,
+            retryLabel: '重试',
+            retryButtonKey: const Key('shell.memories.retry'),
+            onRetry: () => context.read<InsightsBloc>().add(
+              const InsightsRefreshRequested(),
+            ),
+          )
         else ...[
-          for (final m in visibleMemories)
+          if (insights.loadError != null)
             Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: FCard(
-                key: Key('shell.memories.item.${m.id}'),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              m.key,
-                              style: theme.typography.body.sm.copyWith(
-                                fontFamily: 'monospace',
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                          if (isAdmin) ...[
-                            FButton(
-                              key: Key('shell.memories.edit.${m.id}'),
-                              variant: FButtonVariant.ghost,
-                              size: FButtonSizeVariant.xs,
-                              mainAxisSize: MainAxisSize.min,
-                              onPress: () => _openMemoryEditor(m),
-                              child: const Text('编辑'),
-                            ),
-                            FPopoverMenu(
-                              menuAnchor: Alignment.topRight,
-                              childAnchor: Alignment.bottomRight,
-                              spacing: const FPortalSpacing(4),
-                              divider: FItemDivider.none,
-                              menuBuilder: (menuContext, controller, _) => [
-                                FItemGroup(
-                                  divider: FItemDivider.none,
-                                  children: [
-                                    if (m.status != 'promoted' &&
-                                        (m.scopeKind == 'plan' ||
-                                            m.isShort ||
-                                            !m.isConfirmed))
-                                      FItem(
-                                        key: Key(
-                                          'shell.memories.openPromote.${m.id}',
-                                        ),
-                                        prefix: const Icon(
-                                          FLucideIcons.brain,
-                                          size: 14,
-                                        ),
-                                        title: const Text('提炼为长期'),
-                                        onPress: () {
-                                          controller.hide();
-                                          _openPromoteDialog(m);
-                                        },
-                                      ),
-                                    FItem(
-                                      key: Key('shell.memories.delete.${m.id}'),
-                                      variant: FItemVariant.destructive,
-                                      prefix: const Icon(
-                                        FLucideIcons.trash2,
-                                        size: 14,
-                                      ),
-                                      title: const Text('删除'),
-                                      onPress: () {
-                                        controller.hide();
-                                        _confirmDeleteMemory(m);
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ],
-                              builder: (context, controller, _) =>
-                                  AppIconButton(
-                                    key: Key('shell.memories.moreMenu.${m.id}'),
-                                    semanticLabel: '更多操作',
-                                    variant: FButtonVariant.ghost,
-                                    size: FButtonSizeVariant.xs,
-                                    onPress: controller.toggle,
-                                    child: const Icon(
-                                      FLucideIcons.ellipsis,
-                                      size: 15,
-                                    ),
-                                  ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(m.abstractText, style: theme.typography.body.sm),
-                      if (m.content != null && m.content!.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        AnimatedDisclosure(
-                          key: ValueKey('memory-content-${m.id}'),
-                          expanded: _expandedContentIds.contains(m.id),
-                          builder: (_) => Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: tokens.hover,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                m.content!,
-                                style: theme.typography.body.xs.copyWith(
-                                  height: 1.45,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Material(
-                          type: MaterialType.transparency,
-                          child: InkWell(
-                            onTap: () => setState(() {
-                              if (_expandedContentIds.contains(m.id)) {
-                                _expandedContentIds.remove(m.id);
-                              } else {
-                                _expandedContentIds.add(m.id);
-                              }
-                            }),
-                            child: Text(
-                              _expandedContentIds.contains(m.id)
-                                  ? '收起细节'
-                                  : '查看详细内容…',
-                              style: theme.typography.body.xs.copyWith(
-                                color: theme.colors.primary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      // Scope/trust/status tags share the footer line with
-                      // provenance so the key + abstract own the card body.
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          FBadge(
-                            variant: FBadgeVariant.secondary,
-                            child: Text(
-                              '${_scopeLabel(m.scopeKind, m.scopeId)} · ${m.isShort ? "短期" : "长期"}',
-                            ),
-                          ),
-                          FBadge(
-                            variant: m.isConfirmed
-                                ? FBadgeVariant.secondary
-                                : FBadgeVariant.outline,
-                            child: Text(m.isConfirmed ? '人工确认' : 'Agent 笔记'),
-                          ),
-                          if (m.status != 'active')
-                            FBadge(
-                              variant: FBadgeVariant.outline,
-                              child: Text(switch (m.status) {
-                                'archived' => '已归档',
-                                'promoted' => '已提炼',
-                                'superseded' => '已覆盖',
-                                _ => m.status,
-                              }),
-                            ),
-                          Text(
-                            '来源 ${memorySourceKindLabel(m.sourceKind)} · @${m.createdBy}${m.updatedAt > 0 ? ' · ${formatTimestampShort(m.updatedAt, dateOnly: true)}' : ''}',
-                            style: theme.typography.body.xs.copyWith(
-                              color: theme.colors.mutedForeground,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+              padding: const EdgeInsets.only(bottom: 12),
+              child: AsyncErrorCard(
+                key: const Key('shell.memories.loadError'),
+                title: '加载记忆与定论失败',
+                message: insights.loadError!,
+                inlineAction: true,
+                retryLabel: '重试',
+                retryButtonKey: const Key('shell.memories.retry'),
+                onRetry: () => context.read<InsightsBloc>().add(
+                  const InsightsRefreshRequested(),
                 ),
               ),
             ),
+          if (visibleMemories.isEmpty && visibleLegacy.isEmpty)
+            parsedQuery.hasActiveFilters
+                ? StageEmptyCard(
+                    icon: FLucideIcons.brain,
+                    title: '没有匹配的记忆记录',
+                    description: '当前筛选条件下未找到匹配的记忆或定论，可清除筛选条件后重试。',
+                    liveStatus: true,
+                    action: FButton(
+                      key: const Key('shell.memories.clearFilters'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: () => setState(() => _searchQuery = ''),
+                      child: const Text('清除筛选'),
+                    ),
+                  )
+                : StageEmptyCard.roleAware(
+                    icon: FLucideIcons.brain,
+                    title: '当前暂无记忆或定论',
+                    isAdmin: isAdmin,
+                    adminDescription:
+                        '可将跨任务规范、验证设备偏好或工作流约定记录于此；计划执行中的阶段性共识也会在结项时供你提炼留存。',
+                    readOnlyDescription: '暂未记录记忆或定论；请联系管理员添加跨任务规范或提炼阶段性共识。',
+                    adminAction: FButton(
+                      key: const Key('shell.memories.emptyCreateButton'),
+                      variant: FButtonVariant.outline,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      onPress: _openMemoryEditor,
+                      child: const Text('+ 新建记忆'),
+                    ),
+                  )
+          else ...[
+            for (final m in visibleMemories)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: FCard(
+                  key: Key('shell.memories.item.${m.id}'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                m.key,
+                                style: theme.typography.body.sm.copyWith(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (isAdmin) ...[
+                              FButton(
+                                key: Key('shell.memories.edit.${m.id}'),
+                                variant: FButtonVariant.ghost,
+                                size: FButtonSizeVariant.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPress: () => _openMemoryEditor(m),
+                                child: const Text('编辑'),
+                              ),
+                              FPopoverMenu(
+                                menuAnchor: Alignment.topRight,
+                                childAnchor: Alignment.bottomRight,
+                                spacing: const FPortalSpacing(4),
+                                divider: FItemDivider.none,
+                                menuBuilder: (menuContext, controller, _) => [
+                                  FItemGroup(
+                                    divider: FItemDivider.none,
+                                    children: [
+                                      if (m.status != 'promoted' &&
+                                          (m.scopeKind == 'plan' ||
+                                              m.isShort ||
+                                              !m.isConfirmed))
+                                        FItem(
+                                          key: Key(
+                                            'shell.memories.openPromote.${m.id}',
+                                          ),
+                                          prefix: const Icon(
+                                            FLucideIcons.brain,
+                                            size: 14,
+                                          ),
+                                          title: const Text('提炼为长期'),
+                                          onPress: () {
+                                            controller.hide();
+                                            _openPromoteDialog(m);
+                                          },
+                                        ),
+                                      FItem(
+                                        key: Key(
+                                          'shell.memories.delete.${m.id}',
+                                        ),
+                                        variant: FItemVariant.destructive,
+                                        prefix: const Icon(
+                                          FLucideIcons.trash2,
+                                          size: 14,
+                                        ),
+                                        title: const Text('删除'),
+                                        onPress: () {
+                                          controller.hide();
+                                          _confirmDeleteMemory(m);
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                                builder: (context, controller, _) =>
+                                    AppIconButton(
+                                      key: Key(
+                                        'shell.memories.moreMenu.${m.id}',
+                                      ),
+                                      semanticLabel: '更多操作',
+                                      variant: FButtonVariant.ghost,
+                                      size: FButtonSizeVariant.xs,
+                                      onPress: controller.toggle,
+                                      child: const Icon(
+                                        FLucideIcons.ellipsis,
+                                        size: 15,
+                                      ),
+                                    ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(m.abstractText, style: theme.typography.body.sm),
+                        if (m.content != null && m.content!.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          AnimatedDisclosure(
+                            key: ValueKey('memory-content-${m.id}'),
+                            expanded: _expandedContentIds.contains(m.id),
+                            builder: (_) => Padding(
+                              padding: const EdgeInsets.only(bottom: 4),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: tokens.hover,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  m.content!,
+                                  style: theme.typography.body.xs.copyWith(
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Material(
+                            type: MaterialType.transparency,
+                            child: InkWell(
+                              onTap: () => setState(() {
+                                if (_expandedContentIds.contains(m.id)) {
+                                  _expandedContentIds.remove(m.id);
+                                } else {
+                                  _expandedContentIds.add(m.id);
+                                }
+                              }),
+                              child: Text(
+                                _expandedContentIds.contains(m.id)
+                                    ? '收起细节'
+                                    : '查看详细内容…',
+                                style: theme.typography.body.xs.copyWith(
+                                  color: theme.colors.primary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                        // Scope/trust/status tags share the footer line with
+                        // provenance so the key + abstract own the card body.
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            FBadge(
+                              variant: FBadgeVariant.secondary,
+                              child: Text(
+                                '${_scopeLabel(m.scopeKind, m.scopeId)} · ${m.isShort ? "短期" : "长期"}',
+                              ),
+                            ),
+                            FBadge(
+                              variant: m.isConfirmed
+                                  ? FBadgeVariant.secondary
+                                  : FBadgeVariant.outline,
+                              child: Text(m.isConfirmed ? '人工确认' : 'Agent 笔记'),
+                            ),
+                            if (m.status != 'active')
+                              FBadge(
+                                variant: FBadgeVariant.outline,
+                                child: Text(switch (m.status) {
+                                  'archived' => '已归档',
+                                  'promoted' => '已提炼',
+                                  'superseded' => '已覆盖',
+                                  _ => m.status,
+                                }),
+                              ),
+                            Text(
+                              '来源 ${memorySourceKindLabel(m.sourceKind)} · @${m.createdBy}${m.updatedAt > 0 ? ' · ${formatTimestampShort(m.updatedAt, dateOnly: true)}' : ''}',
+                              style: theme.typography.body.xs.copyWith(
+                                color: theme.colors.mutedForeground,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
 
-          // Legacy decision_log records (projected into confirmed memory until edited/retired)
-          for (final entry in visibleLegacy)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: FCard(
-                key: Key('shell.decisions.item.${entry.id}'),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          FBadge(
-                            variant: entry.kind == 'wont_do'
-                                ? FBadgeVariant.destructive
-                                : FBadgeVariant.secondary,
-                            child: Text(decisionKindLabel(entry.kind)),
-                          ),
-                          const SizedBox(width: 6),
-                          FBadge(
-                            variant: FBadgeVariant.outline,
-                            child: const Text('历史定论'),
-                          ),
-                          if (entry.scope != null &&
-                              entry.scope!.trim().isNotEmpty) ...[
+            // Legacy decision_log records (projected into confirmed memory until edited/retired)
+            for (final entry in visibleLegacy)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: FCard(
+                  key: Key('shell.decisions.item.${entry.id}'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            FBadge(
+                              variant: entry.kind == 'wont_do'
+                                  ? FBadgeVariant.destructive
+                                  : FBadgeVariant.secondary,
+                              child: Text(decisionKindLabel(entry.kind)),
+                            ),
                             const SizedBox(width: 6),
                             FBadge(
                               variant: FBadgeVariant.outline,
-                              child: Text(entry.scope!.trim()),
+                              child: const Text('历史定论'),
                             ),
-                          ],
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              entry.topic,
-                              style: theme.typography.body.sm.copyWith(
-                                fontWeight: FontWeight.w600,
+                            if (entry.scope != null &&
+                                entry.scope!.trim().isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              FBadge(
+                                variant: FBadgeVariant.outline,
+                                child: Text(entry.scope!.trim()),
                               ),
-                            ),
-                          ),
-                          if (entry.ticketId != null &&
-                              entry.ticketId!.trim().isNotEmpty) ...[
-                            FButton(
-                              key: Key('shell.decisions.ticket.${entry.id}'),
-                              variant: FButtonVariant.ghost,
-                              size: FButtonSizeVariant.xs,
-                              mainAxisSize: MainAxisSize.min,
-                              onPress: () => openTicketInRightPanel(
-                                context,
-                                entry.ticketId!,
-                              ),
-                              child: Text('${entry.ticketId} →'),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          if (isAdmin) ...[
-                            FButton(
-                              key: Key('shell.decisions.edit.${entry.id}'),
-                              variant: FButtonVariant.ghost,
-                              size: FButtonSizeVariant.xs,
-                              mainAxisSize: MainAxisSize.min,
-                              onPress: () => _openLegacyDecisionEditor(entry),
-                              child: const Text('编辑'),
-                            ),
-                            FPopoverMenu(
-                              menuAnchor: Alignment.topRight,
-                              childAnchor: Alignment.bottomRight,
-                              spacing: const FPortalSpacing(4),
-                              divider: FItemDivider.none,
-                              menuBuilder: (menuContext, controller, _) => [
-                                FItemGroup(
-                                  divider: FItemDivider.none,
-                                  children: [
-                                    FItem(
-                                      key: Key(
-                                        'shell.decisions.delete.${entry.id}',
-                                      ),
-                                      variant: FItemVariant.destructive,
-                                      prefix: const Icon(
-                                        FLucideIcons.trash2,
-                                        size: 14,
-                                      ),
-                                      title: const Text('删除'),
-                                      onPress: () {
-                                        controller.hide();
-                                        _confirmDeleteLegacy(entry);
-                                      },
-                                    ),
-                                  ],
+                            ],
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                entry.topic,
+                                style: theme.typography.body.sm.copyWith(
+                                  fontWeight: FontWeight.w600,
                                 ),
-                              ],
-                              builder: (context, controller, _) =>
-                                  AppIconButton(
-                                    key: Key(
-                                      'shell.decisions.moreMenu.${entry.id}',
-                                    ),
-                                    semanticLabel: '更多操作',
-                                    variant: FButtonVariant.ghost,
-                                    size: FButtonSizeVariant.xs,
-                                    onPress: controller.toggle,
-                                    child: const Icon(
-                                      FLucideIcons.ellipsis,
-                                      size: 15,
-                                    ),
-                                  ),
+                              ),
                             ),
+                            if (entry.ticketId != null &&
+                                entry.ticketId!.trim().isNotEmpty) ...[
+                              FButton(
+                                key: Key('shell.decisions.ticket.${entry.id}'),
+                                variant: FButtonVariant.ghost,
+                                size: FButtonSizeVariant.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPress: () => openTicketInRightPanel(
+                                  context,
+                                  entry.ticketId!,
+                                ),
+                                child: Text('${entry.ticketId} →'),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            if (isAdmin) ...[
+                              FButton(
+                                key: Key('shell.decisions.edit.${entry.id}'),
+                                variant: FButtonVariant.ghost,
+                                size: FButtonSizeVariant.xs,
+                                mainAxisSize: MainAxisSize.min,
+                                onPress: () => _openLegacyDecisionEditor(entry),
+                                child: const Text('编辑'),
+                              ),
+                              FPopoverMenu(
+                                menuAnchor: Alignment.topRight,
+                                childAnchor: Alignment.bottomRight,
+                                spacing: const FPortalSpacing(4),
+                                divider: FItemDivider.none,
+                                menuBuilder: (menuContext, controller, _) => [
+                                  FItemGroup(
+                                    divider: FItemDivider.none,
+                                    children: [
+                                      FItem(
+                                        key: Key(
+                                          'shell.decisions.delete.${entry.id}',
+                                        ),
+                                        variant: FItemVariant.destructive,
+                                        prefix: const Icon(
+                                          FLucideIcons.trash2,
+                                          size: 14,
+                                        ),
+                                        title: const Text('删除'),
+                                        onPress: () {
+                                          controller.hide();
+                                          _confirmDeleteLegacy(entry);
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                                builder: (context, controller, _) =>
+                                    AppIconButton(
+                                      key: Key(
+                                        'shell.decisions.moreMenu.${entry.id}',
+                                      ),
+                                      semanticLabel: '更多操作',
+                                      variant: FButtonVariant.ghost,
+                                      size: FButtonSizeVariant.xs,
+                                      onPress: controller.toggle,
+                                      child: const Icon(
+                                        FLucideIcons.ellipsis,
+                                        size: 15,
+                                      ),
+                                    ),
+                              ),
+                            ],
                           ],
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(entry.quote, style: theme.typography.body.sm),
-                      const SizedBox(height: 4),
-                      Text(
-                        '记录人 @${entry.by}${entry.at > 0 ? ' · ${formatTimestampShort(entry.at, dateOnly: true)}' : ''}',
-                        style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.mutedForeground,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 6),
+                        Text(entry.quote, style: theme.typography.body.sm),
+                        const SizedBox(height: 4),
+                        Text(
+                          '记录人 @${entry.by}${entry.at > 0 ? ' · ${formatTimestampShort(entry.at, dateOnly: true)}' : ''}',
+                          style: theme.typography.body.xs.copyWith(
+                            color: theme.colors.mutedForeground,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
+          ],
         ],
       ],
     );
