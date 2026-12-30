@@ -94,6 +94,26 @@ export interface PrMergeResult {
   message: string
 }
 
+export interface GithubRepoItem {
+  nameWithOwner: string
+  name: string
+  cloneUrl: string
+  sshUrl?: string
+  url: string
+  defaultBranch: string | null
+  visibility: string
+  updatedAt: string | null
+  description?: string
+}
+
+export interface GithubReposResult {
+  ghAvailable: boolean
+  ghAuthenticated: boolean
+  ghNotice?: string
+  truncated: boolean
+  repos: GithubRepoItem[]
+}
+
 const LOCAL_GIT_TIMEOUT_MS = 15_000
 const NETWORK_TIMEOUT_MS = 30_000
 const CMD_MAX_BUFFER = 2 * 1024 * 1024
@@ -119,6 +139,7 @@ export function defaultExecCommand(
           ...process.env,
           GIT_TERMINAL_PROMPT: '0',
           GH_PROMPT_DISABLED: '1',
+          GH_DEBUG: '',
           LC_ALL: 'C',
         },
       },
@@ -853,7 +874,13 @@ function isGhUnauthenticatedError(stderr: string): boolean {
     lower.includes('gh auth login') ||
     lower.includes('not logged into any github hosts') ||
     lower.includes('authentication failed') ||
-    lower.includes('to get started with github cli')
+    lower.includes('to get started with github cli') ||
+    lower.includes('bad credentials') ||
+    lower.includes('http 401') ||
+    lower.includes('token has expired') ||
+    lower.includes('gh auth refresh') ||
+    lower.includes('error authenticating') ||
+    lower.includes('missing required scopes')
   )
 }
 
@@ -1071,5 +1098,221 @@ export async function mergePr(input: {
     repoRoot: ctx.repoRoot,
     merged: true,
     message: mergeRes.stdout.trim() || mergeRes.stderr.trim() || 'Pull request merged',
+  }
+}
+
+const GH_API_USER_REPOS_PATH =
+  'user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=100'
+const GH_API_PER_PAGE = 100
+const DEFAULT_GH_REPO_LIMIT = 30
+const MAX_GH_REPO_LIMIT = 100
+const MAX_GH_QUERY_LENGTH = 200
+const MAX_GH_NOTICE_LENGTH = 240
+
+function sanitizeGhNotice(raw: string, maxLen = MAX_GH_NOTICE_LENGTH): string {
+  const redacted = raw
+    .replace(/\bgh[pousr]_[A-Za-z0-9_]+\b/g, '[REDACTED]')
+    .replace(/\bgithub_pat_[A-Za-z0-9_]+\b/g, '[REDACTED]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]+)@/g, '$1[REDACTED]@')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  if (redacted.length <= maxLen) return redacted
+  return `${redacted.slice(0, maxLen - 1).trimEnd()}…`
+}
+
+function sanitizeGithubQuery(raw: unknown, maxLen = MAX_GH_QUERY_LENGTH): string {
+  if (typeof raw !== 'string') return ''
+  let cleaned = ''
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i)
+    if (code >= 0x20 && code !== 0x7f) {
+      cleaned += raw[i]
+    }
+  }
+  return cleaned.trim().slice(0, maxLen)
+}
+
+function toGithubCloneUrl(rawUrl: string, rawCloneUrl?: string): string {
+  const candidate = (rawCloneUrl ?? '').trim() || rawUrl.trim()
+  if (!candidate || candidate.startsWith('-')) return ''
+  const trimmed = candidate.replace(/\/+$/, '')
+  if (trimmed.endsWith('.git')) return trimmed
+  return `${trimmed}.git`
+}
+
+function sanitizeSshUrl(rawSshUrl: unknown): string | undefined {
+  if (typeof rawSshUrl !== 'string') return undefined
+  const trimmed = rawSshUrl.trim()
+  if (!trimmed || trimmed.startsWith('-')) return undefined
+  return trimmed
+}
+
+function normalizeVisibility(rawVisibility: unknown, rawIsPrivate: unknown): string {
+  if (typeof rawVisibility === 'string' && rawVisibility.trim()) {
+    const normalized = rawVisibility.trim().toLowerCase()
+    if (normalized === 'private' || normalized === 'public' || normalized === 'internal') {
+      return normalized
+    }
+  }
+  return rawIsPrivate === true ? 'private' : 'public'
+}
+
+function parseGithubReposJson(stdout: string): GithubRepoItem[] | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(stdout)
+  } catch {
+    return null
+  }
+  if (!Array.isArray(raw)) return null
+  const repos: GithubRepoItem[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const obj = item as Record<string, unknown>
+    const nameWithOwner =
+      typeof obj.nameWithOwner === 'string' && obj.nameWithOwner.trim()
+        ? obj.nameWithOwner.trim()
+        : typeof obj.full_name === 'string'
+          ? obj.full_name.trim()
+          : ''
+    const url =
+      typeof obj.html_url === 'string' && obj.html_url.trim()
+        ? obj.html_url.trim()
+        : typeof obj.url === 'string'
+          ? obj.url.trim()
+          : ''
+    const rawCloneUrl =
+      typeof obj.cloneUrl === 'string'
+        ? obj.cloneUrl
+        : typeof obj.clone_url === 'string'
+          ? obj.clone_url
+          : undefined
+    const cloneUrl = toGithubCloneUrl(url, rawCloneUrl)
+    if (!nameWithOwner || !cloneUrl) continue
+    const sshUrl = sanitizeSshUrl(obj.sshUrl ?? obj.ssh_url)
+    const fallbackName = nameWithOwner.includes('/')
+      ? nameWithOwner.slice(nameWithOwner.lastIndexOf('/') + 1)
+      : nameWithOwner
+    const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : fallbackName
+    const defaultBranchRef = obj.defaultBranchRef as Record<string, unknown> | null | undefined
+    const rawBranch =
+      typeof defaultBranchRef?.name === 'string'
+        ? defaultBranchRef.name.trim()
+        : typeof obj.defaultBranch === 'string'
+          ? obj.defaultBranch.trim()
+          : typeof obj.default_branch === 'string'
+            ? obj.default_branch.trim()
+            : ''
+    const defaultBranch = rawBranch && !rawBranch.startsWith('-') ? rawBranch : null
+    const rawUpdatedAt =
+      typeof obj.updatedAt === 'string'
+        ? obj.updatedAt
+        : typeof obj.updated_at === 'string'
+          ? obj.updated_at
+          : ''
+    const updatedAt = rawUpdatedAt.trim() ? rawUpdatedAt.trim() : null
+    const description =
+      typeof obj.description === 'string' && obj.description.trim()
+        ? obj.description.trim()
+        : undefined
+    repos.push({
+      nameWithOwner,
+      name,
+      cloneUrl,
+      ...(sshUrl ? { sshUrl } : {}),
+      url: url || cloneUrl.replace(/\.git$/, ''),
+      defaultBranch,
+      visibility: normalizeVisibility(obj.visibility, obj.isPrivate ?? obj.private),
+      updatedAt,
+      ...(description ? { description } : {}),
+    })
+  }
+  return repos
+}
+
+export async function listGithubRepos(input?: {
+  query?: string
+  limit?: number
+  cwd?: string
+  exec?: ExecCommandFn
+}): Promise<GithubReposResult | FsBrowseError> {
+  const run = input?.exec ?? defaultExecCommand
+  const query = sanitizeGithubQuery(input?.query)
+  let limit = DEFAULT_GH_REPO_LIMIT
+  if (input?.limit !== undefined) {
+    if (typeof input.limit !== 'number' || !Number.isSafeInteger(input.limit) || input.limit < 1) {
+      return { status: 400, error: 'limit must be a positive integer' }
+    }
+    limit = Math.min(input.limit, MAX_GH_REPO_LIMIT)
+  }
+
+  const cwd = input?.cwd ?? process.cwd()
+
+  const res = await run('gh', cwd, ['api', GH_API_USER_REPOS_PATH], NETWORK_TIMEOUT_MS)
+
+  if (res.enoent) {
+    return {
+      ghAvailable: false,
+      ghAuthenticated: false,
+      ghNotice:
+        'GitHub CLI (gh) is not installed. Install it from https://cli.github.com and run `gh auth login` to browse GitHub repositories.',
+      truncated: false,
+      repos: [],
+    }
+  }
+  if (res.timedOut) {
+    return { status: 504, error: 'gh api user/repos timed out' }
+  }
+  if (res.exitCode !== 0) {
+    const errText = res.stderr.trim()
+    if (isGhUnauthenticatedError(errText)) {
+      return {
+        ghAvailable: true,
+        ghAuthenticated: false,
+        ghNotice:
+          'GitHub CLI (gh) is not authenticated. Run `gh auth login` in your terminal to browse your GitHub repositories.',
+        truncated: false,
+        repos: [],
+      }
+    }
+    return {
+      ghAvailable: true,
+      ghAuthenticated: true,
+      ghNotice: sanitizeGhNotice(errText) || 'Unable to list GitHub repositories.',
+      truncated: false,
+      repos: [],
+    }
+  }
+
+  const parsed = parseGithubReposJson(res.stdout)
+  if (!parsed) {
+    return {
+      ghAvailable: true,
+      ghAuthenticated: true,
+      ghNotice: 'Failed to parse GitHub CLI repository list output.',
+      truncated: false,
+      repos: [],
+    }
+  }
+
+  const needle = query.toLowerCase()
+  const filtered = needle
+    ? parsed.filter(
+        (repo) =>
+          repo.nameWithOwner.toLowerCase().includes(needle) ||
+          repo.name.toLowerCase().includes(needle) ||
+          (repo.description?.toLowerCase().includes(needle) ?? false),
+      )
+    : parsed
+
+  const truncated = parsed.length >= GH_API_PER_PAGE || filtered.length > limit
+
+  return {
+    ghAvailable: true,
+    ghAuthenticated: true,
+    truncated,
+    repos: filtered.slice(0, limit),
   }
 }

@@ -43,6 +43,7 @@ const List<String> _migratedFeatureFiles = [
   'lib/features/conversation/ui/conversation_minimap.dart',
   'lib/features/conversation/ui/main_session_progress.dart',
   'lib/features/governance/ui/executors/executor_editor_card.dart',
+  'lib/features/governance/ui/projects/github_repo_picker_panel.dart',
   'lib/features/governance/ui/projects/project_editor_card.dart',
   'lib/features/governance/ui/roles/role_editor_card.dart',
   'lib/features/governance/ui/stages/main_session_stage.dart',

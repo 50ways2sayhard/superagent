@@ -413,6 +413,7 @@ class ArtifactListRow extends StatelessWidget {
 Future<void> showArtifactDetailDialog(
   BuildContext context,
   DeliverableView deliverable, {
+  int? planId,
   ValueChanged<String>? onOpenFilePath,
   VoidCallback? onOpenPrPanel,
   Future<bool> Function(Uri uri)? onLaunchUrl,
@@ -444,6 +445,7 @@ Future<void> showArtifactDetailDialog(
       ),
       builder: (_, _) => _ArtifactDetailDialogBody(
         deliverable: deliverable,
+        planId: planId,
         detailBloc: detailBloc,
         toast: toast,
         onOpenFilePath: onOpenFilePath,
@@ -458,6 +460,7 @@ Future<void> showArtifactDetailDialog(
 
 class _ArtifactDetailDialogBody extends StatefulWidget {
   final DeliverableView deliverable;
+  final int? planId;
   final TicketDetailBloc? detailBloc;
   final ActionToastController? toast;
   final ValueChanged<String>? onOpenFilePath;
@@ -468,6 +471,7 @@ class _ArtifactDetailDialogBody extends StatefulWidget {
 
   const _ArtifactDetailDialogBody({
     required this.deliverable,
+    this.planId,
     required this.detailBloc,
     required this.toast,
     this.onOpenFilePath,
@@ -503,7 +507,13 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
     super.initState();
     final d = widget.deliverable;
     if (d.body == null && d.hasBody && widget.detailBloc != null) {
-      widget.detailBloc!.add(DeliverableBodyRequested(d.reportId));
+      widget.detailBloc!.add(
+        DeliverableBodyRequested(
+          d.reportId,
+          expectedAt: d.at,
+          planId: widget.planId,
+        ),
+      );
     }
   }
 
@@ -516,19 +526,25 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
       _bodyRequestScheduled = false;
       if (!mounted) return;
       final current = bloc.state;
-      if (current.deliverableBodies.containsKey(d.reportId) ||
+      if (current.hasCachedDeliverableBody(d.reportId, expectedAt: d.at) ||
           current.loadingDeliverableBodyIds.contains(d.reportId) ||
           current.deliverableBodyErrors.containsKey(d.reportId)) {
         return;
       }
-      bloc.add(DeliverableBodyRequested(d.reportId));
+      bloc.add(
+        DeliverableBodyRequested(
+          d.reportId,
+          expectedAt: d.at,
+          planId: widget.planId,
+        ),
+      );
     });
   }
 
   DeliverableView _resolveDeliverable(TicketDetailState? state) {
     final base = widget.deliverable;
     if (base.body != null || state == null) return base;
-    if (state.deliverableBodies.containsKey(base.reportId)) {
+    if (state.hasCachedDeliverableBody(base.reportId, expectedAt: base.at)) {
       final cached = state.deliverableBodies[base.reportId]!;
       return base.copyWithBody(
         cached.trim().isNotEmpty ? cached : null,
@@ -564,7 +580,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
     final statusBadge = d.status != 'ready' ? _statusBadgeInfo(d.status) : null;
     final bodyError = state?.deliverableBodyErrors[d.reportId];
     final bodyFetched =
-        state?.deliverableBodies.containsKey(d.reportId) ?? false;
+        state?.hasCachedDeliverableBody(d.reportId, expectedAt: d.at) ?? false;
     final isLoadingBody =
         d.body == null &&
         d.hasBody &&
@@ -696,7 +712,11 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                           'shell.artifactDialog.bodyRetry',
                         ),
                         onRetry: () => widget.detailBloc?.add(
-                          DeliverableBodyRequested(d.reportId),
+                          DeliverableBodyRequested(
+                            d.reportId,
+                            expectedAt: d.at,
+                            planId: widget.planId,
+                          ),
                         ),
                       )
                     else if (d.body != null && d.body!.trim().isNotEmpty)

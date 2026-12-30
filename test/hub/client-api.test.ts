@@ -6670,3 +6670,86 @@ test('fs/git-refs, fs/git-status, and fs/diff support compare scope and plan-sco
   const otherRefs = await h.call('/api/v1/fs/git-refs', { path: extRepo, planId }, otherToken)
   assert.equal(otherRefs.status, 403)
 })
+
+test('workspace/github-repos enforces admin authz, GET happy path, limit validation, and 405 on PUT/DELETE', async (t) => {
+  const h = await clientHub(t)
+
+  const nonAdmin = await h.call('/api/v1/users/add', { login: 'gh-member', admin: false })
+  assert.equal(nonAdmin.status, 200)
+  const nonAdminToken = nonAdmin.body.token as string
+
+  const debugUser = await h.call('/api/v1/users/add', {
+    login: 'gh-dbg',
+    scope: 'readonly_debug',
+  })
+  assert.equal(debugUser.status, 200)
+  const debugToken = debugUser.body.token as string
+
+  // 1. Non-admin gets 403 on both POST and GET
+  const nonAdminPost = await h.call('/api/v1/workspace/github-repos', {}, nonAdminToken)
+  assert.equal(nonAdminPost.status, 403)
+  assert.equal(nonAdminPost.body.error, 'admin only')
+
+  const nonAdminGet = await fetch(`${h.url}/api/v1/workspace/github-repos`, {
+    headers: { authorization: `Bearer ${nonAdminToken}` },
+  })
+  assert.equal(nonAdminGet.status, 403)
+
+  // 2. readonly_debug gets 403 on both POST and GET
+  const dbgPost = await h.call('/api/v1/workspace/github-repos', {}, debugToken)
+  assert.equal(dbgPost.status, 403)
+
+  const dbgGet = await fetch(`${h.url}/api/v1/workspace/github-repos`, {
+    headers: { authorization: `Bearer ${debugToken}` },
+  })
+  assert.equal(dbgGet.status, 403)
+
+  // 3. PUT and DELETE return 405 Method Not Allowed
+  for (const method of ['PUT', 'DELETE']) {
+    const res = await fetch(`${h.url}/api/v1/workspace/github-repos`, {
+      method,
+      headers: { authorization: `Bearer ${h.tokens.alice}` },
+    })
+    assert.equal(res.status, 405, `expected 405 for ${method}`)
+  }
+
+  // 4. Invalid limit returns 400
+  const invalidGet = await fetch(`${h.url}/api/v1/workspace/github-repos?limit=0`, {
+    headers: { authorization: `Bearer ${h.tokens.alice}` },
+  })
+  assert.equal(invalidGet.status, 400)
+
+  // 5. GET happy path as admin (including whitespace-only limit treated as omitted)
+  // Isolate PATH and GH_CONFIG_DIR so the test never makes live api.github.com requests.
+  const emptyBinDir = tempDir('gh-empty-bin-')
+  const emptyGhConfigDir = tempDir('gh-empty-config-')
+  const prevPath = process.env.PATH
+  const prevGhConfigDir = process.env.GH_CONFIG_DIR
+  process.env.PATH = emptyBinDir
+  process.env.GH_CONFIG_DIR = emptyGhConfigDir
+  try {
+    const okGet = await fetch(
+      `${h.url}/api/v1/workspace/github-repos?limit=${encodeURIComponent('   ')}`,
+      {
+        headers: { authorization: `Bearer ${h.tokens.alice}` },
+      },
+    )
+    assert.equal(okGet.status, 200)
+    const body = (await okGet.json()) as Record<string, unknown>
+    assert.equal(body.ghAvailable, false)
+    assert.equal(body.ghAuthenticated, false)
+    assert.equal(body.truncated, false)
+    assert.deepEqual(body.repos, [])
+  } finally {
+    if (prevPath === undefined) {
+      delete process.env.PATH
+    } else {
+      process.env.PATH = prevPath
+    }
+    if (prevGhConfigDir === undefined) {
+      delete process.env.GH_CONFIG_DIR
+    } else {
+      process.env.GH_CONFIG_DIR = prevGhConfigDir
+    }
+  }
+})

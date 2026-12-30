@@ -469,6 +469,54 @@ export interface IntegrationAuthCallbackResult {
 export interface IntegrationSaveOptions {
   renameFrom?: string
   clearSecrets?: string[]
+  replaceSecrets?: boolean
+}
+
+export type McpJsonImportConflictMode = 'skip' | 'overwrite'
+
+export type McpJsonImportEntryAction = 'create' | 'overwrite' | 'skip' | 'error'
+
+export type McpJsonImportEntryStatus = 'preview' | 'imported' | 'overwritten' | 'skipped' | 'error'
+
+export interface McpJsonImportEntryView {
+  sourceKey: string
+  id: string
+  name: string
+  transport: 'stdio' | 'http' | null
+  normalizedFrom?: 'sse'
+  endpoint: string
+  envKeys: string[]
+  headerKeys: string[]
+  conflict: boolean
+  existingKind?: IntegrationKind | string
+  action: McpJsonImportEntryAction
+  status: McpJsonImportEntryStatus
+  notices: string[]
+  error?: string
+}
+
+export interface McpJsonImportSummary {
+  total: number
+  valid: number
+  invalid: number
+  conflicts: number
+  toCreate: number
+  toOverwrite: number
+  toSkip: number
+  imported: number
+  overwritten: number
+  skipped: number
+  failed: number
+}
+
+export interface McpJsonImportResult {
+  ok: boolean
+  dryRun: boolean
+  conflictMode: McpJsonImportConflictMode
+  valid: boolean
+  summary: McpJsonImportSummary
+  entries: McpJsonImportEntryView[]
+  integrations?: RedactedIntegrationView[]
 }
 
 export interface IntegrationManagerPort {
@@ -531,6 +579,11 @@ export interface IntegrationManagerPort {
     config: IntegrationConfig,
     opts?: IntegrationSaveOptions,
   ): Promise<RedactedIntegrationView>
+  saveBatch?(
+    by: string,
+    configs: readonly IntegrationConfig[],
+    opts?: IntegrationSaveOptions,
+  ): Promise<RedactedIntegrationView[]>
   delete(by: string, id: string): Promise<boolean>
   testConnection(input: {
     id?: string

@@ -36,6 +36,7 @@ class _ControlledDeliverableSearchTransport extends FakeTransport {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     String? project,
     String? query,
     int? limit,
@@ -45,6 +46,7 @@ class _ControlledDeliverableSearchTransport extends FakeTransport {
     if (query != null && query.trim().isNotEmpty && onSearch != null) {
       deliverablesCalls.add((
         ticketId: ticketId,
+        planId: planId,
         project: project,
         query: query,
         limit: limit,
@@ -62,6 +64,7 @@ class _ControlledDeliverableSearchTransport extends FakeTransport {
     }
     return super.deliverables(
       ticketId: ticketId,
+      planId: planId,
       project: project,
       query: query,
       limit: limit,
