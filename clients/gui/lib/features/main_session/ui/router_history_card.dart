@@ -357,6 +357,7 @@ class _RouterHistoryCardState extends State<RouterHistoryCard>
                         ? null
                         : () => archiveTicketWithUndo(
                             context,
+                            ticket: matchedTicket,
                             ticketId: matchedTicket.id,
                             reason: (hasReply && !isWorking)
                                 ? 'satisfied'
