@@ -1,18 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/widgets/action_feedback.dart';
+import '../../../../core/widgets/guarded_authoring_dialog.dart';
 
 /// Default confirmation copy for discarding unsaved edits in governance editors.
-const String kDefaultGovernanceDiscardTitle = '放弃未保存的修改？';
-const String kDefaultGovernanceDiscardDescription = '当前有尚未保存的更改，离开或关闭后将丢失。';
-const String kDefaultGovernanceDiscardConfirmLabel = '放弃修改';
-const String kDefaultGovernanceDiscardCancelLabel = '继续编辑';
+const String kDefaultGovernanceDiscardTitle = kDefaultDiscardUnsavedTitle;
+const String kDefaultGovernanceDiscardDescription =
+    kDefaultDiscardUnsavedDescription;
+const String kDefaultGovernanceDiscardConfirmLabel =
+    kDefaultDiscardUnsavedConfirmLabel;
+const String kDefaultGovernanceDiscardCancelLabel =
+    kDefaultDiscardUnsavedCancelLabel;
 
 /// Opens a consistent destructive confirmation dialog before discarding unsaved
 /// edits in any governance inline editor or modal dialog.
 ///
-/// Reuses [showConfirmActionDialog] so all governance editors share the same
-/// dialog chrome, button keys, and destructive visual treatment.
+/// Delegates to [confirmDiscardUnsavedChanges] so Governance and non-Governance
+/// modals share one copy source, dialog chrome, button keys, and destructive
+/// visual treatment.
 Future<bool> confirmDiscardGovernanceChanges(
   BuildContext context, {
   String title = kDefaultGovernanceDiscardTitle,
@@ -20,13 +24,12 @@ Future<bool> confirmDiscardGovernanceChanges(
   String confirmLabel = kDefaultGovernanceDiscardConfirmLabel,
   String cancelLabel = kDefaultGovernanceDiscardCancelLabel,
 }) {
-  return showConfirmActionDialog(
+  return confirmDiscardUnsavedChanges(
     context,
     title: title,
     description: description,
     confirmLabel: confirmLabel,
     cancelLabel: cancelLabel,
-    destructive: true,
   );
 }
 

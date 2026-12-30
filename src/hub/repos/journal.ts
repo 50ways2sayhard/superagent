@@ -433,8 +433,8 @@ export function getLatestCumulativeSessionCostUsd(db: Db, sessionRef: string): n
   const row = db
     .prepare(
       `SELECT j.data
-         FROM journal j
-         JOIN assignment a ON a.id = j.assignment_id
+         FROM assignment a
+         CROSS JOIN journal j ON j.assignment_id = a.id
         WHERE j.kind = 'assignment.ended'
           AND a.session_ref = ?
           AND json_extract(j.data, '$.usage.cumulative') = 1

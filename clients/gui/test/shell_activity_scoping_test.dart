@@ -559,15 +559,28 @@ void main() {
         'lib/features/shell/ui/lobe_shell_view.dart',
         'lib/features/shell/ui/dock/right_dock_pane.dart',
         'lib/features/shell/ui/dock/active_context_dock_tab.dart',
+        'lib/features/shell/ui/dialogs/quick_search_overlay.dart',
       ];
+      final ticketBoardWatch = RegExp(
+        r'context\.watch<TicketBoardCubit\??>\(\)',
+      );
       for (final path in filesToGuard) {
         final src = File(path).readAsStringSync();
         expect(
-          src.contains('context.watch<TicketBoardCubit>()'),
+          ticketBoardWatch.hasMatch(src),
           isFalse,
           reason: '$path must use scoped context.select on TicketBoardCubit',
         );
       }
+
+      final quickSearchSrc = File(
+        'lib/features/shell/ui/dialogs/quick_search_overlay.dart',
+      ).readAsStringSync();
+      expect(
+        quickSearchSrc.contains('context.watch<'),
+        isFalse,
+        reason: 'quick_search_overlay.dart must use scoped context.select instead of context.watch',
+      );
 
       // In center_stage_pane.dart, NavSection.workbench, WorkbenchComposer,
       // and _CenterHeaderSlot must not call context.watch<TicketBoardCubit>().

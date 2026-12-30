@@ -1531,11 +1531,19 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     group: 'admin',
     args: '<list|install|setup|update|remove|reload|logs|test|auth>',
     options: {
+      local: {
+        type: 'boolean',
+        default: false,
+        group: 'Paths & installation',
+        description:
+          'Operate on local disk plugins directory instead of routing through the configured Hub',
+      },
       dir: {
         type: 'string',
         valueHint: '<dir>',
         group: 'Paths & installation',
-        description: 'Hub data directory whose plugins/ folder is managed (default: ~/.superagent)',
+        description:
+          'Local Hub data directory whose plugins/ folder is managed (implies local mode; default: ~/.superagent)',
       },
       link: {
         type: 'boolean',
@@ -1621,34 +1629,47 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     subcommands: {
       list: {
         summary: 'List installed plugins and prerequisite status',
-        optionNames: ['dir'],
-        examples: ['superagent plugin list', 'superagent plugin list --json'],
+        optionNames: ['local', 'dir'],
+        examples: [
+          'superagent plugin list',
+          'superagent plugin list --local --dir ~/.superagent',
+          'superagent plugin list --json',
+        ],
       },
       install: {
         summary: 'Install a plugin from a local directory, .tgz, github:, or npm: source',
         args: '<src>',
-        optionNames: ['dir', 'link', 'force', 'yes', 'run-prerequisites', 'skip-setup', 'ref'],
+        optionNames: [
+          'local',
+          'dir',
+          'link',
+          'force',
+          'yes',
+          'run-prerequisites',
+          'skip-setup',
+          'ref',
+        ],
         examples: [
-          'superagent plugin install ./plugins/github --link --yes',
           'superagent plugin install github:org/repo --ref v1.0.0 --yes',
+          'superagent plugin install ./plugins/github --link --local --yes',
         ],
       },
       setup: {
         summary: 'Run declared setup steps and prerequisites for an installed plugin',
         args: '<id>',
-        optionNames: ['dir', 'yes', 'run-prerequisites', 'skip-setup'],
+        optionNames: ['local', 'dir', 'yes', 'run-prerequisites', 'skip-setup'],
         examples: ['superagent plugin setup github --yes'],
       },
       update: {
         summary: 'Update an installed plugin',
         args: '<id>',
-        optionNames: ['source', 'ref', 'dir', 'yes', 'run-prerequisites', 'skip-setup'],
+        optionNames: ['source', 'ref', 'local', 'dir', 'yes', 'run-prerequisites', 'skip-setup'],
         examples: ['superagent plugin update github --ref v1.2.0 --yes'],
       },
       remove: {
         summary: 'Uninstall a plugin',
         args: '<id>',
-        optionNames: ['dir', 'force'],
+        optionNames: ['local', 'dir', 'force'],
         examples: ['superagent plugin remove github'],
       },
       reload: {
@@ -1660,7 +1681,7 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
       logs: {
         summary: 'Read install/setup logs for a plugin',
         args: '<id>',
-        optionNames: ['dir', 'tail'],
+        optionNames: ['local', 'dir', 'tail'],
         examples: ['superagent plugin logs github --tail 4096'],
       },
       test: {
@@ -1682,8 +1703,486 @@ export const COMMAND_REGISTRY: Record<string, CommandDef> = {
     },
     examples: [
       'superagent plugin list',
-      'superagent plugin install ./plugins/github --link --yes',
+      'superagent plugin install github:org/repo --yes',
+      'superagent plugin install ./plugins/github --link --local --yes',
       'superagent plugin auth github-main',
+    ],
+  },
+  integrations: {
+    summary: 'Manage Hub integrations (list, save, delete, test, sync, auth)',
+    group: 'admin',
+    args: '[list|save|delete|test|sync|auth]',
+    defaultSubcommand: 'list',
+    options: {
+      file: {
+        type: 'string',
+        valueHint: '<path>',
+        group: 'Configuration',
+        description: 'Path to a JSON or YAML file containing an integration config object',
+      },
+      kind: {
+        type: 'string',
+        valueHint: '<plugin|mcp>',
+        group: 'Configuration',
+        description: 'Integration kind (e.g. plugin or mcp)',
+      },
+      name: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Configuration',
+        description: 'Human-readable display name for the integration',
+      },
+      settings: {
+        type: 'string',
+        valueHint: '<json>',
+        group: 'Configuration',
+        description: 'JSON object for integration settings',
+      },
+      enabled: {
+        type: 'boolean',
+        default: false,
+        group: 'Configuration',
+        description: 'Enable the integration when saving',
+      },
+      disabled: {
+        type: 'boolean',
+        default: false,
+        group: 'Configuration',
+        description: 'Disable the integration when saving',
+      },
+      'rename-from': {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Configuration',
+        description: 'Existing integration ID to rename from when saving',
+      },
+      'clear-secrets': {
+        type: 'string',
+        valueHint: '<k1,k2>',
+        group: 'Configuration',
+        description: 'Comma-separated secret keys to clear when saving or testing',
+      },
+      force: {
+        type: 'boolean',
+        default: false,
+        group: 'Configuration',
+        description: 'Force deleting an integration even if active watches reference it',
+      },
+      mode: {
+        type: 'string',
+        valueHint: '<mode>',
+        group: 'Authentication',
+        description: 'Preferred auth mode (device_code, browser_redirect, external_cli)',
+      },
+      session: {
+        type: 'string',
+        valueHint: '<sessionId>',
+        group: 'Authentication',
+        description:
+          'Resume polling an existing authorization session instead of starting a new one',
+      },
+      logout: {
+        type: 'boolean',
+        default: false,
+        group: 'Authentication',
+        description: 'Clear stored authentication credentials for the integration',
+      },
+      wait: {
+        type: 'boolean',
+        default: false,
+        group: 'Authentication',
+        description: 'Poll until authorization completes even when --json is set',
+      },
+      timeout: {
+        type: 'string',
+        valueHint: '<dur>',
+        group: 'Authentication',
+        description: 'Timeout duration for `integrations auth` (e.g. 60s, 5m)',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List configured Hub integrations and runtime status (default)',
+        optionNames: [],
+        examples: ['superagent integrations', 'superagent integrations list --json'],
+      },
+      save: {
+        summary: 'Create or update a Hub integration (admin)',
+        args: '[<id>]',
+        optionNames: [
+          'file',
+          'kind',
+          'name',
+          'settings',
+          'enabled',
+          'disabled',
+          'rename-from',
+          'clear-secrets',
+        ],
+        examples: [
+          'superagent integrations save github-main --kind plugin --settings \'{"command":"node","args":["./index.mjs"]}\'',
+          'superagent integrations save --file ./integration.yaml',
+        ],
+      },
+      delete: {
+        summary: 'Delete a Hub integration by ID (admin)',
+        args: '<id>',
+        optionNames: ['force'],
+        examples: ['superagent integrations delete github-main'],
+      },
+      test: {
+        summary: 'Run a connection/health test for a saved or candidate integration (admin)',
+        args: '[<id>]',
+        optionNames: ['file', 'clear-secrets'],
+        examples: [
+          'superagent integrations test github-main',
+          'superagent integrations test --file ./integration.yaml',
+        ],
+      },
+      sync: {
+        summary: 'Refresh integration state and poll watches on the Hub (admin)',
+        args: '[<id>]',
+        optionNames: [],
+        examples: ['superagent integrations sync', 'superagent integrations sync github-main'],
+      },
+      auth: {
+        summary: 'Authenticate or log out an integration on the Hub (admin)',
+        args: '<integrationId>',
+        optionNames: ['mode', 'session', 'logout', 'wait', 'timeout'],
+        examples: [
+          'superagent integrations auth github-main',
+          'superagent integrations auth github-main --logout',
+        ],
+      },
+    },
+    examples: [
+      'superagent integrations list',
+      'superagent integrations test github-main',
+      'superagent integrations sync',
+      'superagent integrations auth github-main',
+    ],
+  },
+  cron: {
+    summary: 'Manage scheduled Hub cron jobs (list, save, delete, run)',
+    group: 'admin',
+    args: '[list|save|delete|run]',
+    defaultSubcommand: 'list',
+    options: {
+      file: {
+        type: 'string',
+        valueHint: '<path>',
+        group: 'Job configuration',
+        description: 'Path to a JSON or YAML file containing a cron job definition',
+      },
+      cron: {
+        type: 'string',
+        valueHint: '<expr>',
+        group: 'Schedule',
+        description: '5-field cron expression (e.g. "0 9 * * 1-5")',
+      },
+      at: {
+        type: 'string',
+        valueHint: '<HH:MM,...>',
+        group: 'Schedule',
+        description: 'Comma-separated daily HH:MM trigger times',
+      },
+      every: {
+        type: 'string',
+        valueHint: '<dur>',
+        group: 'Schedule',
+        description: 'Fixed repeat interval (e.g. 30s, 5m, 1h, or milliseconds)',
+      },
+      weekdays: {
+        type: 'string',
+        valueHint: '<0-6,...>',
+        group: 'Schedule',
+        description: 'Comma-separated weekday numbers (0=Sun..6=Sat)',
+      },
+      timezone: {
+        type: 'string',
+        valueHint: '<tz>',
+        group: 'Schedule',
+        description: 'IANA timezone for schedule evaluation (e.g. UTC, America/Los_Angeles)',
+      },
+      prompt: {
+        type: 'string',
+        valueHint: '<text>',
+        group: 'Job configuration',
+        description: 'Prompt text sent when the cron job triggers',
+      },
+      role: {
+        type: 'string',
+        valueHint: '<role>',
+        group: 'Job configuration',
+        description: 'Optional role name assigned to the cron job',
+      },
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Job configuration',
+        description: 'Optional project name for the cron job',
+      },
+      'ticket-mode': {
+        type: 'string',
+        valueHint: '<per_run|long_lived>',
+        group: 'Job configuration',
+        description: 'Whether each run creates a new ticket (per_run) or reuses one (long_lived)',
+      },
+      target: {
+        type: 'string',
+        valueHint: '<ticket|main|plan>',
+        group: 'Job configuration',
+        description: 'Target session kind when the cron job fires',
+      },
+      plan: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Job configuration',
+        description: 'Plan ID (e.g. 1 or P-1) when --target plan is used',
+      },
+      enabled: {
+        type: 'boolean',
+        default: false,
+        group: 'Job configuration',
+        description: 'Enable the cron job when saving',
+      },
+      disabled: {
+        type: 'boolean',
+        default: false,
+        group: 'Job configuration',
+        description: 'Disable the cron job when saving',
+      },
+      'rename-from': {
+        type: 'string',
+        valueHint: '<job>',
+        group: 'Job configuration',
+        description: 'Existing cron job name to rename from when saving',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List configured cron jobs and next scheduled runs (default)',
+        optionNames: [],
+        examples: ['superagent cron', 'superagent cron list --json'],
+      },
+      save: {
+        summary: 'Create or update a scheduled cron job on the Hub (admin)',
+        args: '[<job>]',
+        optionNames: [
+          'file',
+          'cron',
+          'at',
+          'every',
+          'weekdays',
+          'timezone',
+          'prompt',
+          'role',
+          'project',
+          'ticket-mode',
+          'target',
+          'plan',
+          'enabled',
+          'disabled',
+          'rename-from',
+        ],
+        examples: [
+          'superagent cron save nightly-check --cron "0 2 * * *" --prompt "Run nightly checks"',
+          'superagent cron save --file ./cron-job.yaml',
+        ],
+      },
+      delete: {
+        summary: 'Delete a cron job by name (admin)',
+        args: '<job>',
+        optionNames: [],
+        examples: ['superagent cron delete nightly-check'],
+      },
+      run: {
+        summary: 'Trigger a configured cron job immediately (admin)',
+        args: '<job>',
+        optionNames: [],
+        examples: ['superagent cron run nightly-check'],
+      },
+    },
+    examples: [
+      'superagent cron list',
+      'superagent cron save nightly-check --cron "0 2 * * *" --prompt "Run nightly checks"',
+      'superagent cron run nightly-check',
+    ],
+  },
+  hooks: {
+    summary: 'Manage lifecycle hooks and inspect or retry hook runs',
+    group: 'admin',
+    args: '[list|save|delete|runs|logs|retry]',
+    defaultSubcommand: 'list',
+    options: {
+      file: {
+        type: 'string',
+        valueHint: '<path>',
+        group: 'Hook configuration',
+        description: 'Path to a JSON or YAML file containing a hook definition',
+      },
+      name: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Hook configuration',
+        description: 'Human-readable display name for the hook',
+      },
+      scope: {
+        type: 'string',
+        valueHint: '<global|project>',
+        group: 'Hook configuration',
+        description: 'Hook scope (global or project)',
+      },
+      project: {
+        type: 'string',
+        valueHint: '<name>',
+        group: 'Hook configuration',
+        description: 'Project name or ID to bind or filter by',
+      },
+      on: {
+        type: 'string',
+        valueHint: '<e1,e2>',
+        group: 'Hook configuration',
+        description: 'Comma-separated lifecycle events (e.g. plan.completed,plan.cancelled)',
+      },
+      command: {
+        type: 'string',
+        valueHint: '<cmd>',
+        group: 'Hook configuration',
+        description: 'Shell command executed when the hook triggers',
+      },
+      cwd: {
+        type: 'string',
+        valueHint: '<dir>',
+        group: 'Hook configuration',
+        description: 'Working directory for the command (project, hub_dir, or absolute path)',
+      },
+      timeout: {
+        type: 'string',
+        valueHint: '<dur>',
+        group: 'Hook configuration',
+        description: 'Command execution timeout (e.g. 30s, 2m)',
+      },
+      priority: {
+        type: 'string',
+        valueHint: '<n>',
+        group: 'Hook configuration',
+        description: 'Execution priority integer (lower runs earlier; default: 100)',
+      },
+      visibility: {
+        type: 'string',
+        valueHint: '<silent|summary|on_failure>',
+        group: 'Hook configuration',
+        description: 'How hook output is reported in the timeline',
+      },
+      enabled: {
+        type: 'boolean',
+        default: false,
+        group: 'Hook configuration',
+        description: 'Enable the hook when saving',
+      },
+      disabled: {
+        type: 'boolean',
+        default: false,
+        group: 'Hook configuration',
+        description: 'Disable the hook when saving',
+      },
+      'rename-from': {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Hook configuration',
+        description: 'Existing hook ID to rename from when saving',
+      },
+      plan: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Runs & logs',
+        description: 'Filter hook runs by plan ID (e.g. 1 or P-1)',
+      },
+      hook: {
+        type: 'string',
+        valueHint: '<id>',
+        group: 'Runs & logs',
+        description: 'Filter hook runs by hook ID',
+      },
+      status: {
+        type: 'string',
+        valueHint: '<status>',
+        group: 'Runs & logs',
+        description:
+          'Filter hook runs by status (pending, running, succeeded, failed, timed_out, skipped)',
+      },
+      limit: {
+        type: 'string',
+        valueHint: '<n>',
+        group: 'Runs & logs',
+        description: 'Maximum number of hook runs to return',
+      },
+      tail: {
+        type: 'string',
+        valueHint: '<bytes>',
+        group: 'Runs & logs',
+        description: 'Show only the trailing N bytes of hook run logs',
+      },
+    },
+    subcommands: {
+      list: {
+        summary: 'List configured lifecycle hooks (default)',
+        optionNames: ['project'],
+        examples: ['superagent hooks', 'superagent hooks list --project demo --json'],
+      },
+      save: {
+        summary: 'Create or update a lifecycle hook on the Hub (admin)',
+        args: '[<id>]',
+        optionNames: [
+          'file',
+          'name',
+          'scope',
+          'project',
+          'on',
+          'command',
+          'cwd',
+          'timeout',
+          'priority',
+          'visibility',
+          'enabled',
+          'disabled',
+          'rename-from',
+        ],
+        examples: [
+          'superagent hooks save notify-done --scope global --on plan.completed --command "echo done"',
+          'superagent hooks save --file ./hook.yaml',
+        ],
+      },
+      delete: {
+        summary: 'Delete a configured hook by ID (admin)',
+        args: '<id>',
+        optionNames: [],
+        examples: ['superagent hooks delete notify-done'],
+      },
+      runs: {
+        summary: 'List recent lifecycle hook execution runs',
+        optionNames: ['plan', 'hook', 'project', 'status', 'limit'],
+        examples: ['superagent hooks runs --status failed --limit 20'],
+      },
+      logs: {
+        summary: 'Read captured output logs for a hook run',
+        args: '<runId>',
+        optionNames: ['tail'],
+        examples: ['superagent hooks logs HR-1234abcd --tail 4096'],
+      },
+      retry: {
+        summary: 'Retry a finished lifecycle hook run',
+        args: '<runId>',
+        optionNames: [],
+        examples: ['superagent hooks retry HR-1234abcd'],
+      },
+    },
+    examples: [
+      'superagent hooks list',
+      'superagent hooks runs --limit 20',
+      'superagent hooks logs HR-1234abcd',
+      'superagent hooks retry HR-1234abcd',
     ],
   },
   pause: {
@@ -2143,6 +2642,26 @@ export interface Opts {
   api?: string
   'skip-agents': boolean
   'agents-only': boolean
+  // plugin local override & automation commands (integrations, cron, hooks)
+  local: boolean
+  enabled: boolean
+  disabled: boolean
+  settings?: string
+  'rename-from'?: string
+  'clear-secrets'?: string
+  cron?: string
+  at?: string
+  every?: string
+  weekdays?: string
+  timezone?: string
+  'ticket-mode'?: string
+  target?: string
+  on?: string
+  command?: string
+  cwd?: string
+  priority?: string
+  visibility?: string
+  hook?: string
 }
 
 export function parse(argv: string[]): { values: Opts; positionals: string[]; cmd?: string } {
@@ -2272,6 +2791,25 @@ export function parse(argv: string[]): { values: Opts; positionals: string[]; cm
         api: typeof v.api === 'string' ? v.api : undefined,
         'skip-agents': Boolean(v['skip-agents']),
         'agents-only': Boolean(v['agents-only']),
+        local: Boolean(v.local),
+        enabled: Boolean(v.enabled),
+        disabled: Boolean(v.disabled),
+        settings: typeof v.settings === 'string' ? v.settings : undefined,
+        'rename-from': typeof v['rename-from'] === 'string' ? v['rename-from'] : undefined,
+        'clear-secrets': typeof v['clear-secrets'] === 'string' ? v['clear-secrets'] : undefined,
+        cron: typeof v.cron === 'string' ? v.cron : undefined,
+        at: typeof v.at === 'string' ? v.at : undefined,
+        every: typeof v.every === 'string' ? v.every : undefined,
+        weekdays: typeof v.weekdays === 'string' ? v.weekdays : undefined,
+        timezone: typeof v.timezone === 'string' ? v.timezone : undefined,
+        'ticket-mode': typeof v['ticket-mode'] === 'string' ? v['ticket-mode'] : undefined,
+        target: typeof v.target === 'string' ? v.target : undefined,
+        on: typeof v.on === 'string' ? v.on : undefined,
+        command: typeof v.command === 'string' ? v.command : undefined,
+        cwd: typeof v.cwd === 'string' ? v.cwd : undefined,
+        priority: typeof v.priority === 'string' ? v.priority : undefined,
+        visibility: typeof v.visibility === 'string' ? v.visibility : undefined,
+        hook: typeof v.hook === 'string' ? v.hook : undefined,
       },
     }
   } catch (e) {

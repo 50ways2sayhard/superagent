@@ -1,13 +1,18 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superagent_gui/app/app.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
 import 'package:superagent_gui/features/shell/state/quick_search_results.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 
 import 'support/fake_transport.dart';
@@ -197,6 +202,53 @@ void main() {
       );
       expect(items.any((e) => e.id == 'ticket:T-web-2'), isTrue);
     });
+
+    test('caps per-group matches lazily and handles empty deliverables', () {
+      debugResetQuickSearchBuildCount();
+      final manyTickets = [
+        for (var i = 0; i < 100; i++)
+          TicketSummary(
+            id: 'T-$i',
+            shortName: 'task-$i',
+            title: 'OAuth Task $i',
+            project: 'app',
+            role: 'coder',
+            phase: TicketPhase.idle,
+          ),
+      ];
+      final manyPlans = [
+        for (var i = 0; i < 50; i++)
+          PlanSummary(
+            id: i + 1,
+            slug: 'plan-$i',
+            title: 'OAuth Plan $i',
+            status: PlanStatus.executing,
+            project: 'app',
+          ),
+      ];
+
+      final items = buildQuickSearchItems(
+        query: 'oauth',
+        tickets: manyTickets,
+        plans: manyPlans,
+        deliverables: const [],
+      );
+
+      expect(debugQuickSearchBuildCount, 1);
+      expect(
+        items.where((i) => i.kind == QuickSearchResultKind.ticket).length,
+        8,
+      );
+      expect(
+        items.where((i) => i.kind == QuickSearchResultKind.plan).length,
+        8,
+      );
+      expect(
+        items.where((i) => i.kind == QuickSearchResultKind.deliverable),
+        isEmpty,
+      );
+      expect(items.last.kind, QuickSearchResultKind.applyToWork);
+    });
   });
 
   testWidgets(
@@ -379,6 +431,239 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('产物仅含最近 $limit 条'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'QuickSearchOverlay does not recompute search results on hover, arrow keys, parent rebuilds, or unrelated BLoC/Cubit emissions',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = ConnectionStorage(await SharedPreferences.getInstance());
+      final fake = FakeTransport();
+      fake.currentTickets = [
+        for (var i = 0; i < 200; i++)
+          TicketSummary(
+            id: 'T-$i',
+            shortName: 'task-$i',
+            title: 'Implement feature $i with OAuth flow',
+            project: i.isEven ? 'app' : 'web',
+            role: 'coder',
+            phase: i == 0 ? TicketPhase.working : TicketPhase.idle,
+          ),
+      ];
+      fake.currentPlans = [
+        for (var i = 0; i < 50; i++)
+          PlanDetailView(
+            id: i + 1,
+            slug: 'plan-$i',
+            title: 'OAuth Rollout Plan $i',
+            status: PlanStatus.executing,
+            project: i.isEven ? 'app' : 'web',
+          ),
+      ];
+      fake.currentDeliverables = [
+        for (var i = 0; i < 200; i++)
+          DeliverableView(
+            reportId: 1000 + i,
+            ticketId: 'T-$i',
+            ticketTitle: 'Implement feature $i with OAuth flow',
+            assignmentId: 'A-$i',
+            role: 'coder',
+            project: i.isEven ? 'app' : 'web',
+            status: 'ready',
+            kind: 'document',
+            title: 'OAuth Spec Document $i',
+            body: 'Detailed architecture notes for item $i',
+            at: 2000000 - i,
+          ),
+      ];
+
+      final bloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+        storage: storage,
+      );
+      final layoutCubit = ShellLayoutCubit(storage: storage);
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        bloc.close();
+        layoutCubit.close();
+      });
+
+      await tester.pumpWidget(
+        SuperAgentGuiApp(connectionBloc: bloc, layoutCubit: layoutCubit),
+      );
+      await tester.pumpAndSettle();
+      bloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:4242',
+          token: 'test-token',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('shell.quickSearch.input')),
+        'oauth',
+      );
+      await tester.pumpAndSettle();
+
+      bool isRowSelected(String keyValue) {
+        final control = tester.widget<FocusableInteractiveControl>(
+          find.byKey(Key(keyValue)),
+        );
+        return control.selected == true;
+      }
+
+      expect(isRowSelected('shell.quickSearch.item.ticket.T-0'), isTrue);
+      expect(isRowSelected('shell.quickSearch.item.ticket.T-1'), isFalse);
+
+      debugResetQuickSearchBuildCount();
+
+      // 1. Hovering across rows updates visual selection with 0 search recomputations.
+      final row0Center = tester.getCenter(
+        find.byKey(const Key('shell.quickSearch.item.ticket.T-0')),
+      );
+      final row1Center = tester.getCenter(
+        find.byKey(const Key('shell.quickSearch.item.ticket.T-1')),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      for (var i = 0; i < 10; i++) {
+        await mouse.moveTo(i.isEven ? row1Center : row0Center);
+        await tester.pump();
+      }
+      await mouse.moveTo(row1Center);
+      await tester.pump();
+      expect(isRowSelected('shell.quickSearch.item.ticket.T-1'), isTrue);
+      expect(isRowSelected('shell.quickSearch.item.ticket.T-0'), isFalse);
+      expect(
+        debugQuickSearchBuildCount,
+        0,
+        reason: 'Hover transitions must not recompute buildQuickSearchItems',
+      );
+
+      // 2. Arrow keys (including repeat) move selection with 0 search recomputations.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(isRowSelected('shell.quickSearch.item.ticket.T-3'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(isRowSelected('shell.quickSearch.item.ticket.T-2'), isTrue);
+      expect(
+        debugQuickSearchBuildCount,
+        0,
+        reason: 'Arrow navigation must not recompute buildQuickSearchItems',
+      );
+
+      // 3. Unrelated TicketBoardCubit activity emissions trigger 0 recomputations.
+      for (var i = 1; i <= 20; i++) {
+        fake.emitHubChange(
+          'ticket.activity',
+          ticketId: 'T-0',
+          activity: TicketActivity(
+            id: i,
+            assignmentId: 'A-0',
+            kind: 'tool',
+            text: 'Bash',
+            meta: ActivityMeta(
+              callId: 'call-$i',
+              tool: 'Bash',
+              target: 'step-$i',
+              status: 'running',
+            ),
+            at: 1700000000000 + i * 1000,
+          ),
+        );
+        await tester.pump();
+      }
+      expect(
+        debugQuickSearchBuildCount,
+        0,
+        reason: 'Unrelated TicketBoardCubit activity updates must not recompute search',
+      );
+
+      // 4. Unrelated ShellLayoutCubit update (also rebuilding LobeShellView and
+      //    allocating a fresh commands list) triggers 0 recomputations.
+      layoutCubit.toggleLeftSidebar();
+      await tester.pumpAndSettle();
+      expect(
+        debugQuickSearchBuildCount,
+        0,
+        reason: 'Unrelated ShellLayoutCubit changes and equal command list reallocation must not recompute search',
+      );
+
+      // 5. Unrelated TicketDetailBloc and PlansBloc emissions trigger 0 recomputations.
+      final overlayCtx = tester.element(
+        find.byKey(const Key('shell.quickSearch.overlay')),
+      );
+      overlayCtx.read<TicketDetailBloc>().add(const TicketPanelOpened('T-0'));
+      overlayCtx.read<PlansBloc>().add(
+        const PlanFilterChanged(statusFilter: 'executing'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        debugQuickSearchBuildCount,
+        0,
+        reason: 'Unrelated TicketDetailBloc/PlansBloc emissions must not recompute search',
+      );
+
+      // 6. Changing boardViewMode DOES recompute and updates the applyToWork label.
+      layoutCubit.setBoardViewMode('artifacts');
+      await tester.pumpAndSettle();
+      expect(debugQuickSearchBuildCount, 1);
+      expect(find.text('在「产物库」中筛选「oauth」'), findsOneWidget);
+
+      // 7. Narrowing the query DOES recompute and resets selection to 0:
+      //    once immediately for local matches, and once more when the debounced
+      //    Hub remoteDeliverables response arrives and invalidates the cache.
+      debugResetQuickSearchBuildCount();
+      await tester.enterText(
+        find.byKey(const Key('shell.quickSearch.input')),
+        'T-199',
+      );
+      await tester.pump();
+      expect(debugQuickSearchBuildCount, 1);
+      await tester.pumpAndSettle();
+      expect(debugQuickSearchBuildCount, 2);
+      expect(isRowSelected('shell.quickSearch.item.ticket.T-199'), isTrue);
+
+      // 8. Shrinking the ticket dataset while selection is at the end clamps selection
+      //    safely without throwing on Enter activation.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(isRowSelected('shell.quickSearch.applyToWork'), isTrue);
+
+      fake.currentTickets = const [
+        TicketSummary(
+          id: 'T-only',
+          shortName: 'only',
+          title: 'Only remaining ticket',
+          project: 'app',
+          role: 'coder',
+          phase: TicketPhase.idle,
+        ),
+      ];
+      await overlayCtx.read<TicketBoardCubit>().refresh();
+      await tester.pumpAndSettle();
+      // T-199 ticket no longer matches; only deliverable 1199 + applyToWork remain
+      // (or applyToWork alone). Selection must stay valid and in bounds.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shell.quickSearch.overlay')), findsNothing);
     },
   );
 }
