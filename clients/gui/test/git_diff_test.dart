@@ -8,6 +8,7 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/external_editor.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/action_feedback.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/git_diff/state/diff_parser.dart';
 import 'package:superagent_gui/features/git_diff/state/git_diff_cubit.dart';
@@ -649,7 +650,8 @@ void main() {
       expect(fake.calls.any((c) => c.startsWith('prCreate:')), isTrue);
       expect(fake.calls.any((c) => c.startsWith('prMerge:')), isTrue);
 
-      // Review comment lifecycle: revertFile prunes only reverted file; setScope and commit clear all
+      // Review comment lifecycle: revertFile prunes only reverted file;
+      // setScope preserves drafts per scope; commit clears only working drafts
       cubit.addReviewComment(
         filePath: 'lib/a.dart',
         startLine: 15,
@@ -676,9 +678,15 @@ void main() {
         startLine: 16,
         side: 'new',
         codeSnippet: '+b',
-        body: 'Comment before commit',
+        body: 'Base branch comment',
       );
       await cubit.commitAndPush(message: 'feat: clear drafts', push: false);
+      // Base branch drafts remain intact after commit.
+      expect(cubit.state.reviewComments, hasLength(1));
+      expect(cubit.state.reviewComments.single.body, 'Base branch comment');
+
+      // Working tree drafts were cleared by the commit.
+      await cubit.setScope(GitDiffScope.working);
       expect(cubit.state.reviewComments, isEmpty);
     });
   });
@@ -698,7 +706,7 @@ index 3333333..4444444 100644
     Future<ConnectionBloc> pumpDiffTab(
       WidgetTester tester, {
       required FakeTransport fake,
-      bool Function(String message)? onSendReviewBatch,
+      bool Function(String message, {DiffPromptKind kind})? onSendReviewBatch,
       Future<bool> Function(Uri uri)? onLaunchUrl,
     }) async {
       final conn = ConnectionBloc(
@@ -811,12 +819,12 @@ index 3333333..4444444 100644
       'add, edit, delete, persist across files, and submit batched inline comments',
       (tester) async {
         final fake = buildTwoFileFake();
-        final submitted = <String>[];
+        final submitted = <(String, DiffPromptKind)>[];
         await pumpDiffTab(
           tester,
           fake: fake,
-          onSendReviewBatch: (msg) {
-            submitted.add(msg);
+          onSendReviewBatch: (msg, {kind = DiffPromptKind.reviewBatch}) {
+            submitted.add((msg, kind));
             return true;
           },
         );
@@ -869,14 +877,15 @@ index 3333333..4444444 100644
         await tester.pumpAndSettle();
 
         expect(submitted, hasLength(1));
-        expect(submitted.single, contains('lib/right_dock_cubit.dart'));
+        expect(submitted.single.$2, DiffPromptKind.reviewBatch);
+        expect(submitted.single.$1, contains('lib/right_dock_cubit.dart'));
         expect(
-          submitted.single,
+          submitted.single.$1,
           contains('Ensure activeTabId validates empty strings.'),
         );
-        expect(submitted.single, contains('lib/other.dart'));
+        expect(submitted.single.$1, contains('lib/other.dart'));
         expect(
-          submitted.single,
+          submitted.single.$1,
           contains('Remove debug print before merging.'),
         );
         expect(
@@ -894,7 +903,7 @@ index 3333333..4444444 100644
         await pumpDiffTab(
           tester,
           fake: fake,
-          onSendReviewBatch: (msg) {
+          onSendReviewBatch: (msg, {kind = DiffPromptKind.reviewBatch}) {
             submitted.add(msg);
             return true;
           },
@@ -1024,7 +1033,7 @@ index 3333333..4444444 100644
         );
 
         // 2. Failing checks state -> Fix Checks
-        final fixMessages = <String>[];
+        final fixMessages = <(String, DiffPromptKind)>[];
         final fakeFailing = buildTwoFileFake(
           prStatus: const PrStatusView(
             isGitRepo: true,
@@ -1059,8 +1068,8 @@ index 3333333..4444444 100644
         await pumpDiffTab(
           tester,
           fake: fakeFailing,
-          onSendReviewBatch: (msg) {
-            fixMessages.add(msg);
+          onSendReviewBatch: (msg, {kind = DiffPromptKind.reviewBatch}) {
+            fixMessages.add((msg, kind));
             return true;
           },
         );
@@ -1074,7 +1083,8 @@ index 3333333..4444444 100644
         await tester.tap(find.text('发送修复请求'));
         await tester.pumpAndSettle();
         expect(fixMessages, hasLength(1));
-        expect(fixMessages.single, contains('unit-tests'));
+        expect(fixMessages.single.$2, DiffPromptKind.ciFixRequest);
+        expect(fixMessages.single.$1, contains('unit-tests'));
 
         // 3. No PR -> Create PR
         final fakeNoPr = buildTwoFileFake(
@@ -1257,7 +1267,7 @@ index 3333333..4444444 100644
         await pumpDiffTab(
           tester,
           fake: fake,
-          onSendReviewBatch: (msg) {
+          onSendReviewBatch: (msg, {kind = DiffPromptKind.reviewBatch}) {
             submitted.add(msg);
             return shouldDeliver;
           },
@@ -1457,7 +1467,14 @@ index 3333333..4444444 100644
         await tester.pumpAndSettle();
         expect(find.byType(FTextField), findsOneWidget);
 
-        await tester.tap(find.text('清空'));
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.clearReviewButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.confirmClearReviewButton')),
+        );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(
@@ -2335,5 +2352,519 @@ index 3333333..4444444 100644
       final standaloneEmpty = resolveDiffReviewTarget(viewingPlans: false);
       expect(standaloneEmpty.kind, DiffReviewTargetKind.workbench);
     });
+  });
+
+  group('Scoped draft preservation, undo clear, and typed dispatch', () {
+    const otherProjPath = '/Users/alice/Documents/projects/other-repo';
+    const otherProjView = ProjectView(
+      name: 'other-repo',
+      kind: 'local',
+      path: otherProjPath,
+    );
+
+    FakeTransport buildScopedFake({
+      PrStatusView? prStatus,
+      List<TicketSummary>? tickets,
+    }) {
+      final fake = FakeTransport(
+        initialProjects: const [projView, otherProjView],
+        initialTickets: tickets,
+      );
+      fake.gitStatuses[projPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: projPath,
+        branch: 'feat/preserve-drafts',
+        baseRef: 'master',
+        files: [
+          GitChangedFileView(
+            path: 'lib/right_dock_cubit.dart',
+            absolutePath: '$projPath/lib/right_dock_cubit.dart',
+            status: 'M',
+            added: 3,
+            removed: 1,
+            unstaged: true,
+          ),
+          GitChangedFileView(
+            path: 'lib/other.dart',
+            absolutePath: '$projPath/lib/other.dart',
+            status: 'M',
+            added: 1,
+            removed: 0,
+            unstaged: true,
+          ),
+        ],
+        totalAdded: 4,
+        totalRemoved: 1,
+      );
+      fake.gitStatuses[otherProjPath] = const GitStatusView(
+        isGitRepo: true,
+        repoRoot: otherProjPath,
+        branch: 'main',
+        baseRef: 'main',
+        files: [
+          GitChangedFileView(
+            path: 'lib/right_dock_cubit.dart',
+            absolutePath: '$otherProjPath/lib/right_dock_cubit.dart',
+            status: 'M',
+            added: 2,
+            removed: 1,
+            unstaged: true,
+          ),
+        ],
+        totalAdded: 2,
+        totalRemoved: 1,
+      );
+      fake.gitDiffs['lib/right_dock_cubit.dart'] = const GitFileDiffView(
+        repoRoot: projPath,
+        filePath: 'lib/right_dock_cubit.dart',
+        absolutePath: '$projPath/lib/right_dock_cubit.dart',
+        status: 'M',
+        added: 3,
+        removed: 1,
+        diff: _sampleDiff,
+      );
+      fake.gitDiffs['lib/other.dart'] = const GitFileDiffView(
+        repoRoot: projPath,
+        filePath: 'lib/other.dart',
+        absolutePath: '$projPath/lib/other.dart',
+        status: 'M',
+        added: 1,
+        removed: 0,
+        diff: _sampleDiff,
+      );
+      if (prStatus != null) {
+        fake.prStatuses[projPath] = prStatus;
+      }
+      return fake;
+    }
+
+    test('GitDiffCubit preserves drafts per (rootPath, scope), restores cleared drafts, and clears only working bucket on commit', () async {
+      final fake = buildScopedFake();
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => fake,
+      );
+      addTearDown(conn.close);
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await conn.stream.firstWhere((s) => s.isConnected);
+
+      final cubit = GitDiffCubit(sessionPort: conn);
+      addTearDown(cubit.close);
+      await cubit.initialize(
+        initialRoot: projPath,
+        localProjects: const [projView, otherProjView],
+      );
+
+      // Draft 2 comments in (projPath, working)
+      cubit.addReviewComment(
+        filePath: 'lib/right_dock_cubit.dart',
+        startLine: 15,
+        body: 'Working draft 1',
+      );
+      cubit.addReviewComment(
+        filePath: 'lib/other.dart',
+        startLine: 16,
+        body: 'Working draft 2',
+      );
+      expect(cubit.state.reviewComments, hasLength(2));
+
+      // Switch to base scope -> empty, then add a base draft
+      await cubit.setScope(GitDiffScope.base);
+      expect(cubit.state.reviewComments, isEmpty);
+      cubit.addReviewComment(
+        filePath: 'lib/right_dock_cubit.dart',
+        startLine: 15,
+        body: 'Base draft 1',
+      );
+      expect(cubit.state.reviewComments, hasLength(1));
+
+      // Switch back to working -> exact 2 working drafts restored
+      await cubit.setScope(GitDiffScope.working);
+      expect(cubit.state.reviewComments.map((c) => c.body).toList(), [
+        'Working draft 1',
+        'Working draft 2',
+      ]);
+
+      // Switch to another rootPath -> empty, add draft for otherProjPath
+      await cubit.setRootPath(otherProjPath);
+      expect(cubit.state.reviewComments, isEmpty);
+      cubit.addReviewComment(
+        filePath: 'lib/right_dock_cubit.dart',
+        startLine: 15,
+        body: 'Other repo draft',
+      );
+      expect(cubit.state.reviewComments, hasLength(1));
+
+      // Return to original root -> original working drafts restored
+      await cubit.setRootPath(projPath);
+      expect(cubit.state.reviewComments.map((c) => c.body).toList(), [
+        'Working draft 1',
+        'Working draft 2',
+      ]);
+
+      // Snapshot, clear, and restore via restoreReviewComments
+      final snapshot = List<ReviewCommentDraft>.of(cubit.state.reviewComments);
+      cubit.clearReviewComments();
+      expect(cubit.state.reviewComments, isEmpty);
+      cubit.restoreReviewComments(snapshot);
+      expect(cubit.state.reviewComments.map((c) => c.body).toList(), [
+        'Working draft 1',
+        'Working draft 2',
+      ]);
+
+      // Clear, switch to base, then restore to (projPath, working) ->
+      // base stays untouched, switching back to working shows restored drafts
+      cubit.clearReviewComments();
+      await cubit.setScope(GitDiffScope.base);
+      expect(cubit.state.reviewComments.map((c) => c.body).toList(), [
+        'Base draft 1',
+      ]);
+      cubit.restoreReviewComments(
+        snapshot,
+        rootPath: projPath,
+        scope: GitDiffScope.working,
+      );
+      expect(cubit.state.reviewComments.map((c) => c.body).toList(), [
+        'Base draft 1',
+      ]);
+      await cubit.setScope(GitDiffScope.working);
+      expect(cubit.state.reviewComments.map((c) => c.body).toList(), [
+        'Working draft 1',
+        'Working draft 2',
+      ]);
+
+      // commitChanges clears ONLY working drafts for projPath; base & otherProjPath remain
+      expect(await cubit.commitChanges(message: 'feat: commit'), isTrue);
+      expect(cubit.state.reviewComments, isEmpty);
+
+      await cubit.setScope(GitDiffScope.base);
+      expect(cubit.state.reviewComments.map((c) => c.body).toList(), [
+        'Base draft 1',
+      ]);
+
+      await cubit.setRootPath(otherProjPath);
+      expect(cubit.state.reviewComments.map((c) => c.body).toList(), [
+        'Other repo draft',
+      ]);
+    });
+
+    testWidgets(
+      'GitDiffTab preserves drafts across scope and rootPath switches, confirms Clear, and supports 5s Undo toast',
+      (tester) async {
+        final fake = buildScopedFake();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final theme = buildSystemCjkTheme(dark: false);
+        Widget buildHost(String rootPath) => BlocProvider<ConnectionBloc>.value(
+          value: conn,
+          child: MaterialApp(
+            theme: theme.toApproximateMaterialTheme().copyWith(
+              extensions: const [AppVisualTokens.light],
+            ),
+            home: FTheme(
+              data: theme,
+              child: ActionToastHost(
+                child: Scaffold(
+                  body: SizedBox(
+                    width: 960,
+                    height: 700,
+                    child: GitDiffTab(
+                      tab: RightPanelTab(
+                        id: 'diff-scoped-1',
+                        kind: RightPanelTabKind.diff,
+                        rootPath: rootPath,
+                        projectName: rootPath == projPath
+                            ? 'superagent'
+                            : 'other-repo',
+                        ordinal: 1,
+                      ),
+                      layout: const ShellLayoutState(),
+                      gov: const GovernanceState(
+                        projects: [projView, otherProjView],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(buildHost(projPath));
+        await tester.pumpAndSettle();
+
+        // Add comment 1 on lib/right_dock_cubit.dart
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Draft on first file',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        // Add comment 2 on lib/other.dart
+        await tester.tap(find.text('other.dart'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Draft on second file',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.commentAddButton')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('提交评审 (2)'), findsOneWidget);
+        expect(find.textContaining('2 个文件'), findsOneWidget);
+
+        // Switch scope to base -> bar hides, then switch back to working -> restored
+        await tester.tap(find.byKey(const Key('shell.gitDiff.scopeButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.scope.base')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.gitDiff.stickyReviewBar')),
+          findsNothing,
+        );
+
+        await tester.tap(find.byKey(const Key('shell.gitDiff.scopeButton')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.scope.working')));
+        await tester.pumpAndSettle();
+        expect(find.text('提交评审 (2)'), findsOneWidget);
+
+        // Change widget.tab.rootPath to another project and back -> restored
+        await tester.pumpWidget(buildHost(otherProjPath));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.gitDiff.stickyReviewBar')),
+          findsNothing,
+        );
+
+        await tester.pumpWidget(buildHost(projPath));
+        await tester.pumpAndSettle();
+        expect(find.text('提交评审 (2)'), findsOneWidget);
+
+        // Click Clear -> opens destructive dialog stating comment & file count; Cancel keeps drafts
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.clearReviewButton')),
+        );
+        await tester.pumpAndSettle();
+        final confirmDialog = find.byKey(const Key('shell.confirmDialog'));
+        expect(confirmDialog, findsOneWidget);
+        expect(find.text('清空暂存的评审意见？'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: confirmDialog,
+            matching: find.textContaining('2 条评审意见'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: confirmDialog,
+            matching: find.textContaining('2 个文件'),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
+        await tester.pumpAndSettle();
+        expect(find.text('提交评审 (2)'), findsOneWidget);
+
+        // Click Clear again -> Confirm removes drafts and shows Undo toast
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.clearReviewButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.confirmClearReviewButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('shell.gitDiff.stickyReviewBar')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('shell.actionToast')), findsOneWidget);
+        expect(find.text('已清空 2 条评审意见'), findsOneWidget);
+        expect(find.byKey(const Key('shell.actionToast.undo')), findsOneWidget);
+
+        // Tap Undo -> restores full batch in StickyReviewBar
+        await tester.tap(find.byKey(const Key('shell.actionToast.undo')));
+        await tester.pumpAndSettle();
+        expect(find.text('提交评审 (2)'), findsOneWidget);
+        expect(find.textContaining('2 个文件'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'LobeShellView displays CI repair toast copy for Fix Checks and review comment toast copy for review batches',
+      (tester) async {
+        final fake = buildScopedFake(
+          tickets: [
+            TicketSummary(
+              id: 'T-18',
+              shortName: 'T-18',
+              phase: TicketPhase.working,
+              title: 'Fix failing CI checks',
+              updatedAt: 1000,
+            ),
+          ],
+          prStatus: const PrStatusView(
+            isGitRepo: true,
+            repoRoot: projPath,
+            ghAvailable: true,
+            ghAuthenticated: true,
+            branch: 'feat/preserve-drafts',
+            pr: PullRequestInfoView(
+              number: 42,
+              title: 'Preserve diff drafts',
+              url: 'https://github.com/org/repo/pull/42',
+              state: 'OPEN',
+              isDraft: false,
+              mergeable: 'MERGEABLE',
+              headRefName: 'feat/preserve-drafts',
+              baseRefName: 'master',
+              checksTotal: 2,
+              checksPassed: 1,
+              checksFailed: 1,
+              checksPending: 0,
+              checks: [
+                PrCheckItemView(
+                  name: 'gui-verify',
+                  status: 'COMPLETED',
+                  conclusion: 'fail',
+                  detailsUrl: 'https://github.com/org/repo/actions/runs/42',
+                ),
+              ],
+            ),
+          ),
+        );
+
+        final bloc = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final layout = ShellLayoutCubit();
+        late RightDockCubit dock;
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          bloc.close();
+          layout.close();
+          dock.close();
+        });
+        final terminalRegistry = TerminalSessionRegistry(
+          connection: bloc,
+          adapterFactory: FakeTerminalEmulatorAdapter.new,
+        );
+        addTearDown(terminalRegistry.dispose);
+        dock = RightDockCubit(
+          connection: bloc,
+          onTabClosed: (tab) => terminalRegistry.disposeTabById(tab.id),
+          onReset: (tabs) =>
+              terminalRegistry.disposeAllByIds(tabs.map((t) => t.id)),
+        );
+        await tester.pumpWidget(
+          SuperAgentGuiApp(
+            connectionBloc: bloc,
+            layoutCubit: layout,
+            rightDockCubit: dock,
+            terminalSessionRegistry: terminalRegistry,
+          ),
+        );
+        await tester.pumpAndSettle();
+        bloc.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'alice-token',
+          ),
+        );
+        await tester.pumpAndSettle();
+        layout.openInspector();
+        layout.toggleRightInspectorWide();
+        dock.openDiffTab(rootPath: projPath, projectName: 'superagent');
+        await tester.pumpAndSettle();
+
+        // 1. Without an active ticket selected -> workbench CI repair toast copy
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.fixChecksButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('发送修复请求'));
+        await tester.pumpAndSettle();
+        expect(find.text('已将 CI 修复请求插入工作台输入框'), findsOneWidget);
+        expect(find.textContaining('评审意见'), findsNothing);
+
+        // Dismiss toast before next assertion
+        await tester.tap(find.byKey(const Key('shell.actionToast.dismiss')));
+        await tester.pumpAndSettle();
+
+        // 2. Select active ticket T-18 -> ticket CI repair toast copy
+        await tester.tap(find.text('Fix failing CI checks'));
+        await tester.pumpAndSettle();
+        dock.openDiffTab(rootPath: projPath, projectName: 'superagent');
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.fixChecksButton')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('发送修复请求'));
+        await tester.pumpAndSettle();
+        expect(find.text('已发送 CI 修复请求到任务 T-18'), findsOneWidget);
+        expect(find.text('已发送评审意见到任务 T-18'), findsNothing);
+
+        // 3. Submit an inline review comment -> review comment toast copy
+        await tester.tap(find.byKey(const Key('shell.gitDiff.line.2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.gitDiff.addComment.2')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('shell.gitDiff.commentEditorField')),
+          'Please add a test for this branch.',
+        );
+        await tester.pumpAndSettle();
+        final addButton = find.byKey(
+          const Key('shell.gitDiff.commentAddButton'),
+        );
+        await tester.ensureVisible(addButton);
+        await tester.pumpAndSettle();
+        await tester.tap(addButton);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('shell.gitDiff.submitReviewButton')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('已发送评审意见到任务 T-18'), findsOneWidget);
+      },
+    );
   });
 }

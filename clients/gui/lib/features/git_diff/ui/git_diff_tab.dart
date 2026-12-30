@@ -45,7 +45,7 @@ class GitDiffTab extends StatefulWidget {
     String? projectName,
   })?
   onQuoteFromFile;
-  final bool Function(String message)? onSendReviewBatch;
+  final bool Function(String message, {DiffPromptKind kind})? onSendReviewBatch;
   final Future<bool> Function(Uri uri)? onLaunchUrl;
   final ExternalEditorPort externalEditor;
 
@@ -261,7 +261,7 @@ class _GitDiffTabState extends State<GitDiffTab> {
     var delivered = false;
     final sender = widget.onSendReviewBatch;
     if (sender != null) {
-      delivered = sender(message);
+      delivered = sender(message, kind: DiffPromptKind.reviewBatch);
     } else if (widget.onQuoteFromFile != null) {
       // Fallback when embedded standalone without onSendReviewBatch.
       final fallbackFile =
@@ -364,7 +364,49 @@ class _GitDiffTabState extends State<GitDiffTab> {
               .join('\n');
     final prompt =
         'Please investigate and fix the failing CI checks on PR #${pr.number} (${pr.url}):\n$lines';
-    widget.onSendReviewBatch?.call(prompt);
+    widget.onSendReviewBatch?.call(prompt, kind: DiffPromptKind.ciFixRequest);
+  }
+
+  Future<void> _handleClearReviewComments(GitDiffState state) async {
+    if (state.reviewComments.isEmpty) return;
+    final commentCount = state.reviewComments.length;
+    final fileCount = state.reviewCommentFileCount;
+    final repoCount = state.reviewCommentRepoCount;
+    final scopeSummary = repoCount > 1
+        ? '$repoCount 个仓库、$fileCount 个文件'
+        : '$fileCount 个文件';
+    final confirmed = await showConfirmActionDialog(
+      context,
+      title: '清空暂存的评审意见？',
+      description:
+          '将清空当前已暂存的 $commentCount 条评审意见（涉及 $scopeSummary）。清空后可在 5 秒内撤销。',
+      confirmLabel: '清空',
+      cancelLabel: '取消',
+      destructive: true,
+      confirmButtonKey: const Key('shell.gitDiff.confirmClearReviewButton'),
+    );
+    if (!confirmed || !mounted || _cubit.isClosed) return;
+    final currentComments = List<ReviewCommentDraft>.of(
+      _cubit.state.reviewComments,
+    );
+    if (currentComments.isEmpty) return;
+    final clearedRoot = _cubit.state.rootPath;
+    final clearedScope = _cubit.state.scope;
+    _cubit.clearReviewComments();
+    if (_editingAnchor != null) {
+      setState(() => _editingAnchor = null);
+    }
+    ActionToastScope.maybeOf(context)?.showUndo(
+      message: '已清空 ${currentComments.length} 条评审意见',
+      onUndo: () {
+        if (_cubit.isClosed) return;
+        _cubit.restoreReviewComments(
+          currentComments,
+          rootPath: clearedRoot,
+          scope: clearedScope,
+        );
+      },
+    );
   }
 
   Future<void> _handleRevertFile(String filePath) async {
@@ -770,7 +812,8 @@ class _GitDiffTabState extends State<GitDiffTab> {
                             fileCount: state.reviewCommentFileCount,
                             targetLabel: reviewTarget.label,
                             onSubmit: _submitReviewBatch,
-                            onClear: _cubit.clearReviewComments,
+                            onClear: () =>
+                                unawaited(_handleClearReviewComments(state)),
                           ),
                       ],
                     ),
