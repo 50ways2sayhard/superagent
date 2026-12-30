@@ -9,6 +9,12 @@ import { realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import { maskProfileEnv, parseThinkingLevel, type ProfileInfo } from '../../protocol/assignment.ts'
 import { validateHooks } from '../../config/hooks.ts'
+import { validateLaunchConfig } from '../../config/launch.ts'
+import {
+  isLoopbackUrl,
+  type LaunchConfigFile,
+  type PreviewInteractAction,
+} from '../../protocol/preview.ts'
 import {
   DEFAULT_HOOK_PRIORITY,
   DEFAULT_HOOK_TIMEOUT_MS,
@@ -399,6 +405,7 @@ export interface ControlEngine {
         | 'open_directory'
         | 'open_diff'
         | 'open_terminal'
+        | 'open_preview'
         | 'open_ticket'
         | 'open_plan'
         | 'navigate'
@@ -409,6 +416,8 @@ export interface ControlEngine {
       endLine?: number
       cwd?: string
       runCommand?: string
+      url?: string
+      server?: string
       scope?: GitDiffScope
       sourceRef?: string
       targetRef?: string
@@ -423,6 +432,37 @@ export interface ControlEngine {
       section?: string
       projectScope?: string
       prefs?: Record<string, unknown>
+    },
+  ): Promise<Record<string, unknown>>
+  preview(
+    triggerId: string,
+    args: {
+      action:
+        | 'status'
+        | 'detect'
+        | 'save_config'
+        | 'start'
+        | 'stop'
+        | 'restart'
+        | 'logs'
+        | 'set_auto_verify'
+        | 'screenshot'
+        | 'console_logs'
+        | 'interact'
+      project?: string
+      workspaceRoot?: string
+      server?: string
+      url?: string
+      config?: LaunchConfigFile
+      autoVerify?: boolean
+      afterSeq?: number
+      limit?: number
+      viewportWidth?: number
+      viewportHeight?: number
+      interactAction?: PreviewInteractAction
+      selector?: string
+      value?: string
+      expression?: string
     },
   ): Promise<Record<string, unknown>>
   memories(
@@ -1329,6 +1369,90 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
             runCommand,
           },
           receipt,
+        }
+      }
+
+      if (prop.domain === 'preview') {
+        if (!deps.preview) {
+          return {
+            ok: false,
+            status: 501,
+            code: 'UNAVAILABLE',
+            error: 'preview service unavailable',
+          }
+        }
+        const workspaceRoot = String(p.workspaceRoot ?? '')
+        const project =
+          typeof p.project === 'string' && p.project.trim() ? p.project.trim() : undefined
+        if (prop.action === 'save_config') {
+          const validated = validateLaunchConfig(p.config, workspaceRoot)
+          if (!validated.ok) {
+            return { ok: false, status: 400, code: 'INVALID_CONFIG', error: validated.error }
+          }
+          const snapshot = await deps.preview.saveConfig(workspaceRoot, validated.config, {
+            approveCommands: true,
+          })
+          const firstServer = snapshot.servers[0]
+          if (firstServer) {
+            deps.uiActions?.dispatch({
+              login: prop.actor,
+              ...(prop.clientSessionId ? { clientSessionId: prop.clientSessionId } : {}),
+              kind: 'open_preview',
+              label: `打开预览 ${firstServer.name}`,
+              payload: {
+                workspaceRoot,
+                ...(project ? { project } : {}),
+                url: firstServer.url,
+                server: firstServer.name,
+              },
+            })
+          }
+          const receipt: ControlActionReceipt = {
+            domain: 'preview',
+            action: 'save_config',
+            target: project ?? basename(workspaceRoot),
+            summary: `已生成 .superagent/launch.json（${snapshot.servers.length} 个服务）`,
+            proposalId: prop.id,
+          }
+          return { ok: true, result: { snapshot }, receipt }
+        }
+        if (prop.action === 'start') {
+          const serverName = String(p.server ?? '')
+          const started = await deps.preview.startServer(workspaceRoot, serverName, {
+            approve: true,
+          })
+          if (!started.ok) {
+            return {
+              ok: false,
+              status: started.status,
+              code: started.code,
+              error: started.error,
+            }
+          }
+          deps.uiActions?.dispatch({
+            login: prop.actor,
+            ...(prop.clientSessionId ? { clientSessionId: prop.clientSessionId } : {}),
+            kind: 'open_preview',
+            label: `打开预览 ${started.server.name}`,
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              url: started.server.url,
+              server: started.server.name,
+            },
+          })
+          const receipt: ControlActionReceipt = {
+            domain: 'preview',
+            action: 'start',
+            target: `${project ?? basename(workspaceRoot)} · ${started.server.name}`,
+            summary: `已启动开发服务 ${started.server.name} (${started.server.url})`,
+            proposalId: prop.id,
+          }
+          return {
+            ok: true,
+            result: { server: started.server, snapshot: started.snapshot },
+            receipt,
+          }
         }
       }
 
@@ -5200,6 +5324,53 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
         return { ok: true, delivered, ...(actionId ? { actionId } : {}), ...payload }
       }
 
+      if (args.action === 'open_preview') {
+        const projectHint = stripAt(args.project)
+        let root: string | undefined
+        if (args.cwd?.trim()) {
+          root = resolveCandidateFilePath(c, args.cwd, projectHint)
+        } else if (args.path?.trim()) {
+          root = resolveCandidateFilePath(c, args.path, projectHint)
+        } else if (projectHint) {
+          const proj = findProjectByRef(c.projects, { id: projectHint, name: projectHint })
+          if (proj?.kind === 'local' && proj.path?.trim()) {
+            root = resolve(expandHome(proj.path.trim()))
+          }
+        } else if (allowedRoots.length > 0) {
+          root = allowedRoots[0]
+        }
+        let verifiedRoot: string | undefined
+        if (root) {
+          const check = await checkAllowedFilePath(root, allowedRoots)
+          if (!check.ok) return { ...check }
+          verifiedRoot = check.realPath
+        }
+        const rawUrl = args.url?.trim()
+        if (rawUrl && !isLoopbackUrl(rawUrl)) {
+          return {
+            ok: false,
+            error: 'Preview URL must be a loopback http(s) origin (localhost, 127.0.0.1, or [::1])',
+          }
+        }
+        const project =
+          projectHint || (verifiedRoot ? resolveProjectNameForPath(c, verifiedRoot) : undefined)
+        const label =
+          args.label?.trim() ||
+          (args.server?.trim()
+            ? `Open Preview · ${args.server.trim()}`
+            : project
+              ? `Open Preview · ${project}`
+              : 'Open Preview')
+        const payload: Record<string, unknown> = {
+          ...(verifiedRoot ? { workspaceRoot: verifiedRoot } : {}),
+          ...(project ? { project } : {}),
+          ...(rawUrl ? { url: rawUrl } : {}),
+          ...(args.server?.trim() ? { server: args.server.trim() } : {}),
+        }
+        const { delivered, actionId } = emit('open_preview', label, payload, true)
+        return { ok: true, delivered, ...(actionId ? { actionId } : {}), ...payload }
+      }
+
       if (args.action === 'open_ticket') {
         const tid = args.ticketId?.trim()
         if (!tid) return { ok: false, error: 'ticketId is required' }
@@ -5791,6 +5962,232 @@ export function createControlEngine(c: Ctx, deps: ControlDeps): ControlEngine {
       }
       auditDebug('debug/bundle', { scope, ...(ref ? { ref } : {}), format })
       return { ok: true, ...(await deps.inspect.debugBundle(opts)) }
+    },
+
+    async preview(triggerId, args) {
+      const auth = authorize(triggerId)
+      if (!auth.ok) return { ...auth }
+      if (!deps.preview) {
+        return { ok: false, status: 501, code: 'UNAVAILABLE', error: 'preview service unavailable' }
+      }
+      const visibleTickets = deps.inspect.tickets(
+        auth.caller.admin ? undefined : { initiator: auth.caller.login },
+      )
+      const allowedRoots = allowedFileRootsFor(c, auth.caller, visibleTickets)
+      const projectHint = stripAt(args.project)
+      let candidateRoot: string | undefined
+      if (args.workspaceRoot?.trim()) {
+        candidateRoot = resolveCandidateFilePath(c, args.workspaceRoot, projectHint)
+      } else if (projectHint) {
+        const proj = findProjectByRef(c.projects, { id: projectHint, name: projectHint })
+        if (proj?.kind === 'local' && proj.path?.trim()) {
+          candidateRoot = resolve(expandHome(proj.path.trim()))
+        }
+      } else if (allowedRoots.length > 0) {
+        candidateRoot = allowedRoots[0]
+      }
+      if (!candidateRoot) {
+        return { ok: false, error: 'workspaceRoot or local project is required' }
+      }
+      const check = auth.caller.admin
+        ? await checkAllowedFilePath(candidateRoot, [candidateRoot])
+        : await checkAllowedFilePath(candidateRoot, allowedRoots)
+      if (!check.ok) return { ...check }
+      const workspaceRoot = check.realPath
+      const project = projectHint || resolveProjectNameForPath(c, workspaceRoot)
+
+      if (args.action === 'status') {
+        const snapshot = await deps.preview.getSnapshot(workspaceRoot)
+        return { ok: true, snapshot }
+      }
+
+      if (args.action === 'detect') {
+        const detected = await deps.preview.detectServers(workspaceRoot)
+        return { ok: true, workspaceRoot, detected }
+      }
+
+      if (args.action === 'logs') {
+        const logs = deps.preview.getLogs(workspaceRoot, {
+          ...(args.server?.trim() ? { server: args.server.trim() } : {}),
+          ...(typeof args.afterSeq === 'number' ? { afterSeq: args.afterSeq } : {}),
+          ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+        })
+        return { ok: true, workspaceRoot, ...logs }
+      }
+
+      if (args.action === 'save_config') {
+        const adminAuth = authorize(triggerId, { requireAdmin: true })
+        if (!adminAuth.ok) return { ...adminAuth }
+        const validated = validateLaunchConfig(args.config, workspaceRoot)
+        if (!validated.ok) return { ok: false, error: validated.error }
+        return createProposalResponse(adminAuth.caller, triggerId, {
+          domain: 'preview',
+          action: 'save_config',
+          riskLevel: 'L2',
+          summary: `写入 .superagent/launch.json（${validated.config.servers.length} 个开发服务）`,
+          diff: {
+            items: validated.config.servers.map((s) => ({
+              field: `server.${s.name}`,
+              after: `${s.command} (${s.url})`,
+            })),
+            warnings: [
+              '确认后将在工作区写入 .superagent/launch.json 并允许 Hub 托管启动这些开发服务',
+            ],
+            before: null,
+            after: validated.config,
+          },
+          payload: {
+            workspaceRoot,
+            ...(project ? { project } : {}),
+            config: validated.config,
+          },
+        })
+      }
+
+      if (args.action === 'start') {
+        const adminAuth = authorize(triggerId, { requireAdmin: true })
+        if (!adminAuth.ok) return { ...adminAuth }
+        const serverName = args.server?.trim()
+        if (!serverName) return { ok: false, error: 'server is required' }
+        const approved = await deps.preview.isServerCommandApproved(workspaceRoot, serverName)
+        if (!approved) {
+          const snap = await deps.preview.getSnapshot(workspaceRoot)
+          const targetServer = snap.servers.find((s) => s.name === serverName)
+          if (!targetServer) {
+            return {
+              ok: false,
+              status: 404,
+              code: 'NOT_FOUND',
+              error: `Unknown server "${serverName}" in .superagent/launch.json`,
+            }
+          }
+          return createProposalResponse(adminAuth.caller, triggerId, {
+            domain: 'preview',
+            action: 'start',
+            riskLevel: 'L2',
+            summary: `首次启动开发服务 ${targetServer.name}：${targetServer.command}`,
+            diff: {
+              items: [
+                { field: 'server', after: targetServer.name },
+                { field: 'command', after: targetServer.command },
+                { field: 'url', after: targetServer.url },
+              ],
+              warnings: ['确认后 Hub 将拉起该本地开发服务进程并打开嵌入式预览'],
+              before: null,
+              after: {
+                workspaceRoot,
+                server: targetServer.name,
+                command: targetServer.command,
+                url: targetServer.url,
+              },
+            },
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              server: targetServer.name,
+            },
+          })
+        }
+        const started = await deps.preview.startServer(workspaceRoot, serverName, { approve: true })
+        if (!started.ok) return { ...started }
+        deps.uiActions?.recordLink(triggerId, {
+          kind: 'open_preview',
+          label: `Open Preview · ${started.server.name}`,
+          payload: {
+            workspaceRoot,
+            ...(project ? { project } : {}),
+            url: started.server.url,
+            server: started.server.name,
+          },
+        })
+        return { ok: true, server: started.server, snapshot: started.snapshot }
+      }
+
+      if (args.action === 'stop') {
+        const adminAuth = authorize(triggerId, { requireAdmin: true })
+        if (!adminAuth.ok) return { ...adminAuth }
+        const serverName = args.server?.trim()
+        if (!serverName) return { ok: false, error: 'server is required' }
+        const stopped = await deps.preview.stopServer(workspaceRoot, serverName)
+        return stopped.ok
+          ? { ok: true, server: stopped.server, snapshot: stopped.snapshot }
+          : { ...stopped }
+      }
+
+      if (args.action === 'restart') {
+        const adminAuth = authorize(triggerId, { requireAdmin: true })
+        if (!adminAuth.ok) return { ...adminAuth }
+        const serverName = args.server?.trim()
+        if (!serverName) return { ok: false, error: 'server is required' }
+        const restarted = await deps.preview.restartServer(workspaceRoot, serverName)
+        return restarted.ok
+          ? { ok: true, server: restarted.server, snapshot: restarted.snapshot }
+          : { ...restarted }
+      }
+
+      if (args.action === 'set_auto_verify') {
+        const adminAuth = authorize(triggerId, { requireAdmin: true })
+        if (!adminAuth.ok) return { ...adminAuth }
+        if (typeof args.autoVerify !== 'boolean') {
+          return { ok: false, error: 'autoVerify (boolean) is required' }
+        }
+        const snapshot = await deps.preview.setAutoVerify(workspaceRoot, args.autoVerify)
+        return { ok: true, snapshot }
+      }
+
+      if (args.action === 'screenshot') {
+        const result = await deps.preview.screenshot({
+          workspaceRoot,
+          ...(args.url?.trim() ? { url: args.url.trim() } : {}),
+          ...(args.server?.trim() ? { server: args.server.trim() } : {}),
+          ...(typeof args.viewportWidth === 'number' ? { viewportWidth: args.viewportWidth } : {}),
+          ...(typeof args.viewportHeight === 'number'
+            ? { viewportHeight: args.viewportHeight }
+            : {}),
+        })
+        if (result.url && isLoopbackUrl(result.url)) {
+          deps.uiActions?.recordLink(triggerId, {
+            kind: 'open_preview',
+            label: result.ok
+              ? `Auto-verified on ${result.url.replace(/^https?:\/\//, '')} · ${result.consoleErrorCount} console errors`
+              : `Preview check (${result.consoleErrorCount} errors)`,
+            payload: {
+              workspaceRoot,
+              ...(project ? { project } : {}),
+              url: result.url,
+              ...(args.server?.trim() ? { server: args.server.trim() } : {}),
+              verified: result.ok,
+              consoleErrorCount: result.consoleErrorCount,
+            },
+          })
+        }
+        return { ...result }
+      }
+
+      if (args.action === 'console_logs') {
+        const result = await deps.preview.consoleLogs({
+          workspaceRoot,
+          ...(args.url?.trim() ? { url: args.url.trim() } : {}),
+          ...(args.server?.trim() ? { server: args.server.trim() } : {}),
+        })
+        return { ...result }
+      }
+
+      // interact
+      const url = args.url?.trim()
+      if (!url) return { ok: false, error: 'url is required for preview_interact' }
+      const interactAction = args.interactAction ?? 'inspect_dom'
+      const result = await deps.preview.interact({
+        workspaceRoot,
+        url,
+        action: interactAction,
+        ...(args.selector !== undefined ? { selector: args.selector } : {}),
+        ...(args.value !== undefined ? { value: args.value } : {}),
+        ...(args.expression !== undefined ? { expression: args.expression } : {}),
+        ...(typeof args.viewportWidth === 'number' ? { viewportWidth: args.viewportWidth } : {}),
+        ...(typeof args.viewportHeight === 'number' ? { viewportHeight: args.viewportHeight } : {}),
+      })
+      return { ...result }
     },
   }
 }

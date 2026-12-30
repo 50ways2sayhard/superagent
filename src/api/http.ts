@@ -11,6 +11,7 @@ import { governanceRoutes } from './routes/governance.ts'
 import { hooksRoutes } from './routes/hooks.ts'
 import { integrationRoutes } from './routes/integrations.ts'
 import { planRoutes } from './routes/plans.ts'
+import { previewRoutes } from './routes/preview.ts'
 import { hasSnoozeMutationParams, ticketRoutes } from './routes/tickets.ts'
 import { workspaceRoutes } from './routes/workspace.ts'
 import type { HubChangeEvent } from '../hub/engine/context.ts'
@@ -79,6 +80,9 @@ const GET_ROUTES = new Set([
   'plans',
   'plans/detail',
   'plans/activity',
+  'preview/state',
+  'preview/detect',
+  'preview/logs',
   'proposals',
   'questions',
   'snooze',
@@ -146,6 +150,7 @@ export const ROUTES: Record<string, RouteDef> = {
   ...conversationRoutes,
   ...ticketRoutes,
   ...planRoutes,
+  ...previewRoutes,
   ...diagnosticsRoutes,
   ...workspaceRoutes,
 }

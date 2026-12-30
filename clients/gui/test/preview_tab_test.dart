@@ -1,0 +1,267 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:superagent_gui/core/models/hub_models.dart';
+import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/preview/ui/preview_tab.dart';
+import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
+import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
+import 'package:superagent_gui/features/shell/ui/ui_action_coordinator.dart';
+
+import 'support/fake_transport.dart';
+
+Future<({ConnectionBloc conn, FakeTransport transport})> _makeConnectedBloc({
+  bool admin = true,
+  WorkspacePreviewStateView? initialPreviewState,
+  List<PreviewLogEntryView> logs = const [],
+}) async {
+  final transport =
+      FakeTransport(
+          user: HubUser(login: admin ? 'admin' : 'member', admin: admin),
+        )
+        ..currentPreviewState = initialPreviewState
+        ..currentPreviewLogs = logs;
+
+  final conn = ConnectionBloc(
+    clientFactory: ({required String baseUrl, required String token}) =>
+        transport,
+  );
+  conn.add(
+    const ConnectionRequested(
+      hubUrl: 'http://127.0.0.1:4100',
+      token: 'test-token',
+    ),
+  );
+  await conn.stream.firstWhere((s) => s.isConnected);
+  return (conn: conn, transport: transport);
+}
+
+Widget _wrapWithTheme({
+  required ConnectionBloc conn,
+  RightDockCubit? dockCubit,
+  ShellLayoutCubit? layoutCubit,
+  required Widget child,
+}) {
+  final fTheme = systemCjkLightDesktopTheme;
+  return MultiBlocProvider(
+    providers: [
+      BlocProvider<ConnectionBloc>.value(value: conn),
+      if (dockCubit != null)
+        BlocProvider<RightDockCubit>.value(value: dockCubit),
+      if (layoutCubit != null)
+        BlocProvider<ShellLayoutCubit>.value(value: layoutCubit),
+    ],
+    child: MaterialApp(
+      theme: ThemeData(
+        useMaterial3: true,
+        extensions: const [AppVisualTokens.light],
+      ),
+      builder: (context, widget) => FTheme(data: fTheme, child: widget!),
+      home: Scaffold(body: child),
+    ),
+  );
+}
+
+void main() {
+  test('isLoopbackPreviewUrl enforces strict loopback allowlist', () {
+    expect(isLoopbackPreviewUrl('http://localhost:3000'), isTrue);
+    expect(isLoopbackPreviewUrl('http://127.0.0.1:5173/checkout'), isTrue);
+    expect(isLoopbackPreviewUrl('http://[::1]:8080'), isTrue);
+    expect(isLoopbackPreviewUrl('https://localhost:3443'), isTrue);
+
+    expect(isLoopbackPreviewUrl('https://example.com'), isFalse);
+    expect(isLoopbackPreviewUrl('file:///etc/passwd'), isFalse);
+    expect(isLoopbackPreviewUrl('javascript:alert(1)'), isFalse);
+    expect(isLoopbackPreviewUrl(''), isFalse);
+    expect(isLoopbackPreviewUrl(null), isFalse);
+  });
+
+  test('RightDockCubit opens, reuses, and labels preview tabs', () async {
+    final (:conn, :transport) = await _makeConnectedBloc();
+    addTearDown(conn.close);
+
+    final dock = RightDockCubit(connection: conn);
+    addTearDown(dock.close);
+
+    final tab1 = dock.openPreviewTab(
+      rootPath: '/repo/web',
+      projectName: 'web-app',
+      url: 'http://localhost:3000',
+      serverName: 'web',
+    );
+    expect(tab1, isNotNull);
+    expect(tab1!.kind, RightPanelTabKind.preview);
+    expect(tab1.previewUrl, 'http://localhost:3000');
+    expect(dock.state.activeTabId, tab1.id);
+
+    final labels = resolveRightPanelTabLabels(dock.state.tabs);
+    expect(labels[tab1.id]?.title, '预览 · web');
+
+    // Opening preview again for the same project reuses the tab and updates URL.
+    final tab2 = dock.openPreviewTab(
+      rootPath: '/repo/web',
+      projectName: 'web-app',
+      url: 'http://localhost:3000/checkout',
+    );
+    expect(tab2!.id, tab1.id);
+    expect(tab2.previewUrl, 'http://localhost:3000/checkout');
+    expect(
+      dock.state.tabs.where((t) => t.kind == RightPanelTabKind.preview),
+      hasLength(1),
+    );
+
+    // Non-loopback URL is ignored.
+    final tab3 = dock.openPreviewTab(
+      rootPath: '/repo/api',
+      projectName: 'api-app',
+      url: 'https://evil.example.com',
+    );
+    expect(tab3!.previewUrl, isNull);
+    expect(transport.calls, isNotEmpty);
+  });
+
+  testWidgets(
+    'PreviewTab detects servers with explicit confirmation, toggles Auto-verify, and expands Server Logs',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final (:conn, :transport) = await _makeConnectedBloc(
+        initialPreviewState: const WorkspacePreviewStateView(
+          workspaceRoot: '/repo/web',
+          configPath: '/repo/web/.superagent/launch.json',
+          hasConfig: false,
+          autoVerify: true,
+        ),
+        logs: const [
+          PreviewLogEntryView(
+            seq: 1,
+            server: 'web',
+            stream: 'stdout',
+            line: 'VITE v6 ready at http://localhost:3000',
+            at: 1700000000000,
+          ),
+        ],
+      );
+      addTearDown(conn.close);
+
+      await tester.pumpWidget(
+        _wrapWithTheme(
+          conn: conn,
+          child: const PreviewTab(
+            tabId: 'preview-1',
+            rootPath: '/repo/web',
+            projectName: 'web-app',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Empty config banner is shown with Detect Dev Servers button.
+      expect(
+        find.byKey(const Key('preview.emptyConfigBanner')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('preview.emptyConfig.detectButton')),
+      );
+      await tester.pumpAndSettle();
+
+      // Explicit confirmation dialog appears before writing .superagent/launch.json.
+      expect(
+        find.byKey(const Key('preview.detectDialog.confirm')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('preview.detectDialog.confirm')));
+      await tester.pumpAndSettle();
+
+      expect(transport.calls, contains('preview/save-config:true'));
+      expect(find.byKey(const Key('preview.emptyConfigBanner')), findsNothing);
+
+      // Open Dev Servers popover and start server (requires first-run confirmation dialog).
+      await tester.tap(find.byKey(const Key('preview.devServers.trigger')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('preview.devServers.popover')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('preview.devServers.start.web')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('preview.startConfirmDialog.confirm')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const Key('preview.startConfirmDialog.confirm')),
+      );
+      await tester.pumpAndSettle();
+      expect(transport.calls, contains('preview/start:web:true'));
+
+      // Verify Now updates toolbar to show Verified badge.
+      await tester.tap(find.byKey(const Key('preview.toolbar.verifyNow')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('preview.toolbar.verifiedBadge')),
+        findsOneWidget,
+      );
+
+      // Expand Server Logs drawer and confirm log line is rendered.
+      await tester.tap(find.byKey(const Key('preview.logs.toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('preview.logs.content')), findsOneWidget);
+      expect(find.textContaining('VITE v6 ready'), findsOneWidget);
+    },
+  );
+
+  testWidgets('UiActionCoordinator dispatches open_preview to RightDockCubit', (
+    tester,
+  ) async {
+    final (:conn, :transport) = await _makeConnectedBloc();
+    addTearDown(conn.close);
+    final dock = RightDockCubit(connection: conn);
+    addTearDown(dock.close);
+    final layout = ShellLayoutCubit();
+    addTearDown(layout.close);
+
+    late BuildContext capturedCtx;
+    await tester.pumpWidget(
+      _wrapWithTheme(
+        conn: conn,
+        dockCubit: dock,
+        layoutCubit: layout,
+        child: Builder(
+          builder: (ctx) {
+            capturedCtx = ctx;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+
+    UiActionCoordinator.dispatch(
+      capturedCtx,
+      const UiActionEvent(
+        actionId: 'a1',
+        kind: 'open_preview',
+        label: 'Preview localhost:3000',
+        at: 1700000000000,
+        payload: {
+          'project': 'web-app',
+          'path': '/repo/web',
+          'url': 'http://localhost:3000/checkout',
+          'server': 'web',
+        },
+      ),
+      sizeClass: WindowSizeClass.expanded,
+    );
+    await tester.pump();
+
+    expect(dock.state.activeTab.kind, RightPanelTabKind.preview);
+    expect(dock.state.activeTab.previewUrl, 'http://localhost:3000/checkout');
+    expect(transport.calls, isNotNull);
+  });
+}

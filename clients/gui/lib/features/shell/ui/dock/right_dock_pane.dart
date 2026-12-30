@@ -22,6 +22,7 @@ import '../../../../core/widgets/semantic_heading.dart';
 import '../../../file_browser/ui/file_browser_tab.dart';
 import '../../../git_diff/state/review_comment.dart';
 import '../../../git_diff/ui/git_diff_tab.dart';
+import '../../../preview/ui/preview_tab.dart';
 import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
 import 'active_context_dock_tab.dart';
@@ -212,6 +213,33 @@ class RightDockPane extends StatelessWidget {
                             onFocusChanged: onTerminalFocusChanged,
                           ),
                         ),
+                      RightPanelTabKind.preview =>
+                        BlocSelector<
+                          ShellLayoutCubit,
+                          ShellLayoutState,
+                          ({String? monoFontFamily, double monoFontSize})
+                        >(
+                          selector: (s) => (
+                            monoFontFamily: s.monoFontFamily,
+                            monoFontSize: s.monoFontSize,
+                          ),
+                          builder: (ctx, font) => PreviewTab(
+                            key: ValueKey('preview-${tab.id}'),
+                            tabId: tab.id,
+                            rootPath: tab.rootPath,
+                            projectName: tab.projectName,
+                            initialUrl: tab.previewUrl,
+                            openSeq: tab.openSeq,
+                            monoFontFamily: font.monoFontFamily,
+                            monoFontSize: font.monoFontSize,
+                            onOpenFile: (path, {projectName}) =>
+                                ctx.read<RightDockCubit>().openFilePreview(
+                                  path: path,
+                                  projectName: projectName,
+                                  rootPath: tab.rootPath,
+                                ),
+                          ),
+                        ),
                     },
                   ),
               ],
@@ -240,6 +268,7 @@ class _DockTabChip extends StatelessWidget {
     RightPanelTabKind.files => FLucideIcons.folderTree,
     RightPanelTabKind.diff => FLucideIcons.fileDiff,
     RightPanelTabKind.terminal => FLucideIcons.terminal,
+    RightPanelTabKind.preview => FLucideIcons.globe,
   };
 
   Future<void> _renameTerminal(BuildContext context) async {
@@ -556,6 +585,38 @@ class _AddTabButton extends StatelessWidget {
                           rootPath: resolved.path,
                           projectName: resolved.projectName,
                           planId: planDetail?.id,
+                        );
+                      }
+                    : null,
+              ),
+              FItem(
+                key: const Key('shell.rightDock.add.preview'),
+                enabled: dock.canAddPreviewTab,
+                prefix: const Icon(FLucideIcons.globe, size: 15),
+                title: const Text('预览'),
+                subtitle: dock.canAddPreviewTab
+                    ? null
+                    : const Text('已达标签上限 (8)'),
+                onPress: dock.canAddPreviewTab
+                    ? () {
+                        controller.hide();
+                        final resolved = resolveDefaultDockContext(
+                          selectedTicket: actionContext
+                              .read<TicketDetailBloc>()
+                              .state
+                              .ticket,
+                          selectedProjectScope: actionContext
+                              .read<TicketBoardCubit>()
+                              .state
+                              .selectedProjectScope,
+                          projects: actionContext
+                              .read<GovernanceBloc>()
+                              .state
+                              .projects,
+                        );
+                        actionContext.read<RightDockCubit>().openPreviewTab(
+                          rootPath: resolved.path,
+                          projectName: resolved.projectName,
                         );
                       }
                     : null,

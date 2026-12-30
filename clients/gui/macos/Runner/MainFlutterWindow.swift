@@ -3,6 +3,7 @@ import Darwin
 import FlutterMacOS
 import UniformTypeIdentifiers
 import UserNotifications
+import WebKit
 
 class MainFlutterWindow: NSWindow {
   private var directoryPickerChannel: FlutterMethodChannel?
@@ -22,6 +23,10 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    let previewRegistrar = flutterViewController.registrar(forPlugin: "SuperAgentPreviewWebView")
+    let previewFactory = PreviewWebViewFactory(messenger: previewRegistrar.messenger)
+    previewRegistrar.register(previewFactory, withId: "superagent/preview_webview")
 
     let channel = FlutterMethodChannel(
       name: "superagent/directory_picker",
@@ -642,4 +647,130 @@ private func listMonospaceFontFamilies() -> [String] {
     }
   }
   return families.sorted()
+}
+
+private func isLoopbackPreviewURL(_ url: URL?) -> Bool {
+  guard let url = url,
+        let scheme = url.scheme?.lowercased(),
+        scheme == "http" || scheme == "https",
+        let host = url.host?.lowercased()
+  else {
+    return false
+  }
+  return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+private final class PreviewWebViewFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+
+  init(messenger: FlutterBinaryMessenger) {
+    self.messenger = messenger
+    super.init()
+  }
+
+  func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol) {
+    return FlutterStandardMessageCodec.sharedInstance()
+  }
+
+  func create(
+    withViewIdentifier viewId: Int64,
+    arguments args: Any?
+  ) -> NSView {
+    let params = args as? [String: Any]
+    let initialUrl = params?["url"] as? String
+    return PreviewWebViewContainer(
+      viewId: viewId,
+      initialUrl: initialUrl,
+      messenger: messenger
+    )
+  }
+}
+
+private final class PreviewWebViewContainer: NSView, WKNavigationDelegate {
+  private let webView: WKWebView
+  private let channel: FlutterMethodChannel
+
+  init(viewId: Int64, initialUrl: String?, messenger: FlutterBinaryMessenger) {
+    let config = WKWebViewConfiguration()
+    self.webView = WKWebView(frame: .zero, configuration: config)
+    self.channel = FlutterMethodChannel(
+      name: "superagent/preview_webview_\(viewId)",
+      binaryMessenger: messenger
+    )
+    super.init(frame: .zero)
+
+    self.webView.navigationDelegate = self
+    self.webView.translatesAutoresizingMaskIntoConstraints = false
+    self.addSubview(self.webView)
+    NSLayoutConstraint.activate([
+      self.webView.leadingAnchor.constraint(equalTo: self.leadingAnchor),
+      self.webView.trailingAnchor.constraint(equalTo: self.trailingAnchor),
+      self.webView.topAnchor.constraint(equalTo: self.topAnchor),
+      self.webView.bottomAnchor.constraint(equalTo: self.bottomAnchor),
+    ])
+
+    self.channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      let args = call.arguments as? [String: Any]
+      switch call.method {
+      case "loadUrl":
+        if let raw = args?["url"] as? String,
+           let url = URL(string: raw),
+           isLoopbackPreviewURL(url) {
+          self.webView.load(URLRequest(url: url))
+          result(true)
+        } else {
+          result(false)
+        }
+      case "reload":
+        self.webView.reload()
+        result(true)
+      case "goBack":
+        if self.webView.canGoBack {
+          self.webView.goBack()
+        }
+        result(self.webView.canGoBack)
+      case "goForward":
+        if self.webView.canGoForward {
+          self.webView.goForward()
+        }
+        result(self.webView.canGoForward)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+
+    if let raw = initialUrl,
+       let url = URL(string: raw),
+       isLoopbackPreviewURL(url) {
+      self.webView.load(URLRequest(url: url))
+    }
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    if let url = navigationAction.request.url, isLoopbackPreviewURL(url) {
+      decisionHandler(.allow)
+    } else {
+      decisionHandler(.cancel)
+    }
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    channel.invokeMethod("onNavigationChanged", arguments: [
+      "url": webView.url?.absoluteString ?? "",
+      "canGoBack": webView.canGoBack,
+      "canGoForward": webView.canGoForward,
+    ])
+  }
 }

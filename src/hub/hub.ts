@@ -77,6 +77,7 @@ import type {
   PlanTargetRecord,
   ResolvedPlanHookView,
 } from '../protocol/hooks.ts'
+import type { PreviewManagerPort } from '../protocol/preview.ts'
 import { validateHooks } from '../config/hooks.ts'
 import {
   ExplicitAcceptSession,
@@ -509,6 +510,7 @@ export interface HubOptions {
   hooks?: HookConfig[]
   onHooksChanged?: (hooks: HookConfig[]) => void
   hookRunner?: HookRunnerPort
+  preview?: PreviewManagerPort
   timing?: Partial<Timing>
   onAutoArchiveDaysChanged?: (days: number) => void
   modelCatalog?: ModelCatalog
@@ -1009,8 +1011,10 @@ export interface Hub extends Inspector {
   // Run effects / outbox / sweeps on a timer, so the Hub moves on its own (the app's main loop).
   start(opts?: { pumpMs?: number }): void
   users: Users
+  control: ReturnType<typeof createControlEngine>
   // Narrow dependencies passed to `createClientApi(hub.apiDeps, ...)` in `src/api/http.ts`.
   apiDeps: any
+  notifyPreviewChanged(): void
   close(): Promise<void>
 }
 
@@ -3706,6 +3710,7 @@ export function openHub(opts: HubOptions): Hub {
     ) => exportPlanToProjectFile(c, planRef, by, pOpts),
     retryHealthItem,
     dismissHealthItem,
+    ...(opts.preview ? { preview: opts.preview } : {}),
   } satisfies Omit<SharedHubDeps, 'modelCatalog' | 'setMainSessionModel'>
 
   const control = createControlEngine(c, {
@@ -4376,7 +4381,11 @@ export function openHub(opts: HubOptions): Hub {
       }, o.pumpMs ?? 1000)
     },
     users,
+    control,
     apiDeps: clientDeps,
+    notifyPreviewChanged() {
+      notifyChange({ kind: 'preview' })
+    },
     drain,
     ...inspect,
     async close() {
@@ -4384,6 +4393,7 @@ export function openHub(opts: HubOptions): Hub {
       clearInterval(pump)
       pump = undefined
       await waitAllLanesSettled()
+      await opts.preview?.close?.()
       await c.executor.close()
       await c.hookRunner?.close?.()
       await c.planSessions?.close?.()

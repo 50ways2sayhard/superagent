@@ -8,6 +8,7 @@ export type UiActionKind =
   | 'open_directory'
   | 'open_diff'
   | 'open_terminal'
+  | 'open_preview'
   | 'open_ticket'
   | 'open_plan'
   | 'navigate'
