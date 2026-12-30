@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/async_state_widgets.dart';
@@ -523,7 +524,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                 key: const Key(
                                   'preview.toolbar.autoVerifySwitch',
                                 ),
-                                semanticsLabel: 'Auto-verify',
+                                semanticsLabel: previewAutoVerifyLabel,
                                 value: state.autoVerify,
                                 enabled:
                                     isAdmin && canConfigure && !autoVerifyBusy,
@@ -532,18 +533,30 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                             ),
                           ),
                           const SizedBox(width: 6),
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
+                          FocusableInteractiveControl(
+                            button: true,
+                            enabled: isAdmin && canConfigure && !autoVerifyBusy,
+                            semanticLabel: previewAutoVerifyLabel,
+                            checked: state.autoVerify,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
                             onTap: isAdmin && canConfigure && !autoVerifyBusy
                                 ? () => cubit.setAutoVerify(!state.autoVerify)
                                 : null,
-                            child: Text(
-                              'Auto-verify',
-                              maxLines: 1,
-                              softWrap: false,
-                              style: theme.typography.body.xs.copyWith(
-                                fontSize: 11.5,
-                                color: tokens.textSecondary,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                previewAutoVerifyLabel,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11.5,
+                                  color: tokens.textSecondary,
+                                ),
                               ),
                             ),
                           ),
@@ -572,7 +585,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
-                                    'Verified',
+                                    previewVerifiedLabel,
                                     style: theme.typography.body.xs.copyWith(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
@@ -596,7 +609,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                                 border: Border.all(color: tokens.alertBorder),
                               ),
                               child: Text(
-                                '验证失败',
+                                previewVerifyFailedLabel,
                                 style: theme.typography.body.xs.copyWith(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,

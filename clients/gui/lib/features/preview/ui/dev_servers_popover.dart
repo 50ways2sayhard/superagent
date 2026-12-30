@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../state/preview_cubit.dart';
@@ -91,7 +92,7 @@ class DevServersPopover extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      'MANAGED SERVICES',
+                      previewManagedServicesLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.typography.body.xs.copyWith(
@@ -107,7 +108,7 @@ class DevServersPopover extends StatelessWidget {
                     FocusableInteractiveControl(
                       key: const Key('preview.devServers.editLaunchJson'),
                       button: true,
-                      semanticLabel: '编辑 launch.json',
+                      semanticLabel: previewEditLaunchJsonLabel,
                       borderRadius: BorderRadius.circular(
                         AppVisualTokens.radiusXs,
                       ),
@@ -121,7 +122,7 @@ class DevServersPopover extends StatelessWidget {
                           vertical: 3,
                         ),
                         child: Text(
-                          'Edit launch.json',
+                          previewEditLaunchJsonLabel,
                           style: theme.typography.body.xs.copyWith(
                             fontSize: 11,
                             color: tokens.link,
@@ -261,7 +262,7 @@ class DevServersPopover extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Text(
-                'Dev Servers ($runningCount)',
+                formatPreviewDevServersCount(runningCount),
                 style: theme.typography.body.xs.copyWith(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,

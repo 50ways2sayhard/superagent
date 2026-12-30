@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/preview_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 import 'preview_webview_adapter.dart';
 
 class StubPreviewWebViewController implements PreviewWebViewController {
@@ -169,7 +170,7 @@ class _PreviewFallbackCanvasState extends State<PreviewFallbackCanvas> {
                   ? '已挂载手动回环预览地址。可在原生 macOS / Web 客户端直接交互，或点击工具栏截图按钮验证页面。'
                   : isLiveMount
                   ? '开发服务运行中。可点击工具栏「验证」触发无头浏览器实时截图，或在原生 macOS / Web 客户端中直接交互预览。'
-                  : '在「Dev Servers」中启动本地服务，输入手动回环地址，或先点击「检测开发服务」生成 .superagent/launch.json。',
+                  : '在「$previewDevServersLabel」中启动本地服务，输入手动回环地址，或先点击「检测开发服务」生成 .superagent/launch.json。',
               textAlign: TextAlign.center,
               style: theme.typography.body.xs.copyWith(
                 color: tokens.textSecondary,
