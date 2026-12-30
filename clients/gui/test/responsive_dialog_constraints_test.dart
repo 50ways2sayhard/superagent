@@ -1747,8 +1747,12 @@ void main() {
         tester,
       ) async {
         await pumpPlanHooksPanel(tester, viewport: viewport);
-        await tester.ensureVisible(find.text('日志'));
-        await tester.tap(find.text('日志'));
+        await tester.ensureVisible(
+          find.byKey(const Key('plans.hooks.run.99.moreMenu')),
+        );
+        await tester.tap(find.byKey(const Key('plans.hooks.run.99.moreMenu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('plans.hooks.run.99.log')));
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
