@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -9,8 +11,9 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/animated_disclosure.dart';
 import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/app_tooltip.dart';
 import '../../../../core/widgets/async_state_widgets.dart';
+import '../../../../core/widgets/dock_guardrails.dart';
+import '../../../../core/widgets/dock_toolbar.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../../../core/widgets/semantic_heading.dart';
@@ -27,6 +30,7 @@ class ContextSnapshotView extends StatefulWidget {
   final String contextTarget;
   final bool loadingContext;
   final bool compactingContext;
+  final String? contextError;
   final bool isAdmin;
   final String keyPrefix;
 
@@ -37,6 +41,7 @@ class ContextSnapshotView extends StatefulWidget {
     required this.contextTarget,
     required this.loadingContext,
     required this.compactingContext,
+    this.contextError,
     this.isAdmin = false,
     this.keyPrefix = 'shell.inspector',
   });
@@ -85,147 +90,170 @@ class _ContextSnapshotViewState extends State<ContextSnapshotView> {
     final compactKey = prefix == 'shell.inspector'
         ? const Key('shell.context.compactMainSession')
         : Key('$prefix.compactMainSession');
+    final errorMessage = widget.contextError?.trim();
+    final hasError = errorMessage != null && errorMessage.isNotEmpty;
 
-    return ListView(
+    return Column(
       key: Key('$prefix.contextTab'),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (selected != null)
-              SegmentedPillControl<String>(
-                items: [
-                  SegmentedPillItem<String>(
-                    value: 'ticket',
-                    label: '当前工单',
-                    key: Key('$prefix.contextTarget.ticket'),
-                  ),
-                  SegmentedPillItem<String>(
-                    value: 'main',
-                    label: '主会话',
-                    key: Key('$prefix.contextTarget.main'),
-                  ),
-                ],
-                selected: effectiveTarget,
-                onSelected: (target) {
-                  _autoFetchedContextKey = '${selected.id}:$target';
-                  context.read<TicketDetailBloc?>()?.add(
-                    TicketContextRequested(target: target),
-                  );
-                },
-              )
-            else
-              SemanticHeading(
-                level: 2,
-                child: Text(
-                  '主会话上下文',
-                  key: Key('$prefix.contextTarget.main'),
-                  style: theme.typography.body.xs.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: theme.colors.mutedForeground,
-                  ),
-                ),
-              ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (effectiveTarget == 'main' && widget.isAdmin) ...[
-                  AppTooltip(
-                    message: '手动压缩主会话历史（保留核心定论与 L0 状态简报）',
-                    child: FButton(
-                      key: compactKey,
-                      variant: FButtonVariant.outline,
-                      size: FButtonSizeVariant.xs,
-                      prefix: widget.compactingContext
-                          ? const SizedBox(
-                              width: 12,
-                              height: 12,
-                              child: FCircularProgress(),
-                            )
-                          : Icon(
-                              FLucideIcons.minimize2,
-                              size: 12,
-                              color: theme.colors.foreground,
-                            ),
-                      onPress: widget.compactingContext
-                          ? null
-                          : () => context.read<TicketDetailBloc?>()?.add(
-                              const TicketMainContextCompactRequested(),
-                            ),
-                      child: const Text('压缩上下文'),
+        DockToolbar(
+          key: Key('$prefix.contextToolbar'),
+          leading: selected != null
+              ? Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SegmentedPillControl<String>(
+                      items: [
+                        SegmentedPillItem<String>(
+                          value: 'ticket',
+                          label: '当前工单',
+                          key: Key('$prefix.contextTarget.ticket'),
+                        ),
+                        SegmentedPillItem<String>(
+                          value: 'main',
+                          label: '主会话',
+                          key: Key('$prefix.contextTarget.main'),
+                        ),
+                      ],
+                      selected: effectiveTarget,
+                      onSelected: (target) {
+                        _autoFetchedContextKey = '${selected.id}:$target';
+                        context.read<TicketDetailBloc?>()?.add(
+                          TicketContextRequested(target: target),
+                        );
+                      },
                     ),
                   ),
-                  const SizedBox(width: 6),
-                ],
-                AppIconButton(
-                  key: Key('$prefix.contextRefresh'),
-                  semanticLabel: '刷新上下文快照',
-                  variant: FButtonVariant.ghost,
-                  size: FButtonSizeVariant.xs,
-                  onPress: widget.loadingContext
-                      ? null
-                      : () => context.read<TicketDetailBloc?>()?.add(
-                          TicketContextRequested(target: effectiveTarget),
-                        ),
-                  child: Icon(
-                    FLucideIcons.refreshCw,
-                    size: 13,
-                    color: theme.colors.mutedForeground,
+                )
+              : SemanticHeading(
+                  level: 2,
+                  child: Text(
+                    '主会话上下文',
+                    key: Key('$prefix.contextTarget.main'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.xs.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: theme.colors.mutedForeground,
+                    ),
                   ),
                 ),
-              ],
+          trailingActions: [
+            if (effectiveTarget == 'main' && widget.isAdmin)
+              DockToolbarAction(
+                key: compactKey,
+                icon: FLucideIcons.minimize2,
+                label: '压缩上下文',
+                tooltip: '手动压缩主会话历史（保留核心定论与 L0 状态简报）',
+                semanticLabel: '压缩上下文',
+                showLabelInRegular: true,
+                loading: widget.compactingContext,
+                onPress: widget.compactingContext
+                    ? null
+                    : () => unawaited(_handleCompactMainSession(context)),
+              ),
+            DockToolbarAction(
+              key: Key('$prefix.contextRefresh'),
+              icon: FLucideIcons.refreshCw,
+              label: '刷新上下文快照',
+              semanticLabel: '刷新上下文快照',
+              onPress: widget.loadingContext
+                  ? null
+                  : () => context.read<TicketDetailBloc?>()?.add(
+                      TicketContextRequested(target: effectiveTarget),
+                    ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        if (widget.loadingContext && snap == null)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: AsyncLoadingIndicator(label: '正在加载上下文快照…')),
-          )
-        else if (snap == null)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: tokens.card,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Text(
-              '点击右上角刷新按钮加载当前会话上下文分段与 Token 水位。',
-              style: theme.typography.body.xs.copyWith(
-                color: theme.colors.mutedForeground,
-              ),
-            ),
-          )
-        else ...[
-          _buildTokenBarCard(context, snap),
-          const SizedBox(height: 14),
-          _buildContextZoneCard(
-            context,
-            zoneKey: Key('$prefix.contextZone.stable'),
-            zoneId: 'stable',
-            title: 'Stable · 缓存前缀',
-            subtitle: '高度稳定，最大化 Prompt Cache 命中',
-            accentColor: tokens.statusSuccess,
-            zone: snap.stable,
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+            children: [
+              if (hasError) ...[
+                DockStatusBanner.error(
+                  key: Key('$prefix.contextErrorBanner'),
+                  message: errorMessage,
+                  actionLabel: '重试',
+                  actionKey: Key('$prefix.contextErrorRetry'),
+                  actionBusy: widget.loadingContext,
+                  onAction: () => context.read<TicketDetailBloc?>()?.add(
+                    TicketContextRequested(target: effectiveTarget),
+                  ),
+                ),
+                if (snap != null) const SizedBox(height: 10),
+              ],
+              if (widget.loadingContext && snap == null)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: AsyncLoadingIndicator(label: '正在加载上下文快照…'),
+                  ),
+                )
+              else if (snap == null && !hasError)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: tokens.card,
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusSm,
+                    ),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Text(
+                    '点击右上角刷新按钮加载当前会话上下文分段与 Token 水位。',
+                    style: theme.typography.body.xs.copyWith(
+                      color: theme.colors.mutedForeground,
+                    ),
+                  ),
+                )
+              else if (snap != null) ...[
+                _buildTokenBarCard(context, snap),
+                const SizedBox(height: 14),
+                _buildContextZoneCard(
+                  context,
+                  zoneKey: Key('$prefix.contextZone.stable'),
+                  zoneId: 'stable',
+                  title: 'Stable · 缓存前缀',
+                  subtitle: '高度稳定，最大化 Prompt Cache 命中',
+                  accentColor: tokens.statusSuccess,
+                  zone: snap.stable,
+                ),
+                const SizedBox(height: 14),
+                _buildContextZoneCard(
+                  context,
+                  zoneKey: Key('$prefix.contextZone.adaptive'),
+                  zoneId: 'adaptive',
+                  title: 'Adaptive · 动态尾部',
+                  subtitle: '按回合变化，置于前缀之后',
+                  accentColor: tokens.statusInfo,
+                  zone: snap.adaptive,
+                ),
+              ],
+            ],
           ),
-          const SizedBox(height: 14),
-          _buildContextZoneCard(
-            context,
-            zoneKey: Key('$prefix.contextZone.adaptive'),
-            zoneId: 'adaptive',
-            title: 'Adaptive · 动态尾部',
-            subtitle: '按回合变化，置于前缀之后',
-            accentColor: tokens.statusInfo,
-            zone: snap.adaptive,
-          ),
-        ],
+        ),
       ],
+    );
+  }
+
+  Future<void> _handleCompactMainSession(BuildContext context) async {
+    final detailBloc = context.read<TicketDetailBloc?>();
+    await DockActionConfirm.confirmAndRun(
+      context,
+      title: '压缩主会话上下文？',
+      description: '将压缩当前主会话历史，仅保留核心定论与 L0 状态简报；压缩后的历史明细无法恢复。',
+      confirmLabel: '压缩上下文',
+      destructive: true,
+      busy: widget.compactingContext,
+      isBusy: () => widget.compactingContext,
+      confirmButtonKey: const Key('shell.context.confirmCompactMainSession'),
+      onConfirmed: () {
+        if (detailBloc == null || detailBloc.isClosed) return;
+        detailBloc.add(const TicketMainContextCompactRequested());
+      },
     );
   }
 

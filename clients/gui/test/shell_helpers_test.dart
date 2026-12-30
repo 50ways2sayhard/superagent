@@ -4215,7 +4215,7 @@ third_line
         defaultRole: 'researcher',
       );
       expect(byDefault.roleName, 'researcher');
-      expect(byDefault.label, '默认由 researcher 或总控分派');
+      expect(byDefault.label, '默认由 researcher 或主会话分派');
 
       final auto = predictComposerResponder(
         isTicketMode: false,
@@ -4224,7 +4224,7 @@ third_line
         projects: projects,
       );
       expect(auto.roleName, isNull);
-      expect(auto.label, '将由总控自动分派');
+      expect(auto.label, '将由主会话自动分派');
 
       final ticketMode = predictComposerResponder(
         isTicketMode: true,

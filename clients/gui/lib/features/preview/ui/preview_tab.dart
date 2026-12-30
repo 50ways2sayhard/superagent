@@ -6,6 +6,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/models/hub_models.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
@@ -290,7 +291,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 alignment: Alignment.centerLeft,
                 child: FSwitch(
                   key: const Key('preview.toolbar.autoVerifySwitch'),
-                  semanticsLabel: 'Auto-verify',
+                  semanticsLabel: previewAutoVerifyLabel,
                   value: state.autoVerify,
                   enabled: isAdmin && !state.busy,
                   onChange: (value) => cubit.setAutoVerify(value),
@@ -301,7 +302,8 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
             FocusableInteractiveControl(
               enabled: isAdmin && !state.busy,
               button: true,
-              semanticLabel: 'Auto-verify',
+              semanticLabel: previewAutoVerifyLabel,
+              checked: state.autoVerify,
               borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
               onTap: isAdmin && !state.busy
                   ? () => cubit.setAutoVerify(!state.autoVerify)
@@ -309,7 +311,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
                 child: Text(
-                  'Auto-verify',
+                  previewAutoVerifyLabel,
                   maxLines: 1,
                   softWrap: false,
                   style: theme.typography.body.xs.copyWith(
@@ -340,7 +342,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  'Verified',
+                  previewVerifiedLabel,
                   style: theme.typography.body.xs.copyWith(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -360,7 +362,7 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
               border: Border.all(color: tokens.alertBorder),
             ),
             child: Text(
-              '验证失败',
+              previewVerifyFailedLabel,
               style: theme.typography.body.xs.copyWith(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
