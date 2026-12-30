@@ -24,17 +24,17 @@ import '../../state/ticket_detail_bloc.dart';
 import '../detail/right_panel_task_detail.dart';
 import '../detail/ticket_execution_view.dart';
 import 'artifact_detail_dialog.dart';
-import 'context_snapshot_view.dart';
 
-/// Unified 4-tab inline ticket detail inspector (`对话` / `执行过程` / `产物` / `上下文`)
-/// rendered inside the Work stage master-detail layout without blocking modals
-/// or contending with Right Dock files/terminal tabs.
+/// Unified 3-tab ticket detail inspector (`对话` / `执行过程` / `产物`) hosted
+/// inside the single [RightDockPane]; context snapshots live in the Dock's
+/// on-demand `当前上下文` tab to avoid duplicate context views.
 class TicketInspectorPane extends StatefulWidget {
   final ShellLayoutState layout;
   final GovernanceState gov;
   final TicketDetailState detail;
   final MainSessionState session;
   final bool isAdmin;
+  final bool showCloseButton;
   final VoidCallback? onClose;
 
   const TicketInspectorPane({
@@ -44,6 +44,7 @@ class TicketInspectorPane extends StatefulWidget {
     required this.detail,
     required this.session,
     this.isAdmin = false,
+    this.showCloseButton = true,
     this.onClose,
   });
 
@@ -99,7 +100,6 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
     final gov = widget.gov;
     final detail = widget.detail;
     final session = widget.session;
-    final isAdmin = widget.isAdmin;
     final theme = context.theme;
     final tokens = context.visualTokens;
     final selected = detail.ticket;
@@ -191,14 +191,15 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  AppIconButton(
-                    key: const Key('shell.ticketInspector.closeButton'),
-                    semanticLabel: '关闭工单详情',
-                    variant: FButtonVariant.ghost,
-                    size: FButtonSizeVariant.xs,
-                    onPress: () => _close(context),
-                    child: const Icon(FLucideIcons.x, size: 15),
-                  ),
+                  if (widget.showCloseButton)
+                    AppIconButton(
+                      key: const Key('shell.ticketInspector.closeButton'),
+                      semanticLabel: '关闭工单详情',
+                      variant: FButtonVariant.ghost,
+                      size: FButtonSizeVariant.xs,
+                      onPress: () => _close(context),
+                      child: const Icon(FLucideIcons.x, size: 15),
+                    ),
                 ],
               ),
             ),
@@ -214,9 +215,10 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
       InspectorTab.tasks,
       InspectorTab.execution,
       InspectorTab.artifacts,
-      InspectorTab.context,
     ];
-    final effectiveTab = layout.inspectorTab;
+    final effectiveTab = layout.inspectorTab == InspectorTab.context
+        ? InspectorTab.tasks
+        : layout.inspectorTab;
     final showExecutionLiveDot = selected.phase.isWorking;
     final metaStyle = theme.typography.body.xs.copyWith(
       fontSize: 11.5,
@@ -460,14 +462,15 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                         ),
                       const SizedBox(width: 4),
                     ],
-                    AppIconButton(
-                      key: const Key('shell.ticketInspector.closeButton'),
-                      semanticLabel: '关闭工单详情',
-                      variant: FButtonVariant.ghost,
-                      size: FButtonSizeVariant.xs,
-                      onPress: () => _close(context),
-                      child: const Icon(FLucideIcons.x, size: 15),
-                    ),
+                    if (widget.showCloseButton)
+                      AppIconButton(
+                        key: const Key('shell.ticketInspector.closeButton'),
+                        semanticLabel: '关闭工单详情',
+                        variant: FButtonVariant.ghost,
+                        size: FButtonSizeVariant.xs,
+                        onPress: () => _close(context),
+                        child: const Icon(FLucideIcons.x, size: 15),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -526,14 +529,14 @@ class _TicketInspectorPaneState extends State<TicketInspectorPane> {
                 selected,
                 visibleDeliverables,
               ),
-              InspectorTab.context => ContextSnapshotView(
-                selectedTicket: selected,
-                contextSnapshot: detail.contextSnapshot,
-                contextTarget: detail.contextTarget,
-                loadingContext: detail.loadingContext,
-                compactingContext: detail.compactingContext,
-                isAdmin: isAdmin,
-                keyPrefix: 'shell.ticketInspector',
+              InspectorTab.context => RightPanelTaskDetail(
+                ticket: selected,
+                detail: detail,
+                session: session,
+                gov: gov,
+                onOpenExecutionTab: () => context
+                    .read<ShellLayoutCubit>()
+                    .selectInspectorTab(InspectorTab.execution),
               ),
             },
           ),

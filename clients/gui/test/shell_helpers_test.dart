@@ -5423,7 +5423,7 @@ third_line
     expect(first!.highlightStartLine, 10);
     expect(first.highlightEndLine, 20);
     expect(first.openSeq, 1);
-    expect(dock.state.tabs.length, 2);
+    expect(dock.state.tabs.length, 1);
 
     final second = dock.openFilePreview(
       path: '/repo/src/hub/hub.ts',
@@ -5436,7 +5436,7 @@ third_line
     expect(second.highlightStartLine, 50);
     expect(second.highlightEndLine, 60);
     expect(second.openSeq, 2);
-    expect(dock.state.tabs.length, 2);
+    expect(dock.state.tabs.length, 1);
 
     await dock.close();
     await conn.close();

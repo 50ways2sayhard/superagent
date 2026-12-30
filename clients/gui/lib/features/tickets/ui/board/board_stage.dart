@@ -42,14 +42,14 @@ import '../../../../core/widgets/status_indicators.dart';
 import '../../../../core/widgets/structured_search_bar.dart';
 import '../../../../core/widgets/ticket_worker_chip.dart';
 import '../../../../core/widgets/uniform_selection_area.dart';
-import '../inspector/ticket_inspector_pane.dart';
+import '../shared/ticket_actions.dart';
 import 'board_create_task_dialog.dart';
 import 'deliverables_library_view.dart';
 import 'work_attention_widgets.dart';
 
 /// Unified Work stage (`看板` / `列表` / `计划` / `依赖拓扑`) with shared project
-/// scope filters, shared search, Token & Cost visibility toggle, `+ 新建任务`
-/// modal, and inline master-detail [TicketInspectorPane].
+/// scope filters, shared search, Token & Cost visibility toggle, and `+ 新建任务`
+/// modal; ticket details open in the unified Right Dock.
 class BoardStage extends StatefulWidget {
   const BoardStage({
     super.key,
@@ -359,8 +359,7 @@ class _BoardStageState extends State<BoardStage> {
   }
 
   void _openTicket(BuildContext context, TicketSummary t) {
-    context.read<TicketDetailBloc?>()?.add(TicketPanelOpened(t.id));
-    context.read<ShellLayoutCubit?>()?.selectInspectorTab(InspectorTab.tasks);
+    openTicketInRightPanel(context, t.id);
   }
 
   void _openPlan(BuildContext context, int planId) {
@@ -510,76 +509,39 @@ class _BoardStageState extends State<BoardStage> {
     final board = widget.board;
     final gov = widget.gov;
 
-    Widget wrapWithInlineInspector(Widget master) {
-      return _InlineInspectorSplit(
-        master: master,
-        dividerColor: tokens.hairline,
-        inspector: selectedTicketId == null
-            ? null
-            : Builder(
-                builder: (inspectorCtx) {
-                  final inspectorLayout = inspectorCtx
-                      .watch<ShellLayoutCubit>()
-                      .state;
-                  final inspectorGov =
-                      inspectorCtx.watch<GovernanceBloc?>()?.state ?? gov;
-                  final inspectorDetail =
-                      widget.detail ??
-                      inspectorCtx.watch<TicketDetailBloc?>()?.state ??
-                      const TicketDetailState();
-                  final inspectorSession =
-                      widget.session ??
-                      inspectorCtx.watch<MainSessionBloc?>()?.state ??
-                      const MainSessionState();
-                  return TicketInspectorPane(
-                    layout: inspectorLayout,
-                    gov: inspectorGov,
-                    detail: inspectorDetail,
-                    session: inspectorSession,
-                    isAdmin: widget.isAdmin,
-                  );
-                },
-              ),
-      );
-    }
-
     // When drilling into a single structured Plan detail, render PlanDetailPane
-    // full-height directly under CenterStageHeader's plan breadcrumb, while
-    // still allowing inline ticket inspection (e.g. from source/step chips).
+    // full-height directly under CenterStageHeader's plan breadcrumb.
     if (viewMode == 'plans' &&
         plansDrilldown != null &&
         plansDrilldown.selectedPlanId != null &&
         plansDrilldown.hasDetail) {
-      return wrapWithInlineInspector(
-        Builder(
-          builder: (plansCtx) {
-            final fullPlans =
-                widget.plans ??
-                plansCtx.watch<PlansBloc?>()?.state ??
-                const PlansState();
-            final planGov = plansCtx.select(
-              (GovernanceBloc? b) => b == null
-                  ? null
-                  : (watches: b.state.watches, wakeups: b.state.wakeups),
-            );
-            final effectiveGov = planGov == null
-                ? gov
-                : gov.copyWith(
-                    watches: planGov.watches,
-                    wakeups: planGov.wakeups,
-                  );
-            return PlansStage(
-              plans: fullPlans,
-              gov: effectiveGov,
-              board: board,
-              scrollController: _plansScrollController,
-              embeddedInWorkStage: true,
-              onCitePlanInMainSession: widget.onCitePlanInMainSession ?? (_) {},
-              onDraftPlanInMainSession:
-                  widget.onDraftPlanInMainSession ?? () {},
-            );
-          },
-        ),
+      return Builder(
+        builder: (plansCtx) {
+          final fullPlans =
+              widget.plans ??
+              plansCtx.watch<PlansBloc?>()?.state ??
+              const PlansState();
+          final planGov = plansCtx.select(
+            (GovernanceBloc? b) => b == null
+                ? null
+                : (watches: b.state.watches, wakeups: b.state.wakeups),
+          );
+          final effectiveGov = planGov == null
+              ? gov
+              : gov.copyWith(
+                  watches: planGov.watches,
+                  wakeups: planGov.wakeups,
+                );
+          return PlansStage(
+            plans: fullPlans,
+            gov: effectiveGov,
+            board: board,
+            scrollController: _plansScrollController,
+            embeddedInWorkStage: true,
+            onCitePlanInMainSession: widget.onCitePlanInMainSession ?? (_) {},
+            onDraftPlanInMainSession: widget.onDraftPlanInMainSession ?? () {},
+          );
+        },
       );
     }
 
@@ -1399,7 +1361,7 @@ class _BoardStageState extends State<BoardStage> {
               onClear: () =>
                   context.read<TicketBoardCubit>().clearTicketSelection(),
             ),
-          Expanded(child: wrapWithInlineInspector(buildMasterBody())),
+          Expanded(child: buildMasterBody()),
         ],
       ),
     );
@@ -2817,53 +2779,6 @@ class _BoardCardSurfaceState extends State<_BoardCardSurface> {
   }
 }
 
-enum _SplitSlot { master, divider, inspector }
-
-/// Responsive master-detail split backed by [CustomMultiChildLayout] so that:
-/// 1. [master] stays stably mounted at [_SplitSlot.master] when [inspector]
-///    opens or closes (never unmounted/remounted/reparented).
-/// 2. [inspector] is mounted and unmounted during the normal `buildScope`
-///    phase rather than inside `LayoutBuilder.performLayout`, avoiding
-///    `SelectableRegion` / `SemanticsNode` teardown assertions when closing
-///    the inline inspector.
-class _InlineInspectorSplit extends StatelessWidget {
-  const _InlineInspectorSplit({
-    required this.master,
-    required this.inspector,
-    required this.dividerColor,
-  });
-
-  final Widget master;
-  final Widget? inspector;
-  final Color dividerColor;
-
-  @override
-  Widget build(BuildContext context) {
-    final activeInspector = inspector;
-    return CustomMultiChildLayout(
-      delegate: _InlineInspectorSplitDelegate(
-        hasInspector: activeInspector != null,
-      ),
-      children: [
-        LayoutId(
-          id: _SplitSlot.master,
-          child: Semantics(container: true, child: master),
-        ),
-        if (activeInspector != null) ...[
-          LayoutId(
-            id: _SplitSlot.divider,
-            child: ExcludeSemantics(child: ColoredBox(color: dividerColor)),
-          ),
-          LayoutId(
-            id: _SplitSlot.inspector,
-            child: Semantics(container: true, child: activeInspector),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
 bool _hasPendingAttentionCard(ConversationItemView item) {
   if (item.planCard != null || item.planNotice != null) return true;
   final q = item.questionCard;
@@ -2899,63 +2814,6 @@ class _BoardAttentionConversationSlice extends Equatable {
 
   @override
   List<Object?> get props => [items];
-}
-
-class _InlineInspectorSplitDelegate extends MultiChildLayoutDelegate {
-  _InlineInspectorSplitDelegate({required this.hasInspector});
-
-  final bool hasInspector;
-
-  @override
-  void performLayout(Size size) {
-    if (!hasInspector || !hasChild(_SplitSlot.inspector)) {
-      if (hasChild(_SplitSlot.master)) {
-        layoutChild(_SplitSlot.master, BoxConstraints.tight(size));
-        positionChild(_SplitSlot.master, Offset.zero);
-      }
-      return;
-    }
-
-    if (size.width < 820) {
-      if (hasChild(_SplitSlot.master)) {
-        layoutChild(_SplitSlot.master, BoxConstraints.tight(size));
-        positionChild(_SplitSlot.master, Offset.zero);
-      }
-      if (hasChild(_SplitSlot.divider)) {
-        layoutChild(_SplitSlot.divider, BoxConstraints.tight(Size.zero));
-        positionChild(_SplitSlot.divider, Offset.zero);
-      }
-      layoutChild(_SplitSlot.inspector, BoxConstraints.tight(size));
-      positionChild(_SplitSlot.inspector, Offset.zero);
-      return;
-    }
-
-    final inspectorWidth = math.min(math.max(size.width * 0.42, 380.0), 520.0);
-    final masterWidth = math.max(0.0, size.width - inspectorWidth - 1.0);
-    if (hasChild(_SplitSlot.master)) {
-      layoutChild(
-        _SplitSlot.master,
-        BoxConstraints.tightFor(width: masterWidth, height: size.height),
-      );
-      positionChild(_SplitSlot.master, Offset.zero);
-    }
-    if (hasChild(_SplitSlot.divider)) {
-      layoutChild(
-        _SplitSlot.divider,
-        BoxConstraints.tightFor(width: 1.0, height: size.height),
-      );
-      positionChild(_SplitSlot.divider, Offset(masterWidth, 0));
-    }
-    layoutChild(
-      _SplitSlot.inspector,
-      BoxConstraints.tightFor(width: inspectorWidth, height: size.height),
-    );
-    positionChild(_SplitSlot.inspector, Offset(masterWidth + 1.0, 0));
-  }
-
-  @override
-  bool shouldRelayout(covariant _InlineInspectorSplitDelegate oldDelegate) =>
-      oldDelegate.hasInspector != hasInspector;
 }
 
 class _BoardPrRefActions extends StatelessWidget {

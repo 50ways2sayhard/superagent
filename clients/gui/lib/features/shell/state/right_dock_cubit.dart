@@ -7,6 +7,8 @@ import '../../../data/sync/hub_sync_coordinator.dart';
 
 /// Kinds of tabs the Right Dock can host.
 enum RightPanelTabKind {
+  plan('计划产出与任务'),
+  ticket('工单详情'),
   context('当前上下文'),
   files('文件浏览器'),
   diff('Git Diff'),
@@ -19,11 +21,15 @@ enum RightPanelTabKind {
 }
 
 class RightPanelTab extends Equatable {
+  static const planIdConst = 'plan';
+  static const ticketIdConst = 'ticket';
   static const contextId = 'context';
 
   final String id;
   final RightPanelTabKind kind;
   final bool pinned;
+  final int? planId;
+  final String? ticketId;
   final String? rootPath;
   final String? projectName;
   final List<GitDiffTarget> diffTargets;
@@ -47,6 +53,8 @@ class RightPanelTab extends Equatable {
     required this.id,
     required this.kind,
     this.pinned = false,
+    this.planId,
+    this.ticketId,
     this.rootPath,
     this.projectName,
     this.diffTargets = const [],
@@ -67,13 +75,29 @@ class RightPanelTab extends Equatable {
     this.ordinal = 0,
   });
 
-  factory RightPanelTab.context() => const RightPanelTab(
-    id: contextId,
-    kind: RightPanelTabKind.context,
-    pinned: true,
+  bool get isContextual =>
+      kind == RightPanelTabKind.plan || kind == RightPanelTabKind.ticket;
+
+  factory RightPanelTab.plan(int planId) => RightPanelTab(
+    id: planIdConst,
+    kind: RightPanelTabKind.plan,
+    planId: planId,
   );
 
+  factory RightPanelTab.ticket(String ticketId) => RightPanelTab(
+    id: ticketIdConst,
+    kind: RightPanelTabKind.ticket,
+    ticketId: ticketId,
+  );
+
+  factory RightPanelTab.context() =>
+      const RightPanelTab(id: contextId, kind: RightPanelTabKind.context);
+
   RightPanelTab copyWith({
+    int? planId,
+    bool clearPlanId = false,
+    String? ticketId,
+    bool clearTicketId = false,
     String? rootPath,
     String? projectName,
     List<GitDiffTarget>? diffTargets,
@@ -107,6 +131,8 @@ class RightPanelTab extends Equatable {
       id: id,
       kind: kind,
       pinned: pinned,
+      planId: clearPlanId ? null : (planId ?? this.planId),
+      ticketId: clearTicketId ? null : (ticketId ?? this.ticketId),
       rootPath: rootPath ?? this.rootPath,
       projectName: projectName ?? this.projectName,
       diffTargets: diffTargets ?? this.diffTargets,
@@ -145,6 +171,8 @@ class RightPanelTab extends Equatable {
     id,
     kind,
     pinned,
+    planId,
+    ticketId,
     rootPath,
     projectName,
     diffTargets,
@@ -170,17 +198,16 @@ class RightDockState extends Equatable {
   static const int maxDynamicTabs = 8;
   static const int maxTerminalTabs = 4;
 
-  /// Invariant: `tabs.first` is always the pinned Active Context tab.
   final List<RightPanelTab> tabs;
   final String activeTabId;
 
-  RightDockState({List<RightPanelTab>? tabs, String? activeTabId})
-    : tabs = tabs ?? [RightPanelTab.context()],
-      activeTabId = activeTabId ?? RightPanelTab.contextId;
+  const RightDockState({this.tabs = const [], this.activeTabId = ''});
 
-  factory RightDockState.initial() => RightDockState();
+  factory RightDockState.initial() => const RightDockState();
 
-  int get dynamicTabCount => tabs.length - 1;
+  bool get isEmpty => tabs.isEmpty;
+
+  int get dynamicTabCount => tabs.where((t) => !t.isContextual).length;
 
   int get terminalTabCount =>
       tabs.where((t) => t.kind == RightPanelTabKind.terminal).length;
@@ -189,15 +216,23 @@ class RightDockState extends Equatable {
 
   bool get canAddDiffTab => dynamicTabCount < maxDynamicTabs;
 
+  bool get canAddContextTab => tabById(RightPanelTab.contextId) == null;
+
   bool get canAddTerminalTab =>
       dynamicTabCount < maxDynamicTabs && terminalTabCount < maxTerminalTabs;
 
   bool get canAddPreviewTab => dynamicTabCount < maxDynamicTabs;
 
-  RightPanelTab get activeTab =>
-      tabs.firstWhere((t) => t.id == activeTabId, orElse: () => tabs.first);
+  RightPanelTab? get activeTab {
+    if (tabs.isEmpty) return null;
+    for (final t in tabs) {
+      if (t.id == activeTabId) return t;
+    }
+    return tabs.first;
+  }
 
   int get activeIndex {
+    if (tabs.isEmpty) return 0;
     final idx = tabs.indexWhere((t) => t.id == activeTabId);
     return idx < 0 ? 0 : idx;
   }
@@ -495,9 +530,17 @@ Map<String, ({String title, String tooltip})> resolveRightPanelTabLabels(
     );
   }
 
-  // --- active context ---
+  // --- contextual & active context ---
   for (final tab in tabs) {
-    if (tab.kind == RightPanelTabKind.context) {
+    if (tab.kind == RightPanelTabKind.plan) {
+      result[tab.id] = (title: '计划产出', tooltip: '计划产出与任务（核心产物、步骤报告与任务列表）');
+    } else if (tab.kind == RightPanelTabKind.ticket) {
+      final tid = tab.ticketId?.trim();
+      result[tab.id] = (
+        title: (tid != null && tid.isNotEmpty) ? tid : '工单详情',
+        tooltip: (tid != null && tid.isNotEmpty) ? '工单详情 · $tid' : '工单详情',
+      );
+    } else if (tab.kind == RightPanelTabKind.context) {
       result[tab.id] = (title: '当前上下文', tooltip: '当前上下文（Token 水位与会话上下文）');
     }
   }
@@ -516,6 +559,7 @@ class RightDockCubit extends Cubit<RightDockState> {
   int _nextFilesOrdinal = 1;
   int _nextDiffOrdinal = 1;
   int _nextPreviewOrdinal = 1;
+  int? _lastSyncedPlanId;
 
   RightDockCubit({
     required ConnectionSessionPort connection,
@@ -530,8 +574,9 @@ class RightDockCubit extends Cubit<RightDockState> {
   }
 
   void _handleConnectionReset() {
-    final closed = state.tabs.where((t) => !t.pinned).toList();
-    if (closed.isEmpty && state.activeTabId == RightPanelTab.contextId) {
+    final closed = state.tabs.toList();
+    _lastSyncedPlanId = null;
+    if (closed.isEmpty && state.activeTabId.isEmpty) {
       return;
     }
     emit(RightDockState.initial());
@@ -549,9 +594,144 @@ class RightDockCubit extends Cubit<RightDockState> {
     emit(state.copyWith(activeTabId: id));
   }
 
-  void selectContext() {
-    if (state.activeTabId == RightPanelTab.contextId) return;
-    emit(state.copyWith(activeTabId: RightPanelTab.contextId));
+  /// Ensures the on-demand Active Context tab exists and activates it.
+  RightPanelTab openContextTab() {
+    final existing = state.tabById(RightPanelTab.contextId);
+    if (existing != null) {
+      if (state.activeTabId != existing.id) {
+        emit(state.copyWith(activeTabId: existing.id));
+      }
+      return existing;
+    }
+    final tab = RightPanelTab.context();
+    final insertAt = state.tabs.indexWhere((t) => !t.isContextual);
+    final nextTabs = [...state.tabs];
+    if (insertAt < 0) {
+      nextTabs.add(tab);
+    } else {
+      nextTabs.insert(insertAt, tab);
+    }
+    emit(state.copyWith(tabs: nextTabs, activeTabId: tab.id));
+    return tab;
+  }
+
+  void selectContext() => openContextTab();
+
+  /// Synchronizes the contextual `计划产出与任务` tab with the active plan
+  /// detail view. Entering a plan (or switching to another plan) opens and
+  /// activates the tab; leaving plan detail removes it.
+  void syncPlanContext({required int? planId}) {
+    if (planId == null) {
+      _lastSyncedPlanId = null;
+      final existing = state.tabById(RightPanelTab.planIdConst);
+      if (existing == null) return;
+      _removeTabWithoutCallback(RightPanelTab.planIdConst);
+      return;
+    }
+
+    final changedPlan = _lastSyncedPlanId != planId;
+    _lastSyncedPlanId = planId;
+    final existing = state.tabById(RightPanelTab.planIdConst);
+    if (existing != null) {
+      if (existing.planId == planId && !changedPlan) return;
+      final updated = existing.copyWith(planId: planId);
+      final nextTabs = [
+        for (final t in state.tabs)
+          if (t.id == updated.id) updated else t,
+      ];
+      emit(
+        state.copyWith(
+          tabs: nextTabs,
+          activeTabId: changedPlan ? updated.id : state.activeTabId,
+        ),
+      );
+      return;
+    }
+    if (!changedPlan) return;
+    openPlanTab(planId: planId, activate: true);
+  }
+
+  RightPanelTab openPlanTab({required int planId, bool activate = true}) {
+    final existing = state.tabById(RightPanelTab.planIdConst);
+    if (existing != null) {
+      final updated = existing.copyWith(planId: planId);
+      emit(
+        state.copyWith(
+          tabs: [
+            for (final t in state.tabs)
+              if (t.id == updated.id) updated else t,
+          ],
+          activeTabId: activate ? updated.id : state.activeTabId,
+        ),
+      );
+      return updated;
+    }
+    final tab = RightPanelTab.plan(planId);
+    final nextTabs = [tab, ...state.tabs];
+    emit(
+      state.copyWith(
+        tabs: nextTabs,
+        activeTabId: activate || state.activeTabId.isEmpty
+            ? tab.id
+            : state.activeTabId,
+      ),
+    );
+    return tab;
+  }
+
+  RightPanelTab openTicketTab(String ticketId, {bool activate = true}) {
+    final trimmed = ticketId.trim();
+    final existing = state.tabById(RightPanelTab.ticketIdConst);
+    if (existing != null) {
+      final updated = existing.copyWith(ticketId: trimmed);
+      emit(
+        state.copyWith(
+          tabs: [
+            for (final t in state.tabs)
+              if (t.id == updated.id) updated else t,
+          ],
+          activeTabId: activate ? updated.id : state.activeTabId,
+        ),
+      );
+      return updated;
+    }
+    final tab = RightPanelTab.ticket(trimmed);
+    final planIdx = state.tabs.indexWhere(
+      (t) => t.kind == RightPanelTabKind.plan,
+    );
+    final nextTabs = [...state.tabs];
+    nextTabs.insert(planIdx >= 0 ? planIdx + 1 : 0, tab);
+    emit(
+      state.copyWith(
+        tabs: nextTabs,
+        activeTabId: activate || state.activeTabId.isEmpty
+            ? tab.id
+            : state.activeTabId,
+      ),
+    );
+    return tab;
+  }
+
+  void closeTicketTab() {
+    if (state.tabById(RightPanelTab.ticketIdConst) == null) return;
+    _removeTabWithoutCallback(RightPanelTab.ticketIdConst);
+  }
+
+  void _removeTabWithoutCallback(String id) {
+    final index = state.tabs.indexWhere((t) => t.id == id);
+    if (index < 0) return;
+    final nextTabs = state.tabs.where((t) => t.id != id).toList();
+    var nextActive = state.activeTabId;
+    if (state.activeTabId == id) {
+      if (nextTabs.isEmpty) {
+        nextActive = '';
+      } else if (index < nextTabs.length) {
+        nextActive = nextTabs[index].id;
+      } else {
+        nextActive = nextTabs.last.id;
+      }
+    }
+    emit(state.copyWith(tabs: nextTabs, activeTabId: nextActive));
   }
 
   RightPanelTab? openFilesTab({String? rootPath, String? projectName}) {
@@ -931,12 +1111,12 @@ class RightDockCubit extends Cubit<RightDockState> {
     final nextTabs = state.tabs.where((t) => t.id != id).toList();
     var nextActive = state.activeTabId;
     if (state.activeTabId == id) {
-      if (index < nextTabs.length) {
+      if (nextTabs.isEmpty) {
+        nextActive = '';
+      } else if (index < nextTabs.length) {
         nextActive = nextTabs[index].id;
-      } else if (nextTabs.length > 1) {
-        nextActive = nextTabs.last.id;
       } else {
-        nextActive = RightPanelTab.contextId;
+        nextActive = nextTabs.last.id;
       }
     }
     emit(state.copyWith(tabs: nextTabs, activeTabId: nextActive));

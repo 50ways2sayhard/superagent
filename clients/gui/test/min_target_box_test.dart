@@ -1672,6 +1672,7 @@ void main() {
           parent: path == '/tmp/demo/sub' ? '/tmp/demo' : '/tmp',
           entries: const [],
         );
+        ctx.dock.openContextTab();
         ctx.dock.openFilesTab(rootPath: '/tmp/demo/sub', projectName: 'demo');
         ctx.layout.openInspector(sizeClass: WindowSizeClass.expanded);
         await tester.pumpAndSettle();

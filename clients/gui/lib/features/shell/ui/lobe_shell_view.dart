@@ -342,11 +342,6 @@ class _LobeShellViewState extends State<LobeShellView> {
     TicketSummary ticket,
   ) async {
     _closeQuickSearch(restoreFocus: false);
-    final cubit = context.read<ShellLayoutCubit>();
-    if (cubit.state.section != NavSection.work) {
-      final proceed = await confirmDiscardBeforeGovernanceNavigation(context);
-      if (!proceed || !mounted || !context.mounted) return;
-    }
     openTicketInRightPanel(context, ticket.id);
   }
 
@@ -682,118 +677,128 @@ class _LobeShellViewState extends State<LobeShellView> {
                     );
                   },
                   child: GovernanceEditorGuardHost(
-                    child: DesktopNotificationCoordinator(
-                      onBeforeNavigate: () =>
-                          _closeQuickSearch(restoreFocus: false),
-                      child: TicketActionOutcomeListener(
-                        child: Builder(
-                          builder: (toastCtx) => _ShellShortcutsScope(
-                            terminalFocused: _terminalFocused,
-                            rightInspectorOpen: viewport.rightDockVisible,
-                            quickSearchOpen: _quickSearchOpen,
-                            sizeClass: sizeClass,
-                            onFocusSearch: () => _openQuickSearch(toastCtx),
-                            onToggleSidebar: () =>
-                                _handleFoldShortcut(toastCtx),
-                            onToggleRightDock: () => _toggleRightDock(toastCtx),
-                            onNewTerminalTab: () =>
-                                _openNewTerminalTab(toastCtx),
-                            onFocusComposer: () => _focusMainComposer(toastCtx),
-                            onToggleShortcutsHelp: () =>
-                                _toggleShortcutsDialog(toastCtx),
-                            child: FocusScope(
-                              node: _shellFocusScopeNode,
-                              autofocus: true,
-                              child: ModalOverlayShell(
-                                active: _quickSearchOpen,
-                                debugLabel: 'shell.quickSearch',
-                                scrimKey: const Key('shell.quickSearch.scrim'),
-                                restoreFocusOnClose:
-                                    _quickSearchRestoreFocusOnClose,
-                                onDismiss: _closeQuickSearch,
-                                overlay: Builder(
-                                  builder: (paletteCtx) {
-                                    final isAdmin = paletteCtx
-                                        .select<ConnectionBloc?, bool>(
-                                          (b) => b?.state.user?.admin == true,
-                                        );
-                                    final canAddTerminal = paletteCtx
-                                        .select<RightDockCubit?, bool>(
-                                          (c) =>
-                                              c?.state.canAddTerminalTab ??
-                                              false,
-                                        );
-                                    return QuickSearchOverlay(
-                                      onDismiss: _closeQuickSearch,
-                                      commands: defaultShellQuickSearchCommands(
-                                        isMacOs: isMacOsShortcutPlatform(
-                                          paletteCtx,
-                                        ),
-                                        canCreateTerminal:
-                                            kTerminalNativeSupported &&
-                                            isAdmin &&
-                                            canAddTerminal,
-                                      ),
-                                      onExecuteCommand: (cmd) =>
-                                          _handleExecuteQuickSearchCommand(
-                                            toastCtx,
-                                            cmd,
-                                          ),
-                                      onSelectTicket: (t) =>
-                                          _handleQuickSearchSelectTicket(
-                                            toastCtx,
-                                            t,
-                                          ),
-                                      onSelectPlan: (p) =>
-                                          _handleQuickSearchSelectPlan(
-                                            toastCtx,
-                                            p,
-                                          ),
-                                      onSelectDeliverable: (d) =>
-                                          _handleQuickSearchSelectDeliverable(
-                                            toastCtx,
-                                            d,
-                                          ),
-                                      onApplyToWorkSearch: (q) =>
-                                          _handleQuickSearchApplyToWork(
-                                            toastCtx,
-                                            q,
-                                          ),
-                                    );
-                                  },
-                                ),
-                                child: FScaffold(
-                                  childPad: false,
-                                  footer: sizeClass == WindowSizeClass.compact
-                                      ? _CompactBottomNav(
-                                          section: layout.section,
-                                        )
-                                      : null,
-                                  child: Column(
-                                    children: [
-                                      const _ScopedShellBannerHost(),
-                                      Expanded(
-                                        child: ColoredBox(
-                                          color: context.visualTokens.canvas,
-                                          child: switch (sizeClass) {
-                                            WindowSizeClass.expanded ||
-                                            WindowSizeClass.medium =>
-                                              _buildDesktopOrMediumLayout(
-                                                toastCtx,
-                                                layout,
-                                                viewport: viewport,
-                                                maxWidth: constraints.maxWidth,
+                    child: _RightDockContextSync(
+                      sizeClass: sizeClass,
+                      child: DesktopNotificationCoordinator(
+                        onBeforeNavigate: () =>
+                            _closeQuickSearch(restoreFocus: false),
+                        child: TicketActionOutcomeListener(
+                          child: Builder(
+                            builder: (toastCtx) => _ShellShortcutsScope(
+                              terminalFocused: _terminalFocused,
+                              rightInspectorOpen: viewport.rightDockVisible,
+                              quickSearchOpen: _quickSearchOpen,
+                              sizeClass: sizeClass,
+                              onFocusSearch: () => _openQuickSearch(toastCtx),
+                              onToggleSidebar: () =>
+                                  _handleFoldShortcut(toastCtx),
+                              onToggleRightDock: () =>
+                                  _toggleRightDock(toastCtx),
+                              onNewTerminalTab: () =>
+                                  _openNewTerminalTab(toastCtx),
+                              onFocusComposer: () =>
+                                  _focusMainComposer(toastCtx),
+                              onToggleShortcutsHelp: () =>
+                                  _toggleShortcutsDialog(toastCtx),
+                              child: FocusScope(
+                                node: _shellFocusScopeNode,
+                                autofocus: true,
+                                child: ModalOverlayShell(
+                                  active: _quickSearchOpen,
+                                  debugLabel: 'shell.quickSearch',
+                                  scrimKey: const Key(
+                                    'shell.quickSearch.scrim',
+                                  ),
+                                  restoreFocusOnClose:
+                                      _quickSearchRestoreFocusOnClose,
+                                  onDismiss: _closeQuickSearch,
+                                  overlay: Builder(
+                                    builder: (paletteCtx) {
+                                      final isAdmin = paletteCtx
+                                          .select<ConnectionBloc?, bool>(
+                                            (b) => b?.state.user?.admin == true,
+                                          );
+                                      final canAddTerminal = paletteCtx
+                                          .select<RightDockCubit?, bool>(
+                                            (c) =>
+                                                c?.state.canAddTerminalTab ??
+                                                false,
+                                          );
+                                      return QuickSearchOverlay(
+                                        onDismiss: _closeQuickSearch,
+                                        commands:
+                                            defaultShellQuickSearchCommands(
+                                              isMacOs: isMacOsShortcutPlatform(
+                                                paletteCtx,
                                               ),
-                                            WindowSizeClass.compact =>
-                                              _buildCompactLayout(
-                                                toastCtx,
-                                                layout,
-                                                maxWidth: constraints.maxWidth,
-                                              ),
-                                          },
+                                              canCreateTerminal:
+                                                  kTerminalNativeSupported &&
+                                                  isAdmin &&
+                                                  canAddTerminal,
+                                            ),
+                                        onExecuteCommand: (cmd) =>
+                                            _handleExecuteQuickSearchCommand(
+                                              toastCtx,
+                                              cmd,
+                                            ),
+                                        onSelectTicket: (t) =>
+                                            _handleQuickSearchSelectTicket(
+                                              toastCtx,
+                                              t,
+                                            ),
+                                        onSelectPlan: (p) =>
+                                            _handleQuickSearchSelectPlan(
+                                              toastCtx,
+                                              p,
+                                            ),
+                                        onSelectDeliverable: (d) =>
+                                            _handleQuickSearchSelectDeliverable(
+                                              toastCtx,
+                                              d,
+                                            ),
+                                        onApplyToWorkSearch: (q) =>
+                                            _handleQuickSearchApplyToWork(
+                                              toastCtx,
+                                              q,
+                                            ),
+                                      );
+                                    },
+                                  ),
+                                  child: FScaffold(
+                                    childPad: false,
+                                    footer: sizeClass == WindowSizeClass.compact
+                                        ? _CompactBottomNav(
+                                            section: layout.section,
+                                          )
+                                        : null,
+                                    child: Column(
+                                      children: [
+                                        const _ScopedShellBannerHost(),
+                                        Expanded(
+                                          child: ColoredBox(
+                                            color: context.visualTokens.canvas,
+                                            child: switch (sizeClass) {
+                                              WindowSizeClass.expanded ||
+                                              WindowSizeClass.medium =>
+                                                _buildDesktopOrMediumLayout(
+                                                  toastCtx,
+                                                  layout,
+                                                  viewport: viewport,
+                                                  maxWidth:
+                                                      constraints.maxWidth,
+                                                ),
+                                              WindowSizeClass.compact =>
+                                                _buildCompactLayout(
+                                                  toastCtx,
+                                                  layout,
+                                                  maxWidth:
+                                                      constraints.maxWidth,
+                                                ),
+                                            },
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -848,13 +853,15 @@ class _LobeShellViewState extends State<LobeShellView> {
         child: Builder(
           builder: (context) {
             final activeKind = context
-                .select<RightDockCubit?, RightPanelTabKind>(
-                  (c) => c?.state.activeTab.kind ?? RightPanelTabKind.context,
+                .select<RightDockCubit?, RightPanelTabKind?>(
+                  (c) => c?.state.activeTab?.kind,
                 );
             final overlayWidth = sizeClass == WindowSizeClass.medium
-                ? (activeKind == RightPanelTabKind.context
+                ? (activeKind == null ||
+                          activeKind == RightPanelTabKind.context ||
+                          activeKind == RightPanelTabKind.plan
                       ? ShellLayoutState.defaultRightInspectorWidth
-                      : (maxWidth * 0.88).clamp(320.0, 680.0))
+                      : (maxWidth * 0.88).clamp(360.0, 680.0))
                 : viewport.rightDockWidth;
             return wrapFocusTrap(
               SizedBox(
@@ -1388,7 +1395,7 @@ class _ShellShortcutsScopeState extends State<_ShellShortcutsScope> {
   @override
   Widget build(BuildContext context) {
     final isTerminalTab = context.select<RightDockCubit?, bool>(
-      (c) => c?.state.activeTab.kind == RightPanelTabKind.terminal,
+      (c) => c?.state.activeTab?.kind == RightPanelTabKind.terminal,
     );
     // When a terminal tab is active in the right dock, single-modifier Ctrl+*
     // keystrokes must reach the shell (Ctrl+C/Ctrl+K/etc.), so those bindings
@@ -2016,5 +2023,144 @@ class _PaneResizeHandleState extends State<_PaneResizeHandle> {
         ),
       ),
     );
+  }
+}
+
+/// Keeps the unified [RightDockCubit] contextual tabs (`plan` and `ticket`) in
+/// sync with active navigation, selected plan, and open ticket state.
+class _RightDockContextSync extends StatefulWidget {
+  final WindowSizeClass sizeClass;
+  final Widget child;
+
+  const _RightDockContextSync({required this.sizeClass, required this.child});
+
+  @override
+  State<_RightDockContextSync> createState() => _RightDockContextSyncState();
+}
+
+class _RightDockContextSyncState extends State<_RightDockContextSync> {
+  int? _lastSyncedPlanId;
+  String? _lastSyncedTicketId;
+  bool _hadTicketTab = false;
+
+  int? _computeActivePlanId(BuildContext context) {
+    final layout = context.read<ShellLayoutCubit?>()?.state;
+    if (layout?.section != NavSection.work ||
+        layout?.boardViewMode != 'plans') {
+      return null;
+    }
+    final plans = context.read<PlansBloc?>()?.state;
+    if (plans?.selectedPlanId == null || plans?.detail == null) return null;
+    return plans!.detail!.id;
+  }
+
+  void _syncPlan({bool allowAutoOpen = true}) {
+    if (!mounted) return;
+    final dockCubit = context.read<RightDockCubit?>();
+    if (dockCubit == null) return;
+    final nextPlanId = _computeActivePlanId(context);
+    if (nextPlanId == _lastSyncedPlanId) return;
+    final prevPlanId = _lastSyncedPlanId;
+    _lastSyncedPlanId = nextPlanId;
+    dockCubit.syncPlanContext(planId: nextPlanId);
+    if (allowAutoOpen &&
+        nextPlanId != null &&
+        prevPlanId != nextPlanId &&
+        widget.sizeClass == WindowSizeClass.expanded) {
+      final layoutCubit = context.read<ShellLayoutCubit?>();
+      if (layoutCubit != null && !layoutCubit.state.rightInspectorOpen) {
+        layoutCubit.openInspector(sizeClass: widget.sizeClass);
+      }
+    }
+  }
+
+  void _syncTicket() {
+    if (!mounted) return;
+    final dockCubit = context.read<RightDockCubit?>();
+    final detailBloc = context.read<TicketDetailBloc?>();
+    if (dockCubit == null || detailBloc == null) return;
+    final nextTicketId = detailBloc.state.openTicketId;
+    if (nextTicketId == _lastSyncedTicketId) return;
+    _lastSyncedTicketId = nextTicketId;
+    if (nextTicketId == null) {
+      dockCubit.closeTicketTab();
+      return;
+    }
+    dockCubit.openTicketTab(nextTicketId, activate: true);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _hadTicketTab =
+          context.read<RightDockCubit?>()?.state.tabById(
+            RightPanelTab.ticketIdConst,
+          ) !=
+          null;
+      _syncPlan(allowAutoOpen: false);
+      _syncTicket();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPlans = context.read<PlansBloc?>() != null;
+    final hasDetail = context.read<TicketDetailBloc?>() != null;
+    final hasDock = context.read<RightDockCubit?>() != null;
+    final hasLayout = context.read<ShellLayoutCubit?>() != null;
+
+    Widget current = widget.child;
+    if (hasDock && hasDetail) {
+      current = BlocListener<RightDockCubit, RightDockState>(
+        listenWhen: (prev, next) {
+          final prevHas = prev.tabById(RightPanelTab.ticketIdConst) != null;
+          final nextHas = next.tabById(RightPanelTab.ticketIdConst) != null;
+          return prevHas != nextHas;
+        },
+        listener: (ctx, dock) {
+          final nextHas = dock.tabById(RightPanelTab.ticketIdConst) != null;
+          final closedByUser = _hadTicketTab && !nextHas;
+          _hadTicketTab = nextHas;
+          if (closedByUser) {
+            final detailBloc = ctx.read<TicketDetailBloc>();
+            if (detailBloc.state.openTicketId != null) {
+              detailBloc.add(const TicketPanelClosed());
+            }
+            if (widget.sizeClass == WindowSizeClass.compact && dock.isEmpty) {
+              ctx.read<ShellLayoutCubit?>()?.closeOverlayInspector();
+            }
+          }
+        },
+        child: current,
+      );
+    }
+    if (hasDetail && hasDock) {
+      current = BlocListener<TicketDetailBloc, TicketDetailState>(
+        listenWhen: (prev, next) => prev.openTicketId != next.openTicketId,
+        listener: (_, _) => _syncTicket(),
+        child: current,
+      );
+    }
+    if (hasPlans && hasDock) {
+      current = BlocListener<PlansBloc, PlansState>(
+        listenWhen: (prev, next) =>
+            prev.selectedPlanId != next.selectedPlanId ||
+            prev.detail?.id != next.detail?.id,
+        listener: (_, _) => _syncPlan(),
+        child: current,
+      );
+    }
+    if (hasLayout && hasDock) {
+      current = BlocListener<ShellLayoutCubit, ShellLayoutState>(
+        listenWhen: (prev, next) =>
+            prev.section != next.section ||
+            prev.boardViewMode != next.boardViewMode,
+        listener: (_, _) => _syncPlan(),
+        child: current,
+      );
+    }
+    return current;
   }
 }

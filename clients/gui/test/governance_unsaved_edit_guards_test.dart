@@ -2497,29 +2497,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Discard dialog must appear; cancelling stays on cron with edits intact.
-        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
-        expect(layout.state.section, NavSection.cron);
-        await tester.tap(find.byKey(const Key('shell.confirmDialog.cancel')));
-        await tester.pumpAndSettle();
+        // Opening a ticket from QuickSearch stays on cron in the unified Right
+        // Dock so unsaved cron edits are preserved without a discard prompt.
+        expect(find.byKey(const Key('shell.confirmDialog')), findsNothing);
         expect(layout.state.section, NavSection.cron);
         expect(find.text('Unsaved cron prompt'), findsOneWidget);
-
-        // Re-open QuickSearch, select ticket T-101, and confirm discard -> switches to work.
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('shell.quickSearch.item.ticket.T-101')),
+        expect(
+          find.byKey(const Key('shell.rightDock.tab.ticket')),
+          findsOneWidget,
         );
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
-
-        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(layout.state.section, NavSection.work);
       },
     );
 

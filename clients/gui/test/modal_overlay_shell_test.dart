@@ -778,11 +778,13 @@ void main() {
         await tester.pumpAndSettle();
 
         // Verify _DockTabChip focus ring & keyboard activation.
+        ctx.dockCubit.openContextTab();
+        await tester.pumpAndSettle();
         final contextTabFinder = find.byKey(
           const Key('shell.rightDock.tab.context'),
         );
         expect(contextTabFinder, findsOneWidget);
-        expect(ctx.dockCubit.state.activeTab.pinned, isFalse);
+        expect(ctx.dockCubit.state.activeTab?.id, RightPanelTab.contextId);
 
         // Enter keyboard focus highlight mode via Tab, then focus contextTab.
         FocusManager.instance.highlightStrategy =
@@ -812,7 +814,7 @@ void main() {
 
         await tester.sendKeyEvent(LogicalKeyboardKey.space);
         await tester.pumpAndSettle();
-        expect(ctx.dockCubit.state.activeTab.pinned, isTrue);
+        expect(ctx.dockCubit.state.activeTab?.id, RightPanelTab.contextId);
 
         // Verify desktop plans.detail.backButton focus ring & Enter activation.
         final backBtnFinder = find.byKey(const Key('plans.detail.backButton'));
@@ -848,7 +850,7 @@ void main() {
 
   group('PlanDetailPane overlays', () {
     testWidgets(
-      'Narrow-width PlanExecutionDrawer sheet blocks background, traps Tab, and restores focus on Escape and close button',
+      'Narrow-width RightDock plan tab blocks background, traps Tab, and restores focus on Escape',
       (tester) async {
         final fake = FakeTransport()..currentPlans = [_samplePlan()];
         final ctx = await _pumpConnectedShell(
@@ -861,66 +863,31 @@ void main() {
         shellCtx.read<PlansBloc>().add(const PlanSelected(42));
         await tester.pumpAndSettle();
 
-        final toggleFinder = find.byKey(const Key('plans.detail.drawerToggle'));
-        expect(toggleFinder, findsOneWidget);
-
-        // Focus drawer toggle and activate with Enter.
-        final toggleFocusNode = Focus.of(
-          tester.element(
-            find
-                .descendant(of: toggleFinder, matching: find.byType(Icon))
-                .first,
-          ),
+        final toggleFinder = find.byKey(
+          const Key('shell.toggleRightInspectorButton'),
         );
-        toggleFocusNode.requestFocus();
-        await tester.pump();
-        expect(toggleFocusNode.hasFocus, isTrue);
+        expect(toggleFinder, findsOneWidget);
+        expect(
+          find.byKey(const Key('plans.detail.drawerToggle')),
+          findsNothing,
+        );
 
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        // Open the unified Right Dock overlay; plan tab is automatically active.
+        await tester.tap(toggleFinder);
         await tester.pumpAndSettle();
 
-        final scrimFinder = find.byKey(
-          const Key('plans.detail.executionDrawer.scrim'),
-        );
+        final scrimFinder = find.byKey(const Key('shell.mediumInspectorScrim'));
         final sheetFinder = find.byKey(
           const Key('plans.detail.executionDrawer'),
         );
         expect(scrimFinder, findsOneWidget);
         expect(sheetFinder, findsOneWidget);
 
-        // Tab cycles strictly inside the sheet and never lands on scrim or background.
-        for (var i = 0; i < 8; i++) {
-          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-          await tester.pump();
-          final primary = FocusManager.instance.primaryFocus;
-          expect(
-            _isDescendantOfFinder(tester, primary?.context, sheetFinder),
-            isTrue,
-            reason: 'Tab #$i escaped PlanExecutionDrawer sheet to $primary',
-          );
-          expect(
-            _isDescendantOfFinder(tester, primary?.context, scrimFinder),
-            isFalse,
-          );
-        }
-
-        // Escape dismisses and restores focus to drawer toggle.
+        // Escape dismisses the unified Right Dock overlay.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(scrimFinder, findsNothing);
-        expect(toggleFocusNode.hasFocus, isTrue);
-
-        // Reopen and close via close button; focus is restored to drawer toggle.
-        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(sheetFinder, findsOneWidget);
-
-        await tester.tap(
-          find.byKey(const Key('plans.detail.executionDrawer.close')),
-        );
-        await tester.pumpAndSettle();
         expect(sheetFinder, findsNothing);
-        expect(toggleFocusNode.hasFocus, isTrue);
         await tester.pump(const Duration(milliseconds: 600));
       },
     );

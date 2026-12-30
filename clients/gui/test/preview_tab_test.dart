@@ -260,8 +260,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(dock.state.activeTab.kind, RightPanelTabKind.preview);
-    expect(dock.state.activeTab.previewUrl, 'http://localhost:3000/checkout');
+    expect(dock.state.activeTab?.kind, RightPanelTabKind.preview);
+    expect(dock.state.activeTab?.previewUrl, 'http://localhost:3000/checkout');
     expect(transport.calls, isNotNull);
   });
 }

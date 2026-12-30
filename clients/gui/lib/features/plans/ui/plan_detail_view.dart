@@ -30,17 +30,13 @@ import '../../conversation/ui/activity_widgets.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
 import 'plan_accept_hooks_dialog.dart';
 import 'plan_conversation_tab.dart';
-import 'plan_execution_drawer.dart';
+import 'plan_execution_drawer.dart' show resolvePlanArtifactForDialog;
 import 'plan_hooks_panel.dart';
 import 'plan_metadata_strip.dart';
 import 'plan_steps_graph.dart';
 import 'plan_timeline_view.dart';
 
 enum _PlanDetailMode { execute, blueprint }
-
-/// Minimum center-pane width required to dock `PlanExecutionDrawer` (272px)
-/// inline beside the conversation stream without cramping conversation reading.
-const double _kInlineDrawerPaneBreakpoint = 940.0;
 
 class PlanDetailPane extends StatefulWidget {
   final PlanDetailPaneData data;
@@ -83,21 +79,12 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   late _PlanDetailMode _mode;
   String? _selectedStepKey;
   bool _metaExpanded = false;
-  bool? _drawerOpenOverride;
-  bool _drawerRestoreFocusOnClose = true;
   bool _hooksExpanded = false;
   bool _timelineExpanded = false;
   final ScrollController _blueprintScrollController = ScrollController();
   final GlobalKey _hooksSectionKey = GlobalKey();
   int _hooksScrollRequestId = 0;
   Timer? _hooksScrollFollowupTimer;
-
-  void _closeDrawer({bool restoreFocus = true}) {
-    setState(() {
-      _drawerRestoreFocusOnClose = restoreFocus;
-      _drawerOpenOverride = false;
-    });
-  }
 
   static bool _hasCompletionSummary(PlanDetailView plan) =>
       plan.status == PlanStatus.pendingAcceptance ||
@@ -129,7 +116,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
       _cancelPendingHooksScroll();
       _selectedStepKey = null;
       _metaExpanded = false;
-      _drawerOpenOverride = null;
       _hooksExpanded = false;
       _timelineExpanded = false;
       _mode = _leadsWithSummary(nextPlan)
@@ -318,9 +304,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
         final availableWidth = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
-        final isWideInlineDrawer =
-            availableWidth >= _kInlineDrawerPaneBreakpoint;
-        final drawerOpen = _drawerOpenOverride ?? isWideInlineDrawer;
         final visibleInlineRoles = availableWidth >= 680.0
             ? inlineRoles.take(2).toList()
             : const <String>[];
@@ -537,33 +520,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                                 ),
                               ),
                             ),
-                            if (_mode == _PlanDetailMode.execute) ...[
-                              const SizedBox(width: 6),
-                              AppTooltip(
-                                message: drawerOpen ? '收起计划产出与任务' : '展开计划产出与任务',
-                                child: AppIconButton(
-                                  key: const Key('plans.detail.drawerToggle'),
-                                  semanticLabel: drawerOpen
-                                      ? '收起计划产出与任务'
-                                      : '展开计划产出与任务',
-                                  variant: drawerOpen
-                                      ? FButtonVariant.secondary
-                                      : FButtonVariant.ghost,
-                                  size: FButtonSizeVariant.xs,
-                                  onPress: () {
-                                    final nextOpen = !drawerOpen;
-                                    setState(() {
-                                      _drawerRestoreFocusOnClose = true;
-                                      _drawerOpenOverride = nextOpen;
-                                    });
-                                  },
-                                  child: const Icon(
-                                    FLucideIcons.panelRight,
-                                    size: 15,
-                                  ),
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
@@ -579,12 +535,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
               // Unified two-mode body
               Expanded(
                 child: switch (_mode) {
-                  _PlanDetailMode.execute => _buildExecuteMode(
-                    context,
-                    plan,
-                    isWideInlineDrawer: isWideInlineDrawer,
-                    drawerOpen: drawerOpen,
-                  ),
+                  _PlanDetailMode.execute => _buildExecuteMode(context, plan),
                   _PlanDetailMode.blueprint => _buildBlueprintMode(
                     context,
                     plan,
@@ -599,14 +550,9 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
     );
   }
 
-  Widget _buildExecuteMode(
-    BuildContext context,
-    PlanDetailView plan, {
-    required bool isWideInlineDrawer,
-    required bool drawerOpen,
-  }) {
+  Widget _buildExecuteMode(BuildContext context, PlanDetailView plan) {
     final mutating = widget.data.mutating;
-    final conversation = PlanConversationTab(
+    return PlanConversationTab(
       plan: plan,
       gov: widget.gov,
       items: widget.data.conversation,
@@ -618,63 +564,6 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
           : () => context.read<PlansBloc>().add(
               PlanExecuted(plan.id, mode: 'auto'),
             ),
-    );
-
-    if (isWideInlineDrawer) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: conversation),
-          if (drawerOpen)
-            SizedBox(
-              width: 272,
-              child: PlanExecutionDrawer(
-                plan: plan,
-                onOpenTicket: (ticketId) =>
-                    openTicketInRightPanel(context, ticketId),
-                onStartBacklogTicket: (t) =>
-                    _startSingleBacklogTicket(context, t),
-              ),
-            ),
-        ],
-      );
-    }
-
-    // Below pane breakpoint: collapse inline deliverables & tasks into a toggleable sheet.
-    return LayoutBuilder(
-      builder: (ctx, constraints) {
-        final maxWidth = constraints.maxWidth.isFinite
-            ? constraints.maxWidth
-            : 800.0;
-        final sheetWidth = math.min(300.0, math.max(240.0, maxWidth - 28.0));
-        return ModalOverlayShell(
-          active: drawerOpen,
-          debugLabel: 'plans.executionDrawer',
-          scrimKey: const Key('plans.detail.executionDrawer.scrim'),
-          restoreFocusOnClose: _drawerRestoreFocusOnClose,
-          onDismiss: _closeDrawer,
-          overlayBuilder: (context, wrapFocusTrap) => Positioned(
-            top: 0,
-            right: 0,
-            bottom: 0,
-            width: sheetWidth,
-            child: wrapFocusTrap(
-              PlanExecutionDrawer(
-                plan: plan,
-                isSheet: true,
-                onClose: _closeDrawer,
-                onOpenTicket: (ticketId) {
-                  _closeDrawer(restoreFocus: false);
-                  openTicketInRightPanel(context, ticketId);
-                },
-                onStartBacklogTicket: (t) =>
-                    _startSingleBacklogTicket(context, t),
-              ),
-            ),
-          ),
-          child: conversation,
-        );
-      },
     );
   }
 

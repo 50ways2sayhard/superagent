@@ -8,11 +8,16 @@ import 'package:forui/forui.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/platform/macos_window_chrome.dart';
+import '../../../../core/widgets/action_feedback.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
+import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
+import '../../../plans/ui/plan_execution_drawer.dart';
 import '../../../tickets/state/ticket_board_cubit.dart';
 import '../../../tickets/state/ticket_detail_bloc.dart';
+import '../../../tickets/ui/inspector/ticket_inspector_pane.dart';
+import '../../../tickets/ui/shared/ticket_actions.dart';
 import '../../state/right_dock_cubit.dart';
 import '../../state/shell_layout_cubit.dart';
 import '../../../../core/widgets/app_icon_button.dart';
@@ -27,9 +32,10 @@ import '../../../terminal/ui/terminal_tab.dart';
 import '../../../terminal/adapter/terminal_adapter.dart';
 import 'active_context_dock_tab.dart';
 
-/// Tools-only Right Dock multi-tab container: a 52px dock tab bar (pinned
-/// `当前上下文` plus dynamic files/terminal tabs) above a state-preserving
-/// `IndexedStack`.
+/// Unified single Right Dock multi-tab container: a 52px tab bar (contextual
+/// `计划产出与任务` / `工单详情` plus on-demand `当前上下文`, files, diff, and
+/// terminal tabs) above a state-preserving `IndexedStack`, or a clean launcher
+/// menu when no tabs are open.
 class RightDockPane extends StatelessWidget {
   final WindowSizeClass sizeClass;
   final void Function(String path, {String? projectName})? onInsertFileMention;
@@ -146,104 +152,117 @@ class RightDockPane extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: IndexedStack(
-              index: dock.activeIndex,
-              children: [
-                for (final tab in dock.tabs)
-                  KeyedSubtree(
-                    key: ValueKey(tab.id),
-                    child: switch (tab.kind) {
-                      RightPanelTabKind.context => const ActiveContextDockTab(),
-                      RightPanelTabKind.files => Builder(
-                        builder: (ctx) {
-                          final layout = ctx.watch<ShellLayoutCubit>().state;
-                          final conn = ctx.watch<ConnectionBloc>().state;
-                          final gov = ctx.watch<GovernanceBloc>().state;
-                          return FileBrowserTab(
-                            key: ValueKey('files-${tab.id}'),
-                            tab: tab,
-                            layout: layout,
-                            conn: conn,
-                            gov: gov,
-                            onInsertFileMention: onInsertFileMention,
-                            onQuoteFromFile: onQuoteFromFile,
-                            onOpenTerminalAtPath: (cwd, projectName) =>
-                                ctx.read<RightDockCubit>().openTerminalTab(
-                                  cwd: cwd,
-                                  projectName: projectName,
+            child: dock.isEmpty
+                ? _EmptyDockLauncher(dock: dock)
+                : IndexedStack(
+                    index: dock.activeIndex,
+                    children: [
+                      for (final tab in dock.tabs)
+                        KeyedSubtree(
+                          key: ValueKey(tab.id),
+                          child: switch (tab.kind) {
+                            RightPanelTabKind.plan => const _PlanDockTab(),
+                            RightPanelTabKind.ticket => const _TicketDockTab(),
+                            RightPanelTabKind.context =>
+                              const ActiveContextDockTab(),
+                            RightPanelTabKind.files => Builder(
+                              builder: (ctx) {
+                                final layout = ctx
+                                    .watch<ShellLayoutCubit>()
+                                    .state;
+                                final conn = ctx.watch<ConnectionBloc>().state;
+                                final gov = ctx.watch<GovernanceBloc>().state;
+                                return FileBrowserTab(
+                                  key: ValueKey('files-${tab.id}'),
+                                  tab: tab,
+                                  layout: layout,
+                                  conn: conn,
+                                  gov: gov,
+                                  onInsertFileMention: onInsertFileMention,
+                                  onQuoteFromFile: onQuoteFromFile,
+                                  onOpenTerminalAtPath: (cwd, projectName) =>
+                                      ctx
+                                          .read<RightDockCubit>()
+                                          .openTerminalTab(
+                                            cwd: cwd,
+                                            projectName: projectName,
+                                          ),
+                                );
+                              },
+                            ),
+                            RightPanelTabKind.diff => Builder(
+                              builder: (ctx) {
+                                final layout = ctx
+                                    .watch<ShellLayoutCubit>()
+                                    .state;
+                                final gov = ctx.watch<GovernanceBloc>().state;
+                                return GitDiffTab(
+                                  key: ValueKey('diff-${tab.id}'),
+                                  tab: tab,
+                                  layout: layout,
+                                  gov: gov,
+                                  onQuoteFromFile: onQuoteFromFile,
+                                  onSendReviewBatch: onSendReviewBatch,
+                                );
+                              },
+                            ),
+                            RightPanelTabKind.terminal =>
+                              BlocSelector<
+                                ShellLayoutCubit,
+                                ShellLayoutState,
+                                ({String? monoFontFamily, double monoFontSize})
+                              >(
+                                selector: (s) => (
+                                  monoFontFamily: s.monoFontFamily,
+                                  monoFontSize: s.monoFontSize,
                                 ),
-                          );
-                        },
-                      ),
-                      RightPanelTabKind.diff => Builder(
-                        builder: (ctx) {
-                          final layout = ctx.watch<ShellLayoutCubit>().state;
-                          final gov = ctx.watch<GovernanceBloc>().state;
-                          return GitDiffTab(
-                            key: ValueKey('diff-${tab.id}'),
-                            tab: tab,
-                            layout: layout,
-                            gov: gov,
-                            onQuoteFromFile: onQuoteFromFile,
-                            onSendReviewBatch: onSendReviewBatch,
-                          );
-                        },
-                      ),
-                      RightPanelTabKind.terminal =>
-                        BlocSelector<
-                          ShellLayoutCubit,
-                          ShellLayoutState,
-                          ({String? monoFontFamily, double monoFontSize})
-                        >(
-                          selector: (s) => (
-                            monoFontFamily: s.monoFontFamily,
-                            monoFontSize: s.monoFontSize,
-                          ),
-                          builder: (ctx, font) => TerminalTab(
-                            tabId: tab.id,
-                            cwd: tab.rootPath,
-                            projectName: tab.projectName,
-                            pendingCommand: tab.pendingCommand,
-                            pendingCommandSeq: tab.pendingCommandSeq,
-                            monoFontFamily: font.monoFontFamily,
-                            monoFontSize: font.monoFontSize,
-                            onTitleChanged: (title) => ctx
-                                .read<RightDockCubit?>()
-                                ?.updateTab(tab.id, oscTitle: title),
-                            onFocusChanged: onTerminalFocusChanged,
-                          ),
-                        ),
-                      RightPanelTabKind.preview =>
-                        BlocSelector<
-                          ShellLayoutCubit,
-                          ShellLayoutState,
-                          ({String? monoFontFamily, double monoFontSize})
-                        >(
-                          selector: (s) => (
-                            monoFontFamily: s.monoFontFamily,
-                            monoFontSize: s.monoFontSize,
-                          ),
-                          builder: (ctx, font) => PreviewTab(
-                            key: ValueKey('preview-${tab.id}'),
-                            tabId: tab.id,
-                            rootPath: tab.rootPath,
-                            projectName: tab.projectName,
-                            initialUrl: tab.previewUrl,
-                            openSeq: tab.openSeq,
-                            monoFontFamily: font.monoFontFamily,
-                            monoFontSize: font.monoFontSize,
-                            onOpenFile: (path, {projectName}) =>
-                                ctx.read<RightDockCubit>().openFilePreview(
-                                  path: path,
-                                  projectName: projectName,
+                                builder: (ctx, font) => TerminalTab(
+                                  tabId: tab.id,
+                                  cwd: tab.rootPath,
+                                  projectName: tab.projectName,
+                                  pendingCommand: tab.pendingCommand,
+                                  pendingCommandSeq: tab.pendingCommandSeq,
+                                  monoFontFamily: font.monoFontFamily,
+                                  monoFontSize: font.monoFontSize,
+                                  onTitleChanged: (title) => ctx
+                                      .read<RightDockCubit?>()
+                                      ?.updateTab(tab.id, oscTitle: title),
+                                  onFocusChanged: onTerminalFocusChanged,
+                                ),
+                              ),
+                            RightPanelTabKind.preview =>
+                              BlocSelector<
+                                ShellLayoutCubit,
+                                ShellLayoutState,
+                                ({String? monoFontFamily, double monoFontSize})
+                              >(
+                                selector: (s) => (
+                                  monoFontFamily: s.monoFontFamily,
+                                  monoFontSize: s.monoFontSize,
+                                ),
+                                builder: (ctx, font) => PreviewTab(
+                                  key: ValueKey('preview-${tab.id}'),
+                                  tabId: tab.id,
                                   rootPath: tab.rootPath,
+                                  projectName: tab.projectName,
+                                  initialUrl: tab.previewUrl,
+                                  openSeq: tab.openSeq,
+                                  monoFontFamily: font.monoFontFamily,
+                                  monoFontSize: font.monoFontSize,
+                                  onOpenFile: (path, {projectName}) =>
+                                      ctx
+                                          .read<RightDockCubit>()
+                                          .openFilePreview(
+                                            path: path,
+                                            projectName: projectName,
+                                            rootPath: tab.rootPath,
+                                          ),
                                 ),
-                          ),
+                              ),
+                          },
                         ),
-                    },
+                    ],
                   ),
-              ],
-            ),
           ),
         ],
       ),
@@ -251,7 +270,7 @@ class RightDockPane extends StatelessWidget {
   }
 }
 
-class _DockTabChip extends StatelessWidget {
+class _DockTabChip extends StatefulWidget {
   final RightPanelTab tab;
   final ({String title, String tooltip}) label;
   final bool active;
@@ -263,8 +282,44 @@ class _DockTabChip extends StatelessWidget {
     required this.active,
   });
 
+  @override
+  State<_DockTabChip> createState() => _DockTabChipState();
+}
+
+class _DockTabChipState extends State<_DockTabChip> {
+  RightPanelTab get tab => widget.tab;
+  ({String title, String tooltip}) get label => widget.label;
+  bool get active => widget.active;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _DockTabChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+  }
+
+  void _reveal() {
+    if (!mounted) return;
+    Scrollable.ensureVisible(
+      context,
+      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      duration: Duration.zero,
+    );
+  }
+
   IconData get _icon => switch (tab.kind) {
-    RightPanelTabKind.context => FLucideIcons.pin,
+    RightPanelTabKind.plan => FLucideIcons.listTodo,
+    RightPanelTabKind.ticket => FLucideIcons.ticket,
+    RightPanelTabKind.context => FLucideIcons.layers,
     RightPanelTabKind.files => FLucideIcons.folderTree,
     RightPanelTabKind.diff => FLucideIcons.fileDiff,
     RightPanelTabKind.terminal => FLucideIcons.terminal,
@@ -291,9 +346,12 @@ class _DockTabChip extends StatelessWidget {
     final theme = context.theme;
     final cubit = context.read<RightDockCubit>();
     final isTerminal = tab.kind == RightPanelTabKind.terminal;
-    final chipKey = tab.pinned
-        ? const Key('shell.rightDock.tab.context')
-        : Key('shell.rightDock.tab.${tab.id}');
+    final chipKey = switch (tab.kind) {
+      RightPanelTabKind.plan => const Key('shell.rightDock.tab.plan'),
+      RightPanelTabKind.ticket => const Key('shell.rightDock.tab.ticket'),
+      RightPanelTabKind.context => const Key('shell.rightDock.tab.context'),
+      _ => Key('shell.rightDock.tab.${tab.id}'),
+    };
     Widget chip = FocusableInteractiveControl(
       key: chipKey,
       button: true,
@@ -303,7 +361,7 @@ class _DockTabChip extends StatelessWidget {
       onTap: () => cubit.selectTab(tab.id),
       builder: (context, hovered, _) => Container(
         constraints: const BoxConstraints(minHeight: 32),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        padding: EdgeInsets.fromLTRB(9, 6, tab.pinned ? 9 : 4, 6),
         decoration: BoxDecoration(
           color: active
               ? context.visualTokens.active
@@ -330,7 +388,7 @@ class _DockTabChip extends StatelessWidget {
                   ),
                   const SizedBox(width: 5),
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 160),
+                    constraints: const BoxConstraints(maxWidth: 132),
                     child: Text(
                       label.title,
                       style: theme.typography.body.xs.copyWith(
@@ -347,17 +405,12 @@ class _DockTabChip extends StatelessWidget {
                 ],
               ),
             ),
-            if (isTerminal) ...[
-              const SizedBox(width: 2),
+            if (isTerminal)
               _TabRenameButton(
                 tabId: tab.id,
                 onPress: () => _renameTerminal(context),
               ),
-            ],
-            if (!tab.pinned) ...[
-              const SizedBox(width: 2),
-              _TabCloseButton(tabId: tab.id),
-            ],
+            if (!tab.pinned) _TabCloseButton(tabId: tab.id),
           ],
         ),
       ),
@@ -444,6 +497,360 @@ class _TabCloseButton extends StatelessWidget {
   }
 }
 
+class _PlanDockTab extends StatelessWidget {
+  const _PlanDockTab();
+
+  Future<void> _startBacklogTicket(
+    BuildContext context,
+    PlanDetailView plan,
+    TicketSummary ticket,
+  ) async {
+    final connBloc = context.read<ConnectionBloc>();
+    final boardCubit = context.read<TicketBoardCubit>();
+    final plansBloc = context.read<PlansBloc>();
+    final toast = ActionToastScope.maybeOf(context);
+    if (!connBloc.state.isConnected) return;
+    try {
+      await boardCubit.startBacklogTicket(ticket.id);
+      plansBloc.add(PlanSelected(plan.id));
+      toast?.showInfo('已启动任务「${ticket.displayTitle}」');
+    } catch (e) {
+      toast?.showError(formatHubError(e, fallbackPrefix: '启动任务失败'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = context.select<PlansBloc?, PlanDetailView?>(
+      (b) => b?.state.detail,
+    );
+    if (plan == null) {
+      return Center(
+        child: Text(
+          '暂无选中的计划',
+          style: context.theme.typography.body.sm.copyWith(
+            color: context.visualTokens.textTertiary,
+          ),
+        ),
+      );
+    }
+    return PlanExecutionDrawer(
+      plan: plan,
+      embeddedInDock: true,
+      onOpenTicket: (ticketId) => openTicketInRightPanel(context, ticketId),
+      onStartBacklogTicket: (ticket) =>
+          _startBacklogTicket(context, plan, ticket),
+    );
+  }
+}
+
+class _TicketDockTab extends StatelessWidget {
+  const _TicketDockTab();
+
+  @override
+  Widget build(BuildContext context) {
+    final layout = context.watch<ShellLayoutCubit>().state;
+    final gov = context.watch<GovernanceBloc>().state;
+    final detail = context.watch<TicketDetailBloc>().state;
+    final session = context.watch<MainSessionBloc>().state;
+    final isAdmin = context.select(
+      (ConnectionBloc b) => b.state.user?.admin == true,
+    );
+    if (detail.openTicketId == null && detail.ticket == null) {
+      return Center(
+        child: Text(
+          '请选择一个工单查看详情',
+          style: context.theme.typography.body.sm.copyWith(
+            color: context.visualTokens.textTertiary,
+          ),
+        ),
+      );
+    }
+    return TicketInspectorPane(
+      layout: layout,
+      gov: gov,
+      detail: detail,
+      session: session,
+      isAdmin: isAdmin,
+      showCloseButton: false,
+      onClose: () {
+        context.read<RightDockCubit?>()?.closeTicketTab();
+        context.read<TicketDetailBloc>().add(const TicketPanelClosed());
+        context.read<ShellLayoutCubit>().selectInspectorTab(InspectorTab.tasks);
+      },
+    );
+  }
+}
+
+void _openDockFiles(BuildContext actionContext) {
+  final resolved = resolveDefaultDockContext(
+    selectedTicket: actionContext.read<TicketDetailBloc>().state.ticket,
+    selectedProjectScope: actionContext
+        .read<TicketBoardCubit>()
+        .state
+        .selectedProjectScope,
+    projects: actionContext.read<GovernanceBloc>().state.projects,
+  );
+  actionContext.read<RightDockCubit>().openFilesTab(
+    rootPath: resolved.path,
+    projectName: resolved.projectName,
+  );
+}
+
+void _openDockDiff(BuildContext actionContext) {
+  final layoutState = actionContext.read<ShellLayoutCubit?>()?.state;
+  final viewingPlans =
+      layoutState?.section == NavSection.work &&
+      layoutState?.boardViewMode == 'plans';
+  final planDetail = viewingPlans
+      ? actionContext.read<PlansBloc?>()?.state.detail
+      : null;
+  final detailState = actionContext.read<TicketDetailBloc>().state;
+  final selectedTicket = detailState.ticket;
+  final dockCubit = actionContext.read<RightDockCubit>();
+  if (planDetail != null && planDetail.diffTargets.isNotEmpty) {
+    dockCubit.openDiffTab(
+      targets: planDetail.diffTargets,
+      rootPath: planDetail.diffTargets.first.repoPath,
+      planId: planDetail.id,
+    );
+    return;
+  }
+  if (selectedTicket != null) {
+    final ticketDiffTargets = <GitDiffTarget>[];
+    final seen = <String>{};
+    for (final d in detailState.deliverables) {
+      for (final t in d.diffTargets) {
+        if (seen.add(t.dedupeKey)) {
+          ticketDiffTargets.add(t);
+        }
+      }
+    }
+    if (ticketDiffTargets.isNotEmpty) {
+      dockCubit.openDiffTab(
+        targets: ticketDiffTargets,
+        rootPath: ticketDiffTargets.first.repoPath,
+        ticketId: selectedTicket.id,
+      );
+      return;
+    }
+  }
+  if (planDetail != null) {
+    final wsTargets = planDetail.targets
+        .where((t) => t.kind == 'workspace' && t.path.trim().isNotEmpty)
+        .map(
+          (t) => GitDiffTarget(
+            key: t.key,
+            label: t.key,
+            repoPath: t.path.trim(),
+            scope: 'working',
+          ),
+        )
+        .toList();
+    if (wsTargets.isNotEmpty) {
+      dockCubit.openDiffTab(
+        targets: wsTargets,
+        rootPath: wsTargets.first.repoPath,
+        planId: planDetail.id,
+      );
+      return;
+    }
+  }
+  final resolved = resolveDefaultDockContext(
+    selectedTicket: selectedTicket,
+    selectedProjectScope: actionContext
+        .read<TicketBoardCubit>()
+        .state
+        .selectedProjectScope,
+    projects: actionContext.read<GovernanceBloc>().state.projects,
+  );
+  dockCubit.openDiffTab(
+    rootPath: resolved.path,
+    projectName: resolved.projectName,
+    planId: planDetail?.id,
+  );
+}
+
+void _openDockTerminal(BuildContext actionContext) {
+  final resolved = resolveDefaultDockContext(
+    selectedTicket: actionContext.read<TicketDetailBloc>().state.ticket,
+    selectedProjectScope: actionContext
+        .read<TicketBoardCubit>()
+        .state
+        .selectedProjectScope,
+    projects: actionContext.read<GovernanceBloc>().state.projects,
+  );
+  actionContext.read<RightDockCubit>().openTerminalTab(
+    cwd: resolved.path,
+    projectName: resolved.projectName,
+  );
+}
+
+int? _activePlanDetailId(BuildContext context) {
+  final layout = context.read<ShellLayoutCubit?>()?.state;
+  if (layout?.section != NavSection.work || layout?.boardViewMode != 'plans') {
+    return null;
+  }
+  final plans = context.read<PlansBloc?>()?.state;
+  if (plans?.selectedPlanId == null || plans?.detail == null) return null;
+  return plans!.detail!.id;
+}
+
+class _EmptyDockLauncher extends StatelessWidget {
+  final RightDockState dock;
+
+  const _EmptyDockLauncher({required this.dock});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final isAdmin = context.select(
+      (ConnectionBloc b) => b.state.user?.admin == true,
+    );
+    final activePlanId = _activePlanDetailId(context);
+    final canOpenTerminal =
+        kTerminalNativeSupported && isAdmin && dock.canAddTerminalTab;
+
+    Widget launcherItem({
+      required Key key,
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required VoidCallback? onTap,
+    }) {
+      final enabled = onTap != null;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: FocusableInteractiveControl(
+          key: key,
+          enabled: enabled,
+          borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+          onTap: onTap ?? () {},
+          builder: (ctx, hovered, _) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: enabled && hovered ? tokens.hover : tokens.softCard,
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: enabled ? tokens.textPrimary : tokens.textTertiary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: theme.typography.body.sm.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: enabled
+                              ? tokens.textPrimary
+                              : tokens.textTertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitle,
+                        style: theme.typography.body.xs.copyWith(
+                          fontSize: 11.5,
+                          color: tokens.textTertiary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (enabled)
+                  Icon(
+                    FLucideIcons.chevronRight,
+                    size: 14,
+                    color: tokens.textTertiary,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      key: const Key('shell.rightDock.launcher'),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SemanticHeading(
+            level: 2,
+            child: Text(
+              '选择右侧面板',
+              style: theme.typography.body.md.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.textPrimary,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '按需打开工具或查看当前会话上下文',
+            style: theme.typography.body.xs.copyWith(
+              color: tokens.textTertiary,
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (activePlanId != null)
+            launcherItem(
+              key: const Key('shell.rightDock.launch.plan'),
+              icon: FLucideIcons.listTodo,
+              title: '计划产出与任务',
+              subtitle: '查看核心产物、步骤报告与任务列表',
+              onTap: () => context.read<RightDockCubit>().openPlanTab(
+                planId: activePlanId,
+              ),
+            ),
+          launcherItem(
+            key: const Key('shell.rightDock.launch.files'),
+            icon: FLucideIcons.folderTree,
+            title: '文件浏览器',
+            subtitle: '浏览项目目录并预览源码文件',
+            onTap: dock.canAddFilesTab ? () => _openDockFiles(context) : null,
+          ),
+          launcherItem(
+            key: const Key('shell.rightDock.launch.diff'),
+            icon: FLucideIcons.fileDiff,
+            title: 'Git Diff',
+            subtitle: '查看工作区或计划/工单代码变更',
+            onTap: dock.canAddDiffTab ? () => _openDockDiff(context) : null,
+          ),
+          launcherItem(
+            key: const Key('shell.rightDock.launch.context'),
+            icon: FLucideIcons.layers,
+            title: '当前上下文',
+            subtitle: 'Token 水位、Prompt Cache 与提示词分区',
+            onTap: () => context.read<RightDockCubit>().openContextTab(),
+          ),
+          launcherItem(
+            key: const Key('shell.rightDock.launch.terminal'),
+            icon: FLucideIcons.terminal,
+            title: '终端',
+            subtitle: !kTerminalNativeSupported
+                ? '当前 Web 端暂不支持'
+                : !isAdmin
+                ? '仅管理员可用'
+                : '在项目工作区中打开终端',
+            onTap: canOpenTerminal ? () => _openDockTerminal(context) : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _AddTabButton extends StatelessWidget {
   final RightDockState dock;
 
@@ -460,10 +867,24 @@ class _AddTabButton extends StatelessWidget {
       spacing: const FPortalSpacing(6),
       menuBuilder: (menuContext, controller, _) {
         final actionContext = context;
+        final activePlanId = _activePlanDetailId(actionContext);
+        final hasPlanTab = dock.tabById(RightPanelTab.planIdConst) != null;
         return [
           FItemGroup(
             divider: FItemDivider.none,
             children: [
+              if (activePlanId != null && !hasPlanTab)
+                FItem(
+                  key: const Key('shell.rightDock.add.plan'),
+                  prefix: const Icon(FLucideIcons.listTodo, size: 15),
+                  title: const Text('计划产出与任务'),
+                  onPress: () {
+                    controller.hide();
+                    actionContext.read<RightDockCubit>().openPlanTab(
+                      planId: activePlanId,
+                    );
+                  },
+                ),
               FItem(
                 key: const Key('shell.rightDock.add.files'),
                 enabled: dock.canAddFilesTab,
@@ -473,24 +894,7 @@ class _AddTabButton extends StatelessWidget {
                 onPress: dock.canAddFilesTab
                     ? () {
                         controller.hide();
-                        final resolved = resolveDefaultDockContext(
-                          selectedTicket: actionContext
-                              .read<TicketDetailBloc>()
-                              .state
-                              .ticket,
-                          selectedProjectScope: actionContext
-                              .read<TicketBoardCubit>()
-                              .state
-                              .selectedProjectScope,
-                          projects: actionContext
-                              .read<GovernanceBloc>()
-                              .state
-                              .projects,
-                        );
-                        actionContext.read<RightDockCubit>().openFilesTab(
-                          rootPath: resolved.path,
-                          projectName: resolved.projectName,
-                        );
+                        _openDockFiles(actionContext);
                       }
                     : null,
               ),
@@ -503,89 +907,7 @@ class _AddTabButton extends StatelessWidget {
                 onPress: dock.canAddDiffTab
                     ? () {
                         controller.hide();
-                        final layoutState = actionContext
-                            .read<ShellLayoutCubit?>()
-                            ?.state;
-                        final viewingPlans =
-                            layoutState?.section == NavSection.work &&
-                            layoutState?.boardViewMode == 'plans';
-                        final planDetail = viewingPlans
-                            ? actionContext.read<PlansBloc?>()?.state.detail
-                            : null;
-                        final detailState = actionContext
-                            .read<TicketDetailBloc>()
-                            .state;
-                        final selectedTicket = detailState.ticket;
-                        final dockCubit = actionContext.read<RightDockCubit>();
-                        if (planDetail != null &&
-                            planDetail.diffTargets.isNotEmpty) {
-                          dockCubit.openDiffTab(
-                            targets: planDetail.diffTargets,
-                            rootPath: planDetail.diffTargets.first.repoPath,
-                            planId: planDetail.id,
-                          );
-                          return;
-                        }
-                        if (selectedTicket != null) {
-                          final ticketDiffTargets = <GitDiffTarget>[];
-                          final seen = <String>{};
-                          for (final d in detailState.deliverables) {
-                            for (final t in d.diffTargets) {
-                              if (seen.add(t.dedupeKey)) {
-                                ticketDiffTargets.add(t);
-                              }
-                            }
-                          }
-                          if (ticketDiffTargets.isNotEmpty) {
-                            dockCubit.openDiffTab(
-                              targets: ticketDiffTargets,
-                              rootPath: ticketDiffTargets.first.repoPath,
-                              ticketId: selectedTicket.id,
-                            );
-                            return;
-                          }
-                        }
-                        if (planDetail != null) {
-                          final wsTargets = planDetail.targets
-                              .where(
-                                (t) =>
-                                    t.kind == 'workspace' &&
-                                    t.path.trim().isNotEmpty,
-                              )
-                              .map(
-                                (t) => GitDiffTarget(
-                                  key: t.key,
-                                  label: t.key,
-                                  repoPath: t.path.trim(),
-                                  scope: 'working',
-                                ),
-                              )
-                              .toList();
-                          if (wsTargets.isNotEmpty) {
-                            dockCubit.openDiffTab(
-                              targets: wsTargets,
-                              rootPath: wsTargets.first.repoPath,
-                              planId: planDetail.id,
-                            );
-                            return;
-                          }
-                        }
-                        final resolved = resolveDefaultDockContext(
-                          selectedTicket: selectedTicket,
-                          selectedProjectScope: actionContext
-                              .read<TicketBoardCubit>()
-                              .state
-                              .selectedProjectScope,
-                          projects: actionContext
-                              .read<GovernanceBloc>()
-                              .state
-                              .projects,
-                        );
-                        dockCubit.openDiffTab(
-                          rootPath: resolved.path,
-                          projectName: resolved.projectName,
-                          planId: planDetail?.id,
-                        );
+                        _openDockDiff(actionContext);
                       }
                     : null,
               ),
@@ -622,6 +944,15 @@ class _AddTabButton extends StatelessWidget {
                     : null,
               ),
               FItem(
+                key: const Key('shell.rightDock.add.context'),
+                prefix: const Icon(FLucideIcons.layers, size: 15),
+                title: const Text('当前上下文'),
+                onPress: () {
+                  controller.hide();
+                  actionContext.read<RightDockCubit>().openContextTab();
+                },
+              ),
+              FItem(
                 key: const Key('shell.rightDock.add.terminal'),
                 enabled:
                     kTerminalNativeSupported &&
@@ -642,24 +973,7 @@ class _AddTabButton extends StatelessWidget {
                         dock.canAddTerminalTab
                     ? () {
                         controller.hide();
-                        final resolved = resolveDefaultDockContext(
-                          selectedTicket: actionContext
-                              .read<TicketDetailBloc>()
-                              .state
-                              .ticket,
-                          selectedProjectScope: actionContext
-                              .read<TicketBoardCubit>()
-                              .state
-                              .selectedProjectScope,
-                          projects: actionContext
-                              .read<GovernanceBloc>()
-                              .state
-                              .projects,
-                        );
-                        actionContext.read<RightDockCubit>().openTerminalTab(
-                          cwd: resolved.path,
-                          projectName: resolved.projectName,
-                        );
+                        _openDockTerminal(actionContext);
                       }
                     : null,
               ),

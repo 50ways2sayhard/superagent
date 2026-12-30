@@ -2278,7 +2278,7 @@ void main() {
     );
 
     test(
-      'opens, selects, renames and closes tabs with pinned workspace invariant',
+      'opens, selects, renames and closes on-demand tabs including context',
       () async {
         final conn = buildConn(FakeTransport());
         final closed = <String>[];
@@ -2291,10 +2291,10 @@ void main() {
           await conn.close();
         });
 
-        expect(cubit.state.tabs.length, 1);
-        expect(cubit.state.tabs.first.kind, RightPanelTabKind.context);
-        expect(cubit.state.tabs.first.pinned, isTrue);
-        expect(cubit.state.activeTabId, RightPanelTab.contextId);
+        // Unified dock starts empty (launcher menu shown).
+        expect(cubit.state.tabs, isEmpty);
+        expect(cubit.state.activeTabId, isEmpty);
+        expect(cubit.state.activeTab, isNull);
 
         final files = cubit.openFilesTab(
           rootPath: '/work/alpha',
@@ -2308,14 +2308,12 @@ void main() {
         expect(cubit.state.activeTabId, term!.id);
         expect(term.ordinal, 1);
 
+        // On-demand context tab can be opened and closed.
         cubit.selectContext();
         expect(cubit.state.activeTabId, RightPanelTab.contextId);
+        expect(cubit.state.tabs.length, 3);
         cubit.selectTab(files.id);
         expect(cubit.state.activeTabId, files.id);
-
-        // Pinned context tab cannot be closed.
-        cubit.closeTab(RightPanelTab.contextId);
-        expect(cubit.state.tabs.length, 3);
 
         // Rename terminal.
         cubit.renameTab(term.id, 'dev-server');
@@ -2323,7 +2321,7 @@ void main() {
         cubit.renameTab(term.id, '   ');
         expect(cubit.state.tabById(term.id)!.customTitle, isNull);
 
-        // Closing the active tab falls back to a neighbor, then context.
+        // Closing the active tab falls back to a neighbor, then empty.
         cubit.selectTab(term.id);
         cubit.closeTab(term.id);
         expect(cubit.state.tabById(term.id), isNull);
@@ -2332,6 +2330,9 @@ void main() {
         cubit.closeTab(files.id);
         expect(cubit.state.tabs.length, 1);
         expect(cubit.state.activeTabId, RightPanelTab.contextId);
+        cubit.closeTab(RightPanelTab.contextId);
+        expect(cubit.state.tabs, isEmpty);
+        expect(cubit.state.activeTabId, isEmpty);
       },
     );
 
@@ -2393,13 +2394,13 @@ void main() {
 
         cubit.openFilesTab(rootPath: '/work/alpha');
         cubit.openTerminalTab(cwd: '/work/alpha');
-        expect(cubit.state.tabs.length, 3);
+        expect(cubit.state.tabs.length, 2);
 
         conn.add(const ConnectionDisconnected());
-        await _until(cubit, (s) => s.tabs.length == 1);
+        await _until(cubit, (s) => s.tabs.isEmpty);
 
-        expect(cubit.state.tabs.single.kind, RightPanelTabKind.context);
-        expect(cubit.state.activeTabId, RightPanelTab.contextId);
+        expect(cubit.state.tabs, isEmpty);
+        expect(cubit.state.activeTabId, isEmpty);
         expect(resetBatches, hasLength(1));
         expect(resetBatches.single, hasLength(2));
         expect(closed, hasLength(2));

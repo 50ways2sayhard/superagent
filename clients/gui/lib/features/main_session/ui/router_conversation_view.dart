@@ -12,7 +12,6 @@ import '../../governance/ui/shared/main_session_activation_form.dart';
 import '../state/main_session_bloc.dart';
 import '../../plans/state/plans_bloc.dart';
 import '../../tickets/state/ticket_board_cubit.dart';
-import '../../tickets/state/ticket_detail_bloc.dart';
 import '../../shell/state/shell_layout_cubit.dart';
 import '../../conversation/ui/chat_scroll_coordinator.dart';
 import '../../tickets/ui/shared/ticket_actions.dart';
@@ -506,18 +505,7 @@ class _RouterConversationViewState extends State<RouterConversationView> {
                 TicketListTile(
                   ticket: t,
                   selected: false,
-                  onTap: () {
-                    context.read<TicketDetailBloc>().add(
-                      TicketPanelOpened(t.id),
-                    );
-                    final layoutCubit = context.read<ShellLayoutCubit>();
-                    layoutCubit.selectInspectorTab(InspectorTab.tasks);
-                    final targetMode =
-                        layoutCubit.state.boardViewMode == 'plans'
-                        ? 'kanban'
-                        : layoutCubit.state.boardViewMode;
-                    layoutCubit.openWork(mode: targetMode);
-                  },
+                  onTap: () => openTicketInRightPanel(context, t.id),
                 ),
             ],
           )
