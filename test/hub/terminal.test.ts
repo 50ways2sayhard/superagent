@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openHub } from '../../src/hub/hub.ts'
@@ -487,6 +487,50 @@ test('terminal.close terminates all active sessions', async (_t) => {
   assert.equal(provider.procs[0].killed, true)
   assert.equal(terminal.listSessions().length, 0)
   void alice
+})
+
+test('diagnoseNodePtySpawnError reports missing spawn-helper execute permission on darwin', async () => {
+  const { diagnoseNodePtySpawnError } = await import('../../src/adapters/terminal/node-pty.ts')
+  const pkgRoot = mkdtempSync(join(tmpdir(), 'sa-pty-diag-'))
+  try {
+    const helperDir = join(pkgRoot, 'prebuilds', 'darwin-arm64')
+    mkdirSync(helperDir, { recursive: true })
+    const helperPath = join(helperDir, 'spawn-helper')
+    writeFileSync(helperPath, 'helper')
+    chmodSync(helperPath, 0o644)
+
+    const orig = new Error('posix_spawnp failed.')
+    const diagnosed = diagnoseNodePtySpawnError(orig, {
+      platform: 'darwin',
+      arch: 'arm64',
+      packageRoot: pkgRoot,
+    })
+    assert.match(diagnosed.message, /spawn-helper is not executable/)
+    assert.match(diagnosed.message, /chmod \+x/)
+    assert.equal(diagnosed.cause, orig)
+
+    chmodSync(helperPath, 0o755)
+    assert.equal(
+      diagnoseNodePtySpawnError(orig, {
+        platform: 'darwin',
+        arch: 'arm64',
+        packageRoot: pkgRoot,
+      }),
+      orig,
+    )
+
+    const unrelated = new Error('ENOENT')
+    assert.equal(
+      diagnoseNodePtySpawnError(unrelated, {
+        platform: 'darwin',
+        arch: 'arm64',
+        packageRoot: pkgRoot,
+      }),
+      unrelated,
+    )
+  } finally {
+    rmSync(pkgRoot, { recursive: true, force: true })
+  }
 })
 
 test(
