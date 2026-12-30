@@ -309,6 +309,119 @@ void main() {
       expect(state.loadError, isNull);
     });
 
+    test('Observability overview tab activation isolates usage() 404/501 silently and reports 500 without setting loadError', () async {
+      var usageErrorStatus = 404;
+      final transport = _ControlledListTransport();
+      transport.onUsage = () async {
+        throw SuperAgentApiException(usageErrorStatus, 'usage error');
+      };
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final insights = InsightsBloc(connection: conn);
+      addTearDown(() {
+        unawaited(insights.close());
+        unawaited(conn.close());
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://localhost:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(insights, (s) => s.hasLoaded && !s.isLoading);
+
+      // 404 degrades silently on older Hubs without reporting a connection error.
+      insights.add(
+        const InsightsObservabilityTabActivated(ObservabilitySubTab.overview),
+      );
+      final after404 = await _until(
+        insights,
+        (s) => s.hasUsageLoaded && !s.isUsageLoading,
+      );
+      expect(after404.loadError, isNull);
+      expect(conn.state.errorMessage, isNull);
+
+      // Reconnect and test 500: leaves hasUsageLoaded false so retry can happen,
+      // keeps loadError null, and reports the formatted usage error.
+      usageErrorStatus = 500;
+      conn.add(const ConnectionDisconnected());
+      await _until(insights, (s) => !s.hasLoaded);
+      insights.add(const InsightsObservabilityStageDeactivated());
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://localhost:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(insights, (s) => s.hasLoaded && !s.isLoading);
+
+      insights.add(
+        const InsightsObservabilityTabActivated(ObservabilitySubTab.overview),
+      );
+      await _until(conn, (s) => s.errorMessage != null);
+      await _until(insights, (s) => !s.isUsageLoading);
+      expect(insights.state.hasUsageLoaded, isFalse);
+      expect(insights.state.loadError, isNull);
+      expect(conn.state.errorMessage, contains('usage error'));
+    });
+
+    test('remote change while DecisionsStage is active preserves updated memories when decisionLog() fails', () async {
+      var memoriesVersion = 1;
+      var failDecisions = false;
+      final transport = _ControlledListTransport();
+      transport.onMemories = () async => MemoriesResponse(
+        memories: [
+          _makeMemory(
+            id: 30,
+            key: 'release.rule',
+            abstractText: 'v$memoriesVersion',
+          ),
+        ],
+      );
+      transport.onDecisionLog = () async {
+        if (failDecisions) {
+          throw const SuperAgentApiException(500, 'decision log failed');
+        }
+        return const [];
+      };
+
+      final conn = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      final insights = InsightsBloc(connection: conn);
+      addTearDown(() {
+        unawaited(insights.close());
+        unawaited(conn.close());
+      });
+
+      conn.add(
+        const ConnectionRequested(
+          hubUrl: 'http://localhost:7788',
+          token: 'tok-alice',
+        ),
+      );
+      await _until(insights, (s) => s.hasLoaded && !s.isLoading);
+
+      insights.add(const InsightsDecisionsStageActivated());
+      await _until(
+        insights,
+        (s) => s.hasDecisionsLoaded && !s.isDecisionsLoading,
+      );
+      expect(insights.state.memories.single.abstractText, 'v1');
+
+      memoriesVersion = 2;
+      failDecisions = true;
+      transport.emitHubChange('memory', memoryId: 30);
+      final updated = await _until(
+        insights,
+        (s) => s.memories.isNotEmpty && s.memories.single.abstractText == 'v2',
+      );
+      expect(updated.memories.single.abstractText, 'v2');
+    });
+
     testWidgets(
       'decisionLog() failure preserves fetched memories and shows compact inline error card above them',
       (tester) async {

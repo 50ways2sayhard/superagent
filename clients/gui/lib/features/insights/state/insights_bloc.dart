@@ -1097,23 +1097,22 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
       case ObservabilitySubTab.overview:
         if (_usageLoaded && !_usageStale) return;
         emit(state.copyWith(isUsageLoading: true));
-        try {
-          final usage = await active.usage();
-          if (isClosed || !identical(_client, active)) return;
+        final usageRes = await _fetchUsageIsolated(active);
+        if (isClosed || !identical(_client, active)) return;
+        if (usageRes.error == null) {
           _usageLoaded = true;
           _usageStale = false;
           emit(
             state.copyWith(
-              usage: usage,
+              usage: usageRes.data,
               isUsageLoading: false,
               hasUsageLoaded: true,
               hasLoaded: true,
             ),
           );
-        } catch (e) {
-          if (isClosed || !identical(_client, active)) return;
+        } else {
           emit(state.copyWith(isUsageLoading: false));
-          _connection.reportError(formatHubError(e, fallbackPrefix: '加载用量失败'));
+          _connection.reportError(usageRes.error!);
         }
       case ObservabilitySubTab.health:
         if (!isAdmin || (_doctorLoaded && !_doctorStale)) return;
@@ -1473,53 +1472,68 @@ class InsightsBloc extends Bloc<InsightsEvent, InsightsState> {
         _remoteReloadQueued = false;
         if (!_decisionsActive) {
           _decisionsStale = true;
-          final memRes = await _fetchMemoriesSafe(
+          final memRes = await _fetchMemoriesIsolated(
             active,
             pendingPromotionOnly: true,
             includeContent: false,
           );
           if (isClosed || !identical(_client, active)) return;
-          emit(
-            state.copyWith(
-              memories: memRes.memories,
-              standardKeys: memRes.standardKeys.isNotEmpty
-                  ? memRes.standardKeys
-                  : state.standardKeys,
-              memoryDetailCache: const {},
-              memoryDetailErrors: const {},
-            ),
-          );
+          final data = memRes.data;
+          if (data != null) {
+            emit(
+              state.copyWith(
+                memories: data.memories,
+                standardKeys: data.standardKeys.isNotEmpty
+                    ? data.standardKeys
+                    : state.standardKeys,
+                memoryDetailCache: const {},
+                memoryDetailErrors: const {},
+              ),
+            );
+          }
         } else {
           final searchTerms = state.memorySearchTerms;
           final results = await Future.wait([
-            active.decisionLog(),
-            _fetchMemoriesSafe(
+            _fetchDecisionLogIsolated(active),
+            _fetchMemoriesIsolated(
               active,
               includeArchived: true,
               includeContent: false,
             ),
             if (searchTerms.isNotEmpty)
-              _searchMemoriesOnHub(active, searchTerms),
+              _searchMemoriesOnHub(
+                active,
+                searchTerms,
+              ).then<List<MemoryEntryView>?>((v) => v, onError: (_) => null),
           ]);
           if (isClosed || !identical(_client, active)) return;
-          final decisions = results[0] as List<DecisionLogEntryView>;
-          final memRes = results[1] as MemoriesResponse;
+          final decisionsRes =
+              results[0] as ({List<DecisionLogEntryView>? data, String? error});
+          final memRes =
+              results[1] as ({MemoriesResponse? data, String? error});
           final searchResults = searchTerms.isNotEmpty
-              ? results[2] as List<MemoryEntryView>
+              ? results[2] as List<MemoryEntryView>?
               : null;
-          _decisionsLoaded = true;
-          _decisionsStale = false;
-          emit(
-            state.copyWith(
-              decisionLog: decisions,
-              memories: memRes.memories,
-              standardKeys: memRes.standardKeys,
-              clearLoadError: true,
-              memoryDetailCache: const {},
-              memoryDetailErrors: const {},
-              memorySearchResults: searchResults,
-            ),
-          );
+          final listLoadError = memRes.error ?? decisionsRes.error;
+          if (listLoadError == null) {
+            _decisionsLoaded = true;
+            _decisionsStale = false;
+          }
+          if (decisionsRes.data != null ||
+              memRes.data != null ||
+              searchResults != null) {
+            emit(
+              state.copyWith(
+                decisionLog: decisionsRes.data,
+                memories: memRes.data?.memories,
+                standardKeys: memRes.data?.standardKeys,
+                clearLoadError: listLoadError == null,
+                memoryDetailCache: memRes.data != null ? const {} : null,
+                memoryDetailErrors: memRes.data != null ? const {} : null,
+                memorySearchResults: searchResults,
+              ),
+            );
+          }
         }
       } while (_remoteReloadQueued && !isClosed && identical(_client, active));
     } catch (_) {
