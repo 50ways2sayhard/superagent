@@ -27,6 +27,7 @@ export interface MemoryRecord {
   key: string
   abstract: string
   content?: string
+  hasContent?: boolean
   status: MemoryStatus
   sourceKind: MemorySourceKind
   sourceRef?: string
@@ -47,7 +48,8 @@ type RawMemoryRow = {
   trust: string
   key: string
   abstract: string
-  content: string | null
+  content?: string | null
+  has_content?: number | boolean
   status: string
   source_kind: string
   source_ref: string | null
@@ -71,7 +73,7 @@ function parsePromotionProposal(raw: string | null): MemoryPromotionProposal | u
   }
 }
 
-function mapMemoryRow(row: RawMemoryRow): MemoryRecord {
+function mapMemoryRowWithOptions(row: RawMemoryRow, includeContent: boolean): MemoryRecord {
   const proposal = parsePromotionProposal(row.promotion_proposal_json)
   return {
     id: row.id,
@@ -81,7 +83,11 @@ function mapMemoryRow(row: RawMemoryRow): MemoryRecord {
     trust: row.trust as MemoryTrust,
     key: row.key,
     abstract: row.abstract,
-    ...(row.content !== null && row.content !== '' ? { content: row.content } : {}),
+    ...(includeContent
+      ? row.content !== null && row.content !== undefined && row.content !== ''
+        ? { content: row.content }
+        : {}
+      : { hasContent: Boolean(row.has_content) }),
     status: row.status as MemoryStatus,
     sourceKind: row.source_kind as MemorySourceKind,
     ...(row.source_ref ? { sourceRef: row.source_ref } : {}),
@@ -95,6 +101,10 @@ function mapMemoryRow(row: RawMemoryRow): MemoryRecord {
     updatedAt: row.updated_at,
     ...(typeof row.expires_at === 'number' ? { expiresAt: row.expires_at } : {}),
   }
+}
+
+function mapMemoryRow(row: RawMemoryRow): MemoryRecord {
+  return mapMemoryRowWithOptions(row, true)
 }
 
 export function insertMemoryRow(
@@ -217,6 +227,7 @@ export function listMemoryRecords(
     query?: string
     pendingPromotionOnly?: boolean
     includeArchived?: boolean
+    includeContent?: boolean
     ownerLogin?: string
     limit?: number
   },
@@ -279,9 +290,17 @@ export function listMemoryRecords(
     }
   }
   const limit = Math.max(1, Math.min(500, Math.floor(filter?.limit ?? 200)))
-  const sql = `SELECT * FROM memory ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC, id DESC LIMIT ?`
+  const includeContent = filter?.includeContent !== false
+  const projection = includeContent
+    ? '*'
+    : `id, horizon, scope_kind, scope_id, trust, key, abstract,
+      (content IS NOT NULL AND TRIM(content) != '') AS has_content,
+      status, source_kind, source_ref, promoted_to_id,
+      promotion_proposal_json, promotion_dismissed_at,
+      created_by, created_at, updated_at, expires_at`
+  const sql = `SELECT ${projection} FROM memory ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated_at DESC, id DESC LIMIT ?`
   const rows = db.prepare(sql).all(...params, limit) as unknown as RawMemoryRow[]
-  return rows.map(mapMemoryRow)
+  return rows.map((row) => mapMemoryRowWithOptions(row, includeContent))
 }
 
 export function updateMemoryRow(

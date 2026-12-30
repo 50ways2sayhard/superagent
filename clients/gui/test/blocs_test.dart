@@ -755,7 +755,14 @@ void main() {
             token: 'tok-alice',
           ),
         );
-        await _until(insights, (s) => s.decisionLog.length == 1);
+        insights.add(const InsightsDecisionsStageActivated());
+        insights.add(
+          const InsightsObservabilityTabActivated(ObservabilitySubTab.overview),
+        );
+        await _until(
+          insights,
+          (s) => s.decisionLog.length == 1 && s.hasUsageLoaded,
+        );
         expect(fakeTransport.calls, contains('usage'));
 
         insights.add(
@@ -810,7 +817,11 @@ void main() {
           token: 'tok-alice',
         ),
       );
-      final loaded = await _until(insights, (s) => s.memories.length == 1);
+      insights.add(const InsightsDecisionsStageActivated());
+      final loaded = await _until(
+        insights,
+        (s) => s.hasDecisionsLoaded && s.memories.length == 1,
+      );
       expect(loaded.pendingPromotionCount, 1);
       expect(loaded.standardKeys, isNotEmpty);
 
@@ -2004,6 +2015,7 @@ void main() {
           token: 'tok-alice',
         ),
       );
+      insights.add(const InsightsDecisionsStageActivated());
       await _until(gov, (s) => !s.isLoading && s.roles.isNotEmpty);
       await _until(insights, (s) => !s.isLoading && s.decisionLog.isNotEmpty);
 
@@ -2109,6 +2121,7 @@ void main() {
         'claude-opus-4',
       ]);
 
+      insights.add(const InsightsDecisionsStageActivated());
       await _until(insights, (s) => s.decisionLog.isNotEmpty);
       insights.add(
         const InsightsDecisionUpdated(

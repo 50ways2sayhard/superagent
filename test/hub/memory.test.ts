@@ -25,7 +25,7 @@ import {
   resolveEffectiveMemories,
   saveMemory,
 } from '../../src/hub/services/memory.ts'
-import { listMemoryRecords } from '../../src/hub/repos/memory.ts'
+import { insertMemoryRow, listMemoryRecords } from '../../src/hub/repos/memory.ts'
 import { stripRedundantOptionPrefix } from '../../src/hub/orchestration/questions.ts'
 import { preserveDecisionLogSection } from '../../src/hub/orchestration/plans/plans.ts'
 import {
@@ -1090,4 +1090,121 @@ test('HTTP API, /api/v1/context?target=plan:<id>, WS hub.changed(memory), and co
   assert.equal(cRes.ok, true)
   assert.equal(h2.hub.getMemory(h2TargetMemId)?.status, 'deleted')
   void orchestratorExtension
+})
+
+test('listMemoryRecords and /api/v1/memories support includeContent: false with SQL-derived hasContent, query matching, and slim payload size', async (t) => {
+  const db = openStore(':memory:')
+  t.after(() => db.close())
+
+  const body4k = 'A'.repeat(4096)
+  const now = 1_700_000_000_000
+  for (let i = 0; i < 200; i++) {
+    const content =
+      i === 0 ? `secret-needle-udid-42 ${body4k}` : i === 1 ? '   ' : i === 2 ? undefined : body4k
+    insertMemoryRow(db, {
+      horizon: 'long',
+      scopeKind: 'project',
+      scopeId: `proj-${i % 10}`,
+      trust: 'confirmed',
+      key: `bench.key_${i}`,
+      abstract: `Abstract summary ${i}`,
+      content,
+      status: i % 5 === 0 ? 'archived' : 'active',
+      sourceKind: 'human',
+      createdBy: 'alice',
+      createdAt: now + i,
+      updatedAt: now + i,
+    })
+  }
+
+  // Default includeContent (true) preserves full content and does not add hasContent
+  const fullRows = listMemoryRecords(db, { includeArchived: true, limit: 200 })
+  assert.equal(fullRows.length, 200)
+  const fullWithBody = fullRows.find((r) => r.key === 'bench.key_0')!
+  assert.ok(fullWithBody.content?.includes('secret-needle-udid-42'))
+  assert.equal(fullWithBody.hasContent, undefined)
+
+  // includeContent: false omits content and computes hasContent in SQL
+  const slimRows = listMemoryRecords(db, {
+    includeArchived: true,
+    includeContent: false,
+    limit: 200,
+  })
+  assert.equal(slimRows.length, 200)
+  for (const row of slimRows) {
+    assert.equal(row.content, undefined, `expected content omitted for ${row.key}`)
+    assert.equal(typeof row.hasContent, 'boolean')
+  }
+  assert.equal(slimRows.find((r) => r.key === 'bench.key_0')?.hasContent, true)
+  assert.equal(slimRows.find((r) => r.key === 'bench.key_1')?.hasContent, false)
+  assert.equal(slimRows.find((r) => r.key === 'bench.key_2')?.hasContent, false)
+  assert.equal(slimRows.find((r) => r.key === 'bench.key_3')?.hasContent, true)
+
+  // Query still searches inside content even when includeContent: false
+  const queried = listMemoryRecords(db, {
+    includeArchived: true,
+    includeContent: false,
+    query: 'secret-needle-udid-42',
+  })
+  assert.equal(queried.length, 1)
+  assert.equal(queried[0].key, 'bench.key_0')
+  assert.equal(queried[0].content, undefined)
+  assert.equal(queried[0].hasContent, true)
+
+  // Payload size benchmark: 200 memories with ~4 KB bodies drop dramatically
+  const fullBytes = Buffer.byteLength(JSON.stringify({ memories: fullRows }), 'utf8')
+  const slimBytes = Buffer.byteLength(JSON.stringify({ memories: slimRows }), 'utf8')
+  assert.ok(fullBytes > 800_000, `expected full payload > 800 KB, got ${fullBytes} bytes`)
+  assert.ok(slimBytes < 100_000, `expected slim payload < 100 KB, got ${slimBytes} bytes`)
+
+  // HTTP /api/v1/memories route respects includeContent: false while defaulting to true
+  const h = await clientHub(t)
+  const savedWithBody = await h.call('/api/v1/memories/save', {
+    scopeKind: 'global',
+    key: 'verify.device',
+    abstract: 'Use physical iPhone 16',
+    content: 'UDID=00008140-XYZ detailed verification note',
+  })
+  assert.equal(savedWithBody.status, 200)
+  const savedWithoutBody = await h.call('/api/v1/memories/save', {
+    scopeKind: 'global',
+    key: 'git.push_policy',
+    abstract: 'No force push',
+  })
+  assert.equal(savedWithoutBody.status, 200)
+
+  const defaultRes = await h.call('/api/v1/memories', {})
+  assert.equal(defaultRes.status, 200)
+  const defaultMems = defaultRes.body.memories as Array<Record<string, unknown>>
+  assert.equal(
+    defaultMems.find((m) => m.key === 'verify.device')?.content,
+    'UDID=00008140-XYZ detailed verification note',
+  )
+
+  const slimRes = await h.call('/api/v1/memories', { includeContent: false })
+  assert.equal(slimRes.status, 200)
+  const slimMems = slimRes.body.memories as Array<Record<string, unknown>>
+  const slimDevice = slimMems.find((m) => m.key === 'verify.device')!
+  const slimPush = slimMems.find((m) => m.key === 'git.push_policy')!
+  assert.equal('content' in slimDevice, false)
+  assert.equal(slimDevice.hasContent, true)
+  assert.equal('content' in slimPush, false)
+  assert.equal(slimPush.hasContent, false)
+
+  // Free-text query via HTTP matches content while keeping payload slim
+  const searchRes = await h.call('/api/v1/memories', {
+    query: '00008140-XYZ',
+    includeContent: false,
+  })
+  assert.equal(searchRes.status, 200)
+  const searchMems = searchRes.body.memories as Array<Record<string, unknown>>
+  assert.equal(searchMems.length, 1)
+  assert.equal(searchMems[0].key, 'verify.device')
+  assert.equal('content' in searchMems[0], false)
+  assert.equal(searchMems[0].hasContent, true)
+
+  // /api/v1/memories/detail hydrates full content
+  const detailRes = await h.call('/api/v1/memories/detail', { id: slimDevice.id })
+  assert.equal(detailRes.status, 200)
+  assert.equal(detailRes.body.memory.content, 'UDID=00008140-XYZ detailed verification note')
 })

@@ -217,6 +217,7 @@ export interface ClientApiDeps {
     query?: string
     pendingPromotionOnly?: boolean
     includeArchived?: boolean
+    includeContent?: boolean
     ownerLogin?: string
     limit?: number
   }): MemoryRecord[]
