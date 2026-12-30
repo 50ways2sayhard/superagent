@@ -917,4 +917,38 @@ void main() {
 
     expect(gutterScroll.controller!.offset, greaterThan(0.0));
   });
+
+  testWidgets(
+    'auto-save toggle exposes a single accessible switch label and clickable text',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        final transport = buildTransport();
+        final editor = _RecordingExternalEditor();
+        await pumpFileBrowser(
+          tester,
+          transport: transport,
+          externalEditor: editor,
+        );
+
+        await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+        await tester.pumpAndSettle();
+
+        // Only FSwitch exposes the accessible '自动保存' label (no duplicate button).
+        expect(find.bySemanticsLabel('自动保存'), findsOneWidget);
+
+        final switchFinder = find.byKey(
+          const Key('shell.fileBrowser.autoSaveToggle'),
+        );
+        expect(tester.widget<FSwitch>(switchFinder).value, isFalse);
+
+        // Clicking the visible label still toggles the switch.
+        await tester.tap(find.text('自动保存'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<FSwitch>(switchFinder).value, isTrue);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 }

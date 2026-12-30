@@ -1784,20 +1784,19 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        FocusableInteractiveControl(
-          button: true,
-          semanticLabel: '自动保存',
-          checked: state.autoSaveEnabled,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-          onTap: () => _cubit.setAutoSave(!state.autoSaveEnabled),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-            child: ExcludeSemantics(
-              child: Text(
-                '自动保存',
-                style: theme.typography.body.xs.copyWith(
-                  fontSize: 11,
-                  color: tokens.textSecondary,
+        ExcludeSemantics(
+          child: ExcludeFocus(
+            child: FocusableInteractiveControl(
+              borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+              onTap: () => _cubit.setAutoSave(!state.autoSaveEnabled),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: Text(
+                  '自动保存',
+                  style: theme.typography.body.xs.copyWith(
+                    fontSize: 11,
+                    color: tokens.textSecondary,
+                  ),
                 ),
               ),
             ),
