@@ -75,6 +75,7 @@ class _TicketDetailTestTransport extends FakeTransport {
   @override
   Future<List<DeliverableView>> deliverables({
     String? ticketId,
+    int? planId,
     int? limit,
     bool? includeBody,
     int? reportId,
@@ -84,6 +85,7 @@ class _TicketDetailTestTransport extends FakeTransport {
     }
     return super.deliverables(
       ticketId: ticketId,
+      planId: planId,
       limit: limit,
       includeBody: includeBody,
       reportId: reportId,

@@ -133,7 +133,10 @@ class _DelayedFakeTransport extends FakeTransport {
   }
 
   @override
-  Future<PlanDetailView> planDetail(Object planRef) async {
+  Future<PlanDetailView> planDetail(
+    Object planRef, {
+    bool includeArtifactBodies = false,
+  }) async {
     planDetailCalls++;
     planDetailInFlight++;
     if (planDetailInFlight > maxPlanDetailConcurrent) {
@@ -143,7 +146,10 @@ class _DelayedFakeTransport extends FakeTransport {
       if (planDetailDelay > Duration.zero) {
         await Future<void>.delayed(planDetailDelay);
       }
-      return await super.planDetail(planRef);
+      return await super.planDetail(
+        planRef,
+        includeArtifactBodies: includeArtifactBodies,
+      );
     } finally {
       planDetailInFlight--;
     }

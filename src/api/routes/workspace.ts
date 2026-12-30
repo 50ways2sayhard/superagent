@@ -7,6 +7,7 @@ import {
   getPrStatus,
   listDirectories,
   listFsEntries,
+  listGithubRepos,
   listGitRefs,
   mergePr,
   pushGitBranch,
@@ -304,6 +305,32 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         deleteBranch: b?.deleteBranch === true,
         projects: d.projects ?? [],
         allowHostPaths: user.admin,
+      })
+      return 'error' in out
+        ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)
+        : out
+    },
+  },
+  'workspace/github-repos': {
+    admin: true,
+    run: async (_d, _u, b) => {
+      let limit: number | undefined
+      const rawLimit = typeof b?.limit === 'string' ? b.limit.trim() : b?.limit
+      if (rawLimit !== undefined && rawLimit !== '') {
+        const parsed =
+          typeof rawLimit === 'number'
+            ? rawLimit
+            : typeof rawLimit === 'string' && /^\d+$/.test(rawLimit)
+              ? Number(rawLimit)
+              : NaN
+        if (!Number.isSafeInteger(parsed) || parsed < 1) {
+          return fail(400, 'limit must be a positive integer')
+        }
+        limit = parsed
+      }
+      const out = await listGithubRepos({
+        query: typeof b?.query === 'string' ? b.query : undefined,
+        limit,
       })
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)

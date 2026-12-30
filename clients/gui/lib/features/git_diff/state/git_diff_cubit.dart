@@ -180,17 +180,27 @@ class GitDiffState extends Equatable {
   final String? diffError;
   final GitFileDiffView? activeDiff;
   final List<DiffHunk> hunks;
+  final List<List<SplitDiffRow>> splitRowsByHunk;
 
   final int? selectionStartIndex;
   final int? selectionEndIndex;
 
   final List<ReviewCommentDraft> reviewComments;
+  final Map<(String, String), List<ReviewCommentDraft>> _commentsByFile;
+  final Map<(String, String, String, int), List<ReviewCommentDraft>>
+  _commentsByLine;
+  final int _reviewCommentRepoCount;
+  final int _reviewCommentFileCount;
 
   final bool mutationBusy;
   final String? mutationError;
   final String? mutationNotice;
 
-  const GitDiffState({
+  const GitDiffState._(
+    this._commentsByFile,
+    this._commentsByLine,
+    this._reviewCommentRepoCount,
+    this._reviewCommentFileCount, {
     this.entries = const [],
     this.activeTargetId,
     this.planId,
@@ -201,6 +211,7 @@ class GitDiffState extends Equatable {
     this.diffError,
     this.activeDiff,
     this.hunks = const [],
+    this.splitRowsByHunk = const [],
     this.selectionStartIndex,
     this.selectionEndIndex,
     this.reviewComments = const [],
@@ -208,6 +219,105 @@ class GitDiffState extends Equatable {
     this.mutationError,
     this.mutationNotice,
   });
+
+  factory GitDiffState({
+    List<GitDiffTargetEntry> entries = const [],
+    String? activeTargetId,
+    int? planId,
+    String? ticketId,
+    GitDiffViewMode viewMode = GitDiffViewMode.unified,
+    String? selectedFilePath,
+    bool diffLoading = false,
+    String? diffError,
+    GitFileDiffView? activeDiff,
+    List<DiffHunk> hunks = const [],
+    int? selectionStartIndex,
+    int? selectionEndIndex,
+    List<ReviewCommentDraft> reviewComments = const [],
+    bool mutationBusy = false,
+    String? mutationError,
+    String? mutationNotice,
+  }) {
+    final (byFile, byLine, repoCount, fileCount) = _indexComments(
+      reviewComments,
+    );
+    return GitDiffState._(
+      byFile,
+      byLine,
+      repoCount,
+      fileCount,
+      entries: entries,
+      activeTargetId: activeTargetId,
+      planId: planId,
+      ticketId: ticketId,
+      viewMode: viewMode,
+      selectedFilePath: selectedFilePath,
+      diffLoading: diffLoading,
+      diffError: diffError,
+      activeDiff: activeDiff,
+      hunks: hunks,
+      splitRowsByHunk: _buildSplitRowsByHunk(hunks),
+      selectionStartIndex: selectionStartIndex,
+      selectionEndIndex: selectionEndIndex,
+      reviewComments: reviewComments,
+      mutationBusy: mutationBusy,
+      mutationError: mutationError,
+      mutationNotice: mutationNotice,
+    );
+  }
+
+  static (
+    Map<(String, String), List<ReviewCommentDraft>>,
+    Map<(String, String, String, int), List<ReviewCommentDraft>>,
+    int,
+    int,
+  )
+  _indexComments(List<ReviewCommentDraft> comments) {
+    if (comments.isEmpty) {
+      return (const {}, const {}, 0, 0);
+    }
+    final byFile = <(String, String), List<ReviewCommentDraft>>{};
+    final byLine = <(String, String, String, int), List<ReviewCommentDraft>>{};
+    final repos = <String>{};
+    final repoFiles = <(String, String)>{};
+    for (final comment in comments) {
+      (byFile[(comment.targetKey, comment.filePath)] ??= <ReviewCommentDraft>[])
+          .add(comment);
+      (byLine[(
+                comment.targetKey,
+                comment.filePath,
+                comment.side,
+                comment.endLine,
+              )] ??=
+              <ReviewCommentDraft>[])
+          .add(comment);
+      final repoKey = comment.effectiveRepoGroupKey;
+      repos.add(repoKey);
+      repoFiles.add((repoKey, comment.filePath));
+    }
+    return (
+      Map<(String, String), List<ReviewCommentDraft>>.unmodifiable({
+        for (final entry in byFile.entries)
+          entry.key: List<ReviewCommentDraft>.unmodifiable(entry.value),
+      }),
+      Map<(String, String, String, int), List<ReviewCommentDraft>>.unmodifiable(
+        {
+          for (final entry in byLine.entries)
+            entry.key: List<ReviewCommentDraft>.unmodifiable(entry.value),
+        },
+      ),
+      repos.length,
+      repoFiles.length,
+    );
+  }
+
+  static List<List<SplitDiffRow>> _buildSplitRowsByHunk(List<DiffHunk> hunks) {
+    if (hunks.isEmpty) return const [];
+    return List<List<SplitDiffRow>>.unmodifiable([
+      for (final hunk in hunks)
+        List<SplitDiffRow>.unmodifiable(buildSplitDiffRows(hunk)),
+    ]);
+  }
 
   GitDiffTargetEntry? get activeEntry {
     if (entries.isEmpty) return null;
@@ -256,29 +366,38 @@ class GitDiffState extends Equatable {
   bool get hasLineSelection =>
       selectionStartIndex != null && selectionEndIndex != null;
 
+  int get selectedLineCount {
+    if (hunks.isEmpty) return 0;
+    final start = selectionStartIndex;
+    final end = selectionEndIndex;
+    if (start == null || end == null) return 0;
+    return (end - start).abs() + 1;
+  }
+
   String? get effectiveBranch => activeEntry?.effectiveBranch;
   bool get isDetachedHead => activeEntry?.isDetachedHead ?? true;
 
-  int get reviewCommentRepoCount =>
-      reviewComments.map((c) => c.effectiveRepoGroupKey).toSet().length;
+  int get reviewCommentRepoCount => _reviewCommentRepoCount;
 
-  int get reviewCommentFileCount => reviewComments
-      .map((c) => '${c.effectiveRepoGroupKey}\x00${c.filePath}')
-      .toSet()
-      .length;
+  int get reviewCommentFileCount => _reviewCommentFileCount;
 
   List<ReviewCommentDraft> commentsForFile(
     String filePath, {
     String? targetKey,
   }) {
     final key = targetKey ?? activeEntry?.id ?? '';
+    if (targetKey != null || key.isEmpty) {
+      return _commentsByFile[(key, filePath)] ?? const [];
+    }
+    final exact = _commentsByFile[(key, filePath)];
+    final unscoped = _commentsByFile[('', filePath)];
+    if (unscoped == null || unscoped.isEmpty) return exact ?? const [];
+    if (exact == null || exact.isEmpty) return unscoped;
     return reviewComments
         .where(
           (c) =>
               c.filePath == filePath &&
-              (c.targetKey.isEmpty && key.isEmpty ||
-                  c.targetKey == key ||
-                  (targetKey == null && c.targetKey.isEmpty)),
+              (c.targetKey == key || c.targetKey.isEmpty),
         )
         .toList();
   }
@@ -290,14 +409,20 @@ class GitDiffState extends Equatable {
     String? targetKey,
   }) {
     final key = targetKey ?? activeEntry?.id ?? '';
+    if (targetKey != null || key.isEmpty) {
+      return _commentsByLine[(key, filePath, side, lineNumber)] ?? const [];
+    }
+    final exact = _commentsByLine[(key, filePath, side, lineNumber)];
+    final unscoped = _commentsByLine[('', filePath, side, lineNumber)];
+    if (unscoped == null || unscoped.isEmpty) return exact ?? const [];
+    if (exact == null || exact.isEmpty) return unscoped;
     return reviewComments
         .where(
           (c) =>
               c.filePath == filePath &&
               c.side == side &&
               c.endLine == lineNumber &&
-              (c.targetKey == key ||
-                  (targetKey == null && c.targetKey.isEmpty)),
+              (c.targetKey == key || c.targetKey.isEmpty),
         )
         .toList();
   }
@@ -355,7 +480,29 @@ class GitDiffState extends Equatable {
     String? mutationNotice,
     bool clearMutationNotice = false,
   }) {
-    return GitDiffState(
+    final nextComments = reviewComments ?? this.reviewComments;
+    final (
+      nextCommentsByFile,
+      nextCommentsByLine,
+      nextRepoCount,
+      nextFileCount,
+    ) = reviewComments != null
+        ? _indexComments(reviewComments)
+        : (
+            _commentsByFile,
+            _commentsByLine,
+            _reviewCommentRepoCount,
+            _reviewCommentFileCount,
+          );
+    final nextHunks = hunks ?? this.hunks;
+    final nextSplitRows = hunks != null && !identical(hunks, this.hunks)
+        ? _buildSplitRowsByHunk(hunks)
+        : splitRowsByHunk;
+    return GitDiffState._(
+      nextCommentsByFile,
+      nextCommentsByLine,
+      nextRepoCount,
+      nextFileCount,
       entries: entries ?? this.entries,
       activeTargetId: clearActiveTargetId
           ? null
@@ -369,14 +516,15 @@ class GitDiffState extends Equatable {
       diffLoading: diffLoading ?? this.diffLoading,
       diffError: clearDiffError ? null : (diffError ?? this.diffError),
       activeDiff: clearActiveDiff ? null : (activeDiff ?? this.activeDiff),
-      hunks: hunks ?? this.hunks,
+      hunks: nextHunks,
+      splitRowsByHunk: nextSplitRows,
       selectionStartIndex: clearSelection
           ? null
           : (selectionStartIndex ?? this.selectionStartIndex),
       selectionEndIndex: clearSelection
           ? null
           : (selectionEndIndex ?? this.selectionEndIndex),
-      reviewComments: reviewComments ?? this.reviewComments,
+      reviewComments: nextComments,
       mutationBusy: mutationBusy ?? this.mutationBusy,
       mutationError: clearMutationError
           ? null
@@ -427,7 +575,7 @@ class GitDiffCubit extends Cubit<GitDiffState> {
   int _nextCommentSeq = 0;
 
   GitDiffCubit({required this.sessionPort, this.fsRepository})
-    : super(const GitDiffState());
+    : super(const GitDiffState._({}, {}, 0, 0));
 
   WorkspaceFsRepository? get _fs =>
       fsRepository ?? sessionPort.currentSession.repositories?.workspaceFs;

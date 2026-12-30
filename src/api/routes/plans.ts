@@ -49,7 +49,24 @@ export const planRoutes: Record<string, RouteDef> = {
       if (!canReadPlan(d, user, planRef, { allowGlobalDebug: true })) {
         return fail(403, 'forbidden')
       }
-      const plan = d.getPlan(planRef)
+      let includeArtifactBodies: boolean | undefined
+      if (
+        b?.includeArtifactBodies !== undefined &&
+        b.includeArtifactBodies !== null &&
+        b.includeArtifactBodies !== ''
+      ) {
+        if (typeof b.includeArtifactBodies === 'boolean') {
+          includeArtifactBodies = b.includeArtifactBodies
+        } else if (b.includeArtifactBodies === 'true' || b.includeArtifactBodies === 'false') {
+          includeArtifactBodies = b.includeArtifactBodies === 'true'
+        } else {
+          return fail(400, 'includeArtifactBodies must be a boolean')
+        }
+      }
+      const plan =
+        includeArtifactBodies !== undefined
+          ? d.getPlan(planRef, { includeArtifactBodies })
+          : d.getPlan(planRef)
       return plan ? { plan } : fail(404, `no such plan ${ref}`)
     },
   },

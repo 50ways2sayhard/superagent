@@ -144,6 +144,7 @@ class TicketDetailState extends Equatable {
   final bool loadingGlobalDeliverables;
   final String? globalDeliverablesError;
   final Map<int, String> deliverableBodies;
+  final Map<int, int> deliverableBodyAt;
   final Set<int> loadingDeliverableBodyIds;
   final Map<int, String> deliverableBodyErrors;
   final WhyExplanation? why;
@@ -192,6 +193,7 @@ class TicketDetailState extends Equatable {
     this.loadingGlobalDeliverables = false,
     this.globalDeliverablesError,
     this.deliverableBodies = const {},
+    this.deliverableBodyAt = const {},
     this.loadingDeliverableBodyIds = const {},
     this.deliverableBodyErrors = const {},
     this.why,
@@ -212,6 +214,15 @@ class TicketDetailState extends Equatable {
     this.actionOutcomeNonce = 0,
     this.lastActionOutcome,
   });
+
+  /// Returns true when [deliverableBodies] has a cached body for [reportId]
+  /// that is at least as fresh as [expectedAt] (when supplied).
+  bool hasCachedDeliverableBody(int reportId, {int? expectedAt}) {
+    if (!deliverableBodies.containsKey(reportId)) return false;
+    if (expectedAt == null) return true;
+    final cachedAt = deliverableBodyAt[reportId];
+    return cachedAt != null && cachedAt >= expectedAt;
+  }
 
   /// Run (`assignment.ended` or `assignment.started`) entries from the trace.
   List<TraceEntryView> get runEntries => trace
@@ -249,6 +260,7 @@ class TicketDetailState extends Equatable {
     String? globalDeliverablesError,
     bool clearGlobalDeliverablesError = false,
     Map<int, String>? deliverableBodies,
+    Map<int, int>? deliverableBodyAt,
     Set<int>? loadingDeliverableBodyIds,
     Map<int, String>? deliverableBodyErrors,
     WhyExplanation? why,
@@ -304,6 +316,7 @@ class TicketDetailState extends Equatable {
           ? null
           : (globalDeliverablesError ?? this.globalDeliverablesError),
       deliverableBodies: deliverableBodies ?? this.deliverableBodies,
+      deliverableBodyAt: deliverableBodyAt ?? this.deliverableBodyAt,
       loadingDeliverableBodyIds:
           loadingDeliverableBodyIds ?? this.loadingDeliverableBodyIds,
       deliverableBodyErrors:
@@ -363,6 +376,7 @@ class TicketDetailState extends Equatable {
     loadingGlobalDeliverables,
     globalDeliverablesError,
     deliverableBodies,
+    deliverableBodyAt,
     loadingDeliverableBodyIds,
     deliverableBodyErrors,
     why,
@@ -418,17 +432,24 @@ final class GlobalDeliverablesRequested extends TicketDetailEvent {
 }
 
 final class _GlobalDeliverablesInvalidated extends TicketDetailEvent {
-  const _GlobalDeliverablesInvalidated();
+  final String kind;
+
+  const _GlobalDeliverablesInvalidated(this.kind);
+
+  @override
+  List<Object?> get props => [kind];
 }
 
 /// Lazily fetches the full Markdown body for a single deliverable summary.
 final class DeliverableBodyRequested extends TicketDetailEvent {
   final int reportId;
+  final int? expectedAt;
+  final int? planId;
 
-  const DeliverableBodyRequested(this.reportId);
+  const DeliverableBodyRequested(this.reportId, {this.expectedAt, this.planId});
 
   @override
-  List<Object?> get props => [reportId];
+  List<Object?> get props => [reportId, expectedAt, planId];
 }
 
 final class TicketStopRequested extends TicketDetailEvent {
@@ -551,8 +572,13 @@ final class TicketCheckpointDiffRequested extends TicketDetailEvent {
 final class TicketRewindRequested extends TicketDetailEvent {
   final String ticketId;
   final String? checkpointId;
+  final Completer<TicketRewindResult>? completer;
 
-  const TicketRewindRequested({required this.ticketId, this.checkpointId});
+  const TicketRewindRequested({
+    required this.ticketId,
+    this.checkpointId,
+    this.completer,
+  });
 
   @override
   List<Object?> get props => [ticketId, checkpointId];
@@ -680,12 +706,14 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       LinkedHashMap<String, _TicketDetailSnapshot>();
   final LinkedHashMap<int, String> _deliverableBodyCache =
       LinkedHashMap<int, String>();
+  final Map<int, int> _deliverableBodyAt = <int, int>{};
   int _runArchiveEpoch = 0;
   int _nextRunArchiveSeq = 0;
   final Map<String, int> _runArchiveSeq = <String, int>{};
   int _deliverableBodyEpoch = 0;
   int _nextDeliverableBodySeq = 0;
   final Map<int, int> _deliverableBodySeq = <int, int>{};
+  final Map<int, int?> _deliverableBodyInFlightAt = <int, int?>{};
   int _checkpointDiffEpoch = 0;
   int _globalDeliverablesLimit = globalDeliverablesLimit;
   int _globalDeliverablesFetchSeq = 0;
@@ -703,16 +731,55 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _checkpointDiffEpoch++;
   }
 
-  void _cacheDeliverableBody(int reportId, String body) {
+  void _cacheDeliverableBody(int reportId, String body, {int? at}) {
     _deliverableBodyCache.remove(reportId);
     _deliverableBodyCache[reportId] = body;
+    if (at != null) {
+      _deliverableBodyAt[reportId] = at;
+    } else {
+      _deliverableBodyAt.remove(reportId);
+    }
     while (_deliverableBodyCache.length > _maxCachedDeliverableBodies) {
-      _deliverableBodyCache.remove(_deliverableBodyCache.keys.first);
+      final evicted = _deliverableBodyCache.keys.first;
+      _deliverableBodyCache.remove(evicted);
+      _deliverableBodyAt.remove(evicted);
     }
   }
 
   Map<int, String> _snapshotDeliverableBodies() =>
       Map<int, String>.unmodifiable(_deliverableBodyCache);
+
+  Map<int, int> _snapshotDeliverableBodyAt() =>
+      Map<int, int>.unmodifiable(_deliverableBodyAt);
+
+  static bool _isCuratedDeliverableChangeKind(String kind) =>
+      kind == 'plan' ||
+      kind == 'hub.changed' ||
+      kind.startsWith('plan.artifact') ||
+      kind == 'plan.deleted' ||
+      kind == 'plan.archived' ||
+      kind == 'plan.unarchived';
+
+  bool _evictCuratedDeliverableBodies() {
+    var changed = false;
+    final curatedCachedIds = _deliverableBodyCache.keys
+        .where((id) => id < 0)
+        .toList();
+    for (final id in curatedCachedIds) {
+      _deliverableBodyCache.remove(id);
+      _deliverableBodyAt.remove(id);
+      changed = true;
+    }
+    final curatedInFlightIds = _deliverableBodySeq.keys
+        .where((id) => id < 0)
+        .toList();
+    for (final id in curatedInFlightIds) {
+      _deliverableBodySeq.remove(id);
+      _deliverableBodyInFlightAt.remove(id);
+      changed = true;
+    }
+    return changed;
+  }
 
   TicketDetailBloc({
     required ConnectionSessionPort connection,
@@ -809,7 +876,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           event.kind.startsWith('plan.artifact'),
       onChange: (event, session) {
         if (isClosed) return;
-        add(const _GlobalDeliverablesInvalidated());
+        add(_GlobalDeliverablesInvalidated(event.kind));
       },
       pollInterval: pollInterval,
       connectedPollInterval: connectedPollInterval,
@@ -1079,6 +1146,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
         globalDeliverablesError: state.globalDeliverablesError,
         deliverableBodies: state.deliverableBodies,
+        deliverableBodyAt: state.deliverableBodyAt,
         loadingDeliverableBodyIds: state.loadingDeliverableBodyIds,
         deliverableBodyErrors: state.deliverableBodyErrors,
         why: switching ? cached?.why : state.why,
@@ -1144,6 +1212,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         loadingGlobalDeliverables: state.loadingGlobalDeliverables,
         globalDeliverablesError: state.globalDeliverablesError,
         deliverableBodies: state.deliverableBodies,
+        deliverableBodyAt: state.deliverableBodyAt,
         loadingDeliverableBodyIds: state.loadingDeliverableBodyIds,
         deliverableBodyErrors: state.deliverableBodyErrors,
         contextTarget: 'main',
@@ -1160,11 +1229,37 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (state.loadingGlobalDeliverables) {
       _globalDeliverablesDirtyDuringFetch = true;
     }
-    if ((state.globalDeliverablesLoaded ||
+    final shouldMarkStale =
+        (state.globalDeliverablesLoaded ||
             state.globalDeliverables.isNotEmpty) &&
-        !state.globalDeliverablesStale) {
-      emit(state.copyWith(globalDeliverablesStale: true));
+        !state.globalDeliverablesStale;
+    final evictCurated = _isCuratedDeliverableChangeKind(event.kind);
+    final curatedEvicted = evictCurated && _evictCuratedDeliverableBodies();
+    final hasCuratedLoading =
+        evictCurated && state.loadingDeliverableBodyIds.any((id) => id < 0);
+    final hasCuratedErrors =
+        evictCurated && state.deliverableBodyErrors.keys.any((id) => id < 0);
+    if (!shouldMarkStale &&
+        !curatedEvicted &&
+        !hasCuratedLoading &&
+        !hasCuratedErrors) {
+      return;
     }
+    emit(
+      state.copyWith(
+        globalDeliverablesStale: shouldMarkStale ? true : null,
+        deliverableBodies: curatedEvicted ? _snapshotDeliverableBodies() : null,
+        deliverableBodyAt: curatedEvicted ? _snapshotDeliverableBodyAt() : null,
+        loadingDeliverableBodyIds: hasCuratedLoading
+            ? state.loadingDeliverableBodyIds.where((id) => id >= 0).toSet()
+            : null,
+        deliverableBodyErrors: hasCuratedErrors
+            ? Map<int, String>.fromEntries(
+                state.deliverableBodyErrors.entries.where((e) => e.key >= 0),
+              )
+            : null,
+      ),
+    );
   }
 
   Future<void> _onGlobalDeliverablesRequested(
@@ -1207,19 +1302,23 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       final evictedIds = <int>[];
       for (final id in _deliverableBodyCache.keys) {
         final nextAt = nextAtById[id];
+        final cachedAt = _deliverableBodyAt[id];
         if (nextAt == null ||
+            (cachedAt != null && cachedAt < nextAt) ||
             (prevAtById.containsKey(id) && prevAtById[id] != nextAt)) {
           evictedIds.add(id);
         }
       }
       for (final id in evictedIds) {
         _deliverableBodyCache.remove(id);
+        _deliverableBodyAt.remove(id);
       }
       final nextLoading = Set<int>.from(state.loadingDeliverableBodyIds);
       for (final id in nextLoading.toList()) {
         final nextAt = nextAtById[id];
         if (prevAtById.containsKey(id) && prevAtById[id] != nextAt) {
           _deliverableBodySeq.remove(id);
+          _deliverableBodyInFlightAt.remove(id);
           nextLoading.remove(id);
         }
       }
@@ -1233,6 +1332,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           loadingGlobalDeliverables: false,
           clearGlobalDeliverablesError: true,
           deliverableBodies: _snapshotDeliverableBodies(),
+          deliverableBodyAt: _snapshotDeliverableBodyAt(),
           loadingDeliverableBodyIds: nextLoading,
           deliverableBodyErrors: const {},
         ),
@@ -1258,21 +1358,40 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     final active = _client;
     if (active == null) return;
     final reportId = event.reportId;
+    var evictedStale = false;
     if (_deliverableBodyCache.containsKey(reportId)) {
-      final existing = _deliverableBodyCache.remove(reportId)!;
-      _deliverableBodyCache[reportId] = existing;
-      return;
+      final cachedAt = _deliverableBodyAt[reportId];
+      final isFresh =
+          event.expectedAt == null ||
+          (cachedAt != null && cachedAt >= event.expectedAt!);
+      if (isFresh) {
+        final existing = _deliverableBodyCache.remove(reportId)!;
+        _deliverableBodyCache[reportId] = existing;
+        return;
+      }
+      _deliverableBodyCache.remove(reportId);
+      _deliverableBodyAt.remove(reportId);
+      evictedStale = true;
     }
-    if (state.loadingDeliverableBodyIds.contains(reportId)) return;
+    if (state.loadingDeliverableBodyIds.contains(reportId)) {
+      final inFlightAt = _deliverableBodyInFlightAt[reportId];
+      final needsNewer =
+          event.expectedAt != null &&
+          (inFlightAt == null || inFlightAt < event.expectedAt!);
+      if (!needsNewer) return;
+    }
 
     final epoch = _deliverableBodyEpoch;
     final seq = ++_nextDeliverableBodySeq;
     _deliverableBodySeq[reportId] = seq;
+    _deliverableBodyInFlightAt[reportId] = event.expectedAt;
 
     final nextErrors = Map<int, String>.from(state.deliverableBodyErrors)
       ..remove(reportId);
     emit(
       state.copyWith(
+        deliverableBodies: evictedStale ? _snapshotDeliverableBodies() : null,
+        deliverableBodyAt: evictedStale ? _snapshotDeliverableBodyAt() : null,
         loadingDeliverableBodyIds: {
           ...state.loadingDeliverableBodyIds,
           reportId,
@@ -1283,6 +1402,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     try {
       final items = await active.deliverables(
         reportId: reportId,
+        planId: event.planId,
         includeBody: true,
         limit: 1,
       );
@@ -1291,9 +1411,18 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           _deliverableBodySeq[reportId] != seq) {
         return;
       }
-      final loadedBody = items.isNotEmpty ? items.first.body : null;
+      _deliverableBodySeq.remove(reportId);
+      _deliverableBodyInFlightAt.remove(reportId);
+      final loadedItem = items.isNotEmpty ? items.first : null;
+      final loadedBody = loadedItem?.body;
       final resolvedBody = loadedBody ?? '';
-      _cacheDeliverableBody(reportId, resolvedBody);
+      final resolvedAt = switch ((loadedItem?.at, event.expectedAt)) {
+        (final int itemAt, final int expAt) => math.max(itemAt, expAt),
+        (final int itemAt, null) => itemAt,
+        (null, final int expAt) => expAt,
+        (null, null) => null,
+      };
+      _cacheDeliverableBody(reportId, resolvedBody, at: resolvedAt);
       final nextLoading = Set<int>.from(state.loadingDeliverableBodyIds)
         ..remove(reportId);
       final clearedErrors = Map<int, String>.from(state.deliverableBodyErrors)
@@ -1301,6 +1430,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
       emit(
         state.copyWith(
           deliverableBodies: _snapshotDeliverableBodies(),
+          deliverableBodyAt: _snapshotDeliverableBodyAt(),
           loadingDeliverableBodyIds: nextLoading,
           deliverableBodyErrors: clearedErrors,
         ),
@@ -1311,6 +1441,8 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           _deliverableBodySeq[reportId] != seq) {
         return;
       }
+      _deliverableBodySeq.remove(reportId);
+      _deliverableBodyInFlightAt.remove(reportId);
       final nextLoading = Set<int>.from(state.loadingDeliverableBodyIds)
         ..remove(reportId);
       final nextErrors = Map<int, String>.from(state.deliverableBodyErrors)
@@ -1689,6 +1821,30 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     }
   }
 
+  /// Rewinds [ticketId] to [checkpointId] (or the latest checkpoint when null)
+  /// and returns the [TicketRewindResult] for inline caller feedback.
+  Future<TicketRewindResult> rewindTicketNow({
+    required String ticketId,
+    String? checkpointId,
+  }) async {
+    final active = _client;
+    if (active == null) {
+      throw const SuperAgentApiException(503, '尚未连接到 Hub');
+    }
+    if (state.rewinding) {
+      throw const SuperAgentApiException(409, '正在回退检查点，请稍候');
+    }
+    final completer = Completer<TicketRewindResult>();
+    add(
+      TicketRewindRequested(
+        ticketId: ticketId,
+        checkpointId: checkpointId,
+        completer: completer,
+      ),
+    );
+    return completer.future;
+  }
+
   Future<void> _onCheckpointDiffRequested(
     TicketCheckpointDiffRequested event,
     Emitter<TicketDetailState> emit,
@@ -1762,22 +1918,49 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     Emitter<TicketDetailState> emit,
   ) async {
     final active = _client;
-    if (active == null || state.rewinding) return;
+    if (active == null) {
+      event.completer?.completeError(
+        const SuperAgentApiException(503, '尚未连接到 Hub'),
+      );
+      return;
+    }
+    if (state.rewinding) {
+      event.completer?.completeError(
+        const SuperAgentApiException(409, '正在回退检查点，请稍候'),
+      );
+      return;
+    }
     _invalidateCheckpointDiffs();
     emit(state.copyWith(rewinding: true, clearCheckpointsError: true));
     try {
-      await active.rewindTicket(
+      final result = await active.rewindTicket(
         ticketId: event.ticketId,
         checkpointId: event.checkpointId,
       );
+      if (isClosed || !identical(_client, active)) {
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(result);
+        }
+        return;
+      }
       final snapshot = await active.checkpoints(event.ticketId);
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed || !identical(_client, active)) {
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(result);
+        }
+        return;
+      }
       await Future.wait([
         _board.refresh(active),
         if (state.openTicketId == event.ticketId)
           _reload(active, event.ticketId, emit),
       ]);
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed || !identical(_client, active)) {
+        if (event.completer != null && !event.completer!.isCompleted) {
+          event.completer!.complete(result);
+        }
+        return;
+      }
       _invalidateCheckpointDiffs();
       _connection.clearError();
       if (state.openTicketId == event.ticketId) {
@@ -1824,22 +2007,29 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           ),
         );
       }
-    } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
-      final msg = formatHubError(e, fallbackPrefix: '回退检查点失败');
-      _connection.reportError(msg);
-      emit(
-        state.copyWith(
-          rewinding: false,
-          checkpointsError: state.openTicketId == event.ticketId ? msg : null,
-          actionOutcomeNonce: state.actionOutcomeNonce + 1,
-          lastActionOutcome: TicketActionOutcome.failure(
-            kind: TicketActionKind.rewind,
-            ticketId: event.ticketId,
-            errorMessage: msg,
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.complete(result);
+      }
+    } catch (e, st) {
+      if (!isClosed && identical(_client, active)) {
+        final msg = formatHubError(e, fallbackPrefix: '回退检查点失败');
+        _connection.reportError(msg);
+        emit(
+          state.copyWith(
+            rewinding: false,
+            checkpointsError: state.openTicketId == event.ticketId ? msg : null,
+            actionOutcomeNonce: state.actionOutcomeNonce + 1,
+            lastActionOutcome: TicketActionOutcome.failure(
+              kind: TicketActionKind.rewind,
+              ticketId: event.ticketId,
+              errorMessage: msg,
+            ),
           ),
-        ),
-      );
+        );
+      }
+      if (event.completer != null && !event.completer!.isCompleted) {
+        event.completer!.completeError(e, st);
+      }
     }
   }
 
@@ -1899,10 +2089,40 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (state.loadingGlobalDeliverables) {
       _globalDeliverablesDirtyDuringFetch = true;
     }
-    if ((state.globalDeliverablesLoaded ||
+    final shouldMarkStale =
+        (state.globalDeliverablesLoaded ||
             state.globalDeliverables.isNotEmpty) &&
-        !state.globalDeliverablesStale) {
-      emit(state.copyWith(globalDeliverablesStale: true));
+        !state.globalDeliverablesStale;
+    final curatedEvicted = _evictCuratedDeliverableBodies();
+    final hasCuratedLoading = state.loadingDeliverableBodyIds.any(
+      (id) => id < 0,
+    );
+    final hasCuratedErrors = state.deliverableBodyErrors.keys.any(
+      (id) => id < 0,
+    );
+    if (shouldMarkStale ||
+        curatedEvicted ||
+        hasCuratedLoading ||
+        hasCuratedErrors) {
+      emit(
+        state.copyWith(
+          globalDeliverablesStale: shouldMarkStale ? true : null,
+          deliverableBodies: curatedEvicted
+              ? _snapshotDeliverableBodies()
+              : null,
+          deliverableBodyAt: curatedEvicted
+              ? _snapshotDeliverableBodyAt()
+              : null,
+          loadingDeliverableBodyIds: hasCuratedLoading
+              ? state.loadingDeliverableBodyIds.where((id) => id >= 0).toSet()
+              : null,
+          deliverableBodyErrors: hasCuratedErrors
+              ? Map<int, String>.fromEntries(
+                  state.deliverableBodyErrors.entries.where((e) => e.key >= 0),
+                )
+              : null,
+        ),
+      );
     }
     final ticketId = state.openTicketId;
     if (ticketId == null) return;
@@ -1919,7 +2139,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _board.setPinnedTicketId(null);
     _deliverableBodyEpoch++;
     _deliverableBodySeq.clear();
+    _deliverableBodyInFlightAt.clear();
     _deliverableBodyCache.clear();
+    _deliverableBodyAt.clear();
     _globalDeliverablesLimit = globalDeliverablesLimit;
     _globalDeliverablesFetchSeq++;
     _globalDeliverablesDirtyDuringFetch = false;
