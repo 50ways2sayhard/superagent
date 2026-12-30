@@ -1,11 +1,16 @@
 import 'package:flutter/widgets.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'min_target_box.dart';
 
 /// Shared keyboard-accessible interactive primitive for custom tonal controls.
 ///
 /// Generalizes [FocusableActionDetector] + [GestureDetector] + [Semantics] so
 /// pills, tabs, cards, and icon controls consistently provide:
+/// - A minimum `24x24` logical pixel hit target via [MinTargetBox] by default
+///   (WCAG 2.2 Level AA SC 2.5.8 Target Size (Minimum) & Technique C42), with
+///   an explicit [enforceMinTargetSize] opt-out only for documented normative
+///   exceptions.
 /// - Keyboard focus traversal and `Enter` / `Space` activation via
 ///   [ActivateIntent] and [ButtonActivateIntent] (WCAG 2.2 SC 2.1.1).
 /// - A `2px` inner focus ring painted with [AppVisualTokens.borderFocus] using
@@ -21,6 +26,9 @@ class FocusableInteractiveControl extends StatefulWidget {
   final bool enabled;
   final FocusNode? focusNode;
   final bool autofocus;
+  final bool enforceMinTargetSize;
+  final double minTargetSize;
+  final AlignmentGeometry targetAlignment;
   final HitTestBehavior behavior;
   final MouseCursor? mouseCursor;
   final MouseCursor disabledMouseCursor;
@@ -48,6 +56,9 @@ class FocusableInteractiveControl extends StatefulWidget {
     this.enabled = true,
     this.focusNode,
     this.autofocus = false,
+    this.enforceMinTargetSize = true,
+    this.minTargetSize = AppVisualTokens.minTargetSize,
+    this.targetAlignment = Alignment.center,
     this.behavior = HitTestBehavior.opaque,
     this.mouseCursor,
     this.disabledMouseCursor = SystemMouseCursors.basic,
@@ -157,6 +168,15 @@ class _FocusableInteractiveControlState
 
     Widget content =
         widget.builder?.call(context, hovered, focused) ?? widget.child!;
+
+    if (widget.enforceMinTargetSize && widget.minTargetSize > 0) {
+      content = MinTargetBox(
+        minSize: widget.minTargetSize,
+        alignment: widget.targetAlignment,
+        behavior: widget.behavior,
+        child: content,
+      );
+    }
 
     if (focused && widget.showFocusRing) {
       content = DecoratedBox(

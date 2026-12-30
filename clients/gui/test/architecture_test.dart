@@ -587,4 +587,145 @@ void main() {
       reason: 'Provide a native Forui label:/semanticsLabel: or wrap the control in Semantics(label: ...) so assistive technology can identify every form control (WCAG 2.2 SC 4.1.2 / 3.3.2).',
     );
   });
+
+  test('unapproved enforceMinTargetSize: false or sub-24px minTargetSize overrides are forbidden in lib/', () {
+    const allowedOptOutFiles = <String>{};
+    final disableRe = RegExp(r'\benforceMinTargetSize\s*:\s*false\b');
+    final subMinRe = RegExp(
+      r'\bminTargetSize\s*:\s*(?:0(?:\.0+)?|1?\d(?:\.\d+)?|2[0-3](?:\.\d+)?)\b',
+    );
+    final violations = <String>[];
+
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      if (allowedOptOutFiles.contains(rel)) continue;
+      final lines = file.readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        final trimmed = lines[i].trimLeft();
+        if (trimmed.startsWith('//')) continue;
+        if (disableRe.hasMatch(lines[i]) || subMinRe.hasMatch(lines[i])) {
+          violations.add('$rel:${i + 1}');
+        }
+      }
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Interactive controls must enforce the 24x24px minimum pointer target size (WCAG 2.2 SC 2.5.8). Documented normative exceptions require explicit allowlisting in test/architecture_test.dart.',
+    );
+  });
+
+  test('raw InkWell in lib/ never wraps compact icons, bare text, or sub-6px vertical padding without MinTargetBox', () {
+    final inkWellRe = RegExp(r'\bInkWell\s*\(');
+    final minTargetGuardRe = RegExp(
+      r'\bMinTargetBox\s*\(|\bminHeight\s*:\s*(?:2[4-9]|[3-9]\d|\d{3,}|AppVisualTokens\.minTargetSize)\b',
+    );
+    final smallAllPaddingRe = RegExp(
+      r'EdgeInsets\.all\(\s*([0-5](?:\.\d+)?)\s*\)',
+    );
+    final smallSymVerticalRe = RegExp(
+      r'EdgeInsets\.symmetric\([^)]*\bvertical\s*:\s*([0-5](?:\.\d+)?)\b',
+      dotAll: true,
+    );
+    final onlyPaddingRe = RegExp(r'EdgeInsets\.only\(([^)]*)\)', dotAll: true);
+    final violations = <String>[];
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    String? extractDirectChild(String args) {
+      var depth = 0;
+      for (var i = 0; i < args.length; i++) {
+        final ch = args[i];
+        if (ch == '(' || ch == '[' || ch == '{') {
+          depth++;
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+          depth--;
+        } else if (depth == 0 && args.startsWith('child:', i)) {
+          final beforeOk =
+              i == 0 || !RegExp(r'[A-Za-z0-9_]').hasMatch(args[i - 1]);
+          if (beforeOk) {
+            return args.substring(i + 'child:'.length).trimLeft();
+          }
+        }
+      }
+      return null;
+    }
+
+    final directBareCompactRe = RegExp(r'^(?:const\s+)?(?:Text|Icon|Row)\s*\(');
+
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      final cleaned = stripLineComments(file.readAsStringSync());
+      for (final m in inkWellRe.allMatches(cleaned)) {
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final args = cleaned.substring(openParen + 1, closeParen);
+        if (minTargetGuardRe.hasMatch(args)) continue;
+
+        final directChild = extractDirectChild(args);
+        if (directChild == null) continue;
+
+        final line = lineOfOffset(cleaned, m.start);
+        if (directBareCompactRe.hasMatch(directChild)) {
+          violations.add('$rel:$line (bare compact child)');
+          continue;
+        }
+        // Inspect the direct child Padding/Container padding inside InkWell.
+        final childSlice = directChild.substring(
+          0,
+          directChild.length < 220 ? directChild.length : 220,
+        );
+        if (smallAllPaddingRe.hasMatch(childSlice) ||
+            smallSymVerticalRe.hasMatch(childSlice)) {
+          violations.add('$rel:$line (compact padding < 6px)');
+          continue;
+        }
+        final onlyMatch = onlyPaddingRe.firstMatch(childSlice);
+        if (onlyMatch != null) {
+          final onlyBody = onlyMatch.group(1) ?? '';
+          final topMatch = RegExp(r'\btop\s*:\s*(\d+(?:\.\d+)?)')
+              .firstMatch(onlyBody);
+          final bottomMatch = RegExp(r'\bbottom\s*:\s*(\d+(?:\.\d+)?)')
+              .firstMatch(onlyBody);
+          final verticalSum =
+              (topMatch != null ? double.parse(topMatch.group(1)!) : 0.0) +
+              (bottomMatch != null ? double.parse(bottomMatch.group(1)!) : 0.0);
+          if (verticalSum < 12.0) {
+            violations.add(
+              '$rel:$line (compact EdgeInsets.only vertical padding)',
+            );
+          }
+        }
+      }
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use FocusableInteractiveControl or AppIconButton.compact (or wrap with MinTargetBox) instead of raw InkWell around compact icons/text so pointer targets stay >= 24x24px (WCAG 2.2 SC 2.5.8).',
+    );
+  });
 }

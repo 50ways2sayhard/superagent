@@ -1213,7 +1213,10 @@ class _InlineQuestionCardState extends State<InlineQuestionCard> {
               if (!allAnswered && questions.length > 1)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: InkWell(
+                  child: FocusableInteractiveControl(
+                    borderRadius: BorderRadius.circular(
+                      AppVisualTokens.radiusXs,
+                    ),
                     onTap: _submitting
                         ? null
                         : () {

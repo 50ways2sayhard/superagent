@@ -923,7 +923,7 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
-                    vertical: 5,
+                    vertical: 6,
                   ),
                   child: Row(
                     children: [
@@ -1346,55 +1346,50 @@ class _PlanDetailPaneState extends State<PlanDetailPane> {
   }) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    return Material(
-      type: MaterialType.transparency,
+    return FocusableInteractiveControl(
+      key: Key(
+        'plans.detail.stepDetail.${isUpstream ? 'dep' : 'downstream'}.${target.stepKey}',
+      ),
+      onTap: () => setState(() => _selectedStepKey = target.stepKey),
       borderRadius: BorderRadius.circular(6),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: Key(
-          'plans.detail.stepDetail.${isUpstream ? 'dep' : 'downstream'}.${target.stepKey}',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: tokens.hover,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: tokens.borderSubtle),
         ),
-        onTap: () => setState(() => _selectedStepKey = target.stepKey),
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: tokens.hover,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                isUpstream
-                    ? FLucideIcons.cornerUpLeft
-                    : FLucideIcons.cornerDownRight,
-                size: 11,
-                color: tokens.textTertiary,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isUpstream
+                  ? FLucideIcons.cornerUpLeft
+                  : FLucideIcons.cornerDownRight,
+              size: 11,
+              color: tokens.textTertiary,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              target.stepKey,
+              style: theme.typography.body.xs.copyWith(
+                fontWeight: FontWeight.w700,
+                color: tokens.textPrimary,
               ),
-              const SizedBox(width: 5),
-              Text(
-                target.stepKey,
+            ),
+            const SizedBox(width: 5),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 200),
+              child: Text(
+                target.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: theme.typography.body.xs.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: tokens.textPrimary,
+                  color: tokens.textSecondary,
                 ),
               ),
-              const SizedBox(width: 5),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 200),
-                child: Text(
-                  target.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.typography.body.xs.copyWith(
-                    color: tokens.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

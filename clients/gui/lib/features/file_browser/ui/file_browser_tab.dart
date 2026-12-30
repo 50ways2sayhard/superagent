@@ -1349,8 +1349,10 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
           child: Row(
             children: [
               if (showBackButton)
-                InkWell(
+                FocusableInteractiveControl(
                   key: const Key('shell.fileBrowser.backToList'),
+                  borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+                  semanticLabel: '返回',
                   onTap: _cubit.closePreview,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 6),

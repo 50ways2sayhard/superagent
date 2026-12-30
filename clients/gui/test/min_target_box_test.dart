@@ -16,15 +16,22 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/search/structured_search_query.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
+import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/editorial_card_primitives.dart';
+import 'package:superagent_gui/core/widgets/focusable_interactive_control.dart';
 import 'package:superagent_gui/core/widgets/layout_primitives.dart';
 import 'package:superagent_gui/core/widgets/mermaid_code_block.dart';
 import 'package:superagent_gui/core/widgets/structured_search_bar.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
+import 'package:superagent_gui/features/conversation/ui/cards/control_action_receipt_strip.dart';
 import 'package:superagent_gui/features/conversation/ui/cards/inline_question_card.dart';
 import 'package:superagent_gui/features/conversation/ui/child_report_receipt_tile.dart';
 import 'package:superagent_gui/features/conversation/ui/conversation_minimap.dart';
 import 'package:superagent_gui/features/conversation/ui/main_session_progress.dart';
+import 'package:superagent_gui/features/git_diff/state/review_comment.dart';
+import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
+import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
+import 'package:superagent_gui/features/git_diff/ui/inline_review_widgets.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/main_session/ui/active_plans_composer_strip.dart';
@@ -42,6 +49,7 @@ import 'package:superagent_gui/features/terminal/state/terminal_session_registry
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/ticket_execution_view.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/ticket_session_progress.dart';
 import 'package:superagent_gui/features/tickets/ui/detail/worker_stream_tab.dart';
 import 'package:superagent_gui/features/tickets/ui/shared/ticket_list_tile.dart';
 
@@ -1680,6 +1688,436 @@ void main() {
           find.byKey(const Key('shell.fileBrowser.parentDir')),
           'fileBrowser.parentDir',
         );
+      },
+    );
+
+    testWidgets(
+      'BoardStage PR chips (.open, .diff, .copy) are >= 24x24, non-overlapping, and overflow-free in Kanban and List views',
+      (tester) async {
+        final fake = FakeTransport(
+          initialProjects: const [
+            ProjectView(
+              name: 'demo',
+              kind: 'local',
+              path: '/tmp/demo',
+              ownerRole: 'coder',
+            ),
+          ],
+          initialTickets: const [
+            TicketSummary(
+              id: 'T-pr',
+              shortName: 'T-pr',
+              title: 'Ticket with PR actions',
+              project: 'demo',
+              role: 'coder',
+              phase: TicketPhase.working,
+              follows: [
+                FollowedLink(
+                  url: 'https://github.com/50ways2sayhard/superagent/pull/42',
+                  closed: false,
+                ),
+              ],
+              createdAt: 1700000000000,
+              updatedAt: 1700000000000,
+            ),
+          ],
+        );
+
+        final ctx = await _pumpConnectedShell(tester, fake: fake);
+        ctx.layout.selectSection(NavSection.work);
+        await tester.pumpAndSettle();
+
+        final kanbanOpen = find.byKey(const Key('shell.board.pr.T-pr.open'));
+        final kanbanDiff = find.byKey(const Key('shell.board.pr.T-pr.diff'));
+        final kanbanCopy = find.byKey(const Key('shell.board.pr.T-pr.copy'));
+        _expectMinTarget(tester, kanbanOpen, 'board.pr.T-pr.open');
+        _expectMinTarget(tester, kanbanDiff, 'board.pr.T-pr.diff');
+        _expectMinTarget(tester, kanbanCopy, 'board.pr.T-pr.copy');
+        expect(tester.widget(kanbanDiff), isA<AppIconButton>());
+        expect(tester.widget(kanbanCopy), isA<AppIconButton>());
+        _expectNonOverlapping(
+          tester.getRect(kanbanOpen),
+          tester.getRect(kanbanDiff),
+          'board.pr.T-pr.open',
+          'board.pr.T-pr.diff',
+        );
+        _expectNonOverlapping(
+          tester.getRect(kanbanDiff),
+          tester.getRect(kanbanCopy),
+          'board.pr.T-pr.diff',
+          'board.pr.T-pr.copy',
+        );
+
+        // Switch to List view and verify compact PR actions as well.
+        await tester.tap(find.byKey(const Key('shell.board.view.list')));
+        await tester.pumpAndSettle();
+
+        final listOpen = find.byKey(const Key('shell.board.list.pr.T-pr.open'));
+        final listDiff = find.byKey(const Key('shell.board.list.pr.T-pr.diff'));
+        final listCopy = find.byKey(const Key('shell.board.list.pr.T-pr.copy'));
+        _expectMinTarget(tester, listOpen, 'board.list.pr.T-pr.open');
+        _expectMinTarget(tester, listDiff, 'board.list.pr.T-pr.diff');
+        _expectMinTarget(tester, listCopy, 'board.list.pr.T-pr.copy');
+        _expectNonOverlapping(
+          tester.getRect(listOpen),
+          tester.getRect(listDiff),
+          'board.list.pr.T-pr.open',
+          'board.list.pr.T-pr.diff',
+        );
+        _expectNonOverlapping(
+          tester.getRect(listDiff),
+          tester.getRect(listCopy),
+          'board.list.pr.T-pr.diff',
+          'board.list.pr.T-pr.copy',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'GitDiffTab rows, gutter add-comment button, mode toggles, inline review actions, and PR bar controls are >= 24x24 and non-overlapping',
+      (tester) async {
+        const projPath = '/tmp/demo-diff';
+        const sampleDiff = '''diff --git a/lib/demo.dart b/lib/demo.dart
+index 1111111..2222222 100644
+--- a/lib/demo.dart
++++ b/lib/demo.dart
+@@ -1,3 +1,4 @@
+ void main() {
+-  print('old');
++  print('new');
++  print('extra');
+ }
+''';
+        const projView = ProjectView(
+          name: 'demo',
+          kind: 'local',
+          path: projPath,
+        );
+        final fake = FakeTransport(initialProjects: const [projView]);
+        fake.gitStatuses[projPath] = const GitStatusView(
+          isGitRepo: true,
+          repoRoot: projPath,
+          branch: 'feat/target-size',
+          files: [
+            GitChangedFileView(
+              path: 'lib/demo.dart',
+              absolutePath: '$projPath/lib/demo.dart',
+              status: 'M',
+              added: 2,
+              removed: 1,
+              unstaged: true,
+            ),
+          ],
+          totalAdded: 2,
+          totalRemoved: 1,
+        );
+        fake.gitDiffs['lib/demo.dart'] = const GitFileDiffView(
+          repoRoot: projPath,
+          filePath: 'lib/demo.dart',
+          absolutePath: '$projPath/lib/demo.dart',
+          status: 'M',
+          added: 2,
+          removed: 1,
+          diff: sampleDiff,
+        );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        addTearDown(conn.close);
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:7788',
+            token: 'tok-alice',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        await tester.pumpWidget(
+          BlocProvider<ConnectionBloc>.value(
+            value: conn,
+            child: _wrapTestApp(
+              SizedBox(
+                width: 960,
+                height: 680,
+                child: GitDiffTab(
+                  tab: const RightPanelTab(
+                    id: 'diff-a11y',
+                    kind: RightPanelTabKind.diff,
+                    rootPath: projPath,
+                    projectName: 'demo',
+                    ordinal: 1,
+                  ),
+                  layout: const ShellLayoutState(),
+                  gov: const GovernanceState(projects: [projView]),
+                  onQuoteFromFile: (
+                    selectedText, {
+                    required filePath,
+                    projectName,
+                  }) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Toolbar & file header controls.
+        final modeUnified = find.byKey(const Key('shell.gitDiff.mode.unified'));
+        final modeSplit = find.byKey(const Key('shell.gitDiff.mode.split'));
+        _expectMinTarget(tester, modeUnified, 'gitDiff.mode.unified');
+        _expectMinTarget(tester, modeSplit, 'gitDiff.mode.split');
+        _expectNonOverlapping(
+          tester.getRect(modeUnified),
+          tester.getRect(modeSplit),
+          'gitDiff.mode.unified',
+          'gitDiff.mode.split',
+        );
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.gitDiff.repoSelector')),
+          'gitDiff.repoSelector',
+        );
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.gitDiff.scopeButton')),
+          'gitDiff.scopeButton',
+        );
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.gitDiff.stageFileButton')),
+          'gitDiff.stageFileButton',
+        );
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.gitDiff.quoteToChatButton')),
+          'gitDiff.quoteToChatButton',
+        );
+
+        // Unified diff rows must be >= 24px tall and non-overlapping.
+        final line0 = find.byKey(const Key('shell.gitDiff.line.0'));
+        final line1 = find.byKey(const Key('shell.gitDiff.line.1'));
+        _expectMinTarget(tester, line0, 'gitDiff.line.0');
+        _expectMinTarget(tester, line1, 'gitDiff.line.1');
+        final line0Rect = tester.getRect(line0);
+        final line1Rect = tester.getRect(line1);
+        _expectNonOverlapping(
+          line0Rect,
+          line1Rect,
+          'gitDiff.line.0',
+          'gitDiff.line.1',
+        );
+
+        // Select line 0 to reveal _GutterAddCommentButton and verify 24x24px
+        // hit area is contained within line 0 without overlapping line 1.
+        await tester.tap(line0);
+        await tester.pumpAndSettle();
+        final addCommentBtn = find.byKey(
+          const Key('shell.gitDiff.addComment.0'),
+        );
+        _expectMinTarget(tester, addCommentBtn, 'gitDiff.addComment.0');
+        final addBtnRect = tester.getRect(addCommentBtn);
+        expect(addBtnRect.top, greaterThanOrEqualTo(line0Rect.top));
+        expect(addBtnRect.bottom, lessThanOrEqualTo(line0Rect.bottom));
+        _expectNonOverlapping(
+          addBtnRect,
+          line1Rect,
+          'gitDiff.addComment.0',
+          'gitDiff.line.1',
+        );
+
+        // Switch to Split mode and verify split gutter button >= 24x24px.
+        await tester.tap(modeSplit);
+        await tester.pumpAndSettle();
+        final splitAddBtn = find.byKey(
+          const Key('shell.gitDiff.splitAddComment.L.0'),
+        );
+        _expectMinTarget(tester, splitAddBtn, 'gitDiff.splitAddComment.L.0');
+
+        // InlineReviewCommentCard (narrow 320px width) + StickyReviewBar + GitPrActionBar.
+        const draft = ReviewCommentDraft(
+          id: 'c-1',
+          filePath: 'lib/demo.dart',
+          startLine: 2,
+          endLine: 2,
+          side: 'new',
+          codeSnippet: "+  print('new');",
+          body: 'Use structured logger instead of print.',
+        );
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 320,
+                  child: InlineReviewCommentCard(
+                    draft: draft,
+                    onSaveEdit: (_) {},
+                    onDelete: () {},
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: 480,
+                  child: StickyReviewBar(
+                    commentCount: 1,
+                    fileCount: 1,
+                    onSubmit: () {},
+                    onClear: () {},
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: 640,
+                  child: GitPrActionBar(
+                    status: const GitStatusView(
+                      isGitRepo: true,
+                      repoRoot: projPath,
+                      branch: 'feat/target-size',
+                      files: [
+                        GitChangedFileView(
+                          path: 'lib/demo.dart',
+                          absolutePath: '$projPath/lib/demo.dart',
+                          status: 'M',
+                          added: 2,
+                          removed: 1,
+                          unstaged: true,
+                        ),
+                      ],
+                      totalAdded: 2,
+                      totalRemoved: 1,
+                    ),
+                    prStatus: const PrStatusView(
+                      isGitRepo: true,
+                      repoRoot: projPath,
+                      ghAvailable: true,
+                      ghAuthenticated: true,
+                      branch: 'feat/target-size',
+                      pr: PullRequestInfoView(
+                        number: 42,
+                        title: 'Enforce 24px min target size',
+                        state: 'OPEN',
+                        url: 'https://github.com/50ways2sayhard/superagent/pull/42',
+                      ),
+                    ),
+                    prLoading: false,
+                    mutationBusy: false,
+                    mutationError: null,
+                    mutationNotice: null,
+                    onCommitOrPush: () {},
+                    onCreatePr: () {},
+                    onOpenPr: () {},
+                    onFixChecks: () {},
+                    onMergePr: () {},
+                    onDismissFeedback: () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final editBtn = find.byKey(const Key('shell.gitDiff.commentEdit.c-1'));
+        final deleteBtn = find.byKey(
+          const Key('shell.gitDiff.commentDelete.c-1'),
+        );
+        _expectMinTarget(tester, editBtn, 'gitDiff.commentEdit.c-1');
+        _expectMinTarget(tester, deleteBtn, 'gitDiff.commentDelete.c-1');
+        _expectNonOverlapping(
+          tester.getRect(editBtn),
+          tester.getRect(deleteBtn),
+          'gitDiff.commentEdit.c-1',
+          'gitDiff.commentDelete.c-1',
+        );
+
+        final clearBtn = find.byKey(
+          const Key('shell.gitDiff.clearReviewButton'),
+        );
+        final submitBtn = find.byKey(
+          const Key('shell.gitDiff.submitReviewButton'),
+        );
+        _expectMinTarget(tester, clearBtn, 'gitDiff.clearReviewButton');
+        _expectMinTarget(tester, submitBtn, 'gitDiff.submitReviewButton');
+        _expectNonOverlapping(
+          tester.getRect(clearBtn),
+          tester.getRect(submitBtn),
+          'gitDiff.clearReviewButton',
+          'gitDiff.submitReviewButton',
+        );
+
+        _expectMinTarget(
+          tester,
+          find.byKey(const Key('shell.gitDiff.prBadge')),
+          'gitDiff.prBadge',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'TicketSessionStepRow stepToggle uses FocusableInteractiveControl (>= 24px) and ControlActionReceiptStrip open link is >= 24x24',
+      (tester) async {
+        const step = TicketActivity(
+          id: 99,
+          assignmentId: 'A-1',
+          kind: 'tool',
+          text: 'Running tests',
+          at: 1700000000000,
+          meta: ActivityMeta(
+            tool: 'bash',
+            status: 'ok',
+            durationMs: 420,
+            target: 'flutter test',
+            inputSummary: 'flutter test --no-pub',
+          ),
+        );
+        const receipt = ControlActionReceipt(
+          domain: 'settings',
+          action: 'update',
+          summary: 'Updated workspace configuration',
+          navSection: 'general',
+        );
+
+        await tester.pumpWidget(
+          _wrapTestApp(
+            SizedBox(
+              width: 480,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: const [
+                  TicketSessionStepRow(activity: step),
+                  SizedBox(height: 12),
+                  ControlActionReceiptStrip(
+                    messageId: 7,
+                    index: 0,
+                    receipt: receipt,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final stepToggle = find.byKey(
+          const Key('shell.execution.stepToggle.99'),
+        );
+        _expectMinTarget(tester, stepToggle, 'shell.execution.stepToggle.99');
+        expect(tester.widget(stepToggle), isA<FocusableInteractiveControl>());
+        expect(
+          find.descendant(of: stepToggle, matching: find.byType(InkWell)),
+          findsNothing,
+        );
+
+        final receiptOpen = find.byKey(
+          const Key('shell.controlReceipt.open.7.0'),
+        );
+        _expectMinTarget(tester, receiptOpen, 'shell.controlReceipt.open.7.0');
       },
     );
   });

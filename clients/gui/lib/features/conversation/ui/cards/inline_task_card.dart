@@ -7,6 +7,7 @@ import '../../../../core/models/composer_reply_target.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/editorial_card_primitives.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/formatting.dart';
 import '../../../../core/widgets/markdown_message_body.dart';
 import '../../../../core/widgets/quote_intent_scope.dart';
@@ -240,19 +241,12 @@ class InlineTaskCard extends StatelessWidget {
                         ),
                       );
                       if (action == null) return chipBody;
-                      return Material(
-                        type: MaterialType.transparency,
+                      return FocusableInteractiveControl(
+                        onTap: action,
                         borderRadius: BorderRadius.circular(
                           AppVisualTokens.radiusXs,
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: action,
-                          borderRadius: BorderRadius.circular(
-                            AppVisualTokens.radiusXs,
-                          ),
-                          child: chipBody,
-                        ),
+                        child: chipBody,
                       );
                     },
                   ),
