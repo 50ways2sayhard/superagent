@@ -306,7 +306,7 @@ export function getLastLaunchedProfile(
   const firstArg = 'ticketId' in filter ? filter.ticketId : filter.sessionRef
   const row = db
     .prepare(
-      `SELECT json_extract(j.data, '$.profile') AS profile FROM journal j JOIN assignment x ON x.id = j.assignment_id
+      `SELECT json_extract(j.data, '$.profile') AS profile FROM assignment x CROSS JOIN journal j ON j.assignment_id = x.id
          WHERE j.kind = 'assignment.launched' AND json_extract(j.data, '$.profile') IS NOT NULL AND ${where} ORDER BY j.seq DESC LIMIT 1`,
     )
     .get(firstArg, filter.role) as { profile: string } | undefined
