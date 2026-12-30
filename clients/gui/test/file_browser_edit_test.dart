@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
@@ -381,9 +380,6 @@ void main() {
   testWidgets(
     'truncated and binary files disable inline edit and offer Open in Editor on desktop',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-
       final transport = buildTransport();
       final editor = _RecordingExternalEditor();
       await pumpFileBrowser(
@@ -421,14 +417,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(editor.openedPaths, ['/repo/app/archive.bin']);
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets(
     'desktop Open in Editor header icon and overflow menu Reveal in Finder invoke ExternalEditorPort',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-
       final transport = buildTransport();
       final editor = _RecordingExternalEditor();
       await pumpFileBrowser(
@@ -451,14 +445,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(editor.revealedPaths, ['/repo/app/README.md']);
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets('narrow (360px) editing layout renders without overflow', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-
     final transport = buildTransport();
     final editor = _RecordingExternalEditor();
     await pumpFileBrowser(
@@ -475,5 +467,5 @@ void main() {
       find.byKey(const Key('shell.fileBrowser.codeEditor')),
       findsOneWidget,
     );
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }
