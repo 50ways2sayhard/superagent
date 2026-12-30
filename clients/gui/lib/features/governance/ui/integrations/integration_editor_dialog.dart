@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -9,10 +8,9 @@ import '../../../../core/widgets/app_divider.dart';
 import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/governance_bloc.dart';
-import '../executors/executor_editor_card.dart';
 import '../shared/governance_editor_dialog.dart';
 import '../shared/governance_unsaved_guard.dart';
-import 'mcp_form_helpers.dart';
+import 'mcp_form_controller.dart';
 import 'mcp_form_sections.dart';
 
 /// Opens the modal dialog for creating or editing an MCP integration.
@@ -76,22 +74,9 @@ class _IntegrationEditorDialog extends StatefulWidget {
 
 class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
   final _idCtrl = TextEditingController();
-  final _nameCtrl = TextEditingController();
-  final _commandCtrl = TextEditingController();
-  final _argsCtrl = TextEditingController();
-  final _urlCtrl = TextEditingController();
-  final _allowedToolsCtrl = TextEditingController();
-  final _blockedToolsCtrl = TextEditingController();
-  final _timeoutCtrl = TextEditingController(text: '30000');
-
-  final List<McpKvRow> _envRows = [];
-  final List<McpKvRow> _headerRows = [];
-  final Set<String> _clearSecrets = {};
+  final _form = McpFormController();
 
   bool _enabled = true;
-  String _transport = 'stdio';
-  String _accessMode = 'read_only';
-  bool _advancedOpen = false;
   bool _idManuallyEdited = false;
   bool _settingIdProgrammatically = false;
   bool _testedInDialog = false;
@@ -110,25 +95,8 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
     if (e != null) {
       _idManuallyEdited = true;
       _idCtrl.text = e.id;
-      _nameCtrl.text = e.name;
       _enabled = e.enabled;
-      final s = e.settings;
-      _transport = e.transport;
-      _accessMode = e.accessMode;
-      _commandCtrl.text = (s['command'] as String?) ?? '';
-      final args = (s['args'] as List<dynamic>? ?? const [])
-          .map((x) => x.toString())
-          .toList();
-      _argsCtrl.text = formatExecutorArgs(args);
-      _urlCtrl.text = (s['url'] as String?) ?? '';
-      final allowed = s['allowedTools'] as List<dynamic>? ?? const [];
-      _allowedToolsCtrl.text = allowed.map((x) => x.toString()).join(', ');
-      final blocked = s['blockedTools'] as List<dynamic>? ?? const [];
-      _blockedToolsCtrl.text = blocked.map((x) => x.toString()).join(', ');
-      final timeout = s['timeoutMs'];
-      if (timeout is num) _timeoutCtrl.text = '${timeout.toInt()}';
-      populateMcpKvRows(_envRows, 'env', e);
-      populateMcpKvRows(_headerRows, 'headers', e);
+      _form.loadFromIntegration(e);
     }
     _baselineSnapshot = _currentSnapshot();
   }
@@ -151,25 +119,8 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
   _IntegrationFormSnapshot _currentSnapshot() {
     return _IntegrationFormSnapshot(
       id: _idCtrl.text.trim(),
-      name: _nameCtrl.text.trim(),
       enabled: _enabled,
-      transport: _transport,
-      accessMode: _accessMode,
-      command: _commandCtrl.text.trim(),
-      args: parseExecutorArgs(_argsCtrl.text),
-      url: _urlCtrl.text.trim(),
-      envRows: [
-        for (final r in _envRows)
-          (r.keyCtrl.text.trim(), r.valueCtrl.text.trim(), r.originalSavedKey),
-      ],
-      headerRows: [
-        for (final r in _headerRows)
-          (r.keyCtrl.text.trim(), r.valueCtrl.text.trim(), r.originalSavedKey),
-      ],
-      clearSecrets: _clearSecrets.toSet(),
-      allowedTools: splitIntegrationList(_allowedToolsCtrl.text),
-      blockedTools: splitIntegrationList(_blockedToolsCtrl.text),
-      timeout: _timeoutCtrl.text.trim(),
+      mcp: _form.snapshot(),
     );
   }
 
@@ -179,15 +130,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
   void dispose() {
     _dirtyRegistry?.unregister(_checkDirty);
     _idCtrl.dispose();
-    _nameCtrl.dispose();
-    _commandCtrl.dispose();
-    _argsCtrl.dispose();
-    _urlCtrl.dispose();
-    _allowedToolsCtrl.dispose();
-    _blockedToolsCtrl.dispose();
-    _timeoutCtrl.dispose();
-    disposeMcpKvRows(_envRows);
-    disposeMcpKvRows(_headerRows);
+    _form.dispose();
     super.dispose();
   }
 
@@ -217,51 +160,14 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
 
   ({IntegrationView integration, List<String> clearSecrets})? _buildDraft() {
     final id = _idCtrl.text.trim().toLowerCase();
-    final name = _nameCtrl.text.trim();
     if (!RegExp(r'^[a-z0-9][a-z0-9._-]{0,62}$').hasMatch(id)) {
       setState(() => _formError = 'ID 须以小写字母或数字开头，仅含 a-z、0-9、.、_、-');
       return null;
     }
-    if (name.isEmpty) {
-      setState(() => _formError = '请填写显示名称');
+    final result = _form.validateAndBuildSettings();
+    if (result.error != null) {
+      setState(() => _formError = result.error);
       return null;
-    }
-    final settings = <String, dynamic>{
-      'transport': _transport,
-      'accessMode': _accessMode,
-    };
-    final effectiveClears = <String>{};
-
-    final allowed = splitIntegrationList(_allowedToolsCtrl.text);
-    final blocked = splitIntegrationList(_blockedToolsCtrl.text);
-    if (allowed.isNotEmpty) settings['allowedTools'] = allowed;
-    if (blocked.isNotEmpty) settings['blockedTools'] = blocked;
-    final timeout = int.tryParse(_timeoutCtrl.text.trim());
-    if (timeout != null && timeout >= 1000 && timeout <= 300000) {
-      settings['timeoutMs'] = timeout;
-    }
-    if (_transport == 'stdio') {
-      final cmd = _commandCtrl.text.trim();
-      if (cmd.isEmpty) {
-        setState(() => _formError = '请填写启动命令');
-        return null;
-      }
-      settings['command'] = cmd;
-      final args = parseExecutorArgs(_argsCtrl.text);
-      if (args.isNotEmpty) settings['args'] = args;
-      final kv = collectMcpKv(_envRows, 'env', _clearSecrets);
-      if (kv.values.isNotEmpty) settings['env'] = kv.values;
-      effectiveClears.addAll(kv.clears);
-    } else {
-      final url = _urlCtrl.text.trim();
-      if (!url.startsWith('http://') && !url.startsWith('https://')) {
-        setState(() => _formError = '服务地址须以 http:// 或 https:// 开头');
-        return null;
-      }
-      settings['url'] = url;
-      final kv = collectMcpKv(_headerRows, 'headers', _clearSecrets);
-      if (kv.values.isNotEmpty) settings['headers'] = kv.values;
-      effectiveClears.addAll(kv.clears);
     }
 
     setState(() => _formError = null);
@@ -269,25 +175,13 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
       integration: IntegrationView(
         id: id,
         kind: 'mcp',
-        name: name,
+        name: result.name!,
         enabled: _enabled,
-        settings: settings,
+        settings: result.settings!,
         secretStatus: widget.existing?.secretStatus ?? const {},
       ),
-      clearSecrets: effectiveClears.toList()..sort(),
+      clearSecrets: result.clearSecrets,
     );
-  }
-
-  void _addKvRow(List<McpKvRow> rows) {
-    setState(() {
-      rows.add(McpKvRow());
-    });
-  }
-
-  void _removeKvRow(List<McpKvRow> rows, int index, String prefix) {
-    setState(() {
-      removeMcpKvRowDeferred(rows, index, prefix, _clearSecrets);
-    });
   }
 
   @override
@@ -295,10 +189,10 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
     final theme = context.theme;
     final tokens = context.visualTokens;
     final existing = widget.existing;
-    final isStdio = _transport == 'stdio';
-    final kvRows = isStdio ? _envRows : _headerRows;
-    final kvPrefix = isStdio ? 'env' : 'headers';
-    final kvTitle = isStdio ? '环境变量' : '请求头';
+    final isStdio = _form.isStdio;
+    final kvRows = _form.activeKvRows;
+    final kvPrefix = _form.activeKvPrefix;
+    final kvTitle = _form.activeKvTitle;
     final gov = widget.gov;
     final isSaving = gov.isSaving;
     final errorText = _formError ?? gov.saveError;
@@ -409,7 +303,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                           child: FTextField(
                             key: const Key('shell.integrations.editor.name'),
                             control: FTextFieldControl.managed(
-                              controller: _nameCtrl,
+                              controller: _form.nameCtrl,
                               onChange: (v) => _onNameChanged(v.text),
                             ),
                             label: const Text('显示名称'),
@@ -462,10 +356,10 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                                     '远程服务 (HTTP)': 'http',
                                   },
                                   control: FSelectControl.lifted(
-                                    value: _transport,
+                                    value: _form.transport,
                                     onChange: (v) {
                                       if (v != null) {
-                                        setState(() => _transport = v);
+                                        setState(() => _form.transport = v);
                                       }
                                     },
                                   ),
@@ -483,10 +377,10 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                                     '读写': 'read_write',
                                   },
                                   control: FSelectControl.lifted(
-                                    value: _accessMode,
+                                    value: _form.accessMode,
                                     onChange: (v) {
                                       if (v != null) {
-                                        setState(() => _accessMode = v);
+                                        setState(() => _form.accessMode = v);
                                       }
                                     },
                                   ),
@@ -496,7 +390,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            _accessMode == 'read_only'
+                            _form.accessMode == 'read_only'
                                 ? '只读模式会拦截写入类工具调用。'
                                 : '读写模式允许已授权角色直接调用写入工具。',
                             style: theme.typography.body.xs.copyWith(
@@ -516,7 +410,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                                       'shell.integrations.editor.command',
                                     ),
                                     control: FTextFieldControl.managed(
-                                      controller: _commandCtrl,
+                                      controller: _form.commandCtrl,
                                     ),
                                     label: const Text('启动命令'),
                                     hint: '/opt/homebrew/bin/glab',
@@ -530,7 +424,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                                       'shell.integrations.editor.args',
                                     ),
                                     control: FTextFieldControl.managed(
-                                      controller: _argsCtrl,
+                                      controller: _form.argsCtrl,
                                     ),
                                     label: const Text('启动参数'),
                                     hint: 'mcp serve',
@@ -542,7 +436,7 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                             FTextField(
                               key: const Key('shell.integrations.editor.url'),
                               control: FTextFieldControl.managed(
-                                controller: _urlCtrl,
+                                controller: _form.urlCtrl,
                               ),
                               label: const Text('服务地址 URL'),
                               hint: 'https://mcp.example.com/mcp',
@@ -555,8 +449,10 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                             title: kvTitle,
                             isStdio: isStdio,
                             rows: kvRows,
-                            onAdd: () => _addKvRow(kvRows),
-                            onRemove: (i) => _removeKvRow(kvRows, i, kvPrefix),
+                            onAdd: () => setState(() => _form.addKvRow(kvRows)),
+                            onRemove: (i) => setState(
+                              () => _form.removeKvRow(kvRows, i, kvPrefix),
+                            ),
                             subtitleFontSize: 11,
                           ),
                         ],
@@ -567,12 +463,13 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
                     // Collapsible advanced settings
                     McpAdvancedSettingsSection(
                       keyPrefix: 'shell.integrations.editor',
-                      expanded: _advancedOpen,
-                      onToggle: () =>
-                          setState(() => _advancedOpen = !_advancedOpen),
-                      allowedToolsCtrl: _allowedToolsCtrl,
-                      blockedToolsCtrl: _blockedToolsCtrl,
-                      timeoutCtrl: _timeoutCtrl,
+                      expanded: _form.advancedOpen,
+                      onToggle: () => setState(
+                        () => _form.advancedOpen = !_form.advancedOpen,
+                      ),
+                      allowedToolsCtrl: _form.allowedToolsCtrl,
+                      blockedToolsCtrl: _form.blockedToolsCtrl,
+                      timeoutCtrl: _form.timeoutCtrl,
                       onFieldChanged: () => setState(() {}),
                       wrapInSoftCard: true,
                       fieldSpacing: 10,
@@ -687,35 +584,13 @@ class _IntegrationEditorDialogState extends State<_IntegrationEditorDialog> {
 
 class _IntegrationFormSnapshot {
   final String id;
-  final String name;
   final bool enabled;
-  final String transport;
-  final String accessMode;
-  final String command;
-  final List<String> args;
-  final String url;
-  final List<(String, String, String?)> envRows;
-  final List<(String, String, String?)> headerRows;
-  final Set<String> clearSecrets;
-  final List<String> allowedTools;
-  final List<String> blockedTools;
-  final String timeout;
+  final McpFormSnapshot mcp;
 
   const _IntegrationFormSnapshot({
     required this.id,
-    required this.name,
     required this.enabled,
-    required this.transport,
-    required this.accessMode,
-    required this.command,
-    required this.args,
-    required this.url,
-    required this.envRows,
-    required this.headerRows,
-    required this.clearSecrets,
-    required this.allowedTools,
-    required this.blockedTools,
-    required this.timeout,
+    required this.mcp,
   });
 
   @override
@@ -723,37 +598,11 @@ class _IntegrationFormSnapshot {
       identical(this, other) ||
       other is _IntegrationFormSnapshot &&
           id == other.id &&
-          name == other.name &&
           enabled == other.enabled &&
-          transport == other.transport &&
-          accessMode == other.accessMode &&
-          command == other.command &&
-          listEquals(args, other.args) &&
-          url == other.url &&
-          listEquals(envRows, other.envRows) &&
-          listEquals(headerRows, other.headerRows) &&
-          setEquals(clearSecrets, other.clearSecrets) &&
-          listEquals(allowedTools, other.allowedTools) &&
-          listEquals(blockedTools, other.blockedTools) &&
-          timeout == other.timeout;
+          mcp == other.mcp;
 
   @override
-  int get hashCode => Object.hash(
-    id,
-    name,
-    enabled,
-    transport,
-    accessMode,
-    command,
-    Object.hashAll(args),
-    url,
-    Object.hashAll(envRows),
-    Object.hashAll(headerRows),
-    Object.hashAllUnordered(clearSecrets),
-    Object.hashAll(allowedTools),
-    Object.hashAll(blockedTools),
-    timeout,
-  );
+  int get hashCode => Object.hash(id, enabled, mcp);
 }
 
 class _SectionLabel extends StatelessWidget {
