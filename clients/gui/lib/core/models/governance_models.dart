@@ -1,4 +1,7 @@
 import 'package:equatable/equatable.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+import '../timezone/iana_timezone.dart';
 
 /// Placeholder returned by the Hub API for stored profile environment values.
 const String kProfileEnvMask = '••••••••';
@@ -776,14 +779,23 @@ Set<int> _parseCronFieldLocal(
   return out;
 }
 
-/// Computes local-time preview of the next [count] trigger times for [job]
+/// Computes a local preview of the next [count] trigger times for [job]
 /// while editing in the GUI form.
+///
+/// When [job.timezone] is set, validates it against the bundled IANA database
+/// and evaluates `cron` and `at` (`daily`/`weekly`) schedules in that timezone
+/// using `TZDateTime` to match Hub `previewNextRuns` semantics.
 ({List<DateTime> runs, String? error}) previewCronNextRunsLocal(
   CronJobView job,
   DateTime now, {
   int count = 5,
 }) {
   if (!job.enabled || count <= 0) return (runs: const [], error: null);
+  final tzError = validateIanaTimezone(job.timezone);
+  if (tzError != null) {
+    return (runs: const [], error: tzError);
+  }
+  final location = resolveIanaLocation(job.timezone);
   final expr = job.cron?.trim();
   if (expr != null && expr.isNotEmpty) {
     final fields = expr.split(RegExp(r'\s+'));
@@ -800,39 +812,34 @@ Set<int> _parseCronFieldLocal(
       final dowWild = fields[4] == '*';
 
       final out = <DateTime>[];
-      var cursor = DateTime(
-        now.year,
-        now.month,
-        now.day,
-        now.hour,
-        now.minute,
-      ).add(const Duration(minutes: 1));
-      final limit = now.add(const Duration(days: 366));
+      final nowMs = now.millisecondsSinceEpoch;
+      var cursorMs = (nowMs ~/ 60000) * 60000 + 60000;
+      final limitMs = nowMs + 366 * 24 * 3600000;
       var guard = 0;
-      while (out.length < count && cursor.isBefore(limit) && guard++ < 600000) {
-        final dow = cursor.weekday % 7;
+      while (out.length < count && cursorMs <= limitMs && guard++ < 600000) {
+        final DateTime p = location != null
+            ? tz.TZDateTime.fromMillisecondsSinceEpoch(location, cursorMs)
+            : DateTime.fromMillisecondsSinceEpoch(cursorMs);
+        final dow = p.weekday % 7;
         final dayOk =
-            months.contains(cursor.month) &&
+            months.contains(p.month) &&
             ((!domWild && !dowWild)
-                ? (doms.contains(cursor.day) || dows.contains(dow))
-                : (doms.contains(cursor.day) && dows.contains(dow)));
+                ? (doms.contains(p.day) || dows.contains(dow))
+                : (doms.contains(p.day) && dows.contains(dow)));
         if (!dayOk) {
-          cursor = DateTime(cursor.year, cursor.month, cursor.day + 1);
+          final minsLeftToday = (23 - p.hour) * 60 + (60 - p.minute);
+          cursorMs += (minsLeftToday > 1 ? minsLeftToday : 1) * 60000;
           continue;
         }
-        if (!hours.contains(cursor.hour)) {
-          cursor = DateTime(
-            cursor.year,
-            cursor.month,
-            cursor.day,
-            cursor.hour + 1,
-          );
+        if (!hours.contains(p.hour)) {
+          final minsLeftHour = 60 - p.minute;
+          cursorMs += (minsLeftHour > 1 ? minsLeftHour : 1) * 60000;
           continue;
         }
-        if (mins.contains(cursor.minute)) {
-          out.add(cursor);
+        if (mins.contains(p.minute)) {
+          out.add(DateTime.fromMillisecondsSinceEpoch(cursorMs));
         }
-        cursor = cursor.add(const Duration(minutes: 1));
+        cursorMs += 60000;
       }
       return (runs: out, error: null);
     } on FormatException catch (e) {
@@ -863,14 +870,29 @@ Set<int> _parseCronFieldLocal(
   }
   final allowedDays = job.weekdays.isEmpty ? null : job.weekdays.toSet();
   final candidates = <DateTime>[];
+  final nowMs = now.millisecondsSinceEpoch;
+  final DateTime today = location != null
+      ? tz.TZDateTime.fromMillisecondsSinceEpoch(location, nowMs)
+      : now.toLocal();
   for (var offset = 0; offset < 14 && candidates.length < count * 2; offset++) {
-    final day = DateTime(now.year, now.month, now.day + offset);
-    if (allowedDays != null && !allowedDays.contains(day.weekday % 7)) {
+    final cal = DateTime.utc(today.year, today.month, today.day + offset);
+    if (allowedDays != null && !allowedDays.contains(cal.weekday % 7)) {
       continue;
     }
     for (final (h, m) in parsedTimes) {
-      final dt = DateTime(day.year, day.month, day.day, h, m);
-      if (dt.isAfter(now)) candidates.add(dt);
+      final dtMs = location != null
+          ? tz.TZDateTime(
+              location,
+              cal.year,
+              cal.month,
+              cal.day,
+              h,
+              m,
+            ).millisecondsSinceEpoch
+          : DateTime(cal.year, cal.month, cal.day, h, m).millisecondsSinceEpoch;
+      if (dtMs > nowMs) {
+        candidates.add(DateTime.fromMillisecondsSinceEpoch(dtMs));
+      }
     }
   }
   candidates.sort();

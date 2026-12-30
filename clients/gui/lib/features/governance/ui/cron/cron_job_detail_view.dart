@@ -4,12 +4,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/models/hub_models.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
+import '../../../../core/timezone/iana_timezone.dart';
 import '../../../../core/ui_labels.dart';
+import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/semantic_heading.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
 import '../shared/governance_detail_chrome.dart';
 import '../shared/governance_detail_lifecycle.dart';
 import '../shared/plan_selector_field.dart';
+import 'iana_timezone_picker.dart';
 
 enum _CronScheduleMode { daily, weekly, interval, expression }
 
@@ -77,6 +80,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
   int? _targetPlanId;
   _CronScheduleMode _mode = _CronScheduleMode.daily;
   Set<int> _weekdays = {1, 2, 3, 4, 5};
+  bool _previewInJobTimezone = true;
   String? _localError;
   late _CronFormSnapshot _baselineSnapshot;
   final GovernanceDetailSaveTracker _saveTracker = GovernanceDetailSaveTracker(
@@ -204,8 +208,8 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
       _cronExprCtrl.text = job.cron!;
     } else if (job.everyMs != null && job.everyMs! > 0) {
       _mode = _CronScheduleMode.interval;
-      final mins = (job.everyMs! / 60000).round().clamp(1, 10080);
-      _intervalMinsCtrl.text = '$mins';
+      final mins = (job.everyMs! / 60000).round();
+      _intervalMinsCtrl.text = '${mins < 1 ? 1 : mins}';
     } else if (job.weekdays.isNotEmpty) {
       _mode = _CronScheduleMode.weekly;
       _weekdays = job.weekdays.toSet();
@@ -267,6 +271,16 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
     );
   }
 
+  String? _validateIntervalInput() {
+    if (_mode != _CronScheduleMode.interval) return null;
+    final raw = _intervalMinsCtrl.text.trim();
+    final mins = int.tryParse(raw);
+    if (mins == null || mins <= 0) {
+      return '间隔分钟数必须为正整数（大于 0 的整数）';
+    }
+    return null;
+  }
+
   void _submitSave() {
     final draft = _draftFromForm();
     if (!RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(draft.job)) {
@@ -275,6 +289,16 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
     }
     if (_mode == _CronScheduleMode.weekly && draft.weekdays.isEmpty) {
       setState(() => _localError = '每周模式请至少选择一天');
+      return;
+    }
+    final intervalError = _validateIntervalInput();
+    if (intervalError != null) {
+      setState(() => _localError = intervalError);
+      return;
+    }
+    final tzError = validateIanaTimezone(draft.timezone);
+    if (tzError != null) {
+      setState(() => _localError = tzError);
       return;
     }
     if (draft.targetKind == 'plan' &&
@@ -307,13 +331,6 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
     widget.onSave(draft, renameFrom: renameFrom);
   }
 
-  String _formatDateTime(DateTime dt) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    const weekNames = ['日', '一', '二', '三', '四', '五', '六'];
-    final wd = weekNames[dt.weekday % 7];
-    return '${dt.year}-${two(dt.month)}-${two(dt.day)} (周$wd) ${two(dt.hour)}:${two(dt.minute)}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
@@ -321,7 +338,19 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
     final isAdmin = widget.isAdmin;
     final existingJob = widget.job;
     final draft = _draftFromForm();
-    final preview = previewCronNextRunsLocal(draft, DateTime.now(), count: 5);
+    final now = DateTime.now();
+    final intervalError = _validateIntervalInput();
+    final tzError = validateIanaTimezone(draft.timezone);
+    final jobLocation = tzError == null
+        ? resolveIanaLocation(draft.timezone)
+        : null;
+    final preview = intervalError != null
+        ? (runs: const <DateTime>[], error: intervalError)
+        : previewCronNextRunsLocal(draft, now, count: 5);
+    final useJobTimezone = _previewInJobTimezone && jobLocation != null;
+    final previewTimezoneLabel = useJobTimezone
+        ? draft.timezone!
+        : '本机时间 (${formatLocalTimezoneLabel(now)})';
     final roleNames = [for (final r in widget.roles) r.name];
     final projectNames = [for (final p in widget.projects) p.name];
     final helperStyle = theme.typography.body.xs.copyWith(
@@ -404,6 +433,8 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
             Text(
               [
                 draft.scheduleSummary,
+                if (draft.timezone != null && draft.timezone!.isNotEmpty)
+                  draft.timezone!,
                 if (existingJob?.lastRunAt != null)
                   '上次触发：${formatTimestampShort(existingJob!.lastRunAt!)}${existingJob.lastTicketId != null ? ' · ${existingJob.lastTicketId}' : ''}',
               ].join(' · '),
@@ -758,8 +789,19 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                     onChange: (_) => setState(() {}),
                   ),
                   label: const Text('间隔分钟数'),
+                  description: Text('请输入大于 0 的整数分钟数', style: helperStyle),
                   hint: '60',
                 ),
+                if (intervalError != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    intervalError,
+                    key: const Key('shell.cron.intervalError'),
+                    style: theme.typography.body.xs.copyWith(
+                      color: tokens.dangerText,
+                    ),
+                  ),
+                ],
               ] else ...[
                 FTextField(
                   key: const Key('shell.cron.exprField'),
@@ -774,16 +816,11 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                 ),
               ],
               const SizedBox(height: 10),
-              FTextField(
-                key: const Key('shell.cron.tzField'),
+              IanaTimezonePicker(
+                controller: _tzCtrl,
                 enabled: isAdmin,
-                control: FTextFieldControl.managed(
-                  controller: _tzCtrl,
-                  onChange: (_) => setState(() {}),
-                ),
-                label: const Text('时区'),
-                description: Text('可选，留空为本机时区', style: helperStyle),
-                hint: '例如：Asia/Shanghai 或 UTC',
+                errorText: tzError,
+                onChanged: () => setState(() {}),
               ),
               const SizedBox(height: 14),
               Container(
@@ -798,13 +835,32 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '未来 5 次触发预览',
-                      style: theme.typography.body.xs.copyWith(
-                        fontWeight: FontWeight.w600,
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          Text(
+                            '未来 5 次触发预览 · $previewTimezoneLabel',
+                            key: const Key('shell.cron.previewHeader'),
+                            style: theme.typography.body.xs.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textPrimary,
+                            ),
+                          ),
+                          _PreviewTimezoneToggle(
+                            inJobTimezone: _previewInJobTimezone,
+                            hasJobTimezone: jobLocation != null,
+                            onChanged: (v) =>
+                                setState(() => _previewInJobTimezone = v),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     if (!_enabled)
                       Text(
                         '当前任务已暂停，不会自动触发。',
@@ -816,7 +872,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                       Text(
                         preview.error!,
                         style: theme.typography.body.xs.copyWith(
-                          color: theme.colors.destructive,
+                          color: tokens.dangerText,
                         ),
                       )
                     else if (preview.runs.isEmpty)
@@ -829,12 +885,12 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                     else
                       for (var i = 0; i < preview.runs.length; i++)
                         Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
+                          padding: const EdgeInsets.only(bottom: 3),
                           child: Text(
-                            '${i + 1}. ${_formatDateTime(preview.runs[i])}',
+                            '${i + 1}. ${formatZonedPreviewDateTime(preview.runs[i], location: useJobTimezone ? jobLocation : null)}',
                             style: theme.typography.body.xs.copyWith(
                               fontFamily: 'monospace',
-                              color: theme.colors.mutedForeground,
+                              color: tokens.textPrimary,
                             ),
                           ),
                         ),
@@ -986,4 +1042,85 @@ class _CronFormSnapshot {
     cronExpr,
     timezone,
   );
+}
+
+class _PreviewTimezoneToggle extends StatelessWidget {
+  final bool inJobTimezone;
+  final bool hasJobTimezone;
+  final ValueChanged<bool> onChanged;
+
+  const _PreviewTimezoneToggle({
+    required this.inJobTimezone,
+    required this.hasJobTimezone,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.theme;
+    final tokens = context.visualTokens;
+    final jobActive = inJobTimezone && hasJobTimezone;
+    final localActive = !jobActive;
+
+    Widget segment({
+      required Key itemKey,
+      required String label,
+      required bool active,
+      required VoidCallback? onTap,
+    }) {
+      return FocusableInteractiveControl(
+        key: itemKey,
+        semanticLabel: label,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: active ? tokens.card : null,
+            borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
+          ),
+          child: Text(
+            label,
+            style: theme.typography.body.xs.copyWith(
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              color: active
+                  ? tokens.textPrimary
+                  : (onTap == null
+                        ? tokens.textTertiary
+                        : tokens.textSecondary),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const Key('shell.cron.previewModeToggle'),
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: tokens.hover,
+        borderRadius: BorderRadius.circular(AppVisualTokens.radiusSm),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          segment(
+            itemKey: const Key('shell.cron.previewMode.job'),
+            label: '任务时区',
+            active: jobActive,
+            onTap: hasJobTimezone ? () => onChanged(true) : null,
+          ),
+          const SizedBox(width: 2),
+          segment(
+            itemKey: const Key('shell.cron.previewMode.local'),
+            label: '本机时间',
+            active: localActive,
+            onTap: () => onChanged(false),
+          ),
+        ],
+      ),
+    );
+  }
 }
