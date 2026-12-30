@@ -1025,25 +1025,9 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                 ),
                                 border: Border.all(color: tokens.borderSubtle),
                               ),
-                              child: Row(
-                                children: [
-                                  const ExcludeSemantics(
-                                    child: SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    '正在试运行$hookTabLabel…',
-                                    style: theme.typography.body.xs.copyWith(
-                                      color: tokens.textSecondary,
-                                    ),
-                                  ),
-                                ],
+                              child: buildHookTestingIndicator(
+                                context,
+                                dimension: 14,
                               ),
                             ),
                           ),

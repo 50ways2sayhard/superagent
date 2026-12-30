@@ -20,9 +20,11 @@ import 'package:superagent_gui/features/governance/ui/hooks/hooks_stage.dart';
 import 'package:superagent_gui/features/governance/ui/integrations/watches_summary_card.dart';
 import 'package:superagent_gui/features/insights/state/insights_bloc.dart';
 import 'package:superagent_gui/features/insights/ui/decisions_stage.dart';
-import 'package:superagent_gui/features/main_session/ui/router_history_bubbles.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
+import 'package:superagent_gui/features/main_session/ui/router_history_card.dart';
 import 'package:superagent_gui/features/preview/ui/dev_servers_popover.dart';
 import 'package:superagent_gui/features/shell/ui/center/composer_routing_bar.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 
 import 'support/fake_transport.dart';
 
@@ -110,26 +112,37 @@ void main() {
     expect(find.text('changes'), findsNothing);
   });
 
-  testWidgets('RouterHistoryReplyBubble localizes secondary review verdicts', (
+  testWidgets('RouterHistoryCard localizes secondary review verdicts', (
     tester,
   ) async {
     const entry = RouterChatEntry(
       requestId: 'req-1',
       text: '帮我修复登录问题',
       disposition: 'accepted',
+      ticketId: 'T-1',
+      replyPreview: '已完成修复并通过交叉审核。',
       at: 1700000000000,
     );
 
     await tester.pumpWidget(
       _wrap(
-        const RouterHistoryReplyBubble(
+        const RouterHistoryCard(
           item: entry,
-          maxWidth: 640,
-          borderColor: Colors.grey,
-          responderName: 'DevRole',
-          hasCustomRole: true,
-          rawPreview: '已完成修复并通过交叉审核。',
-          secondaryVerdicts: [
+          conn: HubConnectionState(),
+          gov: GovernanceState(),
+          board: TicketBoardState(
+            tickets: [
+              TicketSummary(
+                id: 'T-1',
+                shortName: 't-1',
+                title: '帮我修复登录问题',
+                phase: TicketPhase.ended,
+                role: 'DevRole',
+              ),
+            ],
+          ),
+          session: MainSessionState(),
+          turnRoleItems: [
             ConversationItemView(
               id: 10,
               speaker: 'role',
@@ -149,12 +162,7 @@ void main() {
               at: 1700000003000,
             ),
           ],
-          showDistinctTitle: false,
-          spinActive: false,
-          isEnded: false,
-          isLatestTaskTurn: true,
           userAuthor: 'alice',
-          isRouting: false,
         ),
       ),
     );

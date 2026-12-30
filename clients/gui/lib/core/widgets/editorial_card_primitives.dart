@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -365,6 +367,99 @@ class EditorialSnoozeMenu extends StatelessWidget {
           onTap: disabled ? null : controller.toggle,
         ),
       ),
+    );
+  }
+}
+
+/// Responsive editorial card footer pairing an optional truncated handle or
+/// metadata [leading] widget with bounded wrapping [actions].
+///
+/// On wide surfaces (`maxWidth >= compactBreakpoint`) [leading] and [actions]
+/// share one horizontal row while keeping [actions] bounded so the handle is
+/// never crushed. On narrower panes, [actions] wrap cleanly onto a second line
+/// below [leading] without causing RenderFlex overflow.
+class EditorialCardFooter extends StatelessWidget {
+  final Widget? leading;
+  final List<Widget> actions;
+  final double spacing;
+  final double runSpacing;
+  final double compactBreakpoint;
+
+  const EditorialCardFooter({
+    super.key,
+    this.leading,
+    this.actions = const [],
+    this.spacing = 8.0,
+    this.runSpacing = 8.0,
+    this.compactBreakpoint = 380.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasLeading = leading != null;
+    final hasActions = actions.isNotEmpty;
+    if (!hasLeading && !hasActions) {
+      return const SizedBox.shrink();
+    }
+
+    Widget buildActionsWrap({WrapAlignment alignment = WrapAlignment.start}) {
+      return Wrap(
+        alignment: alignment,
+        spacing: spacing,
+        runSpacing: runSpacing,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: actions,
+      );
+    }
+
+    if (!hasLeading) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: buildActionsWrap(),
+      );
+    }
+    if (!hasActions) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: leading!,
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        if (!maxWidth.isFinite || maxWidth < compactBreakpoint) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              leading!,
+              SizedBox(height: runSpacing),
+              buildActionsWrap(),
+            ],
+          );
+        }
+
+        // Reserve at least 120px for the leading handle/metadata so bounded
+        // action wrapping never crushes it into an unreadable sliver.
+        final maxActionsWidth = math.max(0.0, maxWidth - 120.0 - spacing);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: leading!,
+              ),
+            ),
+            SizedBox(width: spacing),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxActionsWidth),
+              child: buildActionsWrap(alignment: WrapAlignment.end),
+            ),
+          ],
+        );
+      },
     );
   }
 }

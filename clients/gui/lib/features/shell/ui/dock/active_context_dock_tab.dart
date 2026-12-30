@@ -21,6 +21,7 @@ class ActiveContextDockTab extends StatelessWidget {
         contextTarget: b.state.contextTarget,
         loadingContext: b.state.loadingContext,
         compactingContext: b.state.compactingContext,
+        contextError: b.state.contextError,
       ),
     );
     final selectedTicket = slice.selectedTicketId == null
@@ -38,6 +39,7 @@ class ActiveContextDockTab extends StatelessWidget {
         contextTarget: slice.contextTarget,
         loadingContext: slice.loadingContext,
         compactingContext: slice.compactingContext,
+        contextError: slice.contextError,
         isAdmin: isAdmin,
       ),
     );

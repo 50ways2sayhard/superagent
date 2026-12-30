@@ -542,32 +542,35 @@ class _PlanConversationTabState extends State<PlanConversationTab> {
                 : const DefaultAgentAvatar(size: kConversationAvatarSize),
             speaker: speakerLabel,
             metaItems: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 11,
-                    height: 11,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.6,
-                      color: tokens.textSecondary,
+              LiveStatusRegion(
+                label: statusLabel,
+                kind: LiveStatusKind.status,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 11,
+                      height: 11,
+                      child: FCircularProgress(
+                        size: FCircularProgressSizeVariant.xs,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Shimmer(
-                      child: Text(
-                        statusLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: tokens.textSecondary,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Shimmer(
+                        child: Text(
+                          statusLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: tokens.textSecondary,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),

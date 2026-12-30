@@ -19,6 +19,7 @@ import '../../tickets/ui/shared/ticket_list_tile.dart';
 import '../../../core/models/composer_reply_target.dart';
 import '../../conversation/ui/conversation_bubble.dart';
 import '../../conversation/ui/conversation_minimap.dart';
+import '../../conversation/ui/conversation_scroll_frame.dart';
 import '../../conversation/state/conversation_timeline.dart';
 import '../../conversation/ui/lazy_conversation_list.dart';
 import 'live_working_reply_card.dart';
@@ -577,54 +578,48 @@ class _RouterConversationViewState extends State<RouterConversationView> {
     final minimapTurns = minimapEnabled && !needsAttentionOnly
         ? _buildMinimapTurns(visibleEntries)
         : const <MinimapTurn>[];
-    final showMinimap = minimapEnabled && minimapTurns.length >= 2;
     final scrollController = widget.scrollControllerFor(_slotId);
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final list = LazyConversationList<RouterTimelineEntry>(
-      listKey: const Key('shell.routerStage'),
-      slotId: _slotId,
-      scrollController: scrollController,
-      measuredExtents: widget.measuredExtentsFor?.call(_slotId, viewportWidth),
-      onUserScroll: widget.onUserScroll,
-      items: visibleEntries,
-      sortKeyOf: routerTimelineSortKey,
-      hasMore: !needsAttentionOnly && widget.session.hasMoreOlder,
-      loadingMore: widget.session.loadingOlder,
-      onLoadMore: widget.onLoadMoreOlder,
-      canTriggerLoadMore: () =>
-          !needsAttentionOnly && widget.isSlotReadyForLoadMore(_slotId),
-      readAnchor: () => widget.readPaginationAnchor(_slotId),
-      writeAnchor: (anchor) => widget.writePaginationAnchor(_slotId, anchor),
-      remainingOlderCount: widget.session.remainingOlderCount,
-      visuallySettled: widget.isSlotVisuallySettled(_slotId),
-      maxContentWidth: AppVisualTokens.readingMaxWidth,
-      padding: EdgeInsets.fromLTRB(24, 16, showMinimap ? 52 : 24, 16),
-      topHeader: const SizedBox.shrink(),
-      emptyPlaceholder: emptyTicketsFallback,
-      itemBuilder: (context, entry, _) => switch (entry) {
-        ConversationTimelineEntry() => _buildConversationNode(context, entry),
-        RouterHistoryTimelineEntry() => _buildHistoryNode(entry),
-        QuietFoldTimelineEntry() => _buildQuietFoldChip(context, entry),
-      },
-    );
-    final content = !showMinimap
-        ? list
-        : Stack(
-            children: [
-              list,
-              Positioned(
-                right: 14,
-                top: 24,
-                bottom: 64,
-                child: Center(
-                  child: ConversationMinimap(
-                    turns: minimapTurns,
-                    scrollController: scrollController,
-                  ),
-                ),
+    final content = ConversationScrollFrame(
+      minimapTurns: minimapTurns,
+      minimapScrollController: scrollController,
+      showScrollToBottom: false,
+      contentBuilder: (context, contentPadding) =>
+          LazyConversationList<RouterTimelineEntry>(
+            listKey: const Key('shell.routerStage'),
+            slotId: _slotId,
+            scrollController: scrollController,
+            measuredExtents: widget.measuredExtentsFor?.call(
+              _slotId,
+              viewportWidth,
+            ),
+            onUserScroll: widget.onUserScroll,
+            items: visibleEntries,
+            sortKeyOf: routerTimelineSortKey,
+            hasMore: !needsAttentionOnly && widget.session.hasMoreOlder,
+            loadingMore: widget.session.loadingOlder,
+            onLoadMore: widget.onLoadMoreOlder,
+            canTriggerLoadMore: () =>
+                !needsAttentionOnly && widget.isSlotReadyForLoadMore(_slotId),
+            readAnchor: () => widget.readPaginationAnchor(_slotId),
+            writeAnchor: (anchor) =>
+                widget.writePaginationAnchor(_slotId, anchor),
+            remainingOlderCount: widget.session.remainingOlderCount,
+            visuallySettled: widget.isSlotVisuallySettled(_slotId),
+            maxContentWidth: AppVisualTokens.readingMaxWidth,
+            padding: contentPadding,
+            topHeader: const SizedBox.shrink(),
+            emptyPlaceholder: emptyTicketsFallback,
+            itemBuilder: (context, entry, _) => switch (entry) {
+              ConversationTimelineEntry() => _buildConversationNode(
+                context,
+                entry,
               ),
-            ],
-          );
+              RouterHistoryTimelineEntry() => _buildHistoryNode(entry),
+              QuietFoldTimelineEntry() => _buildQuietFoldChip(context, entry),
+            },
+          ),
+    );
     final layoutCubit = context.read<ShellLayoutCubit?>();
     if (layoutCubit == null) {
       return content;

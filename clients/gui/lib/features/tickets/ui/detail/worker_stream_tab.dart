@@ -485,14 +485,21 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
           Expanded(
             child: (streamState?.stderr.isEmpty ?? true)
                 ? Center(
-                    child: Text(
-                      streamState?.loading == true
-                          ? '正在加载 stderr…'
-                          : '暂无 stderr 输出',
-                      style: theme.typography.body.xs.copyWith(
-                        color: theme.colors.mutedForeground,
-                      ),
-                    ),
+                    child: streamState?.loading == true
+                        ? AsyncLoadingIndicator(
+                            label: '正在加载 stderr…',
+                            size: FCircularProgressSizeVariant.xs,
+                            showLabel: true,
+                            labelStyle: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
+                          )
+                        : Text(
+                            '暂无 stderr 输出',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
+                          ),
                   )
                 : SingleChildScrollView(
                     key: const Key('shell.execution.stream.stderrView'),
@@ -513,16 +520,21 @@ class _WorkerStreamTabState extends State<WorkerStreamTab> {
                         .toList();
                 if (filtered.isEmpty) {
                   return Center(
-                    child: Text(
-                      streamState?.loading == true
-                          ? '正在加载原始输出流…'
-                          : isRunning
-                          ? executorStreamWaitingHint
-                          : '暂无可显示的流事件',
-                      style: theme.typography.body.xs.copyWith(
-                        color: theme.colors.mutedForeground,
-                      ),
-                    ),
+                    child: streamState?.loading == true
+                        ? AsyncLoadingIndicator(
+                            label: '正在加载原始输出流…',
+                            size: FCircularProgressSizeVariant.xs,
+                            showLabel: true,
+                            labelStyle: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
+                          )
+                        : Text(
+                            isRunning ? executorStreamWaitingHint : '暂无可显示的流事件',
+                            style: theme.typography.body.xs.copyWith(
+                              color: theme.colors.mutedForeground,
+                            ),
+                          ),
                   );
                 }
                 return Stack(

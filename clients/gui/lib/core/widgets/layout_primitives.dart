@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_visual_tokens.dart';
+import 'app_icon_button.dart';
 import 'focusable_interactive_control.dart';
 
 export 'min_target_box.dart';
@@ -380,4 +382,215 @@ BoxConstraints responsiveDialogConstraints(
     maxWidth: clampedMaxWidth,
     maxHeight: clampedMaxHeight,
   );
+}
+
+/// Describes a single action rendered by [CompactActionCluster], either as an
+/// inline [FButton] on wide layouts or as an [FItem] inside an [FPopoverMenu]
+/// on narrow layouts.
+class CompactActionItem {
+  final Key? key;
+  final String label;
+  final IconData? icon;
+  final bool showIconInline;
+  final VoidCallback? onPress;
+  final FButtonVariant variant;
+  final bool destructive;
+
+  const CompactActionItem({
+    this.key,
+    required this.label,
+    this.icon,
+    this.showIconInline = false,
+    required this.onPress,
+    this.variant = FButtonVariant.ghost,
+    this.destructive = false,
+  });
+
+  bool get enabled => onPress != null;
+}
+
+/// Responsive action cluster that switches between inline [FButton] controls
+/// above [collapseBelowWidth] and a compact primary action plus [FPopoverMenu]
+/// overflow menu below [collapseBelowWidth].
+///
+/// When [leading] is supplied, it is placed inside an [Expanded] slot beside
+/// the actions inside the same [LayoutBuilder], ensuring the width threshold is
+/// evaluated against the true bounded card/row/drawer width rather than an
+/// unbounded [Row] child constraint.
+class CompactActionCluster extends StatelessWidget {
+  final Widget? leading;
+  final CompactActionItem? primaryAction;
+  final List<CompactActionItem> secondaryActions;
+  final double collapseBelowWidth;
+  final double? availableWidth;
+  final CrossAxisAlignment crossAxisAlignment;
+  final double leadingSpacing;
+  final double actionSpacing;
+  final Key? overflowButtonKey;
+  final String overflowSemanticLabel;
+  final AlignmentGeometry menuAnchor;
+  final AlignmentGeometry childAnchor;
+
+  const CompactActionCluster({
+    super.key,
+    this.leading,
+    this.primaryAction,
+    this.secondaryActions = const [],
+    this.collapseBelowWidth = 480,
+    this.availableWidth,
+    this.crossAxisAlignment = CrossAxisAlignment.center,
+    this.leadingSpacing = 8,
+    this.actionSpacing = 4,
+    this.overflowButtonKey,
+    this.overflowSemanticLabel = '更多操作',
+    this.menuAnchor = Alignment.topRight,
+    this.childAnchor = Alignment.bottomRight,
+  });
+
+  Widget _buildInlineButton(BuildContext context, CompactActionItem item) {
+    final theme = context.theme;
+    return FButton(
+      key: item.key,
+      variant: item.variant,
+      size: FButtonSizeVariant.xs,
+      mainAxisSize: MainAxisSize.min,
+      prefix: item.showIconInline && item.icon != null
+          ? Icon(item.icon, size: 12)
+          : null,
+      onPress: item.onPress,
+      child: Text(
+        item.label,
+        style: item.destructive && item.enabled
+            ? TextStyle(color: theme.colors.destructive)
+            : null,
+      ),
+    );
+  }
+
+  Widget _buildOverflowMenu(
+    BuildContext context,
+    List<CompactActionItem> items,
+  ) {
+    final normalItems = <CompactActionItem>[];
+    final destructiveItems = <CompactActionItem>[];
+    for (final item in items) {
+      if (item.destructive) {
+        destructiveItems.add(item);
+      } else {
+        normalItems.add(item);
+      }
+    }
+
+    FItem buildMenuItem(
+      CompactActionItem item,
+      FPopoverController controller,
+    ) => FItem(
+      key: item.key,
+      variant: item.destructive
+          ? FItemVariant.destructive
+          : FItemVariant.primary,
+      enabled: item.enabled,
+      prefix: item.icon != null ? Icon(item.icon, size: 14) : null,
+      title: Text(item.label),
+      onPress: item.onPress != null
+          ? () {
+              controller.hide();
+              item.onPress!();
+            }
+          : null,
+    );
+
+    final hasBothGroups = normalItems.isNotEmpty && destructiveItems.isNotEmpty;
+
+    return FPopoverMenu(
+      menuAnchor: menuAnchor,
+      childAnchor: childAnchor,
+      spacing: const FPortalSpacing(4),
+      divider: hasBothGroups ? FItemDivider.full : FItemDivider.none,
+      menuBuilder: (menuContext, controller, _) => [
+        if (normalItems.isNotEmpty)
+          FItemGroup(
+            divider: FItemDivider.none,
+            children: [
+              for (final item in normalItems) buildMenuItem(item, controller),
+            ],
+          ),
+        if (destructiveItems.isNotEmpty)
+          FItemGroup(
+            divider: FItemDivider.none,
+            children: [
+              for (final item in destructiveItems)
+                buildMenuItem(item, controller),
+            ],
+          ),
+      ],
+      builder: (ctx, controller, _) => AppIconButton(
+        key: overflowButtonKey,
+        semanticLabel: overflowSemanticLabel,
+        variant: FButtonVariant.ghost,
+        size: FButtonSizeVariant.xs,
+        onPress: controller.toggle,
+        child: const Icon(FLucideIcons.ellipsis, size: 16),
+      ),
+    );
+  }
+
+  Widget _buildActions(BuildContext context, bool compact) {
+    final controls = <Widget>[];
+    if (!compact) {
+      if (primaryAction != null) {
+        controls.add(_buildInlineButton(context, primaryAction!));
+      }
+      for (final item in secondaryActions) {
+        if (controls.isNotEmpty && actionSpacing > 0) {
+          controls.add(SizedBox(width: actionSpacing));
+        }
+        controls.add(_buildInlineButton(context, item));
+      }
+    } else {
+      if (primaryAction != null) {
+        controls.add(_buildInlineButton(context, primaryAction!));
+      }
+      if (secondaryActions.isNotEmpty) {
+        if (controls.isNotEmpty && actionSpacing > 0) {
+          controls.add(SizedBox(width: actionSpacing));
+        }
+        controls.add(_buildOverflowMenu(context, secondaryActions));
+      }
+    }
+
+    if (controls.isEmpty) return const SizedBox.shrink();
+    if (controls.length == 1) return controls.first;
+    return Row(mainAxisSize: MainAxisSize.min, children: controls);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasAnyAction = primaryAction != null || secondaryActions.isNotEmpty;
+    if (!hasAnyAction) {
+      return leading ?? const SizedBox.shrink();
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final effectiveWidth =
+            availableWidth ??
+            (constraints.hasBoundedWidth
+                ? constraints.maxWidth
+                : MediaQuery.sizeOf(context).width);
+        final compact = effectiveWidth < collapseBelowWidth;
+        final actionsWidget = _buildActions(context, compact);
+
+        if (leading == null) return actionsWidget;
+        return Row(
+          crossAxisAlignment: crossAxisAlignment,
+          children: [
+            Expanded(child: leading!),
+            if (leadingSpacing > 0) SizedBox(width: leadingSpacing),
+            actionsWidget,
+          ],
+        );
+      },
+    );
+  }
 }

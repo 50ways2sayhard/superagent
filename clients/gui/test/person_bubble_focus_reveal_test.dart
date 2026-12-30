@@ -9,8 +9,12 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/copy_button.dart';
 import 'package:superagent_gui/core/widgets/person_bubble_shell.dart';
+import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/conversation/ui/conversation_bubble.dart';
-import 'package:superagent_gui/features/main_session/ui/router_history_bubbles.dart';
+import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
+import 'package:superagent_gui/features/main_session/ui/router_history_card.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 
 Widget _host(Widget child, {bool disableAnimations = false}) {
   return MaterialApp(
@@ -289,7 +293,7 @@ void main() {
   );
 
   testWidgets(
-    'ConversationBubble and RouterHistoryReplyBubble reveal actions on descendant keyboard focus',
+    'ConversationBubble and RouterHistoryCard reveal actions on descendant keyboard focus',
     (tester) async {
       final outsideFocus = FocusNode(debugLabel: 'outsideAll');
       addTearDown(outsideFocus.dispose);
@@ -352,21 +356,22 @@ void main() {
                 ),
                 KeyedSubtree(
                   key: routerReplyKey,
-                  child: RouterHistoryReplyBubble(
+                  child: RouterHistoryCard(
                     item: routerItem,
-                    maxWidth: 480,
-                    spinActive: false,
-                    borderColor: Colors.grey,
-                    hasCustomRole: false,
-                    responderName: 'SuperAgent',
-                    showDistinctTitle: false,
-                    ticketId: 'T-1',
-                    isEnded: false,
-                    isLatestTaskTurn: true,
-                    onOpenTicket: () {},
+                    conn: const HubConnectionState(),
+                    gov: const GovernanceState(),
+                    board: const TicketBoardState(
+                      tickets: [
+                        TicketSummary(
+                          id: 'T-1',
+                          shortName: 't-1',
+                          title: 'Ask router',
+                          phase: TicketPhase.ended,
+                        ),
+                      ],
+                    ),
+                    session: const MainSessionState(),
                     userAuthor: 'alice',
-                    isRouting: false,
-                    rawPreview: 'Router reply',
                   ),
                 ),
               ],
@@ -377,11 +382,10 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> verifyBubble({
-        required Key wrapperKey,
+        required Finder scope,
         required Key actionKey,
         required double restOpacity,
       }) async {
-        final scope = find.byKey(wrapperKey);
         expect(_findRevealOpacity(tester, scope).opacity, restOpacity);
 
         // Request focus on the FButton.icon's FocusNode by looking up Focus.of
@@ -404,17 +408,22 @@ void main() {
       }
 
       await verifyBubble(
-        wrapperKey: convPersonKey,
+        scope: find.byKey(convPersonKey),
         actionKey: const Key('test.convPerson.reply'),
         restOpacity: 0.0,
       );
       await verifyBubble(
-        wrapperKey: convAgentKey,
+        scope: find.byKey(convAgentKey),
         actionKey: const Key('test.convAgent.reply'),
         restOpacity: 0.45,
       );
       await verifyBubble(
-        wrapperKey: routerReplyKey,
+        scope: find
+            .descendant(
+              of: find.byKey(routerReplyKey),
+              matching: find.byType(ConversationBubble),
+            )
+            .last,
         actionKey: const Key('shell.routerOpenTicket.T-1'),
         restOpacity: 0.45,
       );
