@@ -321,18 +321,30 @@ class _PreviewTabViewState extends State<_PreviewTabView> {
                             ),
                           ),
                           const SizedBox(width: 6),
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
+                          FocusableInteractiveControl(
+                            button: true,
+                            enabled: isAdmin && !state.busy,
+                            semanticLabel: previewAutoVerifyLabel,
+                            checked: state.autoVerify,
+                            borderRadius: BorderRadius.circular(
+                              AppVisualTokens.radiusXs,
+                            ),
                             onTap: isAdmin && !state.busy
                                 ? () => cubit.setAutoVerify(!state.autoVerify)
                                 : null,
-                            child: Text(
-                              previewAutoVerifyLabel,
-                              maxLines: 1,
-                              softWrap: false,
-                              style: theme.typography.body.xs.copyWith(
-                                fontSize: 11.5,
-                                color: tokens.textSecondary,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 2,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                previewAutoVerifyLabel,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: theme.typography.body.xs.copyWith(
+                                  fontSize: 11.5,
+                                  color: tokens.textSecondary,
+                                ),
                               ),
                             ),
                           ),

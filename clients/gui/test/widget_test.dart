@@ -726,9 +726,12 @@ void main() {
         detail.add(const TicketPanelOpened('T-102'));
         layoutCubit.openInspector();
         // Bounded pumps: live steps and the working indicator shimmer, so
-        // the frame schedule never settles.
+        // the frame schedule never settles. Pump an extra frame past the
+        // 420ms Right Dock slide-in animation (the first pump after forward()
+        // only establishes elapsed=0).
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(milliseconds: 500));
 
         final liveProgress = find.byKey(
           const Key('shell.rightPanel.liveProgress.T-102'),
