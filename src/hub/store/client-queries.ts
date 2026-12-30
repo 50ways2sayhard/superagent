@@ -91,7 +91,10 @@ export interface ClientApiQueries {
   ): string[]
   listTicketTodos(ticketId: string): TicketTodoItem[]
   countTicketTodos(ticketId: string): { open: number; total: number }
-  findOpenTodosForRepoRoot(repoRoot: string): { openCount: number; ticketId?: string } | null
+  findOpenTodosForRepoRoot(
+    repoRoot: string,
+    explicitTicketId?: string,
+  ): { openCount: number; ticketId?: string } | null
 }
 
 export function createClientApiQueries(
@@ -302,7 +305,10 @@ export function createClientApiQueries(
       return countTicketTodos(db, ticketId)
     },
 
-    findOpenTodosForRepoRoot(repoRoot: string): { openCount: number; ticketId?: string } | null {
+    findOpenTodosForRepoRoot(
+      repoRoot: string,
+      explicitTicketId?: string,
+    ): { openCount: number; ticketId?: string } | null {
       const normalizeDir = (p: string): string => {
         const trimmed = p.trim()
         if (!trimmed) return ''
@@ -314,8 +320,40 @@ export function createClientApiQueries(
       }
       const targetRoot = normalizeDir(repoRoot)
       if (!targetRoot) return null
-      const projects = getProjects()
       const liveRows = listLiveTicketsWithOpenTodos(db)
+      const explicitId = explicitTicketId?.trim()
+
+      if (explicitId) {
+        const row = liveRows.find((r) => r.ticketId === explicitId)
+        if (!row) return null
+        const ticketDirs = new Set<string>()
+        for (const d of row.workspaceDirs) {
+          const norm = normalizeDir(d)
+          if (norm) ticketDirs.add(norm)
+        }
+        const projects = getProjects()
+        if (row.placementRaw) {
+          try {
+            const p = JSON.parse(row.placementRaw) as TicketPlacement & { workspaceDir?: string }
+            if (typeof p.workspaceDir === 'string' && p.workspaceDir.trim()) {
+              const norm = normalizeDir(p.workspaceDir)
+              if (norm) ticketDirs.add(norm)
+            }
+            const proj = findProjectByRef(projects, { id: p.projectId, name: p.project })
+            const projWs = proj ? projectWorkspaceOf(proj) : undefined
+            if (projWs?.kind === 'local' && projWs.path) {
+              const norm = normalizeDir(projWs.path)
+              if (norm) ticketDirs.add(norm)
+            }
+          } catch {
+            // Ignore malformed placement JSON.
+          }
+        }
+        return ticketDirs.has(targetRoot)
+          ? { openCount: row.openCount, ticketId: row.ticketId }
+          : null
+      }
+
       let totalOpen = 0
       let firstTicketId: string | undefined
       for (const row of liveRows) {
@@ -331,26 +369,13 @@ export function createClientApiQueries(
               const norm = normalizeDir(p.workspaceDir)
               if (norm) candidateDirs.add(norm)
             }
-            const proj = findProjectByRef(projects, { id: p.projectId, name: p.project })
-            const projWs = proj ? projectWorkspaceOf(proj) : undefined
-            if (projWs?.kind === 'local' && projWs.path) {
-              const norm = normalizeDir(projWs.path)
-              if (norm) candidateDirs.add(norm)
-            }
           } catch {
             // Ignore malformed placement JSON.
           }
         }
-        for (const dir of candidateDirs) {
-          if (
-            dir === targetRoot ||
-            dir.startsWith(`${targetRoot}/`) ||
-            targetRoot.startsWith(`${dir}/`)
-          ) {
-            totalOpen += row.openCount
-            firstTicketId ??= row.ticketId
-            break
-          }
+        if (candidateDirs.has(targetRoot)) {
+          totalOpen += row.openCount
+          firstTicketId ??= row.ticketId
         }
       }
       return totalOpen > 0 ? { openCount: totalOpen, ticketId: firstTicketId } : null

@@ -2858,6 +2858,12 @@ export function roleEngine(c: Ctx, onStateChanged?: () => void): RoleEngine {
         if (item.meta?.todos?.length) {
           const reconciled = reconcileAgentTodos(c.db, ticketId, item.meta.todos, c.now())
           if (reconciled.changed) {
+            journal(
+              c,
+              'ticket.todo.reconciled',
+              { ticketId, ref: role },
+              { count: reconciled.items.length, source: 'agent' },
+            )
             c.notifyChange?.({ kind: 'ticket.todos', ticketId })
           }
         }

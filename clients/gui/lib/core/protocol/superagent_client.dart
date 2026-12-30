@@ -288,15 +288,12 @@ abstract class SuperAgentTransport implements HubRpcChannel {
     required String ticketId,
     required String content,
     String? status,
-    String? activeForm,
   });
   Future<({TicketTodoItem item, List<TicketTodoItem> todos})> updateTicketTodo({
     required String ticketId,
     required String id,
     String? content,
     String? status,
-    String? activeForm,
-    int? sortOrder,
   });
   Future<({TicketTodoItem item, List<TicketTodoItem> todos})> toggleTicketTodo({
     required String ticketId,
@@ -1900,19 +1897,16 @@ class SuperAgentClient implements SuperAgentTransport {
     required String ticketId,
     required String content,
     String? status,
-    String? activeForm,
   }) async {
     final json = await call('tickets/todos/create', {
       'ticketId': ticketId,
       'content': content,
       if (status != null && status.trim().isNotEmpty) 'status': status.trim(),
-      if (activeForm != null && activeForm.trim().isNotEmpty)
-        'activeForm': activeForm.trim(),
     });
     final list = json['todos'] as List<dynamic>? ?? const [];
     return (
       item: TicketTodoItem.fromJson(
-        json['item'] as Map<String, dynamic>? ?? const {},
+        json['todo'] as Map<String, dynamic>? ?? const {},
       ),
       todos: list
           .whereType<Map<String, dynamic>>()
@@ -1927,21 +1921,17 @@ class SuperAgentClient implements SuperAgentTransport {
     required String id,
     String? content,
     String? status,
-    String? activeForm,
-    int? sortOrder,
   }) async {
     final json = await call('tickets/todos/update', {
       'ticketId': ticketId,
       'id': id,
       'content': ?content,
       if (status != null && status.trim().isNotEmpty) 'status': status.trim(),
-      'activeForm': ?activeForm,
-      'sortOrder': ?sortOrder,
     });
     final list = json['todos'] as List<dynamic>? ?? const [];
     return (
       item: TicketTodoItem.fromJson(
-        json['item'] as Map<String, dynamic>? ?? const {},
+        json['todo'] as Map<String, dynamic>? ?? const {},
       ),
       todos: list
           .whereType<Map<String, dynamic>>()
@@ -1962,7 +1952,7 @@ class SuperAgentClient implements SuperAgentTransport {
     final list = json['todos'] as List<dynamic>? ?? const [];
     return (
       item: TicketTodoItem.fromJson(
-        json['item'] as Map<String, dynamic>? ?? const {},
+        json['todo'] as Map<String, dynamic>? ?? const {},
       ),
       todos: list
           .whereType<Map<String, dynamic>>()

@@ -611,30 +611,33 @@ class _TicketExecutionViewState extends State<TicketExecutionView> {
         ),
         if (_mode == _ExecutionViewMode.live)
           if (widget.detail.todos.isNotEmpty || widget.detail.todosLoaded)
-            WorkspaceTodoChecklist(
+            KeyedSubtree(
               key: const Key('shell.execution.todoCard'),
-              ticketId: t.id,
-              todos: widget.detail.todos,
-              mutating: widget.detail.todosMutating,
-              error: widget.detail.todosError,
-              initiallyExpanded: widget.detail.todos.isNotEmpty,
-              readOnly: t.phase.isArchived,
-              onCreate: (content) => context.read<TicketDetailBloc>().add(
-                TicketTodoCreateRequested(ticketId: t.id, content: content),
-              ),
-              onUpdateContent: (id, content) =>
-                  context.read<TicketDetailBloc>().add(
-                    TicketTodoUpdateRequested(
-                      ticketId: t.id,
-                      id: id,
-                      content: content,
+              child: WorkspaceTodoChecklist(
+                key: ValueKey('shell.execution.todoCard.${t.id}'),
+                ticketId: t.id,
+                todos: widget.detail.todos,
+                mutating: widget.detail.todosMutating,
+                error: widget.detail.todosError,
+                initiallyExpanded: widget.detail.todos.isNotEmpty,
+                readOnly: t.phase.isArchived,
+                onCreate: (content) => context.read<TicketDetailBloc>().add(
+                  TicketTodoCreateRequested(ticketId: t.id, content: content),
+                ),
+                onUpdateContent: (id, content) =>
+                    context.read<TicketDetailBloc>().add(
+                      TicketTodoUpdateRequested(
+                        ticketId: t.id,
+                        id: id,
+                        content: content,
+                      ),
                     ),
-                  ),
-              onToggle: (id) => context.read<TicketDetailBloc>().add(
-                TicketTodoToggleRequested(ticketId: t.id, id: id),
-              ),
-              onDelete: (id) => context.read<TicketDetailBloc>().add(
-                TicketTodoDeleteRequested(ticketId: t.id, id: id),
+                onToggle: (id) => context.read<TicketDetailBloc>().add(
+                  TicketTodoToggleRequested(ticketId: t.id, id: id),
+                ),
+                onDelete: (id) => context.read<TicketDetailBloc>().add(
+                  TicketTodoDeleteRequested(ticketId: t.id, id: id),
+                ),
               ),
             )
           else if (todos.isNotEmpty)

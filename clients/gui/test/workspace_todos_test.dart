@@ -1,8 +1,14 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
+import 'package:superagent_gui/core/protocol/superagent_client.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
 import 'package:superagent_gui/features/shell/ui/center/composer_mentions.dart';
@@ -17,7 +23,7 @@ Widget _wrap(Widget child) {
     ),
     home: FTheme(
       data: theme,
-      child: Scaffold(body: Center(child: child)),
+      child: FScaffold(child: Center(child: child)),
     ),
   );
 }
@@ -163,6 +169,211 @@ void main() {
       );
       expect(find.byKey(const Key('workspace.todo.addInput')), findsNothing);
     });
+
+    testWidgets(
+      'preserves add input on failed mutation, clears on success, and cancels inline edit on Escape',
+      (tester) async {
+        var mutating = false;
+        String? error;
+        late StateSetter setHostState;
+
+        await tester.pumpWidget(
+          _wrap(
+            StatefulBuilder(
+              builder: (context, setState) {
+                setHostState = setState;
+                return SizedBox(
+                  width: 360,
+                  child: WorkspaceTodoChecklist(
+                    ticketId: 'T-101',
+                    todos: _sampleTodos(),
+                    mutating: mutating,
+                    error: error,
+                    onCreate: (_) {},
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
+        // Escape cancels inline edit cleanly.
+        await tester.tap(find.byKey(const Key('workspace.todo.label.todo-3')));
+        await tester.pump();
+        expect(
+          find.byKey(const Key('workspace.todo.editInput.todo-3')),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        expect(
+          find.byKey(const Key('workspace.todo.editInput.todo-3')),
+          findsNothing,
+        );
+
+        // Failed create preserves typed input text.
+        final addField = find.byKey(const Key('workspace.todo.addInput'));
+        await tester.enterText(addField, '保留失败输入');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        setHostState(() => mutating = true);
+        await tester.pump();
+        setHostState(() {
+          mutating = false;
+          error = '添加待办失败';
+        });
+        await tester.pump();
+        expect(find.text('保留失败输入'), findsOneWidget);
+
+        // Successful create clears typed input text.
+        setHostState(() => error = null);
+        await tester.pump();
+        await tester.enterText(addField, '成功后清空');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        setHostState(() => mutating = true);
+        await tester.pump();
+        setHostState(() => mutating = false);
+        await tester.pump();
+        expect(find.text('成功后清空'), findsNothing);
+      },
+    );
+  });
+
+  group('SuperAgentClient ticket todo wire-format parsing', () {
+    test('parses backend { todo, todos, openCount, totalCount } shapes across CRUD calls', () async {
+      final requests = <Map<String, dynamic>>[];
+      final wireTodo1 = {
+        'id': 'todo_aaa111',
+        'ticketId': 'T-101',
+        'content': 'Verify mobile layout',
+        'status': 'pending',
+        'source': 'user',
+        'sortOrder': 0,
+        'createdAt': 1000,
+        'updatedAt': 1000,
+      };
+      final wireTodo1Updated = {
+        ...wireTodo1,
+        'content': 'Verify mobile layout v2',
+        'updatedAt': 2000,
+      };
+      final wireTodo1Toggled = {
+        ...wireTodo1Updated,
+        'status': 'completed',
+        'updatedAt': 3000,
+      };
+
+      final mockHttp = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        requests.add({'path': req.url.path, 'body': body});
+        switch (req.url.path) {
+          case '/api/v1/tickets/todos':
+            return http.Response(
+              jsonEncode({
+                'ticketId': 'T-101',
+                'todos': [wireTodo1],
+                'openCount': 1,
+                'totalCount': 1,
+              }),
+              200,
+            );
+          case '/api/v1/tickets/todos/create':
+            return http.Response(
+              jsonEncode({
+                'ticketId': 'T-101',
+                'todo': wireTodo1,
+                'todos': [wireTodo1],
+                'openCount': 1,
+                'totalCount': 1,
+              }),
+              200,
+            );
+          case '/api/v1/tickets/todos/update':
+            return http.Response(
+              jsonEncode({
+                'ticketId': 'T-101',
+                'todo': wireTodo1Updated,
+                'todos': [wireTodo1Updated],
+                'openCount': 1,
+                'totalCount': 1,
+              }),
+              200,
+            );
+          case '/api/v1/tickets/todos/toggle':
+            return http.Response(
+              jsonEncode({
+                'ticketId': 'T-101',
+                'todo': wireTodo1Toggled,
+                'todos': [wireTodo1Toggled],
+                'openCount': 0,
+                'totalCount': 1,
+              }),
+              200,
+            );
+          case '/api/v1/tickets/todos/delete':
+            return http.Response(
+              jsonEncode({
+                'ticketId': 'T-101',
+                'deleted': true,
+                'todos': <dynamic>[],
+                'openCount': 0,
+                'totalCount': 0,
+              }),
+              200,
+            );
+          default:
+            return http.Response(jsonEncode({'error': 'not found'}), 404);
+        }
+      });
+
+      final client = SuperAgentClient(
+        baseUrl: 'http://127.0.0.1:7788',
+        token: 'tok',
+        httpClient: mockHttp,
+      );
+
+      final snap = await client.ticketTodos('T-101');
+      expect(snap.ticketId, 'T-101');
+      expect(snap.todos, hasLength(1));
+      expect(snap.todos.first.id, 'todo_aaa111');
+
+      final created = await client.createTicketTodo(
+        ticketId: 'T-101',
+        content: 'Verify mobile layout',
+      );
+      expect(created.item.id, 'todo_aaa111');
+      expect(created.item.content, 'Verify mobile layout');
+      expect(created.todos, hasLength(1));
+
+      final updated = await client.updateTicketTodo(
+        ticketId: 'T-101',
+        id: 'todo_aaa111',
+        content: 'Verify mobile layout v2',
+      );
+      expect(updated.item.id, 'todo_aaa111');
+      expect(updated.item.content, 'Verify mobile layout v2');
+
+      final toggled = await client.toggleTicketTodo(
+        ticketId: 'T-101',
+        id: 'todo_aaa111',
+      );
+      expect(toggled.item.id, 'todo_aaa111');
+      expect(toggled.item.isCompleted, isTrue);
+
+      final afterDelete = await client.deleteTicketTodo(
+        ticketId: 'T-101',
+        id: 'todo_aaa111',
+      );
+      expect(afterDelete, isEmpty);
+
+      // Verify unsupported fields are never sent over the wire.
+      for (final r in requests) {
+        final b = r['body'] as Map<String, dynamic>;
+        expect(b.containsKey('activeForm'), isFalse);
+        expect(b.containsKey('sortOrder'), isFalse);
+      }
+
+      await client.close();
+    });
   });
 
   group('@todos composer mention, chip, and prompt injection', () {
@@ -203,9 +414,12 @@ void main() {
     test('injects only unchecked todos when @todos mention is present', () {
       final todos = _sampleTodos();
       final injected = injectOpenTodosIntoMessage('请继续处理 @todos 中的剩余项', todos);
-      expect(injected, contains('[Workspace Open Todos]'));
-      expect(injected, contains('- [ ] 补充 Flutter @todos 补全与芯片 (in_progress)'));
-      expect(injected, contains('- [ ] 手动确认边界用例'));
+      expect(injected, contains('[Workspace Open Todos'));
+      expect(
+        injected,
+        contains('- [ ] [agent] 补充 Flutter @todos 补全与芯片 (in_progress)'),
+      );
+      expect(injected, contains('- [ ] [user] 手动确认边界用例'));
       expect(injected, isNot(contains('实现 Hub SQLite 表与接口')));
 
       // Without @todos, message is untouched.

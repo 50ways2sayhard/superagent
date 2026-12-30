@@ -2088,7 +2088,6 @@ class FakeTransport implements SuperAgentTransport {
     required String ticketId,
     required String content,
     String? status,
-    String? activeForm,
   }) async {
     calls.add('tickets/todos/create:$ticketId');
     if (ticketTodoError != null) throw ticketTodoError!;
@@ -2106,7 +2105,6 @@ class FakeTransport implements SuperAgentTransport {
       content: content.trim(),
       status: status ?? 'pending',
       source: 'user',
-      activeForm: activeForm,
       sortOrder: list.length,
       createdAt: now,
       updatedAt: now,
@@ -2122,8 +2120,6 @@ class FakeTransport implements SuperAgentTransport {
     required String id,
     String? content,
     String? status,
-    String? activeForm,
-    int? sortOrder,
   }) async {
     calls.add('tickets/todos/update:$ticketId:$id');
     if (ticketTodoError != null) throw ticketTodoError!;
@@ -2135,8 +2131,6 @@ class FakeTransport implements SuperAgentTransport {
     final updated = list[idx].copyWith(
       content: content?.trim(),
       status: status,
-      activeForm: activeForm,
-      sortOrder: sortOrder,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
     list[idx] = updated;

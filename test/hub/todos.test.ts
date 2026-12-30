@@ -101,6 +101,22 @@ test('ticket todo CRUD endpoints support create, list, update, toggle, delete, a
   assert.equal(deleted.body.openCount, 0)
   assert.equal(deleted.body.totalCount, 1)
 
+  // Verify transactional journal entries were recorded for all CRUD mutations (id/reason-only).
+  const db = openStore(h.dbPath)
+  t.after(() => db.close())
+  const journalRows = db
+    .prepare('SELECT kind, data FROM journal WHERE ticket_id = ?')
+    .all(ticketId) as { kind: string; data: string }[]
+  const kinds = new Set(journalRows.map((e) => e.kind))
+  assert.ok(kinds.has('ticket.todo.created'))
+  assert.ok(kinds.has('ticket.todo.updated'))
+  assert.ok(kinds.has('ticket.todo.toggled'))
+  assert.ok(kinds.has('ticket.todo.deleted'))
+  for (const entry of journalRows.filter((e) => e.kind.startsWith('ticket.todo.'))) {
+    const parsed = JSON.parse(entry.data) as Record<string, unknown>
+    assert.equal('content' in parsed, false, 'journal entries must not include todo text')
+  }
+
   // Enforce 50-item cap
   for (let i = 1; i < MAX_TICKET_TODOS; i++) {
     const r = await h.call('/api/v1/tickets/todos/create', {
@@ -115,6 +131,110 @@ test('ticket todo CRUD endpoints support create, list, update, toggle, delete, a
   })
   assert.equal(overCap.status, 400)
   assert.equal(overCap.body.code, 'TODO_LIMIT_EXCEEDED')
+})
+
+test('ticket todo authorization fails closed for non-admin, null-initiator, and readonly_debug users', async (t) => {
+  const h = await clientHub(t)
+
+  // Alice creates a ticket (initiator = alice)
+  const asked = await h.call('/api/v1/ask', {
+    text: 'alice private task',
+    requestId: 'todo-authz-1',
+  })
+  assert.equal(asked.status, 200)
+  await h.hub.drain()
+  const aliceTicketId = h.hub.tickets()[0]?.id
+  assert.ok(aliceTicketId)
+
+  // Bob (non-admin) cannot read or mutate Alice's ticket todos
+  const bobRead = await h.call('/api/v1/tickets/todos', { ticketId: aliceTicketId }, h.tokens.bob)
+  assert.equal(bobRead.status, 403)
+  const bobCreate = await h.call(
+    '/api/v1/tickets/todos/create',
+    { ticketId: aliceTicketId, content: 'unauthorized' },
+    h.tokens.bob,
+  )
+  assert.equal(bobCreate.status, 403)
+
+  // Clear initiator (simulates system/Cron/GitHub ticket with null/empty initiator)
+  const db = openStore(h.dbPath)
+  t.after(() => db.close())
+  db.prepare(`UPDATE ticket SET placement = '{}' WHERE id = ?`).run(aliceTicketId)
+
+  // Non-admin Bob must still be denied (fail closed!) on both read and write
+  const bobReadNull = await h.call(
+    '/api/v1/tickets/todos',
+    { ticketId: aliceTicketId },
+    h.tokens.bob,
+  )
+  assert.equal(bobReadNull.status, 403)
+  const bobCreateNull = await h.call(
+    '/api/v1/tickets/todos/create',
+    { ticketId: aliceTicketId, content: 'unauthorized on system ticket' },
+    h.tokens.bob,
+  )
+  assert.equal(bobCreateNull.status, 403)
+
+  // Admin Alice can read and write system ticket todos
+  const adminCreate = await h.call(
+    '/api/v1/tickets/todos/create',
+    { ticketId: aliceTicketId, content: 'admin item' },
+    h.tokens.alice,
+  )
+  assert.equal(adminCreate.status, 200)
+  const todoId = adminCreate.body.todo.id as string
+
+  // readonly_debug user can read tickets/todos, but cannot write/update/toggle/delete
+  const debugToken = h.hub.users.add('debugger', { scope: 'readonly_debug' })
+  const debugRead = await h.call('/api/v1/tickets/todos', { ticketId: aliceTicketId }, debugToken)
+  assert.equal(debugRead.status, 200)
+  assert.equal(debugRead.body.todos.length, 1)
+
+  for (const [route, payload] of [
+    ['/api/v1/tickets/todos/create', { ticketId: aliceTicketId, content: 'nope' }],
+    ['/api/v1/tickets/todos/update', { ticketId: aliceTicketId, todoId, content: 'nope' }],
+    ['/api/v1/tickets/todos/toggle', { ticketId: aliceTicketId, todoId }],
+    ['/api/v1/tickets/todos/delete', { ticketId: aliceTicketId, todoId }],
+  ] as const) {
+    const res = await h.call(route, payload, debugToken)
+    assert.equal(res.status, 403, `readonly_debug must be blocked from ${route}`)
+  }
+})
+
+test('reconcileAgentTodos preserves existing items beyond 50 and caps only new insertions', () => {
+  const db = openStore(':memory:')
+  const ticketId = 'T-reconcile-over-50'
+
+  // Seed 50 existing agent items
+  const initialSnapshot = Array.from({ length: MAX_TICKET_TODOS }, (_, i) => ({
+    content: `Agent task ${i}`,
+    status: 'pending' as const,
+  }))
+  const first = reconcileAgentTodos(db, ticketId, initialSnapshot, 1000)
+  assert.equal(first.items.length, MAX_TICKET_TODOS)
+
+  // Now send a 55-item snapshot where 5 NEW items appear first, pushing existing items 45..49
+  // past index 50. Existing items must NOT be silently deleted, and updates to them must apply!
+  const nextSnapshot = [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      content: `Brand new overflow task ${i}`,
+      status: 'pending' as const,
+    })),
+    ...Array.from({ length: MAX_TICKET_TODOS }, (_, i) => ({
+      content: `Agent task ${i}`,
+      status: i === 49 ? ('completed' as const) : ('pending' as const),
+    })),
+  ]
+  const second = reconcileAgentTodos(db, ticketId, nextSnapshot, 2000)
+  assert.equal(second.items.length, MAX_TICKET_TODOS)
+  const byContent = new Map(second.items.map((item) => [item.content, item]))
+  // Existing item #49 (at index 54 in incoming) must still exist AND be marked completed!
+  assert.equal(byContent.get('Agent task 49')?.status, 'completed')
+  // All 50 original items are preserved; new insertions were capped at 50 total.
+  for (let i = 0; i < MAX_TICKET_TODOS; i++) {
+    assert.ok(byContent.has(`Agent task ${i}`), `Agent task ${i} must not be deleted`)
+  }
+  assert.equal(byContent.has('Brand new overflow task 0'), false)
 })
 
 test('agent TodoWrite and todo_list reconciliation preserves user items and manual user checkoffs', () => {
@@ -221,52 +341,125 @@ test('mergePr and fs/pr-merge return 409 UNFINISHED_TODOS when open todos remain
   assert.equal(allowedUnit.merged, true)
   assert.equal(ghCalled, true)
 
-  // End-to-end HTTP test via fs/pr-merge with explicit ticketId and via project repoRoot match
+  // End-to-end HTTP test via fs/pr-merge: multi-ticket same-repo isolation + explicit ticketId + worktree matching
+  const worktreeA = join(tempDir('todos-gate-wt-a-'), 'wt-a')
+  const worktreeB = join(tempDir('todos-gate-wt-b-'), 'wt-b')
+  const otherRepo = join(tempDir('todos-gate-other-'), 'other')
+  initGitRepo(worktreeA)
+  initGitRepo(worktreeB)
+  initGitRepo(otherRepo)
+
   const h = await clientHub(t, {
     agent: new ScriptedAgent(() => [
-      { type: 'text', text: 'PR #42 ready' },
-      { type: 'report', status: 'waiting', summary: 'PR #42 ready for review', question: 'Merge?' },
+      { type: 'text', text: 'PR ready' },
+      { type: 'report', status: 'waiting', summary: 'PR ready for review', question: 'Merge?' },
     ]),
     overrides: {
       projects: [{ id: 'proj_gate', name: 'gate-repo', kind: 'local', path: repoDir }],
     },
   })
-  const asked = await h.call('/api/v1/ask', {
+  const askedA = await h.call('/api/v1/ask', {
     text: '@gate-repo ship PR #42',
     scope: 'gate-repo',
-    requestId: 'todo-gate-1',
+    requestId: 'todo-gate-a',
   })
-  assert.equal(asked.status, 200)
+  assert.equal(askedA.status, 200)
+  const askedB = await h.call('/api/v1/ask', {
+    text: '@gate-repo ship PR #43',
+    scope: 'gate-repo',
+    requestId: 'todo-gate-b',
+  })
+  assert.equal(askedB.status, 200)
   await h.hub.drain()
-  const ticketId = h.hub.tickets()[0]?.id
-  assert.ok(ticketId)
+  const tickets = h.hub.tickets()
+  assert.equal(tickets.length, 2)
+  const ticketA = tickets[0]!.id
+  const ticketB = tickets[1]!.id
 
+  // Bind each ticket to its own actual worktree via checkpoint.workspace_dir
+  const db = openStore(h.dbPath)
+  t.after(() => db.close())
+  db.prepare(
+    `INSERT INTO checkpoint (id, ticket_id, assignment_id, ref, commit_sha, tree_sha, workspace_dir, kind, files_changed, created_at)
+     VALUES (?, ?, ?, 'refs/checkpoints/a', 'abc123', 'tree123', ?, 'turn', 1, ?)`,
+  ).run('cp-a', ticketA, 'asgn-a', worktreeA, Date.now())
+  db.prepare(
+    `INSERT INTO checkpoint (id, ticket_id, assignment_id, ref, commit_sha, tree_sha, workspace_dir, kind, files_changed, created_at)
+     VALUES (?, ?, ?, 'refs/checkpoints/b', 'def456', 'tree456', ?, 'turn', 1, ?)`,
+  ).run('cp-b', ticketB, 'asgn-b', worktreeB, Date.now())
+
+  // Add an open todo ONLY on ticketA
   const created = await h.call('/api/v1/tickets/todos/create', {
-    ticketId,
+    ticketId: ticketA,
     content: 'Finish final review check',
   })
   assert.equal(created.status, 200)
 
-  // Direct call to fs/pr-merge with explicit ticketId -> 409 UNFINISHED_TODOS
-  const blockedWithTicket = await h.call('/api/v1/fs/pr-merge', {
-    path: repoDir,
-    ticketId,
+  // 1. Direct call with explicit ticketA on worktreeA -> 409 UNFINISHED_TODOS
+  const blockedWithTicketA = await h.call('/api/v1/fs/pr-merge', {
+    path: worktreeA,
+    ticketId: ticketA,
     prNumber: 42,
   })
-  assert.equal(blockedWithTicket.status, 409)
-  assert.equal(blockedWithTicket.body.code, 'UNFINISHED_TODOS')
+  assert.equal(blockedWithTicketA.status, 409)
+  assert.equal(blockedWithTicketA.body.code, 'UNFINISHED_TODOS')
 
-  // Direct call to fs/pr-merge WITHOUT ticketId (matched via project repoRoot) -> 409 UNFINISHED_TODOS
-  const blockedByRepo = await h.call('/api/v1/fs/pr-merge', {
-    path: repoDir,
+  // 2. Direct call WITHOUT ticketId on worktreeA (matched strictly by checkpoint.workspace_dir) -> 409
+  const blockedByWorktreeA = await h.call('/api/v1/fs/pr-merge', {
+    path: worktreeA,
     prNumber: 42,
   })
-  assert.equal(blockedByRepo.status, 409)
-  assert.equal(blockedByRepo.body.code, 'UNFINISHED_TODOS')
+  assert.equal(blockedByWorktreeA.status, 409)
+  assert.equal(blockedByWorktreeA.body.code, 'UNFINISHED_TODOS')
 
-  // Check off the last todo -> no longer blocked by UNFINISHED_TODOS (reaches gh CLI)
+  // 3. Multi-ticket isolation: ticketB (same repo, 0 open todos) MUST NOT be blocked by ticketA!
+  const allowedTicketB = await h.call('/api/v1/fs/pr-merge', {
+    path: worktreeB,
+    ticketId: ticketB,
+    prNumber: 43,
+  })
+  assert.notEqual(allowedTicketB.status, 409)
+  assert.notEqual(allowedTicketB.body?.code, 'UNFINISHED_TODOS')
+
+  // 4. Merging in worktreeB WITHOUT ticketId MUST NOT be blocked by ticketA
+  const allowedWorktreeB = await h.call('/api/v1/fs/pr-merge', {
+    path: worktreeB,
+    prNumber: 43,
+  })
+  assert.notEqual(allowedWorktreeB.status, 409)
+  assert.notEqual(allowedWorktreeB.body?.code, 'UNFINISHED_TODOS')
+
+  // 5. Merging in shared project repoDir WITHOUT ticketId MUST NOT aggregate worktreeA's todos
+  const allowedSharedRepo = await h.call('/api/v1/fs/pr-merge', {
+    path: repoDir,
+    prNumber: 44,
+  })
+  assert.notEqual(allowedSharedRepo.status, 409)
+  assert.notEqual(allowedSharedRepo.body?.code, 'UNFINISHED_TODOS')
+
+  // 6. Explicit ticketA against an unrelated repo MUST NOT block
+  const allowedOtherRepo = await h.call('/api/v1/fs/pr-merge', {
+    path: otherRepo,
+    ticketId: ticketA,
+    prNumber: 45,
+  })
+  assert.notEqual(allowedOtherRepo.status, 409)
+  assert.notEqual(allowedOtherRepo.body?.code, 'UNFINISHED_TODOS')
+
+  // 7. Ended/archived explicit ticketA with open todos MUST NOT block
+  db.prepare(`UPDATE ticket SET ended = ? WHERE id = ?`).run(Date.now(), ticketA)
+  const allowedEndedTicketA = await h.call('/api/v1/fs/pr-merge', {
+    path: worktreeA,
+    ticketId: ticketA,
+    prNumber: 42,
+  })
+  assert.notEqual(allowedEndedTicketA.status, 409)
+  assert.notEqual(allowedEndedTicketA.body?.code, 'UNFINISHED_TODOS')
+
+  // Re-open ticketA, then check off the last todo -> no longer blocked by UNFINISHED_TODOS
+  db.prepare(`UPDATE ticket SET ended = NULL WHERE id = ?`).run(ticketA)
   const toggled = await h.call('/api/v1/tickets/todos/toggle', {
-    ticketId,
+    ticketId: ticketA,
     todoId: created.body.todo.id,
     completed: true,
   })
@@ -274,8 +467,8 @@ test('mergePr and fs/pr-merge return 409 UNFINISHED_TODOS when open todos remain
   assert.equal(toggled.body.openCount, 0)
 
   const afterClear = await h.call('/api/v1/fs/pr-merge', {
-    path: repoDir,
-    ticketId,
+    path: worktreeA,
+    ticketId: ticketA,
     prNumber: 42,
   })
   assert.notEqual(afterClear.status, 409)

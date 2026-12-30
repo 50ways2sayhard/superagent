@@ -3574,7 +3574,7 @@ export function openHub(opts: HubOptions): Hub {
       return { ok: true }
     }
     const initiator = queries.listTicketInitiatorsByIds([ticketId]).get(ticketId)
-    if (initiator && initiator !== by.login) {
+    if (!initiator || initiator !== by.login) {
       return {
         ok: false,
         status: 403,
@@ -3611,6 +3611,12 @@ export function openHub(opts: HubOptions): Hub {
         now: now(),
       })
       if (!created.ok) return created
+      journal(
+        c,
+        'ticket.todo.created',
+        { ticketId, ref: created.todo.id },
+        { todoId: created.todo.id, status: created.todo.status, by: by.login },
+      )
       const todos = listTicketTodoRecords(db, ticketId)
       const counts = countTicketTodos(db, ticketId)
       return { ok: true as const, todo: created.todo, todos, counts }
@@ -3655,6 +3661,18 @@ export function openHub(opts: HubOptions): Hub {
         now: now(),
       })
       if (!updated.ok) return updated
+      journal(
+        c,
+        'ticket.todo.updated',
+        { ticketId, ref: updated.todo.id },
+        {
+          todoId: updated.todo.id,
+          status: updated.todo.status,
+          contentChanged: patch.content !== undefined,
+          statusChanged: patch.status !== undefined,
+          by: by.login,
+        },
+      )
       const todos = listTicketTodoRecords(db, ticketId)
       const counts = countTicketTodos(db, ticketId)
       return { ok: true as const, todo: updated.todo, todos, counts }
@@ -3693,6 +3711,12 @@ export function openHub(opts: HubOptions): Hub {
         now: now(),
       })
       if (!toggled.ok) return toggled
+      journal(
+        c,
+        'ticket.todo.toggled',
+        { ticketId, ref: toggled.todo.id },
+        { todoId: toggled.todo.id, status: toggled.todo.status, by: by.login },
+      )
       const todos = listTicketTodoRecords(db, ticketId)
       const counts = countTicketTodos(db, ticketId)
       return { ok: true as const, todo: toggled.todo, todos, counts }
@@ -3722,6 +3746,7 @@ export function openHub(opts: HubOptions): Hub {
     const out = tx(db, () => {
       const deleted = deleteTicketTodoRecord(db, ticketId, todoId)
       if (!deleted) return { ok: false as const }
+      journal(c, 'ticket.todo.deleted', { ticketId, ref: todoId }, { todoId, by: by.login })
       const todos = listTicketTodoRecords(db, ticketId)
       const counts = countTicketTodos(db, ticketId)
       return { ok: true as const, todos, counts }

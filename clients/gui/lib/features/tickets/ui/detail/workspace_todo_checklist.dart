@@ -47,9 +47,11 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
   late bool _expanded;
   final TextEditingController _addController = TextEditingController();
   final FocusNode _addFocusNode = FocusNode();
+  bool _pendingAddClear = false;
   String? _editingId;
   final TextEditingController _editController = TextEditingController();
   final FocusNode _editFocusNode = FocusNode();
+  final FocusNode _editKeyboardFocusNode = FocusNode(skipTraversal: true);
 
   @override
   void initState() {
@@ -61,13 +63,32 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
   void didUpdateWidget(covariant WorkspaceTodoChecklist oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.ticketId != widget.ticketId) {
+      _expanded = widget.initiallyExpanded;
+      _pendingAddClear = false;
       _editingId = null;
       _addController.clear();
       _editController.clear();
-    } else if (_editingId != null &&
-        !widget.todos.any((item) => item.id == _editingId)) {
-      _editingId = null;
-      _editController.clear();
+    } else {
+      if (_editingId != null &&
+          !widget.todos.any((item) => item.id == _editingId)) {
+        _editingId = null;
+        _editController.clear();
+      }
+      if (_pendingAddClear) {
+        final mutationFinished = oldWidget.mutating && !widget.mutating;
+        if (mutationFinished) {
+          _pendingAddClear = false;
+          if (widget.error == null) {
+            _addController.clear();
+          }
+        } else if (widget.todos.length > oldWidget.todos.length &&
+            widget.error == null) {
+          _pendingAddClear = false;
+          _addController.clear();
+        } else if (widget.error != null) {
+          _pendingAddClear = false;
+        }
+      }
     }
   }
 
@@ -77,6 +98,7 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
     _addFocusNode.dispose();
     _editController.dispose();
     _editFocusNode.dispose();
+    _editKeyboardFocusNode.dispose();
     super.dispose();
   }
 
@@ -85,8 +107,8 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
     final text = _addController.text.trim();
     if (text.isEmpty) return;
     if (widget.todos.length >= TicketTodoItem.maxItems) return;
+    _pendingAddClear = true;
     widget.onCreate?.call(text);
-    _addController.clear();
   }
 
   void _startEditing(TicketTodoItem item) {
@@ -325,7 +347,7 @@ class _WorkspaceTodoChecklistState extends State<WorkspaceTodoChecklist> {
           Expanded(
             child: isEditing
                 ? KeyboardListener(
-                    focusNode: FocusNode(skipTraversal: true),
+                    focusNode: _editKeyboardFocusNode,
                     onKeyEvent: (event) {
                       if (event is KeyDownEvent &&
                           event.logicalKey == LogicalKeyboardKey.escape) {

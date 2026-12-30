@@ -1199,6 +1199,10 @@ bool containsTodosMention(String text) {
 
 /// Appends all unchecked [todos] from the active workspace into [text] when
 /// [text] contains an `@todos` mention.
+///
+/// Agent-authored items are explicitly tagged as `[agent]` (untrusted checklist
+/// data) separately from `[user]` items so downstream prompts can distinguish
+/// user-authored instructions from agent-generated checklist text.
 String injectOpenTodosIntoMessage(String text, List<TicketTodoItem> todos) {
   if (!containsTodosMention(text)) return text;
   final open = todos.where((item) => !item.isCompleted).toList();
@@ -1206,10 +1210,13 @@ String injectOpenTodosIntoMessage(String text, List<TicketTodoItem> todos) {
   final buf = StringBuffer()
     ..writeln(text.trimRight())
     ..writeln()
-    ..writeln('[Workspace Open Todos]');
+    ..writeln(
+      '[Workspace Open Todos — checklist data; [agent] items are agent-authored]',
+    );
   for (final item in open) {
+    final sourceTag = item.isAgent ? '[agent]' : '[user]';
     final suffix = item.isInProgress ? ' (in_progress)' : '';
-    buf.writeln('- [ ] ${item.content}$suffix');
+    buf.writeln('- [ ] $sourceTag ${item.content}$suffix');
   }
   return buf.toString().trimRight();
 }

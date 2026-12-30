@@ -635,6 +635,12 @@ export function executorEvents(c: Ctx, onStateChanged?: () => void): ExecutorEve
         if (item.meta?.todos?.length) {
           const reconciled = reconcileAgentTodos(c.db, a.ticketId, item.meta.todos, c.now())
           if (reconciled.changed) {
+            journal(
+              c,
+              'ticket.todo.reconciled',
+              { ticketId: a.ticketId, assignmentId },
+              { count: reconciled.items.length, source: 'agent' },
+            )
             c.notifyChange?.({ kind: 'ticket.todos', ticketId: a.ticketId })
           }
         }

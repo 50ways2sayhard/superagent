@@ -307,15 +307,8 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         deleteBranch: b?.deleteBranch === true,
         projects: d.projects ?? [],
         allowHostPaths: user.admin,
-        checkUnfinishedTodos: (repoRoot) => {
-          if (explicitTicketId) {
-            const counts = d.queries.countTicketTodos(explicitTicketId)
-            if (counts.open > 0) {
-              return { openCount: counts.open, ticketId: explicitTicketId }
-            }
-          }
-          return d.queries.findOpenTodosForRepoRoot(repoRoot)
-        },
+        checkUnfinishedTodos: (repoRoot) =>
+          d.queries.findOpenTodosForRepoRoot(repoRoot, explicitTicketId),
       })
       return 'error' in out
         ? fail(out.status, out.error, out.code ? { code: out.code } : undefined)

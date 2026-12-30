@@ -732,17 +732,15 @@ final class TicketTodoCreateRequested extends TicketDetailEvent {
   final String ticketId;
   final String content;
   final String? status;
-  final String? activeForm;
 
   const TicketTodoCreateRequested({
     required this.ticketId,
     required this.content,
     this.status,
-    this.activeForm,
   });
 
   @override
-  List<Object?> get props => [ticketId, content, status, activeForm];
+  List<Object?> get props => [ticketId, content, status];
 }
 
 final class TicketTodoUpdateRequested extends TicketDetailEvent {
@@ -750,27 +748,16 @@ final class TicketTodoUpdateRequested extends TicketDetailEvent {
   final String id;
   final String? content;
   final String? status;
-  final String? activeForm;
-  final int? sortOrder;
 
   const TicketTodoUpdateRequested({
     required this.ticketId,
     required this.id,
     this.content,
     this.status,
-    this.activeForm,
-    this.sortOrder,
   });
 
   @override
-  List<Object?> get props => [
-    ticketId,
-    id,
-    content,
-    status,
-    activeForm,
-    sortOrder,
-  ];
+  List<Object?> get props => [ticketId, id, content, status];
 }
 
 final class TicketTodoToggleRequested extends TicketDetailEvent {
@@ -964,6 +951,14 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _runArchiveSeq.clear();
   }
 
+  final Map<String, int> _todosSeq = {};
+
+  int _nextTodosSeq(String ticketId) {
+    final next = (_todosSeq[ticketId] ?? 0) + 1;
+    _todosSeq[ticketId] = next;
+    return next;
+  }
+
   void _invalidateCheckpointDiffs() {
     _checkpointDiffEpoch++;
   }
@@ -1085,6 +1080,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           checkpointsHasUncommittedChanges:
               nextState.checkpointsHasUncommittedChanges,
           todos: nextState.todos,
+          todosLoaded: nextState.todosLoaded,
         ),
       );
       emit(nextState);
@@ -1364,6 +1360,11 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             ? state.todos
             : existingCached?.todos) ??
         const <TicketTodoItem>[];
+    final nextTodosLoaded =
+        loaded.todosSnapshot != null ||
+        (state.openTicketId == ticketId
+            ? state.todosLoaded
+            : (existingCached?.todosLoaded ?? false));
     _cacheSnapshot(
       ticketId,
       _TicketDetailSnapshot(
@@ -1378,6 +1379,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         checkpointsIsGitWorkspace: nextIsGitWorkspace,
         checkpointsHasUncommittedChanges: nextHasUncommitted,
         todos: nextTodos,
+        todosLoaded: nextTodosLoaded,
       ),
     );
     if (state.openTicketId != ticketId) return;
@@ -1402,7 +1404,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         checkpointsIsGitWorkspace: nextIsGitWorkspace,
         checkpointsHasUncommittedChanges: nextHasUncommitted,
         todos: nextTodos,
-        todosLoaded: loaded.todosSnapshot != null || state.todosLoaded,
+        todosLoaded: nextTodosLoaded,
         clearTodosError: true,
         isLoading: false,
       ),
@@ -1473,7 +1475,9 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
             : state.loadingCheckpointDiffIds,
         checkpointDiffErrors: switching ? const {} : state.checkpointDiffErrors,
         todos: switching ? (cached?.todos ?? const []) : state.todos,
-        todosLoaded: switching ? cached != null : state.todosLoaded,
+        todosLoaded: switching
+            ? (cached?.todosLoaded ?? false)
+            : state.todosLoaded,
         todosMutating: false,
         todosError: switching ? null : state.todosError,
         isLoading:
@@ -3021,6 +3025,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
           checkpointsHasUncommittedChanges:
               existing.checkpointsHasUncommittedChanges,
           todos: todos,
+          todosLoaded: true,
         ),
       );
     }
@@ -3055,9 +3060,14 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    final seq = _nextTodosSeq(event.ticketId);
     try {
       final snap = await active.todos(event.ticketId);
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       _applyTodosUpdate(event.ticketId, snap.todos, emit);
     } catch (_) {
       // Non-fatal background refresh error.
@@ -3071,6 +3081,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     final active = _client;
     final trimmed = event.content.trim();
     if (active == null || trimmed.isEmpty) return;
+    final seq = _nextTodosSeq(event.ticketId);
     if (state.openTicketId == event.ticketId) {
       emit(state.copyWith(todosMutating: true, clearTodosError: true));
     }
@@ -3079,12 +3090,19 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ticketId: event.ticketId,
         content: trimmed,
         status: event.status,
-        activeForm: event.activeForm,
       );
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       _applyTodosUpdate(event.ticketId, res.todos, emit);
     } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       final msg = formatHubError(e, fallbackPrefix: '添加待办失败');
       if (state.openTicketId == event.ticketId) {
         emit(state.copyWith(todosMutating: false, todosError: msg));
@@ -3099,6 +3117,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    final seq = _nextTodosSeq(event.ticketId);
     if (state.openTicketId == event.ticketId) {
       emit(state.copyWith(todosMutating: true, clearTodosError: true));
     }
@@ -3108,13 +3127,19 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         id: event.id,
         content: event.content,
         status: event.status,
-        activeForm: event.activeForm,
-        sortOrder: event.sortOrder,
       );
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       _applyTodosUpdate(event.ticketId, res.todos, emit);
     } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       final msg = formatHubError(e, fallbackPrefix: '更新待办失败');
       if (state.openTicketId == event.ticketId) {
         emit(state.copyWith(todosMutating: false, todosError: msg));
@@ -3129,6 +3154,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    final seq = _nextTodosSeq(event.ticketId);
     if (state.openTicketId == event.ticketId) {
       emit(state.copyWith(todosMutating: true, clearTodosError: true));
     }
@@ -3137,10 +3163,18 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ticketId: event.ticketId,
         id: event.id,
       );
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       _applyTodosUpdate(event.ticketId, res.todos, emit);
     } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       final msg = formatHubError(e, fallbackPrefix: '切换待办状态失败');
       if (state.openTicketId == event.ticketId) {
         emit(state.copyWith(todosMutating: false, todosError: msg));
@@ -3155,6 +3189,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
   ) async {
     final active = _client;
     if (active == null) return;
+    final seq = _nextTodosSeq(event.ticketId);
     if (state.openTicketId == event.ticketId) {
       emit(state.copyWith(todosMutating: true, clearTodosError: true));
     }
@@ -3163,10 +3198,18 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         ticketId: event.ticketId,
         id: event.id,
       );
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       _applyTodosUpdate(event.ticketId, todos, emit);
     } catch (e) {
-      if (isClosed || !identical(_client, active)) return;
+      if (isClosed ||
+          !identical(_client, active) ||
+          _todosSeq[event.ticketId] != seq) {
+        return;
+      }
       final msg = formatHubError(e, fallbackPrefix: '删除待办失败');
       if (state.openTicketId == event.ticketId) {
         emit(state.copyWith(todosMutating: false, todosError: msg));
@@ -3181,6 +3224,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     _deliverableSearchDebounce = null;
     _board.setPinnedTicketId(null);
     _snapshotCache.clear();
+    _todosSeq.clear();
     _inputsCursors.clear();
     _traceCursors.clear();
     _traceLoadedTickets.clear();
@@ -3203,6 +3247,7 @@ class _TicketDetailSnapshot {
   final bool checkpointsIsGitWorkspace;
   final bool checkpointsHasUncommittedChanges;
   final List<TicketTodoItem> todos;
+  final bool todosLoaded;
 
   const _TicketDetailSnapshot({
     required this.messages,
@@ -3216,5 +3261,6 @@ class _TicketDetailSnapshot {
     this.checkpointsIsGitWorkspace = true,
     this.checkpointsHasUncommittedChanges = false,
     this.todos = const [],
+    this.todosLoaded = false,
   });
 }

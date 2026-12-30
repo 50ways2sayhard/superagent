@@ -355,7 +355,9 @@ export function reconcileAgentTodos(
     return { items: listTicketTodos(db, ticketId), changed: false }
   }
 
-  // Deduplicate incoming snapshot by normalized content (last entry wins if duplicated).
+  // Deduplicate the full incoming snapshot by normalized content (last entry wins if duplicated)
+  // before running stale-deletion, so existing agent items appearing past MAX_TICKET_TODOS are
+  // never silently deleted. Only new insertions are capped at MAX_TICKET_TODOS.
   const normalizedIncoming: Array<{
     key: string
     content: string
@@ -364,7 +366,6 @@ export function reconcileAgentTodos(
   }> = []
   const seenIncoming = new Map<string, number>()
   for (const raw of incoming) {
-    if (normalizedIncoming.length >= MAX_TICKET_TODOS) break
     const content = normalizeTodoContent(raw.content)
     if (!content) continue
     const key = todoKey(content)
@@ -395,7 +396,6 @@ export function reconcileAgentTodos(
   }
 
   let changed = false
-  const matchedIds = new Set<string>()
   const updateStmt = db.prepare(
     `UPDATE ticket_todo
         SET content = ?,
@@ -430,7 +430,6 @@ export function reconcileAgentTodos(
   for (const item of normalizedIncoming) {
     const match = existingByKey.get(item.key)
     if (match) {
-      matchedIds.add(match.id)
       // Preserve manual user checkoffs (`user_checked === 1`) and never uncheck a user-completed item.
       const preserveStatus =
         match.user_checked === 1 ||
