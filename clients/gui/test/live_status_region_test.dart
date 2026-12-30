@@ -14,7 +14,9 @@ import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/storage/connection_storage.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/action_feedback.dart';
+import 'package:superagent_gui/core/widgets/app_icon_button.dart';
 import 'package:superagent_gui/core/widgets/async_state_widgets.dart';
+import 'package:superagent_gui/core/widgets/error_callout.dart';
 import 'package:superagent_gui/core/widgets/form_error_banner.dart';
 import 'package:superagent_gui/core/widgets/live_status_region.dart';
 import 'package:superagent_gui/core/widgets/search_result_status.dart';
@@ -24,11 +26,25 @@ import 'package:superagent_gui/data/repositories/hub_repositories.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/connect/ui/connect_view.dart';
 import 'package:superagent_gui/features/conversation/ui/main_session_progress.dart';
+import 'package:superagent_gui/features/git_diff/ui/git_diff_tab.dart';
+import 'package:superagent_gui/features/git_diff/ui/git_pr_action_bar.dart';
+import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
+import 'package:superagent_gui/features/governance/ui/executors/executor_editor_card.dart';
+import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
 import 'package:superagent_gui/features/main_session/ui/live_working_reply_card.dart';
+import 'package:superagent_gui/features/main_session/ui/router_history_card.dart';
+import 'package:superagent_gui/features/plans/state/plans_bloc.dart';
+import 'package:superagent_gui/features/plans/ui/plan_conversation_tab.dart';
+import 'package:superagent_gui/features/plans/ui/plan_hooks_panel.dart';
+import 'package:superagent_gui/features/shell/state/right_dock_cubit.dart';
 import 'package:superagent_gui/features/shell/state/shell_layout_cubit.dart';
 import 'package:superagent_gui/features/shell/ui/chrome/banners.dart';
 import 'package:superagent_gui/features/terminal/state/terminal_session_registry.dart';
 import 'package:superagent_gui/features/terminal/ui/terminal_tab.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
+import 'package:superagent_gui/features/tickets/state/ticket_detail_bloc.dart';
+import 'package:superagent_gui/features/tickets/ui/board/board_stage.dart';
+import 'package:superagent_gui/features/tickets/ui/detail/checkpoint_rewind_dialog.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'support/fake_repositories.dart';
@@ -1505,4 +1521,968 @@ void main() {
       },
     );
   });
+
+  group('ErrorCallout default live region & non-duplication', () {
+    testWidgets(
+      'ErrorCallout announces alert by default, respects announce: false, and FormErrorBanner emits one LiveStatusRegion',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final focusNode = FocusNode();
+        final calloutAnnounced = <String>[];
+        final bannerAnnounced = <String>[];
+        addTearDown(focusNode.dispose);
+
+        try {
+          Widget buildWidget(String msg) => _wrapWithTheme(
+            Column(
+              children: [
+                TextField(focusNode: focusNode),
+                ErrorCallout(
+                  key: const Key('test.errorCallout.live'),
+                  message: msg,
+                  onAnnounced: calloutAnnounced.add,
+                ),
+                const ErrorCallout(
+                  key: Key('test.errorCallout.static'),
+                  message: '静态说明',
+                  announce: false,
+                ),
+                FormErrorBanner(
+                  key: const Key('test.formErrorBanner.callout'),
+                  message: msg,
+                  onAnnounced: bannerAnnounced.add,
+                ),
+              ],
+            ),
+          );
+
+          await tester.pumpWidget(buildWidget('提交失败'));
+          focusNode.requestFocus();
+          await tester.pump();
+          expect(focusNode.hasFocus, isTrue);
+
+          final liveCalloutFinder = find.byKey(
+            const Key('test.errorCallout.live'),
+          );
+          final liveRegion = tester.widget<LiveStatusRegion>(
+            find.descendant(
+              of: liveCalloutFinder,
+              matching: find.byType(LiveStatusRegion),
+            ),
+          );
+          expect(liveRegion.kind, LiveStatusKind.alert);
+          final liveNode = tester.getSemantics(liveCalloutFinder);
+          expect(liveNode.flagsCollection.isLiveRegion, isTrue);
+          expect(liveNode.label, '提交失败');
+          expect(calloutAnnounced, ['提交失败']);
+
+          // announce: false omits LiveStatusRegion completely.
+          final staticCalloutFinder = find.byKey(
+            const Key('test.errorCallout.static'),
+          );
+          expect(
+            find.descendant(
+              of: staticCalloutFinder,
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsNothing,
+          );
+
+          // FormErrorBanner delegates to ErrorCallout with a single LiveStatusRegion.
+          final bannerFinder = find.byKey(
+            const Key('test.formErrorBanner.callout'),
+          );
+          expect(
+            find.descendant(
+              of: bannerFinder,
+              matching: find.byType(LiveStatusRegion),
+            ),
+            findsOneWidget,
+          );
+          expect(bannerAnnounced, ['提交失败']);
+
+          // Updating message announces once per widget without moving focus.
+          await tester.pumpWidget(buildWidget('网络超时'));
+          await tester.pump();
+          expect(focusNode.hasFocus, isTrue);
+          expect(calloutAnnounced, ['提交失败', '网络超时']);
+          expect(bannerAnnounced, ['提交失败', '网络超时']);
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+
+  group('Git Diff live region banners', () {
+    testWidgets(
+      'GitPrActionBar exposes alert for prError/mutationError and status for mutationNotice while keeping dismiss button outside',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final focusNode = FocusNode();
+        addTearDown(focusNode.dispose);
+
+        try {
+          Widget buildBar({
+            String? prError,
+            String? mutationError,
+            String? mutationNotice,
+          }) {
+            return _wrapWithTheme(
+              Column(
+                children: [
+                  TextField(focusNode: focusNode),
+                  GitPrActionBar(
+                    status: const GitStatusView(
+                      isGitRepo: true,
+                      repoRoot: '/tmp/repo',
+                      branch: 'feat/a11y',
+                      files: [],
+                    ),
+                    prStatus: const PrStatusView(
+                      isGitRepo: true,
+                      repoRoot: '/tmp/repo',
+                      ghAvailable: true,
+                      ghAuthenticated: true,
+                      branch: 'feat/a11y',
+                    ),
+                    prLoading: false,
+                    prError: prError,
+                    mutationBusy: false,
+                    mutationError: mutationError,
+                    mutationNotice: mutationNotice,
+                    onCommitOrPush: () {},
+                    onCreatePr: () {},
+                    onOpenPr: () {},
+                    onFixChecks: () {},
+                    onMergePr: () {},
+                    onDismissFeedback: () {},
+                  ),
+                ],
+              ),
+            );
+          }
+
+          await tester.pumpWidget(
+            buildBar(prError: '无法读取 PR 状态', mutationError: '推送分支失败'),
+          );
+          focusNode.requestFocus();
+          await tester.pump();
+          expect(focusNode.hasFocus, isTrue);
+
+          final prBanner = find.byKey(const Key('shell.gitDiff.prErrorBanner'));
+          final prLiveFinder = find.descendant(
+            of: prBanner,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(prLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(prLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          final prNode = tester.getSemantics(prLiveFinder);
+          expect(prNode.flagsCollection.isLiveRegion, isTrue);
+          expect(prNode.label, '无法读取 PR 状态');
+
+          final mutationBanner = find.byKey(
+            const Key('shell.gitDiff.mutationBanner'),
+          );
+          final mutationLiveFinder = find.descendant(
+            of: mutationBanner,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(mutationLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(mutationLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          final mutationErrNode = tester.getSemantics(mutationLiveFinder);
+          expect(mutationErrNode.flagsCollection.isLiveRegion, isTrue);
+          expect(mutationErrNode.label, '推送分支失败');
+
+          // Dismiss button must stay outside LiveStatusRegion and remain focusable.
+          final dismissFinder = find.descendant(
+            of: mutationBanner,
+            matching: find.byType(AppIconButton),
+          );
+          expect(dismissFinder, findsOneWidget);
+          expect(
+            find.descendant(
+              of: mutationLiveFinder,
+              matching: find.byType(AppIconButton),
+            ),
+            findsNothing,
+          );
+          final dismissSem = tester.getSemantics(dismissFinder);
+          expect(dismissSem.label, contains('关闭提示'));
+
+          // Transition mutationBanner to success notice -> LiveStatusKind.status.
+          await tester.pumpWidget(buildBar(mutationNotice: '已成功推送分支'));
+          await tester.pump();
+          expect(focusNode.hasFocus, isTrue);
+          expect(
+            tester.widget<LiveStatusRegion>(mutationLiveFinder).kind,
+            LiveStatusKind.status,
+          );
+          final noticeNode = tester.getSemantics(mutationLiveFinder);
+          expect(noticeNode.flagsCollection.isLiveRegion, isTrue);
+          expect(noticeNode.label, '已成功推送分支');
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'GitDiffTab multi-repo statusErr exposes alert LiveStatusRegion and keeps retry AppIconButton outside',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const repoA = '/tmp/repo-a';
+        const repoB = '/tmp/repo-b';
+        final fake = _TestLiveRegionTransport(
+          user: const HubUser(login: 'alice', admin: true),
+          failingGitStatusPaths: const {repoB: 'repo-b status failed'},
+        );
+        fake.gitStatuses['$repoA:working'] = const GitStatusView(
+          isGitRepo: true,
+          repoRoot: repoA,
+          branch: 'main',
+          files: [],
+        );
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:8787',
+            token: 'test-token',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        addTearDown(conn.close);
+
+        try {
+          const tab = RightPanelTab(
+            id: 'diff-multi',
+            kind: RightPanelTabKind.diff,
+            ordinal: 1,
+            diffTargets: [
+              GitDiffTarget(
+                key: 'a',
+                label: 'repo-a',
+                repoPath: repoA,
+                scope: 'working',
+              ),
+              GitDiffTarget(
+                key: 'b',
+                label: 'repo-b',
+                repoPath: repoB,
+                scope: 'working',
+              ),
+            ],
+          );
+
+          await tester.pumpWidget(
+            BlocProvider<ConnectionBloc>.value(
+              value: conn,
+              child: _wrapWithTheme(
+                const SizedBox(
+                  width: 900,
+                  height: 600,
+                  child: GitDiffTab(
+                    tab: tab,
+                    layout: ShellLayoutState(),
+                    gov: GovernanceState(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final errLiveRegions = find
+              .byType(LiveStatusRegion)
+              .evaluate()
+              .map((e) => e.widget as LiveStatusRegion)
+              .where((r) => r.label.contains('repo-b status failed'))
+              .toList();
+          expect(errLiveRegions, hasLength(1));
+          expect(errLiveRegions.single.kind, LiveStatusKind.alert);
+
+          final errRegionFinder = find.byWidget(errLiveRegions.single);
+          final errNode = tester.getSemantics(errRegionFinder);
+          expect(errNode.flagsCollection.isLiveRegion, isTrue);
+
+          final retryFinder = find.byWidgetPredicate(
+            (w) =>
+                w is AppIconButton && w.semanticLabel.contains('重试加载 repo-b'),
+          );
+          expect(retryFinder, findsOneWidget);
+          expect(
+            find.descendant(of: errRegionFinder, matching: retryFinder),
+            findsNothing,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+
+  group('CheckpointRewindDialog live regions', () {
+    testWidgets(
+      'exposes alert for workingWarning and error, and status for loading without stealing focus',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final checkpointsCompleter = Completer<TicketCheckpointsSnapshot>();
+        final fake = _TestLiveRegionTransport(
+          onTicketCheckpoints: (_) => checkpointsCompleter.future,
+        );
+
+        const ticket = TicketSummary(
+          id: 'T-cp-live',
+          shortName: 'cp-live',
+          phase: TicketPhase.working,
+        );
+        fake.currentTickets = [ticket];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:8787',
+            token: 'test-token',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        final board = TicketBoardCubit(connection: conn);
+        await board.refresh();
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        detail.add(const TicketPanelOpened('T-cp-live'));
+        await tester.pump();
+        addTearDown(() async {
+          if (!checkpointsCompleter.isCompleted) {
+            checkpointsCompleter.completeError(Exception('cancelled'));
+          }
+          await detail.close();
+          await board.close();
+          await conn.close();
+        });
+
+        try {
+          await tester.pumpWidget(
+            BlocProvider<TicketDetailBloc>.value(
+              value: detail,
+              child: _wrapWithTheme(
+                Builder(
+                  builder: (ctx) => Center(
+                    child: FButton(
+                      key: const Key('test.openRewindLive'),
+                      onPress: () =>
+                          showCheckpointRewindDialog(ctx, ticket: ticket),
+                      child: const Text('打开回退'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.tap(find.byKey(const Key('test.openRewindLive')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
+
+          // Working warning exposes alert LiveStatusRegion.
+          final warningFinder = find.byKey(
+            const Key('shell.rewindDialog.workingWarning'),
+          );
+          final warningLiveFinder = find.descendant(
+            of: warningFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(warningLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(warningLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          expect(
+            tester.getSemantics(warningLiveFinder).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+
+          // Loading message exposes polite status LiveStatusRegion.
+          final loadingLiveFinder = find.ancestor(
+            of: find.text('正在加载检查点…'),
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(loadingLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(loadingLiveFinder).kind,
+            LiveStatusKind.status,
+          );
+          expect(
+            tester.getSemantics(loadingLiveFinder).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+
+          // Complete with error -> shell.rewindDialog.error exposes alert LiveStatusRegion.
+          checkpointsCompleter.completeError(Exception('检查点读取失败'));
+          await tester.pumpAndSettle();
+
+          final errorTextFinder = find.byKey(
+            const Key('shell.rewindDialog.error'),
+          );
+          final errorLiveFinder = find.ancestor(
+            of: errorTextFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(errorLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(errorLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          expect(
+            tester.getSemantics(errorLiveFinder).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+
+  group('PlanHooksPanel live region validation errors', () {
+    testWidgets(
+      'plans.hooks.addError and plans.targets.addError announce via ErrorCallout alert live region',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        tester.view.physicalSize = const Size(1000, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fake = FakeTransport();
+        const plan = PlanDetailView(
+          id: 21,
+          slug: 'hooks-live-test',
+          title: 'Hooks Live Test',
+          status: PlanStatus.executing,
+          initiator: 'alice',
+        );
+        fake.currentPlans = [plan];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:8787',
+            token: 'test-token',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        final plansBloc = PlansBloc(connection: conn);
+        addTearDown(() async {
+          await plansBloc.close();
+          await conn.close();
+        });
+
+        try {
+          await tester.pumpWidget(
+            MultiBlocProvider(
+              providers: [
+                BlocProvider<ConnectionBloc>.value(value: conn),
+                BlocProvider<PlansBloc>.value(value: plansBloc),
+              ],
+              child: _wrapWithTheme(
+                ActionToastHost(child: PlanHooksPanel(plan: plan)),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Open add custom hook dialog and submit empty form.
+          await tester.tap(find.byKey(const Key('plans.hooks.addButton')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('plans.hooks.addConfirm')));
+          await tester.pumpAndSettle();
+
+          final hookErrorFinder = find.byKey(const Key('plans.hooks.addError'));
+          expect(hookErrorFinder, findsOneWidget);
+          final hookLiveFinder = find.descendant(
+            of: hookErrorFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(hookLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(hookLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          expect(
+            tester.getSemantics(hookErrorFinder).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+
+          // Close hook dialog.
+          await tester.tap(find.text('取消'));
+          await tester.pumpAndSettle();
+
+          // Open add target dialog and submit empty form.
+          await tester.tap(find.byKey(const Key('plans.targets.addButton')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('plans.targets.addConfirm')));
+          await tester.pumpAndSettle();
+
+          final targetErrorFinder = find.byKey(
+            const Key('plans.targets.addError'),
+          );
+          expect(targetErrorFinder, findsOneWidget);
+          final targetLiveFinder = find.descendant(
+            of: targetErrorFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(targetLiveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(targetLiveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          expect(
+            tester.getSemantics(targetErrorFinder).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+
+  group('ErrorCallout.custom live regions (PlanConversationTab, RouterHistoryCard, ExecutorEditorCard)', () {
+    testWidgets(
+      'PlanConversationTab reapproval banner exposes alert LiveStatusRegion and keeps approve button outside',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final fake = FakeTransport();
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        final gov = GovernanceBloc(connection: conn);
+        final plans = PlansBloc(connection: conn);
+        final board = TicketBoardCubit(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final mainSession = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detail,
+        );
+        final layout = ShellLayoutCubit();
+        addTearDown(() async {
+          await layout.close();
+          await mainSession.close();
+          await detail.close();
+          await board.close();
+          await plans.close();
+          await gov.close();
+          await conn.close();
+        });
+
+        const plan = PlanDetailView(
+          id: 99,
+          slug: 'reapproval-live',
+          title: 'Reapproval Plan',
+          status: PlanStatus.pendingReview,
+          initiator: 'alice',
+          pendingReapprovalReason: '新增高危步骤需管理员重审',
+        );
+
+        try {
+          await tester.pumpWidget(
+            MultiBlocProvider(
+              providers: [
+                BlocProvider<ConnectionBloc>.value(value: conn),
+                BlocProvider<GovernanceBloc>.value(value: gov),
+                BlocProvider<MainSessionBloc>.value(value: mainSession),
+                BlocProvider<PlansBloc>.value(value: plans),
+                BlocProvider<TicketBoardCubit>.value(value: board),
+                BlocProvider<ShellLayoutCubit>.value(value: layout),
+                BlocProvider<TicketDetailBloc>.value(value: detail),
+              ],
+              child: _wrapWithTheme(
+                SizedBox(
+                  width: 720,
+                  height: 600,
+                  child: PlanConversationTab(
+                    plan: plan,
+                    gov: const GovernanceState(),
+                    items: const [],
+                    loading: false,
+                    sending: false,
+                    onApproveReapproval: () {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final bannerFinder = find.byKey(
+            const Key('plans.detail.reapprovalBanner'),
+          );
+          final liveFinder = find.descendant(
+            of: bannerFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(liveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(liveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          final sem = tester.getSemantics(liveFinder);
+          expect(sem.flagsCollection.isLiveRegion, isTrue);
+          expect(sem.label, contains('新增高危步骤需管理员重审'));
+
+          final approveFinder = find.byKey(
+            const Key('plans.detail.reapprovalBanner.approve'),
+          );
+          expect(approveFinder, findsOneWidget);
+          expect(
+            find.descendant(of: liveFinder, matching: approveFinder),
+            findsNothing,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'RouterHistoryCard error callout exposes alert LiveStatusRegion and keeps retry button outside',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          const item = RouterChatEntry(
+            requestId: 'req-err-1',
+            text: 'Fix build',
+            disposition: 'created',
+            ticketId: 'T-err-1',
+          );
+          const board = TicketBoardState(
+            tickets: [
+              TicketSummary(
+                id: 'T-err-1',
+                shortName: 't-err-1',
+                title: 'Fix build',
+                phase: TicketPhase.personFailed,
+                canRetry: true,
+                statusDetail: 'Worker 执行超时',
+              ),
+            ],
+          );
+
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              const RouterHistoryCard(
+                item: item,
+                conn: HubConnectionState(),
+                gov: GovernanceState(),
+                board: board,
+                session: MainSessionState(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final errCardFinder = find.byKey(
+            const Key('shell.routerCard.error.req-err-1'),
+          );
+          final liveFinder = find.descendant(
+            of: errCardFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(liveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(liveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          final sem = tester.getSemantics(liveFinder);
+          expect(sem.flagsCollection.isLiveRegion, isTrue);
+          expect(sem.label, 'Worker 执行超时');
+
+          final retryFinder = find.byKey(
+            const Key('shell.routerCard.retry.T-err-1'),
+          );
+          expect(retryFinder, findsOneWidget);
+          expect(
+            find.descendant(of: liveFinder, matching: retryFinder),
+            findsNothing,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'ExecutorEditorCard bypass warning exposes alert LiveStatusRegion and keeps checkbox outside',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        tester.view.physicalSize = const Size(1280, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        try {
+          await tester.pumpWidget(
+            _wrapWithTheme(
+              SingleChildScrollView(
+                child: ExecutorEditorCard(
+                  gov: const GovernanceState(),
+                  initialProfile: const FleetProfileView(
+                    id: 'claude-bypass',
+                    providerKind: 'local',
+                    providerName: 'local',
+                    agent: 'claude_code',
+                    args: ['--permission-mode', 'bypassPermissions'],
+                  ),
+                  onCancel: () {},
+                  onSave: (_, _) {},
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final warningFinder = find.byKey(
+            const Key('shell.executors.bypassWarningBanner'),
+          );
+          final liveFinder = find.descendant(
+            of: warningFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(liveFinder, findsOneWidget);
+          expect(
+            tester.widget<LiveStatusRegion>(liveFinder).kind,
+            LiveStatusKind.alert,
+          );
+          final sem = tester.getSemantics(liveFinder);
+          expect(sem.flagsCollection.isLiveRegion, isTrue);
+          expect(sem.label, contains('Bypass 模式'));
+
+          final checkboxFinder = find.byKey(
+            const Key('shell.executors.isolatedSandboxCheckbox'),
+          );
+          expect(checkboxFinder, findsOneWidget);
+          expect(
+            find.descendant(of: liveFinder, matching: checkboxFinder),
+            findsNothing,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+
+  group('BoardStage bulk selection live region', () {
+    testWidgets(
+      'bulkActionBar exposes throttled status LiveStatusRegion and keeps bulk action buttons outside',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fake = FakeTransport();
+        fake.currentTickets = const [
+          TicketSummary(
+            id: 'T-10',
+            shortName: 'alpha',
+            title: 'Alpha task',
+            phase: TicketPhase.personReview,
+          ),
+          TicketSummary(
+            id: 'T-11',
+            shortName: 'beta',
+            title: 'Beta task',
+            phase: TicketPhase.ended,
+            endedReason: 'ready',
+          ),
+          TicketSummary(
+            id: 'T-12',
+            shortName: 'gamma',
+            title: 'Gamma task',
+            phase: TicketPhase.ended,
+            endedReason: 'ready',
+          ),
+        ];
+
+        final conn = ConnectionBloc(
+          clientFactory: ({required baseUrl, required token}) => fake,
+        );
+        conn.add(
+          const ConnectionRequested(
+            hubUrl: 'http://127.0.0.1:8787',
+            token: 'test-token',
+          ),
+        );
+        await conn.stream.firstWhere((s) => s.isConnected);
+        final board = TicketBoardCubit(connection: conn);
+        await board.refresh();
+        final layout = ShellLayoutCubit();
+        final gov = GovernanceBloc(connection: conn);
+        final detail = TicketDetailBloc(connection: conn, board: board);
+        final plans = PlansBloc(connection: conn);
+        final session = MainSessionBloc(
+          connection: conn,
+          board: board,
+          detail: detail,
+        );
+        final scrollController = ScrollController();
+        addTearDown(() async {
+          scrollController.dispose();
+          await session.close();
+          await plans.close();
+          await detail.close();
+          await gov.close();
+          await layout.close();
+          await board.close();
+          await conn.close();
+        });
+
+        try {
+          await tester.pumpWidget(
+            MultiBlocProvider(
+              providers: [
+                BlocProvider<ConnectionBloc>.value(value: conn),
+                BlocProvider<ShellLayoutCubit>.value(value: layout),
+                BlocProvider<TicketBoardCubit>.value(value: board),
+                BlocProvider<GovernanceBloc>.value(value: gov),
+                BlocProvider<TicketDetailBloc>.value(value: detail),
+                BlocProvider<PlansBloc>.value(value: plans),
+                BlocProvider<MainSessionBloc>.value(value: session),
+              ],
+              child: _wrapWithTheme(
+                ActionToastHost(
+                  child: BlocBuilder<TicketBoardCubit, TicketBoardState>(
+                    builder: (context, boardState) => BoardStage(
+                      board: boardState,
+                      gov: const GovernanceState(),
+                      scrollController: scrollController,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Select first ticket -> bulkActionBar appears with 500ms throttled status live region.
+          board.toggleTicketSelection('T-10');
+          await tester.pump();
+          await tester.pump();
+
+          final bulkBarFinder = find.byKey(
+            const Key('shell.board.bulkActionBar'),
+          );
+          final liveFinder = find.descendant(
+            of: bulkBarFinder,
+            matching: find.byType(LiveStatusRegion),
+          );
+          expect(liveFinder, findsOneWidget);
+          final liveWidget = tester.widget<LiveStatusRegion>(liveFinder);
+          expect(liveWidget.kind, LiveStatusKind.status);
+          expect(liveWidget.minInterval, const Duration(milliseconds: 500));
+          expect(
+            tester.getSemantics(liveFinder).flagsCollection.isLiveRegion,
+            isTrue,
+          );
+          expect(tester.getSemantics(liveFinder).label, '已选 1 项');
+
+          // Rapid clicks inside 500ms coalesce: visual text updates immediately, semantic label waits for cooldown.
+          board.toggleTicketSelection('T-11');
+          await tester.pump(const Duration(milliseconds: 100));
+          board.toggleTicketSelection('T-12');
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(find.text('已选 3 项'), findsOneWidget);
+          expect(tester.getSemantics(liveFinder).label, '已选 1 项');
+
+          // After cooldown completes, trailing-edge label commits '已选 3 项'.
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(tester.getSemantics(liveFinder).label, '已选 3 项');
+
+          // Bulk action buttons stay outside LiveStatusRegion.
+          for (final key in const [
+            Key('shell.board.bulk.snooze'),
+            Key('shell.board.bulk.close'),
+            Key('shell.board.bulk.archive'),
+            Key('shell.board.bulk.clear'),
+          ]) {
+            expect(find.byKey(key), findsOneWidget);
+            expect(
+              find.descendant(of: liveFinder, matching: find.byKey(key)),
+              findsNothing,
+            );
+          }
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+  });
+}
+
+class _TestLiveRegionTransport extends FakeTransport {
+  final Map<String, String> failingGitStatusPaths;
+  final Future<TicketCheckpointsSnapshot> Function(String ticketId)?
+  onTicketCheckpoints;
+
+  _TestLiveRegionTransport({
+    super.user,
+    this.failingGitStatusPaths = const {},
+    this.onTicketCheckpoints,
+  });
+
+  @override
+  Future<GitStatusView> gitStatus({
+    String? path,
+    String scope = 'working',
+    String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
+  }) async {
+    final err = failingGitStatusPaths[path];
+    if (err != null) {
+      throw Exception(err);
+    }
+    return super.gitStatus(
+      path: path,
+      scope: scope,
+      baseRef: baseRef,
+      sourceRef: sourceRef,
+      targetRef: targetRef,
+      compareMode: compareMode,
+      planId: planId,
+      ticketId: ticketId,
+    );
+  }
+
+  @override
+  Future<TicketCheckpointsSnapshot> ticketCheckpoints(String ticketId) {
+    if (onTicketCheckpoints != null) {
+      return onTicketCheckpoints!(ticketId);
+    }
+    return super.ticketCheckpoints(ticketId);
+  }
 }

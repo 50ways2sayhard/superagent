@@ -10,6 +10,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../../../git_diff/state/diff_parser.dart';
 import '../../state/ticket_detail_bloc.dart';
 
@@ -249,10 +250,14 @@ class _CheckpointRewindDialogBodyState
                       ),
                       border: Border.all(color: tokens.alertBorder),
                     ),
-                    child: Text(
-                      '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退。',
-                      style: theme.typography.body.xs.copyWith(
-                        color: tokens.dangerText,
+                    child: LiveStatusRegion(
+                      label: '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退。',
+                      kind: LiveStatusKind.alert,
+                      child: Text(
+                        '当前工单有任务正在运行，请先点击「停止」后再执行工作区回退。',
+                        style: theme.typography.body.xs.copyWith(
+                          color: tokens.dangerText,
+                        ),
                       ),
                     ),
                   ),
@@ -355,10 +360,14 @@ class _CheckpointRewindDialogBodyState
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 28),
         child: Center(
-          child: Text(
-            '正在加载检查点…',
-            style: theme.typography.body.sm.copyWith(
-              color: tokens.textSecondary,
+          child: LiveStatusRegion(
+            label: '正在加载检查点…',
+            kind: LiveStatusKind.status,
+            child: Text(
+              '正在加载检查点…',
+              style: theme.typography.body.sm.copyWith(
+                color: tokens.textSecondary,
+              ),
             ),
           ),
         ),
@@ -367,10 +376,14 @@ class _CheckpointRewindDialogBodyState
     if (detail.checkpointsError != null) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
-        child: Text(
-          detail.checkpointsError!,
-          key: const Key('shell.rewindDialog.error'),
-          style: theme.typography.body.sm.copyWith(color: tokens.dangerText),
+        child: LiveStatusRegion(
+          label: detail.checkpointsError!,
+          kind: LiveStatusKind.alert,
+          child: Text(
+            detail.checkpointsError!,
+            key: const Key('shell.rewindDialog.error'),
+            style: theme.typography.body.sm.copyWith(color: tokens.dangerText),
+          ),
         ),
       );
     }

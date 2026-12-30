@@ -12,6 +12,7 @@ import '../../../../core/widgets/app_icon_button.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/form_error_banner.dart';
 import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/live_status_region.dart';
 import '../shared/governance_unsaved_guard.dart';
 import '../shared/thinking_level_options.dart';
 
@@ -1131,13 +1132,22 @@ class _ExecutorEditorCardState extends State<ExecutorEditorCard> {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          _agent == 'claude_code'
-                              ? 'Bypass 模式会跳过所有工具审批，仅建议在隔离容器或虚拟机中使用。'
-                              : 'danger-full-access 会关闭沙箱文件系统限制，仅建议在隔离容器或虚拟机中使用。',
-                          style: theme.typography.body.xs.copyWith(
-                            color: context.visualTokens.dangerText,
-                          ),
+                        child: Builder(
+                          builder: (_) {
+                            final warningMessage = _agent == 'claude_code'
+                                ? 'Bypass 模式会跳过所有工具审批，仅建议在隔离容器或虚拟机中使用。'
+                                : 'danger-full-access 会关闭沙箱文件系统限制，仅建议在隔离容器或虚拟机中使用。';
+                            return LiveStatusRegion(
+                              label: warningMessage,
+                              kind: LiveStatusKind.alert,
+                              child: Text(
+                                warningMessage,
+                                style: theme.typography.body.xs.copyWith(
+                                  color: context.visualTokens.dangerText,
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ],

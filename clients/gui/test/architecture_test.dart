@@ -875,4 +875,103 @@ void main() {
       isEmpty,
     );
   });
+
+  test('every ErrorCallout.custom( call in lib/ contains a LiveStatusRegion descendant unless annotated static', () {
+    final customCalloutRe = RegExp(r'\bErrorCallout\.custom\s*\(');
+    final liveRegionRe = RegExp(r'\bLiveStatusRegion\s*\(');
+    final staticAnnotationRe = RegExp(r'//\s*live-region-static\b');
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    bool hasStaticAnnotation(List<String> rawLines, int lineNum) {
+      final idx = lineNum - 1;
+      if (idx >= 0 &&
+          idx < rawLines.length &&
+          staticAnnotationRe.hasMatch(rawLines[idx])) {
+        return true;
+      }
+      for (var i = idx - 1; i >= 0; i--) {
+        final trimmed = rawLines[i].trim();
+        if (trimmed.isEmpty) continue;
+        if (staticAnnotationRe.hasMatch(trimmed)) return true;
+        if (!trimmed.startsWith('//')) break;
+      }
+      return false;
+    }
+
+    List<String> findViolations(String source, String rel) {
+      final rawLines = source.split('\n');
+      final cleaned = stripLineComments(source);
+      final found = <String>[];
+      for (final m in customCalloutRe.allMatches(cleaned)) {
+        final lineNum = lineOfOffset(cleaned, m.start);
+        if (hasStaticAnnotation(rawLines, lineNum)) continue;
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final body = cleaned.substring(openParen + 1, closeParen);
+        if (!liveRegionRe.hasMatch(body)) {
+          found.add('$rel:$lineNum');
+        }
+      }
+      return found;
+    }
+
+    final violations = <String>[];
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      if (rel == 'core/widgets/error_callout.dart') continue;
+      violations.addAll(findViolations(file.readAsStringSync(), rel));
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Every ErrorCallout.custom( call must wrap its message text in a LiveStatusRegion descendant (keeping interactive buttons outside LiveStatusRegion) or opt out with a `// live-region-static` comment (WCAG 2.2 SC 4.1.3).',
+    );
+
+    // Self-checks: verify missing LiveStatusRegion is caught, present passes, and static opt-out passes.
+    expect(
+      findViolations(
+        'ErrorCallout.custom(child: const Text("Silent error"))',
+        'features/example/silent_banner.dart',
+      ),
+      ['features/example/silent_banner.dart:1'],
+    );
+    expect(
+      findViolations(
+        'ErrorCallout.custom(child: LiveStatusRegion(label: "Err", kind: LiveStatusKind.alert, child: const Text("Err")))',
+        'features/example/live_banner.dart',
+      ),
+      isEmpty,
+    );
+    expect(
+      findViolations(
+        '// live-region-static\nErrorCallout.custom(child: const Text("Static notice"))',
+        'features/example/static_banner.dart',
+      ),
+      isEmpty,
+    );
+  });
 }

@@ -9,6 +9,7 @@ import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/layout_primitives.dart';
+import '../../../core/widgets/live_status_region.dart';
 
 /// Contextual PR & Checks action bar rendered inside `GitDiffTab` below the
 /// main toolbar, matching the approved Stitch review panel layout.
@@ -339,11 +340,15 @@ class GitPrActionBar extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    trimmedPrError,
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 11,
-                      color: tokens.dangerText,
+                  child: LiveStatusRegion(
+                    label: trimmedPrError,
+                    kind: LiveStatusKind.alert,
+                    child: Text(
+                      trimmedPrError,
+                      style: theme.typography.body.xs.copyWith(
+                        fontSize: 11,
+                        color: tokens.dangerText,
+                      ),
                     ),
                   ),
                 ),
@@ -379,14 +384,26 @@ class GitPrActionBar extends StatelessWidget {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    mutationError ?? mutationNotice ?? '',
-                    style: theme.typography.body.xs.copyWith(
-                      fontSize: 11,
-                      color: mutationError != null
-                          ? tokens.dangerText
-                          : tokens.statusSuccess,
-                    ),
+                  child: Builder(
+                    builder: (_) {
+                      final mutationMessage =
+                          mutationError ?? mutationNotice ?? '';
+                      return LiveStatusRegion(
+                        label: mutationMessage,
+                        kind: mutationError != null
+                            ? LiveStatusKind.alert
+                            : LiveStatusKind.status,
+                        child: Text(
+                          mutationMessage,
+                          style: theme.typography.body.xs.copyWith(
+                            fontSize: 11,
+                            color: mutationError != null
+                                ? tokens.dangerText
+                                : tokens.statusSuccess,
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
                 AppIconButton(
