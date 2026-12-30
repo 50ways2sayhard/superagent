@@ -1315,6 +1315,37 @@ export function listPlanArtifacts(db: Db, planId: number): PlanArtifactRecord[] 
   return rows.map(mapPlanArtifactRow)
 }
 
+export function listPlanArtifactDiffTargets(db: Db, planId: number): GitDiffTarget[] {
+  if (!tableExists(db, 'plan_artifact')) return []
+  const rows = db
+    .prepare(
+      `SELECT json_extract(meta_json, '$.diffTargets') AS diff_targets
+         FROM plan_artifact
+        WHERE plan_id = ?
+          AND meta_json IS NOT NULL
+          AND CASE
+                WHEN NOT json_valid(meta_json) THEN 0
+                WHEN json_type(meta_json, '$.diffTargets') != 'array' THEN 0
+                ELSE json_array_length(meta_json, '$.diffTargets') > 0
+              END
+        ORDER BY updated_at DESC, id DESC`,
+    )
+    .all(planId) as unknown as { diff_targets: string | null }[]
+  const out: GitDiffTarget[] = []
+  for (const row of rows) {
+    if (!row.diff_targets) continue
+    try {
+      const parsed = JSON.parse(row.diff_targets) as unknown
+      for (const t of cleanGitDiffTargets(parsed)) {
+        out.push(t)
+      }
+    } catch {
+      // Skip malformed artifact diffTargets JSON.
+    }
+  }
+  return out
+}
+
 export function listPlanArtifactCountRowsForPlans(
   db: Db,
   planIds: readonly number[],

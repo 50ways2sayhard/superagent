@@ -183,6 +183,20 @@ export function listPlanTargets(db: Db, planId: number): PlanTargetRecord[] {
   return rows.map(mapPlanTargetRow)
 }
 
+export function listPlanWorkspaceTargetPaths(db: Db, planId: number): string[] {
+  const rows = db
+    .prepare(
+      "SELECT path FROM plan_target WHERE plan_id = ? AND kind = 'workspace' ORDER BY id ASC",
+    )
+    .all(planId) as unknown as { path: string }[]
+  const out: string[] = []
+  for (const row of rows) {
+    const trimmed = row.path.trim()
+    if (trimmed) out.push(trimmed)
+  }
+  return out
+}
+
 export function upsertPlanTarget(
   db: Db,
   input: {
