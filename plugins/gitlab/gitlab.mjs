@@ -231,6 +231,16 @@ export async function probeGitLab(config = {}, secrets = {}, credentials = null,
   const authMode =
     typeof config.authMode === 'string' && config.authMode.trim() ? config.authMode.trim() : 'glab'
   if (authMode === 'webhook_only') {
+    const hasSecret =
+      typeof secrets?.webhookSecret === 'string' && secrets.webhookSecret.trim().length > 0
+    if (!hasSecret && config.allowUnauthenticated !== true) {
+      return {
+        ok: false,
+        mode: 'webhook_only',
+        setupRequired: true,
+        error: 'webhookSecret is not configured',
+      }
+    }
     return { ok: true, mode: 'webhook_only' }
   }
   try {
