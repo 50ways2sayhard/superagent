@@ -136,6 +136,7 @@ class TicketDetailState extends Equatable {
   final String contextTarget;
   final bool loadingContext;
   final bool compactingContext;
+  final String? contextError;
   final List<DeliverableView> deliverables;
   final List<DeliverableView> globalDeliverables;
   final bool globalDeliverablesLoaded;
@@ -190,6 +191,7 @@ class TicketDetailState extends Equatable {
     this.contextTarget = 'ticket',
     this.loadingContext = false,
     this.compactingContext = false,
+    this.contextError,
     this.deliverables = const [],
     this.globalDeliverables = const [],
     this.globalDeliverablesLoaded = false,
@@ -261,6 +263,8 @@ class TicketDetailState extends Equatable {
     String? contextTarget,
     bool? loadingContext,
     bool? compactingContext,
+    String? contextError,
+    bool clearContextError = false,
     List<DeliverableView>? deliverables,
     List<DeliverableView>? globalDeliverables,
     bool? globalDeliverablesLoaded,
@@ -320,6 +324,9 @@ class TicketDetailState extends Equatable {
       contextTarget: contextTarget ?? this.contextTarget,
       loadingContext: loadingContext ?? this.loadingContext,
       compactingContext: compactingContext ?? this.compactingContext,
+      contextError: clearContextError
+          ? null
+          : (contextError ?? this.contextError),
       deliverables: deliverables ?? this.deliverables,
       globalDeliverables: globalDeliverables ?? this.globalDeliverables,
       globalDeliverablesLoaded:
@@ -399,6 +406,7 @@ class TicketDetailState extends Equatable {
     contextTarget,
     loadingContext,
     compactingContext,
+    contextError,
     deliverables,
     globalDeliverables,
     globalDeliverablesLoaded,
@@ -1302,6 +1310,7 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
         runStreams: switching ? const {} : state.runStreams,
         contextSnapshot: switching ? null : state.contextSnapshot,
         contextTarget: switching ? 'ticket' : state.contextTarget,
+        contextError: switching ? null : state.contextError,
         deliverables: switching
             ? (cached?.deliverables ?? const [])
             : state.deliverables,
@@ -2791,17 +2800,32 @@ class TicketDetailBloc extends Bloc<TicketDetailEvent, TicketDetailState> {
     if (active == null) return;
     final mode = event.target == 'main' ? 'main' : 'ticket';
     final apiTarget = mode == 'main' ? 'main' : (state.openTicketId ?? 'main');
-    emit(state.copyWith(contextTarget: mode, loadingContext: true));
+    emit(
+      state.copyWith(
+        contextTarget: mode,
+        loadingContext: true,
+        clearContextError: true,
+      ),
+    );
     try {
       final snap = await active.fetchContext(target: apiTarget);
+      if (isClosed || !identical(_client, active)) return;
       if (mode == 'ticket' &&
           state.openTicketId != null &&
           apiTarget != state.openTicketId) {
         return;
       }
-      emit(state.copyWith(contextSnapshot: snap, loadingContext: false));
+      emit(
+        state.copyWith(
+          contextSnapshot: snap,
+          loadingContext: false,
+          clearContextError: true,
+        ),
+      );
     } catch (e) {
-      emit(state.copyWith(loadingContext: false));
+      if (isClosed || !identical(_client, active)) return;
+      final msg = formatHubError(e, fallbackPrefix: '加载上下文失败');
+      emit(state.copyWith(loadingContext: false, contextError: msg));
       _reportError(e, '加载上下文失败');
     }
   }

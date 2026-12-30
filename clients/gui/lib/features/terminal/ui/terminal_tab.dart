@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -5,9 +7,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/platform/system_fonts.dart';
 import '../../../core/theme/app_visual_tokens.dart';
-import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/board_shortcut_isolation_scope.dart';
+import '../../../core/widgets/dock_guardrails.dart';
+import '../../../core/widgets/dock_toolbar.dart';
 import '../../../core/widgets/live_status_region.dart';
 import '../../../core/widgets/status_indicators.dart';
 import '../adapter/terminal_adapter.dart';
@@ -165,14 +168,11 @@ class _TerminalTabState extends State<TerminalTab> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
+            DockToolbar(
               key: const Key('shell.terminal.toolbar'),
-              constraints: const BoxConstraints(minHeight: 32),
+              minHeight: 32,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: tokens.hairline)),
-              ),
-              child: Row(
+              leading: Row(
                 children: [
                   _statusDot(tokens, session.status),
                   const SizedBox(width: 6),
@@ -181,6 +181,8 @@ class _TerminalTabState extends State<TerminalTab> {
                     kind: _statusKind(session.status),
                     child: Text(
                       _statusLabel(session),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.typography.body.xs.copyWith(
                         color: theme.colors.mutedForeground,
                       ),
@@ -192,6 +194,7 @@ class _TerminalTabState extends State<TerminalTab> {
                       message: session.cwd,
                       child: Text(
                         session.cwd,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.typography.body.xs.copyWith(
                           color: theme.colors.mutedForeground,
@@ -200,60 +203,88 @@ class _TerminalTabState extends State<TerminalTab> {
                       ),
                     ),
                   ),
-                  Semantics(
-                    container: true,
-                    label: '按 F6 退出终端焦点',
-                    excludeSemantics: true,
-                    child: AppTooltip(
-                      message: '按 F6 退出终端焦点',
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Text(
-                          'F6 退出',
-                          key: const Key('shell.terminal.focusExitHint'),
-                          style: theme.typography.body.xs.copyWith(
-                            color: theme.colors.mutedForeground,
-                            fontSize: 10,
-                          ),
+                ],
+              ),
+              trailingBuilder: (context, isCompact) {
+                return Semantics(
+                  container: true,
+                  label: '按 F6 退出终端焦点',
+                  excludeSemantics: true,
+                  child: AppTooltip(
+                    message: '按 F6 退出终端焦点',
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isCompact ? 3 : 6,
+                      ),
+                      child: Text(
+                        'F6 退出',
+                        key: const Key('shell.terminal.focusExitHint'),
+                        style: theme.typography.body.xs.copyWith(
+                          color: theme.colors.mutedForeground,
+                          fontSize: 10,
                         ),
                       ),
                     ),
                   ),
-                  AppIconButton.compact(
-                    key: const Key('shell.terminal.clearButton'),
-                    focusNode: _clearButtonFocusNode,
-                    semanticLabel: '清屏',
-                    borderRadius: BorderRadius.circular(4),
-                    onPress: kTerminalNativeSupported
-                        ? () => session.adapter.clear()
-                        : null,
-                    child: Icon(
-                      FLucideIcons.eraser,
-                      size: 13,
-                      color: theme.colors.mutedForeground,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  AppIconButton.compact(
-                    key: const Key('shell.terminal.restartButton'),
-                    semanticLabel: '重启终端',
-                    borderRadius: BorderRadius.circular(4),
-                    onPress: isBusy ? null : () => session.restart(),
-                    child: Icon(
-                      FLucideIcons.rotateCcw,
-                      size: 13,
-                      color: isBusy
-                          ? tokens.actionDisabledFg
-                          : theme.colors.mutedForeground,
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
+              trailingActions: [
+                DockToolbarAction(
+                  key: const Key('shell.terminal.clearButton'),
+                  focusNode: _clearButtonFocusNode,
+                  icon: FLucideIcons.eraser,
+                  label: '清屏',
+                  semanticLabel: '清屏',
+                  onPress: kTerminalNativeSupported
+                      ? () => session.adapter.clear()
+                      : null,
+                ),
+                DockToolbarAction(
+                  key: const Key('shell.terminal.restartButton'),
+                  icon: FLucideIcons.rotateCcw,
+                  label: '重启终端',
+                  semanticLabel: '重启终端',
+                  onPress: isBusy
+                      ? null
+                      : () => unawaited(_handleRestartSession(session)),
+                ),
+              ],
             ),
+            if (kTerminalNativeSupported &&
+                session.status == TerminalSessionStatus.exited)
+              DockStatusBanner.info(
+                key: const Key('shell.terminal.exitedBanner'),
+                icon: FLucideIcons.terminal,
+                message: '终端会话已退出 (代码 ${session.exitCode ?? 0})',
+                actionLabel: '重启终端',
+                actionKey: const Key('shell.terminal.exitedRestartButton'),
+                actionBusy: isBusy,
+                margin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                onAction: () => unawaited(session.restart()),
+              ),
             Expanded(child: _buildBody(theme, session)),
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _handleRestartSession(TerminalTabSession session) async {
+    await DockActionConfirm.confirmAndRun(
+      context,
+      title: '重启运行中的终端？',
+      description: '当前终端会话仍在运行，重启将终止现有进程并创建新的终端会话。',
+      confirmLabel: '重启终端',
+      destructive: true,
+      busy:
+          session.isRestarting ||
+          session.status == TerminalSessionStatus.connecting,
+      isBusy: () =>
+          session.isRestarting ||
+          session.status == TerminalSessionStatus.connecting,
+      requireConfirm: session.status == TerminalSessionStatus.running,
+      confirmButtonKey: const Key('shell.terminal.confirmRestartButton'),
+      onConfirmed: () => session.restart(),
     );
   }
 
