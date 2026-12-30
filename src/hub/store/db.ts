@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS checkpoint (
   workspace_dir TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'turn',
   files_changed INTEGER,
+  changed_file_count INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS checkpoint_ticket_created ON checkpoint (ticket_id, created_at DESC, id DESC);
@@ -300,6 +301,7 @@ CREATE TABLE IF NOT EXISTS plan_artifact (
   source_ticket_id TEXT,
   source_report_id INTEGER,
   role TEXT,
+  meta_json TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE (plan_id, key)
@@ -617,9 +619,17 @@ export function openStore(path: string, opts?: OpenStoreOptions): Db {
   if (!reportCols.some((c) => c.name === 'origin')) {
     db.exec('ALTER TABLE report ADD COLUMN origin TEXT')
   }
+  const artifactCols = db.prepare('PRAGMA table_info(plan_artifact)').all() as { name: string }[]
+  if (artifactCols.length > 0 && !artifactCols.some((c) => c.name === 'meta_json')) {
+    db.exec('ALTER TABLE plan_artifact ADD COLUMN meta_json TEXT')
+  }
   const activityCols = db.prepare('PRAGMA table_info(activity)').all() as { name: string }[]
   if (!activityCols.some((c) => c.name === 'meta')) {
     db.exec('ALTER TABLE activity ADD COLUMN meta TEXT')
+  }
+  const checkpointCols = db.prepare('PRAGMA table_info(checkpoint)').all() as { name: string }[]
+  if (!checkpointCols.some((c) => c.name === 'changed_file_count')) {
+    db.exec('ALTER TABLE checkpoint ADD COLUMN changed_file_count INTEGER')
   }
   const effectCols = db.prepare('PRAGMA table_info(effect)').all() as { name: string }[]
   if (!effectCols.some((c) => c.name === 'priority')) {

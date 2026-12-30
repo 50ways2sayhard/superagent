@@ -4,8 +4,10 @@
 // Strictly depends downward (`shared`, `repos`, `store`, `config`, `protocol`).
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
+import { unlink } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { ProjectConfig } from '../../config/defaults.ts'
+import { validateHooks } from '../../config/hooks.ts'
 import { expandHome } from '../../config/path.ts'
 import {
   DEFAULT_HOOK_PRIORITY,
@@ -13,6 +15,7 @@ import {
   isHookEvent,
   isHookVisibility,
   isPlanTargetKind,
+  MAX_HOOK_DRY_RUN_TIMEOUT_MS,
   MAX_HOOK_TIMEOUT_MS,
   MIN_HOOK_TIMEOUT_MS,
   sanitizeHookVars,
@@ -21,6 +24,7 @@ import {
   type HookEvent,
   type HookRunnerPort,
   type HookRunView,
+  type HookTestResult,
   type HookVisibility,
   type PlanHookEntry,
   type PlanTargetBaseline,
@@ -588,6 +592,151 @@ export async function executeHookEffect(
     })
     if (rec.planId) c.notifyChange?.({ kind: 'plan', planId: rec.planId })
   })
+}
+
+export interface TestHookInput {
+  id?: string
+  hook?: HookConfig
+  event?: HookEvent
+}
+
+export async function testHook(
+  c: HooksCtx,
+  input: TestHookInput,
+  by: string,
+): Promise<{ ok: true; result: HookTestResult } | { ok: false; status: number; error: string }> {
+  if (!c.hookRunner) {
+    return { ok: false, status: 501, error: 'hook runner is not configured on this hub' }
+  }
+  if (input.event !== undefined && !isHookEvent(input.event)) {
+    return { ok: false, status: 400, error: `invalid hook event "${String(input.event)}"` }
+  }
+
+  let resolvedHook: HookConfig
+  if (input.hook) {
+    const candidate: HookConfig = {
+      ...input.hook,
+      id: input.hook.id?.trim() || input.id?.trim() || 'dry-run-hook',
+      name: input.hook.name?.trim() || input.hook.id?.trim() || 'Dry-run Hook',
+      on: input.hook.on?.length ? input.hook.on : [input.event ?? 'plan.completed'],
+    }
+    try {
+      const [validated] = validateHooks([candidate], c.projects, 'hooks/test')
+      resolvedHook = validated!
+    } catch (e) {
+      return { ok: false, status: 400, error: e instanceof Error ? e.message : String(e) }
+    }
+  } else {
+    const id = input.id?.trim()
+    if (!id) {
+      return { ok: false, status: 400, error: 'id or hook config is required' }
+    }
+    const found = (c.lifecycleHooks ?? []).find((h) => h.id === id)
+    if (!found) {
+      return { ok: false, status: 404, error: `no such hook ${id}` }
+    }
+    resolvedHook = found
+  }
+
+  const event: HookEvent = input.event ?? resolvedHook.on[0] ?? 'plan.completed'
+  const project =
+    resolvedHook.scope === 'project'
+      ? findProjectByRef(c.projects, { id: resolvedHook.projectId, name: resolvedHook.project })
+      : undefined
+  if (resolvedHook.scope === 'project' && !project) {
+    return {
+      ok: false,
+      status: 400,
+      error: `project-scoped hook "${resolvedHook.id}" references unknown project "${resolvedHook.project ?? resolvedHook.projectId ?? ''}"`,
+    }
+  }
+  const cwd = resolveHookCwd(resolvedHook.action.cwd, project, c.hubDir)
+  const rawTimeout = resolvedHook.action.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS
+  const timeoutMs = Math.min(
+    MAX_HOOK_DRY_RUN_TIMEOUT_MS,
+    Math.max(MIN_HOOK_TIMEOUT_MS, Math.floor(rawTimeout)),
+  )
+  const runId = `dryrun_${randomUUID().slice(0, 12)}`
+  const now = c.now()
+  const context: HookContextPayload = {
+    hookId: resolvedHook.id,
+    hookName: resolvedHook.name,
+    runId,
+    event,
+    triggeredAt: now,
+    triggeredBy: by,
+    plan: {
+      id: 0,
+      slug: 'dry-run-sample',
+      title: 'Dry-run sample plan',
+      status: event === 'plan.cancelled' ? 'cancelled' : 'completed',
+      initiator: by,
+    },
+    project: project
+      ? {
+          ...(project.id ? { id: project.id } : {}),
+          name: project.name,
+          kind: project.kind,
+          ...(project.kind === 'local' && project.path
+            ? { dir: resolve(expandHome(project.path)) }
+            : {}),
+        }
+      : null,
+    tickets: [],
+    targets: [],
+    vars: { ...(resolvedHook.vars ?? {}) },
+  }
+
+  let execResult: Awaited<ReturnType<HookRunnerPort['run']>> | undefined
+  const expectedContextPath = c.hubDir ? join(c.hubDir, '.hooks', `${runId}.context.json`) : ''
+  try {
+    execResult = await runSerializedForCwd(cwd, () =>
+      c.hookRunner!.run({
+        runId,
+        hookId: resolvedHook.id,
+        event,
+        command: resolvedHook.action.command,
+        cwd,
+        timeoutMs,
+        context,
+        dryRun: true,
+      }),
+    )
+  } catch (e) {
+    return {
+      ok: false,
+      status: 500,
+      error: e instanceof Error ? e.message : String(e),
+    }
+  } finally {
+    const pathsToRemove = new Set<string>()
+    if (execResult?.contextPath) pathsToRemove.add(execResult.contextPath)
+    else if (expectedContextPath) pathsToRemove.add(expectedContextPath)
+    if (execResult?.logPath) pathsToRemove.add(execResult.logPath)
+    if (pathsToRemove.size > 0) {
+      await Promise.all([...pathsToRemove].map((p) => unlink(p).catch(() => undefined)))
+    }
+  }
+
+  const timedOut = Boolean(execResult.timedOut || execResult.status === 'timed_out')
+  return {
+    ok: true,
+    result: {
+      ok: execResult.status === 'succeeded',
+      hookId: resolvedHook.id,
+      hookName: resolvedHook.name,
+      event,
+      cwd,
+      status: execResult.status,
+      ...(execResult.exitCode !== undefined ? { exitCode: execResult.exitCode } : {}),
+      durationMs: execResult.durationMs,
+      timedOut,
+      stdout: execResult.stdout ?? '',
+      stderr: execResult.stderr ?? '',
+      ...(execResult.summary ? { summary: execResult.summary } : {}),
+      ...(execResult.error ? { error: execResult.error } : {}),
+    },
+  }
 }
 
 export function retryHookRun(

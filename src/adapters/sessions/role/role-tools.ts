@@ -32,6 +32,7 @@ import {
   type RoleConfig,
 } from '../../../config/defaults.ts'
 import type { ContextSectionInput } from '../../../protocol/context.ts'
+import { GIT_COMPARE_MODES, GIT_DIFF_SCOPES } from '../../../protocol/git-diff.ts'
 import { checkDbAccessToolCall } from '../../../protocol/db-guard.ts'
 import { checkReadOnlyToolCall, readOnlyPromptGuidance } from '../shared/read-only-mode.ts'
 import type { PrefixWindowFreezer } from '../shared/prefix-freeze.ts'
@@ -108,6 +109,7 @@ export function rolePromptSections(
     '- When reporting `ready`, leave `needsDecision` unset/false for normal completed deliverables (the ticket will end cleanly); pass `needsDecision: true` ONLY when a human sign-off or decision is genuinely required. On Plan step tickets, routine completion MUST NOT pass `needsDecision: true` and MUST NOT propose next-step / push / re-verify menus to the user — put objective results, commits, and discovered risks in `summary` (`deliverable: { kind: "handoff", ... }`) so PlanSession coordinates downstream steps.',
     '- Memory discipline: Confirmed Memories (`adaptive_memories` section, precedence `plan > project > role > worker > global`) are authoritative human constraints — respect them without re-asking; call `read_memory(id | key)` for `[+detail]`, `list_memories` to search, and `save_memory` (`plan` | `role` | `project`, `trust: "note"`) with dot-namespaced keys (`git.*`, `verify.*`, `repo.*`, `workflow.*`, `env.*`) + `abstract` (<=100 chars) + optional `content` (<=2000 chars) to store reusable technical findings.',
     '- Separate internal handoffs from user-facing artifacts: on Plan step tickets (or internal status/rework handoffs), put routine step receipts, build/branch checks, and waiting/blocked explanations in `summary` (or `deliverable: { kind: "handoff", ... }`), never on `waiting`/`blocked`/`failed`; reserve `deliverable.kind: "document" | "report"` for genuine human-facing deliverables.',
+    '- When code changes live in external or multiple repositories (e.g. orchestrated sub-repos outside the session repo), pass `diffTargets: [{ repoPath, sourceRef, targetRef, compareMode?, label?, prUrl? }, ...]` on `report(...)` so the GUI and Plan Orchestrator can open the exact repo and branch diff.',
   ].join('\n')
 
   const workPlanGuidance = [
@@ -268,14 +270,27 @@ export function roleExtension(
     }),
   })
 
+  const diffTargetSchema = obj({
+    key: opt(str()),
+    label: opt(str()),
+    repoPath: str({ description: 'Absolute or ~/ path to the target Git repository directory.' }),
+    scope: opt(oneOf(GIT_DIFF_SCOPES)),
+    sourceRef: opt(str({ description: 'Source branch/tag/commit containing the new changes.' })),
+    targetRef: opt(str({ description: 'Target/base branch to compare against (e.g. main).' })),
+    compareMode: opt(oneOf(GIT_COMPARE_MODES)),
+    prUrl: opt(str()),
+    note: opt(str()),
+  })
+
   const report = defineTool({
     name: 'report',
     description:
-      'Report the ticket result upward (to Router for work roles, or verdict to Engine for reviewer). Never call report (with any status) right after spawn or steer while waiting for your own worker — simply end your turn and wait for the worker report card. Use status "waiting" ONLY when human input/clarification is genuinely required after worker results. Set needsDecision: true on "ready" ONLY when human sign-off/decision is genuinely needed. Put routine step receipts, branch status, and waiting/decision escalations in `summary` (or `deliverable.kind: "handoff"` when passing a structured technical handoff to PlanSession); reserve `deliverable.kind: "document" | "report"` for genuine human-facing deliverables and never attach `deliverable` on `waiting`/`blocked`/`failed`.',
+      'Report the ticket result upward (to Router for work roles, or verdict to Engine for reviewer). Never call report (with any status) right after spawn or steer while waiting for your own worker — simply end your turn and wait for the worker report card. Use status "waiting" ONLY when human input/clarification is genuinely required after worker results. Set needsDecision: true on "ready" ONLY when human sign-off/decision is genuinely needed. Put routine step receipts, branch status, and waiting/decision escalations in `summary` (or `deliverable.kind: "handoff"` when passing a structured technical handoff to PlanSession); reserve `deliverable.kind: "document" | "report"` for genuine human-facing deliverables and never attach `deliverable` on `waiting`/`blocked`/`failed`. When changes exist in one or more target repos (especially in orchestrator workspaces), pass `diffTargets` with exact `repoPath`, `sourceRef`, and `targetRef`.',
     parameters: obj({
       status: oneOf(['ready', 'waiting', 'blocked', 'failed', 'dropped'] as const),
       summary: opt(str()),
       pr: opt(str()),
+      diffTargets: opt(arr(diffTargetSchema)),
       needsDecision: opt(bool()),
       verdict: opt(oneOf(['approve', 'changes'] as const)),
       deliverable: opt(
@@ -297,6 +312,7 @@ export function roleExtension(
               status: args.status,
               ...(args.summary !== undefined ? { summary: args.summary } : {}),
               ...(args.pr !== undefined ? { pr: args.pr } : {}),
+              ...(args.diffTargets?.length ? { diffTargets: args.diffTargets } : {}),
               ...(args.needsDecision === true ? { needsDecision: true } : {}),
               ...(args.verdict !== undefined ? { verdict: args.verdict } : {}),
               ...(args.deliverable ? { deliverable: args.deliverable } : {}),

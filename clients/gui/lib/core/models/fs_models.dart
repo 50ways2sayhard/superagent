@@ -288,12 +288,228 @@ class GitChangedFileView extends Equatable {
   ];
 }
 
+/// Structured single-repo Git diff specification shared by Plans, Reports,
+/// `ui.action open_diff`, and multi-repo Right Dock Git Diff tabs.
+class GitDiffTarget extends Equatable {
+  final String? key;
+  final String? label;
+  final String repoPath;
+  final String scope; // 'working' | 'base' | 'compare'
+  final String? sourceRef;
+  final String? targetRef;
+  final String? compareMode; // 'three-dot' | 'two-dot'
+  final String? prUrl;
+  final String? note;
+
+  const GitDiffTarget({
+    this.key,
+    this.label,
+    required this.repoPath,
+    this.scope = 'working',
+    this.sourceRef,
+    this.targetRef,
+    this.compareMode,
+    this.prUrl,
+    this.note,
+  });
+
+  bool get isCompare => scope == 'compare';
+
+  String get displayName {
+    final l = label?.trim();
+    if (l != null && l.isNotEmpty) return l;
+    final trimmed = repoPath.trim().replaceAll(RegExp(r'/+$'), '');
+    final idx = trimmed.lastIndexOf('/');
+    if (idx >= 0 && idx < trimmed.length - 1) {
+      return trimmed.substring(idx + 1);
+    }
+    return trimmed.isEmpty ? 'Git Diff' : trimmed;
+  }
+
+  String? get branchSpecLabel {
+    if (scope == 'compare') {
+      final target = targetRef?.trim();
+      final source = sourceRef?.trim() ?? 'HEAD';
+      if (target != null && target.isNotEmpty) {
+        return '$target ← $source';
+      }
+      return source;
+    }
+    if (scope == 'base') {
+      final target = targetRef?.trim();
+      return (target != null && target.isNotEmpty) ? '基线: $target' : '对比基线分支';
+    }
+    return null;
+  }
+
+  String get dedupeKey {
+    final repo = repoPath.trim().replaceAll(RegExp(r'/+$'), '');
+    final src = sourceRef?.trim() ?? '';
+    final dst = targetRef?.trim() ?? '';
+    final mode = scope == 'compare'
+        ? (compareMode == 'two-dot' ? 'two-dot' : 'three-dot')
+        : '';
+    return '$repo\x00$scope\x00$src\x00$dst\x00$mode';
+  }
+
+  GitDiffTarget copyWith({
+    String? key,
+    bool clearKey = false,
+    String? label,
+    bool clearLabel = false,
+    String? repoPath,
+    String? scope,
+    String? sourceRef,
+    bool clearSourceRef = false,
+    String? targetRef,
+    bool clearTargetRef = false,
+    String? compareMode,
+    bool clearCompareMode = false,
+    String? prUrl,
+    bool clearPrUrl = false,
+    String? note,
+    bool clearNote = false,
+  }) {
+    return GitDiffTarget(
+      key: clearKey ? null : (key ?? this.key),
+      label: clearLabel ? null : (label ?? this.label),
+      repoPath: repoPath ?? this.repoPath,
+      scope: scope ?? this.scope,
+      sourceRef: clearSourceRef ? null : (sourceRef ?? this.sourceRef),
+      targetRef: clearTargetRef ? null : (targetRef ?? this.targetRef),
+      compareMode: clearCompareMode ? null : (compareMode ?? this.compareMode),
+      prUrl: clearPrUrl ? null : (prUrl ?? this.prUrl),
+      note: clearNote ? null : (note ?? this.note),
+    );
+  }
+
+  factory GitDiffTarget.fromJson(Map<String, dynamic> json) {
+    String? trimOrNull(Object? v) {
+      final s = v is String ? v.trim() : null;
+      return (s == null || s.isEmpty) ? null : s;
+    }
+
+    final src = trimOrNull(json['sourceRef']);
+    final dst = trimOrNull(json['targetRef']) ?? trimOrNull(json['baseRef']);
+    final rawScope = trimOrNull(json['scope']);
+    final scope =
+        rawScope == 'working' || rawScope == 'base' || rawScope == 'compare'
+        ? rawScope!
+        : (src != null || dst != null ? 'compare' : 'working');
+    final rawMode = trimOrNull(json['compareMode']);
+    final compareMode = scope == 'compare'
+        ? (rawMode == 'two-dot' ? 'two-dot' : 'three-dot')
+        : null;
+    return GitDiffTarget(
+      key: trimOrNull(json['key']),
+      label: trimOrNull(json['label']),
+      repoPath:
+          trimOrNull(json['repoPath']) ??
+          trimOrNull(json['rootPath']) ??
+          trimOrNull(json['path']) ??
+          '',
+      scope: scope,
+      sourceRef: src,
+      targetRef: dst,
+      compareMode: compareMode,
+      prUrl: trimOrNull(json['prUrl']),
+      note: trimOrNull(json['note']),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    if (key != null && key!.trim().isNotEmpty) 'key': key!.trim(),
+    if (label != null && label!.trim().isNotEmpty) 'label': label!.trim(),
+    'repoPath': repoPath.trim(),
+    'scope': scope,
+    if (sourceRef != null && sourceRef!.trim().isNotEmpty)
+      'sourceRef': sourceRef!.trim(),
+    if (targetRef != null && targetRef!.trim().isNotEmpty)
+      'targetRef': targetRef!.trim(),
+    if (scope == 'compare') 'compareMode': compareMode ?? 'three-dot',
+    if (prUrl != null && prUrl!.trim().isNotEmpty) 'prUrl': prUrl!.trim(),
+    if (note != null && note!.trim().isNotEmpty) 'note': note!.trim(),
+  };
+
+  @override
+  List<Object?> get props => [
+    key,
+    label,
+    repoPath,
+    scope,
+    sourceRef,
+    targetRef,
+    compareMode,
+    prUrl,
+    note,
+  ];
+}
+
+/// Branch list returned by `/api/v1/fs/git-refs`.
+class GitRefsView extends Equatable {
+  final bool isGitRepo;
+  final String repoRoot;
+  final String? currentBranch;
+  final String? defaultBaseRef;
+  final List<String> localBranches;
+  final List<String> remoteBranches;
+  final bool truncated;
+
+  const GitRefsView({
+    required this.isGitRepo,
+    required this.repoRoot,
+    this.currentBranch,
+    this.defaultBaseRef,
+    this.localBranches = const [],
+    this.remoteBranches = const [],
+    this.truncated = false,
+  });
+
+  factory GitRefsView.fromJson(Map<String, dynamic> json) {
+    final rawCur = (json['currentBranch'] as String?)?.trim();
+    final rawBase = (json['defaultBaseRef'] as String?)?.trim();
+    List<String> strList(Object? raw) => raw is List
+        ? raw
+              .map((e) => e.toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList()
+        : const [];
+    return GitRefsView(
+      isGitRepo: json['isGitRepo'] as bool? ?? false,
+      repoRoot: json['repoRoot'] as String? ?? '',
+      currentBranch: rawCur == null || rawCur.isEmpty ? null : rawCur,
+      defaultBaseRef: rawBase == null || rawBase.isEmpty ? null : rawBase,
+      localBranches: strList(json['localBranches']),
+      remoteBranches: strList(json['remoteBranches']),
+      truncated: json['truncated'] as bool? ?? false,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    isGitRepo,
+    repoRoot,
+    currentBranch,
+    defaultBaseRef,
+    localBranches,
+    remoteBranches,
+    truncated,
+  ];
+}
+
 /// Repository status returned by `/api/v1/fs/git-status`.
 class GitStatusView extends Equatable {
   final bool isGitRepo;
   final String repoRoot;
   final String? branch;
+  final String? checkedOutBranch;
   final String? baseRef;
+  final String? sourceRef;
+  final String? targetRef;
+  final String? mergeBase;
+  final String? compareMode;
+  final bool? workingTreeDirty;
+  final int? uncommittedCount;
   final String scope;
   final List<GitChangedFileView> files;
   final int totalAdded;
@@ -304,7 +520,14 @@ class GitStatusView extends Equatable {
     required this.isGitRepo,
     required this.repoRoot,
     this.branch,
+    this.checkedOutBranch,
     this.baseRef,
+    this.sourceRef,
+    this.targetRef,
+    this.mergeBase,
+    this.compareMode,
+    this.workingTreeDirty,
+    this.uncommittedCount,
     this.scope = 'working',
     this.files = const [],
     this.totalAdded = 0,
@@ -312,15 +535,39 @@ class GitStatusView extends Equatable {
     this.truncated = false,
   });
 
+  bool get isBranchDiffScope => scope == 'compare' || scope == 'base';
+
+  int get effectiveUncommittedCount => scope == 'working'
+      ? files.length
+      : (uncommittedCount ?? (workingTreeDirty == true ? 1 : 0));
+
   factory GitStatusView.fromJson(Map<String, dynamic> json) {
     final rawFiles = json['files'] as List<dynamic>? ?? const [];
     final rawBranch = (json['branch'] as String?)?.trim();
+    final rawCheckedOut = (json['checkedOutBranch'] as String?)?.trim();
     final rawBase = (json['baseRef'] as String?)?.trim();
+    final rawSource = (json['sourceRef'] as String?)?.trim();
+    final rawTarget = (json['targetRef'] as String?)?.trim();
+    final rawMergeBase = (json['mergeBase'] as String?)?.trim();
+    final rawCompareMode = (json['compareMode'] as String?)?.trim();
     return GitStatusView(
       isGitRepo: json['isGitRepo'] as bool? ?? false,
       repoRoot: json['repoRoot'] as String? ?? '',
       branch: rawBranch == null || rawBranch.isEmpty ? null : rawBranch,
+      checkedOutBranch: rawCheckedOut == null || rawCheckedOut.isEmpty
+          ? (rawBranch == null || rawBranch.isEmpty ? null : rawBranch)
+          : rawCheckedOut,
       baseRef: rawBase == null || rawBase.isEmpty ? null : rawBase,
+      sourceRef: rawSource == null || rawSource.isEmpty ? null : rawSource,
+      targetRef: rawTarget == null || rawTarget.isEmpty ? null : rawTarget,
+      mergeBase: rawMergeBase == null || rawMergeBase.isEmpty
+          ? null
+          : rawMergeBase,
+      compareMode: rawCompareMode == null || rawCompareMode.isEmpty
+          ? null
+          : rawCompareMode,
+      workingTreeDirty: json['workingTreeDirty'] as bool?,
+      uncommittedCount: (json['uncommittedCount'] as num?)?.toInt(),
       scope: json['scope'] as String? ?? 'working',
       files: rawFiles
           .whereType<Map<String, dynamic>>()
@@ -337,7 +584,14 @@ class GitStatusView extends Equatable {
     isGitRepo,
     repoRoot,
     branch,
+    checkedOutBranch,
     baseRef,
+    sourceRef,
+    targetRef,
+    mergeBase,
+    compareMode,
+    workingTreeDirty,
+    uncommittedCount,
     scope,
     files,
     totalAdded,
@@ -354,6 +608,10 @@ class GitFileDiffView extends Equatable {
   final String status;
   final String scope;
   final String? baseRef;
+  final String? sourceRef;
+  final String? targetRef;
+  final String? compareMode;
+  final String? oldPath;
   final bool binary;
   final bool truncated;
   final int added;
@@ -367,6 +625,10 @@ class GitFileDiffView extends Equatable {
     this.status = 'M',
     this.scope = 'working',
     this.baseRef,
+    this.sourceRef,
+    this.targetRef,
+    this.compareMode,
+    this.oldPath,
     this.binary = false,
     this.truncated = false,
     this.added = 0,
@@ -376,6 +638,10 @@ class GitFileDiffView extends Equatable {
 
   factory GitFileDiffView.fromJson(Map<String, dynamic> json) {
     final rawBase = (json['baseRef'] as String?)?.trim();
+    final rawSource = (json['sourceRef'] as String?)?.trim();
+    final rawTarget = (json['targetRef'] as String?)?.trim();
+    final rawCompareMode = (json['compareMode'] as String?)?.trim();
+    final rawOldPath = (json['oldPath'] as String?)?.trim();
     return GitFileDiffView(
       repoRoot: json['repoRoot'] as String? ?? '',
       filePath: json['filePath'] as String? ?? '',
@@ -383,6 +649,12 @@ class GitFileDiffView extends Equatable {
       status: json['status'] as String? ?? 'M',
       scope: json['scope'] as String? ?? 'working',
       baseRef: rawBase == null || rawBase.isEmpty ? null : rawBase,
+      sourceRef: rawSource == null || rawSource.isEmpty ? null : rawSource,
+      targetRef: rawTarget == null || rawTarget.isEmpty ? null : rawTarget,
+      compareMode: rawCompareMode == null || rawCompareMode.isEmpty
+          ? null
+          : rawCompareMode,
+      oldPath: rawOldPath == null || rawOldPath.isEmpty ? null : rawOldPath,
       binary: json['binary'] as bool? ?? false,
       truncated: json['truncated'] as bool? ?? false,
       added: (json['added'] as num?)?.toInt() ?? 0,
@@ -399,6 +671,10 @@ class GitFileDiffView extends Equatable {
     status,
     scope,
     baseRef,
+    sourceRef,
+    targetRef,
+    compareMode,
+    oldPath,
     binary,
     truncated,
     added,

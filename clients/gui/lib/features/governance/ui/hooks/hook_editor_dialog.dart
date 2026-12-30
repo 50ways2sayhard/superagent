@@ -12,6 +12,8 @@ import '../../../../core/widgets/focusable_interactive_control.dart';
 import '../../../../core/widgets/layout_primitives.dart';
 import '../../state/governance_bloc.dart';
 import '../shared/governance_editor_dialog.dart';
+import '../shared/governance_unsaved_guard.dart';
+import 'hook_test_result_panel.dart';
 
 /// Opens a modal dialog to create or edit a global/project lifecycle Hook.
 /// Automatically dismisses when `GovernanceState.saveSuccessNonce` advances
@@ -87,7 +89,18 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
   late bool _onCancelled;
   late String _visibility;
   late bool _advancedOpen;
+  bool _isTesting = false;
+  HookTestResultView? _testResult;
+  _HookTestSnapshot? _testedSnapshot;
+  int _testSeq = 0;
+  final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey _testResultAnchorKey = GlobalKey();
   String? _error;
+  late _HookFormSnapshot _baselineSnapshot;
+  late String _lastAdvancedSummaryKey;
+  GovernanceEditorDirtyRegistry? _dirtyRegistry;
+
+  bool _checkDirty() => _isDirty;
 
   @override
   void initState() {
@@ -126,10 +139,73 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
             ex.action.timeoutMs != 60000 ||
             ex.priority != 100 ||
             ex.visibility != 'summary');
+    _baselineSnapshot = _currentSnapshot();
+    _lastAdvancedSummaryKey = _advancedSummaryKey();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextRegistry = GovernanceEditorGuardScope.maybeOf(context);
+    if (!identical(_dirtyRegistry, nextRegistry)) {
+      _dirtyRegistry?.unregister(_checkDirty);
+      _dirtyRegistry = nextRegistry;
+      _dirtyRegistry?.register(
+        _checkDirty,
+        title: '放弃未保存的 Hook 修改？',
+        description: '当前生命周期 Hook 配置有尚未保存的更改，关闭后将丢失。',
+      );
+    }
+  }
+
+  _HookFormSnapshot _currentSnapshot() {
+    final projectOptions = _buildProjectOptions();
+    final effectiveProjectKey = _scope == 'project'
+        ? _resolveEffectiveProjectKey(projectOptions)
+        : null;
+    return _HookFormSnapshot(
+      id: _idCtrl.text.trim(),
+      name: _nameCtrl.text.trim(),
+      command: _commandCtrl.text.trim(),
+      cwd: _cwdCtrl.text.trim(),
+      timeout: _timeoutCtrl.text.trim(),
+      priority: _priorityCtrl.text.trim(),
+      enabled: _enabled,
+      scope: _scope,
+      projectKey: effectiveProjectKey,
+      onCompleted: _onCompleted,
+      onCancelled: _onCancelled,
+      visibility: _visibility,
+    );
+  }
+
+  _HookTestSnapshot _currentTestSnapshot() {
+    final projectOptions = _buildProjectOptions();
+    final effectiveProjectKey = _scope == 'project'
+        ? _resolveEffectiveProjectKey(projectOptions)
+        : null;
+    return _HookTestSnapshot(
+      id: _idCtrl.text.trim(),
+      name: _nameCtrl.text.trim(),
+      command: _commandCtrl.text.trim(),
+      cwd: _cwdCtrl.text.trim(),
+      timeout: _timeoutCtrl.text.trim(),
+      scope: _scope,
+      projectKey: effectiveProjectKey,
+      onCompleted: _onCompleted,
+      onCancelled: _onCancelled,
+    );
+  }
+
+  String _advancedSummaryKey() =>
+      '${_cwdCtrl.text.trim()}\u0000${_timeoutCtrl.text.trim()}\u0000${_priorityCtrl.text.trim()}';
+
+  bool get _isDirty => _currentSnapshot() != _baselineSnapshot;
+
+  @override
   void dispose() {
+    _dirtyRegistry?.unregister(_checkDirty);
+    _scrollCtrl.dispose();
     _idCtrl.dispose();
     _nameCtrl.dispose();
     _commandCtrl.dispose();
@@ -139,13 +215,63 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     super.dispose();
   }
 
+  void _clearTestResultIfStaleLocked() {
+    if (_testedSnapshot == null) return;
+    if (_currentTestSnapshot() == _testedSnapshot) return;
+    if (_isTesting || _testResult != null) {
+      _testSeq++;
+      _isTesting = false;
+      _testResult = null;
+    }
+    _testedSnapshot = null;
+  }
+
+  void _onTestRelevantFieldChanged({bool updateAdvancedSummary = false}) {
+    final shouldClear =
+        _testedSnapshot != null &&
+        (_isTesting || _testResult != null) &&
+        _currentTestSnapshot() != _testedSnapshot;
+    final nextSummaryKey = updateAdvancedSummary ? _advancedSummaryKey() : null;
+    final summaryChanged =
+        updateAdvancedSummary && nextSummaryKey != _lastAdvancedSummaryKey;
+    if (!shouldClear && !summaryChanged) return;
+    if (shouldClear) {
+      _testSeq++;
+    }
+    setState(() {
+      if (shouldClear) {
+        _isTesting = false;
+        _testResult = null;
+        _testedSnapshot = null;
+      }
+      if (summaryChanged && nextSummaryKey != null) {
+        _lastAdvancedSummaryKey = nextSummaryKey;
+      }
+    });
+  }
+
+  void _scrollTestResultIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final anchorCtx = _testResultAnchorKey.currentContext;
+      if (anchorCtx != null) {
+        Scrollable.ensureVisible(
+          anchorCtx,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          alignment: 1.0,
+        );
+      }
+    });
+  }
+
   String _visibilityShortLabel(String value) => switch (value) {
     'on_failure' => '仅失败告警',
     'silent' => '静默',
     _ => '回执摘要',
   };
 
-  void _submit() {
+  HookConfigView? _buildDraft() {
     final id = _idCtrl.text.trim();
     final name = _nameCtrl.text.trim();
     final command = _commandCtrl.text.trim();
@@ -159,26 +285,26 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     if (id.isEmpty ||
         !RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$').hasMatch(id)) {
       setState(() => _error = '$hookIdLabel仅支持字母、数字、点、下划线和短横线（1-64 字符）');
-      return;
+      return null;
     }
     if (name.isEmpty) {
       setState(() => _error = '请输入名称');
-      return;
+      return null;
     }
     if (command.isEmpty) {
       setState(() => _error = '请输入执行命令');
-      return;
+      return null;
     }
     if (on.isEmpty) {
       setState(() => _error = '请至少选择一个触发时机');
-      return;
+      return null;
     }
     if (timeoutSec == null || timeoutSec < 1 || timeoutSec > 600) {
       setState(() {
         _advancedOpen = true;
         _error = '超时时间需在 1 ~ 600 秒之间';
       });
-      return;
+      return null;
     }
     ProjectView? matched;
     if (_scope == 'project') {
@@ -191,30 +317,78 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
       }
       if (matched == null && (key == null || key.isEmpty)) {
         setState(() => _error = '项目级 Hook 必须绑定一个项目');
-        return;
+        return null;
       }
     }
 
     setState(() => _error = null);
-    widget.onSubmit(
-      HookConfigView(
-        id: id,
-        name: name,
-        enabled: _enabled,
-        scope: _scope,
-        projectId: _scope == 'project' ? matched?.id : null,
-        project: _scope == 'project' ? (matched?.name ?? _projectKey) : null,
-        on: on,
-        priority: priority,
-        action: HookCommandActionView(
-          command: command,
-          cwd: cwd,
-          timeoutMs: timeoutSec * 1000,
-        ),
-        visibility: _visibility,
-        vars: widget.existing?.vars ?? const {},
+    return HookConfigView(
+      id: id,
+      name: name,
+      enabled: _enabled,
+      scope: _scope,
+      projectId: _scope == 'project' ? matched?.id : null,
+      project: _scope == 'project' ? (matched?.name ?? _projectKey) : null,
+      on: on,
+      priority: priority,
+      action: HookCommandActionView(
+        command: command,
+        cwd: cwd,
+        timeoutMs: timeoutSec * 1000,
       ),
+      visibility: _visibility,
+      vars: widget.existing?.vars ?? const {},
     );
+  }
+
+  void _submit() {
+    final draft = _buildDraft();
+    if (draft == null) return;
+    widget.onSubmit(draft);
+  }
+
+  Future<void> _runTest() async {
+    final draft = _buildDraft();
+    if (draft == null) return;
+    final bloc = context.read<GovernanceBloc>();
+    final seq = ++_testSeq;
+    final testedSnapshot = _currentTestSnapshot();
+    setState(() {
+      _isTesting = true;
+      _testResult = null;
+      _testedSnapshot = testedSnapshot;
+    });
+    _scrollTestResultIntoView();
+    try {
+      final res = await bloc.testHookDraft(
+        id: widget.existing?.id,
+        hook: draft,
+        event: draft.on.first,
+      );
+      if (!mounted || seq != _testSeq) return;
+      setState(() {
+        _isTesting = false;
+        _testResult = res;
+      });
+      _scrollTestResultIntoView();
+    } catch (e) {
+      if (!mounted || seq != _testSeq) return;
+      setState(() {
+        _isTesting = false;
+        _testResult = HookTestResultView(
+          ok: false,
+          hookId: draft.id,
+          hookName: draft.name,
+          event: draft.on.first,
+          cwd: '',
+          status: 'failed',
+          durationMs: 0,
+          timedOut: false,
+          error: formatHubError(e, fallbackPrefix: '测试$hookTabLabel失败'),
+        );
+      });
+      _scrollTestResultIntoView();
+    }
   }
 
   List<({String key, String label})> _buildProjectOptions() {
@@ -285,6 +459,8 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
     final existing = widget.existing;
     final isEdit = existing != null;
     final isSaving = widget.gov.isSaving;
+    final isTesting = _isTesting;
+    final testRes = _testResult;
     final errorText = _error ?? widget.gov.saveError;
     final projectOptions = _buildProjectOptions();
     final effectiveProjectKey = _resolveEffectiveProjectKey(projectOptions);
@@ -407,6 +583,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
             // Scrollable Body
             Flexible(
               child: SingleChildScrollView(
+                controller: _scrollCtrl,
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                 child: LayoutBuilder(
                   builder: (ctx, constraints) {
@@ -419,7 +596,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                       control: FSelectControl.lifted(
                         value: _scope,
                         onChange: (v) {
-                          if (v == null) return;
+                          if (v == null || v == _scope) return;
                           setState(() {
                             _scope = v;
                             if (v == 'project' &&
@@ -430,6 +607,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   widget.projects.first.id ??
                                   widget.projects.first.name;
                             }
+                            _clearTestResultIfStaleLocked();
                           });
                         },
                       ),
@@ -443,9 +621,13 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             control: FSelectControl.lifted(
                               value: effectiveProjectKey,
                               onChange: (v) {
-                                if (v != null) {
-                                  setState(() => _projectKey = v);
+                                if (v == null || v == effectiveProjectKey) {
+                                  return;
                                 }
+                                setState(() {
+                                  _projectKey = v;
+                                  _clearTestResultIfStaleLocked();
+                                });
                               },
                             ),
                             children: [
@@ -506,6 +688,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             enabled: !isSaving,
                             control: FTextFieldControl.managed(
                               controller: _nameCtrl,
+                              onChange: (_) => _onTestRelevantFieldChanged(),
                             ),
                             label: const Text('显示名称'),
                             hint: '例如：验收后清理工作区',
@@ -515,6 +698,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             enabled: !isSaving,
                             control: FTextFieldControl.managed(
                               controller: _idCtrl,
+                              onChange: (_) => _onTestRelevantFieldChanged(),
                             ),
                             label: Text(hookIdLabel),
                             hint: '例如：superagent-cleanup',
@@ -581,9 +765,12 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   eventCode: 'plan.completed',
                                   selected: _onCompleted,
                                   enabled: !isSaving,
-                                  onTap: () => setState(
-                                    () => _onCompleted = !_onCompleted,
-                                  ),
+                                  onTap: () {
+                                    setState(() {
+                                      _onCompleted = !_onCompleted;
+                                      _clearTestResultIfStaleLocked();
+                                    });
+                                  },
                                 ),
                                 second: _TriggerEventTile(
                                   key: const Key(
@@ -593,9 +780,12 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                   eventCode: 'plan.cancelled',
                                   selected: _onCancelled,
                                   enabled: !isSaving,
-                                  onTap: () => setState(
-                                    () => _onCancelled = !_onCancelled,
-                                  ),
+                                  onTap: () {
+                                    setState(() {
+                                      _onCancelled = !_onCancelled;
+                                      _clearTestResultIfStaleLocked();
+                                    });
+                                  },
                                 ),
                               ),
                             ],
@@ -611,6 +801,7 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                           enabled: !isSaving,
                           control: FTextFieldControl.managed(
                             controller: _commandCtrl,
+                            onChange: (_) => _onTestRelevantFieldChanged(),
                           ),
                           label: const Text('执行命令'),
                           minLines: 2,
@@ -711,7 +902,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                     enabled: !isSaving,
                                     control: FTextFieldControl.managed(
                                       controller: _cwdCtrl,
-                                      onChange: (_) => setState(() {}),
+                                      onChange: (_) =>
+                                          _onTestRelevantFieldChanged(
+                                            updateAdvancedSummary: true,
+                                          ),
                                     ),
                                     label: const Text('工作目录'),
                                     description: const Text(
@@ -727,7 +921,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                       enabled: !isSaving,
                                       control: FTextFieldControl.managed(
                                         controller: _timeoutCtrl,
-                                        onChange: (_) => setState(() {}),
+                                        onChange: (_) =>
+                                            _onTestRelevantFieldChanged(
+                                              updateAdvancedSummary: true,
+                                            ),
                                       ),
                                       label: const Text('超时时间（秒）'),
                                       hint: '60',
@@ -738,7 +935,16 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                       enabled: !isSaving,
                                       control: FTextFieldControl.managed(
                                         controller: _priorityCtrl,
-                                        onChange: (_) => setState(() {}),
+                                        onChange: (_) {
+                                          final nextKey = _advancedSummaryKey();
+                                          if (nextKey !=
+                                              _lastAdvancedSummaryKey) {
+                                            setState(
+                                              () => _lastAdvancedSummaryKey =
+                                                  nextKey,
+                                            );
+                                          }
+                                        },
                                       ),
                                       label: const Text('优先级'),
                                       hint: '100',
@@ -758,9 +964,10 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                                     control: FSelectControl.lifted(
                                       value: _visibility,
                                       onChange: (v) {
-                                        if (v != null) {
-                                          setState(() => _visibility = v);
+                                        if (v == null || v == _visibility) {
+                                          return;
                                         }
+                                        setState(() => _visibility = v);
                                       },
                                     ),
                                   ),
@@ -769,6 +976,55 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                             ),
                           ),
                         ),
+                        if (isTesting) ...[
+                          const SizedBox(height: 14),
+                          KeyedSubtree(
+                            key: _testResultAnchorKey,
+                            child: Container(
+                              key: const Key('hooks.editor.testingBanner'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.softCard,
+                                borderRadius: BorderRadius.circular(
+                                  AppVisualTokens.radiusSm,
+                                ),
+                                border: Border.all(color: tokens.borderSubtle),
+                              ),
+                              child: Row(
+                                children: [
+                                  const ExcludeSemantics(
+                                    child: SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '正在试运行$hookTabLabel…',
+                                    style: theme.typography.body.xs.copyWith(
+                                      color: tokens.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ] else if (testRes != null) ...[
+                          const SizedBox(height: 14),
+                          KeyedSubtree(
+                            key: _testResultAnchorKey,
+                            child: HookTestResultPanel(
+                              key: const Key('hooks.editor.testResult'),
+                              result: testRes,
+                            ),
+                          ),
+                        ],
                       ],
                     );
                   },
@@ -823,9 +1079,29 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
                     ),
                     const SizedBox(height: 10),
                   ],
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '实际执行命令（注入 SUPERAGENT_HOOK_DRY_RUN=1 与示例上下文）',
+                      key: const Key('hooks.editor.dryRunNotice'),
+                      style: theme.typography.body.xs.copyWith(
+                        color: tokens.textTertiary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
+                      FButton(
+                        key: const Key('hooks.editor.test'),
+                        variant: FButtonVariant.outline,
+                        size: FButtonSizeVariant.sm,
+                        mainAxisSize: MainAxisSize.min,
+                        onPress: (isTesting || isSaving) ? null : _runTest,
+                        prefix: const Icon(FLucideIcons.play, size: 13),
+                        child: Text(isTesting ? '测试中…' : '测试$hookTabLabel'),
+                      ),
+                      const Spacer(),
                       FButton(
                         key: const Key('hooks.editor.cancel'),
                         variant: FButtonVariant.outline,
@@ -853,6 +1129,120 @@ class _HookEditorDialogState extends State<_HookEditorDialog> {
       ),
     );
   }
+}
+
+class _HookTestSnapshot {
+  final String id;
+  final String name;
+  final String command;
+  final String cwd;
+  final String timeout;
+  final String scope;
+  final String? projectKey;
+  final bool onCompleted;
+  final bool onCancelled;
+
+  const _HookTestSnapshot({
+    required this.id,
+    required this.name,
+    required this.command,
+    required this.cwd,
+    required this.timeout,
+    required this.scope,
+    required this.projectKey,
+    required this.onCompleted,
+    required this.onCancelled,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _HookTestSnapshot &&
+          id == other.id &&
+          name == other.name &&
+          command == other.command &&
+          cwd == other.cwd &&
+          timeout == other.timeout &&
+          scope == other.scope &&
+          projectKey == other.projectKey &&
+          onCompleted == other.onCompleted &&
+          onCancelled == other.onCancelled;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    command,
+    cwd,
+    timeout,
+    scope,
+    projectKey,
+    onCompleted,
+    onCancelled,
+  );
+}
+
+class _HookFormSnapshot {
+  final String id;
+  final String name;
+  final String command;
+  final String cwd;
+  final String timeout;
+  final String priority;
+  final bool enabled;
+  final String scope;
+  final String? projectKey;
+  final bool onCompleted;
+  final bool onCancelled;
+  final String visibility;
+
+  const _HookFormSnapshot({
+    required this.id,
+    required this.name,
+    required this.command,
+    required this.cwd,
+    required this.timeout,
+    required this.priority,
+    required this.enabled,
+    required this.scope,
+    required this.projectKey,
+    required this.onCompleted,
+    required this.onCancelled,
+    required this.visibility,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _HookFormSnapshot &&
+          id == other.id &&
+          name == other.name &&
+          command == other.command &&
+          cwd == other.cwd &&
+          timeout == other.timeout &&
+          priority == other.priority &&
+          enabled == other.enabled &&
+          scope == other.scope &&
+          projectKey == other.projectKey &&
+          onCompleted == other.onCompleted &&
+          onCancelled == other.onCancelled &&
+          visibility == other.visibility;
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    command,
+    cwd,
+    timeout,
+    priority,
+    enabled,
+    scope,
+    projectKey,
+    onCompleted,
+    onCancelled,
+    visibility,
+  );
 }
 
 class _SectionLabel extends StatelessWidget {

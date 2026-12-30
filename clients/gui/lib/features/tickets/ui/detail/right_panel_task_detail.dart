@@ -201,6 +201,97 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
     return widget.gov.avatarForRole(roleName);
   }
 
+  /// Precomputes the turn checkpoint captured when each user message in
+  /// [items] triggered an agent turn, using exact `assignmentId` linkage when
+  /// available and falling back to chronological turn window matching only
+  /// when the input has no explicit `assignmentId`.
+  Map<int, TicketCheckpointView> _buildUserMessageCheckpointMap(
+    List<ConversationItemView> items,
+    TicketDetailState detail,
+  ) {
+    if (!detail.checkpointsIsGitWorkspace) return const {};
+    final turnCheckpoints =
+        detail.checkpoints.where((cp) => !cp.isPreRewind).toList()
+          ..sort((a, b) {
+            final cmp = a.createdAt.compareTo(b.createdAt);
+            return cmp != 0 ? cmp : a.id.compareTo(b.id);
+          });
+    if (turnCheckpoints.isEmpty) return const {};
+
+    final cpByAssignmentId = <String, TicketCheckpointView>{};
+    for (final cp in turnCheckpoints) {
+      final aid = cp.assignmentId;
+      if (aid != null && aid.isNotEmpty) {
+        cpByAssignmentId.putIfAbsent(aid, () => cp);
+      }
+    }
+
+    final personItems = <ConversationItemView>[
+      for (final item in items)
+        if (item.isPerson) item,
+    ];
+    if (personItems.isEmpty) return const {};
+
+    final result = <int, TicketCheckpointView>{};
+    final claimedCheckpointIds = <String>{};
+    final matchedInputByItemId = <int, TicketInput>{};
+
+    // Pass 1: Bind items with explicit assignmentId first so their checkpoints
+    // are claimed and never stolen by the timestamp heuristic.
+    for (final item in personItems) {
+      final trimmed = item.text.trim();
+      TicketInput? matchedInput;
+      for (final input in detail.inputs) {
+        if (input.at == item.at && input.text.trim() == trimmed) {
+          matchedInput = input;
+          break;
+        }
+      }
+      if (matchedInput == null) continue;
+      matchedInputByItemId[item.id] = matchedInput;
+      final aid = matchedInput.assignmentId;
+      if (aid != null && aid.isNotEmpty) {
+        final cp = cpByAssignmentId[aid];
+        if (cp != null) {
+          result[item.id] = cp;
+          claimedCheckpointIds.add(cp.id);
+        }
+      }
+    }
+
+    // Pass 2: Chronological turn window fallback for legacy inputs without an
+    // explicit assignmentId. Inputs with an explicit assignmentId whose
+    // assignment had no checkpoint intentionally stay unbound (no fallthrough).
+    for (var i = 0; i < personItems.length; i++) {
+      final item = personItems[i];
+      if (result.containsKey(item.id)) continue;
+      final matchedInput = matchedInputByItemId[item.id];
+      final explicitAid = matchedInput?.assignmentId;
+      if (explicitAid != null && explicitAid.isNotEmpty) continue;
+
+      final nextPersonAt = i + 1 < personItems.length
+          ? personItems[i + 1].at
+          : null;
+      final upperBound = nextPersonAt ?? (1 << 62);
+      for (final cp in turnCheckpoints) {
+        if (claimedCheckpointIds.contains(cp.id)) continue;
+        final cpAid = cp.assignmentId;
+        if (cpAid != null &&
+            cpAid.isNotEmpty &&
+            detail.inputs.any((inp) => inp.assignmentId == cpAid)) {
+          continue;
+        }
+        if (cp.createdAt >= item.at && cp.createdAt < upperBound) {
+          result[item.id] = cp;
+          claimedCheckpointIds.add(cp.id);
+          break;
+        }
+      }
+    }
+
+    return result;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.theme;
@@ -219,6 +310,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
       selectedProjectScope: boardSlice.selectedProjectScope,
     );
     final turns = splitActivitiesByReply(items, detail.activity);
+    final checkpointsByItemId = _buildUserMessageCheckpointMap(items, detail);
 
     void openFullExecution() {
       widget.onOpenExecutionTab?.call();
@@ -402,6 +494,7 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                   ),
             itemBuilder: (itemCtx, item, _) {
               final replyTarget = _replyTargetFor(item);
+              final matchedCheckpoint = checkpointsByItemId[item.id];
               final bubble = ConversationBubble(
                 item: item,
                 avatar: _roleAvatarFor(item.role),
@@ -413,6 +506,14 @@ class _RightPanelTaskDetailState extends State<RightPanelTaskDetail> {
                     _composerController.selectReplyTarget(replyTarget),
                 quoteTarget: replyTarget,
                 replyButtonKey: Key('shell.rightPanel.reply.${item.id}'),
+                rewindButtonKey: Key('shell.rightPanel.rewind.${item.id}'),
+                onRewindToHere: matchedCheckpoint == null || detail.rewinding
+                    ? null
+                    : () => showCheckpointRewindDialog(
+                        context,
+                        ticket: t,
+                        initialCheckpointId: matchedCheckpoint.id,
+                      ),
               );
               final turnSteps = turns.byItem[item.id];
               return _scrollCoordinator.wrapTarget(

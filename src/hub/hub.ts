@@ -66,9 +66,11 @@ import {
 } from '../protocol/assignment.ts'
 import type {
   HookConfig,
+  HookEvent,
   HookRunnerPort,
   HookRunStatus,
   HookRunView,
+  HookTestResult,
   PlanHookEntry,
   PlanTargetKind,
   PlanTargetRecord,
@@ -134,8 +136,10 @@ import {
   unarchiveTicket,
 } from './engine/assignments.ts'
 import {
+  diffTicketCheckpoint,
   listTicketCheckpointsView,
   rewindTicketWorkspace,
+  type DiffCheckpointResult,
   type ListCheckpointsResult,
   type RewindTicketResult,
 } from './engine/checkpoints.ts'
@@ -279,7 +283,9 @@ import {
   retryHookRun as retryHookRunService,
   savePlanHook as savePlanHookService,
   setPlanHookContextVars,
+  testHook as testHookService,
   type SavePlanHookInput,
+  type TestHookInput,
 } from './services/hooks.ts'
 import {
   getHookRunById,
@@ -834,6 +840,10 @@ export interface Hub extends Inspector {
     runId: string,
     by: { login: string; admin: boolean },
   ): { ok: true; run: HookRunView } | { ok: false; status: number; error: string }
+  testHook(
+    input: TestHookInput,
+    by: { login: string; admin: boolean },
+  ): Promise<{ ok: true; result: HookTestResult } | { ok: false; status: number; error: string }>
   savePlanHook(
     planRef: number | string,
     input: SavePlanHookInput,
@@ -960,6 +970,11 @@ export interface Hub extends Inspector {
     ticketId: string,
     by: { login: string; admin: boolean; scope?: string },
   ): Promise<ListCheckpointsResult>
+  diffCheckpoint(
+    ticketId: string,
+    checkpointId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ): Promise<DiffCheckpointResult>
   rewindTicket(
     ticketId: string,
     checkpointId: string | undefined,
@@ -1981,6 +1996,11 @@ export function openHub(opts: HubOptions): Hub {
     ticketId: string,
     by: { login: string; admin: boolean; scope?: string },
   ) => listTicketCheckpointsView(c, ticketId, by)
+  const diffCheckpoint = (
+    ticketId: string,
+    checkpointId: string,
+    by: { login: string; admin: boolean; scope?: string },
+  ) => diffTicketCheckpoint(c, ticketId, checkpointId, by)
   const rewindTicket = (
     ticketId: string,
     checkpointId: string | undefined,
@@ -2534,13 +2554,8 @@ export function openHub(opts: HubOptions): Hub {
         .join('\n')
 
     if (target === 'main') {
-      const allTickets = inspect.tickets()
-      const working = allTickets.filter(
-        (t) => t.phase === 'working' || t.phase === 'working/queued',
-      ).length
-      const needsPerson = allTickets.filter((t) => t.phase.startsWith('person/')).length
-      const ended = allTickets.filter((t) => t.phase === 'ended').length
-      const activeSummary = `Open tickets: ${allTickets.length - ended - allTickets.filter((t) => t.phase === 'archived').length} (working: ${working}, waiting on person: ${needsPerson}, ended: ${ended})`
+      const counts = inspect.ticketPhaseCounts()
+      const activeSummary = `Open tickets: ${counts.open} (working: ${counts.working}, waiting on person: ${counts.needsPerson}, ended: ${counts.ended})`
       const decisionsSummary = formatDecisions(listDecisionLog(db))
       const resolvedMem = resolveEffectiveMemories(db, {}, now())
       const memoriesSummary = formatConfirmedMemoryInspectorText(resolvedMem)
@@ -3523,6 +3538,11 @@ export function openHub(opts: HubOptions): Hub {
     return res
   }
 
+  const testHookFn = (
+    input: { id?: string; hook?: HookConfig; event?: HookEvent },
+    by: { login: string; admin: boolean },
+  ) => testHookService(c, input, by.login)
+
   const control = createControlEngine(c, {
     inspect,
     getMainSessionModel,
@@ -4161,6 +4181,7 @@ export function openHub(opts: HubOptions): Hub {
     listHookRuns: listHookRunsFn,
     readHookRunLog: readHookRunLogFn,
     retryHookRun: retryHookRunFn,
+    testHook: testHookFn,
     savePlanHook: savePlanHookFn,
     deletePlanHook: deletePlanHookFn,
     registerPlanTarget: registerPlanTargetFn,
@@ -4189,6 +4210,7 @@ export function openHub(opts: HubOptions): Hub {
     archiveTicket: archive,
     unarchiveTicket: unarchive,
     listCheckpoints,
+    diffCheckpoint,
     rewindTicket,
     setPaused: pause,
     addFeedback: (ref: string, label: FeedbackLabel, by: string, note?: string) =>
@@ -4221,6 +4243,7 @@ export function openHub(opts: HubOptions): Hub {
     archiveTicket: archive,
     unarchiveTicket: unarchive,
     listCheckpoints,
+    diffCheckpoint,
     rewindTicket,
     setPaused: pause,
     setRoles,
@@ -4325,6 +4348,7 @@ export function openHub(opts: HubOptions): Hub {
     listHookRuns: listHookRunsFn,
     readHookRunLog: readHookRunLogFn,
     retryHookRun: retryHookRunFn,
+    testHook: testHookFn,
     savePlanHook: savePlanHookFn,
     deletePlanHook: deletePlanHookFn,
     registerPlanTarget: registerPlanTargetFn,

@@ -56,16 +56,25 @@ void openArtifactPrInDiffPanel(
   String? project,
 }) {
   final width = MediaQuery.sizeOf(context).width;
+  final targets = deliverable.diffTargets;
   UiActionCoordinator.dispatch(
     context,
     UiActionEvent(
       actionId: 'artifact-pr-diff-${deliverable.reportId}',
       kind: 'open_diff',
-      label: 'PR / Diff 面板',
+      label: targets.length > 1
+          ? 'Diff (${targets.length} 个仓库)'
+          : 'PR / Diff 面板',
       at: deliverable.at,
       payload: {
         if (project != null && project.trim().isNotEmpty)
           'project': project.trim(),
+        if (targets.isNotEmpty) ...{
+          'targets': targets.map((t) => t.toJson()).toList(),
+          'rootPath': targets.first.repoPath,
+        },
+        if (deliverable.planId != null) 'planId': deliverable.planId,
+        if (deliverable.hasSourceTicket) 'ticketId': deliverable.ticketId,
       },
     ),
     sizeClass: WindowSizeClass.fromWidth(width),
@@ -115,6 +124,7 @@ void jumpToArtifactPlan(BuildContext context, DeliverableView deliverable) {
 
 IconData _deliverableIcon(DeliverableView d) {
   if (d.pr != null || d.kind == 'pr') return FLucideIcons.gitPullRequest;
+  if (d.kind == 'diff' || d.hasDiffTargets) return FLucideIcons.fileDiff;
   if (d.kind == 'summary') return FLucideIcons.sparkles;
   if (d.kind == 'file' ||
       (d.allFilePaths.isNotEmpty &&
@@ -136,6 +146,7 @@ String? _deliverableKindLabel(String? kind) => switch (kind) {
   'file' => '文件',
   'link' => '链接',
   'pr' => 'PR',
+  'diff' => '代码变更',
   _ => null,
 };
 
@@ -188,6 +199,10 @@ class ArtifactListRow extends StatelessWidget {
     Widget? trailBadge;
     if (d.pr != null) {
       trailLabelText = 'PR';
+    } else if (d.hasDiffTargets) {
+      trailLabelText = d.diffTargets.length > 1
+          ? '${d.diffTargets.length} 仓库'
+          : 'Diff';
     } else if (files.isNotEmpty) {
       trailLabelText = '${files.length} 文件';
     } else if (d.curated) {
@@ -285,6 +300,26 @@ class ArtifactListRow extends StatelessWidget {
                           color: theme.colors.mutedForeground,
                         ),
                       ),
+                      if (d.hasDiffTargets) ...[
+                        const SizedBox(width: 2),
+                        AppIconButton(
+                          key: Key(
+                            'shell.inspector.deliverable.${d.reportId}.openDiff',
+                          ),
+                          semanticLabel: '查看代码变更',
+                          tooltip: d.diffTargets.length > 1
+                              ? '打开 ${d.diffTargets.length} 个仓库 Diff'
+                              : '打开 ${d.diffTargets.first.displayName} Diff',
+                          variant: FButtonVariant.ghost,
+                          size: FButtonSizeVariant.xs,
+                          onPress: () => openArtifactPrInDiffPanel(
+                            context,
+                            d,
+                            project: d.project,
+                          ),
+                          child: const Icon(FLucideIcons.fileDiff, size: 13),
+                        ),
+                      ],
                       if (showFolderButton) ...[
                         const SizedBox(width: 2),
                         AppIconButton(
@@ -637,6 +672,7 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                         ),
                       ),
                     if (d.pr != null ||
+                        d.hasDiffTargets ||
                         files.isNotEmpty ||
                         d.links.isNotEmpty) ...[
                       const SizedBox(height: 14),
@@ -644,6 +680,34 @@ class _ArtifactDetailDialogBodyState extends State<_ArtifactDetailDialogBody> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
+                          if (d.hasDiffTargets && d.pr == null)
+                            FButton(
+                              key: const Key('shell.artifactDialog.openDiff'),
+                              variant: FButtonVariant.outline,
+                              size: FButtonSizeVariant.xs,
+                              mainAxisSize: MainAxisSize.min,
+                              prefix: const Icon(
+                                FLucideIcons.fileDiff,
+                                size: 12,
+                              ),
+                              onPress: () {
+                                Navigator.of(context).pop();
+                                if (widget.onOpenPrPanel != null) {
+                                  widget.onOpenPrPanel!();
+                                } else {
+                                  openArtifactPrInDiffPanel(
+                                    context,
+                                    d,
+                                    project: d.project,
+                                  );
+                                }
+                              },
+                              child: Text(
+                                d.diffTargets.length > 1
+                                    ? '查看 Diff (${d.diffTargets.length} 个仓库)'
+                                    : '查看 Diff · ${d.diffTargets.first.displayName}',
+                              ),
+                            ),
                           if (d.pr != null) ...[
                             FButton(
                               key: const Key('shell.artifactDialog.openPr'),

@@ -676,7 +676,12 @@ class WorkbenchComposer extends StatefulWidget {
   /// [ImagePickerPort] from the widget tree or [FileSelectorImagePickerPort].
   final ImagePickerPort? imagePicker;
 
-  /// Test-only override for `kIsWeb` when validating local file drop guards.
+  /// Optional override for reading/listening to clipboard images. Defaults to
+  /// reading [PasteboardImagesPort] from the widget tree or
+  /// [NativePasteboardImagesPort].
+  final PasteboardImagesPort? pasteboardImages;
+
+  /// Test-only override for `kIsWeb` when validating Web-specific guards.
   @visibleForTesting
   final bool? isWebOverride;
 
@@ -703,6 +708,7 @@ class WorkbenchComposer extends StatefulWidget {
     this.destinationNote,
     this.maxWidth,
     this.imagePicker,
+    this.pasteboardImages,
     this.isWebOverride,
   });
 
@@ -742,6 +748,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   bool _isCurrentRoute = true;
   bool _isBackgroundBlocked = false;
   TextEditingController? _attachedTextController;
+  VoidCallback? _cancelPasteListener;
+  String? _pasteListenerSessionId;
+  int _pasteEpoch = 0;
 
   TextEditingController get _textController => widget.controller.textController;
 
@@ -863,6 +872,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     widget.controller.addListener(_onControllerChanged);
     _composerFocus.addListener(_onFocusChanged);
     _composerFocus.onKeyEvent = _handleComposerKeyEvent;
+    _attachPasteListener();
     _contextMentions = extractComposerContextMentions(
       text: _textController.text,
       projects: widget.gov.projects,
@@ -913,6 +923,11 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
         );
       }
     }
+    if (oldWidget.pasteboardImages != widget.pasteboardImages ||
+        oldWidget.controller != widget.controller ||
+        widget.controller.currentSessionId != _pasteListenerSessionId) {
+      _attachPasteListener();
+    }
     _maybeRestoreFailedDraft();
     final currentFailedNonce = _effectiveFailedDraftNonce;
     final oldSending =
@@ -933,6 +948,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
 
   @override
   void dispose() {
+    _pasteEpoch++;
+    _cancelPasteListener?.call();
+    _cancelPasteListener = null;
     _attachedTextController?.removeListener(_onComposerChanged);
     _attachedTextController = null;
     widget.controller.removeListener(_onControllerChanged);
@@ -949,6 +967,9 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     final resetPrefill = widget.controller.consumePrefillReset();
     final needsFocus = widget.controller.consumeFocusRequest();
     _syncTextControllerListener();
+    if (widget.controller.currentSessionId != _pasteListenerSessionId) {
+      _attachPasteListener();
+    }
     setState(() {
       if (resetPrefill) {
         _resetMentionStateForSessionChange();
@@ -1278,11 +1299,18 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     });
   }
 
-  /// Intercepts Cmd/Ctrl+V: Flutter's Clipboard API exposes text only on
-  /// desktop, so pasted images are read through the native pasteboard channel
-  /// and staged as thumbnails; clipboard text is inserted manually at the caret.
+  /// Intercepts Cmd/Ctrl+V on desktop: Flutter's Clipboard API exposes text
+  /// only, so pasted images are read through [PasteboardImagesPort] and staged
+  /// as thumbnails; clipboard text is inserted manually at the caret.
+  ///
+  /// On Web, returns [KeyEventResult.ignored] so the browser dispatches its
+  /// native DOM `paste` event for both images (handled by the paste listener)
+  /// and plain text.
   KeyEventResult _handlePasteKey({required bool isRepeat}) {
     if (_isSending) return KeyEventResult.ignored;
+    if (widget.isWebOverride ?? kIsWeb) {
+      return KeyEventResult.ignored;
+    }
     // Always claim the key — even repeats — so the default paste action never
     // duplicates text under our async paste; act only once per gesture.
     if (!isRepeat) unawaited(_handlePaste());
@@ -1301,6 +1329,58 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
     } catch (_) {
       return const FileSelectorImagePickerPort();
     }
+  }
+
+  PasteboardImagesPort get _pasteboardImages {
+    final direct = widget.pasteboardImages;
+    if (direct != null) return direct;
+    try {
+      return context.read<PasteboardImagesPort>();
+    } catch (_) {
+      return const NativePasteboardImagesPort();
+    }
+  }
+
+  bool get _canAcceptWebPaste =>
+      mounted &&
+      _composerFocus.hasFocus &&
+      _isCurrentRoute &&
+      !_isBackgroundBlocked &&
+      !_isSending;
+
+  void _attachPasteListener() {
+    _pasteEpoch++;
+    _cancelPasteListener?.call();
+    _pasteListenerSessionId = widget.controller.currentSessionId;
+    _cancelPasteListener = _pasteboardImages.listenForPasteImages(
+      _handleWebPasteImages,
+      shouldHandle: () => _canAcceptWebPaste,
+      onPasteAccepted: () {
+        final targetSessionId = widget.controller.currentSessionId;
+        final targetController = widget.controller;
+        final targetEpoch = _pasteEpoch;
+        return () =>
+            _canAcceptWebPaste &&
+            _pasteEpoch == targetEpoch &&
+            identical(widget.controller, targetController) &&
+            widget.controller.currentSessionId == targetSessionId;
+      },
+      maxImageBytes: maxStagedImageBytes,
+    );
+  }
+
+  void _handleWebPasteImages(List<PasteboardImage> images) {
+    if (images.isEmpty || !_canAcceptWebPaste) return;
+    _stagePickedImages([
+      for (final img in images)
+        PickedImageFile(
+          name: img.name,
+          bytes: img.bytes,
+          mimeType: img.mimeType,
+          unreadable: img.unreadable,
+          tooLarge: img.tooLarge,
+        ),
+    ]);
   }
 
   ComposerImageStagingResult _stagePickedImages(List<PickedImageFile> images) {
@@ -1428,7 +1508,7 @@ class _WorkbenchComposerState extends State<WorkbenchComposer>
   }
 
   Future<void> _handlePaste() async {
-    final images = await NativePasteboardImages.readImages();
+    final images = await _pasteboardImages.readImages();
     if (!mounted) return;
     if (images.isEmpty) {
       // An image copied as a file carries its name as clipboard text too — pasting

@@ -71,6 +71,30 @@ String? normalizeSupportedImageMimeType({
   return null;
 }
 
+/// Resolves a supported image MIME type for a browser clipboard file entry
+/// before calling `preventDefault()` or reading blob bytes.
+///
+/// Prefers [itemType] when non-empty and not generic
+/// (`application/octet-stream`), then falls back to [fileType], and finally
+/// to the [fileName] extension via [normalizeSupportedImageMimeType].
+/// Returns `null` for unsupported formats (such as `image/tiff`,
+/// `image/svg+xml`, `image/heic`, or non-image files).
+String? resolvePastedFileImageMimeType({
+  String? itemType,
+  String? fileType,
+  String? fileName,
+}) {
+  final rawItem = itemType?.split(';').first.trim().toLowerCase() ?? '';
+  final effectiveMime =
+      rawItem.isNotEmpty && rawItem != 'application/octet-stream'
+      ? rawItem
+      : fileType;
+  return normalizeSupportedImageMimeType(
+    mimeType: effectiveMime,
+    fileName: fileName,
+  );
+}
+
 String? _sniffImageMimeType(Uint8List bytes) {
   // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (bytes.length >= 8 &&

@@ -7,6 +7,7 @@ import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/models/hub_models.dart';
 import '../../../connect/state/connection_bloc.dart';
 import '../../../governance/state/governance_bloc.dart';
+import '../../../governance/ui/shared/governance_unsaved_guard.dart';
 import '../../../insights/state/insights_bloc.dart';
 import '../../../main_session/state/main_session_bloc.dart';
 import '../../../plans/state/plans_bloc.dart';
@@ -866,8 +867,15 @@ class _ScopedWorkspaceReadinessBannerState
               missingExecutors: govInfo.missingExecutors,
               executorsNeedLogin: govInfo.executorsNeedLogin,
               isAdmin: connInfo.isAdmin,
-              onOpenSetup: () =>
-                  context.read<ShellLayoutCubit>().openSettings(targetSection),
+              onOpenSetup: () async {
+                final cubit = context.read<ShellLayoutCubit>();
+                if (cubit.state.section != targetSection) {
+                  final proceed =
+                      await confirmDiscardBeforeGovernanceNavigation(context);
+                  if (!proceed || !mounted || !context.mounted) return;
+                }
+                cubit.openSettings(targetSection);
+              },
               onDismiss: () => setState(() => _dismissed = true),
             )
           : const SizedBox.shrink(),

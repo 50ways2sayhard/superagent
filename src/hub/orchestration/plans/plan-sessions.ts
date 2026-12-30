@@ -927,6 +927,7 @@ export function planEngine(c: Ctx, onStateChanged?: () => void): PlanEngine {
               })),
             }
           : {}),
+        ...(detail.diffTargets?.length ? { diffTargets: detail.diffTargets } : {}),
         ...(rawHookVars && Object.keys(rawHookVars).length > 0 ? { hookVars: rawHookVars } : {}),
         ...(memoryNotes ? { memoryNotes } : {}),
         sessionId: detail.sessionId,

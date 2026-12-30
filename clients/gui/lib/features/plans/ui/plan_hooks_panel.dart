@@ -11,6 +11,8 @@ import '../../../../core/widgets/action_feedback.dart';
 import '../../../../core/widgets/collapsible_command_preview.dart';
 import '../../../../core/widgets/error_callout.dart';
 import '../../../../core/widgets/stage_scaffold.dart';
+import '../../shell/state/shell_layout_cubit.dart';
+import '../../shell/ui/ui_action_coordinator.dart';
 import '../state/plans_bloc.dart';
 
 /// Plan-scoped panel for a Plan's effective Hooks, registered external
@@ -657,6 +659,34 @@ class PlanHooksPanel extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (t.kind == 'workspace' && t.path.trim().isNotEmpty)
+                    FButton(
+                      key: Key('plans.targets.${t.key}.openDiff'),
+                      variant: FButtonVariant.ghost,
+                      size: FButtonSizeVariant.xs,
+                      mainAxisSize: MainAxisSize.min,
+                      prefix: const Icon(FLucideIcons.fileDiff, size: 12),
+                      onPress: () {
+                        final width = MediaQuery.sizeOf(context).width;
+                        UiActionCoordinator.dispatch(
+                          context,
+                          UiActionEvent(
+                            actionId: 'plan-target-diff-${plan.id}-${t.key}',
+                            kind: 'open_diff',
+                            label: 'Diff · ${t.key}',
+                            at: DateTime.now().millisecondsSinceEpoch,
+                            payload: {
+                              'repoPath': t.path.trim(),
+                              'label': t.key,
+                              'scope': 'working',
+                              'planId': plan.id,
+                            },
+                          ),
+                          sizeClass: WindowSizeClass.fromWidth(width),
+                        );
+                      },
+                      child: const Text('Diff'),
+                    ),
                   FButton(
                     variant: FButtonVariant.ghost,
                     size: FButtonSizeVariant.xs,

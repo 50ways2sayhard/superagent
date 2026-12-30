@@ -164,6 +164,13 @@ class FakeTransport implements SuperAgentTransport {
   List<ExternalWatchView> currentWatches = [];
   List<ScheduledWakeupView> currentWakeups = [];
   IntegrationTestResultView? nextIntegrationTestResult;
+  HookTestResultView? nextHookTestResult;
+  Future<HookTestResultView> Function({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  })?
+  onTestHook;
   Map<String, dynamic>? nextPluginPreview;
   Map<String, dynamic>? nextPluginInstallResult;
   Map<String, dynamic>? nextPluginSetupResult;
@@ -1432,6 +1439,7 @@ class FakeTransport implements SuperAgentTransport {
 
   final Map<String, GitStatusView> gitStatuses = {};
   final Map<String, GitFileDiffView> gitDiffs = {};
+  final Map<String, GitRefsView> gitRefsMap = {};
   Future<GitStatusView> Function(String? path, String scope, String? baseRef)?
   onGitStatus;
   Future<GitFileDiffView> Function(
@@ -1443,13 +1451,44 @@ class FakeTransport implements SuperAgentTransport {
   onGitDiff;
 
   @override
+  Future<GitRefsView> gitRefs({
+    required String path,
+    String? query,
+    int? limit,
+    int? planId,
+    String? ticketId,
+  }) async {
+    calls.add('gitRefs:$path:${query ?? ''}');
+    final hit = gitRefsMap[path];
+    if (hit != null) return hit;
+    return GitRefsView(
+      isGitRepo: true,
+      repoRoot: path,
+      currentBranch: 'main',
+      defaultBaseRef: 'origin/main',
+      localBranches: const ['main'],
+      remoteBranches: const ['origin/main'],
+    );
+  }
+
+  @override
   Future<GitStatusView> gitStatus({
     String? path,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) async {
     calls.add('gitStatus:${path ?? ''}:$scope');
-    if (onGitStatus != null) return onGitStatus!(path, scope, baseRef);
+    if (onGitStatus != null) {
+      return onGitStatus!(path, scope, targetRef ?? baseRef);
+    }
+    final compareHit =
+        gitStatuses['${path ?? ''}:$scope:$sourceRef:$targetRef:$compareMode'];
+    if (compareHit != null) return compareHit;
     final scopedHit = gitStatuses['${path ?? ''}:$scope'];
     if (scopedHit != null) return scopedHit;
     final hit = gitStatuses[path ?? ''];
@@ -1458,7 +1497,11 @@ class FakeTransport implements SuperAgentTransport {
       isGitRepo: true,
       repoRoot: path ?? '',
       branch: 'main',
+      checkedOutBranch: 'main',
       scope: scope,
+      sourceRef: sourceRef,
+      targetRef: targetRef ?? baseRef,
+      compareMode: compareMode,
       files: const [],
     );
   }
@@ -1467,11 +1510,23 @@ class FakeTransport implements SuperAgentTransport {
   Future<GitFileDiffView> gitDiff({
     required String path,
     required String filePath,
+    String? oldPath,
     String scope = 'working',
     String? baseRef,
+    String? sourceRef,
+    String? targetRef,
+    String? compareMode,
+    int? planId,
+    String? ticketId,
   }) async {
     calls.add('gitDiff:$path:$filePath:$scope');
-    if (onGitDiff != null) return onGitDiff!(path, filePath, scope, baseRef);
+    if (onGitDiff != null) {
+      return onGitDiff!(path, filePath, scope, targetRef ?? baseRef);
+    }
+    final repoScopedHit = gitDiffs['$path:$filePath:$scope'];
+    if (repoScopedHit != null) return repoScopedHit;
+    final repoHit = gitDiffs['$path:$filePath'];
+    if (repoHit != null) return repoHit;
     final scopedHit = gitDiffs['$filePath:$scope'];
     if (scopedHit != null) return scopedHit;
     final hit = gitDiffs[filePath];
@@ -1481,6 +1536,10 @@ class FakeTransport implements SuperAgentTransport {
       filePath: filePath,
       absolutePath: '$path/$filePath',
       scope: scope,
+      sourceRef: sourceRef,
+      targetRef: targetRef ?? baseRef,
+      compareMode: compareMode,
+      oldPath: oldPath,
     );
   }
 
@@ -1951,6 +2010,10 @@ class FakeTransport implements SuperAgentTransport {
   }
 
   Map<String, TicketCheckpointsSnapshot> checkpointsByTicket = {};
+  Map<String, TicketCheckpointDiff> checkpointDiffsByKey = {};
+  Future<TicketCheckpointDiff> Function(String ticketId, String checkpointId)?
+  onCheckpointDiff;
+  Exception? checkpointDiffError;
   Exception? rewindError;
 
   @override
@@ -1962,6 +2025,26 @@ class FakeTransport implements SuperAgentTransport {
           isGitWorkspace: true,
           hasUncommittedChanges: false,
           checkpoints: const [],
+        );
+  }
+
+  @override
+  Future<TicketCheckpointDiff> ticketCheckpointDiff({
+    required String ticketId,
+    required String checkpointId,
+  }) async {
+    calls.add('tickets/checkpoint-diff:$ticketId:$checkpointId');
+    if (onCheckpointDiff != null) {
+      return onCheckpointDiff!(ticketId, checkpointId);
+    }
+    if (checkpointDiffError != null) throw checkpointDiffError!;
+    return checkpointDiffsByKey['$ticketId:$checkpointId'] ??
+        TicketCheckpointDiff(
+          ticketId: ticketId,
+          checkpointId: checkpointId,
+          files: const [],
+          totalAdditions: 0,
+          totalDeletions: 0,
         );
   }
 
@@ -2663,6 +2746,31 @@ class FakeTransport implements SuperAgentTransport {
     );
     currentHookRuns = [retried, ...currentHookRuns];
     return retried;
+  }
+
+  @override
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  }) async {
+    calls.add('hooks/test:${id ?? hook?.id ?? ''}');
+    if (onTestHook != null) {
+      return onTestHook!(id: id, hook: hook, event: event);
+    }
+    return nextHookTestResult ??
+        HookTestResultView(
+          ok: true,
+          hookId: id ?? hook?.id ?? 'dry-run-hook',
+          hookName: hook?.name ?? id ?? 'Dry-run Hook',
+          event: event ?? hook?.on.firstOrNull ?? 'plan.completed',
+          cwd: '/tmp/driver',
+          status: 'succeeded',
+          exitCode: 0,
+          durationMs: 142,
+          timedOut: false,
+          stdout: 'OK: hook script verified\n',
+        );
   }
 
   @override
