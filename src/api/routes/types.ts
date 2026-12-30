@@ -561,7 +561,9 @@ export function resolveRequestId(
 ): { ok: true; value: string } | { ok: false; error: string } {
   if (raw === undefined || raw === null || raw === '') return { ok: true, value: randomUUID() }
   const str = String(raw)
-  if (!/^[A-Za-z0-9._-]{1,100}$/.test(str)) return { ok: false, error: 'bad request id' }
+  if (!/^[A-Za-z0-9._-]{1,100}$/.test(str) || str === '.' || str === '..') {
+    return { ok: false, error: 'bad request id' }
+  }
   return { ok: true, value: str }
 }
 
@@ -620,9 +622,18 @@ export async function planChannelImages(
   if (!images.length) return { ok: true, images }
   if (!d.attachmentsDir)
     return { ok: false, error: 'image attachments are not available on this hub' }
-  return {
-    ok: true,
-    images: await saveImageAttachments(images, join(d.attachmentsDir, requestId), requestId),
+  try {
+    return {
+      ok: true,
+      images: await saveImageAttachments(
+        images,
+        join(d.attachmentsDir, requestId),
+        requestId,
+        d.attachmentsDir,
+      ),
+    }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }
 
@@ -711,7 +722,12 @@ export async function submitClientAsk(
     }
     if (images.length) {
       if (!d.attachmentsDir) return fail(400, 'image attachments are not available on this hub')
-      images = await saveImageAttachments(images, join(d.attachmentsDir, req.value), req.value)
+      images = await saveImageAttachments(
+        images,
+        join(d.attachmentsDir, req.value),
+        req.value,
+        d.attachmentsDir,
+      )
     }
   }
   if (!String(e.text ?? '').trim() && !images.length) return fail(400, 'text is empty')
