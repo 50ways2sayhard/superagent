@@ -2680,7 +2680,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2779,7 +2779,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2941,7 +2941,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2969,7 +2969,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -2998,7 +2998,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const Key('shell.composerReplyModeToggle')),
-            matching: find.text('新建任务 (Fork)'),
+            matching: find.text('新建任务'),
           ),
           findsOneWidget,
         );
@@ -8346,7 +8346,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('自动分配'), findsOneWidget);
-        expect(find.text('将由总控自动分派'), findsNothing);
+        expect(find.text('将由主会话自动分派'), findsNothing);
         // Menu items stay hidden until the trigger opens the popover.
         expect(
           find.byKey(const Key('shell.composer.routeRole.coder')),
@@ -9016,7 +9016,7 @@ void main() {
           find.byKey(const Key('shell.conversation.minimap.preview')),
           findsOneWidget,
         );
-        expect(find.text('1 of 10'), findsOneWidget);
+        expect(find.text('第 1 / 10 轮'), findsOneWidget);
         expect(
           find.textContaining('Turn 1 prompt: implement feature #1'),
           findsOneWidget,
@@ -13068,7 +13068,7 @@ void main() {
           findsNothing,
         );
         expect(
-          find.descendant(of: detailFinder, matching: find.text('将由总控自动分派')),
+          find.descendant(of: detailFinder, matching: find.text('将由主会话自动分派')),
           findsNothing,
         );
 
