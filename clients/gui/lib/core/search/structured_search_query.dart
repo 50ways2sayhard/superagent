@@ -372,6 +372,7 @@ class StructuredSearchQuery {
   bool matches({
     required bool Function(String canonicalKey, String value) matchQualifier,
     required String Function() buildHaystack,
+    bool matchPositiveTextTerms = true,
   }) {
     final positiveByKey = <String, List<String>>{};
     final negatedQuals = <(String, List<String>)>[];
@@ -392,7 +393,7 @@ class StructuredSearchQuery {
         if (lower.isEmpty) continue;
         if (t.negated) {
           negatedTerms.add(lower);
-        } else {
+        } else if (matchPositiveTextTerms) {
           positiveTerms.add(lower);
         }
       }
