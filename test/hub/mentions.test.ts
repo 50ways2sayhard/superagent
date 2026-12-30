@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
@@ -29,6 +36,7 @@ import {
 import type { ProfileInfo } from '../../src/protocol/assignment.ts'
 import { Runner } from '../../src/adapters/runner/runner.ts'
 import { defaultClientSources, ScriptedAgent, tempDbPath } from '../support/fakes.ts'
+import { clientHub } from '../support/client-hub.ts'
 import { tempDir } from '../support/tmp.ts'
 
 class RecordingMainSession implements MainSession {
@@ -670,4 +678,350 @@ test('direct @reviewer mention places on readonly reviewer capability even with 
     false,
   )
   assert.equal(summarizeTicketTitle('@coder @demo', 'fix-login', 'T-6'), 'Fix login')
+})
+
+test('resolveAttachedFiles blocks sensitive files for non-admins across relative, absolute, symlink, missing, multi-root, and gitWorkspace paths', async () => {
+  const root = tempDir('sa-sensitive-files-')
+  // Place project inside a parent directory containing "secrets" to verify baseDir scoping.
+  const projDir = join(root, 'secrets-service', 'demo-proj')
+  const otherProjDir = join(root, 'other-proj')
+  mkdirSync(join(projDir, 'src', 'auth'), { recursive: true })
+  mkdirSync(join(projDir, 'credentials'), { recursive: true })
+  mkdirSync(otherProjDir, { recursive: true })
+
+  writeFileSync(join(projDir, '.env'), 'SECRET_KEY=demo\n')
+  writeFileSync(join(projDir, 'id_rsa'), 'PRIVATE_KEY_PLACEHOLDER\n')
+  writeFileSync(join(projDir, 'hub.db'), 'sqlite-placeholder\n')
+  writeFileSync(join(projDir, 'credentials', 'gcp.json'), '{"type":"service_account"}\n')
+  const unreadableKey = join(projDir, 'unreadable.key')
+  writeFileSync(unreadableKey, 'UNREADABLE_KEY_PLACEHOLDER\n')
+  chmodSync(unreadableKey, 0o000)
+  writeFileSync(join(projDir, 'src', 'index.ts'), 'export const ok = true;\n')
+  writeFileSync(join(projDir, 'src', 'auth', 'secret_manager.ts'), 'export const mgr = true;\n')
+  symlinkSync(join(projDir, '.env'), join(projDir, 'env-link.txt'))
+  symlinkSync(join(projDir, 'credentials'), join(projDir, 'dir-link'))
+
+  const expectedError = 'access to sensitive or credential files is blocked'
+  try {
+    // 1. Single projectRoot: relative & absolute sensitive paths (existing, missing, unreadable, symlinked).
+    const absEnv = join(projDir, '.env')
+    const absMissingEnv = join(projDir, '.env.missing')
+    const absEnvLink = join(projDir, 'env-link.txt')
+    const absDirLinkCred = join(projDir, 'dir-link', 'gcp.json')
+    const absSource = join(projDir, 'src', 'auth', 'secret_manager.ts')
+    const nonAdmin = await resolveAttachedFiles(
+      [
+        '.env',
+        'id_rsa',
+        'hub.db',
+        'credentials/gcp.json',
+        '.env.missing',
+        'unreadable.key',
+        'env-link.txt',
+        'dir-link/gcp.json',
+        absEnv,
+        absMissingEnv,
+        unreadableKey,
+        absEnvLink,
+        absDirLinkCred,
+        'src/index.ts',
+        'src/auth/secret_manager.ts',
+        absSource,
+      ],
+      {
+        projectRoot: projDir,
+        projectRoots: [projDir, otherProjDir],
+        allowHostPaths: false,
+      },
+    )
+    const byPath = new Map(nonAdmin.map((f) => [f.path, f]))
+
+    for (const blocked of [
+      '.env',
+      'id_rsa',
+      'hub.db',
+      'credentials/gcp.json',
+      '.env.missing',
+      'unreadable.key',
+      'env-link.txt',
+      'dir-link/gcp.json',
+      absEnv,
+      absMissingEnv,
+      unreadableKey,
+      absEnvLink,
+      absDirLinkCred,
+    ]) {
+      const entry = byPath.get(blocked)
+      assert.ok(entry, `expected result for ${blocked}`)
+      assert.equal(entry.error, expectedError, `expected sensitive error for ${blocked}`)
+      assert.equal(entry.resolvedPath, undefined, `expected no resolvedPath for ${blocked}`)
+      assert.equal(entry.sizeBytes, undefined, `expected no sizeBytes for ${blocked}`)
+      assert.equal(entry.missing, undefined, `expected no missing flag for ${blocked}`)
+    }
+
+    assert.equal(
+      formatAttachedFileContext(byPath.get('.env')!),
+      `[Attached file .env: unavailable (${expectedError})]`,
+    )
+
+    // Ordinary source files (including secret_manager.ts under secrets-service/) remain allowed.
+    for (const allowed of ['src/index.ts', 'src/auth/secret_manager.ts', absSource]) {
+      const entry = byPath.get(allowed)
+      assert.ok(entry?.resolvedPath, `expected resolvedPath for ${allowed}`)
+      assert.equal(entry.error, undefined, `expected no error for ${allowed}`)
+      assert.ok((entry.sizeBytes ?? 0) > 0, `expected sizeBytes for ${allowed}`)
+    }
+
+    // 2. Multi-root candidate matching without active projectRoot must not leak sensitive targets.
+    const multiRoot = await resolveAttachedFiles(
+      ['.env', '.env.missing', 'env-link.txt', 'src/index.ts'],
+      {
+        projectRoots: [projDir, otherProjDir],
+        allowHostPaths: false,
+      },
+    )
+    const multiByPath = new Map(multiRoot.map((f) => [f.path, f]))
+    assert.equal(multiByPath.get('.env')?.error, expectedError)
+    assert.equal(multiByPath.get('.env')?.resolvedPath, undefined)
+    assert.equal(multiByPath.get('.env.missing')?.error, expectedError)
+    assert.equal(multiByPath.get('.env.missing')?.missing, undefined)
+    assert.equal(multiByPath.get('env-link.txt')?.resolvedPath, undefined)
+    assert.equal(multiByPath.get('env-link.txt')?.sizeBytes, undefined)
+    assert.ok(multiByPath.get('env-link.txt')?.error)
+    assert.equal(
+      multiByPath.get('src/index.ts')?.resolvedPath,
+      realpathSync(join(projDir, 'src', 'index.ts')),
+    )
+
+    // 3. gitWorkspace mode blocks sensitive relative paths while allowing normal source files.
+    const gitFiles = await resolveAttachedFiles(
+      [
+        '.env',
+        '.env.missing',
+        'credentials/gcp.json',
+        'src/index.ts',
+        'src/auth/secret_manager.ts',
+      ],
+      {
+        allowHostPaths: false,
+        gitWorkspace: true,
+      },
+    )
+    const gitByPath = new Map(gitFiles.map((f) => [f.path, f]))
+    for (const blocked of ['.env', '.env.missing', 'credentials/gcp.json']) {
+      assert.equal(gitByPath.get(blocked)?.error, expectedError)
+      assert.equal(gitByPath.get(blocked)?.resolvedPath, undefined)
+    }
+    assert.deepEqual(gitByPath.get('src/index.ts'), { path: 'src/index.ts' })
+    assert.deepEqual(gitByPath.get('src/auth/secret_manager.ts'), {
+      path: 'src/auth/secret_manager.ts',
+    })
+
+    // 4. Admin callers (allowHostPaths: true) retain full access.
+    const adminFiles = await resolveAttachedFiles(['.env', absEnv, 'env-link.txt'], {
+      projectRoot: projDir,
+      projectRoots: [projDir],
+      allowHostPaths: true,
+    })
+    const realEnv = realpathSync(absEnv)
+    for (const f of adminFiles) {
+      assert.equal(f.error, undefined)
+      assert.equal(f.resolvedPath, realEnv)
+      assert.equal(f.sizeBytes, 'SECRET_KEY=demo\n'.length)
+    }
+    const adminGit = await resolveAttachedFiles(['.env'], {
+      allowHostPaths: true,
+      gitWorkspace: true,
+    })
+    assert.deepEqual(adminGit, [{ path: '.env' }])
+  } finally {
+    chmodSync(unreadableKey, 0o600)
+  }
+})
+
+test('non-admin attachment requests to ask, instruct, reply, and reopen block sensitive files and emit fileWarnings', async (t) => {
+  const projDir = tempDir('sa-api-sensitive-')
+  mkdirSync(join(projDir, 'src'), { recursive: true })
+  const envPath = join(projDir, '.env')
+  writeFileSync(envPath, 'API_TOKEN=inert-demo-value\n')
+  writeFileSync(join(projDir, 'src', 'index.ts'), 'export const value = 1;\n')
+  symlinkSync(envPath, join(projDir, 'env-link.txt'))
+
+  let turn = 0
+  const agent = new ScriptedAgent(() => {
+    turn += 1
+    if (turn === 1) return [{ type: 'report', status: 'waiting', summary: 'Need more info' }]
+    return [{ type: 'report', status: 'ready', summary: `Done turn ${turn}` }]
+  })
+
+  const h = await clientHub(t, {
+    agent,
+    overrides: {
+      allowlist: ['alice', 'bob'],
+      projects: [{ name: 'demo-proj', kind: 'local', path: projDir }],
+    },
+  })
+
+  const blockedMsg = 'access to sensitive or credential files is blocked'
+  const readTriggerFiles = (triggerId: string) => {
+    const db = new DatabaseSync(h.dbPath)
+    try {
+      const row = db.prepare('SELECT data FROM trigger WHERE id = ?').get(triggerId) as
+        | { data: string }
+        | undefined
+      assert.ok(row, `expected persisted trigger ${triggerId}`)
+      const trigger = JSON.parse(row.data) as {
+        meta?: {
+          files?: {
+            path: string
+            resolvedPath?: string
+            sizeBytes?: number
+            missing?: boolean
+            error?: string
+          }[]
+        }
+      }
+      return trigger.meta?.files ?? []
+    } finally {
+      db.close()
+    }
+  }
+
+  // 1. Non-admin POST /api/v1/ask with relative, absolute, symlinked, missing sensitive files + normal file.
+  const askRes = await h.call(
+    '/api/v1/ask',
+    {
+      text: 'check attached files',
+      scope: 'demo-proj',
+      requestId: 'sens-ask-1',
+      files: ['.env', envPath, '.env.missing', 'env-link.txt', 'src/index.ts'],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(askRes.status, 200)
+  assert.deepEqual(askRes.body.fileWarnings, [
+    `.env: ${blockedMsg}`,
+    `${envPath}: ${blockedMsg}`,
+    `.env.missing: ${blockedMsg}`,
+    `env-link.txt: ${blockedMsg}`,
+  ])
+
+  const askFiles = readTriggerFiles(askRes.body.triggerId)
+  assert.equal(askFiles.length, 5)
+  for (const sensitive of askFiles.slice(0, 4)) {
+    assert.equal(sensitive.error, blockedMsg)
+    assert.equal(sensitive.resolvedPath, undefined)
+    assert.equal(sensitive.sizeBytes, undefined)
+    assert.equal(sensitive.missing, undefined)
+  }
+  assert.equal(askFiles[4].path, 'src/index.ts')
+  assert.equal(askFiles[4].resolvedPath, realpathSync(join(projDir, 'src', 'index.ts')))
+  assert.ok((askFiles[4].sizeBytes ?? 0) > 0)
+
+  // Wait for ticket to reach person/answer so we can test /api/v1/reply.
+  let ticketId = ''
+  for (let i = 0; i < 50; i++) {
+    const u = await h.call(
+      '/api/v1/updates',
+      { ref: askRes.body.triggerId, after: 0, waitMs: 500 },
+      h.tokens.bob,
+    )
+    if (u.body?.ticketId && u.body?.settled) {
+      ticketId = u.body.ticketId
+      break
+    }
+  }
+  assert.match(ticketId, /^T-/)
+
+  // Worker context.json must emit unavailable notices for blocked files and never pass .env file:// URLs.
+  const ctxJson = JSON.parse(readFileSync(agent.starts[0].contextFile, 'utf8')) as {
+    items: { source: string; url: string; title?: string; text: string }[]
+  }
+  const envItem = ctxJson.items.find((i) => i.source === 'file' && i.title === '.env')
+  assert.ok(envItem)
+  assert.equal(envItem.url, '.env')
+  assert.match(envItem.text, /unavailable \(access to sensitive or credential files is blocked\)/)
+  assert.equal(envItem.text.includes('Read it directly'), false)
+
+  // 2. Non-admin POST /api/v1/reply with sensitive file.
+  const replyRes = await h.call(
+    '/api/v1/reply',
+    {
+      ticketId,
+      text: 'follow up with env',
+      requestId: 'sens-reply-1',
+      files: ['.env'],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(replyRes.status, 200)
+  assert.deepEqual(replyRes.body.fileWarnings, [`.env: ${blockedMsg}`])
+  const replyFiles = readTriggerFiles(replyRes.body.triggerId)
+  assert.equal(replyFiles[0]?.error, blockedMsg)
+  assert.equal(replyFiles[0]?.resolvedPath, undefined)
+  assert.equal(replyFiles[0]?.sizeBytes, undefined)
+
+  // Wait for ticket to end so we can test /api/v1/reopen.
+  for (let i = 0; i < 50; i++) {
+    const u = await h.call(
+      '/api/v1/updates',
+      { ref: ticketId, after: replyRes.body.cursor, waitMs: 500 },
+      h.tokens.bob,
+    )
+    if (u.body?.phase === 'ended') break
+  }
+
+  // 3. Non-admin POST /api/v1/reopen with absolute sensitive file.
+  const reopenRes = await h.call(
+    '/api/v1/reopen',
+    {
+      ticketId,
+      text: 'reopen with env',
+      requestId: 'sens-reopen-1',
+      files: [envPath],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(reopenRes.status, 200)
+  assert.deepEqual(reopenRes.body.fileWarnings, [`${envPath}: ${blockedMsg}`])
+  const reopenFiles = readTriggerFiles(reopenRes.body.triggerId)
+  assert.equal(reopenFiles[0]?.error, blockedMsg)
+  assert.equal(reopenFiles[0]?.resolvedPath, undefined)
+  assert.equal(reopenFiles[0]?.sizeBytes, undefined)
+
+  // 4. Non-admin POST /api/v1/instruct with absolute sensitive file.
+  const instructRes = await h.call(
+    '/api/v1/instruct',
+    {
+      text: 'instruct with env',
+      scope: 'demo-proj',
+      requestId: 'sens-instruct-1',
+      files: [envPath],
+    },
+    h.tokens.bob,
+  )
+  assert.equal(instructRes.status, 200)
+  assert.deepEqual(instructRes.body.fileWarnings, [`${envPath}: ${blockedMsg}`])
+  const instructFiles = readTriggerFiles(instructRes.body.triggerId)
+  assert.equal(instructFiles[0]?.error, blockedMsg)
+  assert.equal(instructFiles[0]?.resolvedPath, undefined)
+  assert.equal(instructFiles[0]?.sizeBytes, undefined)
+
+  // 5. Admin POST /api/v1/ask with sensitive file continues to succeed without warnings.
+  const adminAskRes = await h.call(
+    '/api/v1/ask',
+    {
+      text: 'admin check env',
+      scope: 'demo-proj',
+      requestId: 'sens-admin-1',
+      files: ['.env'],
+    },
+    h.tokens.alice,
+  )
+  assert.equal(adminAskRes.status, 200)
+  assert.equal(adminAskRes.body.fileWarnings, undefined)
+  const adminFiles = readTriggerFiles(adminAskRes.body.triggerId)
+  assert.equal(adminFiles[0]?.error, undefined)
+  assert.equal(adminFiles[0]?.resolvedPath, realpathSync(envPath))
+  assert.equal(adminFiles[0]?.sizeBytes, 'API_TOKEN=inert-demo-value\n'.length)
 })

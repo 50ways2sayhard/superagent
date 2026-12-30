@@ -5,9 +5,16 @@ import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { isPathInside } from './path-guard.ts'
+import { isPathInside, isSensitiveFilePath } from './path-guard.ts'
 import type { Trigger } from '../../domain/trigger.ts'
 import type { ContextItem } from '../../protocol/assignment.ts'
+
+const SENSITIVE_FILE_BLOCKED = 'access to sensitive or credential files is blocked'
+
+interface ResolvedRoot {
+  dir: string
+  rawDir: string
+}
 
 export interface AttachedFile {
   path: string
@@ -31,15 +38,30 @@ function expandHomeTilde(raw: string, home: string): string | null {
   return raw
 }
 
-async function resolveRootPath(rawRoot: string, home: string): Promise<string | null> {
+async function resolveRootPath(rawRoot: string, home: string): Promise<ResolvedRoot | null> {
   const expanded = expandHomeTilde(rawRoot.trim(), home)
   if (!expanded) return null
-  const abs = resolve(expanded)
+  const rawDir = resolve(expanded)
   try {
-    return await realpath(abs)
+    return { dir: await realpath(rawDir), rawDir }
   } catch {
-    return abs
+    return { dir: rawDir, rawDir }
   }
+}
+
+function findOwningRoot(
+  candidate: string,
+  roots: ResolvedRoot[],
+): { root: ResolvedRoot; base: string } | undefined {
+  let best: { root: ResolvedRoot; base: string } | undefined
+  for (const root of roots) {
+    if (isPathInside(candidate, root.dir)) {
+      if (!best || root.dir.length > best.base.length) best = { root, base: root.dir }
+    } else if (root.rawDir !== root.dir && isPathInside(candidate, root.rawDir)) {
+      if (!best || root.rawDir.length > best.base.length) best = { root, base: root.rawDir }
+    }
+  }
+  return best
 }
 
 function errorCode(e: unknown): string | undefined {
@@ -84,11 +106,13 @@ export async function resolveAttachedFiles(
 
   const home = homedir()
   const activeRoot = opts.projectRoot ? await resolveRootPath(opts.projectRoot, home) : null
-  const allowedRoots: string[] = []
+  const allowedRoots: ResolvedRoot[] = []
   if (activeRoot) allowedRoots.push(activeRoot)
   for (const r of opts.projectRoots ?? []) {
     const resolved = await resolveRootPath(r, home)
-    if (resolved && !allowedRoots.includes(resolved)) allowedRoots.push(resolved)
+    if (resolved && !allowedRoots.some((existing) => existing.dir === resolved.dir)) {
+      allowedRoots.push(resolved)
+    }
   }
 
   return Promise.all(
@@ -99,20 +123,24 @@ export async function resolveAttachedFiles(
       }
       const isRel = !isAbsolute(expanded)
       if (isRel) {
-        let effectiveRoot = activeRoot
+        let effectiveRoot = activeRoot?.dir ?? null
         if (!effectiveRoot && !opts.gitWorkspace) {
           if (allowedRoots.length === 1) {
-            effectiveRoot = allowedRoots[0]
+            effectiveRoot = allowedRoots[0].dir
           } else if (allowedRoots.length > 1) {
             const matchedRoots: string[] = []
             for (const candidateRoot of allowedRoots) {
-              const lexical = resolve(candidateRoot, expanded)
-              if (!isPathInside(lexical, candidateRoot)) continue
+              const lexical = resolve(candidateRoot.dir, expanded)
+              if (!isPathInside(lexical, candidateRoot.dir)) continue
+              if (!opts.allowHostPaths && isSensitiveFilePath(lexical, candidateRoot.dir)) {
+                return { path: raw, error: SENSITIVE_FILE_BLOCKED }
+              }
               try {
                 const real = await realpath(lexical)
-                if (!isPathInside(real, candidateRoot)) continue
+                if (!isPathInside(real, candidateRoot.dir)) continue
+                if (!opts.allowHostPaths && isSensitiveFilePath(real, candidateRoot.dir)) continue
                 const st = await stat(real)
-                if (st.isFile()) matchedRoots.push(candidateRoot)
+                if (st.isFile()) matchedRoots.push(candidateRoot.dir)
               } catch {
                 // ignore non-existent candidates
               }
@@ -121,17 +149,28 @@ export async function resolveAttachedFiles(
           }
         }
         if (!effectiveRoot) {
-          if (opts.gitWorkspace) return { path: raw }
+          if (opts.gitWorkspace) {
+            if (!opts.allowHostPaths && isSensitiveFilePath(expanded)) {
+              return { path: raw, error: SENSITIVE_FILE_BLOCKED }
+            }
+            return { path: raw }
+          }
           return { path: raw, error: 'relative file path requires an active local project' }
         }
         const lexicalTarget = resolve(effectiveRoot, expanded)
         if (!isPathInside(lexicalTarget, effectiveRoot)) {
           return { path: raw, error: 'path escapes project directory' }
         }
+        if (!opts.allowHostPaths && isSensitiveFilePath(lexicalTarget, effectiveRoot)) {
+          return { path: raw, error: SENSITIVE_FILE_BLOCKED }
+        }
         try {
           const realTarget = await realpath(lexicalTarget)
           if (!isPathInside(realTarget, effectiveRoot)) {
             return { path: raw, error: 'path escapes project directory' }
+          }
+          if (!opts.allowHostPaths && isSensitiveFilePath(realTarget, effectiveRoot)) {
+            return { path: raw, error: SENSITIVE_FILE_BLOCKED }
           }
           return inspectAttachedFile(raw, realTarget)
         } catch (e) {
@@ -147,16 +186,19 @@ export async function resolveAttachedFiles(
       }
 
       const lexicalTarget = resolve(expanded)
+      if (!opts.allowHostPaths) {
+        const lexicalOwner = findOwningRoot(lexicalTarget, allowedRoots)
+        if (lexicalOwner && isSensitiveFilePath(lexicalTarget, lexicalOwner.base)) {
+          return { path: raw, error: SENSITIVE_FILE_BLOCKED }
+        }
+      }
       let realTarget: string
       try {
         realTarget = await realpath(lexicalTarget)
       } catch (e) {
         const code = errorCode(e)
         if (code === 'EACCES' || code === 'EPERM') {
-          if (
-            !opts.allowHostPaths &&
-            !allowedRoots.some((root) => isPathInside(lexicalTarget, root))
-          ) {
+          if (!opts.allowHostPaths && !findOwningRoot(lexicalTarget, allowedRoots)) {
             return {
               path: raw,
               error: 'admin permission required for files outside configured projects',
@@ -165,10 +207,7 @@ export async function resolveAttachedFiles(
           return { path: raw, error: 'permission denied' }
         }
         if (code === 'ENOENT' || code === 'ENOTDIR') {
-          if (
-            !opts.allowHostPaths &&
-            !allowedRoots.some((root) => isPathInside(lexicalTarget, root))
-          ) {
+          if (!opts.allowHostPaths && !findOwningRoot(lexicalTarget, allowedRoots)) {
             return {
               path: raw,
               error: 'admin permission required for files outside configured projects',
@@ -179,10 +218,16 @@ export async function resolveAttachedFiles(
         return { path: raw, error: 'unable to inspect file' }
       }
 
-      if (!opts.allowHostPaths && !allowedRoots.some((root) => isPathInside(realTarget, root))) {
-        return {
-          path: raw,
-          error: 'admin permission required for files outside configured projects',
+      if (!opts.allowHostPaths) {
+        const realOwner = findOwningRoot(realTarget, allowedRoots)
+        if (!realOwner) {
+          return {
+            path: raw,
+            error: 'admin permission required for files outside configured projects',
+          }
+        }
+        if (isSensitiveFilePath(realTarget, realOwner.base)) {
+          return { path: raw, error: SENSITIVE_FILE_BLOCKED }
         }
       }
       return inspectAttachedFile(raw, realTarget)
