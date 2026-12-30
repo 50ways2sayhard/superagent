@@ -66,9 +66,11 @@ import {
 } from '../protocol/assignment.ts'
 import type {
   HookConfig,
+  HookEvent,
   HookRunnerPort,
   HookRunStatus,
   HookRunView,
+  HookTestResult,
   PlanHookEntry,
   PlanTargetKind,
   PlanTargetRecord,
@@ -279,7 +281,9 @@ import {
   retryHookRun as retryHookRunService,
   savePlanHook as savePlanHookService,
   setPlanHookContextVars,
+  testHook as testHookService,
   type SavePlanHookInput,
+  type TestHookInput,
 } from './services/hooks.ts'
 import {
   getHookRunById,
@@ -829,6 +833,10 @@ export interface Hub extends Inspector {
     runId: string,
     by: { login: string; admin: boolean },
   ): { ok: true; run: HookRunView } | { ok: false; status: number; error: string }
+  testHook(
+    input: TestHookInput,
+    by: { login: string; admin: boolean },
+  ): Promise<{ ok: true; result: HookTestResult } | { ok: false; status: number; error: string }>
   savePlanHook(
     planRef: number | string,
     input: SavePlanHookInput,
@@ -3483,6 +3491,11 @@ export function openHub(opts: HubOptions): Hub {
     return res
   }
 
+  const testHookFn = (
+    input: { id?: string; hook?: HookConfig; event?: HookEvent },
+    by: { login: string; admin: boolean },
+  ) => testHookService(c, input, by.login)
+
   const control = createControlEngine(c, {
     inspect,
     getMainSessionModel,
@@ -4120,6 +4133,7 @@ export function openHub(opts: HubOptions): Hub {
     listHookRuns: listHookRunsFn,
     readHookRunLog: readHookRunLogFn,
     retryHookRun: retryHookRunFn,
+    testHook: testHookFn,
     savePlanHook: savePlanHookFn,
     deletePlanHook: deletePlanHookFn,
     registerPlanTarget: registerPlanTargetFn,
@@ -4283,6 +4297,7 @@ export function openHub(opts: HubOptions): Hub {
     listHookRuns: listHookRunsFn,
     readHookRunLog: readHookRunLogFn,
     retryHookRun: retryHookRunFn,
+    testHook: testHookFn,
     savePlanHook: savePlanHookFn,
     deletePlanHook: deletePlanHookFn,
     registerPlanTarget: registerPlanTargetFn,

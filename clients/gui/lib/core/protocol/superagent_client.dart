@@ -341,6 +341,11 @@ abstract class SuperAgentTransport implements HubRpcChannel {
   });
   Future<HookRunLogView> hookRunLog(String runId, {int? tailBytes});
   Future<HookRunView> retryHookRun(String runId);
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  });
   Future<({List<ResolvedPlanHookView> hooks})> savePlanHook({
     required Object planRef,
     required String hookId,
@@ -744,17 +749,25 @@ class SuperAgentClient implements SuperAgentTransport {
     });
   }
 
-  Duration _resolveRequestTimeout(Map<String, dynamic> body) {
+  /// Minimum RPC timeout for `hooks/test`, comfortably above Hub's 30s
+  /// interactive dry-run cap plus 1.5s process-group SIGKILL grace period.
+  static const Duration hookTestRequestTimeout = Duration(seconds: 45);
+
+  Duration _resolveRequestTimeout(String op, Map<String, dynamic> body) {
+    var resolved = requestTimeout;
+    if (op == 'hooks/test' && hookTestRequestTimeout > resolved) {
+      resolved = hookTestRequestTimeout;
+    }
     final rawWaitMs = body['waitMs'];
     if (rawWaitMs is num && rawWaitMs > 0) {
       final waitBound =
           Duration(milliseconds: rawWaitMs.toInt()) +
           AppDefaults.defaultLongPollTimeoutBuffer;
-      if (waitBound > requestTimeout) {
-        return waitBound;
+      if (waitBound > resolved) {
+        resolved = waitBound;
       }
     }
-    return requestTimeout;
+    return resolved;
   }
 
   @override
@@ -909,7 +922,7 @@ class SuperAgentClient implements SuperAgentTransport {
     _pending[id] = completer;
     channel.sink.add(jsonEncode({'id': id, 'op': op, 'body': body}));
     return completer.future.timeout(
-      _resolveRequestTimeout(body),
+      _resolveRequestTimeout(op, body),
       onTimeout: () {
         _pending.remove(id);
         throw const SuperAgentApiException(408, 'WebSocket request timed out');
@@ -921,7 +934,7 @@ class SuperAgentClient implements SuperAgentTransport {
     String op,
     Map<String, dynamic> body,
   ) async {
-    final timeout = _resolveRequestTimeout(body);
+    final timeout = _resolveRequestTimeout(op, body);
     final http.Response response;
     try {
       response = await _http
@@ -2108,6 +2121,23 @@ class SuperAgentClient implements SuperAgentTransport {
     final data = await call('hooks/retry', {'runId': runId});
     return HookRunView.fromJson(
       data['run'] as Map<String, dynamic>? ?? const {},
+    );
+  }
+
+  @override
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  }) async {
+    final data = await call('hooks/test', {
+      if (id != null && id.trim().isNotEmpty) 'id': id.trim(),
+      if (hook != null) 'hook': hook.toJson(),
+      if (event != null && event.trim().isNotEmpty) 'event': event.trim(),
+    });
+    final raw = data['result'];
+    return HookTestResultView.fromJson(
+      raw is Map<String, dynamic> ? raw : data,
     );
   }
 

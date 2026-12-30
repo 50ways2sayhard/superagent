@@ -14,8 +14,10 @@ import type {
 import type { HubBuildInfo } from '../../protocol/health.ts'
 import type {
   HookConfig,
+  HookEvent,
   HookRunStatus,
   HookRunView,
+  HookTestResult,
   PlanHookEntry,
   PlanTargetKind,
   PlanTargetRecord,
@@ -458,6 +460,10 @@ export interface ClientApiDeps {
     runId: string,
     by: { login: string; admin: boolean },
   ): { ok: true; run: HookRunView } | { ok: false; status: number; error: string }
+  testHook?(
+    input: { id?: string; hook?: HookConfig; event?: HookEvent },
+    by: { login: string; admin: boolean },
+  ): Promise<{ ok: true; result: HookTestResult } | { ok: false; status: number; error: string }>
   savePlanHook?(
     planRef: number | string,
     input: SavePlanHookInput,

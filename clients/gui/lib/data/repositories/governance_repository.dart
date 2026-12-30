@@ -82,6 +82,11 @@ abstract interface class GovernanceRepository {
   });
   Future<HookRunLogView> hookRunLog(String runId, {int? tailBytes});
   Future<HookRunView> retryHookRun(String runId);
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  });
   Future<
     ({
       List<IntegrationView> integrations,
@@ -340,6 +345,13 @@ class TransportGovernanceRepository implements GovernanceRepository {
   @override
   Future<HookRunView> retryHookRun(String runId) =>
       _transport.retryHookRun(runId);
+
+  @override
+  Future<HookTestResultView> testHook({
+    String? id,
+    HookConfigView? hook,
+    String? event,
+  }) => _transport.testHook(id: id, hook: hook, event: event);
 
   @override
   Future<
