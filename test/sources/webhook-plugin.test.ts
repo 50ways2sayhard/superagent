@@ -177,9 +177,29 @@ test('generic webhook plugin connects, exposes callbackUrl, and transforms webho
   })
   await mgr.sync([cfg, openCfg, optInCfg])
   await waitFor(() => mgr.getStatus('custom-ci').state === 'connected', 'custom-ci connected')
-  await waitFor(() => mgr.getStatus('wh-open').state === 'connected', 'wh-open connected')
+  await waitFor(() => mgr.getStatus('wh-open').state === 'setup_required', 'wh-open setup_required')
   await waitFor(() => mgr.getStatus('wh-optin').state === 'connected', 'wh-optin connected')
   assert.equal(mgr.getStatus('custom-ci').callbackUrl, 'http://127.0.0.1:8787/webhooks/custom-ci')
+
+  const openStatus = mgr.getStatus('wh-open')
+  assert.deepEqual(openStatus.remediation?.missing, ['secret'])
+
+  const openHealth = await mgr.testConnection(openCfg)
+  assert.equal(openHealth.ok, false)
+  assert.equal(openHealth.details?.state, 'setup_required')
+  assert.deepEqual(
+    (openHealth.details?.remediation as { missing?: string[] } | undefined)?.missing,
+    ['secret'],
+  )
+  assert.match(openHealth.summary, /secret/i)
+
+  const configuredHealth = await mgr.testConnection(cfg)
+  assert.equal(configuredHealth.ok, true)
+  assert.equal(configuredHealth.details?.state, 'ok')
+
+  const optInHealth = await mgr.testConnection(optInCfg)
+  assert.equal(optInHealth.ok, true)
+  assert.equal(optInHealth.details?.state, 'ok')
 
   const openRejected = await mgr.handleWebhook(openCfg, {
     method: 'POST',

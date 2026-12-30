@@ -1703,7 +1703,7 @@ test('tickets({ phase: "working", limit: 10 }) and tickets({ project: "project-0
     )
     // activity and non-watermark journal aggregations must be scoped with ticket_id IN (...),
     // while usage aggregation uses the incremental assignment.ended watermark query (j.seq > ?).
-    const activityTableSqls = workingRun.sqls.filter((s) => /\bFROM\s+activity\b/i.test(s))
+    const activityTableSqls = workingRun.sqls.filter((s) => /\b(?:FROM|JOIN)\s+activity\b/i.test(s))
     assert.ok(activityTableSqls.length > 0, 'expected queries on activity')
     assert.ok(
       activityTableSqls.every((s) => /ticket_id\s+IN\s*\(/i.test(s)),
@@ -1730,7 +1730,7 @@ test('tickets({ phase: "working", limit: 10 }) and tickets({ project: "project-0
       !projectRun.sqls.some((s) => /FROM hub_state WHERE key LIKE/i.test(s)),
       `expected scoped hub_state lookup for project filter`,
     )
-    const activitySqls = projectRun.sqls.filter((s) => /\bFROM\s+activity\b/i.test(s))
+    const activitySqls = projectRun.sqls.filter((s) => /\b(?:FROM|JOIN)\s+activity\b/i.test(s))
     assert.ok(
       activitySqls.length > 0 && activitySqls.every((s) => /ticket_id\s+IN\s*\(/i.test(s)),
       `expected scoped activity query for project filter, got: ${activitySqls.join(' ; ')}`,

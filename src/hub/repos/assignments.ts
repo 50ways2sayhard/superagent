@@ -1098,6 +1098,17 @@ export function getLatestAssignmentSummary(
   }
 }
 
+const SQLITE_ERROR_CODE = 1
+
+function isMissingTicketSummaryError(db: Db, err: unknown): boolean {
+  if (!(err instanceof Error)) return false
+  const sqliteErr = err as Error & { code?: unknown; errcode?: unknown }
+  if (sqliteErr.code !== 'ERR_SQLITE_ERROR' || sqliteErr.errcode !== SQLITE_ERROR_CODE) {
+    return false
+  }
+  return !tableExists(db, 'ticket_summary')
+}
+
 export function listLatestAssignmentSummariesByTicket(
   db: Db,
   ticketIds?: readonly string[],
@@ -1125,36 +1136,68 @@ export function listLatestAssignmentSummariesByTicket(
     }
   }
   if (ticketIds !== undefined) {
-    forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
-      const rows = db
-        .prepare(
-          `SELECT id, ticket_id, status, role, ended_reason, failure, created_at
-             FROM (
-               SELECT id, ticket_id, status, role, ended_reason, failure, created_at,
-                      ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, rowid DESC) AS rn
-                 FROM assignment
-                WHERE ticket_id IN (${placeholders})
-             )
-            WHERE rn = 1`,
-        )
-        .all(...chunk) as unknown as RawLatestRow[]
-      addRows(rows)
-    })
+    try {
+      forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+        const rows = db
+          .prepare(
+            `SELECT asg.id, s.ticket_id, asg.status, asg.role, asg.ended_reason, asg.failure, asg.created_at
+               FROM ticket_summary s
+               JOIN assignment asg ON asg.id = s.latest_assignment_id
+              WHERE s.ticket_id IN (${placeholders})
+                AND s.latest_assignment_id IS NOT NULL`,
+          )
+          .all(...chunk) as unknown as RawLatestRow[]
+        addRows(rows)
+      })
+      return out
+    } catch (err) {
+      if (!isMissingTicketSummaryError(db, err)) throw err
+      out.clear()
+      forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+        const rows = db
+          .prepare(
+            `SELECT id, ticket_id, status, role, ended_reason, failure, created_at
+               FROM (
+                 SELECT id, ticket_id, status, role, ended_reason, failure, created_at,
+                        ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, rowid DESC) AS rn
+                   FROM assignment
+                  WHERE ticket_id IN (${placeholders})
+               )
+              WHERE rn = 1`,
+          )
+          .all(...chunk) as unknown as RawLatestRow[]
+        addRows(rows)
+      })
+      return out
+    }
+  }
+  try {
+    const rows = db
+      .prepare(
+        `SELECT asg.id, s.ticket_id, asg.status, asg.role, asg.ended_reason, asg.failure, asg.created_at
+           FROM ticket_summary s
+           JOIN assignment asg ON asg.id = s.latest_assignment_id
+          WHERE s.latest_assignment_id IS NOT NULL`,
+      )
+      .all() as unknown as RawLatestRow[]
+    addRows(rows)
+    return out
+  } catch (err) {
+    if (!isMissingTicketSummaryError(db, err)) throw err
+    const rows = db
+      .prepare(
+        `SELECT id, ticket_id, status, role, ended_reason, failure, created_at
+           FROM (
+             SELECT id, ticket_id, status, role, ended_reason, failure, created_at,
+                    ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, rowid DESC) AS rn
+               FROM assignment
+           )
+          WHERE rn = 1`,
+      )
+      .all() as unknown as RawLatestRow[]
+    addRows(rows)
     return out
   }
-  const rows = db
-    .prepare(
-      `SELECT id, ticket_id, status, role, ended_reason, failure, created_at
-         FROM (
-           SELECT id, ticket_id, status, role, ended_reason, failure, created_at,
-                  ROW_NUMBER() OVER (PARTITION BY ticket_id ORDER BY created_at DESC, rowid DESC) AS rn
-             FROM assignment
-         )
-        WHERE rn = 1`,
-    )
-    .all() as unknown as RawLatestRow[]
-  addRows(rows)
-  return out
 }
 
 export function listRecentAssignmentsForTicket(
@@ -1818,52 +1861,99 @@ export function listTicketActivitySummaries(
     }
   }
   if (typeof ticketIds === 'string') {
-    const rows = db
-      .prepare(
-        `SELECT a.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, stats.cnt
-           FROM (
-             SELECT ticket_id, MAX(id) AS max_id, COUNT(*) AS cnt
-               FROM activity
-              WHERE ticket_id = ?
-              GROUP BY ticket_id
-           ) stats
-           JOIN activity a ON a.id = stats.max_id`,
-      )
-      .all(ticketIds) as unknown as RawSummaryRow[]
-    addRows(rows)
-    return out
-  }
-  if (ticketIds !== undefined) {
-    forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+    try {
+      const rows = db
+        .prepare(
+          `SELECT s.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, s.activity_count AS cnt
+             FROM ticket_summary s
+             JOIN activity a ON a.id = s.latest_activity_id
+            WHERE s.ticket_id = ?
+              AND s.latest_activity_id IS NOT NULL`,
+        )
+        .all(ticketIds) as unknown as RawSummaryRow[]
+      addRows(rows)
+      return out
+    } catch (err) {
+      if (!isMissingTicketSummaryError(db, err)) throw err
       const rows = db
         .prepare(
           `SELECT a.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, stats.cnt
              FROM (
                SELECT ticket_id, MAX(id) AS max_id, COUNT(*) AS cnt
                  FROM activity
-                WHERE ticket_id IN (${placeholders})
+                WHERE ticket_id = ?
                 GROUP BY ticket_id
              ) stats
              JOIN activity a ON a.id = stats.max_id`,
         )
-        .all(...chunk) as unknown as RawSummaryRow[]
+        .all(ticketIds) as unknown as RawSummaryRow[]
       addRows(rows)
-    })
+      return out
+    }
+  }
+  if (ticketIds !== undefined) {
+    try {
+      forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+        const rows = db
+          .prepare(
+            `SELECT s.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, s.activity_count AS cnt
+               FROM ticket_summary s
+               JOIN activity a ON a.id = s.latest_activity_id
+              WHERE s.ticket_id IN (${placeholders})
+                AND s.latest_activity_id IS NOT NULL`,
+          )
+          .all(...chunk) as unknown as RawSummaryRow[]
+        addRows(rows)
+      })
+      return out
+    } catch (err) {
+      if (!isMissingTicketSummaryError(db, err)) throw err
+      out.clear()
+      forEachStringIdChunk(ticketIds, (chunk, placeholders) => {
+        const rows = db
+          .prepare(
+            `SELECT a.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, stats.cnt
+               FROM (
+                 SELECT ticket_id, MAX(id) AS max_id, COUNT(*) AS cnt
+                   FROM activity
+                  WHERE ticket_id IN (${placeholders})
+                  GROUP BY ticket_id
+               ) stats
+               JOIN activity a ON a.id = stats.max_id`,
+          )
+          .all(...chunk) as unknown as RawSummaryRow[]
+        addRows(rows)
+      })
+      return out
+    }
+  }
+  try {
+    const rows = db
+      .prepare(
+        `SELECT s.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, s.activity_count AS cnt
+           FROM ticket_summary s
+           JOIN activity a ON a.id = s.latest_activity_id
+          WHERE s.latest_activity_id IS NOT NULL`,
+      )
+      .all() as unknown as RawSummaryRow[]
+    addRows(rows)
+    return out
+  } catch (err) {
+    if (!isMissingTicketSummaryError(db, err)) throw err
+    const rows = db
+      .prepare(
+        `SELECT a.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, stats.cnt
+           FROM (
+             SELECT ticket_id, MAX(id) AS max_id, COUNT(*) AS cnt
+               FROM activity
+              GROUP BY ticket_id
+           ) stats
+           JOIN activity a ON a.id = stats.max_id`,
+      )
+      .all() as unknown as RawSummaryRow[]
+    addRows(rows)
     return out
   }
-  const rows = db
-    .prepare(
-      `SELECT a.ticket_id, a.id, a.assignment_id, a.kind, a.text, a.meta, a.at, stats.cnt
-         FROM (
-           SELECT ticket_id, MAX(id) AS max_id, COUNT(*) AS cnt
-             FROM activity
-            GROUP BY ticket_id
-         ) stats
-         JOIN activity a ON a.id = stats.max_id`,
-    )
-    .all() as unknown as RawSummaryRow[]
-  addRows(rows)
-  return out
 }
 
 export function getLatestNonProgressReport(db: Db, ticketId: string): ReportSummaryRow | undefined {

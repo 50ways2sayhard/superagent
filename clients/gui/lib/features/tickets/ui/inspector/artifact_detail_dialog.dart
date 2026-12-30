@@ -164,6 +164,7 @@ class ArtifactListRow extends StatelessWidget {
   final DeliverableView deliverable;
   final bool showTicketId;
   final bool muted;
+  final bool matchedByBody;
   final ValueChanged<String>? onOpenFilePath;
   final VoidCallback? onJumpToSource;
   final VoidCallback onTap;
@@ -173,6 +174,7 @@ class ArtifactListRow extends StatelessWidget {
     required this.deliverable,
     this.showTicketId = false,
     this.muted = false,
+    this.matchedByBody = false,
     this.onOpenFilePath,
     this.onJumpToSource,
     required this.onTap,
@@ -250,14 +252,52 @@ class ArtifactListRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      d.title ?? '产物 #${d.reportId}',
-                      style: theme.typography.body.sm.copyWith(
-                        fontWeight: muted ? FontWeight.w500 : FontWeight.w600,
-                        color: muted ? theme.colors.mutedForeground : null,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            d.title ?? '产物 #${d.reportId}',
+                            style: theme.typography.body.sm.copyWith(
+                              fontWeight: muted
+                                  ? FontWeight.w500
+                                  : FontWeight.w600,
+                              color: muted
+                                  ? theme.colors.mutedForeground
+                                  : null,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (matchedByBody) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            key: Key(
+                              'shell.inspector.deliverable.${d.reportId}.bodyMatch',
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: context.visualTokens.statusInfoSurface,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: context.visualTokens.statusInfoBorder,
+                              ),
+                            ),
+                            child: Text(
+                              '正文匹配',
+                              style: theme.typography.body.xs.copyWith(
+                                fontSize: 10.5,
+                                height: 1.2,
+                                fontWeight: FontWeight.w500,
+                                color: context.visualTokens.statusInfo,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     if (subtitleParts.isNotEmpty) ...[
                       const SizedBox(height: 3),
