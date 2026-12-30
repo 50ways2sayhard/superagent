@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -66,8 +69,83 @@ class MinimapTurn {
       : (entryIndex / (totalEntries - 1)).clamp(0.0, 1.0);
 }
 
-String _collapseWhitespace(String raw) =>
-    raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+/// Collapses runs of whitespace in a bounded prefix of [raw] suitable for the
+/// 2-line prompt / 3-line reply minimap preview card.
+@visibleForTesting
+String collapseMinimapWhitespace(String raw) {
+  if (raw.isEmpty) return '';
+  final len = raw.length;
+  var start = 0;
+  while (start < len) {
+    final cu = raw.codeUnitAt(start);
+    if (cu == 0x20 || (cu >= 0x09 && cu <= 0x0D)) {
+      start++;
+    } else {
+      break;
+    }
+  }
+  if (start == len) return '';
+  var end = len;
+  if (end - start > ConversationMinimap._maxPreviewSourceCodeUnits) {
+    end = start + ConversationMinimap._maxPreviewSourceCodeUnits;
+    // Avoid splitting a UTF-16 surrogate pair at the slice boundary.
+    final lastCu = raw.codeUnitAt(end - 1);
+    if (lastCu >= 0xD800 && lastCu <= 0xDBFF) {
+      end--;
+    }
+  }
+  final slice = (start == 0 && end == len) ? raw : raw.substring(start, end);
+  return slice.replaceAll(ConversationMinimap._whitespaceRe, ' ').trim();
+}
+
+String _collapseWhitespace(String raw) => collapseMinimapWhitespace(raw);
+
+/// Finds the smallest index in monotonically non-decreasing [turns] whose
+/// [MinimapTurn.entryFraction] is closest to [frac], breaking ties in favor of
+/// the lower index.
+@visibleForTesting
+int findNearestMinimapTurnIndex(List<MinimapTurn> turns, double frac) {
+  final n = turns.length;
+  if (n <= 1) return 0;
+
+  var lo = 0;
+  var hi = n;
+  while (lo < hi) {
+    final mid = (lo + hi) >> 1;
+    if (turns[mid].entryFraction < frac) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+
+  if (hi == 0) return 0;
+
+  final leftIdx = hi - 1;
+  if (hi < n) {
+    final leftDist = frac - turns[leftIdx].entryFraction;
+    final rightDist = turns[hi].entryFraction - frac;
+    if (rightDist < leftDist) {
+      return hi;
+    }
+  }
+
+  final targetFrac = turns[leftIdx].entryFraction;
+  if (leftIdx == 0 || turns[leftIdx - 1].entryFraction < targetFrac) {
+    return leftIdx;
+  }
+  var dupLo = 0;
+  var dupHi = leftIdx;
+  while (dupLo < dupHi) {
+    final mid = (dupLo + dupHi) >> 1;
+    if (turns[mid].entryFraction < targetFrac) {
+      dupLo = mid + 1;
+    } else {
+      dupHi = mid;
+    }
+  }
+  return dupLo;
+}
 
 /// Groups chronological raw conversation entries into clean 1-dot-per-turn
 /// [MinimapTurn] items (pairing each user prompt with its subsequent reply).
@@ -170,6 +248,12 @@ class _TurnDraft {
 /// of circular turn dots with active-turn tracking and a floating hover
 /// preview card.
 class ConversationMinimap extends StatefulWidget {
+  static final RegExp _whitespaceRe = RegExp(r'\s+');
+  static const int _maxPreviewSourceCodeUnits = 256;
+  static const double _tickItemExtent = 10.5;
+  static const double _railVerticalPadding = 4.0;
+  static const double _maxRailHeight = 420.0;
+
   static const double maxPreviewCardWidth = 300.0;
   static const double minPreviewCardWidth = 120.0;
 
@@ -206,12 +290,14 @@ class ConversationMinimap extends StatefulWidget {
 
 class _ConversationMinimapState extends State<ConversationMinimap> {
   final AccessiblePopoverGroup _popoverGroup = AccessiblePopoverGroup();
-  int _activeIndex = 0;
+  late final ValueNotifier<int> _activeIndexNotifier;
 
   @override
   void initState() {
     super.initState();
-    _activeIndex = widget.turns.isEmpty ? 0 : widget.turns.length - 1;
+    _activeIndexNotifier = ValueNotifier<int>(
+      widget.turns.isEmpty ? 0 : widget.turns.length - 1,
+    );
     widget.scrollController?.addListener(_syncActiveIndex);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _syncActiveIndex();
@@ -226,8 +312,8 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
       widget.scrollController?.addListener(_syncActiveIndex);
     }
     final maxIdx = widget.turns.isEmpty ? 0 : widget.turns.length - 1;
-    if (_activeIndex > maxIdx) {
-      _activeIndex = maxIdx;
+    if (_activeIndexNotifier.value > maxIdx) {
+      _activeIndexNotifier.value = maxIdx;
     }
     if (oldWidget.turns.length != widget.turns.length) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -239,6 +325,7 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
   @override
   void dispose() {
     widget.scrollController?.removeListener(_syncActiveIndex);
+    _activeIndexNotifier.dispose();
     super.dispose();
   }
 
@@ -260,19 +347,12 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
                   0.0,
                   1.0,
                 );
-          var bestDist = double.infinity;
-          for (var i = 0; i < widget.turns.length; i++) {
-            final dist = (widget.turns[i].entryFraction - frac).abs();
-            if (dist < bestDist) {
-              bestDist = dist;
-              nextActive = i;
-            }
-          }
+          nextActive = findNearestMinimapTurnIndex(widget.turns, frac);
         }
       }
     }
-    if (nextActive != _activeIndex) {
-      setState(() => _activeIndex = nextActive);
+    if (nextActive != _activeIndexNotifier.value) {
+      _activeIndexNotifier.value = nextActive;
     }
   }
 
@@ -397,30 +477,112 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
   @override
   Widget build(BuildContext context) {
     if (widget.turns.length < 2) return const SizedBox.shrink();
-    final theme = context.theme;
+    final previewWidth = _resolvedPreviewWidth(context);
+    final railHeight = math.min(
+      ConversationMinimap._maxRailHeight,
+      ConversationMinimap._railVerticalPadding * 2 +
+          widget.turns.length * ConversationMinimap._tickItemExtent,
+    );
 
-    return ConstrainedBox(
+    return SizedBox(
       key: const Key('shell.conversation.minimap'),
-      constraints: const BoxConstraints(maxHeight: 420),
+      width: AppVisualTokens.minTargetSize,
+      height: railHeight,
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < widget.turns.length; i++)
-                _buildDot(theme, i, widget.turns[i]),
-            ],
+        child: ListView.builder(
+          padding: const EdgeInsets.symmetric(
+            vertical: ConversationMinimap._railVerticalPadding,
+          ),
+          itemExtent: ConversationMinimap._tickItemExtent,
+          itemCount: widget.turns.length,
+          itemBuilder: (context, index) => _MinimapTick(
+            index: index,
+            turn: widget.turns[index],
+            activeIndexListenable: _activeIndexNotifier,
+            popoverGroup: _popoverGroup,
+            previewWidth: previewWidth,
+            previewCardBuilder: _buildPreviewCard,
+            onActivate: _handleTickActivate,
           ),
         ),
       ),
     );
   }
 
-  Widget _buildDot(FThemeData theme, int index, MinimapTurn turn) {
+  void _handleTickActivate(int index, MinimapTurn turn) {
+    _popoverGroup.hideAll();
+    _activeIndexNotifier.value = index;
+    turn.onTap();
+  }
+}
+
+class _MinimapTick extends StatefulWidget {
+  final int index;
+  final MinimapTurn turn;
+  final ValueListenable<int> activeIndexListenable;
+  final AccessiblePopoverGroup popoverGroup;
+  final double previewWidth;
+  final Widget Function(
+    BuildContext context,
+    MinimapTurn turn,
+    double cardWidth,
+  )
+  previewCardBuilder;
+  final void Function(int index, MinimapTurn turn) onActivate;
+
+  const _MinimapTick({
+    required this.index,
+    required this.turn,
+    required this.activeIndexListenable,
+    required this.popoverGroup,
+    required this.previewWidth,
+    required this.previewCardBuilder,
+    required this.onActivate,
+  });
+
+  @override
+  State<_MinimapTick> createState() => _MinimapTickState();
+}
+
+class _MinimapTickState extends State<_MinimapTick> {
+  late bool _isActive;
+
+  @override
+  void initState() {
+    super.initState();
+    _isActive = widget.activeIndexListenable.value == widget.index;
+    widget.activeIndexListenable.addListener(_handleActiveIndexChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MinimapTick oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeIndexListenable != widget.activeIndexListenable) {
+      oldWidget.activeIndexListenable.removeListener(_handleActiveIndexChanged);
+      widget.activeIndexListenable.addListener(_handleActiveIndexChanged);
+    }
+    _isActive = widget.activeIndexListenable.value == widget.index;
+  }
+
+  @override
+  void dispose() {
+    widget.activeIndexListenable.removeListener(_handleActiveIndexChanged);
+    super.dispose();
+  }
+
+  void _handleActiveIndexChanged() {
+    final nextActive = widget.activeIndexListenable.value == widget.index;
+    if (nextActive != _isActive) {
+      setState(() => _isActive = nextActive);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.visualTokens;
-    final isActive = _activeIndex == index;
+    final turn = widget.turn;
+    final isActive = _isActive;
 
     return FocusableInteractiveControl(
       key: Key('shell.conversation.minimap.${turn.id}'),
@@ -429,12 +591,8 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
       selected: isActive,
       semanticLabel: turn.promptPreview.isNotEmpty
           ? turn.promptPreview
-          : '跳转到第 ${index + 1} 轮对话',
-      onTap: () {
-        _popoverGroup.hideAll();
-        setState(() => _activeIndex = index);
-        turn.onTap();
-      },
+          : '跳转到第 ${widget.index + 1} 轮对话',
+      onTap: () => widget.onActivate(widget.index, turn),
       builder: (context, hovered, focused) {
         final isHighlighted = hovered || focused;
         final width = (isActive && isHighlighted)
@@ -450,22 +608,22 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
             : isActive
             ? Color.lerp(tokens.borderSubtle, tokens.borderFocus, 0.55)!
             : tokens.borderSubtle;
-        final previewWidth = _resolvedPreviewWidth(context);
         return AccessibleHoverFocusPopover(
-          group: _popoverGroup,
+          group: widget.popoverGroup,
           triggerHovered: hovered,
           triggerFocused: focused,
           placement: AccessiblePopoverPlacement.left,
           spacing: 12,
-          estimatedWidth: previewWidth,
+          estimatedWidth: widget.previewWidth,
           estimatedHeight: 136,
-          overlayBuilder: (ctx) => _buildPreviewCard(ctx, turn, previewWidth),
+          overlayBuilder: (ctx) =>
+              widget.previewCardBuilder(ctx, turn, widget.previewWidth),
           // Compact 10.5px pitch (4px vertical padding around a 2.5px bar =
           // 8px gap between adjacent ticks) with fixed slot height so hover
           // thickening never shifts neighboring ticks; keep 24px hit width.
           child: SizedBox(
             width: AppVisualTokens.minTargetSize,
-            height: 10.5,
+            height: ConversationMinimap._tickItemExtent,
             child: Align(
               alignment: AlignmentDirectional.centerEnd,
               child: AnimatedContainer(

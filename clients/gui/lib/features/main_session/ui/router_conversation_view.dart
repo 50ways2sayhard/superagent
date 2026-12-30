@@ -82,6 +82,11 @@ class RouterConversationView extends StatefulWidget {
   /// tests verifying timeline cache stability.
   static int debugTimelinePlanBuildCount = 0;
 
+  /// Counter incremented whenever [_RouterConversationViewState._minimapTurns]
+  /// misses its cache and recomputes [_buildMinimapTurns]. Intended for tests
+  /// verifying minimap turn cache stability.
+  static int debugMinimapTurnsBuildCount = 0;
+
   @override
   State<RouterConversationView> createState() => _RouterConversationViewState();
 }
@@ -95,6 +100,14 @@ class _RouterConversationViewState extends State<RouterConversationView> {
   Map<String, List<TicketActivity>?>? _lastRelevantActivities;
   RouterTimelinePlan? _cachedPlan;
   final Set<String> _expandedFoldIds = <String>{};
+  int _expandedFoldVersion = 0;
+  RouterTimelinePlan? _lastMinimapPlan;
+  bool? _lastMinimapQuietMode;
+  int? _lastMinimapExpandedFoldVersion;
+  List<PlanSummary>? _lastMinimapPlans;
+  Set<int>? _lastMinimapDeletedPlanIds;
+  Map<String, TicketSummary>? _lastMinimapTicketsById;
+  List<MinimapTurn>? _cachedMinimapTurns;
   int? _scheduledJumpToken;
 
   @override
@@ -291,7 +304,11 @@ class _RouterConversationViewState extends State<RouterConversationView> {
         }
       }
       if (matchingFoldId != null) {
-        setState(() => _expandedFoldIds.add(matchingFoldId!));
+        setState(() {
+          if (_expandedFoldIds.add(matchingFoldId!)) {
+            _expandedFoldVersion++;
+          }
+        });
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           final loadedJump = widget.onJumpToLoadedMessage;
@@ -310,6 +327,36 @@ class _RouterConversationViewState extends State<RouterConversationView> {
       return;
     }
     widget.onJumpToMessage(targetId);
+  }
+
+  List<MinimapTurn> _minimapTurns({
+    required RouterTimelinePlan plan,
+    required bool quietMode,
+    required List<PlanSummary>? plans,
+    required Set<int>? deletedPlanIds,
+    required Map<String, TicketSummary> ticketsById,
+    required List<RouterTimelineEntry> visibleEntries,
+  }) {
+    final cached = _cachedMinimapTurns;
+    if (cached != null &&
+        identical(_lastMinimapPlan, plan) &&
+        _lastMinimapQuietMode == quietMode &&
+        _lastMinimapExpandedFoldVersion == _expandedFoldVersion &&
+        identical(_lastMinimapPlans, plans) &&
+        identical(_lastMinimapDeletedPlanIds, deletedPlanIds) &&
+        identical(_lastMinimapTicketsById, ticketsById)) {
+      return cached;
+    }
+    RouterConversationView.debugMinimapTurnsBuildCount++;
+    _lastMinimapPlan = plan;
+    _lastMinimapQuietMode = quietMode;
+    _lastMinimapExpandedFoldVersion = _expandedFoldVersion;
+    _lastMinimapPlans = plans;
+    _lastMinimapDeletedPlanIds = deletedPlanIds;
+    _lastMinimapTicketsById = ticketsById;
+    final turns = _buildMinimapTurns(visibleEntries);
+    _cachedMinimapTurns = turns;
+    return turns;
   }
 
   List<MinimapTurn> _buildMinimapTurns(List<RouterTimelineEntry> entries) {
@@ -576,7 +623,14 @@ class _RouterConversationViewState extends State<RouterConversationView> {
       (c) => c?.state.conversationMinimapEnabled ?? false,
     );
     final minimapTurns = minimapEnabled && !needsAttentionOnly
-        ? _buildMinimapTurns(visibleEntries)
+        ? _minimapTurns(
+            plan: plan,
+            quietMode: quietMode,
+            plans: plansSlice?.plans,
+            deletedPlanIds: plansSlice?.deletedPlanIds,
+            ticketsById: ticketsById,
+            visibleEntries: visibleEntries,
+          )
         : const <MinimapTurn>[];
     final scrollController = widget.scrollControllerFor(_slotId);
     final viewportWidth = MediaQuery.sizeOf(context).width;
@@ -772,10 +826,11 @@ class _RouterConversationViewState extends State<RouterConversationView> {
       }
     }
     setState(() {
-      if (willExpand) {
-        _expandedFoldIds.add(foldId);
-      } else {
-        _expandedFoldIds.remove(foldId);
+      final changed = willExpand
+          ? _expandedFoldIds.add(foldId)
+          : _expandedFoldIds.remove(foldId);
+      if (changed) {
+        _expandedFoldVersion++;
       }
     });
   }
