@@ -5,6 +5,7 @@ import '../../../core/widgets/accessible_hover_focus_popover.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
 import '../../../core/widgets/formatting.dart';
 import '../../../core/theme/app_visual_tokens.dart';
+import '../../../core/ui_labels.dart';
 
 /// Raw chronological conversation item fed into [buildMinimapTurns].
 class MinimapRawEntry {
@@ -307,7 +308,10 @@ class _ConversationMinimapState extends State<ConversationMinimap> {
                     children: [
                       Flexible(
                         child: Text(
-                          '${turn.turnNumber} of ${turn.totalTurns}',
+                          formatConversationTurnCounter(
+                            turn.turnNumber,
+                            turn.totalTurns,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.typography.body.xs.copyWith(
