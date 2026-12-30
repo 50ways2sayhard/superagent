@@ -417,6 +417,7 @@ class FileBrowserCubit extends Cubit<FileBrowserState> {
     final repo = _repo;
     if (repo == null) return null;
     if (!force &&
+        !state.previewLoading &&
         state.selectedFilePath == path &&
         state.preview != null &&
         state.previewError == null) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/external_editor_io.dart';
@@ -679,6 +681,57 @@ void main() {
         expect(cubit.state.canEdit, isFalse);
       },
     );
+
+    test('loadPreview does not return stale preview while another file is still loading', () async {
+      final fs = buildFs();
+      final secondCompleter = Completer<FsFilePreviewView>();
+      final cubit = FileBrowserCubit(fsRepository: fs);
+      addTearDown(cubit.close);
+
+      cubit.initialize(
+        initialRoot: '/repo/app',
+        isAdmin: false,
+        localProjects: const [
+          ProjectView(name: 'app', kind: 'local', path: '/repo/app'),
+        ],
+      );
+      await pumpEventQueue();
+      await cubit.loadPreview('/repo/app/README.md');
+      expect(cubit.state.preview?.path, '/repo/app/README.md');
+
+      fs.onReadFile = (path, {maxBytes}) {
+        if (path == '/repo/app/other.txt') {
+          return secondCompleter.future;
+        }
+        return Future.value(fs.filePreviews[path]!);
+      };
+
+      // Start loading other.txt; previewLoading is now true while state.preview
+      // still holds README.md.
+      final firstLoad = cubit.loadPreview('/repo/app/other.txt');
+      expect(cubit.state.previewLoading, isTrue);
+      expect(cubit.state.selectedFilePath, '/repo/app/other.txt');
+
+      // Requesting other.txt again while still loading must NOT return
+      // README.md's stale preview.
+      final secondLoad = cubit.loadPreview('/repo/app/other.txt');
+      secondCompleter.complete(
+        const FsFilePreviewView(
+          path: '/repo/app/other.txt',
+          name: 'other.txt',
+          sizeBytes: 5,
+          mtimeMs: 2000,
+          kind: 'text',
+          encoding: 'utf8',
+          content: 'other',
+          truncated: false,
+        ),
+      );
+
+      final results = await Future.wait([firstLoad, secondLoad]);
+      expect(results[0]?.path, '/repo/app/other.txt');
+      expect(results[1]?.path, '/repo/app/other.txt');
+    });
 
     test(
       'buildLinuxRevealDbusArgs uses --print-reply and percent-encodes commas',

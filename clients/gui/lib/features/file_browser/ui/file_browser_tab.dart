@@ -94,6 +94,10 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   final ScrollController _editorScrollController = ScrollController();
   final ScrollController _gutterScrollController = ScrollController();
   String _lastSearchText = '';
+  bool _unsavedDialogOpen = false;
+  (String, int)? _pendingPreviewRequest;
+  (String, int)? _declinedPreviewRequest;
+  String? _pendingRootNavigation;
 
   void _syncGutterScroll() {
     if (!_editorScrollController.hasClients ||
@@ -160,11 +164,25 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         widget.tab.rootPath!.trim() != _cubit.state.currentDir;
     if (rootChanged && nextPreview == null) {
       final nextDir = widget.tab.rootPath!.trim();
+      if (_pendingRootNavigation == nextDir) return;
+      _pendingRootNavigation = nextDir;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _scrollRequestSeq++;
-        _mountedCodeLines.clear();
-        _navigateTo(nextDir, fromRootSelector: true);
+        if (!mounted || _pendingRootNavigation != nextDir) return;
+        unawaited(
+          _navigateTo(
+            nextDir,
+            fromRootSelector: true,
+            onConfirmed: () {
+              _scrollRequestSeq++;
+              _mountedCodeLines.clear();
+            },
+            onDeclined: _syncTabMeta,
+          ).whenComplete(() {
+            if (_pendingRootNavigation == nextDir) {
+              _pendingRootNavigation = null;
+            }
+          }),
+        );
       });
       return;
     }
@@ -172,21 +190,53 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
     if (nextPreview != null &&
         nextPreview.isNotEmpty &&
         (nextPreview != currentSelected || seqChanged)) {
-      if (_cubit.state.narrowViewingSearch) {
-        _cubit.exitNarrowSearch();
-      }
-      if (widget.tab.highlightStartLine != null && _markdownRendered) {
-        setState(() => _markdownRendered = false);
+      final request = (nextPreview, widget.tab.openSeq);
+      if (request == _pendingPreviewRequest ||
+          request == _declinedPreviewRequest) {
+        return;
       }
       if (nextPreview != currentSelected) {
+        void applyPreviewSideEffects() {
+          if (_cubit.state.narrowViewingSearch) {
+            _cubit.exitNarrowSearch();
+          }
+          if (widget.tab.highlightStartLine != null && _markdownRendered) {
+            setState(() => _markdownRendered = false);
+          }
+        }
+
         if (_cubit.state.isDirty) {
+          _pendingPreviewRequest = request;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _openPreview(nextPreview);
+            if (!mounted || _pendingPreviewRequest != request) return;
+            unawaited(
+              _openPreview(
+                nextPreview,
+                onConfirmed: applyPreviewSideEffects,
+                onDeclined: () {
+                  _declinedPreviewRequest = request;
+                  _syncTabMeta();
+                },
+              ).whenComplete(() {
+                if (_pendingPreviewRequest == request) {
+                  _pendingPreviewRequest = null;
+                }
+              }),
+            );
           });
         } else {
-          _openPreview(nextPreview);
+          _declinedPreviewRequest = null;
+          unawaited(
+            _openPreview(nextPreview, onConfirmed: applyPreviewSideEffects),
+          );
         }
       } else {
+        if (_cubit.state.narrowViewingSearch) {
+          _cubit.exitNarrowSearch();
+        }
+        if (widget.tab.highlightStartLine != null && _markdownRendered) {
+          setState(() => _markdownRendered = false);
+        }
         _scheduleScrollToHighlight();
       }
     }
@@ -330,40 +380,56 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
 
   // ---------- cubit delegation helpers ----------
 
-  Future<void> _confirmUnsavedAction(FutureOr<void> Function() action) async {
+  Future<bool> _confirmUnsavedAction(FutureOr<void> Function() action) async {
     if (!_cubit.state.isDirty) {
       await action();
-      return;
+      return true;
     }
-    final choice = await showFDialog<_UnsavedChoice>(
-      context: context,
-      barrierDismissible: true,
-      builder: (dialogContext, _, animation) => FDialog(
-        animation: animation,
-        constraints: responsiveDialogConstraints(
-          dialogContext,
-          minWidth: 320,
-          maxWidth: 440,
-          maxHeight: 420,
+    if (_unsavedDialogOpen) return false;
+    _unsavedDialogOpen = true;
+    _UnsavedChoice? choice;
+    try {
+      choice = await showFDialog<_UnsavedChoice>(
+        context: context,
+        barrierDismissible: true,
+        builder: (dialogContext, _, animation) => FDialog(
+          animation: animation,
+          constraints: responsiveDialogConstraints(
+            dialogContext,
+            minWidth: 320,
+            maxWidth: 440,
+            maxHeight: 420,
+          ),
+          builder: (_, _) => _UnsavedChangesDialogBody(
+            fileName: _basename(_cubit.state.selectedFilePath ?? ''),
+          ),
         ),
-        builder: (_, _) => _UnsavedChangesDialogBody(
-          fileName: _basename(_cubit.state.selectedFilePath ?? ''),
-        ),
-      ),
-    );
-    if (!mounted || choice == null || choice == _UnsavedChoice.cancel) return;
+      );
+    } finally {
+      _unsavedDialogOpen = false;
+    }
+    if (!mounted || choice == null || choice == _UnsavedChoice.cancel) {
+      return false;
+    }
     if (choice == _UnsavedChoice.save) {
       final saved = await _cubit.saveDraft();
-      if (!saved || !mounted) return;
+      if (!saved || !mounted) return false;
     } else if (choice == _UnsavedChoice.discard) {
       _cubit.cancelEdit();
     }
     await action();
+    return true;
   }
 
-  void _openPreview(String path, {bool force = false}) {
+  Future<void> _openPreview(
+    String path, {
+    bool force = false,
+    VoidCallback? onConfirmed,
+    VoidCallback? onDeclined,
+  }) async {
     final state = _cubit.state;
     if (!force &&
+        !state.previewLoading &&
         state.selectedFilePath == path &&
         state.preview != null &&
         state.previewError == null) {
@@ -372,13 +438,15 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
       }
       return;
     }
-    unawaited(
-      _confirmUnsavedAction(() async {
-        _scrollRequestSeq++;
-        _mountedCodeLines.clear();
-        await _cubit.loadPreview(path, force: force);
-      }),
-    );
+    final confirmed = await _confirmUnsavedAction(() async {
+      onConfirmed?.call();
+      _scrollRequestSeq++;
+      _mountedCodeLines.clear();
+      await _cubit.loadPreview(path, force: force);
+    });
+    if (!confirmed && mounted) {
+      onDeclined?.call();
+    }
   }
 
   void _closePreview() {
@@ -438,7 +506,12 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
   ProjectView? _projectForPath(String path) =>
       FileBrowserCubit.projectForPath(path, _localProjects);
 
-  void _navigateTo(String dir, {bool fromRootSelector = false}) {
+  Future<void> _navigateTo(
+    String dir, {
+    bool fromRootSelector = false,
+    VoidCallback? onConfirmed,
+    VoidCallback? onDeclined,
+  }) async {
     if (!fromRootSelector &&
         !FileBrowserCubit.isPathWithinBoundary(
           dir,
@@ -446,16 +519,18 @@ class _FileBrowserTabState extends State<FileBrowserTab> {
         )) {
       return;
     }
-    unawaited(
-      _confirmUnsavedAction(() {
-        _clearSearchField();
-        _cubit.navigateTo(
-          dir,
-          fromRootSelector: fromRootSelector,
-          localProjects: _localProjects,
-        );
-      }),
-    );
+    final confirmed = await _confirmUnsavedAction(() {
+      onConfirmed?.call();
+      _clearSearchField();
+      _cubit.navigateTo(
+        dir,
+        fromRootSelector: fromRootSelector,
+        localProjects: _localProjects,
+      );
+    });
+    if (!confirmed && mounted) {
+      onDeclined?.call();
+    }
   }
 
   void _syncTabMeta() {

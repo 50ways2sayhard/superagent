@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 bool get isExternalEditorSupported =>
@@ -31,10 +32,15 @@ Future<bool> _tryRun(
   List<String> arguments, {
   Duration timeout = const Duration(seconds: 3),
 }) async {
+  Process? process;
   try {
-    final result = await Process.run(executable, arguments).timeout(timeout);
-    return result.exitCode == 0;
+    process = await Process.start(executable, arguments);
+    unawaited(process.stdout.drain<void>());
+    unawaited(process.stderr.drain<void>());
+    final exitCode = await process.exitCode.timeout(timeout);
+    return exitCode == 0;
   } catch (_) {
+    process?.kill();
     return false;
   }
 }

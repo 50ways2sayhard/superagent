@@ -61,6 +61,7 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
 
   final List<({String? path, bool showHidden})> listFsEntriesCalls = [];
   final List<({String path, int? maxBytes})> readFileCalls = [];
+  Future<FsFilePreviewView> Function(String path, {int? maxBytes})? onReadFile;
   final List<({String path, String content, int expectedMtimeMs, bool force})>
   writeFileCalls = [];
   Future<FsFileWriteResultView> Function(
@@ -137,6 +138,9 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
   }) async {
     readFileCalls.add((path: path, maxBytes: maxBytes));
     if (nextError != null) throw nextError!;
+    if (onReadFile != null) {
+      return onReadFile!(path, maxBytes: maxBytes);
+    }
     final found = filePreviews[path];
     if (found == null) {
       throw const SuperAgentApiException(404, 'file not found');

@@ -656,7 +656,7 @@ void main() {
   );
 
   testWidgets(
-    'file-tree context menu invokes ExternalEditorPort on loopback Hub and hides on remote Hub',
+    'file-tree context menu invokes ExternalEditorPort on loopback Hub',
     (tester) async {
       final transport = buildTransport();
       final editor = _RecordingExternalEditor();
@@ -699,8 +699,15 @@ void main() {
         '/repo/app/README.md',
         '/repo/app/notes.txt',
       ]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
-      // On a remote (non-loopback) Hub, external editor / reveal actions are hidden.
+  testWidgets(
+    'external editor and reveal actions are hidden on remote (non-loopback) Hub',
+    (tester) async {
+      final transport = buildTransport();
+      final editor = _RecordingExternalEditor();
       await pumpFileBrowser(
         tester,
         transport: transport,
@@ -731,6 +738,146 @@ void main() {
       );
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'declining didUpdateWidget preview switch keeps edit undisturbed and does not re-prompt on rebuild',
+    (tester) async {
+      tester.view.physicalSize = const Size(760, 720);
+      tester.view.devicePixelRatio = 1.0;
+
+      final transport = buildTransport();
+      final editor = _RecordingExternalEditor();
+      final connBloc = ConnectionBloc(
+        clientFactory: ({required baseUrl, required token}) => transport,
+      );
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        connBloc.close();
+      });
+
+      final connectedFuture = connBloc.stream.firstWhere(
+        (s) => s.phase == HubConnectionPhase.connected,
+      );
+      connBloc.add(
+        const ConnectionRequested(
+          hubUrl: 'http://127.0.0.1:7788',
+          token: 'alice-token',
+        ),
+      );
+      await tester.runAsync(() => connectedFuture);
+
+      final fTheme = systemCjkLightDesktopTheme;
+      const govState = GovernanceState(projects: projects);
+      const layoutState = ShellLayoutState();
+
+      Widget buildHost(RightPanelTab tab, int rebuildTick) {
+        return BlocProvider<ConnectionBloc>.value(
+          value: connBloc,
+          child: MaterialApp(
+            theme: buildAppMaterialTheme(fTheme),
+            home: FTheme(
+              data: fTheme,
+              child: Scaffold(
+                body: BlocBuilder<ConnectionBloc, HubConnectionState>(
+                  builder: (context, conn) => Column(
+                    children: [
+                      Text('tick:$rebuildTick'),
+                      Expanded(
+                        child: FileBrowserTab(
+                          tab: tab,
+                          layout: layoutState,
+                          conn: conn,
+                          gov: govState,
+                          externalEditor: editor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      const initialTab = RightPanelTab(
+        id: 'files-1',
+        kind: RightPanelTabKind.files,
+        rootPath: projectPath,
+        previewFilePath: '/repo/app/README.md',
+        openSeq: 1,
+      );
+
+      await tester.pumpWidget(buildHost(initialTab, 0));
+      await tester.pumpAndSettle();
+
+      // Enter edit mode and dirty README.md.
+      await tester.tap(find.byKey(const Key('shell.fileBrowser.editButton')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+        'unsaved readme edit\n',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedBadge')),
+        findsOneWidget,
+      );
+
+      // External update requests switching preview to notes.txt.
+      const nextTab = RightPanelTab(
+        id: 'files-1',
+        kind: RightPanelTabKind.files,
+        rootPath: projectPath,
+        previewFilePath: '/repo/app/notes.txt',
+        highlightStartLine: 1,
+        openSeq: 2,
+      );
+      await tester.pumpWidget(buildHost(nextTab, 1));
+      await tester.pumpAndSettle();
+
+      // Unsaved-changes dialog appears once.
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedDialog')),
+        findsOneWidget,
+      );
+
+      // Rebuild while dialog is open must not stack another dialog.
+      await tester.pumpWidget(buildHost(nextTab, 2));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedDialog')),
+        findsOneWidget,
+      );
+
+      // Decline with "继续编辑".
+      await tester.tap(
+        find.byKey(const Key('shell.fileBrowser.unsavedDialog.cancel')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedDialog')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedBadge')),
+        findsOneWidget,
+      );
+
+      // Subsequent rebuild with the same mismatched tab must not re-open dialog.
+      await tester.pumpWidget(buildHost(nextTab, 3));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('shell.fileBrowser.unsavedDialog')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('shell.fileBrowser.codeEditor')),
+        findsOneWidget,
+      );
+    },
   );
 
   testWidgets('editor line-number gutter syncs scroll with editor content', (
