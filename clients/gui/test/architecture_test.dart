@@ -587,4 +587,75 @@ void main() {
       reason: 'Provide a native Forui label:/semanticsLabel: or wrap the control in Semantics(label: ...) so assistive technology can identify every form control (WCAG 2.2 SC 4.1.2 / 3.3.2).',
     );
   });
+
+  test('FDialog( calls in lib/ never pass a raw BoxConstraints(minWidth: ...) (use responsiveDialogConstraints)', () {
+    final fDialogRe = RegExp(r'\bFDialog\s*\(');
+    final rawConstraintsRe = RegExp(
+      r'\bconstraints\s*:\s*(?:const\s+)?BoxConstraints\s*\(',
+    );
+    final minWidthRe = RegExp(r'\bminWidth\s*:');
+    final violations = <String>[];
+
+    String stripLineComments(String source) {
+      return source
+          .split('\n')
+          .map((l) => l.trimLeft().startsWith('//') ? '' : l)
+          .join('\n');
+    }
+
+    int findMatchingParen(String s, int openIndex) {
+      var depth = 0;
+      for (var i = openIndex; i < s.length; i++) {
+        final ch = s[i];
+        if (ch == '(') {
+          depth++;
+        } else if (ch == ')') {
+          depth--;
+          if (depth == 0) return i;
+        }
+      }
+      return s.length - 1;
+    }
+
+    int lineOfOffset(String s, int offset) =>
+        '\n'.allMatches(s.substring(0, offset)).length + 1;
+
+    bool isTopLevelInArgs(String args, int offset) {
+      var depth = 0;
+      for (var i = 0; i < offset; i++) {
+        final ch = args[i];
+        if (ch == '(' || ch == '[' || ch == '{') {
+          depth++;
+        } else if (ch == ')' || ch == ']' || ch == '}') {
+          depth--;
+        }
+      }
+      return depth == 0;
+    }
+
+    for (final file in _dartFiles(_libDir)) {
+      final rel = _relToLib(file.path);
+      final cleaned = stripLineComments(file.readAsStringSync());
+      for (final m in fDialogRe.allMatches(cleaned)) {
+        final openParen = m.end - 1;
+        final closeParen = findMatchingParen(cleaned, openParen);
+        final args = cleaned.substring(openParen + 1, closeParen);
+        for (final cm in rawConstraintsRe.allMatches(args)) {
+          if (!isTopLevelInArgs(args, cm.start)) continue;
+          final bcOpen = cm.end - 1;
+          final bcClose = findMatchingParen(args, bcOpen);
+          final bcArgs = args.substring(bcOpen + 1, bcClose);
+          if (minWidthRe.hasMatch(bcArgs)) {
+            violations.add('$rel:${lineOfOffset(cleaned, m.start)}');
+          }
+        }
+      }
+    }
+
+    expect(
+      violations,
+      isEmpty,
+      reason: 'Use responsiveDialogConstraints(...) from lib/core/widgets/layout_primitives.dart instead of raw BoxConstraints(minWidth: ...) on FDialog so modals reflow cleanly at 320px width (WCAG 2.2 SC 1.4.10).',
+    );
+  });
 }

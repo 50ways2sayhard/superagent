@@ -7,6 +7,7 @@ import '../../../core/widgets/action_feedback.dart';
 import '../../../core/widgets/app_icon_button.dart';
 import '../../../core/widgets/app_tooltip.dart';
 import '../../../core/widgets/focusable_interactive_control.dart';
+import '../../../core/widgets/layout_primitives.dart';
 
 /// Contextual PR & Checks action bar rendered inside `GitDiffTab` below the
 /// main toolbar, matching the approved Stitch review panel layout.
@@ -590,7 +591,12 @@ Future<CommitAndPushInput?> showCommitAndPushDialog(
     builder: (dialogCtx, style, animation) => FDialog(
       style: style,
       animation: animation,
-      constraints: const BoxConstraints(minWidth: 360, maxWidth: 460),
+      constraints: responsiveDialogConstraints(
+        dialogCtx,
+        minWidth: 360,
+        maxWidth: 460,
+        maxHeight: 620,
+      ),
       builder: (_, _) => _CommitAndPushDialogBody(
         branch: branch,
         uncommittedCount: uncommittedCount,
@@ -686,8 +692,10 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
             ),
           ),
           const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               FButton(
                 variant: FButtonVariant.outline,
@@ -696,7 +704,6 @@ class _CommitAndPushDialogBodyState extends State<_CommitAndPushDialogBody> {
                 onPress: () => Navigator.of(context).pop(),
                 child: const Text('取消'),
               ),
-              const SizedBox(width: 8),
               FButton(
                 key: const Key('shell.gitDiff.confirmCommitButton'),
                 size: FButtonSizeVariant.xs,
@@ -762,7 +769,12 @@ Future<CreatePrInput?> showCreatePrDialog(
     builder: (dialogCtx, style, animation) => FDialog(
       style: style,
       animation: animation,
-      constraints: const BoxConstraints(minWidth: 380, maxWidth: 480),
+      constraints: responsiveDialogConstraints(
+        dialogCtx,
+        minWidth: 380,
+        maxWidth: 480,
+        maxHeight: 680,
+      ),
       builder: (_, _) =>
           _CreatePrDialogBody(branch: branch, defaultBaseRef: defaultBaseRef),
     ),
@@ -845,8 +857,10 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
             label: Text('创建为草稿 PR', style: theme.typography.body.xs),
           ),
           const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               FButton(
                 variant: FButtonVariant.outline,
@@ -855,7 +869,6 @@ class _CreatePrDialogBodyState extends State<_CreatePrDialogBody> {
                 onPress: () => Navigator.of(context).pop(),
                 child: const Text('取消'),
               ),
-              const SizedBox(width: 8),
               FButton(
                 key: const Key('shell.gitDiff.confirmCreatePrButton'),
                 size: FButtonSizeVariant.xs,
@@ -897,7 +910,12 @@ Future<MergePrInput?> showMergePrConfirmDialog(
         return FDialog(
           style: style,
           animation: animation,
-          constraints: const BoxConstraints(minWidth: 360, maxWidth: 440),
+          constraints: responsiveDialogConstraints(
+            dialogCtx,
+            minWidth: 360,
+            maxWidth: 440,
+            maxHeight: 620,
+          ),
           builder: (_, _) => SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -951,6 +969,7 @@ Future<MergePrInput?> showMergePrConfirmDialog(
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
+                  runSpacing: 6,
                   children: [
                     for (final m in const ['squash', 'merge', 'rebase'])
                       FButton(
@@ -971,8 +990,10 @@ Future<MergePrInput?> showMergePrConfirmDialog(
                   label: Text('合并后删除源分支', style: theme.typography.body.xs),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     FButton(
                       variant: FButtonVariant.outline,
@@ -981,7 +1002,6 @@ Future<MergePrInput?> showMergePrConfirmDialog(
                       onPress: () => Navigator.of(dialogCtx).pop(),
                       child: const Text('取消'),
                     ),
-                    const SizedBox(width: 8),
                     FButton(
                       key: const Key('shell.gitDiff.confirmMergePrButton'),
                       size: FButtonSizeVariant.xs,
