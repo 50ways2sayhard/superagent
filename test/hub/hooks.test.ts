@@ -23,8 +23,11 @@ import { openStore, tx } from '../../src/hub/store/db.ts'
 import { getPlanDetail, PLAN_STATUS_CODE } from '../../src/hub/orchestration/plans/plans.ts'
 import { EFFECT_PRIORITY, insertEffect } from '../../src/hub/repos/effects.ts'
 import {
+  getHookRunById,
   getHookRunCwdById,
   insertHookRun,
+  listHookRuns,
+  stripHookRunRecord,
   upsertPlanHook,
   upsertPlanTarget,
 } from '../../src/hub/repos/hooks.ts'
@@ -2677,5 +2680,325 @@ test('hooks/test scrubs CODEX_API_KEY, truncates >32 KiB UTF-8 output without wr
     else process.env.CODEX_API_KEY = prevCodex
     await srv.close()
     await hub.close?.()
+  }
+})
+
+test('listHookRuns projects view columns, uses composite *_created_id indexes without temp B-tree, and migrates legacy indexes', () => {
+  const dir = tempDir('hooks-indexes-')
+  const dbPath = join(dir, 'hub.db')
+
+  // Seed legacy database state with old hook_run indexes, then reopen via openStore to verify migration.
+  const seedDb = openStore(dbPath)
+  try {
+    seedDb.exec('DROP INDEX IF EXISTS hook_run_created_id')
+    seedDb.exec('DROP INDEX IF EXISTS hook_run_plan_created_id')
+    seedDb.exec('DROP INDEX IF EXISTS hook_run_hook_created_id')
+    seedDb.exec('DROP INDEX IF EXISTS hook_run_project_created_id')
+    seedDb.exec('DROP INDEX IF EXISTS hook_run_status_created_id')
+    seedDb.exec('CREATE INDEX hook_run_plan ON hook_run (plan_id, created_at DESC)')
+    seedDb.exec('CREATE INDEX hook_run_hook ON hook_run (hook_id, created_at DESC)')
+    seedDb.exec('CREATE INDEX hook_run_created ON hook_run (created_at DESC)')
+  } finally {
+    seedDb.close()
+  }
+
+  const db = openStore(dbPath)
+  try {
+    const indexNames = new Set(
+      (
+        db
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'hook_run'")
+          .all() as { name: string }[]
+      ).map((r) => r.name),
+    )
+    for (const legacy of ['hook_run_plan', 'hook_run_hook', 'hook_run_created']) {
+      assert.equal(indexNames.has(legacy), false, `expected legacy index ${legacy} to be dropped`)
+    }
+    for (const composite of [
+      'hook_run_created_id',
+      'hook_run_plan_created_id',
+      'hook_run_hook_created_id',
+      'hook_run_project_created_id',
+      'hook_run_status_created_id',
+    ]) {
+      assert.equal(
+        indexNames.has(composite),
+        true,
+        `expected composite index ${composite} to exist`,
+      )
+    }
+
+    const plan1 = insertPlan(db, {
+      sessionId: 'plan_sess_hook_idx_1',
+      slug: 'plan-alpha',
+      title: 'Plan Alpha',
+      summary: 'Alpha',
+      bodyMarkdown: '',
+      status: PLAN_STATUS_CODE.completed,
+      projectId: 'prj_alpha',
+      projectName: 'alpha',
+      authorRole: null,
+      orchestratorRoleId: null,
+      orchestratorRole: null,
+      planningTicketId: null,
+      initiator: 'alice',
+      syncToProjectFile: false,
+      createdAt: 1_700_000_000_001,
+      updatedAt: 1_700_000_000_001,
+    })
+    const plan2 = insertPlan(db, {
+      sessionId: 'plan_sess_hook_idx_2',
+      slug: 'plan-beta',
+      title: 'Plan Beta',
+      summary: 'Beta',
+      bodyMarkdown: '',
+      status: PLAN_STATUS_CODE.completed,
+      projectId: 'prj_beta',
+      projectName: 'beta',
+      authorRole: null,
+      orchestratorRoleId: null,
+      orchestratorRole: null,
+      planningTicketId: null,
+      initiator: 'bob',
+      syncToProjectFile: false,
+      createdAt: 1_700_000_000_002,
+      updatedAt: 1_700_000_000_002,
+    })
+
+    const sampleContext = (runId: string, planId: number): HookContextPayload => ({
+      hookId: 'hook-a',
+      hookName: 'Hook A',
+      runId,
+      event: 'plan.completed',
+      triggeredAt: 1_700_000_000_000,
+      triggeredBy: 'alice',
+      plan: {
+        id: planId,
+        slug: planId === plan1 ? 'plan-alpha' : 'plan-beta',
+        title: 'Plan',
+        status: 'completed',
+        initiator: planId === plan1 ? 'alice' : 'bob',
+      },
+      project: { id: 'prj_alpha', name: 'alpha', kind: 'local', dir: '/tmp/alpha' },
+      tickets: [],
+      targets: [],
+      vars: { env: 'test' },
+    })
+
+    // Seed rows including tied created_at timestamps to exercise the id DESC tie-breaker.
+    const seededRuns: Array<{
+      id: string
+      hookId: string
+      planId: number
+      projectId: string
+      status: 'succeeded' | 'failed' | 'timed_out'
+      createdAt: number
+      artifacts?: unknown[]
+    }> = [
+      {
+        id: 'run_01',
+        hookId: 'hook-a',
+        planId: plan1,
+        projectId: 'prj_alpha',
+        status: 'succeeded',
+        createdAt: 1_700_000_010_000,
+        artifacts: [{ kind: 'report', path: '/tmp/a.txt' }],
+      },
+      {
+        id: 'run_02',
+        hookId: 'hook-a',
+        planId: plan1,
+        projectId: 'prj_alpha',
+        status: 'failed',
+        createdAt: 1_700_000_010_000,
+      },
+      {
+        id: 'run_03',
+        hookId: 'hook-b',
+        planId: plan1,
+        projectId: 'prj_alpha',
+        status: 'timed_out',
+        createdAt: 1_700_000_020_000,
+      },
+      {
+        id: 'run_04',
+        hookId: 'hook-b',
+        planId: plan2,
+        projectId: 'prj_beta',
+        status: 'succeeded',
+        createdAt: 1_700_000_020_000,
+      },
+      {
+        id: 'run_05',
+        hookId: 'hook-a',
+        planId: plan2,
+        projectId: 'prj_beta',
+        status: 'failed',
+        createdAt: 1_700_000_030_000,
+      },
+    ]
+
+    for (const r of seededRuns) {
+      insertHookRun(db, {
+        id: r.id,
+        hookId: r.hookId,
+        hookName: `Name ${r.hookId}`,
+        sourceScope: 'project',
+        event: 'plan.completed',
+        entityId: `plan-${r.planId}`,
+        planId: r.planId,
+        planSlug: r.planId === plan1 ? 'plan-alpha' : 'plan-beta',
+        projectId: r.projectId,
+        projectName: r.projectId === 'prj_alpha' ? 'alpha' : 'beta',
+        command: 'echo ok',
+        cwd: '/tmp/work',
+        timeoutMs: 5_000,
+        visibility: 'summary',
+        status: r.status,
+        summary: `summary-${r.id}`,
+        error: r.status === 'failed' ? 'boom' : null,
+        context: sampleContext(r.id, r.planId),
+        artifacts: r.artifacts,
+        triggeredBy: r.planId === plan1 ? 'alice' : 'bob',
+        createdAt: r.createdAt,
+        finishedAt: r.createdAt + 50,
+      })
+    }
+
+    const captureListQuery = (filter?: Parameters<typeof listHookRuns>[1]) => {
+      let capturedSql = ''
+      let capturedParams: unknown[] = []
+      const origPrepare = db.prepare.bind(db)
+      const proxyDb = Object.create(db) as typeof db
+      proxyDb.prepare = ((sql: string) => {
+        capturedSql = sql
+        const stmt = origPrepare(sql)
+        const origAll = stmt.all.bind(stmt)
+        stmt.all = ((...args: unknown[]) => {
+          capturedParams = args
+          return origAll(...(args as Parameters<typeof origAll>))
+        }) as typeof stmt.all
+        return stmt
+      }) as typeof db.prepare
+
+      const result = listHookRuns(proxyDb, filter)
+      const planRows = db
+        .prepare(`EXPLAIN QUERY PLAN ${capturedSql}`)
+        .all(...(capturedParams as (string | number)[])) as { detail: string }[]
+      return {
+        result,
+        sql: capturedSql,
+        planDetails: planRows.map((p) => p.detail),
+      }
+    }
+
+    const filterVariants: Array<{
+      name: string
+      filter?: Parameters<typeof listHookRuns>[1]
+      expectedIds: string[]
+      expectedIndex?: string
+      expectSearch?: boolean
+    }> = [
+      {
+        name: 'default',
+        filter: undefined,
+        expectedIds: ['run_05', 'run_04', 'run_03', 'run_02', 'run_01'],
+        expectedIndex: 'hook_run_created_id',
+        expectSearch: false,
+      },
+      {
+        name: 'planId',
+        filter: { planId: plan1 },
+        expectedIds: ['run_03', 'run_02', 'run_01'],
+        expectedIndex: 'hook_run_plan_created_id',
+        expectSearch: true,
+      },
+      {
+        name: 'hookId',
+        filter: { hookId: 'hook-a' },
+        expectedIds: ['run_05', 'run_02', 'run_01'],
+        expectedIndex: 'hook_run_hook_created_id',
+        expectSearch: true,
+      },
+      {
+        name: 'projectId',
+        filter: { projectId: 'prj_alpha' },
+        expectedIds: ['run_03', 'run_02', 'run_01'],
+        expectedIndex: 'hook_run_project_created_id',
+        expectSearch: true,
+      },
+      {
+        name: 'status',
+        filter: { status: 'failed' },
+        expectedIds: ['run_05', 'run_02'],
+        expectedIndex: 'hook_run_status_created_id',
+        expectSearch: true,
+      },
+      {
+        name: 'initiator',
+        filter: { initiator: 'alice' },
+        expectedIds: ['run_03', 'run_02', 'run_01'],
+      },
+      {
+        name: 'planId+status',
+        filter: { planId: plan1, status: 'failed' },
+        expectedIds: ['run_02'],
+      },
+      {
+        name: 'projectId+status',
+        filter: { projectId: 'prj_alpha', status: 'timed_out' },
+        expectedIds: ['run_03'],
+      },
+    ]
+
+    for (const variant of filterVariants) {
+      const { result, sql, planDetails } = captureListQuery(variant.filter)
+      const planText = planDetails.join(' | ')
+
+      assert.equal(sql.includes('hr.*'), false, `${variant.name}: must not select hr.*`)
+      assert.equal(
+        sql.includes('context_json'),
+        false,
+        `${variant.name}: must not select context_json`,
+      )
+      assert.equal(
+        planText.includes('TEMP B-TREE'),
+        false,
+        `${variant.name}: unexpected temp B-tree in query plan: ${planText}`,
+      )
+      if (variant.expectedIndex) {
+        const expectedPrefix = variant.expectSearch
+          ? `SEARCH hr USING INDEX ${variant.expectedIndex}`
+          : `SCAN hr USING INDEX ${variant.expectedIndex}`
+        assert.equal(
+          planDetails.some((d) => d.includes(expectedPrefix)),
+          true,
+          `${variant.name}: expected "${expectedPrefix}" in query plan: ${planText}`,
+        )
+      }
+
+      // Verify exact parity (row membership, ordering, and every field) with baseline getHookRunById + stripHookRunRecord.
+      const expected = variant.expectedIds.map((id) => {
+        const full = getHookRunById(db, id)
+        assert.ok(full, `expected getHookRunById(${id}) to exist`)
+        return stripHookRunRecord(full)
+      })
+      assert.deepStrictEqual(result, expected, `${variant.name}: output mismatch vs baseline`)
+    }
+
+    // Verify getHookRunById still reads and parses context_json intact.
+    const fullRun = getHookRunById(db, 'run_01')
+    assert.ok(fullRun?.context)
+    assert.equal(fullRun.context.runId, 'run_01')
+    assert.deepStrictEqual(fullRun.context.vars, { env: 'test' })
+
+    // Corrupt context_json directly in SQLite and verify listHookRuns still succeeds without parsing it.
+    db.prepare("UPDATE hook_run SET context_json = '{malformed-json' WHERE id = ?").run('run_05')
+    const afterCorrupt = listHookRuns(db, { limit: 1 })
+    assert.equal(afterCorrupt.length, 1)
+    assert.equal(afterCorrupt[0].id, 'run_05')
+    assert.equal('context' in afterCorrupt[0], false)
+  } finally {
+    db.close()
   }
 })

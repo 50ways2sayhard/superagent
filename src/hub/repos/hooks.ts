@@ -281,9 +281,76 @@ interface HookRunDbRow {
   finished_at: number | null
 }
 
+type HookRunViewDbRow = Omit<HookRunDbRow, 'context_json'>
+
+const HOOK_RUN_VIEW_COLUMNS = [
+  'hr.id',
+  'hr.hook_id',
+  'hr.hook_name',
+  'hr.source_scope',
+  'hr.event',
+  'hr.entity_type',
+  'hr.entity_id',
+  'hr.plan_id',
+  'hr.plan_slug',
+  'hr.project_id',
+  'hr.project_name',
+  'hr.command',
+  'hr.cwd',
+  'hr.timeout_ms',
+  'hr.visibility',
+  'hr.status',
+  'hr.exit_code',
+  'hr.duration_ms',
+  'hr.summary',
+  'hr.error',
+  'hr.log_path',
+  'hr.context_path',
+  'hr.artifacts_json',
+  'hr.triggered_by',
+  'hr.retry_of_run_id',
+  'hr.created_at',
+  'hr.started_at',
+  'hr.finished_at',
+].join(', ')
+
 export interface HookRunRecord extends HookRunView {
   cwd: string
   context?: HookContextPayload
+}
+
+function mapHookRunViewRow(r: HookRunViewDbRow): HookRunView {
+  const artifacts = r.artifacts_json ? parseJsonObject<unknown[]>(r.artifacts_json, []) : undefined
+  return {
+    id: r.id,
+    hookId: r.hook_id,
+    hookName: r.hook_name,
+    sourceScope: r.source_scope,
+    event: r.event,
+    entityType: r.entity_type,
+    entityId: r.entity_id,
+    ...(r.plan_id !== null ? { planId: r.plan_id } : {}),
+    ...(r.plan_slug ? { planSlug: r.plan_slug } : {}),
+    ...(r.project_id ? { projectId: r.project_id } : {}),
+    ...(r.project_name ? { project: r.project_name } : {}),
+    command: r.command,
+    cwd: r.cwd,
+    timeoutMs: r.timeout_ms,
+    visibility: r.visibility,
+    status: r.status,
+    ...(r.exit_code !== null ? { exitCode: r.exit_code } : {}),
+    ...(r.duration_ms !== null ? { durationMs: r.duration_ms } : {}),
+    ...(r.summary ? { summary: r.summary } : {}),
+    ...(r.error ? { error: r.error } : {}),
+    ...(r.log_path ? { logPath: r.log_path } : {}),
+    ...(r.context_path ? { contextPath: r.context_path } : {}),
+    ...(artifacts?.length ? { artifacts } : {}),
+    triggeredBy: r.triggered_by,
+    ...(r.retry_of_run_id ? { retryOfRunId: r.retry_of_run_id } : {}),
+    createdAt: r.created_at,
+    ...(r.started_at !== null ? { startedAt: r.started_at } : {}),
+    ...(r.finished_at !== null ? { finishedAt: r.finished_at } : {}),
+  }
 }
 
 function mapHookRunRow(r: HookRunDbRow): HookRunRecord {
@@ -446,10 +513,10 @@ export function listHookRuns(
   params.push(limit)
   const rows = db
     .prepare(
-      `SELECT hr.* FROM hook_run hr ${join} ${where} ORDER BY hr.created_at DESC, hr.id DESC LIMIT ?`,
+      `SELECT ${HOOK_RUN_VIEW_COLUMNS} FROM hook_run hr ${join} ${where} ORDER BY hr.created_at DESC, hr.id DESC LIMIT ?`,
     )
-    .all(...params) as unknown as HookRunDbRow[]
-  return rows.map((r) => stripHookRunRecord(mapHookRunRow(r)))
+    .all(...params) as unknown as HookRunViewDbRow[]
+  return rows.map(mapHookRunViewRow)
 }
 
 export function markHookRunRunning(db: Db, id: string, startedAt: number): boolean {
