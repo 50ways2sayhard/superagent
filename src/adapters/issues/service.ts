@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import type { ProjectConfig } from '../../config/defaults.ts'
 import { gitRepoSlug } from '../../config/projects.ts'
 import {
+  isValidExternalIssueUrl,
   normalizeGithubRepoSlug,
   normalizeLinearTeamKey,
   parseIssueReferenceString,
@@ -49,6 +50,7 @@ export interface GetExternalIssueInput {
   source?: ExternalIssueProvider
   project?: string
   refresh?: boolean
+  allowUnbound?: boolean
 }
 
 export interface ExternalIssuesService {
@@ -66,7 +68,30 @@ const DEFAULT_CACHE_TTL_MS = 30_000
 const DEFAULT_TIMEOUT_MS = 12_000
 const DEFAULT_LIMIT = 30
 const MAX_LIMIT = 100
+const MAX_LIST_CACHE_ENTRIES = 64
+const MAX_DETAIL_CACHE_ENTRIES = 128
 const LINEAR_GRAPHQL_URL = 'https://api.linear.app/graphql'
+
+function setBoundedCache<V extends { expiresAt: number }>(
+  cache: Map<string, V>,
+  key: string,
+  value: V,
+  maxEntries: number,
+  nowMs: number,
+): void {
+  if (cache.has(key)) cache.delete(key)
+  if (cache.size >= maxEntries) {
+    for (const [k, entry] of cache) {
+      if (entry.expiresAt <= nowMs) cache.delete(k)
+    }
+  }
+  while (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value
+    if (oldestKey === undefined) break
+    cache.delete(oldestKey)
+  }
+  cache.set(key, value)
+}
 
 function defaultExec(cmd: string, args: string[], timeoutMs: number): Promise<ExecResult> {
   return new Promise((resolve) => {
@@ -142,9 +167,10 @@ function parseGithubIssueRecord(
   if (!Number.isSafeInteger(num) || num <= 0) return null
   const title = typeof obj.title === 'string' ? obj.title.trim() : ''
   if (!title) return null
+  const candidateUrl = typeof obj.url === 'string' ? obj.url.trim() : ''
   const url =
-    typeof obj.url === 'string' && obj.url.trim()
-      ? obj.url.trim()
+    candidateUrl && isValidExternalIssueUrl('github', candidateUrl)
+      ? candidateUrl
       : `https://github.com/${repo}/issues/${num}`
   const body = typeof obj.body === 'string' ? obj.body : ''
   const state = typeof obj.state === 'string' && obj.state.trim() ? obj.state.trim() : 'OPEN'
@@ -208,7 +234,7 @@ function parseLinearIssueNode(node: Record<string, unknown>): ExternalIssueItem 
   const identifier = typeof node.identifier === 'string' ? node.identifier.trim().toUpperCase() : ''
   const title = typeof node.title === 'string' ? node.title.trim() : ''
   const url = typeof node.url === 'string' ? node.url.trim() : ''
-  if (!identifier || !title || !url) return null
+  if (!identifier || !title || !isValidExternalIssueUrl('linear', url)) return null
   const body = typeof node.description === 'string' ? node.description : ''
   const stateObj = node.state as { name?: unknown } | null | undefined
   const state =
@@ -380,7 +406,7 @@ export function createExternalIssuesService(
         GH_ISSUE_JSON_FIELDS,
       ]
       if (query) {
-        args.push('--search', query)
+        args.push(`--search=${query}`)
       }
       const res = await exec('gh', args, timeoutMs)
       if (res.enoent) {
@@ -457,11 +483,21 @@ export function createExternalIssuesService(
         },
       }
     }
+    if (teamKeys.length === 0) {
+      return {
+        issues: [],
+        status: {
+          provider: 'linear',
+          available: true,
+          authenticated: true,
+          notice:
+            'No Linear team key bound to the selected project(s). Bind a Linear team key in Settings → Projects.',
+        },
+      }
+    }
     const filter: Record<string, unknown> = {
       state: { type: { nin: ['completed', 'canceled'] } },
-    }
-    if (teamKeys.length > 0) {
-      filter.team = { key: { in: teamKeys } }
+      team: { key: { in: teamKeys } },
     }
     if (query) {
       filter.or = [
@@ -615,12 +651,18 @@ export function createExternalIssuesService(
       const sliced = filtered.slice(0, limit)
 
       if (cacheTtlMs > 0) {
-        listCache.set(cacheKey, {
-          expiresAt: ts + cacheTtlMs,
-          cachedAt: ts,
-          issues: sliced,
-          providers,
-        })
+        setBoundedCache(
+          listCache,
+          cacheKey,
+          {
+            expiresAt: ts + cacheTtlMs,
+            cachedAt: ts,
+            issues: sliced,
+            providers,
+          },
+          MAX_LIST_CACHE_ENTRIES,
+          ts,
+        )
       }
 
       return {
@@ -643,15 +685,24 @@ export function createExternalIssuesService(
 
       const scopedProjects = resolveScopedProjects(input.projects, input.project)
       if (parsedRef.provider === 'github') {
-        const repo =
-          parsedRef.repo ??
-          scopedProjects.map(resolveProjectGithubRepo).find((r): r is string => Boolean(r))
+        const boundRepos = scopedProjects
+          .map(resolveProjectGithubRepo)
+          .filter((r): r is string => Boolean(r))
+        const boundRepoSet = new Set(boundRepos.map((r) => r.toLowerCase()))
+        const repo = parsedRef.repo ?? boundRepos[0]
         if (!repo) {
           return {
             ok: false,
             status: 400,
             error:
               'cannot resolve GitHub repository for issue reference; pass owner/repo#num or bind a GitHub repo to your project',
+          }
+        }
+        if (!input.allowUnbound && !boundRepoSet.has(repo.toLowerCase())) {
+          return {
+            ok: false,
+            status: 403,
+            error: `GitHub repository "${repo}" is not bound to any configured project`,
           }
         }
         const cacheKey = `github:${repo.toLowerCase()}#${parsedRef.number}`
@@ -712,7 +763,13 @@ export function createExternalIssuesService(
             return { ok: false, status: 502, error: 'Failed to parse GitHub issue response.' }
           }
           if (cacheTtlMs > 0) {
-            detailCache.set(cacheKey, { expiresAt: ts + cacheTtlMs, issue })
+            setBoundedCache(
+              detailCache,
+              cacheKey,
+              { expiresAt: ts + cacheTtlMs, issue },
+              MAX_DETAIL_CACHE_ENTRIES,
+              ts,
+            )
           }
           return { ok: true, issue: { ...issue, labels: [...issue.labels] }, fromCache: false }
         } catch {
@@ -721,6 +778,18 @@ export function createExternalIssuesService(
       }
 
       // Linear issue detail
+      const boundTeamKeys = new Set(
+        scopedProjects
+          .map((p) => normalizeLinearTeamKey(p.linearTeamKey))
+          .filter((k): k is string => Boolean(k)),
+      )
+      if (!input.allowUnbound && !boundTeamKeys.has(parsedRef.teamKey)) {
+        return {
+          ok: false,
+          status: 403,
+          error: `Linear team "${parsedRef.teamKey}" is not bound to any configured project`,
+        }
+      }
       const cacheKey = `linear:${parsedRef.identifier.toLowerCase()}`
       const ts = now()
       if (!input.refresh && cacheTtlMs > 0) {
@@ -789,8 +858,25 @@ export function createExternalIssuesService(
         if (!issue) {
           return { ok: false, status: 502, error: 'Failed to parse Linear issue response.' }
         }
+        if (
+          !input.allowUnbound &&
+          issue.teamKey &&
+          !boundTeamKeys.has(issue.teamKey.toUpperCase())
+        ) {
+          return {
+            ok: false,
+            status: 403,
+            error: `Linear team "${issue.teamKey}" is not bound to any configured project`,
+          }
+        }
         if (cacheTtlMs > 0) {
-          detailCache.set(cacheKey, { expiresAt: ts + cacheTtlMs, issue })
+          setBoundedCache(
+            detailCache,
+            cacheKey,
+            { expiresAt: ts + cacheTtlMs, issue },
+            MAX_DETAIL_CACHE_ENTRIES,
+            ts,
+          )
         }
         return { ok: true, issue: { ...issue, labels: [...issue.labels] }, fromCache: false }
       } catch (e) {

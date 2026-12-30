@@ -54,9 +54,26 @@ const LINEAR_ID_RE = /^([A-Za-z][A-Za-z0-9_-]{0,23})-(\d+)$/
 const GITHUB_FULL_REF_RE = /^([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)#(\d+)$/
 const GITHUB_SHORT_REF_RE = /^#?(\d+)$/
 const GITHUB_ISSUE_URL_RE =
-  /^https?:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/issues\/(\d+)(?:[/?#].*)?$/i
+  /^https:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/issues\/(\d+)(?:[/?#].*)?$/i
 const LINEAR_ISSUE_URL_RE =
-  /^https?:\/\/linear\.app\/[^/\s]+\/issue\/([A-Za-z][A-Za-z0-9_-]{0,23}-\d+)(?:[/?#].*)?$/i
+  /^https:\/\/linear\.app\/[^/\s]+\/issue\/([A-Za-z][A-Za-z0-9_-]{0,23}-\d+)(?:[/?#].*)?$/i
+
+export function isValidExternalIssueUrl(provider: ExternalIssueProvider, rawUrl: string): boolean {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return false
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'https:') return false
+  if (parsed.username || parsed.password) return false
+  const host = parsed.hostname.toLowerCase()
+  if (provider === 'github') return host === 'github.com'
+  if (provider === 'linear') return host === 'linear.app'
+  return false
+}
 
 export function normalizeGithubRepoSlug(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
@@ -87,7 +104,7 @@ export function parseExternalIssueRef(raw: unknown): ExternalIssueRef | undefine
   const identifier = typeof obj.identifier === 'string' ? obj.identifier.trim() : ''
   const url = typeof obj.url === 'string' ? obj.url.trim() : ''
   if (!identifier || !url) return undefined
-  if (!/^https?:\/\//i.test(url)) return undefined
+  if (!isValidExternalIssueUrl(providerRaw, url)) return undefined
   const title =
     typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim().slice(0, 300) : undefined
   return {

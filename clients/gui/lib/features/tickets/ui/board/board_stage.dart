@@ -1168,7 +1168,7 @@ class _BoardStageState extends State<BoardStage> {
                             _BoardActionPill(
                               key: const Key('shell.board.importIssueButton'),
                               icon: FLucideIcons.inbox,
-                              label: 'Import Issue',
+                              label: '导入 Issue',
                               active: externalIssuesOpen,
                               onTap: () => context
                                   .read<ShellLayoutCubit>()

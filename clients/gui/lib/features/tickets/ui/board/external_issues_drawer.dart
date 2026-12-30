@@ -56,6 +56,7 @@ class _ExternalIssuesDrawerOverlayState
     super.initState();
     final cubit = context.read<ExternalIssuesCubit>();
     _searchController.text = cubit.state.searchQuery;
+    _syncLaunchDefaultsForIssue(cubit.state.selectedIssue);
     if (!cubit.state.hasLoadedOnce && !cubit.state.loading) {
       unawaited(cubit.loadIssues());
     }
@@ -89,19 +90,23 @@ class _ExternalIssuesDrawerOverlayState
     if (_lastMatchedIssueKey == issue.uniqueKey) return;
     _lastMatchedIssueKey = issue.uniqueKey;
 
+    final targetRepo = issue.repo?.toLowerCase();
+    final targetTeam = issue.teamKey?.toUpperCase();
     String? matchedProject;
     for (final p in widget.gov.projects) {
+      final projRepo = p.githubRepo;
       if (issue.isGithub &&
-          issue.repo != null &&
-          p.githubRepo != null &&
-          p.githubRepo!.toLowerCase() == issue.repo!.toLowerCase()) {
+          targetRepo != null &&
+          projRepo != null &&
+          projRepo.toLowerCase() == targetRepo) {
         matchedProject = p.name;
         break;
       }
+      final projTeam = p.linearTeamKey;
       if (issue.isLinear &&
-          issue.teamKey != null &&
-          p.linearTeamKey != null &&
-          p.linearTeamKey!.toUpperCase() == issue.teamKey!.toUpperCase()) {
+          targetTeam != null &&
+          projTeam != null &&
+          projTeam.toUpperCase() == targetTeam) {
         matchedProject = p.name;
         break;
       }
@@ -161,8 +166,9 @@ class _ExternalIssuesDrawerOverlayState
     }
   }
 
-  Future<void> _openExternalUrl(String rawUrl) async {
-    final uri = Uri.tryParse(rawUrl);
+  Future<void> _openExternalUrl(String rawUrl, {String? provider}) async {
+    if (!isAllowedExternalIssueUrl(rawUrl, provider: provider)) return;
+    final uri = Uri.tryParse(rawUrl.trim());
     if (uri == null) return;
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -232,10 +238,22 @@ class _ExternalIssuesDrawerOverlayState
                         ),
                       ),
                       child:
-                          BlocBuilder<ExternalIssuesCubit, ExternalIssuesState>(
+                          BlocConsumer<
+                            ExternalIssuesCubit,
+                            ExternalIssuesState
+                          >(
+                            listenWhen: (prev, curr) =>
+                                prev.selectedIssue?.uniqueKey !=
+                                curr.selectedIssue?.uniqueKey,
+                            listener: (context, state) {
+                              setState(
+                                () => _syncLaunchDefaultsForIssue(
+                                  state.selectedIssue,
+                                ),
+                              );
+                            },
                             builder: (context, state) {
                               final selected = state.selectedIssue;
-                              _syncLaunchDefaultsForIssue(selected);
 
                               return Column(
                                 children: [
@@ -317,8 +335,12 @@ class _ExternalIssuesDrawerOverlayState
                                                       setState(
                                                         () => _selectedRole = v,
                                                       ),
-                                                  onOpenExternalUrl:
-                                                      _openExternalUrl,
+                                                  onOpenExternalUrl: (url) =>
+                                                      _openExternalUrl(
+                                                        url,
+                                                        provider:
+                                                            selected?.provider,
+                                                      ),
                                                   onJumpToTicket: (ticketId) {
                                                     widget.onClose();
                                                     widget.onJumpToTicket(
@@ -336,7 +358,8 @@ class _ExternalIssuesDrawerOverlayState
                                                       ? null
                                                       : () => _launchIssue(
                                                           selected,
-                                                          startMode: 'now',
+                                                          startMode:
+                                                              'immediate',
                                                         ),
                                                   monoFamilyOverride:
                                                       monoFamilyOverride,
@@ -407,8 +430,12 @@ class _ExternalIssuesDrawerOverlayState
                                                       setState(
                                                         () => _selectedRole = v,
                                                       ),
-                                                  onOpenExternalUrl:
-                                                      _openExternalUrl,
+                                                  onOpenExternalUrl: (url) =>
+                                                      _openExternalUrl(
+                                                        url,
+                                                        provider:
+                                                            selected?.provider,
+                                                      ),
                                                   onJumpToTicket: (ticketId) {
                                                     widget.onClose();
                                                     widget.onJumpToTicket(
@@ -426,7 +453,8 @@ class _ExternalIssuesDrawerOverlayState
                                                       ? null
                                                       : () => _launchIssue(
                                                           selected,
-                                                          startMode: 'now',
+                                                          startMode:
+                                                              'immediate',
                                                         ),
                                                   monoFamilyOverride:
                                                       monoFamilyOverride,
@@ -479,7 +507,7 @@ class _DrawerHeader extends StatelessWidget {
           Icon(FLucideIcons.inbox, size: 16, color: theme.colors.foreground),
           const SizedBox(width: 8),
           Text(
-            'External Issues',
+            '外部 Issue',
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w600,
@@ -529,7 +557,7 @@ class _DrawerHeader extends StatelessWidget {
           const SizedBox(width: 4),
           AppIconButton(
             key: const Key('shell.externalIssues.closeButton'),
-            semanticLabel: '关闭 External Issues 抽屉',
+            semanticLabel: '关闭外部 Issue 抽屉',
             tooltip: '关闭 (Esc)',
             variant: FButtonVariant.ghost,
             size: FButtonSizeVariant.sm,
@@ -605,7 +633,7 @@ class _IssueListPane extends StatelessWidget {
                       controller: searchController,
                       onChange: (value) => onSearchChanged(value.text),
                     ),
-                    hint: 'Search GitHub & Linear issues...',
+                    hint: '搜索 GitHub 与 Linear Issue...',
                     prefixBuilder: (context, style, states) => Padding(
                       padding: const EdgeInsets.only(left: 10, right: 6),
                       child: Icon(
@@ -621,7 +649,7 @@ class _IssueListPane extends StatelessWidget {
                   children: [
                     _ProviderFilterPill(
                       key: const Key('shell.externalIssues.filter.all'),
-                      label: 'All',
+                      label: '全部',
                       active: state.sourceFilter == 'all',
                       onTap: () => onSelectSource('all'),
                     ),
@@ -958,7 +986,7 @@ class _LinkedTicketChip extends StatelessWidget {
           border: Border.all(color: tokens.statusWarningBorder),
         ),
         child: Text(
-          'Linked: $ticketId',
+          '已关联: $ticketId',
           style: buildMonoTextStyle(
             fontFamilyOverride: monoFamilyOverride,
             fontSize: 10.5,
@@ -1029,7 +1057,7 @@ class _IssueDetailPane extends StatelessWidget {
         : '';
 
     final roleItems = <String, String>{
-      'Auto-assign': '',
+      '自动分配': '',
       for (final r in roles) r.name: r.name,
     };
     final effectiveRole = roleItems.containsValue(selectedRole)
@@ -1098,9 +1126,15 @@ class _IssueDetailPane extends StatelessWidget {
                       size: FButtonSizeVariant.xs,
                       mainAxisSize: MainAxisSize.min,
                       suffix: const Icon(FLucideIcons.externalLink, size: 12),
-                      onPress: () => onOpenExternalUrl(item.url),
+                      onPress:
+                          isAllowedExternalIssueUrl(
+                            item.url,
+                            provider: item.provider,
+                          )
+                          ? () => onOpenExternalUrl(item.url)
+                          : null,
                       child: Text(
-                        item.isLinear ? 'Open in Linear' : 'Open in GitHub',
+                        item.isLinear ? '在 Linear 中打开' : '在 GitHub 中打开',
                       ),
                     ),
                   ],
@@ -1179,7 +1213,7 @@ class _IssueDetailPane extends StatelessWidget {
                 const SizedBox(height: 14),
                 if (item.body.trim().isEmpty)
                   Text(
-                    'No description provided.',
+                    '暂无描述。',
                     style: TextStyle(
                       fontSize: 13,
                       fontStyle: FontStyle.italic,
@@ -1208,7 +1242,7 @@ class _IssueDetailPane extends StatelessWidget {
                   Expanded(
                     child: FSelect<String>(
                       key: const Key('shell.externalIssues.launchProject'),
-                      label: const Text('Project'),
+                      label: const Text('项目'),
                       items: projectItems,
                       control: FSelectControl.lifted(
                         value: effectiveProject,
@@ -1221,7 +1255,7 @@ class _IssueDetailPane extends StatelessWidget {
                   Expanded(
                     child: FSelect<String>(
                       key: const Key('shell.externalIssues.launchRole'),
-                      label: const Text('Role'),
+                      label: const Text('角色'),
                       items: roleItems,
                       control: FSelectControl.lifted(
                         value: effectiveRole,
@@ -1244,7 +1278,7 @@ class _IssueDetailPane extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     prefix: const Icon(FLucideIcons.listPlus, size: 14),
                     onPress: submitting ? null : onAddToBacklog,
-                    child: const Text('Add to Backlog'),
+                    child: const Text('加入待办'),
                   ),
                   const SizedBox(width: 8),
                   FButton(
@@ -1261,7 +1295,7 @@ class _IssueDetailPane extends StatelessWidget {
                           )
                         : const Icon(FLucideIcons.rocket, size: 14),
                     onPress: submitting ? null : onLaunchTask,
-                    child: Text(submitting ? 'Launching…' : 'Launch Task'),
+                    child: Text(submitting ? '启动中…' : '启动任务'),
                   ),
                 ],
               ),

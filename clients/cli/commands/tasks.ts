@@ -255,7 +255,7 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
     const detail = await resolveExternalIssueByRef(api, o.issue, { project: o.scope })
     externalIssue = toExternalIssueRef(detail)
     const positional = rest.join(' ').trim()
-    const piped = (await readPipedStdin({ hasPositional: positional.length > 0 })).trim()
+    const piped = (await readPipedStdin({ hasPositional: true })).trim()
     const extra = positional && piped ? `${positional}\n\n${piped}` : positional || piped
     text = buildExternalIssuePrompt(detail, extra)
   } else {
@@ -293,7 +293,7 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       ...(o.to ? { to: o.to } : {}),
       ...(files ? { files } : {}),
       ...(role ? { role } : {}),
-      ...(o.backlog ? { start: 'backlog' } : {}),
+      ...(o.backlog ? { startMode: 'backlog' } : {}),
       ...(externalIssue ? { externalIssue } : {}),
     })
     if (res.routedTo === 'plan_session') {
@@ -327,7 +327,7 @@ export async function ask(api: Client, o: Opts, rest: string[]): Promise<number>
       ...(inferredScope ? { scope: inferredScope } : {}),
       ...(files ? { files } : {}),
       ...(role ? { role } : {}),
-      ...(o.backlog ? { start: 'backlog' } : {}),
+      ...(o.backlog ? { startMode: 'backlog' } : {}),
       ...(externalIssue ? { externalIssue } : {}),
     }),
   )

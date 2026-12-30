@@ -1,5 +1,19 @@
 import 'package:equatable/equatable.dart';
 
+/// Validates that an external issue URL uses `https:` and matches the expected
+/// provider host (`github.com` or `linear.app`), with no embedded credentials.
+bool isAllowedExternalIssueUrl(String rawUrl, {String? provider}) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null) return false;
+  if (uri.scheme.toLowerCase() != 'https') return false;
+  if (uri.userInfo.isNotEmpty) return false;
+  final host = uri.host.toLowerCase();
+  final normalizedProvider = provider?.trim().toLowerCase();
+  if (normalizedProvider == 'github') return host == 'github.com';
+  if (normalizedProvider == 'linear') return host == 'linear.app';
+  return host == 'github.com' || host == 'linear.app';
+}
+
 /// Persisted link from a SuperAgent ticket to an external GitHub or Linear issue.
 class ExternalIssueRef extends Equatable {
   final String provider; // 'github' | 'linear'

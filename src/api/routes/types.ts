@@ -474,6 +474,7 @@ export interface ClientApiDeps
 
 export interface ClientApiOptions {
   terminal?: TerminalManager
+  externalIssues?: ExternalIssuesService
 }
 
 export interface ClientApiHandlers {
@@ -612,7 +613,8 @@ export function parseTaskScheduleArgs(
     if (!externalIssue) {
       return {
         ok: false,
-        error: 'externalIssue must have provider (github|linear), identifier, and http(s) url',
+        error:
+          'externalIssue must have provider (github|linear), identifier, and https provider url',
       }
     }
   }

@@ -682,6 +682,12 @@ class FakeTransport implements SuperAgentTransport {
       calls.add('instruct-deps:${dependsOn.join(",")}');
     }
     if (startMode != null && startMode.isNotEmpty) {
+      if (startMode != 'immediate' && startMode != 'backlog') {
+        throw SuperAgentApiException(
+          400,
+          'startMode must be immediate or backlog',
+        );
+      }
       calls.add('instruct-start:$startMode');
     }
     if (instructError != null) {

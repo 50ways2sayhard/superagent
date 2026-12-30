@@ -1,5 +1,4 @@
 // Workspace browsing (`fs/*`) and terminal session management routes.
-import { createExternalIssuesService } from '../../adapters/issues/service.ts'
 import {
   externalIssueMatchKey,
   type ExternalIssueItem,
@@ -25,8 +24,6 @@ import {
   unstageGitFiles,
 } from '../fs-browse.ts'
 import { canGlobalDebug, fail, type ClientApiDeps, type RouteDef } from './types.ts'
-
-const fallbackExternalIssues = createExternalIssuesService()
 
 function buildLinkedTicketsIndex(
   d: ClientApiDeps,
@@ -418,8 +415,8 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         limit = parsed
       }
       const refresh = b?.refresh === true || b?.refresh === 'true' || b?.refresh === '1'
-      const service = d.externalIssues ?? fallbackExternalIssues
-      const result = await service.list({
+      if (!d.externalIssues) return fail(501, 'external_issues_unavailable')
+      const result = await d.externalIssues.list({
         projects: d.projects ?? [],
         source: rawSource as 'all' | ExternalIssueProvider,
         project: typeof b?.project === 'string' ? b.project : undefined,
@@ -443,13 +440,14 @@ export const workspaceRoutes: Record<string, RouteDef> = {
         return fail(400, 'source must be github or linear')
       }
       const refresh = b?.refresh === true || b?.refresh === 'true' || b?.refresh === '1'
-      const service = d.externalIssues ?? fallbackExternalIssues
-      const out = await service.get({
+      if (!d.externalIssues) return fail(501, 'external_issues_unavailable')
+      const out = await d.externalIssues.get({
         projects: d.projects ?? [],
         ref,
         source: rawSource ? (rawSource as ExternalIssueProvider) : undefined,
         project: typeof b?.project === 'string' ? b.project : undefined,
         refresh,
+        allowUnbound: user.admin,
       })
       if (!out.ok) return fail(out.status, out.error)
       const linkedIndex = buildLinkedTicketsIndex(d, user)

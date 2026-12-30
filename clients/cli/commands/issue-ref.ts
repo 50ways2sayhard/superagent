@@ -11,19 +11,25 @@ export function buildExternalIssuePrompt(
   extraInstructions?: string,
 ): string {
   const providerLabel = issue.provider === 'github' ? 'GitHub' : 'Linear'
+  const safeTitle = issue.title
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .slice(0, 300)
   const lines = [
-    `Work on ${providerLabel} issue ${issue.identifier}: ${issue.title}`,
+    `Work on ${providerLabel} issue ${issue.identifier}: ${safeTitle}`,
     `Issue URL: ${issue.url}`,
   ]
+  if (issue.repo) {
+    lines.push(`Repository: ${issue.repo}`)
+  }
+  if (issue.teamKey) {
+    lines.push(`Team: ${issue.teamKey}`)
+  }
   if (issue.labels.length > 0) {
     lines.push(`Labels: ${issue.labels.join(', ')}`)
   }
   if (issue.priority) {
     lines.push(`Priority: ${issue.priority}`)
-  }
-  const body = issue.body?.trim()
-  if (body) {
-    lines.push('', 'Issue description:', body)
   }
   const extra = extraInstructions?.trim()
   if (extra) {

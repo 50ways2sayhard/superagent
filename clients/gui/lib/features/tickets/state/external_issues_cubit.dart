@@ -246,24 +246,32 @@ class ExternalIssuesCubit extends Cubit<ExternalIssuesState> {
   }
 }
 
-/// Builds a concise, structured SuperAgent task prompt from an external issue.
+/// Builds a concise, structured SuperAgent task prompt from an external issue
+/// reference and metadata without splicing untrusted issue body text.
 String buildExternalIssueTaskPrompt(ExternalIssueItem issue) {
   final providerLabel = issue.isGithub ? 'GitHub' : 'Linear';
+  final safeTitle = issue.title.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+  final boundedTitle = safeTitle.length > 300
+      ? safeTitle.substring(0, 300)
+      : safeTitle;
   final lines = <String>[
-    'Work on $providerLabel issue ${issue.identifier}: ${issue.title}',
+    'Work on $providerLabel issue ${issue.identifier}: $boundedTitle',
     'Issue URL: ${issue.url}',
   ];
+  final repo = issue.repo?.trim();
+  if (repo != null && repo.isNotEmpty) {
+    lines.add('Repository: $repo');
+  }
+  final teamKey = issue.teamKey?.trim();
+  if (teamKey != null && teamKey.isNotEmpty) {
+    lines.add('Team: $teamKey');
+  }
   if (issue.labels.isNotEmpty) {
     lines.add('Labels: ${issue.labels.join(', ')}');
   }
-  if (issue.priority != null && issue.priority!.isNotEmpty) {
-    lines.add('Priority: ${issue.priority}');
-  }
-  final body = issue.body.trim();
-  if (body.isNotEmpty) {
-    lines.add('');
-    lines.add('Issue description:');
-    lines.add(body);
+  final priority = issue.priority?.trim();
+  if (priority != null && priority.isNotEmpty) {
+    lines.add('Priority: $priority');
   }
   return lines.join('\n');
 }

@@ -88,7 +88,7 @@ async function startIssue(api: Client, o: Opts, args: string[]): Promise<number>
     requestId: randomUUID(),
     ...(scope ? { scope } : {}),
     ...(role ? { role } : {}),
-    ...(o.backlog ? { start: 'backlog' } : {}),
+    ...(o.backlog ? { startMode: 'backlog' } : {}),
     externalIssue: toExternalIssueRef(detail),
   })
   return submit(api, o, res)
