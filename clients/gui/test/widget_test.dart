@@ -5920,6 +5920,9 @@ void main() {
         fake.saveMemoryError = null;
         await tester.tap(find.byKey(const Key('shell.memories.cancelButton')));
         await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.memories.editorDialog')),
           findsNothing,
@@ -6464,7 +6467,7 @@ void main() {
           'note',
         );
 
-        // Cancel discards a draft without touching the Hub.
+        // Cancel prompts before discarding a dirty draft without touching the Hub.
         final callsBeforeCancel = fake.calls.length;
         await tester.tap(
           find.byKey(const Key('shell.memories.openEditorButton')),
@@ -6475,6 +6478,9 @@ void main() {
           'verify.device',
         );
         await tester.tap(find.byKey(const Key('shell.memories.cancelButton')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('shell.confirmDialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('shell.confirmDialog.confirm')));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('shell.memories.editorDialog')),
