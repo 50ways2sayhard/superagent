@@ -726,6 +726,7 @@ test('listGithubRepos handles org/collaborator repos via gh api, query/limit/tru
     {
       full_name: 'acme-org/superagent',
       name: 'superagent',
+      url: 'https://api.github.com/repos/acme-org/superagent',
       html_url: 'https://github.com/acme-org/superagent',
       clone_url: 'https://github.com/acme-org/superagent.git',
       ssh_url: 'git@github.com:acme-org/superagent.git',
@@ -738,6 +739,7 @@ test('listGithubRepos handles org/collaborator repos via gh api, query/limit/tru
     {
       full_name: '50ways2sayhard/agent-skills',
       name: 'agent-skills',
+      url: 'https://api.github.com/repos/50ways2sayhard/agent-skills',
       html_url: 'https://github.com/50ways2sayhard/agent-skills',
       clone_url: 'https://github.com/50ways2sayhard/agent-skills.git',
       ssh_url: '-bad-ssh-url',
@@ -783,6 +785,7 @@ test('listGithubRepos handles org/collaborator repos via gh api, query/limit/tru
   assert.equal(listRes.truncated, false)
   assert.equal(listRes.repos.length, 4)
   assert.equal(listRes.repos[0]?.nameWithOwner, 'acme-org/superagent')
+  assert.equal(listRes.repos[0]?.url, 'https://github.com/acme-org/superagent')
   assert.equal(listRes.repos[0]?.cloneUrl, 'https://github.com/acme-org/superagent.git')
   assert.equal(listRes.repos[0]?.sshUrl, 'git@github.com:acme-org/superagent.git')
   assert.equal(listRes.repos[0]?.defaultBranch, 'master')

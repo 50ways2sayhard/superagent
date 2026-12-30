@@ -296,13 +296,17 @@ void main() {
         );
 
         // Tap the filtered repository row -> marks GovernanceEditorGuardScope dirty.
-        await tester.tap(
-          find.byKey(
-            const Key('shell.projects.github.repo.acme-org/agent-skills'),
-          ),
+        final repoRowFinder = find.byKey(
+          const Key('shell.projects.github.repo.acme-org/agent-skills'),
         );
+        final repoCheckFinder = find.descendant(
+          of: repoRowFinder,
+          matching: find.byIcon(FLucideIcons.check),
+        );
+        await tester.tap(repoRowFinder);
         await tester.pumpAndSettle();
         expect(ctx.dirtyRegistry.isDirty, isTrue);
+        expect(repoCheckFinder, findsOneWidget);
 
         // Manually editing gitUrlField clears the stale repo checkmark.
         await tester.enterText(
@@ -310,14 +314,12 @@ void main() {
           'https://github.com/acme-org/custom.git',
         );
         await tester.pumpAndSettle();
+        expect(repoCheckFinder, findsNothing);
 
         // Re-select the repo and save.
-        await tester.tap(
-          find.byKey(
-            const Key('shell.projects.github.repo.acme-org/agent-skills'),
-          ),
-        );
+        await tester.tap(repoRowFinder);
         await tester.pumpAndSettle();
+        expect(repoCheckFinder, findsOneWidget);
 
         await tester.tap(find.byKey(const Key('shell.projects.saveButton')));
         await tester.pumpAndSettle();
@@ -369,54 +371,43 @@ void main() {
     );
 
     testWidgets(
-      'drops stale out-of-order async search response via _githubLoadEpoch',
+      'drops stale out-of-order refresh response via _githubLoadEpoch',
       (tester) async {
-        final firstSearch = Completer<GithubRepoListView>();
-        final secondSearch = Completer<GithubRepoListView>();
+        final firstRefresh = Completer<GithubRepoListView>();
+        final secondRefresh = Completer<GithubRepoListView>();
         var callCount = 0;
 
         await pumpEditor(
           tester,
           onListGithubRepos: ({String? query, int limit = 30}) {
+            expect(query, isNull);
             callCount++;
             if (callCount == 1) {
-              return Future.value(
-                GithubRepoListView(
-                  ghAvailable: true,
-                  ghAuthenticated: true,
-                  truncated: true,
-                  repos: sampleRepos.repos,
-                ),
-              );
+              return Future.value(sampleRepos);
             }
-            if (query == 'alpha') return firstSearch.future;
-            return secondSearch.future;
+            if (callCount == 2) return firstRefresh.future;
+            return secondRefresh.future;
           },
         );
 
         await tester.tap(find.byKey(const Key('shell.projects.kind.github')));
         await tester.pumpAndSettle();
 
-        // Trigger first debounced search ('alpha')
-        await tester.enterText(
-          find.byKey(const Key('shell.projects.github.searchField')),
-          'alpha',
+        // Trigger two overlapping refreshes before the button disables on rebuild.
+        await tester.tap(
+          find.byKey(const Key('shell.projects.github.refreshButton')),
         );
-        await tester.pump(const Duration(milliseconds: 300));
-
-        // Trigger second debounced search ('beta') before first completes
-        await tester.enterText(
-          find.byKey(const Key('shell.projects.github.searchField')),
-          'beta',
+        await tester.tap(
+          find.byKey(const Key('shell.projects.github.refreshButton')),
         );
-        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        expect(callCount, 3);
 
-        // Complete second search FIRST
-        secondSearch.complete(
+        // Complete second refresh FIRST.
+        secondRefresh.complete(
           const GithubRepoListView(
             ghAvailable: true,
             ghAuthenticated: true,
-            truncated: true,
             repos: [
               GithubRepoView(
                 nameWithOwner: 'acme/beta-repo',
@@ -429,12 +420,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('acme/beta-repo'), findsOneWidget);
 
-        // Now complete stale first search — must be ignored!
-        firstSearch.complete(
+        // Now complete stale first refresh — must be ignored!
+        firstRefresh.complete(
           const GithubRepoListView(
             ghAvailable: true,
             ghAuthenticated: true,
-            truncated: true,
             repos: [
               GithubRepoView(
                 nameWithOwner: 'acme/alpha-stale',
@@ -447,6 +437,94 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('acme/beta-repo'), findsOneWidget);
         expect(find.text('acme/alpha-stale'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'typing in searchField during initial load does not drop non-matching repos after clearing',
+      (tester) async {
+        final initialLoad = Completer<GithubRepoListView>();
+        final recordedQueries = <String?>[];
+
+        await pumpEditor(
+          tester,
+          onListGithubRepos: ({String? query, int limit = 30}) {
+            recordedQueries.add(query);
+            return initialLoad.future;
+          },
+        );
+
+        await tester.tap(find.byKey(const Key('shell.projects.kind.github')));
+        await tester.pump();
+
+        // Type while initial load is still in flight.
+        await tester.enterText(
+          find.byKey(const Key('shell.projects.github.searchField')),
+          'skills',
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Must NOT spawn a second server-filtered fetch.
+        expect(recordedQueries, [null]);
+
+        // Initial load resolves with the full unfiltered list.
+        initialLoad.complete(sampleRepos);
+        await tester.pumpAndSettle();
+
+        expect(find.text('acme-org/agent-skills'), findsOneWidget);
+        expect(find.text('50ways2sayhard/superagent'), findsNothing);
+
+        // Clearing search restores all loaded repos without re-fetching.
+        await tester.enterText(
+          find.byKey(const Key('shell.projects.github.searchField')),
+          '',
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('acme-org/agent-skills'), findsOneWidget);
+        expect(find.text('50ways2sayhard/superagent'), findsOneWidget);
+        expect(recordedQueries, [null]);
+      },
+    );
+
+    testWidgets(
+      'truncated repo list filters locally without spamming gh api or showing 0 in status bar',
+      (tester) async {
+        final ctx = await pumpEditor(
+          tester,
+          initialGithubRepos: GithubRepoListView(
+            ghAvailable: true,
+            ghAuthenticated: true,
+            truncated: true,
+            repos: sampleRepos.repos,
+          ),
+        );
+
+        await tester.tap(find.byKey(const Key('shell.projects.kind.github')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('已通过 GitHub CLI (gh) 连接（显示最近 2 个仓库）'), findsOneWidget);
+        expect(
+          ctx.fake.calls.where((c) => c.startsWith('listGithubRepos:')).length,
+          1,
+        );
+
+        // Typing a non-matching query filters locally without another API call
+        // and preserves the full loaded window count in the status bar.
+        await tester.enterText(
+          find.byKey(const Key('shell.projects.github.searchField')),
+          'no-such-repo',
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+
+        expect(find.text('未找到匹配的 GitHub 仓库'), findsOneWidget);
+        expect(find.text('已通过 GitHub CLI (gh) 连接（显示最近 2 个仓库）'), findsOneWidget);
+        expect(find.text('已通过 GitHub CLI (gh) 连接（显示最近 0 个仓库）'), findsNothing);
+        expect(
+          ctx.fake.calls.where((c) => c.startsWith('listGithubRepos:')).length,
+          1,
+        );
       },
     );
 
@@ -703,29 +781,23 @@ void main() {
       },
     );
 
-    testWidgets('disposes cleanly while a search debounce timer is pending', (
+    testWidgets('disposes cleanly while a GitHub repo fetch is in flight', (
       tester,
     ) async {
+      final pendingLoad = Completer<GithubRepoListView>();
       await pumpEditor(
         tester,
-        initialGithubRepos: GithubRepoListView(
-          ghAvailable: true,
-          ghAuthenticated: true,
-          truncated: true,
-          repos: sampleRepos.repos,
-        ),
+        onListGithubRepos: ({String? query, int limit = 30}) =>
+            pendingLoad.future,
       );
 
       await tester.tap(find.byKey(const Key('shell.projects.kind.github')));
-      await tester.pumpAndSettle();
+      await tester.pump();
 
-      await tester.enterText(
-        find.byKey(const Key('shell.projects.github.searchField')),
-        'pending-query',
-      );
-      // Unmount before the 250ms debounce timer fires.
+      // Unmount while the request is still pending, then complete it.
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 350));
+      pendingLoad.complete(sampleRepos);
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
   });

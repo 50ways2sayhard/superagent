@@ -301,6 +301,7 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
         ghAvailable: githubReposResult.ghAvailable,
         ghAuthenticated: githubReposResult.ghAuthenticated,
         ghNotice: githubReposResult.ghNotice,
+        truncated: githubReposResult.truncated,
         repos: githubReposResult.repos.take(limit).toList(),
       );
     }
@@ -317,6 +318,7 @@ class FakeWorkspaceFsRepository implements WorkspaceFsRepository {
       ghAvailable: githubReposResult.ghAvailable,
       ghAuthenticated: githubReposResult.ghAuthenticated,
       ghNotice: githubReposResult.ghNotice,
+      truncated: githubReposResult.truncated,
       repos: filtered,
     );
   }

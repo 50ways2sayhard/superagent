@@ -107,11 +107,9 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
 
   GithubRepoListView? _githubRepos;
   bool _loadingGithubRepos = false;
-  bool _githubSearchPending = false;
   String? _githubLoadError;
   String? _selectedGithubRepoFullName;
   int _githubLoadEpoch = 0;
-  Timer? _githubSearchDebounce;
 
   void _setAutoSuggestedName(String suggested) {
     if (suggested.isEmpty) return;
@@ -209,7 +207,6 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
 
   @override
   void dispose() {
-    _githubSearchDebounce?.cancel();
     _dirtyRegistry?.unregister(_checkDirty);
     _nameController.dispose();
     _pathController.dispose();
@@ -221,10 +218,6 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
   }
 
   void _selectSourceMode(_ProjectSourceMode mode) {
-    if (mode != _ProjectSourceMode.github) {
-      _githubSearchDebounce?.cancel();
-      _githubSearchPending = false;
-    }
     setState(() {
       _sourceMode = mode;
       _kind = mode == _ProjectSourceMode.local ? 'local' : 'git';
@@ -237,11 +230,8 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     }
   }
 
-  Future<void> _loadGithubRepos({String? query}) async {
-    _githubSearchDebounce?.cancel();
-    _githubSearchPending = false;
+  Future<void> _loadGithubRepos() async {
     final epoch = ++_githubLoadEpoch;
-    final trimmedQuery = (query ?? _githubSearchController.text).trim();
     if (!widget.conn.isConnected) {
       setState(() {
         _loadingGithubRepos = false;
@@ -255,10 +245,7 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     });
     try {
       final govBloc = context.read<GovernanceBloc>();
-      final result = await govBloc.listGithubRepos(
-        query: trimmedQuery.isEmpty ? null : trimmedQuery,
-        limit: 100,
-      );
+      final result = await govBloc.listGithubRepos(limit: 100);
       if (!mounted || epoch != _githubLoadEpoch) return;
       setState(() {
         _githubRepos = result;
@@ -274,25 +261,10 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
     }
   }
 
-  void _onGithubSearchChanged(String raw) {
-    _githubSearchDebounce?.cancel();
-    final current = _githubRepos;
-    if (current != null && !current.ghReady) {
-      setState(() => _githubSearchPending = false);
-      return;
-    }
-    // When the full repository list is already loaded (!truncated), filter
-    // locally without spawning a fresh `gh` subprocess on every keystroke.
-    if (current != null && current.ghReady && !current.truncated) {
-      setState(() => _githubSearchPending = false);
-      return;
-    }
-    setState(() => _githubSearchPending = true);
-    _githubSearchDebounce = Timer(const Duration(milliseconds: 250), () {
-      if (!mounted || _sourceMode != _ProjectSourceMode.github) return;
-      if (_githubRepos != null && !_githubRepos!.ghReady) return;
-      unawaited(_loadGithubRepos(query: raw));
-    });
+  void _onGithubSearchChanged(String _) {
+    // Always filter locally over the loaded 100-repo window so typing during
+    // initial load never drops repos and truncated lists never spam `gh api`.
+    setState(() {});
   }
 
   void _onGithubRepoSelected(GithubRepoView repo) {
@@ -674,17 +646,13 @@ class _ProjectEditorCardState extends State<ProjectEditorCard> {
           if (_sourceMode == _ProjectSourceMode.github) ...[
             GithubRepoPickerPanel(
               result: _githubRepos,
-              isLoading: _loadingGithubRepos || _githubSearchPending,
+              isLoading: _loadingGithubRepos,
               loadError: _githubLoadError,
               searchController: _githubSearchController,
               selectedRepoFullName: _selectedGithubRepoFullName,
               onSearchChanged: _onGithubSearchChanged,
               onSelectRepo: _onGithubRepoSelected,
-              onRefresh: () => unawaited(
-                _loadGithubRepos(
-                  query: (_githubRepos?.truncated ?? false) ? null : '',
-                ),
-              ),
+              onRefresh: () => unawaited(_loadGithubRepos()),
               onSwitchToManualGit: () =>
                   _selectSourceMode(_ProjectSourceMode.git),
             ),

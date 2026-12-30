@@ -139,6 +139,7 @@ export function defaultExecCommand(
           ...process.env,
           GIT_TERMINAL_PROMPT: '0',
           GH_PROMPT_DISABLED: '1',
+          GH_DEBUG: '',
           LC_ALL: 'C',
         },
       },
@@ -1177,10 +1178,10 @@ function parseGithubReposJson(stdout: string): GithubRepoItem[] | null {
           ? obj.full_name.trim()
           : ''
     const url =
-      typeof obj.url === 'string' && obj.url.trim()
-        ? obj.url.trim()
-        : typeof obj.html_url === 'string'
-          ? obj.html_url.trim()
+      typeof obj.html_url === 'string' && obj.html_url.trim()
+        ? obj.html_url.trim()
+        : typeof obj.url === 'string'
+          ? obj.url.trim()
           : ''
     const rawCloneUrl =
       typeof obj.cloneUrl === 'string'

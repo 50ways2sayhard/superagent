@@ -6720,16 +6720,36 @@ test('workspace/github-repos enforces admin authz, GET happy path, limit validat
   assert.equal(invalidGet.status, 400)
 
   // 5. GET happy path as admin (including whitespace-only limit treated as omitted)
-  const okGet = await fetch(
-    `${h.url}/api/v1/workspace/github-repos?limit=${encodeURIComponent('   ')}`,
-    {
-      headers: { authorization: `Bearer ${h.tokens.alice}` },
-    },
-  )
-  assert.equal(okGet.status, 200)
-  const body = (await okGet.json()) as Record<string, unknown>
-  assert.equal(typeof body.ghAvailable, 'boolean')
-  assert.equal(typeof body.ghAuthenticated, 'boolean')
-  assert.equal(typeof body.truncated, 'boolean')
-  assert.ok(Array.isArray(body.repos))
+  // Isolate PATH and GH_CONFIG_DIR so the test never makes live api.github.com requests.
+  const emptyBinDir = tempDir('gh-empty-bin-')
+  const emptyGhConfigDir = tempDir('gh-empty-config-')
+  const prevPath = process.env.PATH
+  const prevGhConfigDir = process.env.GH_CONFIG_DIR
+  process.env.PATH = emptyBinDir
+  process.env.GH_CONFIG_DIR = emptyGhConfigDir
+  try {
+    const okGet = await fetch(
+      `${h.url}/api/v1/workspace/github-repos?limit=${encodeURIComponent('   ')}`,
+      {
+        headers: { authorization: `Bearer ${h.tokens.alice}` },
+      },
+    )
+    assert.equal(okGet.status, 200)
+    const body = (await okGet.json()) as Record<string, unknown>
+    assert.equal(body.ghAvailable, false)
+    assert.equal(body.ghAuthenticated, false)
+    assert.equal(body.truncated, false)
+    assert.deepEqual(body.repos, [])
+  } finally {
+    if (prevPath === undefined) {
+      delete process.env.PATH
+    } else {
+      process.env.PATH = prevPath
+    }
+    if (prevGhConfigDir === undefined) {
+      delete process.env.GH_CONFIG_DIR
+    } else {
+      process.env.GH_CONFIG_DIR = prevGhConfigDir
+    }
+  }
 })
