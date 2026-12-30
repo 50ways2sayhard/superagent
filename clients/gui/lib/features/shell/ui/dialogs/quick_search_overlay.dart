@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:forui/forui.dart';
@@ -60,9 +61,17 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   bool _archiveOwnerActive = false;
 
   String _query = '';
-  int _selectedIndex = 0;
+  final ValueNotifier<int> _selectedIndexNotifier = ValueNotifier<int>(0);
   int _scrollRequestSeq = 0;
   List<QuickSearchItem> _currentItems = const [];
+
+  String? _cachedQuery;
+  String? _cachedActiveWorkLabel;
+  List<TicketSummary>? _cachedTickets;
+  List<PlanSummary>? _cachedPlans;
+  List<DeliverableView>? _cachedDeliverables;
+  List<QuickSearchCommand>? _cachedCommands;
+  List<QuickSearchItem>? _cachedItems;
 
   @override
   void initState() {
@@ -96,6 +105,7 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   @override
   void dispose() {
     _setArchiveSearchActive(false);
+    _selectedIndexNotifier.dispose();
     _controller.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -115,17 +125,21 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
       return KeyEventResult.ignored;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      setState(() {
-        _selectedIndex = (_selectedIndex + 1) % _currentItems.length;
-      });
+      final current = _selectedIndexNotifier.value.clamp(
+        0,
+        _currentItems.length - 1,
+      );
+      _selectedIndexNotifier.value = (current + 1) % _currentItems.length;
       _scrollSelectedIntoView();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
-      setState(() {
-        _selectedIndex =
-            (_selectedIndex - 1 + _currentItems.length) % _currentItems.length;
-      });
+      final current = _selectedIndexNotifier.value.clamp(
+        0,
+        _currentItems.length - 1,
+      );
+      _selectedIndexNotifier.value =
+          (current - 1 + _currentItems.length) % _currentItems.length;
       _scrollSelectedIntoView();
       return KeyEventResult.handled;
     }
@@ -138,7 +152,10 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
           HardwareKeyboard.instance.isAltPressed ||
           HardwareKeyboard.instance.isShiftPressed;
       if (!hasModifier) {
-        final idx = _selectedIndex.clamp(0, _currentItems.length - 1);
+        final idx = _selectedIndexNotifier.value.clamp(
+          0,
+          _currentItems.length - 1,
+        );
         _activateItem(_currentItems[idx]);
         return KeyEventResult.handled;
       }
@@ -150,7 +167,10 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     final seq = ++_scrollRequestSeq;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || seq != _scrollRequestSeq || _currentItems.isEmpty) return;
-      final idx = _selectedIndex.clamp(0, _currentItems.length - 1);
+      final idx = _selectedIndexNotifier.value.clamp(
+        0,
+        _currentItems.length - 1,
+      );
       final key = _itemKeys[_currentItems[idx].id];
       scrollCompletionItemIntoView(
         scrollController: _scrollController,
@@ -183,15 +203,52 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     }
   }
 
-  String _activeWorkLabel(ShellLayoutState? layout) {
-    if (layout == null) return '工作';
-    return switch (layout.boardViewMode) {
+  String _activeWorkLabel(String? boardViewMode) {
+    if (boardViewMode == null) return '工作';
+    return switch (boardViewMode) {
       'plans' => '计划',
       'artifacts' => '产物库',
       'list' => '列表',
       'deps' => '依赖拓扑',
       _ => '看板',
     };
+  }
+
+  List<QuickSearchItem> _resolveItems({
+    required String query,
+    required String activeWorkLabel,
+    required List<TicketSummary> tickets,
+    required List<PlanSummary> plans,
+    required List<DeliverableView> deliverables,
+    required List<QuickSearchCommand> commands,
+  }) {
+    final cached = _cachedItems;
+    if (cached != null &&
+        _cachedQuery == query &&
+        _cachedActiveWorkLabel == activeWorkLabel &&
+        identical(_cachedTickets, tickets) &&
+        identical(_cachedPlans, plans) &&
+        identical(_cachedDeliverables, deliverables) &&
+        (identical(_cachedCommands, commands) ||
+            listEquals(_cachedCommands, commands))) {
+      return cached;
+    }
+    final computed = buildQuickSearchItems(
+      query: query,
+      tickets: tickets,
+      plans: plans,
+      deliverables: deliverables,
+      commands: commands,
+      activeWorkTargetLabel: activeWorkLabel,
+    );
+    _cachedQuery = query;
+    _cachedActiveWorkLabel = activeWorkLabel;
+    _cachedTickets = tickets;
+    _cachedPlans = plans;
+    _cachedDeliverables = deliverables;
+    _cachedCommands = commands;
+    _cachedItems = computed;
+    return computed;
   }
 
   Key _keyForItem(QuickSearchItem item) {
@@ -254,18 +311,33 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    final layout = context.watch<ShellLayoutCubit?>()?.state;
-    final board = context.watch<TicketBoardCubit?>()?.state;
-    final plans = context.watch<PlansBloc?>()?.state;
-    final detail = context.watch<TicketDetailBloc?>()?.state;
+    final boardViewMode = context.select<ShellLayoutCubit?, String?>(
+      (cubit) => cubit?.state.boardViewMode,
+    );
+    final tickets = context.select<TicketBoardCubit?, List<TicketSummary>>(
+      (cubit) => cubit?.state.tickets ?? const [],
+    );
+    final plans = context.select<PlansBloc?, List<PlanSummary>>(
+      (bloc) => bloc?.state.plans ?? const [],
+    );
+    final (deliverables, loadingDeliverables, deliverablesTruncated) = context
+        .select<TicketDetailBloc?, (List<DeliverableView>, bool, bool)>((bloc) {
+          final s = bloc?.state;
+          return (
+            s?.globalDeliverables ?? const [],
+            s?.loadingGlobalDeliverables == true,
+            s?.globalDeliverablesHasMore == true,
+          );
+        });
 
-    final items = buildQuickSearchItems(
+    final activeWorkLabel = _activeWorkLabel(boardViewMode);
+    final items = _resolveItems(
       query: _query,
-      tickets: board?.tickets ?? const [],
-      plans: plans?.plans ?? const [],
-      deliverables: detail?.globalDeliverables ?? const [],
+      activeWorkLabel: activeWorkLabel,
+      tickets: tickets,
+      plans: plans,
+      deliverables: deliverables,
       commands: widget.commands,
-      activeWorkTargetLabel: _activeWorkLabel(layout),
     );
     final isCommandMode = _query.trimLeft().startsWith('>');
     _currentItems = items;
@@ -273,14 +345,22 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
     _itemKeys.removeWhere((id, _) => !activeIds.contains(id));
     final safeIndex = items.isEmpty
         ? 0
-        : _selectedIndex.clamp(0, items.length - 1);
-    if (items.isNotEmpty && _selectedIndex != safeIndex) {
-      _selectedIndex = safeIndex;
-      _scrollSelectedIntoView();
+        : _selectedIndexNotifier.value.clamp(0, items.length - 1);
+    if (_selectedIndexNotifier.value != safeIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final clamped = _currentItems.isEmpty
+            ? 0
+            : _selectedIndexNotifier.value.clamp(0, _currentItems.length - 1);
+        if (_selectedIndexNotifier.value != clamped) {
+          _selectedIndexNotifier.value = clamped;
+        }
+      });
+      if (items.isNotEmpty) {
+        _scrollSelectedIntoView();
+      }
     }
-    final loadingDeliverables = detail?.loadingGlobalDeliverables == true;
-    final deliverablesTruncated = detail?.globalDeliverablesHasMore == true;
-    final loadedDeliverablesCount = detail?.globalDeliverables.length ?? 0;
+    final loadedDeliverablesCount = deliverables.length;
     final hasEntityMatches = items.any(
       (i) => i.kind != QuickSearchResultKind.applyToWork,
     );
@@ -362,9 +442,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                       controller: _controller,
                                       onChange: (value) {
                                         final nextQuery = value.text;
+                                        _selectedIndexNotifier.value = 0;
                                         setState(() {
                                           _query = nextQuery;
-                                          _selectedIndex = 0;
                                         });
                                         final trimmed = nextQuery.trim();
                                         _setArchiveSearchActive(
@@ -390,9 +470,9 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                   onPress: () {
                                     _controller.clear();
                                     _setArchiveSearchActive(false);
+                                    _selectedIndexNotifier.value = 0;
                                     setState(() {
                                       _query = '';
-                                      _selectedIndex = 0;
                                     });
                                     _scrollSelectedIntoView();
                                     _inputFocusNode.requestFocus();
@@ -491,21 +571,33 @@ class _QuickSearchOverlayState extends State<QuickSearchOverlay> {
                                         ],
                                       ),
                                     ),
-                                  _QuickSearchResultRow(
-                                    key: _itemKeys.putIfAbsent(
-                                      items[i].id,
-                                      () => GlobalKey(),
-                                    ),
-                                    rowKey: _keyForItem(items[i]),
-                                    item: items[i],
-                                    icon: _iconForItem(items[i]),
-                                    selected: i == safeIndex,
-                                    onHover: () {
-                                      if (_selectedIndex != i) {
-                                        setState(() => _selectedIndex = i);
-                                      }
+                                  ValueListenableBuilder<int>(
+                                    valueListenable: _selectedIndexNotifier,
+                                    builder: (context, selectedIndex, _) {
+                                      final effectiveIndex = items.isEmpty
+                                          ? 0
+                                          : selectedIndex.clamp(
+                                              0,
+                                              items.length - 1,
+                                            );
+                                      return _QuickSearchResultRow(
+                                        key: _itemKeys.putIfAbsent(
+                                          items[i].id,
+                                          () => GlobalKey(),
+                                        ),
+                                        rowKey: _keyForItem(items[i]),
+                                        item: items[i],
+                                        icon: _iconForItem(items[i]),
+                                        selected: i == effectiveIndex,
+                                        onHover: () {
+                                          if (_selectedIndexNotifier.value !=
+                                              i) {
+                                            _selectedIndexNotifier.value = i;
+                                          }
+                                        },
+                                        onTap: () => _activateItem(items[i]),
+                                      );
                                     },
-                                    onTap: () => _activateItem(items[i]),
                                   ),
                                 ],
                               ],
