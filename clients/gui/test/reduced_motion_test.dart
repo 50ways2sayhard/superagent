@@ -7,9 +7,9 @@ import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/widgets/motion_preferences.dart';
 import 'package:superagent_gui/features/connect/state/connection_bloc.dart';
 import 'package:superagent_gui/features/conversation/ui/activity_widgets.dart';
+import 'package:superagent_gui/features/conversation/ui/conversation_bubble.dart';
 import 'package:superagent_gui/features/governance/state/governance_bloc.dart';
 import 'package:superagent_gui/features/main_session/state/main_session_bloc.dart';
-import 'package:superagent_gui/features/main_session/ui/router_history_bubbles.dart';
 import 'package:superagent_gui/features/main_session/ui/router_history_card.dart';
 import 'package:superagent_gui/features/tickets/state/ticket_board_cubit.dart';
 
@@ -38,16 +38,6 @@ Widget _host(
       ),
     ),
   );
-}
-
-Color _expectedActiveBorder({bool dark = false}) {
-  final tokens = dark ? AppVisualTokens.dark : AppVisualTokens.light;
-  final fTheme = dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme;
-  return Color.lerp(
-    tokens.borderSubtle,
-    Color.lerp(tokens.borderFocus, fTheme.colors.primary, dark ? 0.22 : 0.18)!,
-    dark ? 0.55 : 0.68,
-  )!;
 }
 
 void main() {
@@ -191,18 +181,6 @@ void main() {
   });
 
   group('RouterHistoryCard reduced motion', () {
-    AnimationController findSpinController(WidgetTester tester) {
-      final builder = tester.widget<AnimatedBuilder>(
-        find
-            .descendant(
-              of: find.byType(RouterHistoryCard),
-              matching: find.byType(AnimatedBuilder),
-            )
-            .first,
-      );
-      return builder.listenable as AnimationController;
-    }
-
     RouterHistoryCard buildCard({
       required RouterChatEntry item,
       TicketBoardState board = const TicketBoardState(),
@@ -217,7 +195,7 @@ void main() {
     }
 
     testWidgets(
-      'does not animate _spin when isWorking is true under disableAnimations: true and renders static activeBorder',
+      'renders working turn via ConversationBubble without scheduling repeating motion under disableAnimations: true',
       (tester) async {
         debugAllowRepeatingMotionInTests = true;
         addTearDown(() => debugAllowRepeatingMotionInTests = false);
@@ -244,24 +222,13 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
 
-        final spin = findSpinController(tester);
-        expect(spin.isAnimating, isFalse);
-        expect(spin.value, 0.0);
-
-        final bubble = tester.widget<RouterHistoryReplyBubble>(
-          find.byType(RouterHistoryReplyBubble),
-        );
-        expect(bubble.spinActive, isTrue);
-        expect(bubble.borderColor, equals(_expectedActiveBorder()));
-        expect(
-          bubble.borderColor,
-          isNot(equals(AppVisualTokens.light.borderSubtle)),
-        );
+        expect(find.byType(ConversationBubble), findsNWidgets(2));
+        expect(find.byType(ShaderMask), findsNothing);
       },
     );
 
     testWidgets(
-      'does not animate _spin when isRouting is true under disableAnimations: true and renders static activeBorder',
+      'renders routing turn via ConversationBubble without scheduling repeating motion under disableAnimations: true',
       (tester) async {
         debugAllowRepeatingMotionInTests = true;
         addTearDown(() => debugAllowRepeatingMotionInTests = false);
@@ -277,24 +244,13 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
 
-        final spin = findSpinController(tester);
-        expect(spin.isAnimating, isFalse);
-        expect(spin.value, 0.0);
-
-        final bubble = tester.widget<RouterHistoryReplyBubble>(
-          find.byType(RouterHistoryReplyBubble),
-        );
-        expect(bubble.spinActive, isTrue);
-        expect(bubble.borderColor, equals(_expectedActiveBorder()));
-        expect(
-          bubble.borderColor,
-          isNot(equals(AppVisualTokens.light.borderSubtle)),
-        );
+        expect(find.byType(ConversationBubble), findsNWidgets(2));
+        expect(find.byType(ShaderMask), findsNothing);
       },
     );
 
     testWidgets(
-      'returns to borderSubtle when settled under disableAnimations: true',
+      'renders settled turn cleanly via ConversationBubble under disableAnimations: true',
       (tester) async {
         debugAllowRepeatingMotionInTests = true;
         addTearDown(() => debugAllowRepeatingMotionInTests = false);
@@ -322,16 +278,14 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final bubble = tester.widget<RouterHistoryReplyBubble>(
-          find.byType(RouterHistoryReplyBubble),
-        );
-        expect(bubble.spinActive, isFalse);
-        expect(bubble.borderColor, equals(AppVisualTokens.light.borderSubtle));
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(find.byType(ConversationBubble), findsNWidgets(2));
+        expect(find.text('Done.'), findsOneWidget);
       },
     );
 
     testWidgets(
-      'toggling MediaQueryData.disableAnimations from false to true stops _spin cleanly without disposal errors',
+      'toggling MediaQueryData.disableAnimations from false to true stops shimmer cleanly without disposal errors',
       (tester) async {
         debugAllowRepeatingMotionInTests = true;
         addTearDown(() => debugAllowRepeatingMotionInTests = false);
@@ -357,38 +311,34 @@ void main() {
           _host(buildCard(item: item, board: board), disableAnimations: false),
         );
         await tester.pump(const Duration(milliseconds: 200));
-        final spin = findSpinController(tester);
-        expect(spin.isAnimating, isTrue);
-        final pulsingBorderA = tester
-            .widget<RouterHistoryReplyBubble>(
-              find.byType(RouterHistoryReplyBubble),
-            )
-            .borderColor;
-        await tester.pump(const Duration(milliseconds: 250));
-        final pulsingBorderB = tester
-            .widget<RouterHistoryReplyBubble>(
-              find.byType(RouterHistoryReplyBubble),
-            )
-            .borderColor;
 
-        // While disableAnimations is false, _spin is actively ticking and
-        // pulsing the border color.
-        expect(spin.isAnimating, isTrue);
-        expect(pulsingBorderB, isNot(equals(pulsingBorderA)));
+        // While disableAnimations is false, live progress shimmer is actively
+        // running and advancing its sweep animation.
+        expect(find.byType(Shimmer), findsOneWidget);
+        expect(find.byType(ShaderMask), findsOneWidget);
+        final shimmerBuilderFinder = find.descendant(
+          of: find.byType(Shimmer),
+          matching: find.byType(AnimatedBuilder),
+        );
+        expect(shimmerBuilderFinder, findsOneWidget);
+        final sweep =
+            tester.widget<AnimatedBuilder>(shimmerBuilderFinder).listenable
+                as AnimationController;
+        expect(sweep.isAnimating, isTrue);
+        final sweepValueA = sweep.value;
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(sweep.isAnimating, isTrue);
+        expect(sweep.value, isNot(equals(sweepValueA)));
 
         // Toggle reduced motion on at runtime.
         await tester.pumpWidget(
           _host(buildCard(item: item, board: board), disableAnimations: true),
         );
         await tester.pump(const Duration(milliseconds: 300));
-        expect(spin.isAnimating, isFalse);
-        expect(spin.value, 0.0);
-
-        final bubble = tester.widget<RouterHistoryReplyBubble>(
-          find.byType(RouterHistoryReplyBubble),
-        );
-        expect(bubble.spinActive, isTrue);
-        expect(bubble.borderColor, equals(_expectedActiveBorder()));
+        expect(sweep.isAnimating, isFalse);
+        expect(find.byType(Shimmer), findsOneWidget);
+        expect(find.byType(ShaderMask), findsNothing);
+        expect(shimmerBuilderFinder, findsNothing);
 
         // Dispose cleanly after runtime toggle.
         await tester.pumpWidget(const SizedBox.shrink());
