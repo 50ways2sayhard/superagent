@@ -18,17 +18,22 @@ void ensureTimezoneDatabaseInitialized() {
 
 /// Returns `true` when [timezone] matches a known IANA timezone identifier in
 /// the bundled database (including `UTC`).
-bool isValidIanaTimezone(String timezone) {
-  final trimmed = timezone.trim();
-  if (trimmed.isEmpty) return false;
-  ensureTimezoneDatabaseInitialized();
-  return trimmed == 'UTC' || tz.timeZoneDatabase.locations.containsKey(trimmed);
-}
+///
+/// Note: Unlike the Hub (`src/config/cron.ts`), which validates via
+/// `Intl.DateTimeFormat` (accepting case-insensitive names, `GMT`, `Etc/GMT+8`,
+/// and legacy link aliases), this client helper intentionally performs an
+/// exact-case lookup against the bundled slim `latest.dart` database so the
+/// picker and local preview engine only evaluate canonical IANA identifiers.
+/// If a Hub config already holds a non-canonical alias, the GUI flags it inline
+/// and prompts the user to select the canonical IANA identifier.
+bool isValidIanaTimezone(String timezone) =>
+    resolveIanaLocation(timezone) != null;
 
 /// Validates an optional IANA timezone string.
 ///
 /// Empty/null values are valid (meaning local device timezone). Returns a
-/// localized Chinese error message when [timezone] is not a valid IANA zone.
+/// localized Chinese error message when [timezone] is not a valid canonical
+/// IANA zone in the bundled database.
 String? validateIanaTimezone(String? timezone) {
   final trimmed = timezone?.trim() ?? '';
   if (trimmed.isEmpty) return null;
@@ -90,7 +95,7 @@ List<IanaTimezoneOption> listIanaTimezoneOptions({DateTime? referenceTime}) {
   return [
     for (final id in ids)
       () {
-        final loc = id == 'UTC' ? tz.UTC : tz.timeZoneDatabase.locations[id]!;
+        final loc = resolveIanaLocation(id)!;
         final zoned = tz.TZDateTime.fromMillisecondsSinceEpoch(loc, refMs);
         final offset = zoned.timeZoneOffset;
         return IanaTimezoneOption(
@@ -102,15 +107,27 @@ List<IanaTimezoneOption> listIanaTimezoneOptions({DateTime? referenceTime}) {
   ];
 }
 
+/// Returns the formatted UTC offset (e.g. `UTC-5`) for [timezone] at
+/// [referenceTime], or `null` if [timezone] is empty or not in the bundled
+/// IANA database.
+String? formatIanaTimezoneOffset(String? timezone, {DateTime? referenceTime}) {
+  final loc = resolveIanaLocation(timezone);
+  if (loc == null) return null;
+  final refMs = (referenceTime ?? DateTime.now()).millisecondsSinceEpoch;
+  final zoned = tz.TZDateTime.fromMillisecondsSinceEpoch(loc, refMs);
+  return formatUtcOffset(zoned.timeZoneOffset);
+}
+
 /// Formats an IANA timezone ID with its current UTC offset, e.g.
 /// `America/New_York (UTC-5)`.
 String formatIanaTimezoneLabel(String timezone, {DateTime? referenceTime}) {
   final trimmed = timezone.trim();
-  final loc = resolveIanaLocation(trimmed);
-  if (loc == null) return trimmed;
-  final refMs = (referenceTime ?? DateTime.now()).millisecondsSinceEpoch;
-  final zoned = tz.TZDateTime.fromMillisecondsSinceEpoch(loc, refMs);
-  return '$trimmed (${formatUtcOffset(zoned.timeZoneOffset)})';
+  final offset = formatIanaTimezoneOffset(
+    trimmed,
+    referenceTime: referenceTime,
+  );
+  if (offset == null) return trimmed;
+  return '$trimmed ($offset)';
 }
 
 /// Formats a compact label describing the local device timezone at [reference].
@@ -130,22 +147,20 @@ String formatLocalTimezoneLabel(DateTime reference) {
 String formatZonedPreviewDateTime(DateTime instant, {tz.Location? location}) {
   String two(int v) => v.toString().padLeft(2, '0');
   const weekNames = ['日', '一', '二', '三', '四', '五', '六'];
+  final DateTime dt;
+  final String abbr;
   if (location != null) {
-    final dt = tz.TZDateTime.fromMillisecondsSinceEpoch(
+    final zoned = tz.TZDateTime.fromMillisecondsSinceEpoch(
       location,
       instant.millisecondsSinceEpoch,
     );
-    final wd = weekNames[dt.weekday % 7];
-    final abbr = dt.timeZone.abbreviation.trim();
-    final offset = formatUtcOffset(dt.timeZoneOffset);
-    final suffix = abbr.isNotEmpty && abbr != offset
-        ? ' $abbr ($offset)'
-        : ' ($offset)';
-    return '${dt.year}-${two(dt.month)}-${two(dt.day)} (周$wd) ${two(dt.hour)}:${two(dt.minute)}$suffix';
+    dt = zoned;
+    abbr = zoned.timeZone.abbreviation.trim();
+  } else {
+    dt = instant.toLocal();
+    abbr = dt.timeZoneName.trim();
   }
-  final dt = instant.toLocal();
   final wd = weekNames[dt.weekday % 7];
-  final abbr = dt.timeZoneName.trim();
   final offset = formatUtcOffset(dt.timeZoneOffset);
   final suffix = abbr.isNotEmpty && abbr != offset
       ? ' $abbr ($offset)'

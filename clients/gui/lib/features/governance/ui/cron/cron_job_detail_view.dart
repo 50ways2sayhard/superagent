@@ -99,6 +99,12 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
 
   static const _kWeekdayLabels = ['日', '一', '二', '三', '四', '五', '六'];
 
+  /// Maximum supported interval in minutes (10 years = 3,650 days), ensuring
+  /// `mins * 60000` stays well within JS `Number.MAX_SAFE_INTEGER` (`2^53 - 1`)
+  /// and Dart VM 64-bit signed integer limits without overflow or precision loss.
+  static const int _maxIntervalMinutes = 5256000;
+  static final RegExp _digitsOnlyPattern = RegExp(r'^\d+$');
+
   _CronFormSnapshot _currentSnapshot() {
     final times = _timesCtrl.text
         .split(RegExp(r'[,，\s]+'))
@@ -237,13 +243,21 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
     super.dispose();
   }
 
+  int? _parseIntervalMinutes() {
+    final raw = _intervalMinsCtrl.text.trim();
+    if (!_digitsOnlyPattern.hasMatch(raw)) return null;
+    final mins = int.tryParse(raw);
+    if (mins == null || mins <= 0 || mins > _maxIntervalMinutes) return null;
+    return mins;
+  }
+
   CronJobView _draftFromForm() {
     final times = _timesCtrl.text
         .split(RegExp(r'[,，\s]+'))
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
-    final mins = int.tryParse(_intervalMinsCtrl.text.trim());
+    final mins = _parseIntervalMinutes();
     final tz = _tzCtrl.text.trim();
     return CronJobView(
       job: _nameCtrl.text.trim(),
@@ -262,7 +276,7 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
       weekdays: _mode == _CronScheduleMode.weekly
           ? (_weekdays.toList()..sort())
           : const [],
-      everyMs: _mode == _CronScheduleMode.interval && mins != null && mins > 0
+      everyMs: _mode == _CronScheduleMode.interval && mins != null
           ? mins * 60000
           : null,
       cron: _mode == _CronScheduleMode.expression
@@ -275,8 +289,14 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
   String? _validateIntervalInput() {
     if (_mode != _CronScheduleMode.interval) return null;
     final raw = _intervalMinsCtrl.text.trim();
+    if (!_digitsOnlyPattern.hasMatch(raw)) {
+      return '间隔分钟数必须为正整数（大于 0 的整数）';
+    }
     final mins = int.tryParse(raw);
-    if (mins == null || mins <= 0) {
+    if (mins == null || mins > _maxIntervalMinutes) {
+      return '间隔分钟数不能超过 $_maxIntervalMinutes（10 年）';
+    }
+    if (mins <= 0) {
       return '间隔分钟数必须为正整数（大于 0 的整数）';
     }
     return null;
@@ -341,16 +361,21 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
     final draft = _draftFromForm();
     final now = DateTime.now();
     final intervalError = _validateIntervalInput();
-    final tzError = validateIanaTimezone(draft.timezone);
-    final jobLocation = tzError == null
-        ? resolveIanaLocation(draft.timezone)
+    final tzTrimmed = draft.timezone;
+    final jobLocation = resolveIanaLocation(tzTrimmed);
+    final tzError = (tzTrimmed != null && jobLocation == null)
+        ? validateIanaTimezone(tzTrimmed)
         : null;
     final preview = intervalError != null
         ? (runs: const <DateTime>[], error: intervalError)
+        : tzError != null
+        ? (runs: const <DateTime>[], error: tzError)
         : previewCronNextRunsLocal(draft, now, count: 5);
     final useJobTimezone = _previewInJobTimezone && jobLocation != null;
-    final previewTimezoneLabel = useJobTimezone
-        ? draft.timezone!
+    final previewTimezoneLabel = tzError != null
+        ? '无效时区'
+        : useJobTimezone
+        ? tzTrimmed!
         : '本机时间 (${formatLocalTimezoneLabel(now)})';
     final roleNames = [for (final r in widget.roles) r.name];
     final projectNames = [for (final p in widget.projects) p.name];
@@ -852,12 +877,13 @@ class _CronJobDetailViewState extends State<CronJobDetailView> {
                               color: tokens.textPrimary,
                             ),
                           ),
-                          _PreviewTimezoneToggle(
-                            inJobTimezone: _previewInJobTimezone,
-                            hasJobTimezone: jobLocation != null,
-                            onChanged: (v) =>
-                                setState(() => _previewInJobTimezone = v),
-                          ),
+                          if (tzError == null)
+                            _PreviewTimezoneToggle(
+                              inJobTimezone: _previewInJobTimezone,
+                              hasJobTimezone: jobLocation != null,
+                              onChanged: (v) =>
+                                  setState(() => _previewInJobTimezone = v),
+                            ),
                         ],
                       ),
                     ),

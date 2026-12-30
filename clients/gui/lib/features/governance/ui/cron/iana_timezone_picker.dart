@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_visual_tokens.dart';
 import '../../../../core/timezone/iana_timezone.dart';
 import '../../../../core/widgets/app_icon_button.dart';
-import '../../../../core/widgets/focusable_interactive_control.dart';
+import '../../../../core/widgets/completion_popup.dart';
 
 /// Searchable IANA timezone picker backed by the bundled client-side database.
 ///
@@ -18,7 +18,6 @@ class IanaTimezonePicker extends StatefulWidget {
   final bool enabled;
   final String? errorText;
   final VoidCallback onChanged;
-  final Key fieldKey;
 
   const IanaTimezonePicker({
     super.key,
@@ -26,7 +25,6 @@ class IanaTimezonePicker extends StatefulWidget {
     required this.enabled,
     required this.onChanged,
     this.errorText,
-    this.fieldKey = const Key('shell.cron.tzField'),
   });
 
   @override
@@ -68,10 +66,9 @@ class _IanaTimezonePickerState extends State<IanaTimezonePicker> {
       color: theme.colors.mutedForeground,
     );
     final currentTz = widget.controller.text.trim();
-    final isKnownTz = currentTz.isNotEmpty && isValidIanaTimezone(currentTz);
-    final offsetHint = isKnownTz
-        ? formatIanaTimezoneLabel(currentTz).substring(currentTz.length).trim()
-        : null;
+    final offsetHint = currentTz.isEmpty
+        ? null
+        : formatIanaTimezoneOffset(currentTz);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -91,7 +88,7 @@ class _IanaTimezonePickerState extends State<IanaTimezonePicker> {
                 },
               ),
           builder: (ctx, popoverController, _) => FTextField(
-            key: widget.fieldKey,
+            key: const Key('shell.cron.tzField'),
             enabled: widget.enabled,
             control: FTextFieldControl.managed(
               controller: widget.controller,
@@ -203,22 +200,14 @@ class _IanaTimezoneDropdownBodyState extends State<_IanaTimezoneDropdownBody> {
         ? widget.options
         : widget.options.where((o) => o.matchesQuery(_query)).toList();
 
-    return Container(
-      key: const Key('shell.cron.tzPopover'),
+    return SizedBox(
       width: 340,
-      constraints: const BoxConstraints(maxHeight: 300),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: tokens.elevated,
-        borderRadius: BorderRadius.circular(AppVisualTokens.radiusMd),
-        border: Border.all(color: tokens.borderSubtle),
-        boxShadow: tokens.popoverShadow,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          FTextField(
+      child: CompletionPopupSurface(
+        containerKey: const Key('shell.cron.tzPopover'),
+        maxHeight: 300,
+        header: Padding(
+          padding: const EdgeInsets.all(8),
+          child: FTextField(
             key: const Key('shell.cron.tzSearchField'),
             label: const Text('搜索 IANA 时区'),
             hint: '输入城市、区域或 UTC 偏移（如 London、+8）…',
@@ -238,41 +227,54 @@ class _IanaTimezoneDropdownBodyState extends State<_IanaTimezoneDropdownBody> {
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          _TimezoneRow(
-            itemKey: const Key('shell.cron.tzOption.default'),
-            label: '本机默认时区（留空）',
-            selected: widget.selectedTimezone.isEmpty,
-            onTap: () => widget.onSelect(''),
-          ),
-          const SizedBox(height: 4),
-          if (filtered.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-              child: Text(
-                '未找到匹配的 IANA 时区',
-                style: theme.typography.body.xs.copyWith(
-                  color: tokens.textTertiary,
+        ),
+        body: Flexible(
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _TimezoneRow(
+                  itemKey: const Key('shell.cron.tzOption.default'),
+                  label: '本机默认时区（留空）',
+                  selected: widget.selectedTimezone.isEmpty,
+                  onTap: () => widget.onSelect(''),
                 ),
-              ),
-            )
-          else
-            Flexible(
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: filtered.length,
-                itemBuilder: (ctx, index) {
-                  final opt = filtered[index];
-                  return _TimezoneRow(
-                    itemKey: Key('shell.cron.tzOption.${opt.id}'),
-                    label: opt.displayLabel,
-                    selected: widget.selectedTimezone == opt.id,
-                    onTap: () => widget.onSelect(opt.id),
-                  );
-                },
-              ),
+                const SizedBox(height: 2),
+                if (filtered.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 12,
+                    ),
+                    child: Text(
+                      '未找到匹配的 IANA 时区',
+                      style: theme.typography.body.xs.copyWith(
+                        color: tokens.textTertiary,
+                      ),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: filtered.length,
+                      itemBuilder: (ctx, index) {
+                        final opt = filtered[index];
+                        return _TimezoneRow(
+                          itemKey: Key('shell.cron.tzOption.${opt.id}'),
+                          label: opt.displayLabel,
+                          selected: widget.selectedTimezone == opt.id,
+                          onTap: () => widget.onSelect(opt.id),
+                        );
+                      },
+                    ),
+                  ),
+              ],
             ),
-        ],
+          ),
+        ),
       ),
     );
   }
@@ -295,34 +297,27 @@ class _TimezoneRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.theme;
     final tokens = context.visualTokens;
-    return FocusableInteractiveControl(
-      key: itemKey,
-      semanticLabel: label,
+    return CompletionPopupRow(
+      itemKey: itemKey,
+      selected: selected,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? tokens.active : null,
-          borderRadius: BorderRadius.circular(AppVisualTokens.radiusXs),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.typography.body.xs.copyWith(
-                  color: tokens.textPrimary,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.typography.body.xs.copyWith(
+                color: tokens.textPrimary,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
-            if (selected)
-              Icon(FLucideIcons.check, size: 13, color: tokens.textPrimary),
-          ],
-        ),
+          ),
+          if (selected)
+            Icon(FLucideIcons.check, size: 13, color: tokens.textPrimary),
+        ],
       ),
     );
   }

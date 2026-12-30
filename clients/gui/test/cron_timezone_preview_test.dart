@@ -5,15 +5,40 @@ import 'package:superagent_gui/core/models/hub_models.dart';
 import 'package:superagent_gui/core/platform/system_fonts.dart';
 import 'package:superagent_gui/core/theme/app_visual_tokens.dart';
 import 'package:superagent_gui/core/timezone/iana_timezone.dart';
+import 'package:superagent_gui/core/widgets/completion_popup.dart';
 import 'package:superagent_gui/features/governance/ui/cron/cron_job_detail_view.dart';
 
-Widget _wrapForui(Widget child) {
+/// WCAG relative luminance of [c] (alpha ignored).
+double _luminance(Color c) {
+  double channel(int v) {
+    final s = v / 255.0;
+    return s <= 0.03928
+        ? s / 12.92
+        : ((s + 0.055) / 1.055) * ((s + 0.055) / 1.055);
+  }
+
+  return 0.2126 * channel((c.r * 255).round()) +
+      0.7152 * channel((c.g * 255).round()) +
+      0.0722 * channel((c.b * 255).round());
+}
+
+/// WCAG contrast ratio between two opaque colors (1.0 = indistinguishable).
+double _contrastRatio(Color a, Color b) {
+  final la = _luminance(a);
+  final lb = _luminance(b);
+  final hi = la > lb ? la : lb;
+  final lo = la > lb ? lb : la;
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+Widget _wrapForui(Widget child, {bool dark = false}) {
+  final tokens = dark ? AppVisualTokens.dark : AppVisualTokens.light;
   return MaterialApp(
-    theme: ThemeData.light().copyWith(
-      extensions: const [AppVisualTokens.light],
+    theme: (dark ? ThemeData.dark() : ThemeData.light()).copyWith(
+      extensions: [tokens],
     ),
     home: FTheme(
-      data: systemCjkLightDesktopTheme,
+      data: dark ? systemCjkDarkDesktopTheme : systemCjkLightDesktopTheme,
       child: FToaster(child: Scaffold(body: child)),
     ),
   );
@@ -25,6 +50,20 @@ void main() {
   });
 
   group('IANA timezone validation and formatting helpers', () {
+    test('isValidIanaTimezone checks canonical IANA zones and trims input', () {
+      expect(isValidIanaTimezone('UTC'), isTrue);
+      expect(isValidIanaTimezone('  Asia/Shanghai  '), isTrue);
+      expect(isValidIanaTimezone('America/New_York'), isTrue);
+      expect(isValidIanaTimezone('Europe/London'), isTrue);
+
+      expect(isValidIanaTimezone(''), isFalse);
+      expect(isValidIanaTimezone('   '), isFalse);
+      expect(isValidIanaTimezone('UTC+8'), isFalse);
+      expect(isValidIanaTimezone('Mars/Olympus'), isFalse);
+      // Client lookup is exact-case against the bundled slim database.
+      expect(isValidIanaTimezone('asia/shanghai'), isFalse);
+    });
+
     test(
       'accepts empty/null and valid IANA zones, rejects invalid strings',
       () {
@@ -46,6 +85,87 @@ void main() {
         expect(errUnknown, contains('Mars/Olympus'));
       },
     );
+
+    test(
+      'listIanaTimezoneOptions returns sorted options with DST-aware offsets',
+      () {
+        final winter = DateTime.utc(2026, 1, 15, 12, 0);
+        final summer = DateTime.utc(2026, 7, 15, 12, 0);
+
+        final winterOpts = listIanaTimezoneOptions(referenceTime: winter);
+        final summerOpts = listIanaTimezoneOptions(referenceTime: summer);
+
+        expect(winterOpts.length, greaterThan(100));
+        final ids = winterOpts.map((o) => o.id).toList();
+        final sortedIds = [...ids]..sort();
+        expect(ids, sortedIds);
+        expect(ids, containsAll(['UTC', 'Asia/Shanghai', 'America/New_York']));
+
+        final nyWinter = winterOpts.firstWhere(
+          (o) => o.id == 'America/New_York',
+        );
+        final nySummer = summerOpts.firstWhere(
+          (o) => o.id == 'America/New_York',
+        );
+        expect(nyWinter.offsetLabel, 'UTC-5');
+        expect(nyWinter.offsetMinutes, -300);
+        expect(nyWinter.displayLabel, 'America/New_York (UTC-5)');
+        expect(nySummer.offsetLabel, 'UTC-4');
+        expect(nySummer.offsetMinutes, -240);
+      },
+    );
+
+    test('IanaTimezoneOption.matchesQuery matches id, offset, and label', () {
+      const opt = IanaTimezoneOption(
+        id: 'Asia/Shanghai',
+        offsetLabel: 'UTC+8',
+        offsetMinutes: 480,
+      );
+      expect(opt.matchesQuery(''), isTrue);
+      expect(opt.matchesQuery('   '), isTrue);
+      expect(opt.matchesQuery('shanghai'), isTrue);
+      expect(opt.matchesQuery('ASIA/'), isTrue);
+      expect(opt.matchesQuery('+8'), isTrue);
+      expect(opt.matchesQuery('utc+8'), isTrue);
+      expect(opt.matchesQuery('shanghai (utc+8)'), isTrue);
+      expect(opt.matchesQuery('london'), isFalse);
+      expect(opt.matchesQuery('-5'), isFalse);
+    });
+
+    test('formatIanaTimezoneLabel, formatIanaTimezoneOffset, and formatLocalTimezoneLabel', () {
+      final winter = DateTime.utc(2026, 1, 15, 12, 0);
+      final summer = DateTime.utc(2026, 7, 15, 12, 0);
+
+      expect(
+        formatIanaTimezoneOffset('America/New_York', referenceTime: winter),
+        'UTC-5',
+      );
+      expect(
+        formatIanaTimezoneOffset('America/New_York', referenceTime: summer),
+        'UTC-4',
+      );
+      expect(formatIanaTimezoneOffset('UTC', referenceTime: winter), 'UTC+0');
+      expect(formatIanaTimezoneOffset('UTC+8'), isNull);
+      expect(formatIanaTimezoneOffset(''), isNull);
+
+      expect(
+        formatIanaTimezoneLabel('America/New_York', referenceTime: winter),
+        'America/New_York (UTC-5)',
+      );
+      expect(
+        formatIanaTimezoneLabel('  America/New_York  ', referenceTime: summer),
+        'America/New_York (UTC-4)',
+      );
+      expect(
+        formatIanaTimezoneLabel('UTC', referenceTime: winter),
+        'UTC (UTC+0)',
+      );
+      expect(formatIanaTimezoneLabel('UTC+8'), 'UTC+8');
+
+      final localLabel = formatLocalTimezoneLabel(winter);
+      final expectedOffset = formatUtcOffset(winter.toLocal().timeZoneOffset);
+      expect(localLabel, contains(expectedOffset));
+    });
 
     test('formats UTC offsets and zoned preview timestamps', () {
       expect(formatUtcOffset(const Duration(hours: 8)), 'UTC+8');
@@ -72,6 +192,55 @@ void main() {
   });
 
   group('previewCronNextRunsLocal parity with Hub previewNextRuns', () {
+    test(
+      'everyMs branch returns epoch-aligned runs and enforces tz validation',
+      () {
+        const hourMs = 3600000;
+        final now = DateTime.utc(2026, 12, 30, 12, 15);
+        final res = previewCronNextRunsLocal(
+          const CronJobView(
+            job: 'hourly-poll',
+            enabled: true,
+            everyMs: hourMs,
+            timezone: 'America/New_York',
+          ),
+          now,
+          count: 3,
+        );
+        expect(res.error, isNull);
+        expect(res.runs.map((d) => d.toUtc().toIso8601String()).toList(), [
+          '2026-12-30T13:00:00.000Z',
+          '2026-12-30T14:00:00.000Z',
+          '2026-12-30T15:00:00.000Z',
+        ]);
+
+        final invalidTzRes = previewCronNextRunsLocal(
+          const CronJobView(
+            job: 'hourly-poll-bad-tz',
+            enabled: true,
+            everyMs: hourMs,
+            timezone: 'UTC+8',
+          ),
+          now,
+          count: 3,
+        );
+        expect(invalidTzRes.runs, isEmpty);
+        expect(invalidTzRes.error, contains('无效的 IANA 时区'));
+
+        final disabledRes = previewCronNextRunsLocal(
+          const CronJobView(
+            job: 'hourly-disabled',
+            enabled: false,
+            everyMs: hourMs,
+          ),
+          now,
+          count: 3,
+        );
+        expect(disabledRes.runs, isEmpty);
+        expect(disabledRes.error, isNull);
+      },
+    );
+
     test('rejects invalid IANA timezone immediately', () {
       final res = previewCronNextRunsLocal(
         const CronJobView(
@@ -349,7 +518,20 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('shell.cron.tzError')), findsOneWidget);
-        expect(find.textContaining('无效的 IANA 时区：UTC+8'), findsWidgets);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('shell.cron.nextRunsPreview')),
+            matching: find.textContaining('无效的 IANA 时区：UTC+8'),
+          ),
+          findsOneWidget,
+        );
+        // Preview header must stay consistent with the error state and NOT show 本机时间.
+        expect(find.text('未来 5 次触发预览 · 无效时区'), findsOneWidget);
+        expect(find.textContaining('未来 5 次触发预览 · 本机时间'), findsNothing);
+        expect(
+          find.byKey(const Key('shell.cron.previewModeToggle')),
+          findsNothing,
+        );
 
         await tester.ensureVisible(
           find.byKey(const Key('shell.cron.saveButton')),
@@ -362,7 +544,7 @@ void main() {
     );
 
     testWidgets(
-      'validates interval as positive integer for 0, negative, and non-numeric inputs',
+      'validates interval as digits-only positive integer with safe upper bound',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 1200);
         tester.view.devicePixelRatio = 1.0;
@@ -400,7 +582,16 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        for (final invalid in ['0', '-10', 'abc']) {
+        final invalidCases = <(String, String)>[
+          ('0', '间隔分钟数必须为正整数'),
+          ('-10', '间隔分钟数必须为正整数'),
+          ('+60', '间隔分钟数必须为正整数'),
+          ('abc', '间隔分钟数必须为正整数'),
+          ('5256001', '间隔分钟数不能超过'),
+          ('99999999999999999999', '间隔分钟数不能超过'),
+        ];
+
+        for (final (invalid, expectedMsg) in invalidCases) {
           await tester.ensureVisible(
             find.byKey(const Key('shell.cron.intervalField')),
           );
@@ -415,7 +606,14 @@ void main() {
             findsOneWidget,
             reason: 'Expected inline interval error for "$invalid"',
           );
-          expect(find.textContaining('间隔分钟数必须为正整数'), findsWidgets);
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('shell.cron.nextRunsPreview')),
+              matching: find.textContaining(expectedMsg),
+            ),
+            findsOneWidget,
+            reason: 'Expected preview card error for "$invalid"',
+          );
 
           await tester.ensureVisible(
             find.byKey(const Key('shell.cron.saveButton')),
@@ -424,6 +622,102 @@ void main() {
           await tester.pumpAndSettle();
           expect(saveCount, 0);
         }
+      },
+    );
+
+    testWidgets(
+      'dark mode: IanaTimezonePicker uses CompletionPopupSurface/Row with accessible selected contrast',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final scroll = ScrollController();
+        addTearDown(scroll.dispose);
+
+        await tester.pumpWidget(
+          _wrapForui(
+            CronJobDetailView(
+              job: const CronJobView(
+                job: 'dark-tz-check',
+                enabled: true,
+                at: ['09:00'],
+                timezone: 'Europe/London',
+              ),
+              isCreating: false,
+              isAdmin: true,
+              isBusy: false,
+              saveError: null,
+              saveSuccessNonce: 0,
+              roles: const [],
+              projects: const [],
+              scrollController: scroll,
+              onBack: () {},
+              onSave: (_, {renameFrom}) {},
+              onRunNow: (_) {},
+              onDelete: (_) {},
+            ),
+            dark: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('shell.cron.tzDropdown')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('shell.cron.tzDropdown')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('shell.cron.tzPopover')), findsOneWidget);
+        expect(find.byType(CompletionPopupSurface), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const Key('shell.cron.tzSearchField')),
+          'London',
+        );
+        await tester.pumpAndSettle();
+
+        BoxDecoration rowDecoration(Key itemKey) {
+          final containers = tester.widgetList<Container>(
+            find.descendant(
+              of: find.byKey(itemKey),
+              matching: find.byType(Container),
+            ),
+          );
+          return containers.first.decoration! as BoxDecoration;
+        }
+
+        final selectedDeco = rowDecoration(
+          const Key('shell.cron.tzOption.Europe/London'),
+        );
+        final unselectedDeco = rowDecoration(
+          const Key('shell.cron.tzOption.default'),
+        );
+
+        final tokens = AppVisualTokens.dark;
+        final ratio = _contrastRatio(selectedDeco.color!, tokens.elevated);
+        expect(
+          ratio,
+          greaterThanOrEqualTo(1.12),
+          reason:
+              'Dark-mode selected IANA row must stand out from elevated '
+              '(got ${ratio.toStringAsFixed(3)})',
+        );
+        expect(
+          selectedDeco.color,
+          isNot(equals(tokens.active)),
+          reason: 'Must not use raw dark tokens.active on elevated surface',
+        );
+        expect((selectedDeco.border! as Border).top.color, tokens.borderFocus);
+        expect(unselectedDeco.color, Colors.transparent);
+        expect(
+          (unselectedDeco.border! as Border).top.color,
+          Colors.transparent,
+        );
       },
     );
 
